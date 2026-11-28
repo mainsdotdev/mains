@@ -204,7 +204,8 @@ struct SidebarView: View {
                 let runningCount = live ? groups.running.count : 0
                 Button(action: openWorkInbox) {
                     shortcutLabel("Activity") {
-                        Image(systemName: "tray").font(.system(size: shortcutIconSize * 0.8, weight: .medium))
+                        // Match the visible width of Home even though the tray uses a font size.
+                        Image(systemName: "tray").font(.system(size: shortcutIconSize * 0.765, weight: .medium))
                     } trailing: {
                         HStack(spacing: 6) {
                             activityBadge(waitingCount, tint: .orange)
@@ -224,7 +225,8 @@ struct SidebarView: View {
             }.buttonStyle(ChatPressStyle()).accessibilityIdentifier("openAtlas")
             Button(action: openMates) {
                 shortcutLabel("Mates") {
-                    SidebarMateIcon(sidebarVisible: isVisible, size: shortcutIconSize + 4)
+                    // The vector has slightly larger margins than the other shortcut icons.
+                    SidebarMateIcon(sidebarVisible: isVisible, size: shortcutIconSize * 1.05)
                 }
             }.buttonStyle(ChatPressStyle()).accessibilityIdentifier("openMates")
         }
@@ -232,7 +234,7 @@ struct SidebarView: View {
     private func shortcutLabel<Icon: View, Trailing: View>(_ title: String, @ViewBuilder icon: () -> Icon,
                                                            @ViewBuilder trailing: () -> Trailing = { EmptyView() }) -> some View {
         HStack(spacing: menuIconSpacing) {
-            icon().frame(width: shortcutIconSize + 4).accessibilityHidden(true)
+            icon().frame(width: shortcutIconSize + 4, height: shortcutIconSize + 4).accessibilityHidden(true)
             Text(title).font(.title3.weight(.medium).width(.expanded))
             Spacer(minLength: 0)
             trailing()
@@ -633,8 +635,6 @@ private struct SidebarMateIcon: View {
         var verticalScale: CGFloat = 1
     }
 
-    private static let preset = MateRobotAssets.catalogue?.styles.lazy.flatMap(\.presets)
-        .first { $0.id == "terminal-amber" }
     private static let reactions = [
         Pose(rotation: -11), Pose(rotation: 11), Pose(offset: -4), Pose(offset: 1, verticalScale: 0.84)
     ]
@@ -642,8 +642,7 @@ private struct SidebarMateIcon: View {
     var body: some View {
         let animate = sidebarVisible && !reduceMotion
         let currentPose = animate ? pose : Pose()
-        MateRobotThumbnail(preset: Self.preset)
-            .frame(width: size, height: size)
+        RegistryIcon(token: "icon:assistant-steps", size: size, tint: .primary)
             .scaleEffect(x: 1, y: currentPose.verticalScale)
             .rotationEffect(.degrees(currentPose.rotation))
             .offset(y: currentPose.offset)

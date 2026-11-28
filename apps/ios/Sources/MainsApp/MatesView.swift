@@ -86,11 +86,13 @@ private struct MateDirectoryView: View {
     let openSettings: () -> Void
     var newMate: (([MateTeam]) -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var loadedDirectory: (owner: Int, value: MateDirectory)?
     @State private var checkedOfflineOwner: Int?
     @State private var error: String?
     @State private var reload = 0
     @State private var query = ""
+    @State private var keyboardDismissal: KeyboardTransition?
 
     private var canCreateMate: Bool {
         newMate != nil && directory != nil && session.isConnected && !session.mateCommandPending
@@ -103,7 +105,7 @@ private struct MateDirectoryView: View {
         let matches = directory.map(matchingMates)
         Group {
             if disconnectedWithoutMates || matches?.isEmpty == true {
-                EmptyStateLayout {
+                EmptyStateLayout(keyboardDismissal: reduceMotion ? nil : keyboardDismissal) {
                     if !archived {
                         PageTitle("Mates")
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -136,6 +138,12 @@ private struct MateDirectoryView: View {
                         .accessibilityIdentifier("newMate")
                 }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)
+            .merge(with: NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification))) { notification in
+            guard notification.userInfo?[UIResponder.keyboardIsLocalUserInfoKey] as? Bool != false else { return }
+            // Search releases the keyboard safe area before its dismissal animation finishes.
+            keyboardDismissal = notification.name == UIResponder.keyboardWillHideNotification ? KeyboardTransition(notification) : nil
         }
         .task(id: "\(session.ownership):\(session.isConnected):\(session.matesRevision):\(reload)") { await load() }
         .pullToRefresh {

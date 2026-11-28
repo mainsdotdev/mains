@@ -306,7 +306,7 @@ struct HomeComposerArea: View {
                                 RegistryIcon(token: workspaceIcon, size: 15)
                             }
                             else { RegistryIcon(token: collection?.icon, fallback: "tray", size: 15) }
-                            Text(space.mode == "developer" ? workspace?.name ?? "Choose a workspace" : collection?.name ?? "No project")
+                            Text(space.mode == "developer" ? workspace?.name ?? "Workspace" : collection?.name ?? "No project")
                                 .font(.footnote.weight(.semibold)).lineLimit(1)
                             Image(systemName: "chevron.down").font(.caption).foregroundStyle(.secondary)
                         }

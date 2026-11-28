@@ -142,7 +142,7 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
           {projectChats.slice(0, shown).map((run) => renderChat(run, true))}
           {!projectChats.length && <div className={`flex items-center ${SIDEBAR_PROJECT_CHILD_ROW_CLASS}`}><Text as="span" size="xxs" tone="muted">No chats</Text></div>}
           {projectChats.length > shown && <Button onClick={() => setShownByProject((previous) => ({ ...previous,
-            [project.id]: shown + PROJECT_ROWS }))} className={`${SIDEBAR_PROJECT_CHILD_ROW_CLASS} block w-full text-left text-xs text-primary-500`}>Show more</Button>}
+            [project.id]: shown + PROJECT_ROWS }))} className={`${SIDEBAR_PROJECT_CHILD_ROW_CLASS} block w-full text-left text-s dark:text-primary-400 text-primary-500`}>Show more</Button>}
         </div>
       </SidebarGroupSection>;
     })}</div>

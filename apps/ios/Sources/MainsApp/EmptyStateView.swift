@@ -50,6 +50,7 @@ struct EmptyStateLayout<Header: View, Content: View>: View {
     #if DEBUG && targetEnvironment(simulator)
     @ObserveHotReload private var hotReload
     #endif
+    var keyboardDismissal: KeyboardTransition? = nil
     @ViewBuilder let header: () -> Header
     @ViewBuilder let content: () -> Content
 
@@ -63,6 +64,11 @@ struct EmptyStateLayout<Header: View, Content: View>: View {
                     Spacer(minLength: 0)
                 }
                 .frame(minHeight: viewport.size.height)
+                .transaction(value: viewport.size.height) { transaction in
+                    if transaction.animation == nil, let keyboardDismissal {
+                        transaction.animation = keyboardDismissal.animation(duration: keyboardDismissal.remainingDuration)
+                    }
+                }
             }
         }
     }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
+import { AnimatePresence } from "motion/react";
 import { SidebarHeader } from "./sidebar-header";
 import { SidebarTopRows } from "./sidebar-top-rows";
 import { SidebarFooter } from "./sidebar-footer";
@@ -155,16 +156,15 @@ export default function Sidebar({ collapsed }: SidebarProps) {
   const {
     handleSpaceChange,
     handleOpenAddProjectModal,
-    handleAddProjectTabChange,
+    handleAddProjectViewChange,
     handleCloseAddProjectModal,
-    addProjectTab,
+    addProjectDialog,
     handleNewChat,
     handleAddProject,
     isAddingLocal,
     handleCloneRepo,
     handleOpenCloneModal,
     handleOpenCloneFor,
-    cloneDraftUrl,
     pendingClones,
     handleCancelClone,
     handleRetryClone,
@@ -602,20 +602,23 @@ export default function Sidebar({ collapsed }: SidebarProps) {
         onClose={handleCloseHelpMenu}
       />
 
-      {addProjectTab && (
-        <AddProjectModal
-          activeTab={addProjectTab}
-          onTabChange={handleAddProjectTabChange}
-          isAddingLocal={isAddingLocal}
-          isCreating={isCreatingProject}
-          addLocalShortcut={addLocalShortcut}
-          onAddLocal={() => void handleAddProject()}
-          onClone={handleCloneRepo}
-          cloneUrl={cloneDraftUrl || undefined}
-          onCreate={handleCreateProject}
-          onClose={handleCloseAddProjectModal}
-        />
-      )}
+      <AnimatePresence>
+        {addProjectDialog && (
+          <AddProjectModal
+            key={addProjectDialog.id}
+            view={addProjectDialog.view}
+            onViewChange={handleAddProjectViewChange}
+            isAddingLocal={isAddingLocal}
+            isCreating={isCreatingProject}
+            addLocalShortcut={addLocalShortcut}
+            onAddLocal={() => void handleAddProject()}
+            onClone={handleCloneRepo}
+            cloneUrl={addProjectDialog.cloneUrl}
+            onCreate={handleCreateProject}
+            onClose={handleCloseAddProjectModal}
+          />
+        )}
+      </AnimatePresence>
 
       <CollectionModal
         isOpen={isCreateCollectionModalOpen}

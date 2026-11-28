@@ -17,6 +17,8 @@ import { getSpaceDefaultRoute, WORKSPACE_BASE_PATH } from "@/lib/route-utils";
 
 export type { PendingWorkspaceClone } from "./use-workspace-intake";
 
+export type AddProjectView = "choose" | "clone" | "create";
+
 /** Pull a human message out of an RTK/IPC rejection (string | {error} | Error). */
 function getErrorMessage(error: unknown, fallback: string): string {
   if (typeof error === "string") return error;
@@ -43,9 +45,11 @@ export function useSidebarActions() {
   const [setActiveSpace] = useSetActiveSpaceMutation();
   const [createCollection] = useCreateCollectionMutation();
 
-  const [addProjectTab, setAddProjectTab] = useState<"clone" | "create" | null>(null);
-  // Prefilled only when cloning a repository that exists on another Bridge device.
-  const [cloneDraftUrl, setCloneDraftUrl] = useState("");
+  const [addProjectDialog, setAddProjectDialog] = useState<{
+    id: number;
+    view: AddProjectView;
+    cloneUrl?: string;
+  } | null>(null);
   const [isCreateCollectionModalOpen, setIsCreateCollectionModalOpen] =
     useState(false);
   const [isCreatingCollection, setIsCreatingCollection] = useState(false);
@@ -81,7 +85,7 @@ export function useSidebarActions() {
     const result = await intake.addFolder();
     if (!result?.current()) return;
     toast.success("Workspace added");
-    if (dialog === dialogGeneration.current) { setAddProjectTab(null); goToWorkspace(result.workspace.id); }
+    if (dialog === dialogGeneration.current) { setAddProjectDialog(null); goToWorkspace(result.workspace.id); }
   };
 
   /** Top-level New is standalone; a Collection row's + supplies its id. */
@@ -121,37 +125,28 @@ export function useSidebarActions() {
     }
   };
 
-  const handleCloneRepo = (url: string, targetPath: string) => { setAddProjectTab(null); intake.clone(url, targetPath); };
+  const handleCloneRepo = (url: string, targetPath: string) => { setAddProjectDialog(null); intake.clone(url, targetPath); };
   const handleCancelClone = intake.cancelClone;
   const handleRetryClone = intake.retry;
   const handleDismissClone = intake.dismiss;
 
-  const handleOpenAddProjectModal = () => { dialogGeneration.current += 1; setCloneDraftUrl(""); setAddProjectTab("clone"); };
-  const handleAddProjectTabChange = (tab: "clone" | "create") => {
-    dialogGeneration.current += 1;
-    setAddProjectTab(tab);
+  const handleAddProjectViewChange = (view: AddProjectView, cloneUrl?: string) => {
+    const generation = ++dialogGeneration.current;
+    setAddProjectDialog((current) => ({
+      id: current && current.cloneUrl === cloneUrl ? current.id : generation,
+      view,
+      cloneUrl,
+    }));
   };
 
-  const handleOpenCloneModal = () => {
-    dialogGeneration.current += 1;
-    setCloneDraftUrl("");
-    setAddProjectTab("clone");
-  };
-
-  const handleOpenCloneFor = (url: string) => {
-    dialogGeneration.current += 1;
-    setCloneDraftUrl(url);
-    setAddProjectTab("clone");
-  };
+  const handleOpenAddProjectModal = () => handleAddProjectViewChange("choose");
+  const handleOpenCloneModal = () => handleAddProjectViewChange("clone");
+  const handleOpenCloneFor = (url: string) => handleAddProjectViewChange("clone", url);
+  const handleOpenCreateProjectModal = () => handleAddProjectViewChange("create");
 
   const handleCloseAddProjectModal = () => {
     dialogGeneration.current += 1;
-    setAddProjectTab(null);
-  };
-
-  const handleOpenCreateProjectModal = () => {
-    dialogGeneration.current += 1;
-    setAddProjectTab("create");
+    setAddProjectDialog(null);
   };
 
   const handleCreateProject = async (name: string, parentPath?: string) => {
@@ -159,22 +154,21 @@ export function useSidebarActions() {
     const result = await intake.init(name, parentPath);
     if (!result?.current()) return;
     toast.success("Project created");
-    if (dialog === dialogGeneration.current) { setAddProjectTab(null); goToWorkspace(result.workspace.id); }
+    if (dialog === dialogGeneration.current) { setAddProjectDialog(null); goToWorkspace(result.workspace.id); }
   };
 
   return {
     handleSpaceChange,
     handleOpenAddProjectModal,
-    handleAddProjectTabChange,
+    handleAddProjectViewChange,
     handleCloseAddProjectModal,
-    addProjectTab,
+    addProjectDialog,
     handleNewChat,
     handleAddProject,
     isAddingLocal,
     handleCloneRepo,
     handleOpenCloneModal,
     handleOpenCloneFor,
-    cloneDraftUrl,
     pendingClones,
     handleCancelClone,
     handleRetryClone,

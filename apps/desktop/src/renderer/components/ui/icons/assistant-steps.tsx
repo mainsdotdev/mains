@@ -1,20 +1,23 @@
 import type { SVGProps } from "react";
 
-const silhouette = "M5 7.25h2.75V5.5a2 2 0 0 1 2-2h3.5a2 2 0 0 1 2 2H19a2 2 0 0 1 2 2v8.75a2.5 2.5 0 0 1-2.5 2.5H18v.75a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 19.5v-.75h-.5a2.5 2.5 0 0 1-2.5-2.5v-7a2 2 0 0 1 2-2Z";
-const eyes = "M7.75 13h1.5a.5.5 0 0 1 .5.5V15a.5.5 0 0 1-.5.5h-1.5a.5.5 0 0 1-.5-.5v-1.5a.5.5 0 0 1 .5-.5ZM14.5 13H16a.5.5 0 0 1 .5.5V15a.5.5 0 0 1-.5.5h-1.5a.5.5 0 0 1-.5-.5v-1.5a.5.5 0 0 1 .5-.5Z";
+const shell = "M9.5 3.5h5C19.1 3.5 21.5 5.9 21.5 10.25C21.5 16.75 18.5 20.75 14 20.75h-4C5.5 20.75 2.5 16.75 2.5 10.25C2.5 5.9 4.9 3.5 9.5 3.5Z";
+const lens = "M6.75 11.75a5.25 5.25 0 1 0 10.5 0 5.25 5.25 0 1 0-10.5 0Z";
+const shellAndLens = `${shell} ${lens}`;
 
 export default function AssistantSteps({ filled = false, ...props }: SVGProps<SVGSVGElement> & { filled?: boolean }) {
   return (
     <svg xmlns="http://www.w3.org/2000/svg" width={24} height={24} viewBox="0 0 24 24" fill="none" {...props}>
       {filled ? (
-        <path fill="currentColor" fillRule="evenodd" d={`${silhouette} ${eyes}`} />
+        <path fill="currentColor" fillRule="evenodd" d={shellAndLens} />
       ) : (
-        <>
-          <path stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round"
-            d={`${silhouette} M3 10.75h18 M7.75 7.25v3.5 M15.25 5.5v5.25`} />
-          <path fill="currentColor" d={eyes} />
-        </>
+        <path stroke="currentColor" strokeWidth={1.5} strokeLinejoin="round" d={shellAndLens} />
       )}
+      <path
+        stroke="currentColor"
+        strokeWidth={1.5}
+        strokeLinecap="round"
+        d="M6.95 10.4h10.1M9.9 12.65a2.1 2.1 0 0 0 4.2 0"
+      />
     </svg>
   );
 }

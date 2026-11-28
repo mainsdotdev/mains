@@ -63,10 +63,10 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("rail app navigation", () => {
-  it("fills the Steps icon while Mates is the current page", () => {
+  it("fills the Mates icon while Mates is the current page", () => {
     renderRail();
     const assistants = screen.getByRole("button", { name: "Mates" });
-    const outline = () => assistants.querySelector('svg path[stroke="currentColor"]');
+    const outline = () => assistants.querySelector('svg path:first-of-type[stroke="currentColor"]');
     const fill = () => assistants.querySelector('svg path[fill-rule="evenodd"]');
 
     expect(outline()).toBeTruthy();

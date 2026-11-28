@@ -2851,7 +2851,7 @@ final class MainsUITests: XCTestCase {
 
         let startVoice = app.buttons["startVoice"]
         let toast = app.buttons["actionToast"]
-        XCTAssertTrue(app.buttons["chooseTarget"].label.contains("Choose a workspace"))
+        XCTAssertTrue(app.buttons["chooseTarget"].label.contains("Workspace"))
         XCTAssertTrue(startVoice.waitForExistence(timeout: 5))
         XCTAssertTrue(startVoice.isEnabled)
         startVoice.tap()
@@ -3111,7 +3111,7 @@ final class MainsUITests: XCTestCase {
         app.buttons["sidebarMode-developer"].tap()
         app.buttons["closeSidebar"].tap()
         let input = app.textViews["homeMessageInput"]
-        XCTAssertTrue(app.buttons["chooseTarget"].label.contains("Choose a workspace"))
+        XCTAssertTrue(app.buttons["chooseTarget"].label.contains("Workspace"))
         XCTAssertTrue(input.waitForExistence(timeout: 5)); input.tap()
         assertKeyboardVisible(app)
         input.typeText("Keep this request")

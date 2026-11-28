@@ -77,8 +77,13 @@ export type SettingsRouteId =
   | "archive"
   | "dashboard";
 
-/** Which heading a nav entry sits under; entries without one are top-level. */
-export type SettingsNavGroup = "providers";
+const SETTINGS_NAV_GROUP_LABELS = {
+  app: "App",
+  features: "Features",
+  providers: "Providers",
+};
+
+type SettingsNavGroup = keyof typeof SETTINGS_NAV_GROUP_LABELS;
 
 export type SettingsSection = {
   id: SettingsRouteId;
@@ -98,19 +103,19 @@ export type SettingsNavItem = {
 };
 
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
-  { id: "general", label: "General", icon: Settings, showInNav: true, Component: GeneralSettings },
-  { id: "appearance", label: "Appearance", icon: Sun, showInNav: true, Component: AppearanceSettings },
-  { id: "backends", label: "Connect", icon: Relay, showInNav: true, Component: BackendsSettings },
-  { id: "atlas", label: "Atlas", icon: Globe, showInNav: true, Component: AtlasSettings },
-  { id: "notifications", label: "Notifications", icon: Bell, showInNav: capabilities.nativeNotifications, Component: NotificationsSettings },
-  { id: "git", label: "Git", icon: FolderGit, showInNav: true, Component: GitSettings },
-  { id: "lens", label: "Lens", icon: View, showInNav: capabilities.appshots, Component: LensSettings },
-  { id: "shortcuts", label: "Keyboard Shortcuts", icon: Keyboard, showInNav: capabilities.windowChrome, Component: KeyboardShortcutsSettings },
+  { id: "general", label: "General", icon: Settings, showInNav: true, navGroup: "app", Component: GeneralSettings },
+  { id: "appearance", label: "Appearance", icon: Sun, showInNav: true, navGroup: "app", Component: AppearanceSettings },
+  { id: "backends", label: "Connect", icon: Relay, showInNav: true, navGroup: "app", Component: BackendsSettings },
+  { id: "atlas", label: "Atlas", icon: Globe, showInNav: true, navGroup: "features", Component: AtlasSettings },
+  { id: "notifications", label: "Notifications", icon: Bell, showInNav: capabilities.nativeNotifications, navGroup: "app", Component: NotificationsSettings },
+  { id: "git", label: "Git", icon: FolderGit, showInNav: true, navGroup: "features", Component: GitSettings },
+  { id: "lens", label: "Lens", icon: View, showInNav: capabilities.appshots, navGroup: "features", Component: LensSettings },
+  { id: "shortcuts", label: "Keyboard Shortcuts", icon: Keyboard, showInNav: capabilities.windowChrome, navGroup: "app", Component: KeyboardShortcutsSettings },
   // Hidden for now: connections are managed from the /tasks sidebar. The section
   // stays registered (its modals are shared), but Settings.tsx redirects it away.
   { id: "connections", label: "Connections", icon: Connect, showInNav: false, Component: ConnectionsSettings },
-  { id: "dashboard", label: "Dashboard", icon: Chart, showInNav: true, Component: DashboardPage },
-  { id: "archive", label: "Archive", icon: Archive, showInNav: true, Component: ArchiveSettings },
+  { id: "dashboard", label: "Dashboard", icon: Chart, showInNav: true, navGroup: "features", Component: DashboardPage },
+  { id: "archive", label: "Archive", icon: Archive, showInNav: true, navGroup: "features", Component: ArchiveSettings },
 
   { id: "claude", label: "Claude", icon: Claude, showInNav: true, navGroup: "providers", Component: ClaudeSettings },
   {
@@ -144,13 +149,20 @@ const toNavItem = (section: SettingsSection): SettingsNavItem => ({
   activeIds: section.activeIds,
 });
 
-const navItemsIn = (group: SettingsNavGroup | undefined) =>
-  SETTINGS_SECTIONS.filter((s) => s.showInNav && s.navGroup === group).map(
-    toNavItem,
-  );
+const visibleNavSections = SETTINGS_SECTIONS.filter((section) => section.showInNav);
+const navItemsIn = (group: string) =>
+  visibleNavSections.filter((section) => section.navGroup === group).map(toNavItem);
+
+export const SETTINGS_NAV_GROUPS = Object.entries(SETTINGS_NAV_GROUP_LABELS)
+  .map(([id, label]) => ({
+    id,
+    label,
+    items: navItemsIn(id),
+  }))
+  .filter((group) => group.items.length > 0);
 
 export const SETTINGS_MAIN_NAV_ITEMS: readonly SettingsNavItem[] =
-  navItemsIn(undefined);
+  visibleNavSections.filter((section) => section.navGroup !== "providers").map(toNavItem);
 
 export const SETTINGS_PROVIDER_NAV_ITEMS: readonly SettingsNavItem[] =
   navItemsIn("providers");

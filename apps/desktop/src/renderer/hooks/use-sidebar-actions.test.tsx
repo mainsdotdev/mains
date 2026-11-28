@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { useState } from "react";
+import { AnimatePresence } from "motion/react";
 import { configureStore } from "@reduxjs/toolkit";
 import { Provider } from "react-redux";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
@@ -26,9 +27,10 @@ vi.mock("@/features/bridge/hooks/use-bridge", () => ({ useBridgeStatus: () => ({
 vi.mock("@/hooks/use-active-space", () => ({
   useActiveSpace: () => ({ spaces: [], activeSpace: { id: "space", providerId: "codex", mode: "developer" } }),
 }));
+let nativeDialogs = false;
 vi.mock("@/lib/platform", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/platform")>(),
-  useCapabilities: () => ({ nativeDialogs: false }),
+  useCapabilities: () => ({ nativeDialogs }),
 }));
 
 const jobs: Array<{
@@ -41,7 +43,7 @@ const cancellations: Array<{
 }> = [];
 let savedWorkspaces: Workspace[] = [];
 
-function makeTransport(workspaces = savedWorkspaces): Transport {
+function makeTransport(workspaces = savedWorkspaces, selectDirectory?: () => Promise<string | null>): Transport {
   return {
     kind: "test",
     invoke: vi.fn(async (channel, args) => {
@@ -51,6 +53,7 @@ function makeTransport(workspaces = savedWorkspaces): Transport {
         id: workspace.projectId, accountId: "account", name: workspace.name, sortOrder: 0, isArchived: false,
       })));
       if (channel === CHANNELS.workspace.getLatestDiffSummary) return ok(null);
+      if (channel === CHANNELS.workspace.selectDirectory && selectDirectory) return ok(await selectDirectory());
       if (channel === CHANNELS.workspace.createFromSource) {
         return new Promise<ServiceResponse<unknown>>((finish) => jobs.push({
           payload: args![0] as WorkspaceIntakePayload, finish,
@@ -92,19 +95,22 @@ function CloneSurface() {
         isLoading={isLoading}
         searchQuery={searchQuery}
       />
-      {actions.addProjectTab && (
-        <AddProjectModal
-          activeTab={actions.addProjectTab}
-          onTabChange={actions.handleAddProjectTabChange}
-          isAddingLocal={actions.isAddingLocal}
-          isCreating={actions.isCreatingProject}
-          onAddLocal={actions.handleAddProject}
-          onClone={actions.handleCloneRepo}
-          cloneUrl={actions.cloneDraftUrl || undefined}
-          onCreate={actions.handleCreateProject}
-          onClose={actions.handleCloseAddProjectModal}
-        />
-      )}
+      <AnimatePresence>
+        {actions.addProjectDialog && (
+          <AddProjectModal
+            key={actions.addProjectDialog.id}
+            view={actions.addProjectDialog.view}
+            onViewChange={actions.handleAddProjectViewChange}
+            isAddingLocal={actions.isAddingLocal}
+            isCreating={actions.isCreatingProject}
+            onAddLocal={actions.handleAddProject}
+            onClone={actions.handleCloneRepo}
+            cloneUrl={actions.addProjectDialog.cloneUrl}
+            onCreate={actions.handleCreateProject}
+            onClose={actions.handleCloseAddProjectModal}
+          />
+        )}
+      </AnimatePresence>
     </>
   );
 }
@@ -121,6 +127,7 @@ function harness(grouping: "project" | "none" = "project") {
 
 async function submitClone(user: ReturnType<typeof userEvent.setup>, name = "website") {
   await user.click(screen.getByRole("button", { name: "Add Project" }));
+  await user.click(screen.getByRole("button", { name: "Clone from URL" }));
   await user.type(screen.getByRole("textbox", { name: "Git URL" }), `https://github.com/mainsdotdev/${name}.git`);
   await user.type(screen.getByRole("textbox", { name: "Clone location" }), "/tmp/projects");
   await user.click(screen.getByRole("button", { name: "Clone" }));
@@ -140,6 +147,7 @@ async function completeClone(index: number, name = "website") {
 }
 
 beforeEach(() => {
+  nativeDialogs = false;
   jobs.length = 0;
   cancellations.length = 0;
   savedWorkspaces = [];
@@ -154,6 +162,57 @@ afterEach(() => {
   resetTransport();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe("project setup", () => {
+  it("opens the native picker directly from the chooser and allows retry after cancellation", async () => {
+    nativeDialogs = true;
+    vi.stubGlobal("api", { platform: { homedir: "/Users/test" } });
+    const selectDirectory = vi.fn<() => Promise<string | null>>()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce("/tmp/projects/local-project");
+    setTransport(makeTransport(savedWorkspaces, selectDirectory));
+    const h = harness();
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: "Add Project" }));
+    const addLocal = screen.getByRole("button", { name: "Add from local" });
+    await waitFor(() => expect(document.activeElement).toBe(addLocal));
+    await user.keyboard("{Enter}");
+    expect(selectDirectory).toHaveBeenCalledTimes(1);
+    expect(jobs).toHaveLength(0);
+    expect(screen.getByRole("dialog", { name: "Add Project" })).toBeTruthy();
+
+    await user.click(await screen.findByRole("button", { name: "Add from local" }));
+    await waitFor(() => expect(jobs[0]?.payload.source).toEqual({
+      kind: "folder", path: "/tmp/projects/local-project",
+    }));
+    await completeClone(0, "local-project");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByTestId("route").textContent).toBe("/code/workspace-local-project");
+    h.store.dispatch(baseApi.util.resetApiState());
+  });
+
+  it("retains form drafts while returning to the chooser", async () => {
+    const h = harness();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Add Project" }));
+    await user.click(screen.getByRole("button", { name: "Create new project" }));
+    const name = screen.getByRole<HTMLInputElement>("textbox", { name: "Project name" });
+    expect(document.activeElement).toBe(name);
+    await user.type(name, "my-project");
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await user.click(screen.getByRole("button", { name: "Create new project" }));
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Project name" }).value).toBe("my-project");
+    await user.click(screen.getByRole("button", { name: "Create" }));
+    expect(jobs[0]?.payload.source).toEqual({ kind: "init", name: "my-project" });
+    await completeClone(0, "my-project");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Add Project" }));
+    await user.click(screen.getByRole("button", { name: "Create new project" }));
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Project name" }).value).toBe("");
+    h.store.dispatch(baseApi.util.resetApiState());
+  });
 });
 
 describe("background repository clones", () => {
@@ -178,13 +237,16 @@ describe("background repository clones", () => {
     await user.click(screen.getByRole("button", { name: "Clone docs to this device" }));
     screen.getByRole("dialog", { name: "Clone to this device" });
     expect((screen.getByRole("textbox", { name: "Git URL" }) as HTMLInputElement).value).toBe("git@github.com:mainsdotdev/docs.git");
-    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
     expect(screen.queryByText("Add from local")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await user.click(screen.getByRole("button", { name: "Add Project" }));
-    screen.getByRole("tablist", { name: "Project setup method" });
+    screen.getByRole("dialog", { name: "Add Project" });
+    screen.getByRole("button", { name: "Create new project" });
+    expect(screen.queryByText("Add from local")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Git URL" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Clone from URL" }));
     expect((screen.getByRole("textbox", { name: "Git URL" }) as HTMLInputElement).value).toBe("");
-    screen.getByText("Add from local");
   });
 
   it.each(["project", "none"] as const)("closes the modal and displays the first clone with %s grouping", async (grouping) => {
@@ -292,6 +354,7 @@ describe("background repository clones", () => {
     await submitClone(user);
     await user.click(screen.getByRole("button", { name: "Other workspace" }));
     await user.click(screen.getByRole("button", { name: "Add Project" }));
+    await user.click(screen.getByRole("button", { name: "Clone from URL" }));
     await user.type(screen.getByRole("textbox", { name: "Git URL" }), "https://github.com/next/repo.git");
     await completeClone(0);
     expect(screen.getByRole("dialog")).toBeTruthy();

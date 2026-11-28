@@ -1840,7 +1840,8 @@ export function createCodexEventMapper(
           break;
         }
 
-        const plan = Array.isArray(p?.plan) ? p.plan : [];
+        const rawPlan = p?.plan;
+        const plan = Array.isArray(rawPlan) ? rawPlan : [];
         const steps = plan.flatMap((entry) => {
           if (!entry || typeof entry !== "object") return [];
           const candidate = entry as Record<string, unknown>;
