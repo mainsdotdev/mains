@@ -839,12 +839,8 @@ final class MainsUITests: XCTestCase {
         let input = app.textViews["homeMessageInput"]
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         let welcome = app.staticTexts["homeWelcomeTitle"]
-        XCTAssertEqual(welcome.label, "What’s on your mind?")
-        let greeting = app.staticTexts["homeGreeting"]
-        XCTAssertTrue(greeting.exists)
-        XCTAssertTrue(["Morning", "Afternoon", "Evening", "Night"].contains(greeting.label))
-        XCTAssertLessThan(greeting.frame.maxY, welcome.frame.minY)
-        attachScreenshot(app, name: "Expanded Chat welcome title")
+        assertHomeWelcome(in: app)
+        attachScreenshot(app, name: "Single-line Chat welcome title")
         let inputPosition = app.coordinate(withNormalizedOffset: .zero).withOffset(
             CGVector(dx: input.frame.maxX - app.frame.minX - 8, dy: input.frame.midY - app.frame.minY))
         let restingInputBottom = input.frame.maxY
@@ -856,7 +852,6 @@ final class MainsUITests: XCTestCase {
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         let keyboardTop = keyboard.frame.minY
         XCTAssertFalse(welcome.exists)
-        XCTAssertFalse(greeting.exists)
         openSidebar(app)
         let settings = app.buttons["openSettings"]
         let search = app.buttons["sidebarSearch"]
@@ -5259,7 +5254,6 @@ final class MainsUITests: XCTestCase {
         let search = app.buttons["sidebarSearch"]
         let settings = app.buttons["openSettings"]
         let close = app.buttons["closeSidebar"]
-        let welcome = app.staticTexts["homeWelcomeTitle"]
 
         XCTAssertTrue(newChat.isHittable && codex.isSelected)
         attachScreenshot(app, name: "Sidebar new chat and utilities")
@@ -5272,8 +5266,7 @@ final class MainsUITests: XCTestCase {
         leadingEdge.press(forDuration: 0.05, thenDragTo: trailingEdge)
         XCTAssertTrue(newChat.waitForExistence(timeout: 5))
         newChat.tap()
-        XCTAssertTrue(welcome.waitForExistence(timeout: 5))
-        XCTAssertEqual(welcome.label, "What’s on your mind?")
+        assertHomeWelcome(in: app)
 
         openSidebar(app)
         let codexFrame = codex.frame
@@ -5294,7 +5287,7 @@ final class MainsUITests: XCTestCase {
         XCTAssertTrue(claude.waitForExistence(timeout: 5))
         claude.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
-        XCTAssertEqual(welcome.label, "What are we building?")
+        assertHomeWelcome(in: app)
         openSidebar(app)
         XCTAssertTrue(claude.isSelected && newChat.isHittable)
 
@@ -5328,6 +5321,7 @@ final class MainsUITests: XCTestCase {
         app.buttons["collection-fixture-kitchen"].tap()
         app.buttons["closeSidebar"].tap()
         XCTAssertTrue(app.buttons["closeSidebar"].waitForNonExistence(timeout: 5))
+        assertHomeWelcome(in: app)
         app.buttons["chooseTarget"].tap()
         let projects = targetWheel("No project", in: app)
         projects.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap()
@@ -5827,6 +5821,19 @@ final class MainsUITests: XCTestCase {
         let end = slider.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 34 + fraction * (slider.frame.width - 68), dy: slider.frame.height / 2))
         if drag { start.press(forDuration: 0.1, thenDragTo: end) }
         else { end.tap() }
+    }
+
+    private func assertHomeWelcome(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let welcome = app.staticTexts["homeWelcomeTitle"]
+        XCTAssertTrue(welcome.waitForExistence(timeout: 5), file: file, line: line)
+        let expected = switch Calendar.autoupdatingCurrent.component(.hour, from: .now) {
+        case 6..<12: "The day’s a rough draft."
+        case 12..<18: "Meanwhile, this afternoon…"
+        case 18..<22: "Welcome to the B-side."
+        default: "The night has a bonus track."
+        }
+        XCTAssertEqual(welcome.label, expected, file: file, line: line)
+        XCTAssertFalse(app.staticTexts["homeGreeting"].exists, file: file, line: line)
     }
 
     private func attachScreenshot(_ app: XCUIApplication, name: String) {

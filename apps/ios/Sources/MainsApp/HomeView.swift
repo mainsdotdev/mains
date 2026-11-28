@@ -108,47 +108,28 @@ struct HomeView: View {
             EmptyStateView(artwork: .spaces, title: "Choose a space",
                            description: Text("Open the sidebar to choose where to start."))
         } else if let space, session.isConnected, !session.homeDraft(for: space.id).hasContent {
-            ViewThatFits(in: .vertical) {
-                VStack(spacing: 8) {
-                    TimelineView(.everyMinute) { clock in
-                        Text(welcomeGreeting(at: clock.date))
-                            .font(.title3.weight(.medium).width(.expanded))
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .accessibilityIdentifier("homeGreeting")
-                    }
-                    welcomeHeading(for: space.mode)
+            TimelineView(.everyMinute) { clock in
+                ViewThatFits(in: .vertical) {
+                    Text(welcomeTitle(at: clock.date))
+                        .font(.title.weight(.medium).width(.expanded))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .frame(maxWidth: 420)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("homeWelcomeTitle")
+                    Color.clear.frame(height: 0).accessibilityHidden(true)
                 }
-                welcomeHeading(for: space.mode)
-                Color.clear.frame(height: 0).accessibilityHidden(true)
             }
             .padding(.horizontal, 24)
         }
     }
 
-    private func welcomeHeading(for mode: String) -> some View {
-        Text(welcomeTitle(for: mode))
-            .font(.title.weight(.medium).width(.expanded))
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: 420)
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityIdentifier("homeWelcomeTitle")
-    }
-
-    private func welcomeGreeting(at date: Date) -> LocalizedStringKey {
+    private func welcomeTitle(at date: Date) -> LocalizedStringKey {
         switch Calendar.autoupdatingCurrent.component(.hour, from: date) {
-        case 6..<12: "Morning"
-        case 12..<18: "Afternoon"
-        case 18..<22: "Evening"
-        default: "Night"
-        }
-    }
-
-    private func welcomeTitle(for mode: String) -> LocalizedStringKey {
-        switch mode {
-        case "developer": "What are we building?"
-        case "work": "What are we working on?"
-        default: "What’s on your mind?"
+        case 6..<12: "The day’s a rough draft."
+        case 12..<18: "Meanwhile, this afternoon…"
+        case 18..<22: "Welcome to the B-side."
+        default: "The night has a bonus track."
         }
     }
 }
