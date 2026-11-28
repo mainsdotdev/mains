@@ -31,6 +31,7 @@ import {
 } from "./user-input-broker";
 import { CHANNELS } from "@mains/contracts/channels";
 import type { ConversationSettings } from "@mains/contracts/run-settings";
+import type { StartRunHandoffPayload } from "@mains/contracts/run-handoff";
 import type { ListRunOutputsPayload, ReadRunOutputPayload, ReadRunAttachmentPayload } from "@mains/contracts/run-outputs";
 import type { AnswerAsyncQuestionsPayload, DismissAsyncQuestionsPayload } from "@mains/contracts/async-questions";
 import type { CreateRealtimeConversationPayload, RunRealtimeStartPayload, RunRealtimeStopPayload } from "@mains/contracts/realtime";
@@ -237,6 +238,8 @@ export function registerRunsIpc(): void {
     CHANNELS.runs.fork,
     handle((payload: ForkRunPayload) => runsService.forkRun(payload)),
   );
+  ipcMain.handle(CHANNELS.runs.previewHandoff, handle((runId: string) => runsService.previewHandoff(runId)));
+  ipcMain.handle(CHANNELS.runs.startHandoff, handle((payload: StartRunHandoffPayload) => runsService.startHandoff(payload)));
 
   ipcMain.handle(CHANNELS.runs.steer, handle((payload: RunSteerPayload) => runsService.steerRun(payload)));
   ipcMain.handle(CHANNELS.runs.inputStatus, handle((payload: RunInputStatusPayload) => runsService.getInputStatus(payload)));
@@ -398,6 +401,8 @@ export function unregisterRunsIpc(): void {
     CHANNELS.runs.createRealtimeConversation,
     CHANNELS.runs.stopRealtime,
     CHANNELS.runs.fork,
+    CHANNELS.runs.previewHandoff,
+    CHANNELS.runs.startHandoff,
     CHANNELS.runs.executeReview,
     CHANNELS.runs.canResume,
     CHANNELS.runs.deleteSession,

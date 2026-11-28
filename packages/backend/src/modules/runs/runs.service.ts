@@ -112,6 +112,8 @@ import {
 import { resolveAtlasPageContext } from "./run-atlas-page";
 import { emit } from "../../ipc-kit";
 import { runSessionRegistry } from "./run-session-registry";
+import { previewRunHandoff, startRunHandoff } from "./run-handoff";
+import type { StartRunHandoffPayload } from "@mains/contracts/run-handoff";
 import { assertRecordAvailable, finishRecordDeletion, isRecordTransitioning, recordKey, transitionRecord } from "../../runtime/record-lifecycle";
 import { restoreRecordStorage, stageRecordStorage } from "../../runtime/record-storage";
 import { withImageContentHashes } from "./run-image-content-hashes";
@@ -700,6 +702,12 @@ function assertRunCanRetire(runId: string): void {
 }
 
 export const runsService = {
+  previewHandoff: previewRunHandoff,
+
+  startHandoff(payload: StartRunHandoffPayload) {
+    return startRunHandoff(payload, (input) => this.executeRun(input));
+  },
+
   async createRealtimeConversation(
     payload: CreateRealtimeConversationPayload,
   ): Promise<CreateRealtimeConversationResponse> {

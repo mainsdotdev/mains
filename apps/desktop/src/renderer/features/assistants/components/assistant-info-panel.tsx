@@ -28,11 +28,6 @@ import type { AssistantAvatarState } from "../lib/assistant-avatar-activity";
 
 type EditableProfile = AssistantProfile & Pick<Assistant, "teamId" | "model" | "effort"> & AssistantRuntimeDraft;
 
-function effortLabel(effort: string) {
-  const label = formatEffortLevel(effort);
-  return label.charAt(0).toUpperCase() + label.slice(1);
-}
-
 function AssistantProfileDetails({ assistant, overview, avatarState, archiving, error, onToggleArchive }: {
   assistant: Assistant;
   overview: AssistantOverview;
@@ -144,10 +139,10 @@ function AssistantProfileDetails({ assistant, overview, avatarState, archiving, 
         disabled={isLoading || creatingTeam || !models.length} onChange={selectModel} />,
     },
     {
-      label: "Effort", value: assistant.effort ? effortLabel(assistant.effort) : "—",
+      label: "Effort", value: assistant.effort ? formatEffortLevel(assistant.effort) : "—",
       control: draft && <Select aria-label="Effort" size="sm" value={draft.effort}
-        placeholder={draft.effort ? effortLabel(draft.effort) : efforts.length ? "Select effort" : "—"}
-        options={efforts.map(value => ({ value, label: effortLabel(value) }))}
+        placeholder={draft.effort ? formatEffortLevel(draft.effort) : efforts.length ? "Select effort" : "—"}
+        options={efforts.map(value => ({ value, label: formatEffortLevel(value) }))}
         disabled={isLoading || creatingTeam || !efforts.length} onChange={effort => changeDraft({ effort })} />,
     },
   ];

@@ -1,4 +1,4 @@
-import { Archive, Close, Option, Edit } from "@/components/ui/icons";
+import { Archive, Close, Option, Edit, OpenWith } from "@/components/ui/icons";
 import type { Run } from "../types";
 import { cn } from "@/lib/cn";
 import { PROVIDER_VARIANTS, type ProviderVariant } from "@/lib/provider-variants";
@@ -10,7 +10,9 @@ import {
   Input,
 } from "@/components/ui";
 import { BaseTab } from "./base-tab";
-import { useState, useRef, useCallback, useEffect } from "react";
+import { lazy, Suspense, useState, useRef, useCallback, useEffect } from "react";
+
+const RunHandoffDialog = lazy(() => import("./run-handoff-dialog").then((module) => ({ default: module.RunHandoffDialog })));
 
 interface RunTabProps {
   run: Run;
@@ -49,6 +51,10 @@ export function TabIcon({ run, variant, isActive, live }: { run: Pick<Run, "stat
 
 export function RunTab({ run, isActive, isFirst, onClick, onClose, onArchive, onRename, title, variant = "copilot" }: RunTabProps) {
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const [isHandoffOpen, setIsHandoffOpen] = useState(false);
+  const closeHandoff = useCallback(() => setIsHandoffOpen(false), []);
+  const canHandoff = run.mode === "developer" && !!run.workspaceId && !run.isReplica;
+  const menuWidth = canHandoff ? 220 : 140;
   const [isRenaming, setIsRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const [dropdownPosition, setDropdownPosition] = useState({ x: 0, y: 0 });
@@ -68,7 +74,6 @@ export function RunTab({ run, isActive, isFirst, onClick, onClose, onArchive, on
 
     const el = (e.target as HTMLElement).closest("button") ?? (e.currentTarget as HTMLElement);
     const rect = el.getBoundingClientRect();
-    const menuWidth = 140; // matches minWidth
     const isRight = rect.right + menuWidth > window.innerWidth - 8;
     setDropdownOrigin(isRight ? "top-right" : "top-left");
     setDropdownPosition({
@@ -76,7 +81,7 @@ export function RunTab({ run, isActive, isFirst, onClick, onClose, onArchive, on
       y: rect.bottom + 4,
     });
     setIsDropdownOpen((prev) => !prev);
-  }, []);
+  }, [menuWidth]);
 
   const handleRenameStart = useCallback(() => {
     setRenameValue(title);
@@ -141,7 +146,7 @@ export function RunTab({ run, isActive, isFirst, onClick, onClose, onArchive, on
         aria-label="Run actions"
         position={dropdownPosition}
         onClose={() => setIsDropdownOpen(false)}
-        minWidth={140}
+        minWidth={menuWidth}
         origin={dropdownOrigin}
       >
         {onArchive && <DropdownMenuItem onClick={() => { setIsDropdownOpen(false); onClose(); }}>
@@ -152,11 +157,21 @@ export function RunTab({ run, isActive, isFirst, onClick, onClose, onArchive, on
           <Edit className="size-3.5" />
           <span>Rename</span>
         </DropdownMenuItem>
+        {canHandoff && <DropdownMenuItem disabled={run.status === "running" || run.status === "queued"} onClick={() => {
+          setIsDropdownOpen(false);
+          setIsHandoffOpen(true);
+        }}>
+          <OpenWith className="size-3.5" />
+          <span>Continue with another agent</span>
+        </DropdownMenuItem>}
         <DropdownMenuItem onClick={handleArchive}>
           <Archive className="size-3.5" />
           <span>Archive</span>
         </DropdownMenuItem>
       </DropdownMenu>
+      {isHandoffOpen && <Suspense fallback={null}>
+        <RunHandoffDialog sourceRunId={run.id} onClose={closeHandoff} />
+      </Suspense>}
     </>
   );
 }

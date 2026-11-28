@@ -53,6 +53,7 @@ interface ChatItemProps {
   onSelect: () => void;
   /** Opens the linked Atlas Page with this chat selected. */
   onOpenPage?: () => void;
+  onHandoff?: () => void;
   /** Reversible: the chat leaves the list but is restorable in Settings → Archive. */
   onArchive: () => void;
   /** Permanent: the run row and its turns go for good. Confirmed by the caller. */
@@ -72,6 +73,7 @@ export function ChatItem({
   isActive,
   onSelect,
   onOpenPage,
+  onHandoff,
   onArchive,
   onDelete,
   onRename,
@@ -320,6 +322,13 @@ export function ChatItem({
         >
           <Pin className="size-3.5" />
           <span>{isPinned ? "Unpin" : "Pin"}</span>
+        </DropdownMenuItem>}
+        {onHandoff && <DropdownMenuItem disabled={isLive} onClick={() => {
+          setIsMenuOpen(false);
+          onHandoff();
+        }}>
+          <OpenWith className="size-3.5" />
+          <span>Continue with another agent</span>
         </DropdownMenuItem>}
         {run.mode !== "developer" && <DropdownMenuSub
           label={

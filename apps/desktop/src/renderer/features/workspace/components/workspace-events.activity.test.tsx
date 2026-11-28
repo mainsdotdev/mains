@@ -1,11 +1,19 @@
 // @vitest-environment jsdom
 import { createRef, type RefObject } from "react";
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { configureStore } from "@reduxjs/toolkit";
+import { Provider } from "react-redux";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { CHANNELS } from "@mains/contracts/channels";
+import { ok } from "@mains/contracts/service-response";
+import { baseApi } from "@/lib/redux/api/baseApi";
+import { resetTransport, setTransport } from "@/lib/transport";
 import type { Run, RunEvent } from "../types";
 import { WorkspaceEvents } from "./workspace-events";
 
 const settings = vi.hoisted(() => ({ showToolCalls: true, showTurnChanges: false }));
+const jumpToRun = vi.hoisted(() => vi.fn());
+vi.mock("../hooks/use-jump-to-run", () => ({ useJumpToRun: () => jumpToRun }));
 vi.mock("./tools/info-group", () => ({ InfoGroup: ({ group }: { group: { events: RunEvent[] } }) => group.events.map((event) => <p key={event.id}>{event.content}</p>) }));
 vi.mock("./editor-content", () => ({ EditorContent: () => null }));
 vi.mock("./issue-tab-content", () => ({ IssueTabContent: () => null }));
@@ -36,6 +44,31 @@ const image: RunEvent = { id: "view", type: "tool_call", content: "ImageView:", 
 } };
 const props = { runs: [run], activeTab: run.id, currentEvents: [prompt, read, command], currentWorkspace: null,
   eventsEndRef: createRef<HTMLDivElement>() as RefObject<HTMLDivElement>, issueTabs: [], variant: "codex" as const };
+
+it("labels the handoff with the source provider and opens that chat", async () => {
+  const source: Run = { ...run, id: "source-run", providerId: "claude_code", status: "succeeded" };
+  const destination = { ...run, configSnapshot: { providerHandoff: { sourceRunId: source.id } } };
+  const invoke = vi.fn(async () => ok(source));
+  setTransport({ kind: "test", invoke, status: () => "connected", onStatusChange: () => () => {}, subscribe: () => () => {} });
+  const store = configureStore({ reducer: { [baseApi.reducerPath]: baseApi.reducer },
+    middleware: (getDefaultMiddleware) => getDefaultMiddleware().concat(baseApi.middleware) });
+  const view = render(<Provider store={store}><WorkspaceEvents {...props} runs={[destination]} /></Provider>);
+  try {
+    const button = await view.findByRole("button", { name: "Handoff from Claude" });
+    const providerIcon = button.querySelector('span[aria-hidden="true"] > svg');
+    const chevron = button.querySelector(":scope > svg");
+    expect(providerIcon?.parentElement?.nextElementSibling?.textContent).toBe("Claude");
+    expect(chevron?.classList.contains("rotate-90")).toBe(true);
+    fireEvent.click(button);
+    await waitFor(() => expect(jumpToRun).toHaveBeenCalledWith(source));
+    expect(invoke).toHaveBeenCalledWith(CHANNELS.runs.getById, [source.id]);
+  } finally {
+    view.unmount();
+    store.dispatch(baseApi.util.resetApiState());
+    resetTransport();
+    jumpToRun.mockClear();
+  }
+});
 
 it("starts a growing live tool group closed and shows the active command once", () => {
   const view = render(<WorkspaceEvents {...props} currentEvents={[prompt, read]} />);

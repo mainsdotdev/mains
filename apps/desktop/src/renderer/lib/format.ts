@@ -25,6 +25,6 @@ export function formatCostFromMicros(micros: number): string {
 
 /** Display label for a reasoning-effort level ("xhigh" → "Extra High"). */
 export function formatEffortLevel(level: string): string {
-  if (level === "ultracode") return "Ultracode";
-  return level === "xhigh" ? "Extra High" : level;
+  if (level === "xhigh") return "Extra High";
+  return level.charAt(0).toUpperCase() + level.slice(1);
 }

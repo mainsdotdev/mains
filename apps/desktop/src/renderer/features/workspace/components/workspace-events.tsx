@@ -1,4 +1,5 @@
 import type { Assistant } from "@mains/contracts/assistants";
+import { runHandoffSourceId } from "@mains/contracts/run-handoff";
 import type { PlanDecisionResult } from "@mains/contracts/plan-decision";
 import { Fragment, type ReactNode, RefObject, useMemo, useRef, useState, useCallback, useEffect } from "react";
 import {
@@ -66,6 +67,7 @@ import { resolveModelDisplayName } from "@/lib/model-display";
 import { Button, Text, Tooltip } from "@/components/ui";
 import { formatCostFromMicros, formatDurationMs } from "@/lib/format";
 import { ResponseFooter } from "./response-footer";
+import { RunHandoffSource } from "./run-handoff-source";
 import { PromptSuggestionChips } from "./prompt-suggestion-chips";
 import { TurnChangesCard } from "./turn-changes-card";
 import { TranscriptList, type TranscriptListRow } from "./transcript-list";
@@ -464,6 +466,7 @@ export function WorkspaceEvents({
 
   // Check if current run is still running
   const activeRun = runs.find((r) => r.id === activeTab);
+  const sourceRunId = runHandoffSourceId(activeRun?.configSnapshot);
   const [viewCache] = useState(createTranscriptViewCache);
   const transcriptView = useMemo(() => isRunTabActive ? viewCache.get(activeTab) : null, [isRunTabActive, activeTab, viewCache]);
   const { data: providerModels = [] } = useGetProviderModelsQuery(
@@ -837,6 +840,7 @@ export function WorkspaceEvents({
             {/* Keep the latest message above the orb when following the tail;
                 this padding scrolls away with history beneath the overlay. */}
             <div className={floatingChat ? "min-h-75-max-w-125 mx-auto space-y-4 pt-4 pb-0" : `min-h-75 ${CONTENT_COLUMN_WIDTH} space-y-4 pt-12 pb-24 group-has-data-voice-orb-overlay/voice-chat:pb-52 sm:group-has-data-voice-orb-overlay/voice-chat:pb-68`}>
+              {sourceRunId && <RunHandoffSource runId={sourceRunId} />}
               {(history?.hasOlder || history?.error) && (
                 <button type="button" className="block mx-auto text-secondary text-xs py-2 hover:text-primary"
                   disabled={history.loading} onClick={() => void pageHistory(history?.error ? "refresh" : "older")}>

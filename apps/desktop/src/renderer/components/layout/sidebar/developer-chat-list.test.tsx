@@ -5,7 +5,10 @@ import { Provider } from "react-redux";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CHANNELS } from "@mains/contracts/channels";
+import { setTransport, resetTransport } from "@/lib/transport";
 import type { Project, RecentRun, Workspace } from "@/lib/redux/api";
+import { baseApi } from "@/lib/redux/api/baseApi";
 import workspaceReducer from "@/lib/redux/slices/workspaceSlice";
 import appSettingsReducer from "@/lib/redux/slices/appSettingsSlice";
 
@@ -32,19 +35,27 @@ const makeChat = (id: string, title: string, workspaceId: string): RecentRun => 
 } as RecentRun);
 const gitStates = new Map([["local", { workspaceId: "local", branch: "main", pathExists: true }],
   ["tree", { workspaceId: "tree", branch: "codex/login", pathExists: true }]]);
+const scrollIntoView = Element.prototype.scrollIntoView;
 beforeEach(() => {
   state.projects = [{ id: "mains", name: "mains", rootPath: "/repo", icon: null, sortOrder: 0, isArchived: false } as Project];
   state.chats = [makeChat("review", "Review changes", "local"), makeChat("fix", "Fix login", "tree")];
   state.jump.mockReset();
   state.createWorkspace.mockReset().mockReturnValue({ unwrap: async () => ({ ...worktree, id: "created-tree" }) });
+  Element.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal("requestAnimationFrame", () => 1);
   vi.stubGlobal("cancelAnimationFrame", () => {});
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => {
+  cleanup();
+  resetTransport();
+  Element.prototype.scrollIntoView = scrollIntoView;
+  vi.unstubAllGlobals();
+});
 
 function setup(searchQuery = "") {
   const store = configureStore({ reducer: { workspace: workspaceReducer, appSettings: appSettingsReducer,
-    backends: () => ({ activeBackendId: null }) } });
+    backends: () => ({ activeBackendId: null }), [baseApi.reducerPath]: baseApi.reducer },
+    middleware: (getDefaultMiddleware) => getDefaultMiddleware().concat(baseApi.middleware) });
   function Location() {
     const location = useLocation();
     return <output aria-label="Location">{location.pathname}{location.search}</output>;
@@ -107,6 +118,57 @@ describe("developer project chat sidebar", () => {
     expect(store.getState().workspace.activeWorkspaceId).toBe("local");
     expect(store.getState().workspace.activeTab).toBe("new-run");
     expect(screen.getByRole("status", { name: "Location" }).textContent).toBe("/code/local");
+  });
+
+  it("selects the target model and effort and recovers the new chat in the same worktree", async () => {
+    let starts = 0;
+    const invoke = vi.fn().mockImplementation(async (channel: string) => {
+      if (channel === CHANNELS.runs.previewHandoff) return { success: true, data: {
+        sourceTitle: "Fix login", workspaceName: "Login", branch: "codex/login",
+        revision: "revision",
+        targets: [{ providerId: "opencode", spaceId: "opencode-space", model: null }],
+      } };
+      if (channel === CHANNELS.providers.getModels) return { success: true, data: [
+        { id: "opencode/first", displayName: "First" },
+        { id: "opencode/second", displayName: "Second", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
+      ] };
+      if (++starts === 1) throw new Error("The socket closed before replying");
+      return { success: true, data: { runId: "new-chat", workspaceId: "tree", providerId: "opencode", spaceId: "opencode-space" } };
+    });
+    setTransport({ kind: "test", invoke, status: () => "connected", onStatusChange: () => () => {}, subscribe: () => () => {} });
+    setup();
+    const row = screen.getByRole("button", { name: /^Fix login/ });
+    fireEvent.click(within(row).getByRole("button", { name: "Chat options" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Continue with another agent" }));
+    const target = await screen.findByRole("button", { name: "Target agent" });
+    expect(screen.queryByRole("textbox", { name: "Context to send" })).toBeNull();
+    expect(invoke).toHaveBeenCalledExactlyOnceWith(CHANNELS.runs.previewHandoff, ["fix"]);
+    expect(target.textContent).toContain("Choose an agent");
+    fireEvent.click(target);
+    fireEvent.click(screen.getByRole("option", { name: "OpenCode" }));
+    const model = screen.getByRole("button", { name: "Model" });
+    await waitFor(() => expect((model as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(model);
+    fireEvent.click(screen.getByRole("option", { name: /Second/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Effort" }));
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["Low", "Medium", "High", "Extra High", "Max"]);
+    fireEvent.click(screen.getByRole("option", { name: "High" }));
+    expect(screen.getByRole("textbox", { name: "Next instruction (optional)" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Continue in new chat" }));
+    const check = await screen.findByRole("button", { name: "Check handoff" });
+    expect(state.jump).not.toHaveBeenCalled();
+    const firstStart = invoke.mock.calls.at(-1);
+    fireEvent.click(check);
+    await waitFor(() => expect(state.jump).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      id: "new-chat", workspaceId: "tree", providerId: "opencode", mode: "developer",
+    })));
+    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.runs.startHandoff, [expect.objectContaining({
+      sourceRunId: "fix", targetSpaceId: "opencode-space", revision: "revision",
+      model: "opencode/second", effort: "high",
+    })]);
+    expect(invoke.mock.calls.at(-1)?.[1][0]).not.toHaveProperty("context");
+    expect(invoke.mock.calls.at(-1)?.[1][0]).not.toHaveProperty("message");
+    expect(invoke.mock.calls.at(-1)).toEqual(firstStart);
   });
 
   it("places project options before New chat and opens the project's settings without collapsing it", () => {

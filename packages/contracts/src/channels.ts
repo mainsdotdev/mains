@@ -489,6 +489,8 @@ export const CHANNELS = {
     executeReview: "runs:executeReview",
     fail: "runs:fail",
     fork: "runs:fork",
+    previewHandoff: "runs:previewHandoff",
+    startHandoff: "runs:startHandoff",
     getAll: "runs:getAll",
     listArchived: "runs:listArchived",
     listPinned: "runs:listPinned",

@@ -48,6 +48,70 @@ import type {
 // Runs Repository
 // ─────────────────────────────────────────────────────────────
 export const runsRepo = {
+  /** Foreground history only. Bounds text in SQLite before it crosses into JS. */
+  readHandoffContext(runId: string) {
+    const db = getDb();
+    return db.transaction(() => {
+      const foreground = and(
+        eq(runArtifacts.runId, runId),
+        sql`coalesce(json_extract(${runArtifacts.metadata}, '$.isFromSubagent'), 0) = 0`,
+        sql`coalesce(length(trim(${runArtifacts.content})), 0) > 0`,
+        sql`coalesce(json_extract(${runArtifacts.metadata}, '$.source'), '') NOT IN
+          ('codex_async_questions', 'assistant_assignment', 'assistant_welcome')`,
+      );
+      const firstPrompt = db.select({ text: sql<string>`substr(${runArtifacts.content}, 1, 3601)` }).from(runArtifacts)
+        .where(and(foreground, sql`${runArtifacts.kind} = 'user-prompt'`))
+        .orderBy(asc(runArtifacts.id)).limit(1).get()?.text;
+      const earlierHandoff = db.select({
+        text: sql<string | null>`substr(${runContext.content}, 1, 5001)`,
+        originalRequest: sql<string | null>`substr(json_extract(${runContext.metadata}, '$.originalRequest'), 1, 3601)`,
+      })
+        .from(runContext).where(and(eq(runContext.runId, runId), eq(runContext.kind, "note"),
+          sql`json_extract(${runContext.metadata}, '$.source') = 'provider-handoff'`))
+        .orderBy(asc(runContext.id)).limit(1).get();
+      const recent = (kind: "user-prompt" | "report") => db.select({
+        id: runArtifacts.id, timestamp: artifactHistoryTime,
+        start: sql<string>`substr(${runArtifacts.content}, 1, 3201)`,
+        end: sql<string>`CASE WHEN length(${runArtifacts.content}) > 3200 THEN substr(${runArtifacts.content}, -1600) ELSE '' END`,
+      }).from(runArtifacts).where(and(foreground, sql`${runArtifacts.kind} = ${kind}`))
+        .orderBy(desc(artifactHistoryTime), desc(runArtifacts.id)).limit(10).all()
+        .map((row) => ({ ...row, kind }));
+      const messages = [...recent("user-prompt"), ...recent("report")]
+        .sort((a, b) => a.timestamp - b.timestamp || a.id - b.id);
+      const references = db.select({ ref: sql<string>`substr(${runContext.ref}, 1, 241)` })
+        .from(runContext).where(and(eq(runContext.runId, runId), eq(runContext.kind, "file"), isNotNull(runContext.ref)))
+        .groupBy(runContext.ref).orderBy(sql`max(${runContext.id}) desc`).limit(10).all().map(({ ref }) => ref);
+      const selections = db.select({
+        ref: sql<string>`substr(${runContext.ref}, 1, 241)`,
+        text: sql<string>`substr(${runContext.content}, 1, 901)`,
+      }).from(runContext).where(and(eq(runContext.runId, runId), eq(runContext.kind, "selection"),
+        isNotNull(runContext.ref), isNotNull(runContext.content),
+        sql`json_extract(${runContext.metadata}, '$.source') IN ('editor', 'review')`))
+        .orderBy(desc(runContext.id)).limit(4).all();
+      const plan = db.select({
+        text: sql<string>`substr(json_extract(${toolCalls.input}, '$.plan'), 1, 2801)`,
+        status: sql<string>`coalesce(json_extract(${toolCalls.metadata}, '$.planStatus'), json_extract(${toolCalls.output}, '$.planStatus'), 'pending')`,
+      }).from(toolCalls).where(and(eq(toolCalls.runId, runId), isNull(toolCalls.parentToolCallId),
+        inArray(sql`lower(replace(replace(replace(${toolCalls.toolName}, '_', ''), '-', ''), ' ', ''))`, PLAN_TOOL_NAMES),
+        sql`json_type(${toolCalls.input}, '$.plan') = 'text'`))
+        .orderBy(desc(toolCalls.id)).limit(1).get();
+      const commands = db.select({
+        command: sql<string | null>`substr(coalesce(json_extract(${toolCalls.input}, '$.command'),
+          json_extract(${toolCalls.input}, '$.cmd')), 1, 401)`,
+        exitCode: sql<unknown>`coalesce(json_extract(${toolCalls.metadata}, '$.exitCode'),
+          json_extract(${toolCalls.metadata}, '$.exit_code'), json_extract(${toolCalls.output}, '$.exitCode'),
+          json_extract(${toolCalls.output}, '$.exit_code'))`,
+        status: toolCalls.status,
+        endedAt: toolCalls.endedAt,
+      }).from(toolCalls)
+        .where(and(eq(toolCalls.runId, runId), isNull(toolCalls.parentToolCallId),
+          sql`lower(${toolCalls.toolName}) IN ('bash', 'shell', 'exec_command', 'functions.exec_command')`,
+          inArray(toolCalls.status, ["done", "error", "canceled"])))
+        .orderBy(desc(toolCalls.id)).limit(30).all();
+      return { firstPrompt, earlierHandoff, messages, references, selections, plan, commands };
+    });
+  },
+
   findHistoryPage(request: ReadRunHistoryPayload): RunHistoryPage {
     const db = getDb();
     return db.transaction(() => {
@@ -959,7 +1023,7 @@ export const runsRepo = {
 // Helpers
 // ─────────────────────────────────────────────────────────────
 // Voice transcripts retain the time speech began, rather than finalization.
-const artifactHistoryTime = sql`CASE WHEN json_valid(${runArtifacts.metadata})
+const artifactHistoryTime = sql<number>`CASE WHEN json_valid(${runArtifacts.metadata})
   AND json_extract(${runArtifacts.metadata}, '$.voice') = 1
   AND json_type(${runArtifacts.metadata}, '$.voiceStartedAt') IN ('integer', 'real')
   THEN CAST(json_extract(${runArtifacts.metadata}, '$.voiceStartedAt') AS INTEGER)

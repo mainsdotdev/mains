@@ -800,6 +800,10 @@ const api = {
     getDetails: (runId: string) => ipcRenderer.invoke(CHANNELS.runs.getDetails, runId),
     getHistory: (payload: import("@mains/contracts/runs").ReadRunHistoryPayload): Promise<ServiceResponse<import("@mains/backend/modules/runs").RunHistoryPage>> =>
       ipcRenderer.invoke(CHANNELS.runs.getHistory, payload),
+    previewHandoff: (runId: string): Promise<ServiceResponse<import("@mains/contracts/run-handoff").RunHandoffPreview>> =>
+      ipcRenderer.invoke(CHANNELS.runs.previewHandoff, runId),
+    startHandoff: (payload: import("@mains/contracts/run-handoff").StartRunHandoffPayload): Promise<ServiceResponse<import("@mains/contracts/run-handoff").StartRunHandoffResponse>> =>
+      ipcRenderer.invoke(CHANNELS.runs.startHandoff, payload),
     execute: (payload: {
       clientPromptId?: string;
       accountId: string;
