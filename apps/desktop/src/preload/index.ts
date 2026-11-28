@@ -1502,6 +1502,10 @@ const api = {
   },
   // Pulse operations (scheduled work runs)
   pulse: {
+    webhookSettings: (id: string): Promise<ServiceResponse<import("@mains/contracts/pulse-webhooks").PulseWebhookSettings>> =>
+      ipcRenderer.invoke(CHANNELS.pulse.webhookSettings, id),
+    configureWebhook: (id: string, enabled: boolean): Promise<ServiceResponse<import("@mains/contracts/pulse-webhooks").PulseWebhookSettings>> =>
+      ipcRenderer.invoke(CHANNELS.pulse.configureWebhook, id, enabled),
     getAll: () => ipcRenderer.invoke(CHANNELS.pulse.getAll),
     getById: (id: string) => ipcRenderer.invoke(CHANNELS.pulse.getById, id),
     create: (accountId: string, input: unknown) =>

@@ -461,6 +461,24 @@ timer range into bounded waits and checks the actual due time before dispatch.
 Pulse calendar math still uses device-local time; automation intervals remain
 completion-based unless the user edited their next schedule during execution.
 
+**Pulse webhook**:
+One backend-owned endpoint can trigger a Pulse or Mate routine. Creation offers
+Scheduled and Webhook. Add webhook saves the routine with its schedule off and
+registers the endpoint, keeping the URL and secret in the creation form for
+copying. Registration retries reuse the saved routine. Settings for existing
+routines manage both triggers independently. Pausing the automation also pauses
+webhook launches.
+The standalone webhook relay authenticates the sender and seals the bounded event
+to the owner before persisting it in its delivery queue. Mains uses a separate,
+locally encrypted device credential for relay registration and delivery reads.
+The owner reserves a durable receipt before dispatch and supplies the event as
+reference context.
+The saved task and execution settings still own the run. A webhook never claims
+the next scheduled occurrence. Credentials, receipts and the local schedule
+setting are excluded from Bridge replication. The default relay origin lives in
+`@mains/contracts/pulse-webhooks`. Self-hosted deployments can set
+`MAINS_WEBHOOK_RELAY_URL` on the Mains backend.
+
 **host lifecycle**:
 `packages/backend/src/runtime/resource-lifecycle.ts` owns opening/ready/closing
 admission, generation retirement and a reverse-order cleanup journal shared by

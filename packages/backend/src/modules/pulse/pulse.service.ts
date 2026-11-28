@@ -9,6 +9,7 @@ import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { createHash, randomUUID } from "node:crypto";
 import { assistantsService } from "../assistants";
 import { computeRoutineNextRunAt } from "./routine-schedule";
+import { pulseWebhookService, type PulseWebhookExecution } from "./pulse-webhooks";
 import type {
   CreatePulseInput,
   CreateAssistantRoutineInput,
@@ -154,6 +155,11 @@ function scheduleNext() {
 export const pulseService = {
   start(): void {
     if (!lifecycle.start()) return;
+    pulseWebhookService.start((id, event) => {
+      if (!lifecycle.running || lifecycle.hasPending(id) || !event.current()) return;
+      event.reserve();
+      return this.executePulse(id, `pulse:${id}:webhook:${event.id}`, event);
+    });
 
     // Catch-up: any active pulse with nextRunAt in the past — fire once,
     // then re-schedule normally.
@@ -170,9 +176,9 @@ export const pulseService = {
     scheduleNext();
   },
 
-  stop(): Promise<void> {
+  async stop(): Promise<void> {
     clearNextTimer();
-    return lifecycle.stop();
+    await Promise.all([lifecycle.stop(), pulseWebhookService.stop()]);
   },
 
   // ── CRUD ──
@@ -231,7 +237,7 @@ export const pulseService = {
     const existing = pulseRepo.findById(id);
     if (!existing) throw new Error("Pulse not found");
     if ("assistantId" in input || "mode" in input) throw new Error("A pulse keeps its original assistant and mode");
-    const allowed = new Set(["workspaceId", "collectionId", "providerId", "model", "title", "prompt", "frequency", "dayOfWeek", "hour", "minute", "timezone", "thinkingMode", "effortLevel", "isActive"]);
+    const allowed = new Set(["workspaceId", "collectionId", "providerId", "model", "title", "prompt", "frequency", "dayOfWeek", "hour", "minute", "timezone", "thinkingMode", "effortLevel", "isActive", "scheduleEnabled"]);
     if (Object.keys(input).some(key => !allowed.has(key))) throw new Error("Unknown pulse setting");
     if (existing.assistantId) {
       if (input.isActive !== undefined && typeof input.isActive !== "boolean") throw new Error("Routine activity must be true or false");
@@ -262,6 +268,7 @@ export const pulseService = {
 
     // Recompute nextRunAt if any scheduling field changed
     const scheduleChanged =
+      input.scheduleEnabled !== undefined && input.scheduleEnabled !== existing.scheduleEnabled ||
       input.frequency !== undefined ||
       input.hour !== undefined ||
       input.minute !== undefined ||
@@ -280,10 +287,11 @@ export const pulseService = {
       throw new Error("workspaceId is only allowed for developer pulses");
     }
     const nextRunAt = scheduleChanged
-      ? nextTime(merged, new Date())
+      ? merged.scheduleEnabled ? nextTime(merged, new Date()) : null
       : undefined;
 
     const pulse = pulseRepo.update(id, input, nextRunAt);
+    if (input.isActive !== undefined && input.isActive !== existing.isActive) pulseWebhookService.updateAdmission(id);
     lifecycle.invalidate(id);
     scheduleNext();
     return pulse ?? null;
@@ -301,7 +309,10 @@ export const pulseService = {
   },
 
   pauseAssistantRoutines(assistantId: string): void {
-    for (const id of pulseRepo.pauseAssistantRoutines(assistantId)) lifecycle.invalidate(id);
+    for (const id of pulseRepo.pauseAssistantRoutines(assistantId)) {
+      lifecycle.invalidate(id);
+      pulseWebhookService.updateAdmission(id);
+    }
     scheduleNext();
   },
 
@@ -312,19 +323,22 @@ export const pulseService = {
 
   // ── Execution ──
 
-  async executePulse(id: string, manualTaskKey?: string): Promise<Pulse | null> {
-    return lifecycle.run(id, async (current) => {
+  async executePulse(id: string, manualTaskKey?: string, webhook?: PulseWebhookExecution): Promise<Pulse | null> {
+    return lifecycle.run(id, async (owned) => {
+      const current = () => owned() && (!webhook || webhook.current());
+      if (!current()) return null;
       assertOwnedRecord("pulses", id);
       const pulse = pulseRepo.findById(id);
       if (!pulse) throw new Error("Pulse not found");
 
       const now = new Date();
-      const nextRunAt = nextTime(pulse, now);
+      const nextRunAt = !webhook && pulse.scheduleEnabled !== false ? nextTime(pulse, now) : undefined;
+      const initialContext = webhook ? [{ kind: "note" as const, content: webhook.content, metadata: { source: "pulse-webhook" } }] : undefined;
 
       // Claim the pulse synchronously BEFORE awaiting anything so that a
       // concurrent scheduleNext()/tick() pass cannot see it as still due
       // and fire a duplicate run. (See: catch-up race in start().)
-      pulseRepo.claimNextRun(id, nextRunAt);
+      if (nextRunAt) pulseRepo.claimNextRun(id, nextRunAt);
 
       let launched = false;
       try {
@@ -342,10 +356,12 @@ export const pulseService = {
             taskKey: manualTaskKey ?? `pulse:${pulse.id}:${occurrence}`,
             title: pulse.title, prompt: pulse.prompt,
             execution: pulse.mode === "developer" ? { mode: "developer", workspaceId: pulse.workspaceId } : { mode: "work" },
-          }, undefined, () => { if (!current()) throw new Error("Routine changed before dispatch"); });
+          }, undefined, () => { if (!current()) throw new Error("Routine changed before dispatch"); },
+          initialContext ? { kind: "pulse-webhook", context: { initialContext } } : undefined);
           launched = true;
           pulseRepo.markRun(id, { lastRunAt: now, nextRunAt: current() ? nextRunAt : undefined, lastAssignmentId: task.id, lastError: null });
-          return pulseRepo.findById(id) ?? null;
+          const latest = pulseRepo.findById(id);
+          return latest && webhook ? { ...latest, lastRunId: task.workerRunId } : latest ?? null;
         }
         const settings = await appSettingsService.getSettings();
         if (!current()) return null;
@@ -385,6 +401,7 @@ export const pulseService = {
           model: pulse.model,
           goal: pulse.prompt,
           configSnapshot,
+          ...(webhook ? { reservedRunId: webhook.id, initialContext } : {}),
         });
 
         pulseRepo.markRun(id, {
@@ -400,7 +417,7 @@ export const pulseService = {
         pulseRepo.markRun(id, { lastRunAt: now, nextRunAt: current() ? nextRunAt : undefined, lastError: message });
         throw err instanceof Error ? err : new Error(message);
       } finally {
-        if (!launched && !current()) pulseRepo.releaseClaim(id, nextRunAt, pulse.nextRunAt);
+        if (nextRunAt && !launched && !current()) pulseRepo.releaseClaim(id, nextRunAt, pulse.nextRunAt);
       }
     }, scheduleNext);
   },
@@ -416,7 +433,7 @@ export const pulseService = {
     for (const pulse of due) {
       if (!current()) return;
       const latest = pulseRepo.findById(pulse.id);
-      if (!latest?.isActive || !latest.nextRunAt || latest.nextRunAt.getTime() > Date.now()) continue;
+      if (!latest?.isActive || latest.scheduleEnabled === false || !latest.nextRunAt || latest.nextRunAt.getTime() > Date.now()) continue;
       // One failing pulse must not starve the rest of the due list; the
       // failure is already recorded on the row (lastError) by executePulse.
       try {

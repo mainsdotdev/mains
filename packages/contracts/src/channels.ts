@@ -418,6 +418,8 @@ export const CHANNELS = {
     watchUpdated: "pullRequests:watchUpdated",
   },
   pulse: {
+    webhookSettings: "pulse:webhookSettings",
+    configureWebhook: "pulse:configureWebhook",
     create: "pulse:create",
     createRoutine: "pulse:createRoutine",
     delete: "pulse:delete",

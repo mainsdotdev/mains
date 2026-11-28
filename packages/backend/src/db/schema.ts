@@ -1724,6 +1724,8 @@ export const pulses = sqliteTable(
       .notNull()
       .default(true),
 
+    scheduleEnabled: integer("schedule_enabled", { mode: "boolean" }).notNull().default(true),
+
     lastRunAt: integer("last_run_at", { mode: "timestamp" }),
     nextRunAt: integer("next_run_at", { mode: "timestamp" }),
     lastRunId: text("last_run_id").references(() => runs.id, {
@@ -1751,6 +1753,30 @@ export const pulses = sqliteTable(
     check("check_pulses_minute", sql`${t.minute} BETWEEN 0 AND 59`),
   ],
 );
+
+export const pulseWebhooks = sqliteTable("pulse_webhooks", {
+  pulseId: text("pulse_id").primaryKey().notNull(),
+  id: text("id").notNull().unique(),
+  relayUrl: text("relay_url").notNull(),
+  publicKey: text("public_key").notNull(),
+  credentials: blob("credentials", { mode: "buffer" }).notNull(),
+  registered: integer("registered", { mode: "boolean" }).notNull().default(false),
+  acceptAfter: integer("accept_after").notNull(),
+});
+
+export const pulseWebhookIdentity = sqliteTable("pulse_webhook_identity", {
+  relayUrl: text("relay_url").primaryKey().notNull(),
+  token: blob("token", { mode: "buffer" }).notNull(),
+});
+
+export const pulseWebhookReceipts = sqliteTable("pulse_webhook_receipts", {
+  id: text("id").primaryKey().notNull(),
+  hookId: text("hook_id").notNull().references(() => pulseWebhooks.id, { onDelete: "cascade" }),
+  receivedAt: integer("received_at").notNull(),
+  status: text("status", { enum: ["starting", "started", "failed", "skipped", "uncertain"] }).notNull(),
+  runId: text("run_id"),
+  error: text("error"),
+}, (table) => [index("idx_pulse_webhook_receipts_hook_time").on(table.hookId, table.receivedAt)]);
 
 /** Shared transaction flag; B2's applier and capture triggers use this singleton. */
 export const bridgeState = sqliteTable("bridge_state", {

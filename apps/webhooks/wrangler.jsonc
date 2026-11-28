@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "mains-webhook-relay",
+  "account_id": "e83555d890f345869bdb6e595455af6b",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-07-30",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "hooks.mains.dev", "custom_domain": true }],
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } },
+  "d1_databases": [{
+    "binding": "WEBHOOK_DB",
+    "database_name": "mains-webhook-relay",
+    "database_id": "2c2a1325-7bef-4032-a166-78cdd07d66b1",
+    "migrations_dir": "migrations"
+  }],
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "dev": { "ip": "127.0.0.1", "port": 8791 }
+}

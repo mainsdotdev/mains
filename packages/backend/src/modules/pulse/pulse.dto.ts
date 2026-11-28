@@ -25,6 +25,7 @@ export type CreatePulseInput = {
   thinkingMode?: boolean;
   effortLevel?: string | null;
   isActive?: boolean;
+  scheduleEnabled?: boolean;
 };
 
 export type UpdatePulseInput = Partial<
@@ -44,6 +45,7 @@ export type UpdatePulseInput = Partial<
     | "thinkingMode"
     | "effortLevel"
     | "isActive"
+    | "scheduleEnabled"
   >
 >;
 

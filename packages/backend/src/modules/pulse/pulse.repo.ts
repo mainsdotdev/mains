@@ -1,6 +1,6 @@
 import { getLocalBackendId } from "../../db/backend-identity";
 import { ownedHere } from "../bridge";
-import { eq, sql, and, lte, asc, getTableColumns } from "drizzle-orm";
+import { eq, sql, and, lte, asc, getTableColumns, isNotNull } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { getDb } from "../../db/client";
 import { pulses, assistantAssignments, runs, workspaces } from "../../db/schema";
@@ -52,7 +52,7 @@ export const pulseRepo = {
     return db
       .select()
       .from(pulses)
-      .where(and(ownedHere(pulses.ownerBackendId), eq(pulses.isActive, true), lte(pulses.nextRunAt, now)))
+      .where(and(ownedHere(pulses.ownerBackendId), eq(pulses.isActive, true), eq(pulses.scheduleEnabled, true), lte(pulses.nextRunAt, now)))
       .all();
   },
 
@@ -61,7 +61,7 @@ export const pulseRepo = {
     return db
       .select()
       .from(pulses)
-      .where(and(ownedHere(pulses.ownerBackendId), eq(pulses.isActive, true)))
+      .where(and(ownedHere(pulses.ownerBackendId), eq(pulses.isActive, true), eq(pulses.scheduleEnabled, true), isNotNull(pulses.nextRunAt)))
       .orderBy(asc(pulses.nextRunAt))
       .limit(1)
       .get();
@@ -92,13 +92,14 @@ export const pulseRepo = {
         thinkingMode: input.thinkingMode ?? false,
         effortLevel: input.effortLevel ?? null,
         isActive: input.isActive ?? true,
-        nextRunAt,
+        scheduleEnabled: input.scheduleEnabled ?? true,
+        nextRunAt: input.scheduleEnabled === false ? null : nextRunAt,
       })
       .run();
     return this.findById(id)!;
   },
 
-  update(id: string, input: UpdatePulseInput, nextRunAt?: Date): Pulse | undefined {
+  update(id: string, input: UpdatePulseInput, nextRunAt?: Date | null): Pulse | undefined {
     const db = getDb();
     const updates: Record<string, any> = { ...input, updatedAt: sql`(unixepoch())` };
     if (nextRunAt !== undefined) updates.nextRunAt = nextRunAt;

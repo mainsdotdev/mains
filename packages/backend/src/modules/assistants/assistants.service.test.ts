@@ -8,7 +8,7 @@ import { createTestDb } from "../../../test/setup-db";
 import { createAccount, createProject, createProvider, createSpace, createRun, createWorkspace } from "../../../test/factories";
 import { installTestBackendRuntime } from "../../../test/backend-runtime";
 import type { DatabaseInstance } from "../../db/types";
-import { spaces, providers, appSettings, assistants as assistantProfiles, runs, pulses, workspaces } from "../../db/schema";
+import { spaces, providers, appSettings, assistants as assistantProfiles, runs, pulses, pulseWebhooks, workspaces } from "../../db/schema";
 let db: DatabaseInstance;
 vi.mock("../../db/client", () => ({ getDb: () => db }));
 vi.mock("../providers/adapters", async () => ({
@@ -32,6 +32,9 @@ import { auditBridgeSchema } from "../bridge/bridge.records";
 import { ASSISTANT_ROBOT_AVATARS, type Assistant, type AssistantAssignment } from "@mains/contracts/assistants";
 import { createCodexRequestBroker } from "../providers/adapters/codex/codex-request-broker";
 import { pulseService } from "../pulse";
+import { pulseWebhookService } from "../pulse/pulse-webhooks";
+import { makePulseWebhookKey, sealPulseWebhook } from "@mains/contracts/pulse-webhook-crypto";
+import { PULSE_WEBHOOK_TTL_MS, type PulseWebhookDelivery } from "@mains/contracts/pulse-webhooks";
 import { pullRequestsService } from "../pullRequests";
 import { dispatchMainsTool, toClaudeTools } from "../providers/adapters/mains-tools.registry";
 import type { WorkRunRealtimeRequest } from "../../../shared/adapter.types";
@@ -88,6 +91,7 @@ afterEach(async () => {
     cleanup();
     rmSync(root, { recursive: true, force: true });
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
 });
 
 describe("Mate voice conversations", () => {
@@ -415,6 +419,89 @@ describe("scheduled assistant routines", () => {
     const routine = (assistant: Assistant, input: Record<string, unknown> = {}) => pulseService.createRoutine("default", assistant.id, {
         title: "Morning release check", prompt: "Check the release and report findings with evidence.",
         frequency: "daily", hour: 9, minute: 0, timezone: "Europe/Istanbul", ...input,
+    });
+
+    it("registers and dispatches Pulse and Mate webhooks without signing in to Bridge", async () => {
+        const mate = await makeAssistant("Webhook Mate");
+        const mateRoutine = routine(mate, { scheduleEnabled: false });
+        const pulse = pulseService.create("default", { mode: "work", providerId: "codex", model: "test-model",
+            title: "Webhook Pulse", prompt: "Check the deployment", frequency: "daily", hour: 9, minute: 0, timezone: "UTC" });
+        const queued: PulseWebhookDelivery[] = [];
+        vi.stubEnv("MAINS_WEBHOOK_RELAY_URL", "https://hooks.example.test");
+        const request = vi.fn<typeof fetch>(async (input, init) => {
+            const url = new URL(String(input)), path = url.pathname.split("/").at(-1)!;
+            expect(url.origin).toBe("https://hooks.example.test");
+            if (init?.method === "PUT") {
+                const body = JSON.parse(String(init.body)) as { publicKey: string };
+                const receivedAt = Date.now();
+                const delivery = { id: randomUUID(), hookId: path, receivedAt, expiresAt: receivedAt + PULSE_WEBHOOK_TTL_MS };
+                queued.push({ ...delivery, ciphertext: await sealPulseWebhook(body.publicKey, delivery,
+                    JSON.stringify({ eventId: "external-42", event: "release.ready", data: { build: 42 } })) });
+            }
+            // Keep returning the same event, as if the first acknowledgment was lost.
+            return Response.json(path === "deliveries" && init?.method === "GET" ? { deliveries: [...queued] } : { ok: true });
+        });
+        vi.spyOn(globalThis, "fetch").mockImplementation(request);
+        assistantWork.start();
+        expect(pulseWebhookService.settings(pulse.id)).toMatchObject({ available: true, webhook: null });
+        const [normalSettings, mateSettings] = await Promise.all([pulseWebhookService.configure(pulse.id, true), pulseWebhookService.configure(mateRoutine.id, true)]);
+        expect(normalSettings.webhook).toMatchObject({ url: expect.stringMatching(/^https:\/\/hooks\.example\.test\/hooks\/pulse\//), secret: expect.stringMatching(/^[\w-]{43}$/), registered: true });
+        expect(mateSettings.webhook?.secret).not.toBe(normalSettings.webhook?.secret);
+        const deviceHeaders = request.mock.calls.filter(([, init]) => init?.method === "PUT")
+            .map(([, init]) => new Headers(init?.headers).get("Authorization"));
+        expect(deviceHeaders).toHaveLength(2);
+        expect(deviceHeaders[0]).toMatch(/^Bearer [\w-]{43}$/);
+        expect(new Set(deviceHeaders).size).toBe(1);
+        expect(deviceHeaders).not.toContain(`Bearer ${normalSettings.webhook?.secret}`);
+        expect(deviceHeaders).not.toContain(`Bearer ${mateSettings.webhook?.secret}`);
+        await vi.waitFor(() => {
+            expect(pulseWebhookService.settings(pulse.id).lastDelivery?.status).toBe("started");
+            expect(pulseWebhookService.settings(mateRoutine.id).lastDelivery?.status).toBe("started");
+        }, { timeout: 5_000 });
+        const pulseRun = pulseWebhookService.settings(pulse.id).lastDelivery!.runId!;
+        const mateRun = pulseWebhookService.settings(mateRoutine.id).lastDelivery!.runId!;
+        await Promise.all([settled(pulseRun), settled(mateRun)]);
+        expect(pulseService.getById(pulse.id)?.nextRunAt).toEqual(pulse.nextRunAt);
+        expect(pulseService.getById(mateRoutine.id)?.nextRunAt).toBeNull();
+        expect(await runsService.getRunById(pulseRun)).toMatchObject({ goal: pulse.prompt, model: pulse.model });
+        expect(await runsService.getRunById(mateRun)).toMatchObject({ assistantId: mate.id, model: mate.model });
+        for (const id of [pulseRun, mateRun]) {
+            expect(driver.calls.createSession.find((call) => call.runId === id)?.context).toEqual(expect.arrayContaining([
+                expect.objectContaining({ kind: "note", content: expect.stringContaining('"event": "release.ready"') }),
+            ]));
+        }
+        const acknowledgements = () => request.mock.calls.filter(([url, init]) => String(url).endsWith("/deliveries") && init?.method === "POST");
+        await vi.waitFor(() => expect(acknowledgements().length).toBeGreaterThan(0));
+        await pulseWebhookService.configure(pulse.id, true);
+        await vi.waitFor(() => expect(acknowledgements().length).toBeGreaterThan(1));
+        expect(driver.calls.createSession.filter((call) => [pulseRun, mateRun].includes(call.runId))).toHaveLength(2);
+        expect(assistantsRepo.assignments("default").filter((item) => item.toAssistantId === mate.id)).toHaveLength(1);
+    }, 15_000);
+
+    it("registers an earlier webhook on the current relay with separate device credentials for each origin", async () => {
+        const mate = await makeAssistant("Migrated webhook");
+        const pulse = routine(mate, { scheduleEnabled: false });
+        const legacyOrigin = "https://bridge.example.test";
+        const { publicKey, privateKey } = await makePulseWebhookKey();
+        const secret = "a".repeat(43), hookId = "b".repeat(22);
+        db.insert(pulseWebhooks).values({ pulseId: pulse.id, id: hookId, relayUrl: legacyOrigin, registered: false,
+            publicKey, credentials: Buffer.from(JSON.stringify({ secret, privateKey })), acceptAfter: Date.now() }).run();
+        const request = vi.fn<typeof fetch>(async (input, init) => {
+            expect(String(input)).not.toContain(legacyOrigin);
+            return Response.json(init?.method === "GET" ? { deliveries: [] } : { ok: true });
+        });
+        vi.spyOn(globalThis, "fetch").mockImplementation(request);
+        vi.stubEnv("MAINS_WEBHOOK_RELAY_URL", "https://hooks.example.test");
+        expect(pulseWebhookService.settings(pulse.id).webhook?.registered).toBe(false);
+        const first = await pulseWebhookService.configure(pulse.id, true);
+        expect(first.webhook).toEqual({ url: `https://hooks.example.test/hooks/pulse/${hookId}`, secret, registered: true });
+        vi.stubEnv("MAINS_WEBHOOK_RELAY_URL", "https://self-hosted.example.test");
+        const second = await pulseWebhookService.configure(pulse.id, true);
+        expect(second.webhook).toEqual({ url: `https://self-hosted.example.test/hooks/pulse/${hookId}`, secret, registered: true });
+        const tokens = request.mock.calls.filter(([, init]) => init?.method === "PUT")
+            .map(([, init]) => new Headers(init?.headers).get("Authorization"));
+        expect(tokens).toHaveLength(2);
+        expect(tokens[0]).not.toBe(tokens[1]);
     });
 
     it("creates a scheduled assignment through the assistant's frozen profile and exposes its chat and report", async () => {

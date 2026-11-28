@@ -16,6 +16,7 @@ function validEffort(providerId: string, level: unknown): boolean {
 }
 
 export function validateCreate(input: CreatePulseInput): string | null {
+  if (input.scheduleEnabled !== undefined && typeof input.scheduleEnabled !== "boolean") return "Invalid schedule setting";
   if (input.mode !== undefined && !isModeId(input.mode)) {
     return `Invalid mode: ${input.mode}`;
   }
@@ -62,6 +63,7 @@ export function validateCreate(input: CreatePulseInput): string | null {
 
 /** Validate the merged settings so an effort-only patch uses the saved provider. */
 export function validateUpdate(input: UpdatePulseInput & { providerId: string }): string | null {
+  if (input.scheduleEnabled !== undefined && typeof input.scheduleEnabled !== "boolean") return "Invalid schedule setting";
   if (input.frequency !== undefined && !FREQUENCIES.includes(input.frequency)) {
     return `Invalid frequency: ${input.frequency}`;
   }

@@ -184,7 +184,7 @@ function PulseRow({
   const [runPulseNow, { isLoading: isRunning }] = useRunPulseNowMutation();
   const status = describePulseStatus(pulse, now);
   const statusStyle = PULSE_STATUS[status.state];
-  const schedule = formatSchedule({
+  const schedule = pulse.scheduleEnabled === false ? "Schedule off" : formatSchedule({
     frequency: pulse.frequency,
     hour: pulse.hour,
     minute: pulse.minute,

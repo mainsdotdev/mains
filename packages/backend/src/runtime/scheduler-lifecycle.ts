@@ -10,6 +10,7 @@ export function createSchedulerLifecycle<T>() {
   function cancel(key: string) { clearTimeout(timers.get(key)?.handle); timers.delete(key); }
   return {
     get running() { return phase === "running"; },
+    hasPending(id: string) { return pending.has(id); },
     capture() { const revision = generation; return () => phase === "running" && generation === revision; },
     retryAt(id: string) { return retries.get(id)?.at ?? 0; },
     start() { if (phase === "running") return false; phase = "running"; generation++; stopping = undefined; return true; },

@@ -1,8 +1,9 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   Button,
   Input,
   Textarea,
+  Toggle,
   WizardModal,
   toast,
   useWizard,
@@ -34,6 +35,12 @@ import type { PulseTemplate } from "../templates";
 import type { ModeId } from "../../../../shared/modes";
 import { useModeConfig } from "@/hooks/use-mode-config";
 import { Clock } from "@/components/ui/icons/space";
+import { PulseWebhookSettings, PulseWebhookSetup } from "./pulse-webhook-settings";
+import { PulseTriggerPicker } from "./pulse-trigger-picker";
+import { useCreatePulseWebhook } from "../hooks/use-create-pulse-webhook";
+import { appApi, getTransport } from "@/lib/transport";
+import { extractErrorMessage } from "@/lib/extract-error-message";
+import { useJumpToRun } from "@/features/workspace/hooks/use-jump-to-run";
 
 type PulseWizardData = PulseFormState;
 
@@ -60,11 +67,45 @@ function buildInitialData(
 // Single-step body: title + prompt textarea + bottom toolbar + footer
 // ─────────────────────────────────────────────────────────────
 
-function PulseStep({ isEditing }: { isEditing: boolean }) {
+function PulseStep({ pulseId, accountId, onOpenChat }: { pulseId?: string; accountId?: string; onOpenChat(runId: string): void }) {
   const ctx = useWizard<PulseWizardData>();
   const { data, setData } = ctx;
+  const [createPulse] = useCreatePulseMutation();
+  const [updatePulse] = useUpdatePulseMutation();
+  const [failure, setFailure] = useState("");
+  const create = () => createPulse({ accountId: accountId!, input: formToCreateInput(data) }).unwrap();
+  const setup = useCreatePulseWebhook(create);
+  const isWebhookCreation = !pulseId && !data.scheduleEnabled;
+  const canSubmit = !!accountId && isPulseFormValid(data) && setup.sameBackend;
 
-  const canSubmit = isPulseFormValid(data);
+  async function submit() {
+    if ((!setup.saved && !canSubmit) || ctx.isSubmitting) return;
+    ctx.setIsSubmitting(true);
+    setFailure("");
+    try {
+      if (setup.saved || isWebhookCreation) {
+        await setup.addWebhook();
+        return;
+      }
+      if (pulseId) {
+        const { mode: _mode, isActive: _active, ...input } = formToCreateInput(data);
+        await updatePulse({ id: pulseId, input }).unwrap();
+      } else {
+        await create();
+      }
+      toast.success(pulseId ? "Pulse updated" : "Pulse created");
+      ctx.close();
+    } catch (error) {
+      setFailure(extractErrorMessage(error, "Could not save the Pulse."));
+    } finally {
+      ctx.setIsSubmitting(false);
+    }
+  }
+
+  if (setup.saved) return <PulseWebhookSetup webhook={setup.webhook} busy={setup.busy} error={setup.error}
+    canRetry={setup.sameBackend} onRetry={() => void submit()} onClose={ctx.close} />;
+
+  const error = isWebhookCreation || !setup.sameBackend ? setup.error : failure;
 
   return (
     <div className="-m-2">
@@ -73,15 +114,20 @@ function PulseStep({ isEditing }: { isEditing: boolean }) {
         variant="bare"
         type="text"
         value={data.title}
+        disabled={ctx.isSubmitting}
         onChange={(e) => setData({ title: e.target.value })}
         placeholder="Automation title"
         aria-label="Automation title"
         className="w-full bg-transparent outline-none  text-primary-900 dark:text-primary-100 placeholder-primary-500 mb-3"
       />
 
+      {!pulseId && <div className="mb-3">
+        <PulseTriggerPicker scheduleEnabled={data.scheduleEnabled} disabled={ctx.isSubmitting} onChange={(scheduleEnabled) => setData({ scheduleEnabled })} />
+      </div>}
+
       {/* Selection pills — developer pulses target a workspace, work/chat
           pulses an optional collection (sources travel with it). */}
-      <div className="flex items-center -mx-2 flex-wrap mb-3">
+      <fieldset disabled={ctx.isSubmitting} className="flex min-w-0 items-center -mx-2 flex-wrap mb-3">
         {data.mode === "developer" ? (
           <WorkspacePicker
             value={data.workspaceId}
@@ -93,7 +139,7 @@ function PulseStep({ isEditing }: { isEditing: boolean }) {
             onChange={(id) => setData({ collectionId: id })}
           />
         )}
-        <SchedulePicker
+        {data.scheduleEnabled && <SchedulePicker
           frequency={data.frequency}
           hour={data.hour}
           minute={data.minute}
@@ -106,7 +152,7 @@ function PulseStep({ isEditing }: { isEditing: boolean }) {
               dayOfWeek: next.dayOfWeek,
             })
           }
-        />
+        />}
         <ProviderPicker
           value={data.providerId}
           mode={data.mode}
@@ -138,19 +184,23 @@ function PulseStep({ isEditing }: { isEditing: boolean }) {
             })
           }
         />
-      </div>
-
-      {/* Divider */}
+      </fieldset>
 
       {/* Prompt / description */}
       <Textarea
         variant="bare"
         value={data.prompt}
+        disabled={ctx.isSubmitting}
         onChange={(e) => setData({ prompt: e.target.value })}
         placeholder="Add prompt e.g. look for crashes in $sentry"
         aria-label="Automation prompt"
-        className="w-full h-64 py-4 bg-transparent outline-none resize-none text-sm text-primary-900 dark:text-primary-100 placeholder-primary-400 dark:placeholder-primary-700"
+        className={`w-full ${pulseId || isWebhookCreation ? "h-36" : "h-64"} py-4 bg-transparent outline-none resize-none text-sm text-primary-900 dark:text-primary-100 placeholder-primary-400 dark:placeholder-primary-700`}
       />
+      {pulseId && <>
+        <Toggle label="Scheduled runs" enabled={data.scheduleEnabled} disabled={ctx.isSubmitting} onChange={(scheduleEnabled) => setData({ scheduleEnabled })} />
+        <PulseWebhookSettings pulseId={pulseId} disabled={ctx.isSubmitting} onOpenChat={onOpenChat} />
+      </>}
+      {error && <p role="alert" className="pb-1 text-sm text-danger">{error}</p>}
 
       {/* Footer */}
       <div className="flex items-center justify-end gap-2 pt-3">
@@ -165,11 +215,11 @@ function PulseStep({ isEditing }: { isEditing: boolean }) {
         <Button
           type="button"
           variant="primary"
-          onClick={ctx.goNext}
-          disabled={!canSubmit}
+          onClick={() => void submit()}
+          disabled={!canSubmit || ctx.isSubmitting}
           isLoading={ctx.isSubmitting}
         >
-          {isEditing ? "Save" : "Create"}
+          {pulseId ? "Save" : isWebhookCreation ? "Add webhook" : "Create"}
         </Button>
       </div>
     </div>
@@ -188,9 +238,8 @@ export function PulseModal({
 }: PulseModalProps) {
   const { data: account } = useGetAccountQuery();
   const { mode } = useModeConfig();
-  const [createPulse] = useCreatePulseMutation();
-  const [updatePulse] = useUpdatePulseMutation();
   const isEditing = !!pulse;
+  const jumpToRun = useJumpToRun();
 
   // Remount the wizard when target identity changes so initialData is honored.
   const wizardKey = pulse?.id ?? initialTemplate?.id ?? "new";
@@ -206,26 +255,19 @@ export function PulseModal({
         id: "pulse",
         title: isEditing ? "Edit automation" : "New pulse",
         titleIcon: <Clock className="size-5.5! text-primary-900 dark:text-primary-100" />,
-        render: () => <PulseStep isEditing={isEditing} />,
+        render: () => <PulseStep pulseId={pulse?.id} accountId={account?.id} onOpenChat={(runId) => {
+          const transport = getTransport();
+          void appApi.runs.getById(runId).then((result) => {
+            if (getTransport() !== transport) return;
+            if (!result.success || !result.data) { toast.error("The webhook chat is unavailable."); return; }
+            onClose();
+            return jumpToRun(result.data);
+          }).catch(() => toast.error("Could not open the webhook chat."));
+        }} />,
       },
     ],
-    [isEditing],
+    [isEditing, pulse?.id, account?.id, jumpToRun, onClose],
   );
-
-  const handleComplete = async (data: PulseWizardData) => {
-    if (!account?.id) return;
-    const input = formToCreateInput(data);
-    if (pulse) {
-      // Mode is create-only; the rest of the shape is editable.
-      const { mode: _mode, ...updateInput } = input;
-      await updatePulse({ id: pulse.id, input: updateInput }).unwrap();
-      toast.success("Pulse updated");
-    } else {
-      await createPulse({ accountId: account.id, input }).unwrap();
-      toast.success("Pulse created");
-    }
-    onClose();
-  };
 
   return (
     <WizardModal<PulseWizardData>
@@ -236,7 +278,6 @@ export function PulseModal({
       }}
       steps={steps}
       initialData={initialData}
-      onComplete={handleComplete}
       className="max-w-4xl"
     />
   );

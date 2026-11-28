@@ -15,6 +15,7 @@ import { pullRequestsService } from "../pullRequests";
 
 type AssignmentSource =
     | { kind: "mention"; contextId: number; promptId: string; context: AssistantMessageContext }
+    | { kind: "pulse-webhook"; context: AssistantMessageContext }
     | { kind: "pull-request"; review: AssistantPullRequestContext; context: AssistantMessageContext };
 
 function reviewDedupeKey(assistantId: string, key: string, revision: PrRevision) {

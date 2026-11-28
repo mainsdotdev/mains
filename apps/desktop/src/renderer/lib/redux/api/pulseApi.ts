@@ -28,6 +28,7 @@ export interface Pulse {
   thinkingMode: boolean;
   effortLevel: string | null;
   isActive: boolean;
+  scheduleEnabled?: boolean;
   lastRunAt: Date | null;
   nextRunAt: Date | null;
   lastRunId: string | null;
@@ -53,6 +54,7 @@ export interface CreatePulseInput {
   thinkingMode?: boolean;
   effortLevel?: string | null;
   isActive?: boolean;
+  scheduleEnabled?: boolean;
 }
 
 // `mode` is create-only — a pulse's mode is its execution shape, not a
