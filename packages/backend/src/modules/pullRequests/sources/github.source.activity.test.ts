@@ -15,6 +15,27 @@ const result = (key: string, nodes: unknown[]) => ({ repository: { pullRequest: 
 
 beforeEach(() => graphql.mockReset());
 
+it("reads a watch's CI status and paginates only submitted reviews", async () => {
+  const page = (nodes: unknown[], endCursor: string | null) => ({ repository: { pullRequest: {
+    title: "Release", state: "OPEN", headRefOid: "head",
+    commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE" } } }] },
+    timelineItems: { nodes, pageInfo: { hasNextPage: !!endCursor, endCursor } },
+  } } });
+  graphql.mockResolvedValueOnce(page([
+    { id: "one", submittedAt: at, author: actor },
+    { id: "draft", submittedAt: null, author: actor },
+  ], "next")).mockResolvedValueOnce(page([{ id: "two", submittedAt: at, author: null }], null));
+  const signal = new AbortController().signal;
+
+  await expect(source().getWatchSnapshot(ref, at, signal)).resolves.toEqual({
+    title: "Release", state: "open", headOid: "head", ciFailed: true,
+    reviews: [{ id: "one", submittedAt: at, author: actor.login }, { id: "two", submittedAt: at, author: null }],
+  });
+  expect(graphql).toHaveBeenNthCalledWith(2, expect.stringContaining("itemTypes: [PULL_REQUEST_REVIEW]"), {
+    ...ref, since: at, after: "next", request: { signal },
+  });
+});
+
 describe("GitHub PR commit and activity pages", () => {
   it("loads older commit pages and preserves unsigned authors and canonical URLs", async () => {
     graphql.mockResolvedValue(result("commits", [null, { commit: {

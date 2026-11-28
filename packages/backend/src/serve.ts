@@ -78,6 +78,7 @@ import {
 import {
   registerPullRequestsIpc,
   unregisterPullRequestsIpc,
+  pullRequestWatchService,
 } from "./modules/pullRequests";
 import { imageProxyService } from "./modules/imageProxy/imageProxy.service";
 import {
@@ -247,11 +248,12 @@ export function startBackendServer(options: ServeOptions = {}): Promise<BackendS
     scope.defer(() => wsHost.close());
     scope.defer(async () => { await Promise.all([shutdownWorkspaceIntakes(), shutdownRecordLifecycles(), shutdownGitFlow(), shutdownFileWrites(), shutdownWorkspaceDiffs(), shutdownConnections(), shutdownSourceSync(), shutdownUserDecisions(), shutdownAtlasBookmarks()]); });
     scope.assertActive();
-    scope.defer(async () => { await Promise.all([automationsService.stop(), pulseService.stop()]); });
+    scope.defer(async () => { await Promise.all([automationsService.stop(), pulseService.stop(), pullRequestWatchService.stop()]); });
     scope.defer(() => assistantWork.stop());
     assistantWork.start();
     automationsService.start();
     pulseService.start();
+    pullRequestWatchService.start();
     console.log(`[serve] mains backend listening on ws://${host}:${wsHost.port}`);
     if (webRoot) console.log(`[serve] web UI ready at http://${host}:${wsHost.port}/ (serving ${webRoot})`);
     else console.log("[serve] web UI disabled — no renderer build found. Run `npm run build:web` first.");

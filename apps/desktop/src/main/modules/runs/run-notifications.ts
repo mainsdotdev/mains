@@ -1,4 +1,7 @@
-import { Notification } from "electron";
+import { Notification, type NotificationConstructorOptions } from "electron";
+import { registerEventSink } from "@mains/backend/ipc-kit/event-bus";
+import { CHANNELS } from "@mains/contracts/channels";
+import type { PrWatchEvent } from "@mains/contracts/pull-requests";
 import { requestWindow } from "../../windows";
 import {
   describeApprovalNotification,
@@ -25,7 +28,7 @@ import {
  * ones are held here, newest few only.
  */
 
-const MAX_RETAINED_FINISHED = 20;
+const MAX_RETAINED_NOTIFICATIONS = 20;
 const retainedFinished: Notification[] = [];
 
 async function findRun(runId: string): Promise<RunResponse | null> {
@@ -40,7 +43,7 @@ async function findRun(runId: string): Promise<RunResponse | null> {
  * Bring the window forward on a run — from a notification, or the menu bar.
  * An unknown run still brings the window up; there is just nothing to open.
  */
-export async function openRunInWindow(runId: string): Promise<void> {
+export async function openRunInWindow(runId: string, options?: { localBackend: true }): Promise<void> {
   const run = await findRun(runId);
   if (!run) {
     requestWindow({ kind: "navigate", path: "/code" });
@@ -48,6 +51,7 @@ export async function openRunInWindow(runId: string): Promise<void> {
   }
   requestWindow({
     kind: "openRun",
+    ...options,
     run: {
       runId: run.id,
       workspaceId: run.workspaceId,
@@ -55,6 +59,7 @@ export async function openRunInWindow(runId: string): Promise<void> {
       spaceId: run.spaceId,
       providerId: run.providerId,
       mode: run.mode,
+      assistantId: run.assistantId,
     },
   });
 }
@@ -106,25 +111,51 @@ export async function showApprovalNotification(
   return { close: () => notification.close() };
 }
 
-export function showRunFinishedNotification(runId: string, status: string): void {
+function showClickableNotification(
+  options: NotificationConstructorOptions, retained: Notification[], open: () => void,
+): void {
   if (!Notification.isSupported()) return;
-  const succeeded = status === "succeeded";
-  const notification = new Notification({
-    title: succeeded ? "Run Completed" : "Run Failed",
-    body: succeeded ? "Run finished successfully" : "Run failed",
-  });
+  const notification = new Notification(options);
   const release = () => {
-    const index = retainedFinished.indexOf(notification);
-    if (index >= 0) retainedFinished.splice(index, 1);
+    const index = retained.indexOf(notification);
+    if (index >= 0) retained.splice(index, 1);
   };
   notification.on("click", () => {
     release();
-    void openRunInWindow(runId);
+    open();
   });
   notification.on("close", release);
-  retainedFinished.push(notification);
-  if (retainedFinished.length > MAX_RETAINED_FINISHED) retainedFinished.shift();
+  notification.on("failed", release);
+  retained.push(notification);
+  if (retained.length > MAX_RETAINED_NOTIFICATIONS) retained.shift();
   notification.show();
+}
+
+export function showRunFinishedNotification(runId: string, status: string): void {
+  const succeeded = status === "succeeded";
+  showClickableNotification({
+    title: succeeded ? "Run Completed" : "Run Failed",
+    body: succeeded ? "Run finished successfully" : "Run failed",
+  }, retainedFinished, () => void openRunInWindow(runId));
+}
+
+export function startPullRequestNotifications(): () => void {
+  const retained: Notification[] = [];
+  const unregister = registerEventSink({
+    kind: "pull-request-notifications",
+    send(channel, payload) {
+      if (channel !== CHANNELS.pullRequests.watchUpdated) return;
+      const notification = (payload as PrWatchEvent).notification;
+      if (!notification) return;
+      const { runId, title, body } = notification;
+      showClickableNotification({ title, body }, retained, () => void openRunInWindow(runId, { localBackend: true }));
+    },
+  });
+  return () => {
+    unregister();
+    for (const notification of [...retained]) notification.close();
+    retained.length = 0;
+  };
 }
 
 export function createElectronRunNotificationSink(): RunNotificationSink {

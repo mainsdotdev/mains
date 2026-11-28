@@ -410,7 +410,7 @@ function toPrState(state: GraphQlPullRequestNode["state"]): PrState {
   return "open";
 }
 
-function toCiStatus(node: GraphQlPullRequestNode): PrCiStatus {
+function toCiStatus(node: Pick<GraphQlPullRequestNode, "commits">): PrCiStatus {
   const rollup = node.commits?.nodes?.[0]?.commit?.statusCheckRollup;
   if (!rollup) return "none";
   switch (rollup.state) {
@@ -630,6 +630,58 @@ export function createGithubPrSource(options: { token: string }): PrSource {
     getCommits(ref, page) { return readPrCommits(octokit, ref, page); },
 
     getActivity(ref, page, filter) { return readPrActivity(octokit, ref, page, filter); },
+
+    async getWatchSnapshot(ref, since, signal) {
+      type Review = { id: string; submittedAt: string | null; author: { login: string } | null };
+      type WatchNode = {
+        title: string;
+        state: GraphQlPullRequestNode["state"];
+        headRefOid: string;
+        commits: GraphQlPullRequestNode["commits"];
+        timelineItems: {
+          nodes: (Review | null)[];
+          pageInfo: { hasNextPage: boolean; endCursor: string | null };
+        };
+      };
+      const reviews: Awaited<ReturnType<PrSource["getWatchSnapshot"]>>["reviews"] = [];
+      const cursors = new Set<string>();
+      let after: string | null = null;
+      let snapshot: Omit<Awaited<ReturnType<PrSource["getWatchSnapshot"]>>, "reviews"> | undefined;
+
+      do {
+        const response: { repository: { pullRequest: WatchNode | null } | null } = await octokit.graphql(`
+          query PrWatch($owner: String!, $repo: String!, $number: Int!, $since: DateTime!, $after: String) {
+            repository(owner: $owner, name: $repo) {
+              pullRequest(number: $number) {
+                title state headRefOid
+                commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+                timelineItems(first: 100, since: $since, after: $after, itemTypes: [PULL_REQUEST_REVIEW]) {
+                  nodes { ... on PullRequestReview { id submittedAt author { login } } }
+                  pageInfo { hasNextPage endCursor }
+                }
+              }
+            }
+          }`, { owner: ref.owner, repo: ref.repo, number: ref.number, since, after, request: { signal } });
+        const pr: WatchNode | null | undefined = response.repository?.pullRequest;
+        if (!pr) throw new Error("Pull request not found");
+        snapshot ??= {
+          title: pr.title, state: toPrState(pr.state), headOid: pr.headRefOid,
+          ciFailed: toCiStatus(pr) === "failing",
+        };
+        for (const review of pr.timelineItems.nodes) {
+          if (review?.submittedAt) reviews.push({
+            id: review.id, submittedAt: review.submittedAt, author: review.author?.login ?? null,
+          });
+        }
+        const { hasNextPage, endCursor } = pr.timelineItems.pageInfo;
+        if (hasNextPage && (!endCursor || cursors.has(endCursor))) {
+          throw new Error("GitHub did not provide the next submitted reviews page");
+        }
+        after = hasNextPage ? endCursor : null;
+        if (after) cursors.add(after);
+      } while (after);
+      return { ...snapshot, reviews };
+    },
 
     async getReviewDetails(ref) {
       const response = await octokit.graphql<{

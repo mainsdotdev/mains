@@ -118,6 +118,7 @@ export const baseApi = createApi({
     'ProjectSignals',
     'PullRequests',
     'PullRequestDetail',
+    'PullRequestWatch',
   ],
   endpoints: () => ({}),
 });

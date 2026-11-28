@@ -1479,6 +1479,10 @@ const api = {
       ipcRenderer.invoke(CHANNELS.pullRequests.getActivity, input),
     getDiff: (input: unknown) =>
       ipcRenderer.invoke(CHANNELS.pullRequests.getDiff, input),
+    getWatch: (input: unknown) =>
+      ipcRenderer.invoke(CHANNELS.pullRequests.getWatch, input),
+    setWatch: (input: unknown) =>
+      ipcRenderer.invoke(CHANNELS.pullRequests.setWatch, input),
     merge: (input: unknown) =>
       ipcRenderer.invoke(CHANNELS.pullRequests.merge, input),
     markReady: (input: unknown) =>

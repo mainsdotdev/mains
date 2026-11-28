@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  useGetPrDetailQuery, useGetPrAvailabilityQuery,
+  useGetPrDetailQuery, useGetPrAvailabilityQuery, useGetPrWatchQuery, useSetPrWatchMutation,
   pullRequestsApi, pullRequestDetailTag,
   type PrMergeMethod, type PrRefInput, type PullRequestSummary,
 } from "@/lib/redux/api/pullRequestsApi";
@@ -9,13 +9,14 @@ import {
   Body, Button, DropdownWrapper, getSegmentedTabId, Heading3,
   SegmentedTabs, SendButton, Text, Textarea, toast,
 } from "@/components/ui";
-import { Branch, ArrowUp, Check, External, Link, PullRequest, Refresh } from "@/components/ui/icons";
+import { Bell, Branch, ArrowUp, Check, External, Link, PullRequest, Refresh } from "@/components/ui/icons";
 import { useClickOutside } from "@/hooks/use-click-outside";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { formatDate } from "@/lib/format-date";
+import { extractErrorMessage } from "@/lib/extract-error-message";
 import { warmDiffHighlighter } from "@/lib/diff-highlighter";
 import { useAppDispatch } from "@/lib/redux/hooks";
-import { onTransportChange } from "@/lib/transport";
+import { getTransport, onTransportChange } from "@/lib/transport";
 import { canonicalPrRef, githubPullRequestUrl, pullRequestKey } from "../lib/pull-request-link";
 import { PrDiffView } from "./pr-diff-view";
 import { PullRequestMateAction, PullRequestMateReviews } from "./pr-mate-review";
@@ -47,6 +48,7 @@ export interface PullRequestViewProps {
   url?: string;
   /** Inactive preview tabs retain their drafts without polling or mounting diffs. */
   active?: boolean;
+  watchRunId?: string | null;
 }
 
 export function PullRequestView(props: PullRequestViewProps) {
@@ -55,7 +57,7 @@ export function PullRequestView(props: PullRequestViewProps) {
   return <PullRequestContent key={JSON.stringify([pullRequestKey(props.prRef), backendGeneration])} {...props} />;
 }
 
-function PullRequestContent({ prRef, initialPr, url: suppliedUrl, active = true }: PullRequestViewProps) {
+function PullRequestContent({ prRef, initialPr, url: suppliedUrl, active = true, watchRunId }: PullRequestViewProps) {
   const ref = canonicalPrRef(prRef);
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
@@ -73,6 +75,9 @@ function PullRequestContent({ prRef, initialPr, url: suppliedUrl, active = true 
   const { currentData: availability } = useGetPrAvailabilityQuery(ref.provider, {
     skip: !active || !isError,
   });
+  const { currentData: watch } = useGetPrWatchQuery(ref, { skip: !active, refetchOnMountOrArgChange: true });
+  const [setWatch, { isLoading: isChangingWatch }] = useSetPrWatchMutation();
+  const canStartWatching = !!watchRunId && detail?.state === "open" && !isError;
   const current = detail ?? initialPr;
   const url = detail?.url ?? suppliedUrl ?? initialPr?.url ?? githubPullRequestUrl(ref);
   const needsConnection = availability?.connected === false;
@@ -96,6 +101,19 @@ function PullRequestContent({ prRef, initialPr, url: suppliedUrl, active = true 
 
   const refresh = () => {
     dispatch(pullRequestsApi.util.invalidateTags([pullRequestDetailTag(ref)]));
+  };
+
+  const toggleWatch = async () => {
+    const change = watch ? { ...ref, watching: false as const }
+      : canStartWatching && watchRunId ? { ...ref, watching: true as const, runId: watchRunId } : null;
+    if (!change) return;
+    const transport = getTransport();
+    try {
+      await setWatch(change).unwrap();
+    } catch (error) {
+      if (getTransport() !== transport) return;
+      toast.error(extractErrorMessage(error, "Unable to update pull request watch"));
+    }
   };
 
   const handleMerge = () => actions.run({ kind: "merge", method: mergeMethod });
@@ -150,6 +168,18 @@ function PullRequestContent({ prRef, initialPr, url: suppliedUrl, active = true 
               </span> },
             ]} panelId={panelId} aria-label="Pull request view" className="w-fit" />
           <div className="ml-auto flex items-center gap-0.5">
+            {active && (watch || (watch === null && canStartWatching)) && (
+              <Button variant={watch ? "bare" : "secondary"} onClick={() => void toggleWatch()} isLoading={isChangingWatch}
+                className={watch
+                  ? "status-badge inline-flex min-h-8 items-center justify-center gap-1.5 rounded-full px-3 py-1 text-s font-medium enabled:hover:opacity-85"
+                  : "gap-1.5"}
+                data-status-tone={watch ? "success" : undefined}
+                disabled={isChangingWatch} aria-pressed={!!watch}
+                tooltip={watch ? "Stop watching this pull request" : "Get notified about CI failures and new reviews"}>
+                <Bell aria-hidden="true" className="size-3.5 shrink-0" />
+                {watch ? "Watching" : "Watch PR"}
+              </Button>
+            )}
             <Button variant="icon" onClick={refresh} disabled={isFetching || !active}
               tooltip="Refresh pull request" aria-label="Refresh pull request">
               <Refresh className={"size-3.5" + (isFetching ? " animate-spin" : "")} />

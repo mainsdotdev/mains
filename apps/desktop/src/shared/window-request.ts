@@ -12,6 +12,7 @@ export interface RunOpenTarget {
   spaceId: string | null;
   providerId: string;
   mode: ModeId;
+  assistantId?: string | null;
 }
 
 /**
@@ -24,7 +25,7 @@ export interface RunOpenTarget {
  * It never travels over WebSocket.
  */
 export type WindowRequest =
-  | { kind: "openRun"; run: RunOpenTarget }
+  | { kind: "openRun"; run: RunOpenTarget; localBackend?: true }
   | { kind: "openWorkspace"; workspaceId: string }
   | { kind: "newChat" }
   | { kind: "navigate"; path: string };

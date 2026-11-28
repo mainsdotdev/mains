@@ -65,6 +65,7 @@ import { useAppSettingsEvents } from "./hooks/use-app-settings-events";
 import { useOnboardingWindow } from "./features/onboarding/hooks/use-onboarding-window";
 import { useBridgeStatus } from "./features/bridge/hooks/use-bridge";
 import { useCreatedPullRequests } from "./features/pull-requests/hooks/use-created-pull-requests";
+import { usePullRequestNotifications } from "./features/pull-requests/hooks/use-pull-request-notifications";
 import { useStartupWorkspaceDiffRefresh } from "./features/workspace/hooks/use-startup-workspace-diff-refresh";
 import { useGetRunByIdQuery, useGetWorkspaceQuery, useListWorkspacesQuery } from "./lib/redux/api";
 import {
@@ -125,6 +126,7 @@ function AppContent() {
   useRunMessageQueueController();
   useRunActivityLifecycle();
   useCreatedPullRequests();
+  usePullRequestNotifications();
   useWindowRequests();
   useAppSettingsEvents();
   const location = useLocation();

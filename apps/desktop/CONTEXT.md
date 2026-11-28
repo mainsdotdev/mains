@@ -1088,6 +1088,9 @@ _Avoid_: making a chat PR depend on the Tasks search results; maintaining separa
 **PR detail action lifecycle**:
 `features/pull-requests/lib/pull-request-lifecycle.ts` centralizes synchronous write admission, merge/ready/thread confirmation barriers, owner retirement and versioned draft acknowledgements. Summary and Changes share one mounted view owner through `use-pull-request-actions.ts`; stale or refreshing detail cannot authorize a write. PR/backend replacement retires late completions, while transport interruption preserves uncertain drafts without replay. The transition table and regression boundaries live in [PR detail lifecycle](docs/design/pr-detail-lifecycle.md).
 
+**PR watch**:
+A host-local subscription binds an open GitHub PR to the conversation that starts watching it. The watcher saves the PR reference, run id and polling checkpoint in the backend profile. GitHub remains the source for PR details. The initial read establishes a silent baseline. Restored watches use the first successful poll as the CI baseline and alert only for reviews submitted after the backend started. Polls compare the head and CI rollup, deduplicate submitted reviews, and discard responses from replaced watches or retired credentials. Watches end when a PR closes or the owning conversation becomes unavailable. The desktop notification opens the owning chat through the window request mailbox. Connected web clients open it through their active backend.
+
 ## Issue inbox
 
 **issue state**:

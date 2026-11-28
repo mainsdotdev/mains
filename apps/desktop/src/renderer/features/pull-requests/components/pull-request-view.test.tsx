@@ -35,10 +35,10 @@ const stores: ReturnType<typeof makeStore>[] = [];
 function makeStore() {
   return configureStore({ reducer: { [baseApi.reducerPath]: baseApi.reducer }, middleware: (defaults) => defaults().concat(baseApi.middleware) });
 }
-function harness() {
+function harness(watchRunId?: string) {
   const state = makeStore(); stores.push(state);
   const view = (number = 176, active = true) => <StrictMode><Provider store={state}><MemoryRouter>
-    <PullRequestView prRef={{ owner: "Acme", repo: "Widget", number }} active={active} />
+    <PullRequestView prRef={{ owner: "Acme", repo: "Widget", number }} active={active} watchRunId={watchRunId} />
   </MemoryRouter></Provider></StrictMode>;
   return { state, view, ...render(view()) };
 }
@@ -51,6 +51,7 @@ beforeEach(() => {
     if (channel === CHANNELS.pullRequests.getDetail) return failDetail
       ? { success: false, error: "GitHub connection not found" } : { success: true, data: { ...detail, number: args[0].number } };
     if (channel === CHANNELS.pullRequests.getAvailability) return { success: true, data: { provider: "github", connected, viewer: null, error: null } };
+    if (channel === CHANNELS.pullRequests.getWatch) return { success: true, data: null };
     if (channel === CHANNELS.pullRequests.getActivity || channel === CHANNELS.pullRequests.getCommits) return {
       success: true, data: { items: [], startCursor: null, hasPreviousPage: false, totalCount: 0 },
     };
@@ -72,6 +73,30 @@ afterEach(() => {
 });
 
 describe("shared pull request view", () => {
+  it("watches the PR from its chat and allows turning the watch off", async () => {
+    const original = invoke.getMockImplementation()!;
+    let watch: { runId: string } | null = null;
+    invoke.mockImplementation((channel, args) => {
+      if (channel === CHANNELS.pullRequests.getWatch) return { success: true, data: watch };
+      if (channel === CHANNELS.pullRequests.setWatch) {
+        watch = args[0].watching ? { runId: args[0].runId } : null;
+        return { success: true, data: watch };
+      }
+      return original(channel, args);
+    });
+    harness("chat-42");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Watch PR" }));
+    expect(invoke).toHaveBeenCalledWith(CHANNELS.pullRequests.setWatch, [{
+      provider: "github", owner: "acme", repo: "widget", number: 176, watching: true, runId: "chat-42",
+    }]);
+    fireEvent.click(await screen.findByRole("button", { name: "Watching" }));
+    expect(invoke).toHaveBeenCalledWith(CHANNELS.pullRequests.setWatch, [{
+      provider: "github", owner: "acme", repo: "widget", number: 176, watching: false,
+    }]);
+    expect(await screen.findByRole("button", { name: "Watch PR" })).toBeTruthy();
+  });
+
   it("hides the Mate review action in both tabs and shows previously saved reports", async () => {
     const revision = { baseOid: "a".repeat(40), headOid: "b".repeat(40) };
     detail = { ...prFixture, revision };

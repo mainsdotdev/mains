@@ -76,7 +76,7 @@ import {
 } from "./modules/workspace/workspace.dialog.ipc";
 import { registerAtlasIpc, unregisterAtlasIpc, shutdownAtlasBookmarks } from "@mains/backend/modules/atlas";
 import { registerRunsIpc, unregisterRunsIpc, configureRunNotificationSink, startAttachmentMaintenance, stopAttachmentMaintenance } from "@mains/backend/modules/runs";
-import { createElectronRunNotificationSink } from "./modules/runs/run-notifications";
+import { createElectronRunNotificationSink, startPullRequestNotifications } from "./modules/runs/run-notifications";
 import { runSessionRegistry } from "@mains/backend/modules/runs";
 import { registerProjectsIpc, unregisterProjectsIpc } from "@mains/backend/modules/projects";
 import {
@@ -152,6 +152,7 @@ import {
 import {
   registerPullRequestsIpc,
   unregisterPullRequestsIpc,
+  pullRequestWatchService,
 } from "@mains/backend/modules/pullRequests";
 import {
   registerBrowserIpc,
@@ -222,6 +223,7 @@ configureBackendRuntime(createElectronBackendRuntime());
 configureIpcMainAdapter(ipcMain);
 configureRunNotificationSink(createElectronRunNotificationSink());
 let stopBridgeNotifications: (() => void) | undefined;
+let stopPullRequestNotifications: (() => void) | undefined;
 
 // ─────────────────────────────────────────────────────────────
 // Installed workspace app detection (macOS and Windows)
@@ -930,6 +932,7 @@ async function initializeAppResources(scope: ResourceScope) {
     registerBackendIpc();
     registerBridgeIpc();
     stopBridgeNotifications = startBridgeNotifications();
+    stopPullRequestNotifications = startPullRequestNotifications();
     registerLocalBackendIpc();
     registerSearchIpc();
     await step(bridgeService.start());
@@ -937,6 +940,7 @@ async function initializeAppResources(scope: ResourceScope) {
     void localBackendService.restore();
     automationsService.start();
     pulseService.start();
+    pullRequestWatchService.start();
     assistantWork.start();
 
     // Shell utilities
@@ -1243,7 +1247,7 @@ async function cleanupAppResources() {
   try {
     console.log("Cleaning up application...");
     await assistantWork.stop();
-    await Promise.all([automationsService.stop(), pulseService.stop(), sshService.closeAllTunnels(), shutdownAtlasBookmarks(), appshotsService.stop(), keyboardShortcutsService.stop()]);
+    await Promise.all([automationsService.stop(), pulseService.stop(), pullRequestWatchService.stop(), sshService.closeAllTunnels(), shutdownAtlasBookmarks(), appshotsService.stop(), keyboardShortcutsService.stop()]);
 
     // Destroy tray and the Dock menu's status feed
     hideTray();
@@ -1255,6 +1259,7 @@ async function cleanupAppResources() {
 
     // Tear down the in-app exposure (WS host + tailscale serve), if any
     stopBridgeNotifications?.();
+    stopPullRequestNotifications?.();
     await Promise.all([shutdownWorkspaceIntakes(), shutdownRecordLifecycles(), shutdownGitFlow(), shutdownFileWrites(), shutdownWorkspaceDiffs(), shutdownConnections(), shutdownSourceSync(), shutdownUserDecisions()]);
     await bridgeService.stop();
     await localBackendService.shutdown();

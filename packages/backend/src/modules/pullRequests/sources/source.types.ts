@@ -124,6 +124,14 @@ export interface PrRef {
   number: number;
 }
 
+export interface PrWatchSnapshot {
+  title: string;
+  state: PrState;
+  headOid: string;
+  ciFailed: boolean;
+  reviews: { id: string; submittedAt: string; author: string | null }[];
+}
+
 export type PrMergeMethod = "merge" | "squash" | "rebase";
 
 export interface PrDiff {
@@ -143,6 +151,8 @@ export interface PrSource {
   search(filters: PrSearchFilters, page: PrSearchPageInput): Promise<PrSearchPage>;
 
   getDetail(ref: PrRef): Promise<PullRequestDetail>;
+
+  getWatchSnapshot(ref: PrRef, since: string, signal: AbortSignal): Promise<PrWatchSnapshot>;
 
   getReviewDetails(ref: PrRef): Promise<{ title: string; body: string; state: PrState; revision: PrRevision }>;
 

@@ -5,6 +5,20 @@ export interface PrRefInput {
   number: number;
 }
 
+export interface PrWatch {
+  runId: string;
+}
+
+export type SetPrWatchInput = PrRefInput & (
+  | { watching: true; runId: string }
+  | { watching: false }
+);
+
+export interface PrWatchEvent {
+  ref: PrRefInput;
+  notification?: { runId: string; title: string; body: string };
+}
+
 export interface PrRevision {
   baseOid: string;
   headOid: string;

@@ -1,4 +1,4 @@
-import type { PrActivityInput, PrPageInput } from "@mains/contracts/pull-requests";
+import type { PrActivityInput, PrPageInput, SetPrWatchInput } from "@mains/contracts/pull-requests";
 // ─────────────────────────────────────────────────────────────
 // Pull Requests IPC Handlers
 // ─────────────────────────────────────────────────────────────
@@ -12,8 +12,12 @@ import {
   type PrSearchInput,
 } from "./pullRequests.service";
 import type { PrMergeMethod } from "./sources/source.types";
+import { pullRequestWatchService } from "./pull-request-watch";
 
 export function registerPullRequestsIpc(): void {
+  ipcMain.handle(CHANNELS.pullRequests.getWatch, handle((input: PrRefInput) => pullRequestWatchService.get(input)));
+  ipcMain.handle(CHANNELS.pullRequests.setWatch, handle((input: SetPrWatchInput) => pullRequestWatchService.set(input)));
+
   ipcMain.handle(
     CHANNELS.pullRequests.getAvailability,
     handle((provider?: string) => pullRequestsService.getAvailability(provider)),
@@ -96,6 +100,8 @@ export function registerPullRequestsIpc(): void {
 
 export function unregisterPullRequestsIpc(): void {
   [
+    CHANNELS.pullRequests.getWatch,
+    CHANNELS.pullRequests.setWatch,
     CHANNELS.pullRequests.getAvailability,
     CHANNELS.pullRequests.search,
     CHANNELS.pullRequests.getDetail,
