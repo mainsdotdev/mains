@@ -1,14 +1,13 @@
 import { useId, useState, type FormEvent } from "react";
 import type { Assistant, AssistantAssignment } from "@mains/contracts/assistants";
-import { AgentMarkdown } from "@/components/agent-markdown";
-import { Button, Input } from "@/components/ui";
+import { Button, ErrorText, Input, Text } from "@/components/ui";
 import { ArrowUp } from "@/components/ui/icons";
 import { plainActivityText } from "@/features/workspace/lib/run-activity";
 import { cn } from "@/lib/cn";
 import { useCancelAssistantTaskMutation, useFollowupAssistantTaskMutation, useReconcileAssistantTaskMutation } from "@/lib/redux/api/assistantsApi";
 import { assignmentDisplayTitle, errorText, pullRequestReviewPresentation } from "../lib/assistant-ui";
 import { AssistantAvatar } from "./assistant-avatar";
-import { AssistantCardSection } from "./assistant-card-section";
+import { AssistantCardReport, AssistantCardSection } from "./assistant-card-section";
 import { ArchivedMateBadge, AssignmentStatusBadge } from "./assignment-status-badge";
 
 const disclosureClassName = "grid grid-cols-[minmax(0,1fr)] transition-[grid-template-rows,opacity] duration-250 ease-in-out motion-reduce:transition-none";
@@ -79,24 +78,21 @@ export function AssistantAssignmentDetails({ task, openAssistant, showBrief = tr
   const canCancel = !["completed", "failed", "canceled"].includes(task.status);
   const canCheckDelivery = task.status === "uncertain" || (task.status === "completed" && !!task.error);
 
-  return <div className="min-w-0 space-y-2.5">
-    {!review && showBrief && <AssistantCardSection title="Task brief">
-      <p className="whitespace-pre-wrap break-words text-sm leading-5">{task.prompt}</p>
-    </AssistantCardSection>}
+  return <div className="min-w-0 space-y-2">
     {(result || evidence.length > 0) && (
-      <AssistantCardSection title="Report">
-        {result && <AgentMarkdown className="[&>.document-paragraph]:leading-5">{result}</AgentMarkdown>}
-        {!!evidence.length && <ul aria-label="Task evidence" className={cn("text-xs text-primary-600 dark:text-primary-400", review ? "flex flex-wrap gap-x-3 gap-y-1" : "space-y-0.5")}>
-          {evidence.map((entry, index) => <li key={index} className="break-words">{entry}</li>)}
-        </ul>}
+      <AssistantCardSection title="Report" emphasized>
+        <AssistantCardReport result={result} evidence={evidence} />
       </AssistantCardSection>
     )}
+    {!review && showBrief && task.prompt && <AssistantCardSection title="Task brief">
+      <Text size="s" tone="secondary" className="whitespace-pre-wrap wrap-anywhere">{task.prompt}</Text>
+    </AssistantCardSection>}
     {review?.focus && <AssistantCardSection title="Review focus">
-      <p className="whitespace-pre-wrap break-words text-sm leading-5">{review.focus}</p>
+      <Text size="s" tone="secondary" className="whitespace-pre-wrap wrap-anywhere">{review.focus}</Text>
     </AssistantCardSection>}
     {(task.error || task.status === "blocked") && (
       <AssistantCardSection title="Status details">
-        {task.error && <p className="break-words text-sm leading-5">{errorText(task.error)}</p>}
+        {task.error && <Text size="s" className="wrap-anywhere">{errorText(task.error)}</Text>}
         {task.status === "blocked" && <AssignmentFollowup task={task} />}
       </AssistantCardSection>
     )}
@@ -124,8 +120,8 @@ function AssignmentActions({ task, openAssistant, canCheckDelivery, canCancel }:
   }
 
   return (
-    <div className="space-y-2">
-      {failure && <p role="alert" className="px-1 text-sm text-danger">{failure}</p>}
+    <div className="space-y-2 pt-0.5">
+      {failure && <ErrorText role="alert" size="s" className="wrap-anywhere">{failure}</ErrorText>}
       <div className="flex flex-wrap items-center justify-end gap-1.5">
         {canCancel && <Button variant="ghost" disabled={busy}
           onClick={() => run(cancel({ accountId: task.accountId, id: task.id }).unwrap())}>Cancel task</Button>}
@@ -159,15 +155,15 @@ function AssignmentFollowup({ task }: { task: AssistantAssignment }) {
   }
 
   return (
-    <form className="space-y-2 pt-1" onSubmit={submit}>
-      <div className="flex items-stretch gap-2">
-        <Input required maxLength={24000} aria-label="Task follow-up" placeholder="Add the missing information…" className="w-auto flex-1"
+    <form className="space-y-1.5" onSubmit={submit}>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input required maxLength={24000} aria-label="Task follow-up" placeholder="Add missing information…" className="min-w-28 flex-1 text-s"
           value={request?.message ?? message} disabled={!!request || following.isLoading} onChange={event => setMessage(event.target.value)} />
         <Button type="submit" variant="primary" className="shrink-0 whitespace-nowrap" disabled={following.isLoading}>
           {request ? "Check delivery" : "Continue"}
         </Button>
       </div>
-      {failure && <p role="alert" className="text-sm text-danger">{failure}</p>}
+      {failure && <ErrorText role="alert" size="s" className="wrap-anywhere">{failure}</ErrorText>}
     </form>
   );
 }

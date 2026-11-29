@@ -474,7 +474,10 @@ The standalone webhook relay authenticates the sender and seals the bounded even
 to the owner before persisting it in its delivery queue. Mains uses a separate,
 locally encrypted device credential for relay registration and delivery reads.
 The owner reserves a durable receipt before dispatch and supplies the event as
-reference context.
+reference context. A test event posts `mains.test` to the registered public URL
+with the same sender credential as an external event and launches the saved
+routine. Settings show the 10 latest local delivery receipts with links to
+launched chats. Relay acceptance and local dispatch are shown separately.
 The saved task and execution settings still own the run. A webhook never claims
 the next scheduled occurrence. Credentials, receipts and the local schedule
 setting are excluded from Bridge replication. The default relay origin lives in

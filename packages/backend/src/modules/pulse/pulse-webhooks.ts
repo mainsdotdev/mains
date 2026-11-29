@@ -1,8 +1,8 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, desc, eq, lt, notExists } from "drizzle-orm";
 import { makePulseWebhookKey, openPulseWebhook } from "@mains/contracts/pulse-webhook-crypto";
-import { DEFAULT_PULSE_WEBHOOK_RELAY_URL, PULSE_WEBHOOK_TOKEN, readPulseWebhookEvent,
-  type PulseWebhookDelivery, type PulseWebhookSettings } from "@mains/contracts/pulse-webhooks";
+import { DEFAULT_PULSE_WEBHOOK_RELAY_URL, PULSE_WEBHOOK_EVENT_ID, PULSE_WEBHOOK_TOKEN, readPulseWebhookEvent,
+  type PulseWebhookDelivery, type PulseWebhookEvent, type PulseWebhookSettings, type PulseWebhookTestResult } from "@mains/contracts/pulse-webhooks";
 import { getDb } from "../../db/client";
 import { pulses, pulseWebhookIdentity, pulseWebhooks, pulseWebhookReceipts } from "../../db/schema";
 import { getBackendRuntime } from "../../runtime/backend-runtime";
@@ -21,6 +21,7 @@ export interface PulseWebhookExecution {
 }
 type Execute = (pulseId: string, event: PulseWebhookExecution) => Promise<Pulse | null> | undefined;
 const POLL_MS = 10_000;
+const DELIVERY_HISTORY_LIMIT = 10;
 const RELAY_CONFIGURATION_ERROR = "Set MAINS_WEBHOOK_RELAY_URL to a valid HTTPS origin.";
 const STORAGE_ERROR = "Secure credential storage is unavailable.";
 const configurations = new Map<string, Promise<void>>();
@@ -41,6 +42,22 @@ function relayOrigin(): string | null {
   return parseRelayOrigin(process.env.MAINS_WEBHOOK_RELAY_URL ?? DEFAULT_PULSE_WEBHOOK_RELAY_URL);
 }
 
+function webhookUrl(origin: string, hookId: string) {
+  return new URL(`/hooks/pulse/${hookId}`, origin);
+}
+
+async function requestRelay(url: URL, token: string, method: string, body?: unknown) {
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method, redirect: "error", signal: AbortSignal.timeout(10_000),
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  } catch { throw new Error("The webhook relay could not be reached."); }
+  return response;
+}
+
 function connectRelay(url: string, create = false) {
   const db = getDb(), storage = getBackendRuntime().secretStorage;
   if (parseRelayOrigin(url) !== url || !storage.isEncryptionAvailable()) return null;
@@ -57,14 +74,7 @@ function connectRelay(url: string, create = false) {
   return { url, current, async request<T>(path: string, body?: unknown, method = body === undefined ? "GET" : "POST"): Promise<T> {
     // A deleted hook belongs to its saved relay, even after the active origin changes.
     if (method !== "DELETE" && !current()) throw new Error("Webhook relay settings changed.");
-    let response: Response;
-    try {
-      response = await fetch(new URL(`/v1/pulse-webhooks/${path}`, url), {
-        method, redirect: "error", signal: AbortSignal.timeout(10_000),
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
-    } catch { throw new Error("The webhook relay could not be reached."); }
+    const response = await requestRelay(new URL(`/v1/pulse-webhooks/${path}`, url), token, method, body);
     if (method !== "DELETE" && !current()) throw new Error("Webhook relay settings changed.");
     if (response.status === 429) throw new Error("The webhook relay is busy. Try again shortly.");
     if (response.status === 409) throw new Error("The webhook relay could not register this endpoint. Check the registration limit or create a new webhook.");
@@ -243,18 +253,44 @@ export const pulseWebhookService = {
     getDb().update(pulseWebhooks).set({ acceptAfter: Date.now() }).where(eq(pulseWebhooks.pulseId, pulseId)).run();
   },
   settings(id: string): PulseWebhookSettings {
-    requirePulse(id);
+    const pulse = requirePulse(id);
     const url = relayOrigin();
     const unavailableReason = !url ? RELAY_CONFIGURATION_ERROR
       : getBackendRuntime().secretStorage.isEncryptionAvailable() ? undefined : STORAGE_ERROR;
     const hook = readHook(id);
-    const lastDelivery = hook ? getDb().select({ status: pulseWebhookReceipts.status, receivedAt: pulseWebhookReceipts.receivedAt,
-      runId: pulseWebhookReceipts.runId, error: pulseWebhookReceipts.error }).from(pulseWebhookReceipts)
-      .where(eq(pulseWebhookReceipts.hookId, hook.id)).orderBy(desc(pulseWebhookReceipts.receivedAt)).limit(1).get() ?? null : null;
-    return { available: !unavailableReason, unavailableReason, lastDelivery, webhook: !unavailableReason && url && hook ? {
-      url: new URL(`/hooks/pulse/${hook.id}`, url).href, secret: credentials(hook).secret,
+    const recentDeliveries = hook ? getDb().select({ id: pulseWebhookReceipts.id, status: pulseWebhookReceipts.status,
+      receivedAt: pulseWebhookReceipts.receivedAt, runId: pulseWebhookReceipts.runId, error: pulseWebhookReceipts.error })
+      .from(pulseWebhookReceipts).where(eq(pulseWebhookReceipts.hookId, hook.id))
+      .orderBy(desc(pulseWebhookReceipts.receivedAt), desc(pulseWebhookReceipts.id)).limit(DELIVERY_HISTORY_LIMIT).all() : [];
+    const latest = recentDeliveries[0];
+    const lastDelivery = latest ? { status: latest.status, receivedAt: latest.receivedAt, runId: latest.runId, error: latest.error } : null;
+    const webhook = !unavailableReason && url && hook ? {
+      url: webhookUrl(url, hook.id).href, secret: credentials(hook).secret,
       registered: hook.registered && hook.relayUrl === url,
-    } : null };
+    } : null;
+    return { available: !unavailableReason, unavailableReason, webhook, lastDelivery, recentDeliveries,
+      canSendTest: pulse.isActive && !!webhook?.registered };
+  },
+  async sendTestEvent(id: string): Promise<PulseWebhookTestResult> {
+    const pulse = requirePulse(id);
+    if (!pulse.isActive) throw new Error("Resume the automation to send a test event.");
+    if (configurations.has(id)) throw new Error("Webhook settings are already being saved.");
+    const origin = relayOrigin();
+    if (!origin) throw new Error(RELAY_CONFIGURATION_ERROR);
+    const hook = readHook(id);
+    if (!hook?.registered || hook.relayUrl !== origin) throw new Error("Register the webhook before sending a test event.");
+    if (!getBackendRuntime().secretStorage.isEncryptionAvailable()) throw new Error(STORAGE_ERROR);
+
+    const event: PulseWebhookEvent = { eventId: `mains-test-${randomUUID()}`, event: "mains.test", data: { test: true } };
+    const response = await requestRelay(webhookUrl(origin, hook.id), credentials(hook).secret, "POST", event);
+    if (response.status === 429) throw new Error("The webhook relay is busy. Try again shortly.");
+    if (response.status !== 202) throw new Error(`The webhook relay rejected the test event (${response.status}).`);
+    const result = await response.json().catch(() => null);
+    if (typeof result?.deliveryId !== "string" || !PULSE_WEBHOOK_EVENT_ID.test(result.deliveryId)) {
+      throw new Error("The webhook relay returned an invalid response.");
+    }
+    schedule(0);
+    return { deliveryId: result.deliveryId };
   },
   async configure(id: string, enabled: boolean): Promise<PulseWebhookSettings> {
     requirePulse(id);

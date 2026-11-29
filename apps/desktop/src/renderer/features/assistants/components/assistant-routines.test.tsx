@@ -47,7 +47,7 @@ afterEach(() => { cleanup(); resetTransport(); vi.unstubAllGlobals(); if (origin
 describe("assistant routines", () => {
   it("adds a webhook and copies its separate URL and secret from routine settings", async () => {
     const user = userEvent.setup();
-    mocks.pulses = [pulse];
+    mocks.pulses = [{ ...pulse, scheduleEnabled: false }];
     const webhook = { url: "https://bridge.example.test/hooks/pulse/test", secret: "webhook-test-secret", registered: true };
     const invoke = vi.fn(async (channel: string) => ok({ available: true, lastDelivery: null,
       webhook: channel === CHANNELS.pulse.configureWebhook ? webhook : null }));
@@ -56,14 +56,62 @@ describe("assistant routines", () => {
     try {
       await user.click(screen.getByRole("button", { name: pulse.title }));
       await user.click(screen.getByRole("button", { name: `Edit ${pulse.title}` }));
-      await user.click(await screen.findByRole("button", { name: "Add webhook" }));
+      const triggers = within(screen.getByRole("region", { name: "Triggers" }));
+      expect(triggers.queryByRole("group", { name: "Routine schedule" })).toBeNull();
+      await user.click(triggers.getByRole("switch", { name: "Scheduled runs" }));
+      expect(triggers.getByRole("group", { name: "Routine schedule" })).toBeTruthy();
+      await user.click(await triggers.findByRole("button", { name: "Add webhook" }));
       await user.click(await screen.findByRole("button", { name: "Copy URL" }));
       expect(await navigator.clipboard.readText()).toBe(webhook.url);
       expect((screen.getByLabelText("Webhook secret") as HTMLInputElement).type).toBe("password");
       await user.click(screen.getByRole("button", { name: "Copy secret" }));
       expect(await navigator.clipboard.readText()).toBe(webhook.secret);
+      const requestExample = triggers.getByRole("button", { name: "Request example", expanded: false });
+      expect(triggers.queryByRole("region", { name: "Webhook request example" })).toBeNull();
+      await user.click(requestExample);
+      expect(requestExample.getAttribute("aria-expanded")).toBe("true");
+      expect(triggers.getByRole("region", { name: "Webhook request example" }).textContent).toContain("Authorization: Bearer <secret>");
       expect(invoke).toHaveBeenCalledWith(CHANNELS.pulse.configureWebhook, [pulse.id, true]);
     } finally { view.unmount(); resetTransport(); }
+  });
+
+  it("sends a real webhook test and opens the dispatched chat from delivery history", async () => {
+    const user = userEvent.setup();
+    mocks.pulses = [pulse];
+    const webhook = { url: "https://hooks.example.test/hooks/pulse/test", secret: "webhook-test-secret", registered: true };
+    const earlierDelivery = { id: "earlier-delivery", status: "failed", receivedAt: Date.parse("2026-11-18T10:00:00Z"),
+      error: "The webhook event could not be read.", runId: null };
+    const testDelivery = { id: "test-delivery", status: "started", receivedAt: Date.parse("2026-11-18T10:05:00Z"),
+      error: null, runId: "test-chat" };
+    let sent = false;
+    const invoke = vi.fn(async (channel: string, _args: unknown[]) => {
+      if (channel === CHANNELS.pulse.sendWebhookTest) {
+        sent = true;
+        return ok({ deliveryId: testDelivery.id });
+      }
+      return ok({ available: true, canSendTest: true, webhook,
+        lastDelivery: earlierDelivery, recentDeliveries: sent ? [testDelivery, earlierDelivery] : [earlierDelivery] });
+    });
+    setTransport({ kind: "test", invoke, status: () => "connected", onStatusChange: () => () => {}, subscribe: () => () => {} });
+    const onOpenChat = vi.fn();
+    render(<AssistantRoutines assistant={assistant} onOpenChat={onOpenChat} />);
+
+    await user.click(screen.getByRole("button", { name: pulse.title }));
+    await user.click(screen.getByRole("button", { name: `Edit ${pulse.title}` }));
+    const sendTest = await screen.findByRole("button", { name: "Send test event" });
+    expect(screen.getByText("A test event starts a real run.")).toBeTruthy();
+    await user.click(sendTest);
+    expect(invoke.mock.calls.filter(([channel]) => channel === CHANNELS.pulse.sendWebhookTest))
+      .toEqual([[CHANNELS.pulse.sendWebhookTest, [pulse.id]]]);
+    expect(await screen.findByText("Test event accepted by the relay.")).toBeTruthy();
+    const history = within(screen.getByRole("list", { name: "Recent deliveries" }));
+    await history.findByText("Test event · Dispatched");
+    const rows = history.getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(within(rows[0]).getByText("Test event · Dispatched")).toBeTruthy();
+    expect(within(rows[1]).getByText(earlierDelivery.error)).toBeTruthy();
+    await user.click(within(rows[0]).getByRole("button", { name: "Open chat" }));
+    expect(onOpenChat).toHaveBeenCalledExactlyOnceWith(testDelivery.runId);
   });
 
   it("creates a Work routine from the shared form with the assistant's identity", async () => {
@@ -130,8 +178,60 @@ describe("assistant routines", () => {
     await user.click(screen.getByRole("button", { name: "Create routine" }));
     await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ input: expect.objectContaining({ mode: "developer", workspaceId: "website-worktree", frequency: "weekly", dayOfWeek: 1 }) })));
   });
+  it("replaces the edited card in place and restores it on cancel", async () => {
+    mocks.pulses = [
+      { ...pulse, id: "before", title: "Morning check" },
+      pulse,
+      { ...pulse, id: "after", title: "Evening check" },
+    ];
+    const user = userEvent.setup();
+    render(<AssistantRoutines assistant={assistant} onOpenChat={vi.fn()} />);
+    const before = screen.getByRole("article", { name: "Morning check" });
+    const after = screen.getByRole("article", { name: "Evening check" });
+
+    await user.click(screen.getByRole("button", { name: pulse.title }));
+    await user.click(screen.getByRole("button", { name: `Edit ${pulse.title}` }));
+
+    const form = screen.getByRole("form", { name: "Edit routine" });
+    expect(screen.queryByRole("article", { name: pulse.title })).toBeNull();
+    expect(before.nextElementSibling).toBe(form);
+    expect(form.nextElementSibling).toBe(after);
+
+    await user.click(within(form).getByRole("button", { name: "Cancel" }));
+    const restored = screen.getByRole("article", { name: pulse.title });
+    expect(screen.queryByRole("form", { name: "Edit routine" })).toBeNull();
+    expect(before.nextElementSibling).toBe(restored);
+    expect(restored.nextElementSibling).toBe(after);
+    expect(within(restored).getByRole("button", { name: pulse.title, expanded: true })).toBeTruthy();
+  });
+
+  it("opens the queued routine's chat when the matching assignment creates it", async () => {
+    mocks.pulses = [{ ...pulse, lastAssignmentId: "previous-task" }];
+    const newAssignment = { ...pulse, lastAssignmentId: "new-task", lastAssignmentStatus: "queued" };
+    mocks.run.mockReturnValueOnce({ unwrap: async () => ({ ...newAssignment, lastRunId: null }) });
+    const user = userEvent.setup();
+    const openChat = vi.fn();
+    const panel = <AssistantRoutines assistant={assistant} onOpenChat={openChat} />;
+    const view = render(panel);
+
+    await user.click(screen.getByRole("button", { name: pulse.title }));
+    await user.click(screen.getByRole("button", { name: "Run now" }));
+    expect(await screen.findByText("Task queued. Its chat will open when it starts.")).toBeTruthy();
+    expect(openChat).not.toHaveBeenCalled();
+
+    mocks.pulses = [{ ...pulse, lastAssignmentId: "previous-task", lastRunId: "an-unrelated-chat" }];
+    view.rerender(<AssistantRoutines assistant={assistant} onOpenChat={openChat} />);
+    expect(openChat).not.toHaveBeenCalled();
+
+    mocks.pulses = [{ ...newAssignment, lastRunId: "new-chat", lastAssignmentStatus: "running" }];
+    view.rerender(<AssistantRoutines assistant={assistant} onOpenChat={openChat} />);
+    expect(openChat).toHaveBeenCalledExactlyOnceWith("new-chat");
+    expect(screen.queryByText("Task queued. Its chat will open when it starts.")).toBeNull();
+  });
+
   it("discloses routine details and actions independently from the pause switch", async () => {
     mocks.pulses = [pulse, { ...pulse, id: "other", assistantId: "other-assistant", title: "Other assistant" }, { ...pulse, id: "foreign", accountId: "foreign", title: "Foreign account" }];
+    mocks.run.mockReturnValueOnce({ unwrap: async () => ({ ...pulse, lastAssignmentId: "new-task", lastRunId: "new-chat" }) });
     const user = userEvent.setup(), openChat = vi.fn();
     render(<AssistantRoutines assistant={assistant} onOpenChat={openChat} />);
     expect(screen.queryByRole("article", { name: "Other assistant" })).toBeNull();
@@ -152,6 +252,7 @@ describe("assistant routines", () => {
     await user.click(summary);
     await user.click(screen.getByRole("button", { name: "Run now" }));
     expect(mocks.run).toHaveBeenCalledWith("routine");
+    expect(openChat).toHaveBeenCalledExactlyOnceWith("new-chat");
     await user.click(screen.getByRole("button", { name: "Open last chat" }));
     expect(openChat).toHaveBeenCalledWith("last-chat");
     await user.click(screen.getByRole("button", { name: "Edit Release digest" }));
@@ -159,6 +260,8 @@ describe("assistant routines", () => {
     await user.type(screen.getByLabelText("Routine name"), "Updated digest");
     await user.click(screen.getByRole("button", { name: "Save routine" }));
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith({ id: "routine", input: expect.objectContaining({ title: "Updated digest", timezone: "Europe/Istanbul" }) }));
+    expect(screen.queryByRole("form", { name: "Edit routine" })).toBeNull();
+    expect(screen.getByRole("article", { name: pulse.title })).toBeTruthy();
     expect(mocks.update.mock.calls[0][0].input).not.toHaveProperty("assistantId");
     expect(mocks.update.mock.calls[0][0].input).not.toHaveProperty("model");
     await user.click(screen.getByRole("button", { name: "Delete Release digest" }));

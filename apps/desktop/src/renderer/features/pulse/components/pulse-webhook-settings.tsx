@@ -1,30 +1,53 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { PulseWebhookSettings as Settings } from "@mains/contracts/pulse-webhooks";
-import { Button, Input, Label, toast } from "@/components/ui";
+import { Button, Caption, CopyButton, ErrorText, Input, Label, Muted, StatusBadge, Text, toast, type StatusTone } from "@/components/ui";
+import { ArrowUp } from "@/components/ui/icons";
+import { cn } from "@/lib/cn";
 import { extractErrorMessage } from "@/lib/extract-error-message";
+import { formatAbsoluteDate } from "@/lib/format-date";
 import { appApi, getTransport, onTransportChange } from "@/lib/transport";
 
-const STATUS_LABEL: Record<NonNullable<Settings["lastDelivery"]>["status"], string> = {
-  starting: "Starting", started: "Dispatched", failed: "Failed", skipped: "Skipped", uncertain: "Launch unconfirmed",
+const DELIVERY_STATUS: Record<NonNullable<Settings["lastDelivery"]>["status"], { label: string; tone: StatusTone }> = {
+  starting: { label: "Starting", tone: "progress" },
+  started: { label: "Dispatched", tone: "success" },
+  failed: { label: "Failed", tone: "danger" },
+  skipped: { label: "Skipped", tone: "neutral" },
+  uncertain: { label: "Launch unconfirmed", tone: "warning" },
 };
 
 function WebhookCredentials({ webhook, disabled }: { webhook: NonNullable<Settings["webhook"]>; disabled?: boolean }) {
+  const id = useId();
   const [transport] = useState(getTransport);
-  async function copy(value: string, label: string) {
-    if (getTransport() !== transport) return;
-    try { await navigator.clipboard.writeText(value); toast.success(`${label} copied`); }
-    catch { toast.error(`Could not copy ${label.toLowerCase()}`); }
-  }
+  const [exampleOpen, setExampleOpen] = useState(false);
+  const canCopy = () => getTransport() === transport;
 
   return <>
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
-      <Input aria-label="Webhook URL" value={webhook.url} readOnly />
-      <Button type="button" variant="secondary" disabled={disabled} onClick={() => void copy(webhook.url, "Webhook URL")}>Copy URL</Button>
-      <Input aria-label="Webhook secret" type="password" value={webhook.secret} autoComplete="off" readOnly />
-      <Button type="button" variant="secondary" disabled={disabled} onClick={() => void copy(webhook.secret, "Webhook secret")}>Copy secret</Button>
+    <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5">
+      <label htmlFor={`${id}-url`}><Caption>URL</Caption></label>
+      <Input id={`${id}-url`} aria-label="Webhook URL" value={webhook.url} readOnly className="px-2.5 py-1.5 font-mono text-xs focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent" />
+      <CopyButton text={webhook.url} tooltip="Copy URL" copiedTooltip="URL copied" disabled={disabled} canCopy={canCopy} onError={() => toast.error("Could not copy webhook URL")} />
+      <label htmlFor={`${id}-secret`}><Caption>Secret</Caption></label>
+      <Input id={`${id}-secret`} aria-label="Webhook secret" type="password" value={webhook.secret} autoComplete="off" readOnly className="px-2.5 py-1.5 text-xs focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent" />
+      <CopyButton text={webhook.secret} tooltip="Copy secret" copiedTooltip="Secret copied" disabled={disabled} canCopy={canCopy} onError={() => toast.error("Could not copy webhook secret")} />
     </div>
-    <p className="text-xs text-primary-500">Send a JSON POST with <code>{"Authorization: Bearer <secret>"}</code>. Use a unique <code>eventId</code> for each event.</p>
-    <code className="block break-all text-xs text-primary-600 dark:text-primary-400">{'{"eventId":"123","event":"ticket.created","data":{}}'}</code>
+    <div>
+      <Button variant="ghost" className="min-h-7 gap-1.5 px-1.5 text-xs text-primary-600 dark:text-primary-400"
+        aria-expanded={exampleOpen} aria-controls={`${id}-example`} onClick={() => setExampleOpen(open => !open)}>
+        <ArrowUp aria-hidden="true" className={cn("size-3 transition-transform motion-reduce:transition-none", exampleOpen ? "rotate-180" : "rotate-90")} />
+        Request example
+      </Button>
+      <div id={`${id}-example`} role="region" aria-label="Webhook request example" hidden={!exampleOpen} className="mt-2 space-y-2">
+        <Muted size="xs">Send a JSON POST to the webhook URL. Use a unique <code>eventId</code> for each event.</Muted>
+        <Text as="pre" size="xs" tone="subtle" className="overflow-x-auto rounded-lg bg-primary-100 p-2.5 leading-relaxed dark:bg-primary-900"><code>{`Authorization: Bearer <secret>
+Content-Type: application/json
+
+{
+  "eventId": "123",
+  "event": "ticket.created",
+  "data": {}
+}`}</code></Text>
+      </div>
+    </div>
   </>;
 }
 
@@ -37,11 +60,11 @@ export function PulseWebhookSetup({ webhook, busy, error, canRetry, onRetry, onC
   onClose(): void;
 }) {
   return <section aria-label="Webhook setup" className="space-y-3">
-    {busy && <p role="status" className="text-sm text-primary-500">Registering webhook…</p>}
+    {busy && <Muted role="status">Registering webhook…</Muted>}
     {webhook && <WebhookCredentials webhook={webhook} />}
     {error && <>
-      <p className="text-sm text-primary-500">The routine is saved.</p>
-      <p role="alert" className="text-sm text-danger">{error}</p>
+      <Muted>The routine is saved.</Muted>
+      <ErrorText role="alert" className="wrap-anywhere">{error}</ErrorText>
     </>}
     <div className="flex justify-end gap-2">
       <Button type="button" variant={webhook ? "primary" : "ghost"} disabled={busy} onClick={onClose}>{webhook ? "Done" : "Close"}</Button>
@@ -55,10 +78,13 @@ export function PulseWebhookSettings({ pulseId, disabled, onOpenChat }: {
   disabled?: boolean;
   onOpenChat(runId: string): void;
 }) {
+  const testDescriptionId = useId();
   const [transport] = useState(getTransport);
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [readError, setReadError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [action, setAction] = useState<"configure" | "test" | null>(null);
+  const [testDeliveryId, setTestDeliveryId] = useState<string | null>(null);
   const mounted = useRef(false);
   const pending = useRef(false);
   const readRevision = useRef(0);
@@ -72,65 +98,106 @@ export function PulseWebhookSettings({ pulseId, disabled, onOpenChat }: {
       try {
         const result = await appApi.pulse.webhookSettings(pulseId);
         if (!watching || getTransport() !== transport || revision !== readRevision.current) return;
-        if (result.success) { setSettings(result.data); setError(""); }
-        else setError(result.error);
+        if (result.success) { setSettings(result.data); setReadError(""); }
+        else setReadError(result.error);
       } catch (failure) {
         if (watching && getTransport() === transport && revision === readRevision.current) {
-          setError(extractErrorMessage(failure, "Could not load webhook settings"));
+          setReadError(extractErrorMessage(failure, "Could not load webhook settings"));
         }
       }
     };
     void read();
+    const postTestRead = testDeliveryId ? window.setTimeout(() => void read(), 1_000) : undefined;
     const timer = window.setInterval(() => void read(), 10_000);
     const unsubscribe = onTransportChange(() => {
       watching = false;
       mounted.current = false;
       setSettings(null);
-      setError("Reopen webhook settings after switching computers.");
+      setActionError("");
+      setReadError("Reopen webhook settings after switching computers.");
     });
-    return () => { watching = false; mounted.current = false; window.clearInterval(timer); unsubscribe(); };
-  }, [pulseId, transport]);
+    return () => {
+      watching = false;
+      mounted.current = false;
+      window.clearTimeout(postTestRead);
+      window.clearInterval(timer);
+      unsubscribe();
+    };
+  }, [pulseId, transport, testDeliveryId]);
 
-  async function configure(enabled: boolean) {
-    if (!mounted.current || getTransport() !== transport || pending.current) return;
+  async function runAction(next: NonNullable<typeof action>, run: () => Promise<void>, failureMessage: string) {
+    if (disabled || !mounted.current || getTransport() !== transport || pending.current) return;
     pending.current = true;
     readRevision.current++;
-    setBusy(true);
-    setError("");
+    setAction(next);
+    setActionError("");
     try {
-      const result = await appApi.pulse.configureWebhook(pulseId, enabled);
-      if (!mounted.current || getTransport() !== transport) return;
-      if (result.success) setSettings(result.data);
-      else setError(result.error);
+      await run();
     } catch (failure) {
-      if (mounted.current && getTransport() === transport) setError(extractErrorMessage(failure, "Could not save webhook settings"));
+      if (mounted.current && getTransport() === transport) setActionError(extractErrorMessage(failure, failureMessage));
     } finally {
       pending.current = false;
-      if (mounted.current) setBusy(false);
+      if (mounted.current) setAction(null);
     }
   }
 
+  const configure = (enabled: boolean) => runAction("configure", async () => {
+    const result = await appApi.pulse.configureWebhook(pulseId, enabled);
+    if (!result.success) throw new Error(result.error);
+    if (!mounted.current || getTransport() !== transport) return;
+    setSettings(result.data);
+    setReadError("");
+    if (!enabled) setTestDeliveryId(null);
+  }, "Could not save webhook settings");
+
+  const sendTest = () => runAction("test", async () => {
+    const result = await appApi.pulse.sendWebhookTest(pulseId);
+    if (!result.success) throw new Error(result.error);
+    if (mounted.current && getTransport() === transport) setTestDeliveryId(result.data.deliveryId);
+  }, "Could not send the webhook test event");
+
   const hook = settings?.webhook;
-  const delivery = settings?.lastDelivery;
+  const busy = action !== null;
+  const error = actionError || readError;
+  const deliveries = settings?.recentDeliveries ?? (settings?.lastDelivery ? [{ ...settings.lastDelivery, id: "last-delivery" }] : []);
   return (
-    <section aria-label="Webhook" className="space-y-2 rounded-xl border border-primary-200 p-3 dark:border-primary-800">
+    <section aria-label="Webhook" className="min-w-0 space-y-3 rounded-xl bg-primary-50 p-3 dark:bg-primary-800/55">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Label as="span">Webhook</Label>
         {settings?.available && <div className="flex flex-wrap gap-2">
-          {!hook?.registered && <Button type="button" variant="secondary" disabled={disabled || busy} isLoading={busy} onClick={() => void configure(true)}>
+          {!hook?.registered && <Button type="button" variant="secondary" disabled={disabled || busy} isLoading={action === "configure"} onClick={() => void configure(true)}>
             {hook ? "Retry registration" : "Add webhook"}
           </Button>}
-          {hook && <Button type="button" variant="ghost" disabled={disabled || busy} onClick={() => void configure(false)}>Remove webhook</Button>}
+          {hook && <Button type="button" variant="ghost" aria-label="Remove webhook" className="min-h-7 px-2.5 text-xs text-primary-600 dark:text-primary-400" disabled={disabled || busy} onClick={() => void configure(false)}>Remove</Button>}
         </div>}
       </div>
-      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
-      {!settings && !error && <p role="status" className="text-xs text-primary-500">Checking webhook availability…</p>}
-      {settings && !settings.available && <p className="text-xs text-primary-500">{settings.unavailableReason ?? "Webhook settings are unavailable."}</p>}
+      {error && <ErrorText role="alert" size="xs" className="wrap-anywhere">{error}</ErrorText>}
+      {!settings && !error && <Muted role="status" size="xs">Checking webhook availability…</Muted>}
+      {settings && !settings.available && <Muted size="xs">{settings.unavailableReason ?? "Webhook settings are unavailable."}</Muted>}
       {hook?.registered && <WebhookCredentials webhook={hook} disabled={busy} />}
-      {delivery && <div className="flex flex-wrap items-center gap-2 text-xs text-primary-500">
-        <span>Last delivery · {STATUS_LABEL[delivery.status]}</span>
-        {delivery.error && <span>{delivery.error}</span>}
-        {delivery.runId && <Button type="button" variant="ghost" onClick={() => onOpenChat(delivery.runId!)}>Open chat</Button>}
+      {hook?.registered && settings?.canSendTest !== undefined && <div className="space-y-1.5">
+        <Button type="button" variant="secondary" aria-describedby={testDescriptionId} disabled={disabled || busy || !settings.canSendTest} isLoading={action === "test"} onClick={() => void sendTest()}>
+          Send test event
+        </Button>
+        <Muted id={testDescriptionId} size="xs" tone="subtle">{settings.canSendTest ? "A test event starts a real run." : "Resume the automation to send a test event."}</Muted>
+        {testDeliveryId && action !== "test" && !actionError && <Muted role="status" size="xs">Test event accepted by the relay.</Muted>}
+      </div>}
+      {(hook?.registered || deliveries.length > 0) && <div className="space-y-1.5 rounded-xl bg-primary-100 p-2.5 dark:bg-primary-950/65">
+        <Label as="span" size="xs" className="block">Recent deliveries</Label>
+        {deliveries.length === 0 ? <Muted size="xs" tone="subtle">No deliveries yet.</Muted> : (
+          <ul aria-label="Recent deliveries" className="max-h-56 space-y-1.5 overflow-y-auto">
+            {deliveries.map(({ id, status, receivedAt, runId, error: deliveryError }) => (
+              <li key={id} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 py-1.5 text-xs">
+                <div className="grid min-w-0 justify-items-start gap-1">
+                  <StatusBadge tone={DELIVERY_STATUS[status].tone}>{id === testDeliveryId && "Test event · "}{DELIVERY_STATUS[status].label}</StatusBadge>
+                  <time dateTime={new Date(receivedAt).toISOString()} className="text-primary-500">{formatAbsoluteDate(receivedAt)}</time>
+                  {deliveryError && <Muted size="xs" tone="subtle" className="wrap-anywhere">{deliveryError}</Muted>}
+                </div>
+                {runId && <Button type="button" variant="ghost" className="min-h-7 px-2.5 text-xs" onClick={() => onOpenChat(runId)}>Open chat</Button>}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>}
     </section>
   );

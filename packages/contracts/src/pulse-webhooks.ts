@@ -19,16 +19,26 @@ export interface PulseWebhookDelivery {
   ciphertext: string;
 }
 
+interface PulseWebhookReceipt {
+  status: "starting" | "started" | "failed" | "skipped" | "uncertain";
+  receivedAt: number;
+  runId: string | null;
+  error: string | null;
+}
+
+export type PulseWebhookDeliveryReceipt = PulseWebhookReceipt & { id: string };
+
+export interface PulseWebhookTestResult {
+  deliveryId: string;
+}
+
 export interface PulseWebhookSettings {
   available: boolean;
   unavailableReason?: string;
   webhook: { url: string; secret: string; registered: boolean } | null;
-  lastDelivery: {
-    status: "starting" | "started" | "failed" | "skipped" | "uncertain";
-    receivedAt: number;
-    runId: string | null;
-    error: string | null;
-  } | null;
+  lastDelivery: PulseWebhookReceipt | null;
+  recentDeliveries?: PulseWebhookDeliveryReceipt[];
+  canSendTest?: boolean;
 }
 
 export function readPulseWebhookEvent(input: unknown): PulseWebhookEvent | null {

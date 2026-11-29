@@ -22,6 +22,7 @@ import AssistantsPage from "./Assistants";
 
 const mocks = vi.hoisted(() => ({ routines: [] as Pulse[], chats: [] as AssistantConversation[], assistants: [] as Assistant[], teams: [] as AssistantTeam[], models: [] as ModelInfo[], savingProfile: false, loadingChats: false, chatsError: undefined as unknown, refetchChats: vi.fn(), websiteChats: [{ id: "website-first", title: "Website announcement", goal: "Page", status: "succeeded", mode: "work", workspaceId: null, workspaceName: null, projectName: null, createdAt: new Date(0), updatedAt: new Date(0) }] }));
 const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+const runRoutine = vi.hoisted(() => vi.fn());
 const createTeam = vi.hoisted(() => vi.fn());
 const createMate = vi.hoisted(() => vi.fn());
 const archiveMate = vi.hoisted(() => vi.fn());
@@ -78,7 +79,7 @@ vi.mock("@/lib/redux/api/providersApi", () => ({
 }));
 vi.mock("@/lib/redux/api/pulseApi", () => ({
   useGetPulsesQuery: () => ({ currentData: mocks.routines, refetch: vi.fn() }),
-  useDeletePulseMutation: () => [vi.fn(), {}], useTogglePulseMutation: () => [vi.fn(), {}], useRunPulseNowMutation: () => [vi.fn(), {}],
+  useDeletePulseMutation: () => [vi.fn(), {}], useTogglePulseMutation: () => [vi.fn(), {}], useRunPulseNowMutation: () => [runRoutine, {}],
 }));
 vi.mock("@/features/assistants/hooks/use-assistant-updates", () => ({ useAssistantUpdates() {} }));
 vi.mock("@/features/workspace/hooks/use-tool-approval", () => ({
@@ -158,6 +159,7 @@ beforeEach(() => {
     { id: "new-model", displayName: "New model", supportedEffortLevels: ["low", "xhigh"] },
   ];
   mocks.routines = [];
+  runRoutine.mockReset();
   mocks.loadingChats = false;
   mocks.chatsError = undefined;
   mocks.refetchChats.mockReset();
@@ -390,14 +392,18 @@ describe("assistant profile and conversation", () => {
     expect(sidebar.queryByText("Finish setup")).toBeNull();
   });
 
-  it("opens Routines and its last task without closing the panel or losing chat selection", async () => {
+  it("opens a routine's previous and freshly started chats without closing the Routines panel", async () => {
     mocks.routines = [{ id: "routine", accountId: "account", assistantId: "release", title: "Daily release check", prompt: "Check the release", frequency: "daily", hour: 9, minute: 0, timezone: "Europe/Istanbul", isActive: true, mode: "work", lastRunId: "second" } as Pulse];
+    runRoutine.mockReturnValue({ unwrap: async () => ({ ...mocks.routines[0], lastAssignmentId: "new-task", lastRunId: "new-routine-chat" }) });
     setup("/assistants?assistant=release&run=first&tab=routines");
     const panel = screen.getByRole("tabpanel", { name: "Routines" });
-    expect(within(panel).getByRole("article", { name: "Daily release check" })).toBeTruthy();
+    const routine = within(within(panel).getByRole("article", { name: "Daily release check" }));
     expect(screen.getByTestId("conversation").textContent).toBe("first");
-    fireEvent.click(within(panel).getByRole("button", { name: "Open last chat" }));
+    fireEvent.click(routine.getByRole("button", { name: "Daily release check" }));
+    fireEvent.click(routine.getByRole("button", { name: "Open last chat" }));
     await waitFor(() => expect(screen.getByTestId("conversation").textContent).toBe("second"));
+    fireEvent.click(routine.getByRole("button", { name: "Run now" }));
+    await waitFor(() => expect(screen.getByTestId("conversation").textContent).toBe("new-routine-chat"));
     expect(screen.getByRole("tabpanel", { name: "Routines" })).toBe(panel);
     expect(new URLSearchParams(screen.getByTestId("location").textContent ?? "").get("tab")).toBe("routines");
   });
@@ -893,7 +899,7 @@ describe("assistant profile and conversation", () => {
     expect(screen.queryByRole("complementary", { name: "About Release" })).toBeNull();
   });
 
-  it("lists and counts only assignments addressed to the selected Mate", async () => {
+  it("lists assignments addressed to the selected Mate under an unnumbered tab", async () => {
     const own: AssistantAssignment = {
       id: "release-review", accountId: "account", teamId: "team", toAssistantId: "release",
       fromAssistantId: null, fromRunId: null, parentId: null, taskKey: "review", title: "Review the release",
@@ -907,7 +913,7 @@ describe("assistant profile and conversation", () => {
     setup("/assistants?assistant=release&run=first&tab=tasks");
     const panel = within(await screen.findByRole("complementary", { name: "About Release" }));
 
-    expect(panel.getByRole("tab", { name: "Assignments · 1" })).toBeTruthy();
+    expect(panel.getByRole("tab", { name: "Assignments" })).toBeTruthy();
     const list = within(panel.getByRole("list", { name: "Assignment list" }));
     expect(list.getByRole("article", { name: own.title })).toBeTruthy();
     expect(list.getByRole("article", { name: "Review the previous release" })).toBeTruthy();

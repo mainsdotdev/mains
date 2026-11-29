@@ -420,6 +420,7 @@ export const CHANNELS = {
   pulse: {
     webhookSettings: "pulse:webhookSettings",
     configureWebhook: "pulse:configureWebhook",
+    sendWebhookTest: "pulse:sendWebhookTest",
     create: "pulse:create",
     createRoutine: "pulse:createRoutine",
     delete: "pulse:delete",

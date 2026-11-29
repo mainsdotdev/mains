@@ -8,6 +8,7 @@ import { CHANNELS } from "@mains/contracts/channels";
 export function registerPulseIpc() {
   ipcMain.handle(CHANNELS.pulse.webhookSettings, handle((id: string) => pulseWebhookService.settings(id)));
   ipcMain.handle(CHANNELS.pulse.configureWebhook, handle((id: string, enabled: boolean) => pulseWebhookService.configure(id, enabled)));
+  ipcMain.handle(CHANNELS.pulse.sendWebhookTest, handle((id: string) => pulseWebhookService.sendTestEvent(id)));
   ipcMain.handle(CHANNELS.pulse.getAll, handle(() => pulseService.getAll()));
 
   ipcMain.handle(CHANNELS.pulse.getById, handle((id: string) => pulseService.getById(id)));
@@ -40,6 +41,7 @@ export function registerPulseIpc() {
 export function unregisterPulseIpc() {
   ipcMain.removeHandler(CHANNELS.pulse.webhookSettings);
   ipcMain.removeHandler(CHANNELS.pulse.configureWebhook);
+  ipcMain.removeHandler(CHANNELS.pulse.sendWebhookTest);
   ipcMain.removeHandler(CHANNELS.pulse.getAll);
   ipcMain.removeHandler(CHANNELS.pulse.getById);
   ipcMain.removeHandler(CHANNELS.pulse.create);

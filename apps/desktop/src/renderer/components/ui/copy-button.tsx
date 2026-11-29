@@ -9,6 +9,9 @@ interface CopyButtonProps {
   copiedTooltip?: string;
   variant?: ButtonVariant;
   className?: string;
+  disabled?: boolean;
+  canCopy?: () => boolean;
+  onError?: (error: Error) => void;
 }
 
 export function CopyButton({
@@ -17,15 +20,19 @@ export function CopyButton({
   copiedTooltip,
   variant = "icon",
   className = "shrink-0",
+  disabled,
+  canCopy,
+  onError,
 }: CopyButtonProps) {
-  const { copy, isCopied } = useCopyToClipboard();
+  const { copy, isCopied } = useCopyToClipboard({ onError });
   return (
     <Button
       type="button"
       variant={variant}
       aria-label={tooltip}
       tooltip={isCopied && copiedTooltip ? copiedTooltip : tooltip}
-      onClick={() => void copy(text)}
+      disabled={disabled}
+      onClick={() => { if (!canCopy || canCopy()) void copy(text); }}
       className={className}
     >
       {isCopied ? <Check className="size-3.5" /> : <Clipboard className="size-3.5" />}

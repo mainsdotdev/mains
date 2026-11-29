@@ -250,7 +250,6 @@ export function AssistantInfoPanel({ assistant, overview, avatarState, chats, se
   const closeRef = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { if (isOpen && isVisible) closeRef.current?.focus({ preventScroll: true }); }, [isOpen, isVisible]);
   const tasks = overview.assignments.filter(task => task.accountId === assistant.accountId && task.toAssistantId === assistant.id);
-  const activeTasks = tasks.filter(task => !["completed", "failed", "canceled"].includes(task.status)).length;
   if (!isVisible) return null;
   // Size the canvas against the route, so clipping the opening panel never reflows its text.
   return <div ref={panelRef} data-assistant-info-panel="" className="absolute inset-y-0 right-0 z-(--z-panel) shrink-0 overflow-hidden transition-[width] duration-150 ease-out [--assistant-info-gap:0px] [--assistant-info-width:100cqw] motion-reduce:transition-none md:relative md:inset-auto md:[--assistant-info-gap:calc(var(--spacing)*1.25)] md:[--assistant-info-width:min(var(--assistant-info-preferred-width),65cqw)]"
@@ -274,7 +273,7 @@ export function AssistantInfoPanel({ assistant, overview, avatarState, chats, se
       </div>
       <div className="shrink-0 overflow-x-auto px-4 pb-3 noscrollbar">
         <SegmentedTabs aria-label="Mate information" variant="plain" panelId="assistant-info-content" value={tab} onChange={onTabChange}
-          options={[{ value: "profile", label: "Details" }, { value: "chats", label: "Chats" }, { value: "memory", label: "Memory" }, { value: "tasks", label: activeTasks ? `Assignments · ${activeTasks}` : "Assignments" }, { value: "routines", label: "Routines" }]} />
+          options={[{ value: "profile", label: "Details" }, { value: "chats", label: "Chats" }, { value: "memory", label: "Memory" }, { value: "tasks", label: "Assignments" }, { value: "routines", label: "Routines" }]} />
       </div>
       <div id="assistant-info-content" role="tabpanel" aria-label={tab === "routines" ? "Routines" : tab === "chats" ? "Chats" : tab === "memory" ? "Memory" : tab === "tasks" ? "Assignments" : "Details"}
         className="flex min-h-0 flex-1 flex-col">

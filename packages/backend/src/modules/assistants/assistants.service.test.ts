@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -8,7 +8,7 @@ import { createTestDb } from "../../../test/setup-db";
 import { createAccount, createProject, createProvider, createSpace, createRun, createWorkspace } from "../../../test/factories";
 import { installTestBackendRuntime } from "../../../test/backend-runtime";
 import type { DatabaseInstance } from "../../db/types";
-import { spaces, providers, appSettings, assistants as assistantProfiles, runs, pulses, pulseWebhooks, workspaces } from "../../db/schema";
+import { spaces, providers, appSettings, assistants as assistantProfiles, runs, pulses, pulseWebhookReceipts, pulseWebhooks, workspaces } from "../../db/schema";
 let db: DatabaseInstance;
 vi.mock("../../db/client", () => ({ getDb: () => db }));
 vi.mock("../providers/adapters", async () => ({
@@ -427,16 +427,30 @@ describe("scheduled assistant routines", () => {
         const pulse = pulseService.create("default", { mode: "work", providerId: "codex", model: "test-model",
             title: "Webhook Pulse", prompt: "Check the deployment", frequency: "daily", hour: 9, minute: 0, timezone: "UTC" });
         const queued: PulseWebhookDelivery[] = [];
+        const endpoints = new Map<string, { publicKey: string; secretHash: string }>();
         vi.stubEnv("MAINS_WEBHOOK_RELAY_URL", "https://hooks.example.test");
         const request = vi.fn<typeof fetch>(async (input, init) => {
             const url = new URL(String(input)), path = url.pathname.split("/").at(-1)!;
             expect(url.origin).toBe("https://hooks.example.test");
             if (init?.method === "PUT") {
-                const body = JSON.parse(String(init.body)) as { publicKey: string };
+                const body = JSON.parse(String(init.body)) as { publicKey: string; secretHash: string };
+                endpoints.set(path, body);
                 const receivedAt = Date.now();
                 const delivery = { id: randomUUID(), hookId: path, receivedAt, expiresAt: receivedAt + PULSE_WEBHOOK_TTL_MS };
                 queued.push({ ...delivery, ciphertext: await sealPulseWebhook(body.publicKey, delivery,
                     JSON.stringify({ eventId: "external-42", event: "release.ready", data: { build: 42 } })) });
+            }
+            if (url.pathname.startsWith("/hooks/pulse/")) {
+                const endpoint = endpoints.get(path)!;
+                const token = new Headers(init?.headers).get("Authorization")?.match(/^Bearer (.+)$/)?.[1];
+                expect(init?.method).toBe("POST");
+                expect(createHash("sha256").update(token ?? "").digest("hex")).toBe(endpoint.secretHash);
+                const body = String(init?.body);
+                expect(JSON.parse(body)).toEqual({ eventId: expect.stringMatching(/^mains-test-/), event: "mains.test", data: { test: true } });
+                const receivedAt = Date.now();
+                const delivery = { id: randomUUID(), hookId: path, receivedAt, expiresAt: receivedAt + PULSE_WEBHOOK_TTL_MS };
+                queued.push({ ...delivery, ciphertext: await sealPulseWebhook(endpoint.publicKey, delivery, body) });
+                return Response.json({ deliveryId: delivery.id }, { status: 202 });
             }
             // Keep returning the same event, as if the first acknowledgment was lost.
             return Response.json(path === "deliveries" && init?.method === "GET" ? { deliveries: [...queued] } : { ok: true });
@@ -444,6 +458,7 @@ describe("scheduled assistant routines", () => {
         vi.spyOn(globalThis, "fetch").mockImplementation(request);
         assistantWork.start();
         expect(pulseWebhookService.settings(pulse.id)).toMatchObject({ available: true, webhook: null });
+        await expect(pulseWebhookService.sendTestEvent(pulse.id)).rejects.toThrow("Register the webhook");
         const [normalSettings, mateSettings] = await Promise.all([pulseWebhookService.configure(pulse.id, true), pulseWebhookService.configure(mateRoutine.id, true)]);
         expect(normalSettings.webhook).toMatchObject({ url: expect.stringMatching(/^https:\/\/hooks\.example\.test\/hooks\/pulse\//), secret: expect.stringMatching(/^[\w-]{43}$/), registered: true });
         expect(mateSettings.webhook?.secret).not.toBe(normalSettings.webhook?.secret);
@@ -476,6 +491,29 @@ describe("scheduled assistant routines", () => {
         await vi.waitFor(() => expect(acknowledgements().length).toBeGreaterThan(1));
         expect(driver.calls.createSession.filter((call) => [pulseRun, mateRun].includes(call.runId))).toHaveLength(2);
         expect(assistantsRepo.assignments("default").filter((item) => item.toAssistantId === mate.id)).toHaveLength(1);
+
+        const external = pulseWebhookService.settings(pulse.id).recentDeliveries![0];
+        const hookId = new URL(normalSettings.webhook!.url).pathname.split("/").at(-1)!;
+        db.insert(pulseWebhookReceipts).values(Array.from({ length: 10 }, (_, offset) => ({
+            id: `older-${offset}`, hookId, status: "skipped" as const, receivedAt: external.receivedAt - offset - 1,
+        }))).run();
+        const { deliveryId } = await pulseWebhookService.sendTestEvent(pulse.id);
+        await vi.waitFor(() => expect(pulseWebhookService.settings(pulse.id).recentDeliveries?.[0])
+            .toMatchObject({ id: deliveryId, status: "started", runId: expect.any(String) }), { timeout: 5_000 });
+        const history = pulseWebhookService.settings(pulse.id).recentDeliveries!;
+        expect(history).toHaveLength(10);
+        expect(history.slice(1).map(({ id }) => id)).toEqual([external.id, ...Array.from({ length: 8 }, (_, offset) => `older-${offset}`)]);
+        expect(pulseWebhookService.settings(mateRoutine.id).recentDeliveries).toHaveLength(1);
+        const testRun = history[0].runId!;
+        await settled(testRun);
+        expect(driver.calls.createSession.find((call) => call.runId === testRun)?.context).toEqual(expect.arrayContaining([
+            expect.objectContaining({ kind: "note", content: expect.stringContaining('"event": "mains.test"') }),
+        ]));
+        expect(pulseService.getById(pulse.id)?.nextRunAt).toEqual(pulse.nextRunAt);
+        pulseService.toggle(pulse.id, false);
+        expect(pulseWebhookService.settings(pulse.id).canSendTest).toBe(false);
+        await expect(pulseWebhookService.sendTestEvent(pulse.id)).rejects.toThrow("Resume the automation");
+        expect(request.mock.calls.filter(([url]) => new URL(String(url)).pathname.startsWith("/hooks/pulse/"))).toHaveLength(1);
     }, 15_000);
 
     it("registers an earlier webhook on the current relay with separate device credentials for each origin", async () => {

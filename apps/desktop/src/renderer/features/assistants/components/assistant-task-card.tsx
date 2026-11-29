@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Button } from "@/components/ui";
+import { Button, ErrorText, Text } from "@/components/ui";
 import { ArrowUp } from "@/components/ui/icons";
 import { AgentMarkdown } from "@/components/agent-markdown";
 import { plainActivityText } from "@/features/workspace/lib/run-activity";
@@ -11,7 +11,7 @@ import { useAssistantUpdates } from "../hooks/use-assistant-updates";
 import { assistantHref } from "../lib/assistant-navigation";
 import { errorText, pullRequestReviewPresentation } from "../lib/assistant-ui";
 import { AssistantAvatar } from "./assistant-avatar";
-import { AssistantCardSection } from "./assistant-card-section";
+import { AssistantCardReport, AssistantCardSection } from "./assistant-card-section";
 import { ArchivedMateBadge, AssignmentStatusBadge } from "./assignment-status-badge";
 
 const activityLabels = { request: "Task request", followup: "Follow-up", status: "Status", result: "Report" };
@@ -82,34 +82,32 @@ export function AssistantTaskCard({ assignmentId, runId }: { assignmentId: strin
         <div id={detailsId} role="group" aria-label="Task details" aria-hidden={!expanded || undefined} inert={!expanded}
           className={cn(disclosureClassName, expanded ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")}>
           <div className="min-h-0 overflow-hidden">
-            {hasOpened && <div className="space-y-2.5 px-2.5 pb-2.5 pt-0.5">
-              {taskError && !errorInActivity && <p role="alert" className="min-w-0 break-words rounded-xl bg-primary-200/55 px-3 py-2.5 text-xs text-danger dark:bg-primary-950/45">{taskError}</p>}
-              {(result || evidence.length > 0) && <AssistantCardSection title="Report" label="Task report" status={reportActivity && deliveryLabels[reportActivity.deliveryStatus]}>
-                {result && <AgentMarkdown className="[&>.document-paragraph]:leading-5">{result}</AgentMarkdown>}
-                {!!evidence.length && <ul aria-label="Task evidence" className={cn("text-xs text-primary-600 dark:text-primary-400", review ? "flex flex-wrap gap-x-3 gap-y-1" : "space-y-0.5")}>
-                  {evidence.map((item, index) => <li key={index} className="break-words">{item}</li>)}
-                </ul>}
-                {reportActivity?.error && <p className="break-words text-xs text-danger">{errorText(reportActivity.error)}</p>}
+            {hasOpened && <div className="space-y-2 px-2.5 pb-2.5 pt-0.5">
+              {taskError && !errorInActivity && <ErrorText role="alert" size="xs" className="wrap-anywhere px-2.5 py-1.5">{taskError}</ErrorText>}
+              {(result || evidence.length > 0) && <AssistantCardSection title="Report" label="Task report" status={reportActivity && deliveryLabels[reportActivity.deliveryStatus]} emphasized>
+                <AssistantCardReport result={result} evidence={evidence} />
+                {reportActivity?.error && <ErrorText size="xs" className="wrap-anywhere">{errorText(reportActivity.error)}</ErrorText>}
               </AssistantCardSection>}
               {review && <AssistantCardSection title="Review scope">
-                <p className="break-words text-xs">
+                <Text size="xs" tone="secondary" className="wrap-anywhere">
                   {review.reference} <span aria-hidden="true">·</span> <code>{review.commit}</code>
                   {review.truncated && " · Partial diff"}
-                </p>
+                </Text>
               </AssistantCardSection>}
               {review?.focus && <AssistantCardSection title="Review focus">
-                <p className="whitespace-pre-wrap break-words text-sm leading-5">{review.focus}</p>
+                <Text size="s" tone="secondary" className="whitespace-pre-wrap wrap-anywhere">{review.focus}</Text>
               </AssistantCardSection>}
-              {!review && task.prompt && !requestInActivity && <AssistantCardSection title="Task request">
-                <p className="whitespace-pre-wrap break-words text-sm leading-5">{task.prompt}</p>
+              {!review && task.prompt && !requestInActivity && <AssistantCardSection title="Task request" emphasized>
+                <Text size="s" tone="secondary" className="whitespace-pre-wrap wrap-anywhere">{task.prompt}</Text>
               </AssistantCardSection>}
-              {!!activityRows.length && <ol aria-label="Task activity" className="space-y-2.5">
+              {!!activityRows.length && <ol aria-label="Task activity" className="space-y-2">
                 {activityRows.map(item => {
                   const showMessage = item.kind !== "result" || item.content !== task.result;
-                  return <AssistantCardSection key={item.id} as="li" title={activityLabels[item.kind]} status={deliveryLabels[item.deliveryStatus]}>
+                  return <AssistantCardSection key={item.id} as="li" title={activityLabels[item.kind]} status={deliveryLabels[item.deliveryStatus]}
+                    emphasized={item.kind === "request" || item.kind === "result"}>
                     {(showMessage || item.error) ? <>
-                      {showMessage && <AgentMarkdown className="[&>.document-paragraph]:leading-5">{item.kind === "status" ? errorText(item.content) : item.kind === "result" && review ? review.formatText(item.content) : item.content}</AgentMarkdown>}
-                      {item.error && <p className="break-words text-xs text-danger">{errorText(item.error)}</p>}
+                      {showMessage && <AgentMarkdown className="wrap-anywhere text-s [&>.document-paragraph]:leading-relaxed">{item.kind === "status" ? errorText(item.content) : item.kind === "result" && review ? review.formatText(item.content) : item.content}</AgentMarkdown>}
+                      {item.error && <ErrorText size="xs" className="wrap-anywhere">{errorText(item.error)}</ErrorText>}
                     </> : null}
                   </AssistantCardSection>;
                 })}

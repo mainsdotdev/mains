@@ -122,7 +122,7 @@ export const pulseApi = baseApi.injectEndpoints({
       invalidatesTags: ['Pulse'],
     }),
 
-    runPulseNow: builder.mutation<Pulse, string>({
+    runPulseNow: builder.mutation<Pulse | null, string>({
       query: (id) => ({ handler: CHANNELS.pulse.runNow, args: [id] }),
       invalidatesTags: ['Pulse', 'Runs', 'Assistants', 'AssistantChats'],
     }),

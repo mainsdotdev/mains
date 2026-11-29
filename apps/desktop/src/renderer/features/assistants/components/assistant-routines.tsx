@@ -1,6 +1,6 @@
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Assistant } from "@mains/contracts/assistants";
-import { Alert, AsciiSpinner, Button, Input, Label, Select, Textarea, Toggle } from "@/components/ui";
+import { Alert, AsciiSpinner, Button, Caption, ErrorText, Input, Label, Muted, Select, Text, Textarea, Toggle } from "@/components/ui";
 import { Branch, Clock, Edit, Trash } from "@/components/ui/icons";
 import { useListProjectsQuery, useListWorkspaceGitStatesQuery, useListWorkspacesQuery } from "@/lib/redux/api";
 import { useCreateAssistantRoutineMutation, useDeletePulseMutation, useGetPulsesQuery, useRunPulseNowMutation, useTogglePulseMutation, useUpdatePulseMutation, type Pulse, type PulseFrequency } from "@/lib/redux/api/pulseApi";
@@ -10,27 +10,37 @@ import { PulseTriggerPicker } from "@/features/pulse/components/pulse-trigger-pi
 import { useCreatePulseWebhook } from "@/features/pulse/hooks/use-create-pulse-webhook";
 import { formatSchedule } from "@/features/pulse/lib/format-schedule";
 import { formatAbsoluteDate } from "@/lib/format-date";
+import { getTransport, type Transport } from "@/lib/transport";
 import { errorText } from "../lib/assistant-ui";
 import { AssistantPanelEmptyState, AssistantPanelSection } from "./assistant-panel-section";
 
 const WORK_LOCATION = { value: "", label: "Work (no workspace)" };
+type RoutineChatRequest = {
+  transport: Transport;
+} & ({ phase: "queued"; assignmentId: string; previousRunId: string | null } | { phase: "ready"; runId: string });
 
 export function AssistantRoutines({ assistant, onOpenChat }: { assistant: Assistant; onOpenChat(runId: string): void }) {
   const { currentData, error, refetch } = useGetPulsesQuery(undefined, { pollingInterval: 15_000, skipPollingIfUnfocused: true });
   const routines = currentData?.filter(pulse => pulse.accountId === assistant.accountId && pulse.assistantId === assistant.id);
-  const [editing, setEditing] = useState<Pulse | null | undefined>();
+  const [editing, setEditing] = useState<{ pulse: Pulse | null } | null>(null);
   const [deleting, setDeleting] = useState<Pulse | null>(null);
   const [failure, setFailure] = useState("");
   const [remove, removing] = useDeletePulseMutation();
-  return <AssistantPanelSection label="Mate routines" action={editing === undefined ? {
-    label: "New routine", disabled: assistant.isArchived, onClick: () => setEditing(null),
+  const editingPulse = editing?.pulse;
+  const creating = editingPulse === null;
+  const hasEditor = creating || routines?.some(pulse => pulse.id === editingPulse?.id);
+  const closeEditor = () => setEditing(current => current === editing ? null : current);
+  return <AssistantPanelSection label="Mate routines" action={!hasEditor ? {
+    label: "New routine", disabled: assistant.isArchived, onClick: () => setEditing({ pulse: null }),
   } : undefined}>
-    {editing !== undefined && <RoutineForm key={editing?.id ?? "new"} assistant={assistant} pulse={editing} onClose={() => setEditing(undefined)} onOpenChat={onOpenChat} />}
-    {!!error && <div role="alert" className="text-sm text-danger">{errorText(error)}<Button variant="ghost" onClick={() => void refetch()}>Retry</Button></div>}
-    {failure && <p role="alert" className="text-sm text-danger">{failure}</p>}
-    {!currentData && !error && <div role="status" className="flex items-center gap-2 text-sm text-primary-500"><AsciiSpinner variant="inherit" />Loading routines…</div>}
+    {creating && <RoutineForm assistant={assistant} pulse={null} onClose={closeEditor} onOpenChat={onOpenChat} />}
+    {!!error && <ErrorText as="div" role="alert" className="flex flex-wrap items-center justify-between gap-2">{errorText(error)}<Button variant="ghost" onClick={() => void refetch()}>Retry</Button></ErrorText>}
+    {failure && <ErrorText role="alert" className="wrap-anywhere">{failure}</ErrorText>}
+    {!currentData && !error && <Muted as="div" role="status" className="flex items-center gap-2"><AsciiSpinner variant="inherit" />Loading routines…</Muted>}
     {routines?.length === 0 && !error && <AssistantPanelEmptyState>No routines yet. Add one here or in chat.</AssistantPanelEmptyState>}
-    {routines?.map(pulse => <RoutineRow key={pulse.id} pulse={pulse} disabled={assistant.isArchived} onEdit={() => setEditing(pulse)} onDelete={() => { setFailure(""); setDeleting(pulse); }} onOpenChat={onOpenChat} />)}
+    {routines?.map(pulse => <RoutineRow key={pulse.id} pulse={pulse} disabled={assistant.isArchived}
+      editor={editingPulse?.id === pulse.id ? <RoutineForm assistant={assistant} pulse={editingPulse} onClose={closeEditor} onOpenChat={onOpenChat} /> : undefined}
+      onEdit={() => setEditing({ pulse })} onDelete={() => { setFailure(""); setDeleting(pulse); }} onOpenChat={onOpenChat} />)}
     <Alert isOpen={!!deleting} title="Delete routine?" description="Future scheduled runs stop. Tasks already queued or running continue; their chats stay in history."
       primaryButtonText="Delete" secondaryButtonText="Cancel" primaryButtonVariant="danger" isPrimaryLoading={removing.isLoading}
       onPrimary={() => { if (deleting) void remove(deleting.id).unwrap().then(() => setDeleting(null)).catch(e => { setFailure(errorText(e)); setDeleting(null); }); }} onSecondary={() => setDeleting(null)} />
@@ -61,9 +71,9 @@ function RoutineForm({ assistant, pulse, onClose, onOpenChat }: { assistant: Ass
       value: workspace.id,
       label: `${name} ${branch}`,
       labelContent: <span className="flex min-w-0 items-center gap-1.5">
-        <span className="truncate">{name}</span>{" "}
+        <Text as="span" size="inherit" tone="inherit" className="truncate">{name}</Text>{" "}
         <Branch aria-hidden="true" className="size-3.25 shrink-0 text-primary-500" />
-        <span className="truncate text-primary-600 dark:text-primary-400">{branch}</span>
+        <Text as="span" size="inherit" tone="subtle" className="truncate">{branch}</Text>
       </span>,
     };
   });
@@ -95,36 +105,69 @@ function RoutineForm({ assistant, pulse, onClose, onOpenChat }: { assistant: Ass
   </div>;
 
   const formError = isWebhookCreation || !setup.sameBackend ? setup.error : failure;
+  const scheduleFields = scheduleEnabled && <div role="group" aria-label="Routine schedule" className="flex flex-wrap items-center gap-x-2 gap-y-1">
+    <fieldset disabled={busy} className="min-w-0"><SchedulePicker {...schedule} onChange={setSchedule} /></fieldset>
+    <Caption>{timezone}</Caption>
+  </div>;
   return <form aria-label={pulse ? "Edit routine" : "New routine"} onSubmit={event => void submit(event)} className="glass-card space-y-3.5 rounded-2xl p-3.5">
     <label className="flex flex-col gap-2"><Label as="span">Routine name</Label><Input required autoFocus maxLength={200} value={title} disabled={busy} onChange={event => setTitle(event.target.value)} placeholder="Morning release check" /></label>
     <label className="flex flex-col gap-2"><Label as="span">Task and completion criteria</Label><Textarea required maxLength={24000} value={prompt} disabled={busy} onChange={event => setPrompt(event.target.value)} className="min-h-28 rounded-2xl" placeholder="What should happen, and what should the mate report?" /></label>
-    {pulse ? <Toggle label="Scheduled runs" enabled={scheduleEnabled} disabled={busy} onChange={setScheduleEnabled} />
-      : <PulseTriggerPicker scheduleEnabled={scheduleEnabled} disabled={busy} onChange={setScheduleEnabled} />}
-    {scheduleEnabled && <div role="group" aria-label="Routine schedule" className="space-y-1.5">
-      <fieldset disabled={busy} className="min-w-0"><SchedulePicker {...schedule} onChange={setSchedule} /></fieldset>
-      <p className="text-xs text-primary-500">{timezone}</p>
-    </div>}
-    {pulse && <PulseWebhookSettings pulseId={pulse.id} disabled={busy || assistant.isArchived} onOpenChat={onOpenChat} />}
+    {pulse ? <section aria-label="Triggers" className="space-y-2">
+      <Label as="span" className="block">Triggers</Label>
+      <div className="rounded-xl bg-primary-50 px-3 py-1 dark:bg-primary-800/55">
+        <Toggle label="Scheduled runs" size="sm" enabled={scheduleEnabled} disabled={busy} onChange={setScheduleEnabled} />
+        {scheduleFields}
+      </div>
+      <PulseWebhookSettings pulseId={pulse.id} disabled={busy || assistant.isArchived} onOpenChat={onOpenChat} />
+    </section> : <>
+      <PulseTriggerPicker scheduleEnabled={scheduleEnabled} disabled={busy} onChange={setScheduleEnabled} />
+      {scheduleFields}
+    </>}
     <div className="flex flex-col gap-2">
       <Label id="routine-location-label" as="span">Run in</Label>
-      {pulse ? <p className="text-sm text-primary-600 dark:text-primary-300">{pulse.mode === "developer" ? selectedWorkspace?.labelContent ?? selectedWorkspace?.label ?? "Workspace unavailable" : WORK_LOCATION.label}</p>
+      {pulse ? <Text tone="secondary" className="rounded-xl bg-primary-100 px-3 py-2 dark:bg-primary-950">{pulse.mode === "developer" ? selectedWorkspace?.labelContent ?? selectedWorkspace?.label ?? "Workspace unavailable" : WORK_LOCATION.label}</Text>
         : <Select animationDirection="down" aria-labelledby="routine-location-label" value={workspaceId} disabled={busy} options={[WORK_LOCATION, ...options]} onChange={setWorkspaceId} />}
+      <Muted size="xs" tone="subtle">Uses this mate’s model and memory.</Muted>
     </div>
-    <p className="text-xs leading-relaxed text-primary-500">Uses this mate’s model and memory.</p>
-    {formError && <p role="alert" className="text-sm text-danger">{formError}</p>}
+    {formError && <ErrorText role="alert" className="wrap-anywhere">{formError}</ErrorText>}
     <div className="flex justify-end gap-2"><Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" variant="primary" disabled={busy || !valid} isLoading={busy}>{pulse ? "Save routine" : isWebhookCreation ? "Add webhook" : "Create routine"}</Button></div>
   </form>;
 }
 
-function RoutineRow({ pulse, disabled, onEdit, onDelete, onOpenChat }: { pulse: Pulse; disabled: boolean; onEdit(): void; onDelete(): void; onOpenChat(runId: string): void }) {
+function RoutineRow({ pulse, disabled, editor, onEdit, onDelete, onOpenChat }: { pulse: Pulse; disabled: boolean; editor?: ReactNode; onEdit(): void; onDelete(): void; onOpenChat(runId: string): void }) {
   const id = useId();
   const [expanded, setExpanded] = useState(false);
   const [toggle, toggling] = useTogglePulseMutation();
   const [run, running] = useRunPulseNowMutation();
   const [failure, setFailure] = useState("");
+  const [requestedChat, setRequestedChat] = useState<RoutineChatRequest | null>(null);
+  const mounted = useRef(false);
+  const openedChat = useRef<RoutineChatRequest | null>(null);
   const scheduled = pulse.scheduleEnabled !== false;
   const status = !pulse.isActive ? "Paused" : pulse.nextRunAt ? `Next: ${formatAbsoluteDate(pulse.nextRunAt)}` : null;
   const error = failure || pulse.lastError;
+
+  // The queue assigns an ID before its chat exists. Only the matching
+  // assignment in the live Pulse data can resolve a queued chat request.
+  if (requestedChat?.phase === "queued" && pulse.lastAssignmentId === requestedChat.assignmentId) {
+    if (pulse.lastRunId && pulse.lastRunId !== requestedChat.previousRunId) {
+      setRequestedChat({ phase: "ready", runId: pulse.lastRunId, transport: requestedChat.transport });
+    } else if (pulse.lastAssignmentStatus && ["failed", "canceled", "uncertain"].includes(pulse.lastAssignmentStatus)) {
+      setRequestedChat(null);
+      setFailure("The routine ended before its chat opened. Check Assignments for details.");
+    }
+  }
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  useEffect(() => {
+    if (requestedChat?.phase !== "ready" || openedChat.current === requestedChat || getTransport() !== requestedChat.transport) return;
+    openedChat.current = requestedChat;
+    onOpenChat(requestedChat.runId);
+  }, [requestedChat, onOpenChat]);
 
   function act(operation: Promise<unknown>) {
     setFailure("");
@@ -134,17 +177,38 @@ function RoutineRow({ pulse, disabled, onEdit, onDelete, onOpenChat }: { pulse: 
     });
   }
 
+  async function runNow() {
+    const transport = getTransport();
+    const current = () => mounted.current && getTransport() === transport;
+    setFailure("");
+    try {
+      const result = await run(pulse.id).unwrap();
+      if (!current()) return;
+      if (!result?.lastAssignmentId) throw new Error("The routine could not be started.");
+      setRequestedChat(result.lastRunId && result.lastRunId !== pulse.lastRunId
+        ? { phase: "ready", runId: result.lastRunId, transport }
+        : { phase: "queued", assignmentId: result.lastAssignmentId, previousRunId: pulse.lastRunId, transport });
+    } catch (failure) {
+      if (!current()) return;
+      setFailure(errorText(failure));
+      setExpanded(true);
+    }
+  }
+
+  if (editor) return editor;
+  const waitingForChat = requestedChat?.phase === "queued";
+
   return <article aria-labelledby={`${id}-title`} className="glass-card min-w-0 rounded-2xl text-primary-900 dark:text-primary-100">
     <div className="flex items-center hover:bg-primary-300/20 dark:hover:bg-primary/5 rounded-2xl">
       <Button variant="bare" aria-labelledby={`${id}-title`} aria-describedby={`${id}-schedule`}
         aria-expanded={expanded} aria-controls={`${id}-details`} onClick={() => setExpanded(open => !open)}
-        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-left ">
+        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-left">
         <Clock aria-hidden="true" className="size-4 shrink-0 text-primary-500" />
         <span className="flex min-w-0 flex-col">
-          <span id={`${id}-title`} title={pulse.title} className="truncate text-sm font-medium leading-5">{pulse.title}</span>
-          <span id={`${id}-schedule`} className="truncate text-xs leading-4 text-primary-600 dark:text-primary-400">
-            {scheduled ? formatSchedule(pulse) : "Schedule off"}{error && <span className="text-danger"> · Error</span>}
-          </span>
+          <Text as="span" id={`${id}-title`} title={pulse.title} weight="medium" className="truncate leading-5">{pulse.title}</Text>
+          <Caption id={`${id}-schedule`} tone="subtle" className="truncate leading-4">
+            {scheduled ? formatSchedule(pulse) : "Schedule off"}{error && <ErrorText as="span" size="inherit"> · Error</ErrorText>}
+          </Caption>
         </span>
       </Button>
       <Toggle aria-label={`${pulse.isActive ? "Pause" : "Resume"} ${pulse.title}`} size="sm" enabled={pulse.isActive}
@@ -153,17 +217,18 @@ function RoutineRow({ pulse, disabled, onEdit, onDelete, onOpenChat }: { pulse: 
     <div id={`${id}-details`} role="group" aria-label="Routine details" inert={!expanded} aria-hidden={!expanded || undefined}
       className={`grid grid-cols-[minmax(0,1fr)] transition-[grid-template-rows,opacity] duration-250 ease-in-out motion-reduce:transition-none ${expanded ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}>
       <div className="min-h-0 overflow-hidden">
-        <div className="space-y-2.5 border-t border-primary-200 px-3.5 py-3 dark:border-primary-800">
-          <p className="whitespace-pre-wrap wrap-break-word text-sm leading-relaxed">{pulse.prompt}</p>
-          {(scheduled || status || pulse.lastAssignmentStatus) && <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-primary-500">
+        <div className="mx-2.5 mt-1.5 mb-2.5 space-y-2.5 rounded-xl bg-primary-50 px-3 py-2.5 dark:bg-primary-800/55">
+          <Text className="whitespace-pre-wrap wrap-anywhere leading-relaxed">{pulse.prompt}</Text>
+          {(scheduled || status || pulse.lastAssignmentStatus) && <Muted as="div" size="xs" tone="subtle" className="flex flex-wrap gap-x-3 gap-y-0.5">
             {scheduled && <span>{pulse.timezone}</span>}
             {status && <span>{status}</span>}
             {pulse.lastAssignmentStatus && <span>Last task: {pulse.lastAssignmentStatus}</span>}
-          </div>}
-          {error && <p role="alert" className="wrap-break-word text-xs leading-relaxed text-danger">{error}</p>}
+          </Muted>}
+          {error && <ErrorText role="alert" size="xs" className="wrap-anywhere leading-relaxed">{error}</ErrorText>}
+          {waitingForChat && <Muted role="status" size="xs" tone="subtle">Task queued. Its chat will open when it starts.</Muted>}
           <div className="flex flex-wrap items-center justify-end gap-1">
-            {pulse.lastRunId && <Button variant="ghost" onClick={() => onOpenChat(pulse.lastRunId!)}>Open last chat</Button>}
-            <Button variant="ghost" disabled={disabled || running.isLoading} isLoading={running.isLoading} onClick={() => act(run(pulse.id).unwrap())}>Run now</Button>
+            {pulse.lastRunId && <Button variant="ghost" onClick={() => { setRequestedChat(null); onOpenChat(pulse.lastRunId!); }}>Open last chat</Button>}
+            <Button variant="ghost" disabled={disabled || running.isLoading || waitingForChat} isLoading={running.isLoading} onClick={() => void runNow()}>Run now</Button>
             <Button variant="icon" aria-label={`Edit ${pulse.title}`} tooltip="Edit routine" disabled={disabled} onClick={onEdit}><Edit className="size-4" /></Button>
             <Button variant="icon" aria-label={`Delete ${pulse.title}`} tooltip="Delete routine" onClick={onDelete}><Trash className="size-4" /></Button>
           </div>

@@ -33,6 +33,7 @@ export const appApi = {
   pulse: {
     webhookSettings: method<typeof window.api.pulse.webhookSettings>(CHANNELS.pulse.webhookSettings),
     configureWebhook: method<typeof window.api.pulse.configureWebhook>(CHANNELS.pulse.configureWebhook),
+    sendWebhookTest: method<typeof window.api.pulse.sendWebhookTest>(CHANNELS.pulse.sendWebhookTest),
   },
   bridge: {
     storageOverview: method<typeof window.api.bridge.storageOverview>(CHANNELS.bridge.storageOverview),
