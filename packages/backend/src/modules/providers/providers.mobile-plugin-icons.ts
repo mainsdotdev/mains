@@ -2,11 +2,8 @@ import { MOBILE_PLUGIN_ICON_BATCH_SIZE, normalizePluginSlug, type MobilePluginIc
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { getBackendRuntime } from "../../runtime/backend-runtime";
 import { imageProxyService } from "../imageProxy";
+import { decodePluginLogoData, PLUGIN_LOGO_SOURCE_BYTES, resizePluginIcon } from "./plugin-icon-thumbnail";
 import { providersService } from "./providers.service";
-
-const LOGO_SOURCE_BYTES = 512 * 1024;
-const ICON_BYTES = 32 * 1024;
-const ICON_SIDE = 64;
 
 export async function readMobilePluginIcons(input: unknown, signal?: AbortSignal): Promise<MobilePluginIcon[]> {
   if (!Array.isArray(input) || input.length > MOBILE_PLUGIN_ICON_BATCH_SIZE ||
@@ -51,15 +48,12 @@ export async function readMobilePluginIcons(input: unknown, signal?: AbortSignal
 }
 
 async function thumbnail(logo: string | undefined, signal?: AbortSignal): Promise<string | undefined> {
-  const codec = getBackendRuntime().imagePreview;
-  if (!logo || !codec) return undefined;
+  if (!logo || !getBackendRuntime().imagePreview) return undefined;
   try {
     const bytes = await logoBytes(logo, signal);
-    if (!bytes?.length || signal?.aborted) return undefined;
-    const image = await codec.resize(bytes, ICON_SIDE, true);
-    if (image?.bytes.length && image.bytes.length <= ICON_BYTES &&
-        image.width >= 1 && image.height >= 1 && Math.max(image.width, image.height) <= ICON_SIDE &&
-        (image.mime === "image/png" || image.mime === "image/jpeg")) return image.bytes.toString("base64");
+    if (signal?.aborted) return undefined;
+    const image = await resizePluginIcon(bytes);
+    return image?.bytes.toString("base64");
   } catch {
     // Artwork is optional. The caller can still render the brand color.
   }
@@ -67,20 +61,14 @@ async function thumbnail(logo: string | undefined, signal?: AbortSignal): Promis
 }
 
 async function logoBytes(logo: string, owner?: AbortSignal): Promise<Buffer | undefined> {
-  if (/^data:/i.test(logo)) {
-    if (logo.length > Math.ceil(LOGO_SOURCE_BYTES / 3) * 4 + 64) return undefined;
-    const match = /^data:image\/(?:png|jpe?g|webp|gif|avif|svg\+xml);base64,([a-z0-9+/]+={0,2})$/i.exec(logo);
-    if (!match) return undefined;
-    const bytes = Buffer.from(match[1], "base64");
-    return bytes.length <= LOGO_SOURCE_BYTES ? bytes : undefined;
-  }
+  if (/^data:/i.test(logo)) return decodePluginLogoData(logo);
   if (!/^https?:\/\//i.test(logo)) return undefined;
 
   const timeout = AbortSignal.timeout(6_000);
   const signal = owner ? AbortSignal.any([owner, timeout]) : timeout;
   // The source comes only from the installed catalog, without GitHub credentials.
   const response = await imageProxyService.safeImageFetch(logo, null, signal);
-  if (!response.ok || Number(response.headers.get("content-length")) > LOGO_SOURCE_BYTES) {
+  if (!response.ok || Number(response.headers.get("content-length")) > PLUGIN_LOGO_SOURCE_BYTES) {
     await response.body?.cancel();
     return undefined;
   }
@@ -94,7 +82,7 @@ async function logoBytes(logo: string, owner?: AbortSignal): Promise<Buffer | un
       const { done, value } = await reader.read();
       if (done) return Buffer.concat(chunks, size);
       size += value.length;
-      if (size > LOGO_SOURCE_BYTES) return undefined;
+      if (size > PLUGIN_LOGO_SOURCE_BYTES) return undefined;
       chunks.push(value);
     }
   } finally {

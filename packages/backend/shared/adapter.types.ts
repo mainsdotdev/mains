@@ -17,6 +17,7 @@ export type { GoalMutationOrigin, GoalSetParams } from "@mains/contracts/provide
 import type { ProviderTurnLineage, RealtimeVoiceCatalog, VoiceOrbColor, VoiceOrbStyle } from "@mains/contracts/realtime";
 import type { MateCodexApprovalMode } from "@mains/contracts/assistants";
 import type { McpAppEntrypoint } from "@mains/contracts/mcp-apps";
+import type { HomeCardSource, HomeCardSourceOption, MobileHomeCards } from "@mains/contracts/mobile-home-cards";
 import type { AsyncQuestionReply } from "@mains/contracts/async-questions";
 import type { ModeToolPolicy } from "./mode-harness";
 import type {
@@ -747,6 +748,7 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
     prompt: string,
     opts?: { system?: string; model?: string; effort?: string; signal?: AbortSignal; isolated?: boolean },
   ): Promise<string>;
+  generateHomeCardImage?(subject: string, model: string, signal: AbortSignal): Promise<Buffer | undefined>;
 
   /**
    * Get current rate limit information from the provider.
@@ -838,6 +840,10 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
 
   /** Start or repeat OAuth for a configured connector MCP server. */
   startConnectorOAuth?(serverName: string): Promise<ConnectorOAuthStartResult>;
+
+  /** Fetch the fixed read-only connector projections for native Home. */
+  readMobileHomeCards?(current: () => boolean, sources?: readonly HomeCardSource[], mode?: "refill"): Promise<MobileHomeCards>;
+  listHomeCardSources?(): Promise<HomeCardSourceOption[]>;
 
   /** Discover and host plugin entrypoints independently of an agent run. */
   listMcpAppEntrypoints?(): Promise<McpAppEntrypoint[]>;
@@ -995,6 +1001,7 @@ export interface ProviderDriver extends RealtimeAdapterControls {
     prompt: string,
     opts?: { system?: string; model?: string; effort?: string; signal?: AbortSignal; isolated?: boolean },
   ): Promise<string>;
+  generateHomeCardImage?(subject: string, model: string, signal: AbortSignal): Promise<Buffer | undefined>;
   getRateLimits?(): Promise<RateLimitInfo | null>;
   listRealtimeVoices?(): Promise<RealtimeVoiceCatalog>;
   consumeRateLimitResetCredit?(
@@ -1015,6 +1022,8 @@ export interface ProviderDriver extends RealtimeAdapterControls {
   updatePlugin?(pluginId: string): Promise<void>;
   listConnectors?(forceRefresh?: boolean): Promise<ConnectorOverview>;
   startConnectorOAuth?(serverName: string): Promise<ConnectorOAuthStartResult>;
+  readMobileHomeCards?(current: () => boolean, sources?: readonly HomeCardSource[], mode?: "refill"): Promise<MobileHomeCards>;
+  listHomeCardSources?(): Promise<HomeCardSourceOption[]>;
   listMcpAppEntrypoints?(): Promise<McpAppEntrypoint[]>;
   openMcpAppSession?(entrypointId: string): Promise<McpAppExtensionSession>;
   callMcpAppSessionTool?(

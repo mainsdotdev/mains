@@ -56,6 +56,8 @@ import { adoptConfig, createLogger, resolveCatalogDefaultId } from "../adapter.s
 import type { CodexAppServerParams, CodexAppServerResult } from "./codex-app-server-protocol/rpc";
 import { CodexAppServer } from "./codex-app-server.client";
 import { codexMcpResourceTarget, createCodexMcpApps } from "./codex-mcp-apps";
+import { readCodexHomeCards } from "./codex-home-cards";
+import { generateCodexHomeCardImage, isolatedCodexConfig } from "./codex-home-card-image";
 import {
   createCodexCapabilities,
   mapRateLimitSnapshot,
@@ -911,6 +913,15 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     openMcpAppSession: mcpApps.open,
     callMcpAppSessionTool: mcpApps.callTool,
     closeMcpAppSession: mcpApps.close,
+    readMobileHomeCards: (current, sources, mode) => readCodexHomeCards(ensureServer, capabilities.readHomeCardTargets, current, sources, mode),
+    async listHomeCardSources() {
+      const sources = await capabilities.readHomeCardTargets();
+      return [...sources.values()].map(({ id, name }) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+    },
+    generateHomeCardImage(subject, model, signal) {
+      const binary = findCodexBinary();
+      return generateCodexHomeCardImage(binary, { ...process.env, ...buildCodexEnv(binary) }, model, subject, signal);
+    },
 
     async readMcpAppResource(request) {
       const threadId = await findThreadIdForRun(request.runId);
@@ -1223,11 +1234,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
           // Same overrides as title generation — see comment there.
           "--ignore-user-config",
           "-c", `model_reasoning_effort=${JSON.stringify(opts?.effort || "medium")}`,
-          ...(opts?.isolated ? [
-            "-c", 'web_search="disabled"', "-c", "include_apply_patch_tool=false",
-            "-c", "project_doc_max_bytes=0", "-c", "mcp_servers={}",
-            ...["shell_tool", "unified_exec", "apps", "plugins", "multi_agent", "multi_agent_v2", "image_generation", "computer_use", "browser_use", "browser_use_external", "in_app_browser", "code_mode", "code_mode_host", "goals", "memories", "hooks", "skill_search", "tool_suggest", "workspace_dependencies", "view_image"].flatMap(feature => ["-c", `features.${feature}=false`]),
-          ] : []),
+          ...(opts?.isolated ? isolatedCodexConfig() : []),
           "-",
         ];
 

@@ -283,6 +283,14 @@ export const CHANNELS = {
   },
   backend: {
     describe: "backend:describe",
+    mobileHomeCards: "backend:mobileHomeCards",
+    homeCardsChanged: "backend:homeCardsChanged",
+    homeCardFeed: "backend:homeCardFeed",
+    getHomeCardSettings: "backend:getHomeCardSettings",
+    listHomeCardSources: "backend:listHomeCardSources",
+    setHomeCardSettings: "backend:setHomeCardSettings",
+    setHomeCardDone: "backend:setHomeCardDone",
+    homeCardDoneStatus: "backend:homeCardDoneStatus",
   },
   remoteBackends: {
     setToken: "remoteBackends:setToken",

@@ -8,9 +8,32 @@ final class NativeStorage: SessionStorage {
     private let defaults = UserDefaults.standard
     private let cache = SQLiteConversationCache(directory: URL.cachesDirectory.appendingPathComponent("MainsConversations", isDirectory: true))
     private let draftStore = TextDraftFileStore(root: URL.applicationSupportDirectory.appendingPathComponent("MainsDrafts-v1", isDirectory: true))
+    private let homeCardChangeStore = TextDraftFileStore(root: URL.applicationSupportDirectory.appendingPathComponent("MainsHomeCardChanges-v1", isDirectory: true))
     func loadDraftText(_ key: TextDraftKey) throws -> String? { try draftStore.load(key) }
     func saveDraftText(_ text: String, for key: TextDraftKey) throws { try draftStore.save(text, for: key) }
     func removeDraftTexts(backendID: String, deviceID: String) throws { try draftStore.remove(backendID: backendID, deviceID: deviceID) }
+    private func homeCardKey(_ pairing: PairedBackend) -> String {
+        "home-cards.codex." + pairing.descriptor.backendId + "." + pairing.deviceId
+    }
+    func loadHomeCardPreferences(_ pairing: PairedBackend) -> HomeCardPreferences {
+        guard let data = defaults.data(forKey: homeCardKey(pairing)),
+              let settings = try? JSONDecoder().decode(HomeCardPreferences.self, from: data) else { return HomeCardPreferences() }
+        return settings
+    }
+    func saveHomeCardPreferences(_ preferences: HomeCardPreferences?, pairing: PairedBackend) {
+        defaults.set(preferences.flatMap { try? JSONEncoder().encode($0) }, forKey: homeCardKey(pairing))
+    }
+    private func homeCardChangeKey(_ pairing: PairedBackend) -> TextDraftKey {
+        TextDraftKey(backendID: pairing.descriptor.backendId, deviceID: pairing.deviceId, owner: .home, ownerID: "card-completions")
+    }
+    func loadHomeCardChanges(_ pairing: PairedBackend) throws -> [HomeCardChange] {
+        guard let text = try homeCardChangeStore.load(homeCardChangeKey(pairing)) else { return [] }
+        return try JSONDecoder().decode([HomeCardChange].self, from: Data(text.utf8))
+    }
+    func saveHomeCardChanges(_ changes: [HomeCardChange], pairing: PairedBackend) throws {
+        let text = changes.isEmpty ? "" : String(decoding: try JSONEncoder().encode(changes), as: UTF8.self)
+        try homeCardChangeStore.save(text, for: homeCardChangeKey(pairing))
+    }
     var demoEnabled: Bool { defaults.bool(forKey: "native-demo-enabled-v1") }
     func setDemoEnabled(_ enabled: Bool) { defaults.set(enabled, forKey: "native-demo-enabled-v1") }
     private let legacySnapshot = URL.cachesDirectory.appendingPathComponent("mains-native-snapshot.json")

@@ -12,6 +12,20 @@ final class MemoryStorage: SessionStorage {
     private var histories: [String: HistoryPage] = [:]
     var consents: Set<String> = []
     var draftTexts: [TextDraftKey: String] = [:]
+    private var homeCardSettings: [String: HomeCardPreferences] = [:]
+    private var pendingHomeCardChanges: [String: [HomeCardChange]] = [:]
+    func loadHomeCardPreferences(_ pairing: PairedBackend) -> HomeCardPreferences {
+        homeCardSettings[pairing.deviceId] ?? HomeCardPreferences()
+    }
+    func saveHomeCardPreferences(_ preferences: HomeCardPreferences?, pairing: PairedBackend) {
+        homeCardSettings[pairing.deviceId] = preferences
+    }
+    func loadHomeCardChanges(_ pairing: PairedBackend) throws -> [HomeCardChange] {
+        pendingHomeCardChanges[pairing.deviceId] ?? []
+    }
+    func saveHomeCardChanges(_ changes: [HomeCardChange], pairing: PairedBackend) throws {
+        pendingHomeCardChanges[pairing.deviceId] = changes
+    }
     func loadDraftText(_ key: TextDraftKey) throws -> String? { draftTexts[key] }
     func saveDraftText(_ text: String, for key: TextDraftKey) throws { draftTexts[key] = text.isEmpty ? nil : text }
     func removeDraftTexts(backendID: String, deviceID: String) throws { draftTexts = draftTexts.filter { $0.key.backendID != backendID || $0.key.deviceID != deviceID } }
@@ -29,6 +43,12 @@ final class MemoryStorage: SessionStorage {
     func searchSavedMessages(_ query: String, backendID: String, deviceID: String) async -> [SavedMessageMatch] {
         await sqliteCache?.searchSavedMessages(query, backendID: backendID, deviceID: deviceID) ?? []
     }
+    func offlineValues(_ key: String, prefix: Bool, backendID: String, deviceID: String) async -> [Data] {
+        await sqliteCache?.offlineValues(key, prefix: prefix, backendID: backendID, deviceID: deviceID) ?? []
+    }
+    func saveOfflineValue(_ data: Data, key: String, backendID: String, deviceID: String) {
+        sqliteCache?.saveOfflineValue(data, key: key, backendID: backendID, deviceID: deviceID)
+    }
     func saveSnapshot(_ snapshot: CachedSnapshot, deviceID: String, history: CachedHistoryChange?) {
         self.snapshot = snapshot
         switch history {
@@ -37,7 +57,7 @@ final class MemoryStorage: SessionStorage {
         case nil: break
         }
     }
-    func removeSnapshot() { snapshot = nil; histories = [:] }
+    func removeSnapshot() { snapshot = nil; histories = [:]; sqliteCache?.removeAll() }
     private func consentKey(_ backendID: String, _ providerID: String) -> String {
         (try! JSONEncoder().encode([backendID, providerID])).base64EncodedString()
     }

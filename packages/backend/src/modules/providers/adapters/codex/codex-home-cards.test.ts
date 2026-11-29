@@ -1,0 +1,150 @@
+import { expect, it, vi } from "vitest";
+import { connectedHomeCardTargets, projectHomeCards, readCodexHomeCards } from "./codex-home-cards";
+import type { CodexAppServer } from "./codex-app-server.client";
+import type { McpServerStatus } from "./codex-app-server-protocol/generated/v2/McpServerStatus";
+import type { McpAppPluginSource } from "./codex-mcp-apps";
+
+const resize = vi.hoisted(() => vi.fn());
+vi.mock("../../../../runtime/backend-runtime", () => ({ getBackendRuntime: () => ({ imagePreview: { resize } }) }));
+
+function owner(name: string, connectorId: string, enabled = true): McpAppPluginSource {
+  return { plugin: { id: `${name}@official`, name, enabled, installed: true, source: { type: "local", path: "" },
+    installPolicy: "AVAILABLE", authPolicy: "ON_INSTALL", interface: null }, connectorIds: [connectorId], mcpServers: [] };
+}
+
+function inventoryFor(tools: McpServerStatus["tools"]): McpServerStatus[] {
+  return [{ name: "codex_apps", httpOrigin: "https://chatgpt.com", authStatus: "bearerToken", tools, runtimeStatus: null,
+    pluginId: null, serverInfo: null, serverCapabilities: null, toolListMeta: null, toolsError: null,
+    resources: [], resourceTemplates: [] }];
+}
+
+function readTool(name: string, connectorId: string, readOnlyHint = true) {
+  return { name, _meta: { connector_id: connectorId }, annotations: { readOnlyHint }, inputSchema: { type: "object" } };
+}
+
+it("selects bounded Gmail previews and discards duplicate threads, private payload fields and external links", () => {
+  const email = {
+    thread_id: "first", subject: "Launch", snippet: "  Before\nFriday ", body: "Full body",
+    display_url: "https://mail.google.com/mail/u/0/#inbox/first",
+  };
+  const rows = [
+    email, { ...email, subject: "Same thread" },
+    { ...email, thread_id: "external", display_url: "https://untrusted.example/mail/" },
+    ...["second", "third", "fourth", "fifth", "sixth", "seventh"].map((id) => ({
+      ...email, thread_id: id, display_url: email.display_url.replace("first", id),
+    })),
+  ];
+  const cards = projectHomeCards("gmail", { content: [], structuredContent: { emails: rows } });
+  expect(cards.map((card) => card.id)).toEqual(["first", "second", "third", "fourth", "fifth", "sixth"]);
+  expect(cards[0]).toMatchObject({ id: "first", title: "Launch", summary: "Before Friday", url: email.display_url });
+  expect(cards[0].contentVersion).toMatch(/^[a-f0-9]{64}$/);
+});
+
+it("projects Linear prose and status without complete or truncated attachment payloads", () => {
+  const issue = { id: "TEAM-1", title: "Mobile skills", status: "Todo", url: "https://linear.app/team/issue/TEAM-1" };
+  const embed = '<linear-image>{"type":"image","attrs":{"src":"https://uploads.linear.app/account/file"}}</linear-image>';
+  const longEmbed = embed.replace("/file", "/" + "x".repeat(2_000));
+  const cards = projectHomeCards("linear", { content: [], structuredContent: { issues: [
+    { ...issue, description: "Check permissions.\n" + longEmbed + "\nTest the flow." },
+    { ...issue, id: "TEAM-2", description: '<linear-image>{"type":"image","attrs":{"src":"https://uploads.linear.app/' },
+  ] } });
+  expect(cards.map((card) => card.summary)).toEqual(["Check permissions. Test the flow. · Todo", "Todo"]);
+});
+
+it("removes a repeated heading from Gmail previews without stripping a short sentence prefix", () => {
+  const envelope = { thread_id: "first", display_url: "https://mail.google.com/mail/u/0/#inbox/first" };
+  const cards = projectHomeCards("gmail", { content: [], structuredContent: { emails: [
+    { ...envelope, subject: "What’s happening in Tokyo · Week of November 30",
+      snippet: "What's happening in Tokyo Week of November 30 Tokyo starts December with clear skies." },
+    { ...envelope, thread_id: "second", subject: "Launch", snippet: "Launch starts tomorrow." },
+    { ...envelope, thread_id: "third", subject: "The support window", snippet: "The support window closes tomorrow." },
+  ] } });
+  expect(cards.map((card) => card.summary)).toEqual([
+    "Tokyo starts December with clear skies.", "Launch starts tomorrow.", "The support window closes tomorrow.",
+  ]);
+});
+
+it("uses the official read-only tools and includes local plugin art without another request", async () => {
+  const gmail = "connector_2128aebfecb84f64a069897515042a44";
+  const linear = "asdk_app_69a089a326dc8191b32a3f2553f5be2c";
+  const inventory = inventoryFor({ gmail: readTool("gmail.search_emails", gmail), linear: readTool("linear.list_issues", linear) });
+  const linearOwner = owner("Linear", linear);
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==", "base64");
+  linearOwner.plugin.interface = { capabilities: [], screenshots: [], logo: `data:image/png;base64,${png.toString("base64")}` };
+  const gmailOwner = owner("Gmail", gmail);
+  gmailOwner.plugin.interface = { capabilities: [], screenshots: [], logo: "https://example.com/gmail.png" };
+  resize.mockResolvedValue({ bytes: png, mime: "image/png", width: 1, height: 1 });
+  const targets = connectedHomeCardTargets(inventory, [gmailOwner, linearOwner], new Set([gmail, linear]));
+  const sendRequest = vi.fn(async (method: string, params: { tool?: string }) => {
+    if (method === "thread/start") return { thread: { id: "temporary" } };
+    if (method === "thread/unsubscribe") return {};
+    if (params.tool === "gmail.search_emails") throw new Error("Temporary Gmail failure");
+    return { content: [{ type: "text", text: JSON.stringify({ issues: [
+      { id: "TEAM-1", title: "Open issue", status: "In Progress", url: "https://linear.app/team/issue/TEAM-1" },
+      { id: "TEAM-2", title: "Completed issue", statusType: "completed", url: "https://linear.app/team/issue/TEAM-2" },
+    ] }) }] };
+  });
+  const server = { sendRequest } as unknown as CodexAppServer;
+  const cards = await readCodexHomeCards(async () => server, async () => targets, () => true);
+
+  expect(cards.linear?.cards.map((card) => card.id)).toEqual(["TEAM-1"]);
+  expect(cards.linear?.pluginIcon).toEqual({ data: png.toString("base64"), mime: "image/png", width: 1, height: 1 });
+  expect(resize).toHaveBeenCalledExactlyOnceWith(png, 64, true);
+  expect(cards.gmail).toBeUndefined();
+  expect(sendRequest.mock.calls.map(([method]) => method)).toEqual([
+    "thread/start", "mcpServer/tool/call", "mcpServer/tool/call", "thread/unsubscribe",
+  ]);
+  expect(sendRequest.mock.calls[1][1]).toMatchObject({ tool: "linear.list_issues", arguments: { assignee: "me" } });
+});
+
+it("admits installed, connected plugin readers and queries only selected sources", async () => {
+  const inventory = inventoryFor({
+    calendar: readTool("google_calendar.search_events", "calendar"),
+    unsupported: { ...readTool("project.list_tasks", "project"), inputSchema: { properties: { limit: { type: "integer" } } } },
+    disconnected: readTool("asana.search_tasks", "asana"),
+    disabled: readTool("github.search_issues", "github"),
+    missingOwner: readTool("microsoft_outlook_calendar.list_events", "outlook"),
+  });
+  const targets = connectedHomeCardTargets(inventory, [owner("Calendar", "calendar"), owner("Project", "project"),
+    owner("Asana", "asana"), owner("GitHub", "github", false)], new Set(["calendar", "project", "github", "outlook"]),
+  new Date("2026-11-29T12:00:00Z"));
+  expect([...targets.values()].map(target => target.name)).toEqual(["Calendar"]);
+  const [id] = targets.keys();
+  expect(id).toMatch(/^plugin-[a-f0-9]{32}$/u);
+  const sendRequest = vi.fn(async (method: string) => {
+    if (method === "thread/start") return { thread: { id: "ephemeral" } };
+    if (method === "thread/unsubscribe") return {};
+    return { structuredContent: { events: [{ id: "incoming", summary: "Review roadmap",
+      start: { dateTime: "2026-11-30T14:00:00Z" }, htmlLink: "https://calendar.google.com/calendar/event?eid=123" },
+    { id: "bogus", name: "Invalid link", htmlLink: "https://local.example.local./event" }] }, content: [] };
+  });
+  const cards = await readCodexHomeCards(async () => ({ sendRequest } as unknown as CodexAppServer), async () => targets, () => true, [id]);
+  expect(cards[id]?.plugin).toBe("google-calendar");
+  expect(cards[id]?.cards).toMatchObject([{ id: "incoming", title: "Review roadmap", summary: "2026-11-30T14:00:00Z" }]);
+  expect(sendRequest).toHaveBeenCalledWith("mcpServer/tool/call", { threadId: "ephemeral", server: "codex_apps",
+    tool: "google_calendar.search_events", arguments: { time_min: "2026-11-29T12:00:00.000Z",
+      time_max: "2026-12-02T12:00:00.000Z", max_results: 6 } }, 12_000);
+  await readCodexHomeCards(async () => ({ sendRequest } as unknown as CodexAppServer), async () => targets, () => true, [id], "refill");
+  expect(sendRequest).toHaveBeenCalledWith("mcpServer/tool/call", expect.objectContaining({
+    tool: "google_calendar.search_events", arguments: expect.objectContaining({ max_results: 12 }),
+  }), 12_000);
+});
+
+it("clears a previously authorized source on an explicit MCP authorization error", () => {
+  expect(projectHomeCards("linear", {
+    content: [], isError: true, structuredContent: { error: "Unauthorized", error_code: "UNAUTHORIZED" },
+  })).toEqual([]);
+});
+
+it("uses Asana's standard task lookup and projects only open tasks", async () => {
+  const inventory = inventoryFor({ premium: readTool("asana.search_tasks", "asana"), standard: {
+    ...readTool("asana.search_objects", "asana"), inputSchema: { type: "object", required: ["resource_type"] },
+  } });
+  const targets = connectedHomeCardTargets(inventory, [owner("Asana", "asana")], new Set(["asana"]));
+  const [target] = targets.values();
+  expect(target).toMatchObject({ tool: "asana.search_objects", args: { resource_type: "task", count: 6 } });
+  const task = { gid: "1", name: "Review handoff", notes: "Check the draft", due_on: "2026-11-30",
+    permalink_url: "https://app.asana.com/1/2/3/1" };
+  expect(projectHomeCards(target.id, { content: [], structuredContent: { data: [task, { ...task, gid: "2", completed: true }] } }))
+    .toMatchObject([{ id: "1", title: "Review handoff", summary: "Check the draft · 2026-11-30" }]);
+});

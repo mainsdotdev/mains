@@ -3,6 +3,367 @@ import SQLite3
 import Testing
 @testable import MainsCore
 
+@Test @MainActor func homeCardsRestoreOfflineAndStayScopedToThePairing() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let cache = SQLiteConversationCache(directory: directory)
+    defer { cache.removeAll() }
+    let descriptor = BackendDescriptor(backendId: "mac", name: "Mac", appVersion: "1", protocolVersion: 1,
+                                       capabilities: ["mobileHomeCards"], serverTime: "")
+    let endpoint = try #require(URL(string: "https://mac.example"))
+    let storage = MemoryStorage()
+    storage.sqliteCache = cache
+    storage.pairing = PairedBackend(descriptor: descriptor, endpoints: [endpoint], deviceId: "phone", deviceToken: "test")
+    let updatedAt = Date(timeIntervalSince1970: 100)
+    var issues = (1...3).map { HomeCardSnapshot.SourceSnapshot.Item(id: "issue-\($0)", title: "Issue \($0)",
+        summary: "In Progress", url: "https://linear.app/team/issue/TEAM-\($0)") }
+    issues[0].summary = "Review permissions. <linear-image>{\"attrs\":{\"src\":\"https://uploads.linear.app/account/file · Todo"
+    let messages = [
+        HomeCardSnapshot.SourceSnapshot.Item(id: "invalid", title: "invalid", summary: "", url: "https://other.example/mail/"),
+        HomeCardSnapshot.SourceSnapshot.Item(id: "thread", title: "What’s happening in Tokyo · Week of November 30",
+            summary: "What's happening in Tokyo Week of November 30 Tokyo starts December with clear skies.",
+            url: "https://mail.google.com/mail/u/0/#inbox/thread"),
+    ]
+    let iconData = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=="
+    let icon = HomeCardImage(mime: "image/png", data: iconData, width: 1, height: 1)
+    let snapshot = HomeCardSnapshot(linear: .init(updatedAt: updatedAt, cards: issues, pluginIcon: icon),
+                                    gmail: .init(updatedAt: updatedAt, cards: messages))
+    cache.saveOfflineValue(try JSONEncoder().encode(snapshot), key: HomeCardSnapshot.cacheKey, backendID: "mac", deviceID: "phone")
+
+    let session = BackendSession(storage: storage)
+    session.setOnline(false)
+    session.setActive(true)
+    await session.restore()
+    #expect(session.connection == .offline)
+    #expect(session.homeCards.map(\.id) == ["linear:issue-1", "gmail:thread", "linear:issue-2"])
+    #expect(session.homeCards.map(\.summary) == ["Review permissions.", "Tokyo starts December with clear skies.", "In Progress"])
+    #expect(session.homeCards.map(\.pluginIcon) == [Data(base64Encoded: iconData), nil, Data(base64Encoded: iconData)])
+
+    let otherStorage = MemoryStorage()
+    otherStorage.sqliteCache = cache
+    otherStorage.pairing = PairedBackend(descriptor: descriptor, endpoints: [endpoint], deviceId: "other", deviceToken: "test")
+    let other = BackendSession(storage: otherStorage)
+    await other.restore()
+    #expect(other.homeCards.isEmpty)
+
+    try session.forget()
+    #expect(session.homeCards.isEmpty)
+    #expect(await cache.offlineValues(HomeCardSnapshot.cacheKey, prefix: false, backendID: "mac", deviceID: "phone").isEmpty)
+}
+
+@Test @MainActor func homeCardPushUpdatesTheCacheWithoutDroppingTheOtherSource() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let cache = SQLiteConversationCache(directory: directory)
+    defer { cache.removeAll() }
+    let backend = try DemoBackend()
+    let storage = MemoryStorage()
+    storage.sqliteCache = cache
+    storage.pairing = backend.pairing
+    let transport = HomeCardsTransport(backend)
+    let session = BackendSession(storage: storage, makeTransport: { _ in transport })
+    session.setActive(true)
+    defer { session.setActive(false) }
+
+    transport.snapshot.linear = .init(updatedAt: .now, cards: [
+        .init(id: "issue", title: "Issue", summary: "In Progress", url: "https://linear.app/team/issue/TEAM-1"),
+    ])
+    await session.restore()
+    try await eventually { session.homeCards.map(\.source) == [.linear] }
+
+    transport.snapshot = HomeCardSnapshot(gmail: .init(updatedAt: .now, cards: [
+        .init(id: "thread", title: "Email", summary: "Snippet", url: "https://mail.google.com/mail/u/0/#inbox/thread"),
+    ]))
+    transport.onEvent?("backend:homeCardsChanged", .object([:]))
+    try await eventually { session.homeCards.map(\.source) == [.linear, .gmail] }
+
+    let offline = BackendSession(storage: storage)
+    offline.setOnline(false)
+    await offline.restore()
+    #expect(offline.homeCards.map(\.id) == ["linear:issue", "gmail:thread"])
+    transport.snapshot = HomeCardSnapshot(linear: .init(updatedAt: .now, cards: []))
+    transport.onEvent?("backend:homeCardsChanged", .object([:]))
+    try await eventually { session.homeCards.map(\.source) == [.gmail] }
+}
+
+@Test @MainActor func homeCardArtworkSurvivesOfflineLaunchAndUnchangedSourceRefresh() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let cache = SQLiteConversationCache(directory: directory)
+    defer { cache.removeAll() }
+    let backend = try DemoBackend()
+    let pairing = backend.pairing
+    let storage = MemoryStorage()
+    storage.sqliteCache = cache
+    storage.pairing = pairing
+    storage.grantConsent(backendID: pairing.descriptor.backendId, providerID: "codex")
+    var preferences = HomeCardPreferences()
+    preferences.model = "automatic"
+    storage.saveHomeCardPreferences(preferences, pairing: pairing)
+    let transport = HomeCardsTransport(backend)
+    let session = BackendSession(storage: storage, makeTransport: { _ in transport })
+    session.setActive(true)
+    defer { session.setActive(false) }
+    let image = HomeCardImage(mime: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6i0AAAAASUVORK5CYII=", width: 1, height: 1)
+    var issue = HomeCardSnapshot.SourceSnapshot.Item(id: "issue", title: "Issue", summary: "New", url: "https://linear.app/team/issue/TEAM-1")
+    issue.presentation = .init(title: "Check the issue", summary: "The issue is new. <linear-image>{}</linear-image>", action: "Plan", priority: 0,
+                               artworkSubject: "a blue notebook", image: image, sourceLabel: nil)
+    transport.snapshot.linear = .init(updatedAt: .now, cards: [issue])
+    await session.restore()
+    try await eventually { session.homeCards.first?.presentation?.image?.bytes == image.bytes && image.bytes != nil }
+
+    issue.presentation = nil
+    let refreshedAt = Date(timeIntervalSince1970: 1_800_000_000)
+    transport.snapshot.linear = .init(updatedAt: refreshedAt, cards: [issue])
+    transport.onEvent?("backend:homeCardsChanged", .object([:]))
+    try await eventually { session.homeCards.first?.updatedAt == refreshedAt }
+    let offline = BackendSession(storage: storage)
+    await offline.restore()
+    #expect(offline.homeCards.first?.presentation?.image?.bytes == image.bytes)
+    #expect(offline.homeCards.first?.presentation?.title == "Check the issue")
+    #expect(offline.homeCards.first?.presentation?.summary == "The issue is new.")
+    #expect(session.homeCards.first?.presentation?.image?.bytes == image.bytes)
+
+    let changed = HomeCardSnapshot.SourceSnapshot.Item(id: issue.id, title: issue.title, summary: "Closed", url: issue.url)
+    transport.snapshot.linear = .init(updatedAt: .now, cards: [changed])
+    transport.onEvent?("backend:homeCardsChanged", .object([:]))
+    try await eventually { session.homeCards.first?.summary == "Closed" }
+    #expect(session.homeCards.first?.presentation?.image == nil)
+}
+
+@Test func homeCardRankingUsesThreeGlobalSlotsAndKeepsEachSourcesOtherCards() {
+    func card(_ rank: Int, url: String) -> HomeCardSnapshot.SourceSnapshot.Item {
+        .init(id: "card-\(rank)", title: "Source item \(rank)", summary: "An actionable preview", url: url,
+              presentation: .init(title: "Card \(rank)", summary: "Review the next step.", action: "Review",
+                                  priority: rank, artworkSubject: nil, image: nil, sourceLabel: nil))
+    }
+
+    let update = HomeCardSnapshot(linear: .init(updatedAt: .now, cards: [4, 0, 2].map {
+        card($0, url: "https://linear.app/team/issue/TEAM-\($0)")
+    }), gmail: .init(updatedAt: .now, cards: [5, 3, 1].map {
+        card($0, url: "https://mail.google.com/mail/u/0/#inbox/\($0)")
+    }))
+    var snapshot = HomeCardSnapshot()
+    snapshot.apply(update)
+    #expect(snapshot.displayCards.map(\.id) == ["linear:card-0", "gmail:card-1", "linear:card-2"])
+
+    var preferences = HomeCardPreferences()
+    preferences.sources = [.gmail]
+    snapshot.restrict(preferences, keepPresentation: true)
+    #expect(snapshot.displayCards.map(\.id) == ["gmail:card-1", "gmail:card-3", "gmail:card-5"])
+    #expect(snapshot.displayCards.compactMap(\.presentation?.priority) == [1, 3, 5])
+}
+
+@Test @MainActor func managedHomeCardArtworkIsCachedAfterEachPush() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let cache = SQLiteConversationCache(directory: directory)
+    defer { cache.removeAll() }
+    let backend = try DemoBackend()
+    let storage = MemoryStorage()
+    storage.sqliteCache = cache
+    storage.pairing = backend.pairing
+    let transport = HomeCardsTransport(backend, managed: true)
+    let session = BackendSession(storage: storage, makeTransport: { _ in transport })
+    session.setActive(true)
+    defer { session.setActive(false) }
+    let image = HomeCardImage(mime: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6i0AAAAASUVORK5CYII=", width: 1, height: 1)
+    let imageBytes = try #require(image.bytes)
+    transport.snapshot.linear = .init(updatedAt: .now, cards: (0..<2).map { rank in
+        .init(id: "issue-\(rank)", title: "Issue \(rank)", summary: "New", url: "https://linear.app/team/issue/TEAM-\(rank)",
+              presentation: .init(title: "Check issue \(rank)", summary: "Review it.", action: "Review", priority: rank,
+                                  artworkSubject: "Notebook \(rank)", image: nil, sourceLabel: nil))
+    })
+    await session.restore()
+    try await eventually { session.homeCards.count == 2 }
+    #expect(session.homeCards.compactMap(\.presentation?.image).isEmpty)
+
+    for index in 0..<2 {
+        transport.snapshot.linear?.cards[index].presentation?.image = image
+        transport.publishFeed()
+        try await eventually { session.homeCards.compactMap(\.presentation?.image?.bytes).count == index + 1 }
+
+        let offline = BackendSession(storage: storage)
+        offline.setOnline(false)
+        await offline.restore()
+        #expect(offline.homeCards.count == 2)
+        #expect(offline.homeCards.compactMap(\.presentation?.image?.bytes) == Array(repeating: imageBytes, count: index + 1))
+    }
+}
+
+@Test @MainActor func managedHomeCardPluginSourcesRestoreWithoutAConnection() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let cache = SQLiteConversationCache(directory: directory)
+    defer { cache.removeAll() }
+    let backend = try DemoBackend()
+    let storage = MemoryStorage()
+    storage.sqliteCache = cache
+    storage.pairing = backend.pairing
+    let transport = HomeCardsTransport(backend, managed: true)
+    let source = "plugin-" + String(repeating: "a", count: 32)
+    let version = String(repeating: "b", count: 64)
+    transport.snapshot.pluginSources = [source: .init(updatedAt: .now, cards: [
+        .init(id: "event-1", title: "Plan the week", summary: "Tomorrow", url: "https://calendar.google.com/calendar/event?eid=1",
+              presentation: .init(title: "Plan the week", summary: "Tomorrow", action: "Review", priority: 8,
+                                  artworkSubject: nil, image: nil, sourceLabel: nil), contentVersion: version),
+    ], plugin: "google-calendar")]
+    let session = BackendSession(storage: storage, makeTransport: { _ in transport })
+    session.setActive(true)
+    defer { session.setActive(false) }
+    await session.restore()
+    try await eventually { session.homeCards.first?.source.rawValue == source }
+
+    let offline = BackendSession(storage: storage)
+    offline.setOnline(false)
+    await offline.restore()
+    let card = try #require(offline.homeCards.first)
+    #expect(card.completionKey?.source.rawValue == source)
+    #expect(card.completionKey?.id == "event-1")
+    #expect(card.presentation?.priority == 8)
+    #expect(card.plugin == "google-calendar")
+}
+
+@Test @MainActor func homeCardOfflineCompletionSurvivesRestoreAndUsesItsOriginalCommandID() async throws {
+    let storage = MemoryStorage()
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let cache = SQLiteConversationCache(directory: directory)
+    defer { cache.removeAll() }
+    storage.sqliteCache = cache
+    let backend = try DemoBackend()
+    let pairing = backend.pairing
+    storage.pairing = pairing
+    let snapshot = HomeCardSnapshot(linear: .init(updatedAt: .now, cards: [
+        .init(id: "issue", title: "Review", summary: "Review the release", url: "https://linear.app/team/issue/TEAM-1",
+              contentVersion: String(repeating: "a", count: 64))
+    ]), managedRevision: "0", managedSourceLimit: 3)
+    cache.saveOfflineValue(try JSONEncoder().encode(snapshot), key: HomeCardSnapshot.cacheKey,
+                           backendID: pairing.descriptor.backendId, deviceID: pairing.deviceId)
+    let offline = BackendSession(storage: storage)
+    await offline.restore()
+    let card = try #require(offline.homeCards.first)
+    try offline.setHomeCardDone(card, done: true)
+    #expect(offline.homeCards.isEmpty)
+    let original = try #require(try storage.loadHomeCardChanges(pairing).first)
+
+    let transport = HomeCardsTransport(backend, managed: true)
+    transport.snapshot = snapshot
+    let live = BackendSession(storage: storage, makeTransport: { _ in transport })
+    await live.restore()
+    #expect(live.homeCards.isEmpty)
+    live.setActive(true)
+    defer { live.setActive(false) }
+    try await eventually { (try? storage.loadHomeCardChanges(pairing).isEmpty) == true }
+    #expect(transport.commandIDs == [original.commandID])
+    #expect(transport.feedReads == 1)
+    #expect(live.homeCards.isEmpty)
+
+    try live.setHomeCardDone(card, done: false)
+    #expect(live.homeCards.first?.id == card.id)
+    try await eventually { (try? storage.loadHomeCardChanges(pairing).isEmpty) == true }
+    #expect(live.homeCards.first?.id == card.id)
+    #expect(transport.commandIDs.count == 2)
+}
+
+@Test @MainActor func managedHomeCardSettingsShareVisibilityWithTheComputer() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let cache = SQLiteConversationCache(directory: directory)
+    defer { cache.removeAll() }
+    let backend = try DemoBackend()
+    let storage = MemoryStorage()
+    storage.sqliteCache = cache
+    storage.pairing = backend.pairing
+    var oldPreferences = HomeCardPreferences()
+    oldPreferences.enabled = false
+    storage.saveHomeCardPreferences(oldPreferences, pairing: backend.pairing)
+    let transport = HomeCardsTransport(backend, managed: true)
+    transport.settings = .init(enabled: true, sources: [.linear], model: "test-model", language: "en",
+                               timeZone: "Europe/Istanbul", revision: "settings-initial")
+    transport.snapshot.linear = .init(updatedAt: .now, cards: [
+        .init(id: "issue", title: "Review", summary: "Review release", url: "https://linear.app/team/issue/TEAM-1")
+    ])
+    let session = BackendSession(storage: storage, makeTransport: { _ in transport })
+    session.setActive(true)
+    defer { session.setActive(false) }
+    await session.restore()
+    try await eventually { session.homeCards.count == 1 }
+    var settings = try await session.readHomeCardSettings()
+    #expect(settings.timeZone == "Europe/Istanbul")
+    settings.enabled = false
+    settings.language = "tr"
+    try await session.saveHomeCardSettings(settings)
+    try await eventually { session.homeCardsEnabled == false }
+    #expect(session.homeCards.isEmpty)
+    #expect(transport.settings?.language == "tr")
+    #expect(transport.settingsWrites.count == 1)
+    #expect(transport.settingsWrites.first?.isEmpty == false)
+
+    let offline = BackendSession(storage: storage)
+    offline.setOnline(false)
+    await offline.restore()
+    #expect(offline.homeCardsEnabled == false)
+    transport.settings?.enabled = true
+    transport.publishFeed()
+    try await eventually { session.homeCardsEnabled == true && session.homeCards.count == 1 }
+}
+
+@MainActor private final class HomeCardsTransport: BackendTransport {
+    let base: DemoTransport
+    var snapshot = HomeCardSnapshot()
+    var onEvent: ((String, JSONValue) -> Void)?
+    var onDisconnect: ((MainsError) -> Void)?
+    let managed: Bool
+    var feedReads = 0
+    var commandIDs: [String] = []
+    var completed = false
+    var settings: ManagedHomeCardSettings?
+    var settingsWrites: [String] = []
+    private var contentRevision = 0
+    private var revision: String { String(contentRevision + commandIDs.count) }
+
+    init(_ backend: DemoBackend, managed: Bool = false) { base = DemoTransport(backend: backend); self.managed = managed }
+    func open(endpoint: URL, token: String) throws { try base.open(endpoint: endpoint, token: token) }
+    func close() { base.close() }
+    func publishFeed() {
+        contentRevision += 1
+        onEvent?("backend:homeCardsChanged", .object([:]))
+    }
+    func perform(_ channel: String, args: [JSONValue], commandId: String?, timeout: TimeInterval) async throws -> JSONValue {
+        if channel == "backend:mobileHomeCards" { return try .encode(snapshot) }
+        if channel == "backend:getHomeCardSettings", let settings { return try .encode(settings) }
+        if channel == "backend:setHomeCardSettings", let old = settings, let commandId,
+           let requested = args.first, case .bool(let enabled) = requested["enabled"],
+           requested["revision"].string == old.revision {
+            settingsWrites.append(commandId)
+            let changed = ManagedHomeCardSettings(enabled: enabled, sources: old.sources, model: requested["model"].string,
+                                                   language: requested["language"].string, timeZone: old.timeZone, revision: commandId)
+            settings = changed
+            publishFeed()
+            return try .encode(changed)
+        }
+        if channel == "backend:homeCardFeed" {
+            feedReads += 1
+            if args.first?.string == revision { return .object(["revision": .string(revision)]) }
+            var visible = snapshot
+            let plugins = visible.pluginSources
+            visible.pluginSources = nil
+            if completed || settings?.enabled == false { visible.linear?.cards = [] }
+            var feed: [String: JSONValue] = ["revision": .string(revision), "snapshot": try .encode(visible)]
+            if let settings { feed["enabled"] = .bool(settings.enabled) }
+            if let plugins { feed["pluginSources"] = try .encode(plugins) }
+            return .object(feed)
+        }
+        if channel == "backend:setHomeCardDone" {
+            if let commandId { commandIDs.append(commandId) }
+            completed = args.first?["done"].bool == true
+            return .object(["done": .bool(completed)])
+        }
+        let value = try await base.perform(channel, args: args, commandId: commandId, timeout: timeout)
+        guard channel == "backend:describe" else { return value }
+        var descriptor = value.objectValue
+        var capabilities = managed ? ["mobileHomeCards", "managedHomeCardFeed"] : ["mobileHomeCards"]
+        if settings != nil { capabilities.append("managedHomeCardSettings") }
+        descriptor["capabilities"] = .array(value["capabilities"].array + capabilities.map(JSONValue.string))
+        if managed { descriptor["homeCardRevision"] = .string(revision) }
+        return .object(descriptor)
+    }
+}
+
 @Test func sqliteCacheRestoresOnlyThePairedDeviceAndRecentHistory() async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let cache = SQLiteConversationCache(directory: directory)

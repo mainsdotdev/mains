@@ -1,6 +1,10 @@
 import SwiftUI
 import Network
 
+extension EnvironmentValues {
+    @Entry var launchIntroVisible = false
+}
+
 enum AppFeatures {
     // The v1 target never compiles or links the live voice module.
     #if MAINS_GPT_LIVE
@@ -82,6 +86,7 @@ struct RootView: View {
             incomingLink = ""
             pairingPresentation = reduceMotion ? .home : .homeWithZoom
         }, pairingTransition: pairingTransition).id(session.pairing?.deviceId)
+        .environment(\.launchIntroVisible, showsLaunchIntro)
         .allowsHitTesting(!showsLaunchIntro)
         .accessibilityHidden(showsLaunchIntro)
         .overlay {

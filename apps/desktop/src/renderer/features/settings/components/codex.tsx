@@ -22,6 +22,7 @@ import { providersApi } from "@/lib/redux/api/providersApi";
 import { useAppDispatch } from "@/lib/redux/hooks";
 import type { RateLimitInfo } from "../../../../shared/adapter.types";
 import { StructuredOutputsModal } from "./structured-outputs-modal";
+import { CodexHomeCardSettings } from "./codex-home-card-settings";
 import { CodexVoiceSettings } from "./codex-voice-settings";
 import type { CodexAdapterConfig } from "../../../../shared/adapter.types";
 import type { CodexMemorySetting } from "../../../../shared/adapter.types";
@@ -434,6 +435,8 @@ export default function CodexSettings() {
         onUpdate={updateConfig}
         onRetry={() => { void voices.refetch(); }}
       />
+
+      <CodexHomeCardSettings providerEnabled={provider?.isEnabled === true} />
 
       <CodexMemorySection providerEnabled={provider?.isEnabled === true} />
 

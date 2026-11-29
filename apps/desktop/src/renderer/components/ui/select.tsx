@@ -59,6 +59,10 @@ const OPTION_SIZE: Record<SelectSize, string> = {
   sm: "text-xs",
 };
 
+// Tint the surrounding surface so the control reads as a field on pages and cards.
+const FIELD_FILL = "bg-[color:color-mix(in_srgb,currentColor_6%,transparent)]";
+const VIEWPORT_PADDING = 8;
+
 interface SelectBaseProps<T extends string = string> {
   id?: string;
   /** Classes for the trigger button. */
@@ -92,6 +96,8 @@ export type SelectProps<T extends string = string> = SelectBaseProps<T> &
         /** Return a new option value; undefined leaves the query unselected. */
         onCreateOption?: (label: string) => T | undefined;
         maxSelected?: number;
+        /** Summarize selected values in the trigger when their labels are shown below. */
+        selectionLabel?: (count: number) => string;
         /** Keep compact forms at one row; values remain visible in the trigger. */
         showSelectedOptions?: boolean;
       }
@@ -136,15 +142,17 @@ export default function Select<T extends string = string>(
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const listboxRef = useRef<HTMLDivElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const initialFocusIndex = useRef(-1);
   const notifiedOpenRef = useRef(false);
   const onOpenChangeRef = useRef(onOpenChange);
   const [dropdownPosition, setDropdownPosition] = useState({
-    top: 0,
+    anchor: 0,
     left: 0,
     width: 0,
     maxHeight: 0,
+    opensUpward: false,
   });
 
   const selectedValues = props.multiple ? props.value : [props.value];
@@ -199,21 +207,25 @@ export default function Select<T extends string = string>(
   const updateDropdownPosition = useCallback(() => {
     if (!triggerRef.current) return;
     const rect = triggerRef.current.getBoundingClientRect();
-    const rootFontSize = parseFloat(
-      getComputedStyle(document.documentElement).fontSize,
-    );
+    const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    // Multiple selection gets more room for its taller rows. Use the full
+    // scroll height so a constrained list still has a chance to flip later.
+    const heightLimit = (props.multiple ? 18 : 15) * rootFontSize;
+    const contentHeight = listboxRef.current
+      ? listboxRef.current.scrollHeight + (searchRef.current?.parentElement?.offsetHeight ?? 0) + 1
+      : heightLimit;
+    const preferredHeight = Math.min(heightLimit, contentHeight);
+    const spaceBelow = window.innerHeight - VIEWPORT_PADDING - rect.bottom;
+    const spaceAbove = rect.top - VIEWPORT_PADDING;
+    const opensUpward = preferredHeight > spaceBelow && spaceAbove > spaceBelow;
     setDropdownPosition({
-      top: rect.bottom,
+      anchor: opensUpward ? window.innerHeight - rect.top : rect.bottom,
       left: rect.left,
       width: rect.width,
-      // Multiple selection gets a little more room for its taller rows.
-      maxHeight: Math.max(
-        0,
-        Math.min((props.multiple ? 18 : 15) * rootFontSize, window.innerHeight - rect.bottom - 8) -
-          (searchable ? 44 : 0),
-      ),
+      maxHeight: Math.max(0, Math.min(heightLimit, opensUpward ? spaceAbove : spaceBelow)),
+      opensUpward,
     });
-  }, [props.multiple, searchable]);
+  }, [props.multiple]);
 
   const openMenu = (preferredIndex: number, focusSearch = searchable) => {
     setQuery("");
@@ -223,6 +235,8 @@ export default function Select<T extends string = string>(
         : Math.min(options.length - 1, Math.max(0, preferredIndex));
     initialFocusIndex.current = focusSearch ? -1 : nextIndex;
     setActiveIndex(nextIndex);
+    // The first portal render needs the trigger width to measure wrapped rows.
+    updateDropdownPosition();
     setOpen(true);
   };
 
@@ -385,15 +399,18 @@ export default function Select<T extends string = string>(
   };
 
   useLayoutEffect(() => {
+    if (isOpen) updateDropdownPosition();
+  }, [isOpen, options, updateDropdownPosition]);
+
+  useLayoutEffect(() => {
     if (!isOpen) return;
-    updateDropdownPosition();
     const index = initialFocusIndex.current;
-    if (index < 0 && searchable) searchRef.current?.focus();
+    if (index < 0 && searchable) searchRef.current?.focus({ preventScroll: true });
     else if (index >= 0) {
       optionRefs.current[index]?.focus({ preventScroll: true });
       optionRefs.current[index]?.scrollIntoView({ block: "nearest" });
     }
-  }, [isOpen, searchable, updateDropdownPosition]);
+  }, [isOpen, searchable]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -407,7 +424,12 @@ export default function Select<T extends string = string>(
       });
     };
 
-    document.addEventListener("scroll", schedulePositionUpdate, true);
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && dropdownRef.current?.contains(event.target)) return;
+      schedulePositionUpdate();
+    };
+
+    document.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", schedulePositionUpdate);
     // Centered dialogs move the trigger when their content grows, without a
     // window resize or scroll. Track its layout ancestors as well as the field.
@@ -421,7 +443,7 @@ export default function Select<T extends string = string>(
     return () => {
       if (frameId) cancelAnimationFrame(frameId);
       observer?.disconnect();
-      document.removeEventListener("scroll", schedulePositionUpdate, true);
+      document.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", schedulePositionUpdate);
     };
   }, [isOpen, updateDropdownPosition]);
@@ -446,6 +468,8 @@ export default function Select<T extends string = string>(
     [],
   );
 
+  const { anchor, opensUpward, left, width, maxHeight } = dropdownPosition;
+
   return (
     <div ref={containerRef} className="relative">
       <Button
@@ -466,7 +490,7 @@ export default function Select<T extends string = string>(
         onKeyDown={handleTriggerKeyDown}
         className={`
           w-full ${TRIGGER_SIZE[size]}
-          glass-outline border-[0.5px] border-transparent bg-(--glass-fill-input)
+          glass-outline border-[0.5px] border-transparent ${FIELD_FILL}
           pl-4.5 pr-2.5
           text-primary-900 dark:text-primary
           cursor-pointer
@@ -474,7 +498,7 @@ export default function Select<T extends string = string>(
           flex items-center justify-between gap-3
           transition-[color,background-color,border-radius,box-shadow]
           focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2
-          ${isOpen ? "rounded-t-xl shadow-lg" : "rounded-xl"}
+          ${isOpen ? cn("shadow-lg", opensUpward ? "rounded-b-xl" : "rounded-t-xl") : "rounded-xl"}
           ${className}
         `}
       >
@@ -492,7 +516,7 @@ export default function Select<T extends string = string>(
           >
             {props.multiple
               ? selectedOptions.length
-                ? selectedOptions
+                ? props.selectionLabel?.(selectedOptions.length) ?? selectedOptions
                     .map((option) => option.selectedLabel ?? option.label)
                     .join(", ")
                 : placeholder
@@ -519,23 +543,26 @@ export default function Select<T extends string = string>(
           <div
             ref={dropdownRef}
             data-dropdown-portal="true"
-            data-animation-direction={animationDirection}
+            data-animation-direction={opensUpward && animationDirection !== "origin" ? "up" : animationDirection}
             onKeyDown={handleListboxKeyDown}
             onMouseDown={(event) => event.stopPropagation()}
-            className={cn(`fixed z-(--z-modal-critical)
-              overflow-hidden rounded-b-xl border border-t-0 border-primary-950/10 shadow-lg dark:border-primary/5
+            className={cn(`fixed z-(--z-modal-critical) flex flex-col
+              overflow-hidden border border-primary-950/10 shadow-lg dark:border-primary/5
+              ${opensUpward ? "rounded-t-xl border-b-0" : "rounded-b-xl border-t-0"}
               ${animationDirection !== "origin"
                 ? `dropdown-vertical ${animateIn ? "animate-dropdown-vertical-in" : "dropdown-prewarm-vertical"}`
                 : animateIn ? "animate-dropdown-in" : "dropdown-prewarm"}
-              origin-top bg-primary-50 dark:bg-primary-950`, dropdownClassName)}
+              bg-primary-50 dark:bg-(--glass-fill-menu)`, dropdownClassName)}
             style={{
-              top: dropdownPosition.top,
-              left: dropdownPosition.left,
-              width: dropdownPosition.width,
+              [opensUpward ? "bottom" : "top"]: anchor,
+              left,
+              width,
+              maxHeight,
+              transformOrigin: opensUpward ? "bottom" : "top",
             }}
           >
             {searchable && (
-              <div className="relative border-b border-primary-950/5 p-1.5 dark:border-primary/10">
+              <div className="relative shrink-0 border-b border-primary-950/5 p-1.5 dark:border-primary/10">
                 <Search
                   aria-hidden="true"
                   className="pointer-events-none absolute left-4 top-1/2 size-3.5 -translate-y-1/2 text-primary-500"
@@ -549,7 +576,8 @@ export default function Select<T extends string = string>(
                   variant="bare"
                   value={query}
                   className={cn(
-                    "h-8 w-full rounded-lg bg-primary-100 py-1 pl-8 text-xs dark:bg-primary-900 [&::-webkit-search-cancel-button]:hidden",
+                    "h-8 w-full rounded-lg py-1 pl-8 text-xs [&::-webkit-search-cancel-button]:hidden",
+                    FIELD_FILL,
                     query ? "pr-8" : "pr-2",
                   )}
                   onChange={(event) => {
@@ -573,12 +601,12 @@ export default function Select<T extends string = string>(
               </div>
             )}
             <div
+              ref={listboxRef}
               id={listboxId}
               role="listbox"
               aria-labelledby={triggerId}
               aria-multiselectable={props.multiple || undefined}
-              className="overflow-auto noscrollbar space-y-0.5 p-1"
-              style={{ maxHeight: dropdownPosition.maxHeight }}
+              className="min-h-0 overflow-auto noscrollbar space-y-0.5 p-1"
             >
               {entries.map((entry, index) => {
                 const option = "option" in entry ? entry.option : undefined;

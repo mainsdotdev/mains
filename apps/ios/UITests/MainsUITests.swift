@@ -4,6 +4,197 @@ import UIKit
 /// Run alongside scripts/mock-backend.mjs. No AI provider or real workspace is contacted.
 @MainActor
 final class MainsUITests: XCTestCase {
+    func testHomeCardDeckExpandsAndRespectsTheOffSetting() {
+        continueAfterFailure = false
+        let app = makeApplication()
+        app.launchArguments += ["-appearancePreference", "dark"]
+        pairTestComputer(app, code: "ios-test-home-cards")
+
+        let deck = app.buttons["homeCardsExpand"]
+        XCTAssertTrue(deck.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.staticTexts["Design handoff is ready"].exists)
+        XCTAssertFalse(app.staticTexts["Linear"].exists)
+        let stackCenter = deck.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        stackCenter.press(forDuration: 0.05, thenDragTo: stackCenter.withOffset(CGVector(dx: 0, dy: -145)),
+                          withVelocity: .slow, thenHoldForDuration: 0.15)
+        let collapse = app.buttons["homeCardsCollapse"]
+        XCTAssertTrue(collapse.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Release checklist needs review"].exists)
+        XCTAssertTrue(app.staticTexts["Design handoff is ready"].exists)
+        XCTAssertTrue(app.staticTexts["Confirm the sprint dates"].exists)
+        XCTAssertFalse(app.staticTexts["From your plugins"].exists)
+        XCTAssertFalse(app.staticTexts["Gmail"].exists)
+        XCTAssertFalse(app.staticTexts["Linear"].exists)
+        attachScreenshot(app, name: "Expanded Codex Home Cards")
+
+        let listCenter = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.52))
+        listCenter.press(forDuration: 0.05, thenDragTo: listCenter.withOffset(CGVector(dx: 0, dy: -260)),
+                         withVelocity: .fast, thenHoldForDuration: 0)
+        let lastTitle = app.staticTexts["Confirm the sprint dates"]
+        XCTAssertTrue(lastTitle.isHittable)
+        let lastCardPosition = lastTitle.frame.minY
+        listCenter.press(forDuration: 0.05, thenDragTo: listCenter.withOffset(CGVector(dx: 0, dy: -260)),
+                         withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertEqual(lastTitle.frame.minY, lastCardPosition, accuracy: 3)
+
+        listCenter.press(forDuration: 0.05, thenDragTo: listCenter.withOffset(CGVector(dx: 0, dy: 230)),
+                         withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(collapse.exists)
+        let firstAction = app.buttons.matching(identifier: "Plan next steps").firstMatch
+        XCTAssertTrue(firstAction.isHittable)
+        listCenter.press(forDuration: 0.05, thenDragTo: listCenter.withOffset(CGVector(dx: 0, dy: 145)),
+                         withVelocity: .slow, thenHoldForDuration: 0.15)
+        XCTAssertTrue(deck.waitForExistence(timeout: 5))
+        attachScreenshot(app, name: "Collapsed Codex Home Cards")
+
+        deck.tap()
+        XCTAssertTrue(collapse.waitForExistence(timeout: 5))
+        firstAction.tap()
+        let closeReference = app.buttons["homeCardCloseDraft"]
+        XCTAssertTrue(closeReference.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        let input = app.textViews["homeMessageInput"]
+        XCTAssertTrue((input.value as? String)?.contains("https://linear.app/team/issue/TEAM-1") == true)
+        XCTAssertTrue((input.value as? String)?.contains("Review the remaining items before the release handoff.") == true)
+        XCTAssertTrue(app.staticTexts["Release checklist needs review"].exists)
+        XCTAssertFalse(app.staticTexts["Design handoff is ready"].exists)
+        XCTAssertFalse(firstAction.exists)
+        attachScreenshot(app, name: "Card reference with editable draft")
+        closeReference.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(deck.waitForExistence(timeout: 5))
+        XCTAssertEqual(input.value as? String ?? "", "")
+
+        openSidebar(app)
+        chooseSidebarSpace("fixture-claude", in: app)
+        XCTAssertTrue(deck.waitForNonExistence(timeout: 5))
+        openSidebar(app)
+        chooseSidebarSpace("fixture-space", in: app)
+        XCTAssertTrue(deck.waitForExistence(timeout: 5))
+
+        openSidebar(app)
+        app.buttons["openSettings"].tap()
+        let settings = app.buttons["homeCardSettings"]
+        scrollTo(settings, in: app)
+        settings.tap()
+        let enabled = app.switches["Show Home Cards in Codex"]
+        XCTAssertTrue(enabled.waitForExistence(timeout: 5))
+        enabled.tap()
+        XCTAssertEqual(enabled.value as? String, "0")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.textViews["homeMessageInput"].waitForExistence(timeout: 10))
+        XCTAssertFalse(deck.exists)
+        forgetFixture(app)
+    }
+
+    func testHomeCardDraftIsDiscardedOnCloseAndSpaceChange() {
+        continueAfterFailure = false
+        let app = makeApplication()
+        pairTestComputer(app, code: "ios-test-home-cards")
+        let deck = app.buttons["homeCardsExpand"]
+        let close = app.buttons["homeCardCloseDraft"]
+        let input = app.textViews["homeMessageInput"]
+        let keyboard = app.keyboards.firstMatch
+
+        func openCardDraft() {
+            XCTAssertTrue(deck.waitForExistence(timeout: 15))
+            deck.tap()
+            let action = app.buttons.matching(identifier: "Plan next steps").firstMatch
+            XCTAssertTrue(action.waitForExistence(timeout: 5))
+            action.tap()
+            XCTAssertTrue(close.waitForExistence(timeout: 5))
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            XCTAssertTrue((input.value as? String)?.contains("https://linear.app/team/issue/TEAM-1") == true)
+        }
+
+        openCardDraft()
+        input.typeText("\nAdd a checklist.")
+        XCTAssertTrue((input.value as? String)?.contains("Add a checklist.") == true)
+        close.tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(input.exists)
+        XCTAssertEqual(input.value as? String ?? "", "")
+
+        openCardDraft()
+        openSidebar(app)
+        chooseSidebarSpace("fixture-claude", in: app)
+        XCTAssertTrue(deck.waitForNonExistence(timeout: 5))
+        openSidebar(app)
+        chooseSidebarSpace("fixture-space", in: app)
+        XCTAssertTrue(deck.waitForExistence(timeout: 5))
+        XCTAssertTrue(input.exists)
+        XCTAssertEqual(input.value as? String ?? "", "")
+        forgetFixture(app)
+    }
+
+    func testHomeCardDeckBlankSpaceDismissesTheComposerKeyboard() {
+        continueAfterFailure = false
+        let app = makeApplication()
+        pairTestComputer(app, code: "ios-test-home-cards")
+        let deck = app.buttons["homeCardsExpand"]
+        XCTAssertTrue(deck.waitForExistence(timeout: 15))
+
+        let composer = app.descendants(matching: .any)["messageComposer"].firstMatch
+        XCTAssertTrue(composer.exists)
+        let keyboard = app.keyboards.firstMatch
+        let composerCenter = composer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        composerCenter.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), app.debugDescription)
+        let navigation = app.navigationBars.firstMatch
+        let greeting = app.staticTexts["homeWelcomeTitle"]
+        XCTAssertTrue(navigation.exists && greeting.exists)
+        XCTAssertGreaterThan(greeting.frame.minY, navigation.frame.maxY + 12)
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: greeting.frame.midX, dy: (navigation.frame.maxY + greeting.frame.minY) / 2)).tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(deck.isHittable)
+
+        composerCenter.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        let target = app.buttons["chooseTarget"]
+        XCTAssertTrue(target.exists)
+        XCTAssertGreaterThan(target.frame.minY, deck.frame.maxY + 18)
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: deck.frame.midX, dy: (deck.frame.maxY + 14 + target.frame.minY) / 2)).tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+
+        deck.tap()
+        XCTAssertTrue(app.buttons["homeCardsCollapse"].waitForExistence(timeout: 5))
+        forgetFixture(app)
+    }
+
+    func testManagedHomeCardCanBeSwipedDoneAndRestored() {
+        continueAfterFailure = false
+        let app = makeApplication()
+        pairTestComputer(app, code: "ios-test-home-cards")
+        let deck = app.buttons["homeCardsExpand"]
+        XCTAssertTrue(deck.waitForExistence(timeout: 15))
+        deck.tap()
+
+        let title = app.staticTexts["Release checklist needs review"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        let restX = title.frame.minX
+        let start = title.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -92, dy: 21)),
+                    withVelocity: .slow, thenHoldForDuration: 0.15)
+        let undo = app.buttons["actionToast"]
+        let returned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            title.exists && abs(title.frame.minX - restX) < 3
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 3), .completed)
+        XCTAssertFalse(undo.exists)
+
+        let fullSwipe = title.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+        fullSwipe.press(forDuration: 0.05, thenDragTo: fullSwipe.withOffset(CGVector(dx: -174, dy: 16)),
+                        withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(title.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(undo.exists)
+        undo.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        forgetFixture(app)
+    }
+
     func testEmptyConversationCentersBetweenNavigationAndComposer() {
         continueAfterFailure = false
         let app = makeApplication()

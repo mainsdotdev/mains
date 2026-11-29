@@ -1,8 +1,13 @@
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCodexDriver } from "./codex.driver";
+import { generateCodexHomeCardImage } from "./codex-home-card-image";
+import { configureBackendRuntime } from "../../../../runtime/backend-runtime";
+import { createNodeBackendRuntime } from "../../../../runtime/node-backend-runtime";
 import { spawnProvider, killProviderProcess } from "../provider-process";
 vi.mock("../provider-process", () => ({ spawnProvider: vi.fn(), killProviderProcess: vi.fn() }));
 afterEach(() => vi.restoreAllMocks());
@@ -12,6 +17,43 @@ function processFixture() {
     return child;
 }
 describe("Codex isolated one-shot generation", () => {
+    it("attaches the three bundled references and collects only the new image thread's PNG", async () => {
+        vi.mocked(spawnProvider).mockClear();
+        const child = processFixture();
+        const home = fs.mkdtempSync(path.join(os.tmpdir(), "mains-card-native-test-"));
+        const restore = configureBackendRuntime(createNodeBackendRuntime({ dataDir: home, appVersion: "test" }));
+        try {
+            const pending = generateCodexHomeCardImage("fixture-codex", { CODEX_HOME: home },
+                "chosen-model", "a green pencil", new AbortController().signal);
+            await vi.waitFor(() => expect(spawnProvider).toHaveBeenCalledTimes(1));
+            const [, args, options] = vi.mocked(spawnProvider).mock.calls[0];
+            const argv = args as string[];
+            const cwd = String(options?.cwd);
+            const inputs = argv.flatMap((value, index) => value === "--image" ? [argv[index + 1]] : []);
+            expect(inputs.map((file) => path.basename(file))).toEqual(["editor.png", "package.png", "mains.png"]);
+            expect(inputs.every((file) => path.dirname(file) === cwd && fs.existsSync(file))).toBe(true);
+            for (const flag of ["features.image_generation=true", "features.code_mode_host=true", "features.code_mode=false", "features.shell_tool=false"]) {
+                expect(argv).toContain(flag);
+            }
+            const thread = "00000000-0000-4000-9000-000000000001";
+            const target = path.join(home, "generated_images", thread);
+            const other = path.join(home, "generated_images", "other-thread");
+            fs.mkdirSync(target, { recursive: true });
+            fs.mkdirSync(other);
+            const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6i0AAAAASUVORK5CYII=", "base64");
+            fs.writeFileSync(path.join(target, "exec-01.png"), png);
+            child.stdout.write(JSON.stringify({ type: "thread.started", thread_id: thread }) + "\n");
+            child.emit("close", 0);
+            expect(await pending).toEqual(png);
+            expect(fs.existsSync(target)).toBe(false);
+            expect(fs.existsSync(cwd)).toBe(false);
+            expect(fs.existsSync(other)).toBe(true);
+        } finally {
+            restore();
+            fs.rmSync(home, { recursive: true, force: true });
+            vi.mocked(spawnProvider).mockClear();
+        }
+    });
     it("uses the chosen model/effort in an empty read-only directory with work tools disabled", async () => {
         const child = processFixture();
         const driver = createCodexDriver({ binary: "fixture-codex" });

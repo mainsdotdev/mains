@@ -143,6 +143,7 @@ struct MessageComposer: View {
     let options: () -> Void
     let send: () -> Void
     var focusChanged: ((Bool) -> Void)? = nil
+    var focusRequest: Bool? = nil
     #if MAINS_GPT_LIVE
     @Namespace private var voiceGlass
     @State private var voiceControlsVisible = false
@@ -267,6 +268,9 @@ struct MessageComposer: View {
             if let dictationAnchor, dictationAnchor.text.source != value { cancelDictation() }
         }
         .onChange(of: focused) { _, focused in focusChanged?(focused) }
+        .onChange(of: focusRequest) { _, requested in
+            if let requested { focused = requested }
+        }
         .onChange(of: mainPaneCovered) { _, covered in
             if covered { cancelDictation(); focused = false; expansion?.wrappedValue = false }
         }

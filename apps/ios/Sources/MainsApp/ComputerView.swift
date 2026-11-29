@@ -109,6 +109,15 @@ struct ComputerView: View {
             #endif
             AppearanceSettings(selection: $appearance)
             AppIconSettings()
+            if (session.supportsHomeCardSettings || session.supportsManagedHomeCardFeed), !session.isDemo {
+                SettingsSection("Home Cards") {
+                    NavigationLink { HomeCardSettingsView(session: session) } label: {
+                        SettingsRow(title: "Codex", symbol: "chevron.right", subtitle: "Sources and generation model",
+                                    value: session.homeCardsEnabled.map { $0 ? "On" : "Off" })
+                    }
+                    .accessibilityIdentifier("homeCardSettings")
+                }
+            }
             SettingsSection("This phone") {
                 SettingsRow(title: "Name", value: UIDevice.current.name)
                 if session.canKeepFilesOffline {
@@ -296,6 +305,298 @@ private struct OfflineFilesSettingsView: View {
         let owner = session.ownership
         do { try await session.removeOffline(file, owner: owner); await load() }
         catch { if owner == session.ownership { self.error = error.localizedDescription } }
+    }
+}
+
+private struct HomeCardSettingsView: View {
+    #if DEBUG && targetEnvironment(simulator)
+    @ObserveHotReload private var hotReload
+    #endif
+    let session: BackendSession
+    @State private var proposedModel: String?
+    @State private var confirmModel = false
+
+    private var preferences: HomeCardPreferences { session.homeCardPreferences }
+    private var models: [ModelChoice] { session.models["codex"] ?? [] }
+
+    var body: some View {
+        Group {
+            if session.supportsManagedHomeCardSettings { ManagedHomeCardSettingsEditor(session: session) }
+            else { legacySettings }
+        }
+        .expandedNavigationTitle("Codex Home Cards")
+        .toolbar(.visible, for: .navigationBar)
+    }
+
+    private var legacySettings: some View {
+        SettingsScrollView {
+            SettingsSection {
+                Toggle("Show Home Cards in Codex", isOn: Binding(
+                    get: { preferences.enabled },
+                    set: { enabled in update { $0.enabled = enabled } }
+                )).groupedListRowLayout()
+            }
+            if session.supportsManagedHomeCardFeed {
+                SettingsSection {
+                    SettingsRow(title: "Managed on the computer",
+                                subtitle: "Choose plugins, model, and time zone in Mains Desktop → Settings → Codex.")
+                }
+            } else {
+                SettingsSection("Plugins") {
+                    ForEach(HomeCard.Source.allCases, id: \.self) { source in
+                        Toggle(isOn: Binding(get: { preferences.sources.contains(source) }, set: { selected in
+                            update { settings in
+                                settings.sources.removeAll { $0 == source }
+                                if selected { settings.sources.append(source) }
+                            }
+                        })) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(source == .linear ? "Linear" : "Gmail")
+                                if let available = session.homeCardSourceAvailable(source) {
+                                    Text(available ? "Available" : "Authorization needed")
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .groupedListRowLayout()
+                        .accessibilityIdentifier("homeCardSource-" + source.rawValue)
+                    }
+                }
+                SettingsSection("Generation model") {
+                    Menu {
+                        modelOption("Source previews", id: nil)
+                        modelOption("Automatic", id: "automatic")
+                        ForEach(models) { model in modelOption(model.displayName, id: model.id) }
+                    } label: {
+                        SettingsRow(title: modelName, symbol: "chevron.up.chevron.down",
+                                    subtitle: preferences.model == nil
+                                        ? "Choose a Codex model to generate card summaries and illustrations."
+                                        : "Illustrations appear as they finish and are saved for the next launch.")
+                    }
+                    .accessibilityIdentifier("homeCardModel")
+                }
+            }
+        }
+        .task(id: session.isConnected) {
+            if !session.supportsManagedHomeCardFeed { await session.loadModels("codex", force: session.isConnected) }
+        }
+        .confirmationDialog("Generate Home Cards with Codex?", isPresented: $confirmModel, titleVisibility: .visible) {
+            Button("Allow and use model") {
+                guard let proposedModel, let backendID = session.pairing?.descriptor.backendId else { return }
+                session.grantConsent(providerID: "codex", backendID: backendID)
+                update { $0.model = proposedModel }
+            }
+        } message: {
+            Text("Codex receives short previews from your selected plugins to write summaries and create card illustrations.")
+        }
+    }
+
+    private var modelName: String {
+        guard let id = preferences.model else { return String(localized: "Source previews") }
+        if id == "automatic" { return String(localized: "Automatic") }
+        return models.first { $0.id == id }?.displayName ?? id
+    }
+
+    private func modelOption(_ name: String, id: String?) -> some View {
+        Button {
+            if let id, !session.hasConsent(providerID: "codex") {
+                proposedModel = id
+                confirmModel = true
+            } else {
+                update { $0.model = id }
+            }
+        } label: {
+            if id == preferences.model { Label(name, systemImage: "checkmark") }
+            else { Text(name) }
+        }
+    }
+
+    private func update(_ change: (inout HomeCardPreferences) -> Void) {
+        var settings = preferences
+        change(&settings)
+        session.setHomeCardPreferences(settings)
+    }
+}
+
+private struct ManagedHomeCardSettingsEditor: View {
+    #if DEBUG && targetEnvironment(simulator)
+    @ObserveHotReload private var hotReload
+    #endif
+    let session: BackendSession
+    @State private var saved: ManagedHomeCardSettings?
+    @State private var draft: ManagedHomeCardSettings?
+    @State private var sources: [HomeCardSourceOption] = []
+    @State private var sourcesError = false
+    @State private var settingsError: String?
+    @State private var loadingSources = false
+    private let languages = ["en", "en-US", "en-GB", "tr", "es", "fr", "de", "it", "pt", "nl", "ru", "hi", "ar", "ja", "ko", "zh-Hans", "zh-Hant"]
+
+    private struct ReadKey: Equatable {
+        let owner: Int
+        let connected: Bool
+        let revision: String?
+    }
+
+    private var dirty: Bool { draft != saved }
+    private var busy: Bool { session.savingHomeCardSettings || session.homeCardSettingsNeedsCheck || !session.isConnected }
+
+    var body: some View {
+        SettingsScrollView {
+            if !session.isConnected {
+                SettingsSection { SettingsRow(title: "Computer offline", subtitle: "Reconnect to edit Home Cards settings.") }
+            }
+            if let draft {
+                editor(draft)
+            } else if session.isConnected && settingsError == nil {
+                SettingsSection { ProgressView().frame(maxWidth: .infinity).groupedListRowLayout() }
+            }
+            if session.homeCardSettingsNeedsCheck || settingsError != nil || dirty {
+                SettingsSection {
+                    if let settingsError { SettingsRow(title: "Home Cards settings", subtitle: settingsError) }
+                    if session.homeCardSettingsNeedsCheck {
+                        Button("Check save") { Task { await save(nil) } }
+                            .groupedListRowLayout().disabled(!session.isConnected || session.savingHomeCardSettings)
+                    } else if dirty, let draft {
+                        Button("Save Home Cards settings") { Task { await save(draft) } }
+                            .groupedListRowLayout().disabled(busy)
+                            .accessibilityIdentifier("saveHomeCardSettings")
+                    }
+                    if !session.homeCardSettingsNeedsCheck, settingsError != nil {
+                        Button("Reload settings") { Task { await loadSettings() } }
+                            .groupedListRowLayout().disabled(busy)
+                    }
+                }
+            }
+        }
+        .id(session.ownership)
+        .onChange(of: session.ownership) { _, _ in saved = nil; draft = nil; sources = []; settingsError = nil; sourcesError = false }
+        .task(id: ReadKey(owner: session.ownership, connected: session.isConnected, revision: session.homeCardSettingsRevision)) {
+            if session.isConnected && !dirty && !session.savingHomeCardSettings { await loadSettings(preservingDraft: true) }
+        }
+        .task(id: ReadKey(owner: session.ownership, connected: session.isConnected, revision: nil)) {
+            guard session.isConnected else { return }
+            async let modelLoad: Void = session.loadModels("codex", force: true)
+            await loadSources()
+            await modelLoad
+        }
+    }
+
+    private func editor(_ current: ManagedHomeCardSettings) -> some View {
+        let hasModel = current.model != nil
+        let selected = current.sources.map(sourceName)
+        let model = session.models["codex"]?.first { $0.id == current.model }?.displayName ?? current.model
+        return Group {
+            SettingsSection {
+                Toggle("Prepare Home Cards", isOn: Binding(get: { current.enabled }, set: { enabled in draft?.enabled = enabled }))
+                    .groupedListRowLayout().disabled(busy || !hasModel)
+                SettingsRow(title: hasModel ? "Applies to paired iPhones" : "Choose a generation model to enable Home Cards.")
+            }
+            SettingsSection("Plugins") {
+                Menu {
+                    ForEach(sources) { source in
+                        let selected = current.sources.contains(source.id)
+                        Button { toggleSource(source.id) } label: {
+                            if selected { Label(source.name, systemImage: "checkmark") }
+                            else { Text(source.name) }
+                        }
+                        .disabled(!selected && current.sources.count >= ManagedHomeCardSettings.sourceLimit)
+                    }
+                    ForEach(current.sources.filter { id in !sources.contains { $0.id == id } }, id: \.self) { id in
+                        Button(role: .destructive) { toggleSource(id) } label: { Label(sourceName(id), systemImage: "minus.circle") }
+                    }
+                } label: {
+                    SettingsRow(title: "Connected plugins", symbol: "chevron.up.chevron.down",
+                                subtitle: selected.isEmpty ? "Choose up to five connected plugins." : selected.joined(separator: ", "),
+                                value: "\(selected.count)/\(ManagedHomeCardSettings.sourceLimit)")
+                }
+                .menuActionDismissBehavior(.disabled)
+                .disabled(busy || (sources.isEmpty && selected.isEmpty))
+                if sources.isEmpty && !sourcesError {
+                    SettingsRow(title: loadingSources ? "Checking plugin connections…" : "No connected plugins available")
+                }
+                Button(sourcesError ? "Retry plugin list" : "Refresh plugins") { Task { await loadSources() } }
+                    .groupedListRowLayout().disabled(loadingSources || busy)
+            }
+            SettingsSection("Generation model") {
+                Menu {
+                    ForEach((session.models["codex"] ?? []).filter { $0.id != "automatic" && $0.id != "previews" }) { model in
+                        Button { draft?.model = model.id } label: {
+                            if model.id == current.model { Label(model.displayName, systemImage: "checkmark") }
+                            else { Text(model.displayName) }
+                        }
+                    }
+                } label: {
+                    SettingsRow(title: model ?? "Select a model", symbol: "chevron.up.chevron.down",
+                                subtitle: "Codex receives short previews from the selected plugins for summaries and illustrations.")
+                }
+                .disabled(busy || session.models["codex"]?.isEmpty != false)
+                .accessibilityIdentifier("homeCardModel")
+            }
+            SettingsSection {
+                SettingsRow(title: "Time zone", subtitle: "Uses the computer’s system time zone.", value: current.timeZone)
+                Menu {
+                    ForEach(languages, id: \.self) { language in
+                        Button { draft?.language = language } label: {
+                            if language == current.language { Label(languageName(language), systemImage: "checkmark") }
+                            else { Text(languageName(language)) }
+                        }
+                    }
+                } label: {
+                    SettingsRow(title: "Card language", symbol: "chevron.up.chevron.down", value: languageName(current.language ?? "en"))
+                }.disabled(busy)
+            }
+        }
+    }
+
+    private func sourceName(_ id: HomeCard.Source) -> String {
+        if let known = sources.first(where: { $0.id == id }) { return known.name }
+        if id == .linear { return "Linear" }
+        if id == .gmail { return "Gmail" }
+        return String(localized: "Unavailable plugin")
+    }
+
+    private func languageName(_ code: String) -> String { Locale.current.localizedString(forIdentifier: code) ?? code }
+
+    private func toggleSource(_ source: HomeCard.Source) {
+        guard var current = draft else { return }
+        if current.sources.contains(source) { current.sources.removeAll { $0 == source } }
+        else if current.sources.count < ManagedHomeCardSettings.sourceLimit { current.sources.append(source) }
+        draft = current
+    }
+
+    private func loadSettings(preservingDraft: Bool = false) async {
+        do {
+            let current = try await session.readHomeCardSettings()
+            guard !Task.isCancelled, !preservingDraft || !dirty else { return }
+            saved = current
+            draft = current
+            settingsError = nil
+        } catch {
+            if !Task.isCancelled, session.isConnected { settingsError = error.localizedDescription }
+        }
+    }
+
+    private func loadSources() async {
+        guard !loadingSources else { return }
+        loadingSources = true
+        defer { loadingSources = false }
+        do { sources = try await session.listHomeCardSources(); sourcesError = false }
+        catch { if !Task.isCancelled { sourcesError = true } }
+    }
+
+    private func save(_ settings: ManagedHomeCardSettings?) async {
+        let owner = session.ownership
+        settingsError = nil
+        do {
+            try await session.saveHomeCardSettings(settings)
+            guard owner == session.ownership else { return }
+            // Re-read the current settings after a receipt, which can acknowledge an older save.
+            saved = nil
+            draft = nil
+            await loadSettings()
+        } catch {
+            if owner == session.ownership { settingsError = error.localizedDescription }
+        }
     }
 }
 

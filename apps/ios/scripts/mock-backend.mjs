@@ -77,6 +77,26 @@ let disjointHistory = false;
 let artifacts, runs, nextID, spaces, tools;
 const goals = new Map();
 let goalControlsFixture = false;
+let homeCardRevision = randomUUID();
+let homeCardUpdatedAt = new Date().toISOString();
+const completedHomeCards = new Set();
+const fixtureCardVersion = createHash('sha256').update('fixture-home-card').digest('hex');
+function homeCardSnapshot(sources = ['linear', 'gmail']) {
+  const cards = {
+    linear: [
+      { id: 'release', title: 'Release checklist needs review', summary: 'Review the remaining items before the release handoff.', url: 'https://linear.app/team/issue/TEAM-1' },
+      { id: 'schedule', title: 'Confirm the sprint dates', summary: 'The next sprint still needs dates.', url: 'https://linear.app/team/issue/TEAM-2' },
+    ],
+    gmail: [
+      { id: 'handoff', title: 'Design handoff is ready', summary: 'The design team shared the handoff notes.', url: 'https://mail.google.com/mail/u/0/#inbox/handoff' },
+    ],
+  };
+  return Object.fromEntries(Object.entries(cards).map(([source, entries]) => [source, {
+    updatedAt: homeCardUpdatedAt, available: true, cards: sources.includes(source)
+      ? entries.filter(card => !completedHomeCards.has(card.id)).map(card => ({ ...card, contentVersion: fixtureCardVersion }))
+      : [],
+  }]));
+}
 function setFixtureGoal(runId, goal) {
   goals.set(runId, { ...goal, revision: createHash('sha256').update(randomUUID()).digest('hex') });
   event(CHANNELS.providers.mobileGoalChanged, runId);
@@ -100,6 +120,7 @@ function reset(longHistory = false, home = false, design = false, workspaceList 
   mateMemory.clear(); matePins.clear();
   goals.clear();
   goalControlsFixture = false;
+  completedHomeCards.clear(); homeCardRevision = randomUUID(); homeCardUpdatedAt = new Date().toISOString();
   descriptor.backendId = 'ios-fixture';
   descriptor.capabilities = ['runs', 'space', 'workspace', 'assistants', 'mobileGoalSummary', 'mobileGoalControls'];
   queueProjections.clear();
@@ -467,12 +488,13 @@ const server = http.createServer(async (request, response) => {
   }
   if (request.method === 'POST' && request.url === '/pair') {
     const body = JSON.parse(Buffer.concat(parts).toString());
-    if (!['ios-test', 'ios-test-chat', 'ios-test-home', 'ios-test-design', 'ios-test-workspace', 'ios-test-media', 'ios-test-paging', 'ios-test-paging-disjoint', 'ios-test-archived-mate', 'ios-test-restore-mate', 'ios-test-mate-info', 'ios-test-mate-consent', 'ios-test-mate-team', 'ios-test-mate-request', 'ios-test-mate-scroll', 'ios-test-mate-voice', 'ios-test-mate-pinning', 'ios-test-mate-skills', 'ios-test-reply-interrupted', 'ios-test-goal-controls', 'ios-test-live-spacing', 'ios-test-empty-conversation', 'ios-test-large-sync'].includes(body.code) || body.platform !== 'ios' || !body.deviceName) {
+    if (!['ios-test', 'ios-test-chat', 'ios-test-home', 'ios-test-home-cards', 'ios-test-design', 'ios-test-workspace', 'ios-test-media', 'ios-test-paging', 'ios-test-paging-disjoint', 'ios-test-archived-mate', 'ios-test-restore-mate', 'ios-test-mate-info', 'ios-test-mate-consent', 'ios-test-mate-team', 'ios-test-mate-request', 'ios-test-mate-scroll', 'ios-test-mate-voice', 'ios-test-mate-pinning', 'ios-test-mate-skills', 'ios-test-reply-interrupted', 'ios-test-goal-controls', 'ios-test-live-spacing', 'ios-test-empty-conversation', 'ios-test-large-sync'].includes(body.code) || body.platform !== 'ios' || !body.deviceName) {
       response.writeHead(403); response.end(JSON.stringify({ error: 'Invalid pairing code' })); return;
     }
     const paging = body.code.startsWith('ios-test-paging');
-    reset(body.code === 'ios-test-chat' || paging, body.code === 'ios-test-home', body.code === 'ios-test-design', body.code === 'ios-test-workspace', body.code === 'ios-test-media', paging, body.code === 'ios-test-paging-disjoint');
+    reset(body.code === 'ios-test-chat' || paging, ['ios-test-home', 'ios-test-home-cards'].includes(body.code), body.code === 'ios-test-design', body.code === 'ios-test-workspace', body.code === 'ios-test-media', paging, body.code === 'ios-test-paging-disjoint');
     goalControlsFixture = body.code === 'ios-test-goal-controls';
+    if (body.code === 'ios-test-home-cards') descriptor.capabilities.push('mobileHomeCards', 'managedHomeCardFeed');
     if (body.code === 'ios-test-empty-conversation') artifacts.set(runs[0].id, []);
     if (body.code === 'ios-test-large-sync') {
       const run = runs[0], report = 'x'.repeat(5_000);
@@ -593,7 +615,27 @@ wss.on('connection', socket => {
           if (!fileDeliveryFixture || !run || run.mode === 'developer' || input.filePath !== 'docs/notes.md') throw new Error('Markdown file unavailable');
           result = { fileName: 'notes.md', relativePath: 'docs/notes.md', content: '# Notes\n\nA run-local file with $x^2$ and [a PDF](report.pdf).' }; break;
         }
-        case CHANNELS.backend.describe: result = descriptor; break;
+        case CHANNELS.backend.describe:
+          result = descriptor.capabilities.includes('managedHomeCardFeed') ? { ...descriptor, homeCardRevision } : descriptor;
+          break;
+        case CHANNELS.backend.mobileHomeCards:
+          result = descriptor.capabilities.includes('mobileHomeCards') && args[0]?.enabled !== false ? homeCardSnapshot(args[0]?.sources) : {};
+          break;
+        case CHANNELS.backend.homeCardFeed:
+          result = args[0] === homeCardRevision ? { revision: homeCardRevision }
+            : { revision: homeCardRevision, sourceLimit: 2, snapshot: homeCardSnapshot() };
+          break;
+        case CHANNELS.backend.setHomeCardDone: {
+          const change = args[0];
+          if (!commandId || typeof change?.done !== 'boolean' || change.contentVersion !== fixtureCardVersion) throw new Error('Invalid Home Card');
+          if (change.done) completedHomeCards.add(change.id); else completedHomeCards.delete(change.id);
+          homeCardRevision = randomUUID();
+          result = { done: change.done };
+          receipts.set(commandId, { success: true, data: result });
+          broadcast(CHANNELS.backend.homeCardsChanged, {});
+          break;
+        }
+        case CHANNELS.backend.homeCardDoneStatus: result = { done: completedHomeCards.has(args[0]?.id) }; break;
         case CHANNELS.providers.getMobileGoalSummary: result = goals.get(args[0]) ?? null; break;
         case CHANNELS.providers.changeMobileGoal: {
           const [runId, change] = args, current = goals.get(runId);

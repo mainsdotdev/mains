@@ -21,10 +21,10 @@ export function CheckboxMark({ checked, className }: { checked: boolean; classNa
     <span
       aria-hidden="true"
       className={cn(
-        "pointer-events-none flex size-4 shrink-0 items-center justify-center rounded-md glass-outline transition-[color,background-color,box-shadow] duration-200",
+        "pointer-events-none flex size-4 shrink-0 items-center justify-center rounded-md transition-[color,background-color,box-shadow] duration-200",
         checked
-          ? "bg-primary-800 dark:bg-primary-200 glass-fill-primary dark:glass-fill-primary-800"
-          : "bg-primary-100 dark:bg-primary-800 glass-fill-primary dark:glass-fill-primary-800",
+          ? "glass-outline bg-primary-800 dark:bg-primary-200"
+          : "border border-primary-500 bg-primary-100 dark:border-primary-600 dark:bg-primary-800",
         className,
       )}
     >
@@ -47,8 +47,8 @@ export const Checkbox = React.forwardRef<HTMLInputElement, CheckboxProps>(
     return (
       <span
         className={cn(
-          "group relative inline-flex size-4 min-h-4 min-w-4 items-center justify-center",
-          disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+          "relative inline-flex size-4 min-h-4 min-w-4 items-center justify-center",
+          disabled ? "cursor-not-allowed" : "cursor-pointer",
           className,
         )}
       >
@@ -65,8 +65,7 @@ export const Checkbox = React.forwardRef<HTMLInputElement, CheckboxProps>(
           checked={checked}
           className={cn(
             "peer-focus-visible:ring-2 peer-focus-visible:ring-accent peer-focus-visible:ring-offset-2",
-            !disabled &&
-              "group-hover:glass-fill-primary-800 dark:group-hover:glass-fill-primary-200",
+            disabled && (checked ? "opacity-50" : "border-dashed bg-transparent dark:bg-transparent"),
           )}
         />
       </span>

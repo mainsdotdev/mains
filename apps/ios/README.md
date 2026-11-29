@@ -38,6 +38,43 @@ xcodebuild -project Mains.xcodeproj -scheme Mains \
   -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
 
+## Home source cards
+
+Codex Home opens with a compact stack of up to three cards. Tap to expand it
+or drag up and down to open and close it. The last saved cards and artwork
+load from protected local storage, including offline.
+
+In **Mains Desktop → Settings → Codex → iPhone Home Cards** or iPhone
+**Settings → Home Cards → Codex**, choose a Codex model and up to five installed,
+connected plugins, then enable preparation. Both screens edit the computer's settings.
+The catalog supports Linear, Gmail, Google Calendar, Outlook Calendar, Asana, and GitHub.
+You can also choose the card language. The computer checks the current window
+once, starting at 06:00, 12:00, 18:00, or 22:00 in its system time zone.
+When it starts or wakes, it checks the current window. The last
+available deck stays visible while the next deck is prepared. When completion
+leaves two or fewer unfinished cards in the pool, one extra scan can run in
+that window after a brief Undo grace period. Completed source items stay hidden
+until undone.
+The selected Codex model ranks short previews and writes up to three
+meaningful cards per selected plugin.
+Up to three cards appear at once. With multiple plugins selected, at most two
+visible cards can come from any one plugin.
+
+The backend queries the chosen plugins through read-only MCP tools. Adding a
+plugin checks that source without rescanning the existing selection. Up to
+three cards are shown, prioritizing different sources when available. For a generated
+card, Codex draws an original illustration from a short visual description
+and the bundled style references. Up to three missing images generate in
+parallel. The feed includes the installed plugin's logo thumbnail when the
+catalog has local artwork. The iPhone caches it with the cards and uses it until
+the generated illustration is ready. Each ready illustration is sent and saved independently.
+
+Swipe left on an expanded card to mark it **Done**. **Undo** restores the
+card. These changes apply to the Mains feed and sync back on reconnection.
+The inline source link opens the original and the action button fills the
+composer for review. Turning off preparation also hides the cards on paired iPhones
+after they sync.
+
 ## Chat organization
 
 The conversation's options menu offers **Move to project** for Work/Chat,

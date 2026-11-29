@@ -72,6 +72,8 @@ const APPEARANCE_TABS: { value: ThemeAppearance; label: string }[] = [
 ];
 const APPEARANCE_TABS_ID = "appearance-colors-tabs";
 const APPEARANCE_PANEL_ID = "appearance-colors-panel";
+const COLORS_TAB_LIST_CLASS = "bg-primary-50 dark:bg-primary/6";
+const COLORS_TAB_INDICATOR_CLASS = "bg-primary-200 dark:bg-primary/14";
 
 /** A small reset beside a field that holds an edit. */
 function ResetButton({ label, onClick }: { label: string; onClick: () => void }) {
@@ -162,7 +164,8 @@ function AppearanceCard({
           options={APPEARANCE_TABS}
           panelId={APPEARANCE_PANEL_ID}
           aria-label="Appearance to edit"
-          className="min-w-32"
+          className={`min-w-32 ${COLORS_TAB_LIST_CLASS}`}
+          indicatorClassName={COLORS_TAB_INDICATOR_CLASS}
         />
       }
     >
@@ -445,6 +448,8 @@ export default function AppearanceSettings() {
               options={scopeOptions}
               semantics="radiogroup"
               aria-label="Customize theme for"
+              className={COLORS_TAB_LIST_CLASS}
+              indicatorClassName={COLORS_TAB_INDICATOR_CLASS}
             />
           )
         }

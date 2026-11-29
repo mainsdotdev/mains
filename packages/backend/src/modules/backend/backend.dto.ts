@@ -23,6 +23,7 @@ export interface BackendDescriptor {
   capabilities: string[];
   /** Server clock (ISO 8601) so a client can spot skew before comparing timestamps. */
   serverTime: string;
+  homeCardRevision?: string;
 }
 
 // ─────────────────────────────────────────────────────────────

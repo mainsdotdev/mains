@@ -83,6 +83,7 @@ export const baseApi = createApi({
     'Account',
     'Spaces',
     'AppSettings',
+    'HomeCardSettings',
     'Providers',
     'ProviderModels',
     'ProviderCommands',

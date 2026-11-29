@@ -1079,6 +1079,7 @@ describe("assistant profile and conversation", () => {
     expect(header.querySelector("[data-avatar-shape='terminal-amber']")).toBeTruthy();
 
     const name = within(form).getByLabelText("Name");
+    expect(document.activeElement).toBe(name);
     fireEvent.change(name, { target: { value: "Travel planner" } });
     expect(within(header).getByRole("heading", { name: "Travel planner" })).toBeTruthy();
     fireEvent.change(name, { target: { value: "" } });

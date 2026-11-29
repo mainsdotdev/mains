@@ -1016,7 +1016,7 @@ html.mains-web.dark #root {
   --glass-fill-surface: var(--color-primary-100);
   --glass-fill-card: color-mix(in srgb, var(--color-primary) 98%, transparent);
   --glass-fill-input: var(--color-primary);
-  --glass-fill-toggle: var(--color-primary-200);
+  --glass-fill-toggle: color-mix(in srgb, var(--color-primary-200) 75%, var(--color-primary-300));
   --glass-fill-button: color-mix(in srgb, var(--color-primary) 72%, transparent);
   --glass-fill-primary: color-mix(in srgb, var(--color-primary-50) 72%, transparent);
   --glass-fill-success: rgba(13, 197, 94, 0.9);
@@ -1076,7 +1076,7 @@ html.mains-web.dark #root {
   --glass-fill-menu: color-mix(in srgb, var(--color-primary-900) 65%, var(--color-primary-800));
   --glass-fill-card: color-mix(in srgb, color-mix(in srgb, var(--color-primary-900) 78%, var(--color-primary-800)) 98%, transparent);
   --glass-fill-input: color-mix(in srgb, var(--color-primary-950) 75%, var(--color-primary-900));
-  --glass-fill-toggle: var(--color-primary-800);
+  --glass-fill-toggle: color-mix(in srgb, var(--color-primary-800) 65%, var(--color-primary-700));
   --glass-fill-button: color-mix(in srgb, var(--color-primary-800) 72%, transparent);
   --glass-fill-primary: color-mix(in srgb, var(--color-primary-800) 72%, transparent);
   --glass-hover-button: color-mix(in srgb, color-mix(in srgb, var(--color-primary-800) 80%, var(--color-primary-700)) 85%, transparent);

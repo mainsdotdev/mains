@@ -1,5 +1,5 @@
 // IPC
-export { registerBackendIpc, unregisterBackendIpc } from "./backend.ipc";
+export { registerBackendIpc, unregisterBackendIpc, resumeHomeCardSchedule } from "./backend.ipc";
 
 // Service
 export {

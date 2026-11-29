@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantTeam } from "@mains/contracts/assistants";
@@ -53,6 +53,24 @@ async function fillProfile(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("assistant creation", () => {
+  it("requires a non-blank name before creating a mate", async () => {
+    const user = userEvent.setup();
+    render(<AssistantProfileForm accountId="account" onCreated={vi.fn()} onClose={vi.fn()} />);
+    const name = screen.getByRole("textbox", { name: "Name" });
+    const submit = screen.getByRole<HTMLButtonElement>("button", { name: "Create mate" });
+
+    expect(submit.disabled).toBe(true);
+    await user.type(name, "   ");
+    expect(submit.disabled).toBe(true);
+    fireEvent.submit(screen.getByRole("form", { name: "Create mate" }));
+    expect(mocks.create).not.toHaveBeenCalled();
+
+    await user.type(name, "Trip planner ");
+    expect(submit.disabled).toBe(false);
+    await user.click(submit);
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ name: "Trip planner" }));
+  });
+
   it("offers robot variants and saves the selected preset independently of model settings", async () => {
     const user = userEvent.setup(), created = vi.fn();
     render(<AssistantProfileForm accountId="account" onCreated={created} onClose={vi.fn()} />);

@@ -204,6 +204,8 @@ describe("backendService", () => {
         "atlas:setMobileTags",
         "atlas:setMobileTrash",
         "atlas:updateMobileItem",
+        "backend:setHomeCardDone",
+        "backend:setHomeCardSettings",
         "providers:changeMobileGoal",
         "providers:updateRunSettings",
         "runs:abort",
@@ -521,6 +523,7 @@ describe("PAIRED_DEVICE_EVENTS", () => {
     expect([...PAIRED_DEVICE_EVENTS].sort()).toEqual([
       "assistants:changed",
       "atlas:changed",
+      "backend:homeCardsChanged",
       "providers:mobileGoalChanged",
       "providers:modelsUpdated",
       "providers:skillsUpdated",

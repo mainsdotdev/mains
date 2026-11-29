@@ -6,7 +6,7 @@ if (process.platform === "win32") {
   if (require("electron-squirrel-startup")) process.exit(0);
 }
 
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, powerMonitor, shell } from "electron";
 
 if (process.platform === "win32") app.setAppUserModelId("com.squirrel.Mains.Mains");
 
@@ -184,7 +184,7 @@ import {
   registerRemoteBackendsIpc,
   unregisterRemoteBackendsIpc,
 } from "./modules/remoteBackends";
-import { registerBackendIpc, unregisterBackendIpc } from "@mains/backend/modules/backend";
+import { registerBackendIpc, unregisterBackendIpc, resumeHomeCardSchedule } from "@mains/backend/modules/backend";
 import { bridgeService, registerBridgeIpc, unregisterBridgeIpc } from "@mains/backend/modules/bridge";
 import { startBridgeNotifications } from "./modules/bridge/bridge-notifications";
 import { registerSearchIpc, unregisterSearchIpc } from "@mains/backend/modules/search";
@@ -930,6 +930,7 @@ async function initializeAppResources(scope: ResourceScope) {
     registerSshIpc();
     registerRemoteBackendsIpc();
     registerBackendIpc();
+    powerMonitor.on("resume", resumeHomeCardSchedule);
     registerBridgeIpc();
     stopBridgeNotifications = startBridgeNotifications();
     stopPullRequestNotifications = startPullRequestNotifications();
@@ -1267,7 +1268,8 @@ async function cleanupAppResources() {
     await tailscaleService.stopServeIfActive();
 
     // Shutdown work adapters (Copilot, Claude Code, etc.)
-    await shutdownAllWorkAdapters();
+    powerMonitor.off("resume", resumeHomeCardSchedule);
+    await Promise.all([unregisterBackendIpc(), shutdownAllWorkAdapters()]);
 
     // Force-finalize any active run sessions (releases sleep blockers,
     // marks runs as failed in DB so they don't sit as "running" across restart)
@@ -1309,7 +1311,6 @@ async function cleanupAppResources() {
     unregisterKeyboardShortcutsIpc();
     unregisterSshIpc();
     unregisterRemoteBackendsIpc();
-    unregisterBackendIpc();
     unregisterBridgeIpc();
     unregisterLocalBackendIpc();
     unregisterSearchIpc();

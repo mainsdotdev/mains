@@ -193,7 +193,7 @@ function DocumentAnnotationEditor({ surface, doc, active = true, onExit, ownerKe
       </div>
       <Textarea ref={input} aria-label="Document annotation comment" placeholder="Describe a change or ask a question…"
         value={comment} onChange={(event) => setComment(event.target.value)} rows={2} maxLength={4000} disabled={busy}
-        className="resize-none text-xs" onKeyDown={(event) => {
+        className="resize-none bg-primary text-xs dark:bg-primary-800" onKeyDown={(event) => {
           event.stopPropagation();
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void add(); }
         }} />

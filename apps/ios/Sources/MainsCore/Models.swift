@@ -38,6 +38,7 @@ public struct BackendDescriptor: Codable, Equatable, Sendable {
     public let protocolVersion: Int
     public let capabilities: [String]
     public let serverTime: String
+    public var homeCardRevision: String? = nil
 }
 
 public struct MobileGoalSummary: Codable, Equatable, Sendable {

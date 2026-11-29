@@ -28,7 +28,7 @@ export function NewConversationContextSelect({
 }) {
   const { mode } = useModeConfig();
   const isDeveloper = mode === "developer";
-  const searchLabel = isDeveloper ? "Search workspaces and branches" : "Search projects";
+  const searchLabel = isDeveloper ? "Search workspaces" : "Search projects";
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -115,7 +115,7 @@ export function NewConversationContextSelect({
         minWidth={240}
         className="w-72 max-w-[calc(100vw-1rem)]"
       >
-        <div className="mx-2 mb-1 flex items-center gap-2 rounded-lg bg-primary-100 px-2 py-1 dark:bg-primary-950">
+        <div className="mb-1 flex items-center gap-2 rounded-lg bg-primary-100 px-2 py-0.5 dark:bg-primary-950">
           <Search aria-hidden="true" className="size-4 shrink-0 text-primary-500" />
           <Input
             ref={searchRef}

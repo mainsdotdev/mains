@@ -10,6 +10,7 @@ import { Button } from "../button";
 import Text from "../text";
 import DropdownWrapper from "../dropdown-wrapper";
 import { useClickOutside } from "@/hooks/use-click-outside";
+import { cn } from "@/lib/cn";
 import { getModelIcon } from "@/lib/model-icons";
 import { formatComposerModelName, formatModelDisplayName, groupModelsByOpenCodeProvider, openCodeModelParts, selectableModelNames } from "@/lib/model-display";
 import type { ProviderVariant } from "@/lib/provider-variants";
@@ -111,6 +112,7 @@ interface ModelSelectDropdownProps {
   isLoading?: boolean;
   variant?: ProviderVariant;
   iconOnly?: boolean;
+  triggerClassName?: string;
   allowUltracode?: boolean;
   /** Bound both model and effort lists; compact forms can use a shorter menu. */
   maxMenuHeight?: number;
@@ -133,6 +135,7 @@ export function ModelSelectDropdown({
   isLoading = false,
   variant,
   iconOnly = false,
+  triggerClassName,
   allowUltracode = true,
   maxMenuHeight = 320,
 }: ModelSelectDropdownProps) {
@@ -402,7 +405,11 @@ export function ModelSelectDropdown({
 
   return (
     <div className="relative min-w-0 max-w-full" ref={dropdownRef}>
-      <div className={`flex min-w-0 max-w-full cursor-pointer items-center hover:bg-primary-200/30 animate-blur-reveal dark:hover:bg-primary-800 transition-colors ${iconOnly ? "rounded-full" : "rounded-2xl"}`}>
+      <div className={cn(
+        "flex min-w-0 max-w-full cursor-pointer items-center hover:bg-primary-200/30 animate-blur-reveal dark:hover:bg-primary-800 transition-colors",
+        iconOnly ? "rounded-full" : "rounded-2xl",
+        triggerClassName,
+      )}>
         <Button
           tooltip={noModels
             ? "No models available"

@@ -33,6 +33,8 @@ import type { RealtimeVoiceCatalog } from "@mains/contracts/realtime";
 import { awaitResourceResult, createAsyncResourceLifecycle, type ResourceReadContext } from "../../../../runtime/async-resource-lifecycle";
 import type { McpServerStatus } from "./codex-app-server-protocol/generated/v2/McpServerStatus";
 import { discoverMcpAppEntrypoints, installedMcpAppEntrypoints, type McpAppPluginSource } from "./codex-mcp-apps";
+import { connectedHomeCardTargets } from "./codex-home-cards";
+import { HOME_CARD_SUPPORTED_PLUGINS } from "@mains/contracts/mobile-home-cards";
 
 interface CodexCapabilitiesOptions {
   /**
@@ -1641,6 +1643,30 @@ export function createCodexCapabilities(
     return readCurrentDiscovery(() => loadMcpAppEntrypoints(inventory));
   }
 
+  async function readHomeCardTargets() {
+    return readCurrentDiscovery(async () => {
+      const server = await options.ensureServer();
+      const [installed, inventory, apps] = await Promise.all([
+        listInstalledPlugins(true), readMcpInventory(), server.sendRequest("app/installed", { forceRefresh: true })
+          .catch(error => { if (!isUnsupportedRpc(error)) throw error; return { apps: [] }; }),
+      ]);
+      if (installed.remoteSyncError) throw new Error(installed.remoteSyncError);
+      const callable = new Set(apps.apps.filter(app => app.enabled && app.callable).map(app => app.id));
+      const plugins = installed.marketplaces.flatMap(marketplace => marketplace.plugins
+        .filter(plugin => plugin.installed && plugin.enabled && HOME_CARD_SUPPORTED_PLUGINS.some(name => name === plugin.name))
+        .map(plugin => ({ plugin, path: marketplace.path })));
+      const owners: McpAppPluginSource[] = [];
+      for (let offset = 0; offset < plugins.length; offset += 6) {
+        owners.push(...await Promise.all(plugins.slice(offset, offset + 6).map(async ({ plugin, path }) => {
+          const key = JSON.stringify([path ? plugin.name : plugin.id, path]);
+          try { return { plugin, ...(await mcpAppPluginSources.read(key)).value }; }
+          catch { return { plugin, connectorIds: [], mcpServers: [] }; }
+        })));
+      }
+      return connectedHomeCardTargets(inventory, owners, callable);
+    });
+  }
+
   async function loadMcpAppEntrypoints(inventory?: McpServerStatus[]) {
     const entries = discoverMcpAppEntrypoints(inventory ?? await readMcpInventory());
     if (!entries.length) return [];
@@ -1697,6 +1723,7 @@ export function createCodexCapabilities(
     startConnectorOAuth,
     readMcpInventory,
     listMcpAppEntrypoints,
+    readHomeCardTargets,
     onServerClosed(): void {
       discoveryScope.abort(new DOMException("The Codex discovery server was retired.", "AbortError"));
       discoveryScope = new AbortController();

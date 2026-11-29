@@ -8,6 +8,7 @@ import { MATE_REALTIME_CONVERSATION_CAPABILITY } from "@mains/contracts/realtime
 import { WORKSPACE_FILE_SEARCH_CAPABILITY } from "@mains/contracts/search";
 import { MOBILE_PLAN_DECISION_CAPABILITY } from "@mains/contracts/plan-decision";
 import { MOBILE_PLUGIN_ICONS_CAPABILITY } from "@mains/contracts/plugin-icons";
+import { MOBILE_HOME_CARDS_CAPABILITY, MANAGED_HOME_CARD_FEED_CAPABILITY, MANAGED_HOME_CARD_SETTINGS_CAPABILITY } from "@mains/contracts/mobile-home-cards";
 import { WS_PROTOCOL_VERSION } from "@mains/contracts/ws-protocol";
 import { assertAuthActive, createAuthFence, createAuthGrants } from "@mains/contracts/auth-lifecycle";
 import { registeredChannels } from "../../ipc-kit";
@@ -34,6 +35,11 @@ import type {
  */
 export const PAIRED_DEVICE_CHANNELS: ReadonlySet<string> = new Set([
   CHANNELS.backend.describe,
+  CHANNELS.backend.mobileHomeCards,
+  CHANNELS.backend.homeCardFeed,
+  CHANNELS.backend.homeCardDoneStatus,
+  CHANNELS.backend.getHomeCardSettings,
+  CHANNELS.backend.listHomeCardSources,
   CHANNELS.account.get,
   CHANNELS.search.conversations,
   CHANNELS.search.workspaceFiles,
@@ -123,6 +129,8 @@ export const PAIRED_DEVICE_CHANNELS: ReadonlySet<string> = new Set([
  * filesystem paths, general Git commands, terminal and settings stay out.
  */
 export const PAIRED_DEVICE_COMMANDS: ReadonlySet<string> = new Set([
+  CHANNELS.backend.setHomeCardDone,
+  CHANNELS.backend.setHomeCardSettings,
   CHANNELS.assistants.create,
   CHANNELS.assistants.createTeam,
   CHANNELS.assistants.setupProfile,
@@ -190,6 +198,7 @@ export const PAIRED_DEVICE_COMMANDS: ReadonlySet<string> = new Set([
  * connections. Exactly the channels the phone subscribes to.
  */
 export const PAIRED_DEVICE_EVENTS: ReadonlySet<string> = new Set([
+  CHANNELS.backend.homeCardsChanged,
   CHANNELS.assistants.changed,
   CHANNELS.atlas.changed,
   CHANNELS.runs.realtimeEvent,
@@ -332,6 +341,15 @@ export const backendService = {
     if (reachable.includes(CHANNELS.search.workspaceFiles)) namespaces.push(WORKSPACE_FILE_SEARCH_CAPABILITY);
     if (reachable.includes(CHANNELS.runs.decidePlan)) namespaces.push(MOBILE_PLAN_DECISION_CAPABILITY);
     if (reachable.includes(CHANNELS.providers.getMobilePluginIcons)) namespaces.push(MOBILE_PLUGIN_ICONS_CAPABILITY);
+    if (options.pairedDevice && reachable.includes(CHANNELS.backend.mobileHomeCards)) {
+      namespaces.push(MOBILE_HOME_CARDS_CAPABILITY);
+    }
+    if (options.pairedDevice && [CHANNELS.backend.homeCardFeed, CHANNELS.backend.setHomeCardDone, CHANNELS.backend.homeCardDoneStatus]
+      .every(channel => reachable.includes(channel))) namespaces.push(MANAGED_HOME_CARD_FEED_CAPABILITY);
+    if (options.pairedDevice && [CHANNELS.backend.homeCardFeed, CHANNELS.backend.getHomeCardSettings,
+      CHANNELS.backend.listHomeCardSources, CHANNELS.backend.setHomeCardSettings].every(channel => reachable.includes(channel))) {
+      namespaces.push(MANAGED_HOME_CARD_SETTINGS_CAPABILITY);
+    }
     if ([CHANNELS.runs.listPinned, CHANNELS.runs.rename, CHANNELS.runs.setPinned].every(channel => reachable.includes(channel))) {
       namespaces.push("mobileChatOrganization");
     }

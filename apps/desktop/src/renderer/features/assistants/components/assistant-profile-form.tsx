@@ -85,6 +85,7 @@ export function AssistantProfileForm({
     : "";
   const [avatar, setAvatar] = useState<Avatar>(DEFAULT_ROBOT_AVATAR);
   const [name, setName] = useState("");
+  const trimmedName = name.trim();
   const [failure, setFailure] = useState("");
   const [create, creation] = useCreateAssistantMutation();
   const {
@@ -146,6 +147,7 @@ export function AssistantProfileForm({
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (
+      !trimmedName ||
       !space ||
       !model ||
       loadingProviders ||
@@ -162,7 +164,7 @@ export function AssistantProfileForm({
         accountId,
         teamId: teamChoice || null,
         spaceId: space.id,
-        name: name.trim(),
+        name: trimmedName,
         profileSetup: true,
         model: model.id,
         effort,
@@ -191,13 +193,14 @@ export function AssistantProfileForm({
             <Input
               variant="bare"
               aria-label="Name"
+              autoFocus
               required
               maxLength={100}
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Mate name"
               autoComplete="off"
-              className="w-full py-1 text-center text-2xl font-semibold focus-visible:placeholder:text-primary-600 dark:focus-visible:placeholder:text-primary-400"
+              className="w-full py-1 text-center text-2xl font-semibold placeholder:text-primary-500/90 dark:placeholder:text-primary-500/90"
             />
           }
         />
@@ -219,7 +222,6 @@ export function AssistantProfileForm({
             </Button>
           </div>
           <Select
-            className=" dark:bg-primary-900 bg-primary-50"
             aria-labelledby={teamLabelId}
             searchable
             value={teamChoice}
@@ -271,6 +273,7 @@ export function AssistantProfileForm({
           <div className="flex items-center justify-between gap-3">
             <span className="shrink-0 text-sm">Model & effort</span>
             <ModelSelectDropdown
+              triggerClassName="bg-primary-950/5 hover:bg-primary-950/8 dark:bg-primary/6"
               model={modelName}
               models={Array.from(modelsByName.keys())}
               modelEffortLevelsByModel={levels}
@@ -316,6 +319,7 @@ export function AssistantProfileForm({
           type="submit"
           isLoading={creation.isLoading}
           disabled={
+            !trimmedName ||
             isFetching ||
             loadingProviders ||
             !availableProvider ||

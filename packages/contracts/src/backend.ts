@@ -17,6 +17,7 @@ export interface BackendDescriptor {
   capabilities: string[];
   /** Server clock, ISO 8601. */
   serverTime: string;
+  homeCardRevision?: string;
 }
 
 export type PairedDevicePlatform = "ios" | "android" | "web" | "unknown";

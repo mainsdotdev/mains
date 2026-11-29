@@ -39,6 +39,10 @@ public protocol SessionStorage: AnyObject {
     func removeOfflineFile(_ file: OfflineFile, backendID: String, deviceID: String) async throws
     func saveSnapshot(_ snapshot: CachedSnapshot, deviceID: String, history: CachedHistoryChange?)
     func removeSnapshot()
+    func loadHomeCardPreferences(_ pairing: PairedBackend) -> HomeCardPreferences
+    func saveHomeCardPreferences(_ preferences: HomeCardPreferences?, pairing: PairedBackend)
+    func loadHomeCardChanges(_ pairing: PairedBackend) throws -> [HomeCardChange]
+    func saveHomeCardChanges(_ changes: [HomeCardChange], pairing: PairedBackend) throws
     func loadDraftText(_ key: TextDraftKey) throws -> String?
     func saveDraftText(_ text: String, for key: TextDraftKey) throws
     func removeDraftTexts(backendID: String, deviceID: String) throws
@@ -49,6 +53,10 @@ public protocol SessionStorage: AnyObject {
 }
 
 extension SessionStorage {
+    public func loadHomeCardPreferences(_ pairing: PairedBackend) -> HomeCardPreferences { HomeCardPreferences() }
+    public func saveHomeCardPreferences(_ preferences: HomeCardPreferences?, pairing: PairedBackend) {}
+    public func loadHomeCardChanges(_ pairing: PairedBackend) throws -> [HomeCardChange] { [] }
+    public func saveHomeCardChanges(_ changes: [HomeCardChange], pairing: PairedBackend) throws {}
     public var demoEnabled: Bool { false }
     public func setDemoEnabled(_ enabled: Bool) {}
     public func loadHistory(backendID: String, deviceID: String, runID: String) async -> HistoryPage? { nil }
@@ -199,6 +207,54 @@ public final class BackendSession {
     public var supportsWorkspaceManagement: Bool { connectedDescriptor?.capabilities.contains("mobileWorkspaceManagement") == true }
     public var supportsPlanDecisions: Bool { connectedDescriptor?.capabilities.contains("mobilePlanDecision") == true }
     public var supportsPluginIcons: Bool { connectedDescriptor?.capabilities.contains("mobilePluginIcons") == true }
+    private var homeCardSnapshot = HomeCardSnapshot()
+    public private(set) var homeCardPreferences = HomeCardPreferences()
+    public var homeCardsEnabled: Bool? {
+        supportsManagedHomeCardSettings ? homeCardSnapshot.managedEnabled : homeCardPreferences.enabled
+    }
+    public var homeCards: [HomeCard] {
+        guard homeCardsEnabled == true else { return [] }
+        let cards = homeCardSnapshot.displayCards
+        guard supportsManagedHomeCardFeed, !homeCardChanges.isEmpty else { return cards }
+        var pending: [String: Bool] = [:]
+        for change in homeCardChanges { pending[change.key.cardID] = change.done }
+        let filtered = cards.filter { pending[$0.id] != true }
+        let restored = homeCardRestores.values.filter { card in
+            pending[card.id] == false && !filtered.contains { $0.id == card.id }
+        }
+        let ordered = (filtered + restored).sorted { ($0.presentation?.priority ?? 0) < ($1.presentation?.priority ?? 0) }
+        var counts: [HomeCard.Source: Int] = [:]
+        let limit = homeCardSnapshot.managedSourceLimit ?? 3
+        return Array(ordered.filter { card in
+            let count = counts[card.source, default: 0]
+            counts[card.source] = count + 1
+            return count < limit
+        }.prefix(3))
+    }
+    public var supportsManagedHomeCardFeed: Bool {
+        if let connectedDescriptor { return connectedDescriptor.capabilities.contains("managedHomeCardFeed") }
+        return pairing?.descriptor.capabilities.contains("managedHomeCardFeed") == true || homeCardSnapshot.managedRevision != nil
+    }
+    public var visibleHomeCards: [HomeCard] { selectedSpace?.providerId == "codex" ? homeCards : [] }
+    public var supportsHomeCardSettings: Bool {
+        (connectedDescriptor ?? pairing?.descriptor)?.capabilities.contains("mobileHomeCardSettings") == true
+    }
+    public var supportsManagedHomeCardSettings: Bool {
+        if let connectedDescriptor { return connectedDescriptor.capabilities.contains("managedHomeCardSettings") }
+        return pairing?.descriptor.capabilities.contains("managedHomeCardSettings") == true || homeCardSnapshot.managedEnabled != nil
+    }
+    public private(set) var homeCardSettingsRevision: String?
+    public private(set) var savingHomeCardSettings = false
+    private var pendingHomeCardSettings: (payload: JSONValue, commandID: String)?
+    public var homeCardSettingsNeedsCheck: Bool { pendingHomeCardSettings != nil && !savingHomeCardSettings }
+    public func homeCardSourceAvailable(_ source: HomeCard.Source) -> Bool? { homeCardSnapshot.sourceAvailable(source) }
+    private var homeCardChanges: [HomeCardChange] = []
+    private var homeCardRestores: [String: HomeCard] = [:]
+    @ObservationIgnored private var homeCardRead: Task<Void, Never>?
+    @ObservationIgnored private var homeCardWrite: Task<Void, Never>?
+    @ObservationIgnored private var homeCardReadSerial = 0
+    @ObservationIgnored private var homeCardAppliedRead = 0
+    @ObservationIgnored private var homeCardsChangedWhileConnecting = false
     public var goalChangeNeedsCheck: Bool { pendingGoalChange?.uncertain == true }
     public private(set) var goalSummaryRevision = 0
     var supportsMateTeamCreation: Bool { supportsMates && connectedDescriptor?.capabilities.contains("mateTeamCreation") == true }
@@ -1666,11 +1722,24 @@ public final class BackendSession {
             pairing = try storage.loadPairing()
             if pairing == nil, storage.demoEnabled { try startDemo(); return }
             if let pairing {
+                homeCardPreferences = storage.loadHomeCardPreferences(pairing)
+                homeCardChanges = (try? storage.loadHomeCardChanges(pairing)) ?? []
                 storage.setDemoEnabled(false)
                 let owner = pairingOwner
                 restoringSnapshotOwner = owner
                 defer { restoringSnapshotOwner = nil }
                 restart()
+                if let cards = await offlineValues(HomeCardSnapshot.self, key: HomeCardSnapshot.cacheKey).first,
+                   owner == pairingOwner {
+                    homeCardSnapshot.apply(cards)
+                    homeCardSnapshot.managedRevision = cards.managedRevision
+                    homeCardSnapshot.managedSourceLimit = cards.managedSourceLimit
+                    homeCardSnapshot.managedEnabled = cards.managedEnabled
+                    if !supportsManagedHomeCardFeed {
+                        homeCardSnapshot.restrict(homeCardPreferences, keepPresentation: homeCardPreferences.model != nil && hasConsent(providerID: "codex"))
+                    }
+                }
+                guard owner == pairingOwner else { return }
                 let cached = await storage.loadSnapshot(backendID: pairing.descriptor.backendId, deviceID: pairing.deviceId)
                 guard owner == pairingOwner else { return }
                 if let cached, cached.backendID == pairing.descriptor.backendId {
@@ -1757,6 +1826,8 @@ public final class BackendSession {
         try storage.savePairing(result)
         if !isDemo, let old = pairing, old.descriptor.backendId != result.descriptor.backendId || old.deviceId != result.deviceId {
             try? storage.removeDraftTexts(backendID: old.descriptor.backendId, deviceID: old.deviceId)
+            storage.saveHomeCardPreferences(nil, pairing: old)
+            try? storage.saveHomeCardChanges([], pairing: old)
         }
         storage.setDemoEnabled(false)
         demoBackend?.shutdown(); demoBackend = nil; isDemo = false; demoConsents = []
@@ -1764,6 +1835,8 @@ public final class BackendSession {
         resetProjection()
         storage.removeSnapshot()
         pairing = result
+        homeCardPreferences = storage.loadHomeCardPreferences(result)
+        homeCardChanges = (try? storage.loadHomeCardChanges(result)) ?? []
         endpointIndex = 0
         actionError = nil
         blocked = nil
@@ -1774,7 +1847,11 @@ public final class BackendSession {
     public func forget() throws {
         if isDemo { exitDemo(); return }
         try storage.removePairing()
-        if let pairing { try? storage.removeDraftTexts(backendID: pairing.descriptor.backendId, deviceID: pairing.deviceId) }
+        if let pairing {
+            try? storage.removeDraftTexts(backendID: pairing.descriptor.backendId, deviceID: pairing.deviceId)
+            storage.saveHomeCardPreferences(nil, pairing: pairing)
+            try? storage.saveHomeCardChanges([], pairing: pairing)
+        }
         pairingOwner += 1
         pairing = nil
         blocked = nil
@@ -1796,6 +1873,13 @@ public final class BackendSession {
 
         stopRemoteQueueWatch()
         stopWorkInboxWatch()
+        homeCardSnapshot = HomeCardSnapshot()
+        homeCardPreferences = HomeCardPreferences()
+        homeCardSettingsRevision = nil
+        savingHomeCardSettings = false
+        pendingHomeCardSettings = nil
+        homeCardChanges = []; homeCardRestores = [:]
+        homeCardWrite?.cancel(); homeCardWrite = nil
         workInbox = WorkInboxSnapshot()
         runQueues.clear()
         initialHistoryCursor = nil
@@ -1817,11 +1901,14 @@ public final class BackendSession {
     }
 
     private func restart() {
+        homeCardsChangedWhileConnecting = false
         #if MAINS_GPT_LIVE || SWIFT_PACKAGE
         voice.connectionLost()
         #endif
         stopRemoteQueueWatch()
         stopWorkInboxWatch()
+        homeCardRead?.cancel(); homeCardRead = nil
+        homeCardWrite?.cancel(); homeCardWrite = nil
         runQueues.pauseAll("Backend disconnected. Queued messages are paused.")
         generation += 1
         #if MAINS_GPT_LIVE || SWIFT_PACKAGE
@@ -1870,7 +1957,10 @@ public final class BackendSession {
             candidate.onDisconnect = { [weak self, weak candidate] error in
                 guard let self, let candidate, self.transport === candidate, self.generation == current else { return }
                 if self.connection == .connected {
-                    if error == .unauthorized { self.blocked = .unauthorized }
+                    if error == .unauthorized {
+                        self.blocked = .unauthorized
+                        self.removeHomeCards()
+                    }
                     self.restart()
                 }
             }
@@ -1890,6 +1980,13 @@ public final class BackendSession {
                 attemptTimer.cancel()
                 clearToolPluginIcons()
                 connection = .connected
+                if !supportsManagedHomeCardFeed || homeCardsChangedWhileConnecting || descriptor.homeCardRevision == nil
+                    || (supportsManagedHomeCardSettings && homeCardSnapshot.managedEnabled == nil)
+                    || descriptor.homeCardRevision != homeCardSnapshot.managedRevision {
+                    readHomeCards()
+                }
+                homeCardsChangedWhileConnecting = false
+                flushHomeCardChanges()
                 if snapshotRefreshNeeded {
                     snapshotRefreshNeeded = false
                     scheduleListRefresh()
@@ -1903,6 +2000,7 @@ public final class BackendSession {
                 candidate.onDisconnect = nil; candidate.close()
                 guard generation == current, !Task.isCancelled else { return }
                 if error as? MainsError == .unauthorized || error as? MainsError == .changedBackend {
+                    removeHomeCards()
                     blocked = .unauthorized; connection = .unauthorized; return
                 }
                 if error as? MainsError == .incompatible { blocked = .incompatible; connection = .incompatible; return }
@@ -2229,6 +2327,12 @@ public final class BackendSession {
     }
 
     private func event(_ channel: String, _ payload: JSONValue) {
+        if channel == "backend:homeCardsChanged" {
+            if let revision = payload["settingsRevision"].string { homeCardSettingsRevision = revision }
+            if isConnected { readHomeCards(); flushHomeCardChanges() }
+            else { homeCardsChangedWhileConnecting = true }
+            return
+        }
         if channel == "atlas:changed" { atlasChanged(); return }
         if channel == "assistants:changed" { matesRevision += 1; return }
         #if MAINS_GPT_LIVE || SWIFT_PACKAGE
@@ -2370,6 +2474,7 @@ public final class BackendSession {
         if isDemo { demoConsents.remove(providerID) }
         else { storage.revokeConsent(backendID: backendID, providerID: providerID) }
         consentRevision += 1
+        if providerID == "codex" { clearHomeCardModel() }
         #if MAINS_GPT_LIVE || SWIFT_PACKAGE
         if providerID == "codex" { Task { await voice.stop() } }
         #endif
@@ -2379,6 +2484,7 @@ public final class BackendSession {
         if isDemo { demoConsents = [] }
         else { storage.revokeAllConsents(backendID: backendID) }
         consentRevision += 1
+        clearHomeCardModel()
         #if MAINS_GPT_LIVE || SWIFT_PACKAGE
         Task { await voice.stop() }
         #endif
@@ -2890,6 +2996,190 @@ public final class BackendSession {
                                            collections: collections, projects: projects, gitStates: gitStates,
                                            selectedSpaceID: selectedSpaceID, homeTargets: homeTargets, composerSettings: composerSettings,
                                            lastSyncedAt: lastSyncedAt), deviceID: pairing.deviceId, history: history)
+    }
+
+    public func setHomeCardPreferences(_ preferences: HomeCardPreferences) {
+        guard !isDemo, !supportsManagedHomeCardSettings, let pairing else { return }
+        if supportsManagedHomeCardFeed {
+            guard preferences.enabled != homeCardPreferences.enabled else { return }
+            homeCardPreferences.enabled = preferences.enabled
+            storage.saveHomeCardPreferences(homeCardPreferences, pairing: pairing)
+            if preferences.enabled { readHomeCards() }
+            else { homeCardRead?.cancel(); homeCardRead = nil }
+            return
+        }
+        var next = preferences
+        next.sources = HomeCard.Source.allCases.filter { preferences.sources.contains($0) }
+        if !hasConsent(providerID: "codex") { next.model = nil }
+        guard next != homeCardPreferences else { return }
+        homeCardSnapshot.restrict(next, keepPresentation: next.model == homeCardPreferences.model && next.model != nil)
+        homeCardPreferences = next
+        storage.saveHomeCardPreferences(next, pairing: pairing)
+        saveOfflineValue(homeCardSnapshot, key: HomeCardSnapshot.cacheKey)
+        readHomeCards()
+    }
+
+    public func readHomeCardSettings() async throws -> ManagedHomeCardSettings {
+        try await readHomeCardConfiguration("backend:getHomeCardSettings", as: ManagedHomeCardSettings.self)
+    }
+
+    public func listHomeCardSources() async throws -> [HomeCardSourceOption] {
+        try await readHomeCardConfiguration("backend:listHomeCardSources", as: [HomeCardSourceOption].self)
+    }
+
+    private func readHomeCardConfiguration<Value: Decodable & Sendable>(_ channel: String, as type: Value.Type) async throws -> Value {
+        guard supportsManagedHomeCardSettings, isConnected, let candidate = transport else { throw MainsError.disconnected }
+        let owner = pairingOwner, current = generation
+        let result = try await candidate.invoke(channel).decodeOffMain(type)
+        try Task.checkCancellation()
+        guard pairingOwner == owner, generation == current, isConnected, transport === candidate else { throw MainsError.disconnected }
+        return result
+    }
+
+    public func saveHomeCardSettings(_ settings: ManagedHomeCardSettings? = nil) async throws {
+        guard supportsManagedHomeCardSettings, isConnected, !savingHomeCardSettings else { throw MainsError.disconnected }
+        if let settings {
+            guard pendingHomeCardSettings == nil else { throw MainsError.invalidReply }
+            pendingHomeCardSettings = (settings.payload, UUID().uuidString)
+        }
+        guard let pending = pendingHomeCardSettings else { return }
+        let owner = pairingOwner
+        savingHomeCardSettings = true
+        defer { if pairingOwner == owner { savingHomeCardSettings = false } }
+        do {
+            let result = try await command("backend:setHomeCardSettings", args: [pending.payload], commandID: pending.commandID, owner: owner)
+            let saved = try result.decode(ManagedHomeCardSettings.self)
+            let savedPayload = saved.payload
+            guard !saved.revision.isEmpty, ["enabled", "sources", "model", "language"].allSatisfy({ savedPayload[$0] == pending.payload[$0] }) else {
+                throw MainsError.invalidReply
+            }
+            pendingHomeCardSettings = nil
+            readHomeCards()
+        } catch {
+            if pairingOwner == owner, let problem = error as? MainsError {
+                if case .server = problem {
+                    if !problem.isUnconfirmedCommand { pendingHomeCardSettings = nil }
+                } else if problem == .unauthorized || problem == .incompatible { pendingHomeCardSettings = nil }
+            }
+            throw error
+        }
+    }
+
+    private func clearHomeCardModel() {
+        guard homeCardPreferences.model != nil else { return }
+        var preferences = homeCardPreferences
+        preferences.model = nil
+        setHomeCardPreferences(preferences)
+    }
+
+    private func readHomeCards() {
+        guard isConnected, !isDemo, let candidate = transport,
+              connectedDescriptor?.capabilities.contains("mobileHomeCards") == true else { return }
+        homeCardRead?.cancel()
+        let owner = pairingOwner, current = generation
+        if supportsManagedHomeCardFeed {
+            guard supportsManagedHomeCardSettings || homeCardPreferences.enabled else { return }
+            homeCardRead = Task { [weak self] in
+                try? await self?.readManagedHomeCards(candidate, owner: owner, generation: current)
+            }
+            return
+        }
+        let preferences = homeCardPreferences
+        let allowModel = preferences.model != nil && hasConsent(providerID: "codex")
+        var request: [String: JSONValue] = [
+            "enabled": .bool(preferences.enabled),
+            "sources": .array(preferences.sources.map { .string($0.rawValue) })
+        ]
+        if allowModel, let model = preferences.model {
+            request["model"] = .string(model)
+            request["language"] = .string(Locale.preferredLanguages.first ?? "en")
+        }
+        let args: [JSONValue] = supportsHomeCardSettings ? [.object(request)] : []
+        homeCardRead = Task { [weak self] in
+            guard let result = try? await candidate.invoke("backend:mobileHomeCards", args: args).decodeOffMain(HomeCardSnapshot.self),
+                  let self, !Task.isCancelled, self.pairingOwner == owner, self.generation == current,
+                  self.transport === candidate, self.isConnected, preferences == self.homeCardPreferences else { return }
+            var snapshot = self.homeCardSnapshot
+            snapshot.apply(result)
+            snapshot.restrict(preferences, keepPresentation: allowModel)
+            guard snapshot != self.homeCardSnapshot else { return }
+            self.homeCardSnapshot = snapshot
+            self.saveOfflineValue(snapshot, key: HomeCardSnapshot.cacheKey)
+        }
+    }
+
+    private func readManagedHomeCards(_ candidate: any BackendTransport, owner: Int, generation current: Int) async throws {
+        homeCardReadSerial += 1
+        let serial = homeCardReadSerial
+        let canUseRevision = !supportsManagedHomeCardSettings || homeCardSnapshot.managedEnabled != nil
+        let args: [JSONValue] = canUseRevision ? homeCardSnapshot.managedRevision.map { [.string($0)] } ?? [] : []
+        let result = try await candidate.invoke("backend:homeCardFeed", args: args).decodeOffMain(ManagedHomeCardFeed.self)
+        try Task.checkCancellation()
+        guard pairingOwner == owner, generation == current, isConnected, transport === candidate else { throw MainsError.disconnected }
+        guard serial > homeCardAppliedRead else { return }
+        homeCardAppliedRead = serial
+        guard var received = result.snapshot else { return }
+        received.pluginSources = result.pluginSources
+        var snapshot = HomeCardSnapshot()
+        snapshot.apply(received)
+        snapshot.managedRevision = result.revision
+        snapshot.managedSourceLimit = result.sourceLimit
+        snapshot.managedEnabled = result.enabled
+        homeCardSnapshot = snapshot
+        saveOfflineValue(snapshot, key: HomeCardSnapshot.cacheKey)
+    }
+
+    public func setHomeCardDone(_ card: HomeCard, done: Bool) throws {
+        guard supportsManagedHomeCardFeed, let pairing, let key = card.completionKey else { throw MainsError.invalidReply }
+        let next = homeCardChanges + [HomeCardChange(key: key, done: done)]
+        try storage.saveHomeCardChanges(next, pairing: pairing)
+        if done { homeCardRestores.removeValue(forKey: key.cardID) }
+        else { homeCardRestores[key.cardID] = card }
+        homeCardChanges = next
+        flushHomeCardChanges()
+    }
+
+    private func flushHomeCardChanges() {
+        guard homeCardWrite == nil, !homeCardChanges.isEmpty, supportsManagedHomeCardFeed, isConnected,
+              let candidate = transport, let pairing else { return }
+        let owner = pairingOwner, current = generation
+        homeCardWrite = Task { [weak self] in
+            guard let self else { return }
+            defer { if pairingOwner == owner, generation == current { homeCardWrite = nil } }
+            while let change = homeCardChanges.first {
+                do {
+                    var matches = false
+                    do {
+                        let result = try await candidate.invoke("backend:setHomeCardDone", args: change.args, commandId: change.commandID)
+                        matches = result["done"].bool == change.done
+                    } catch let failure as MainsError where failure.isUnconfirmedCommand || failure == .timeout {
+                        let status = try await candidate.invoke("backend:homeCardDoneStatus", args: change.args)
+                        matches = status["done"].bool == change.done
+                        if !matches, failure == .timeout { throw failure }
+                    } catch let failure as MainsError {
+                        guard case .server = failure else { throw failure }
+                        actionError = failure.localizedDescription
+                    }
+                    try await readManagedHomeCards(candidate, owner: owner, generation: current)
+                    guard !Task.isCancelled, pairingOwner == owner, generation == current, homeCardChanges.first == change else { return }
+                    let rest = Array(homeCardChanges.dropFirst())
+                    try storage.saveHomeCardChanges(rest, pairing: pairing)
+                    homeCardChanges = rest
+                    if !rest.contains(where: { $0.key.cardID == change.key.cardID }) {
+                        homeCardRestores.removeValue(forKey: change.key.cardID)
+                    }
+                    if !matches { actionError = "This Home Card changed on the computer." }
+                } catch {
+                    // A dropped connection retains the original command ID for the next connection.
+                    return
+                }
+            }
+        }
+    }
+
+    private func removeHomeCards() {
+        homeCardSnapshot = HomeCardSnapshot()
+        removeOfflineValues(HomeCardSnapshot.cacheKey)
     }
 
     private func saveOfflineValue<Value: Encodable>(_ value: Value, key: String) {

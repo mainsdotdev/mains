@@ -43,8 +43,8 @@ import {
   Download,
   Lock,
   Minus,
-  Plugin,
   Refresh,
+  Sparkles,
   Warning,
 } from "@/components/ui/icons";
 
@@ -395,9 +395,11 @@ function PluginCard({
       <Button
         type="button"
         className={`shrink-0 ${compact ? "size-7" : "size-8"} flex items-center justify-center rounded-full text-lg transition-colors cursor-pointer ${
-          plugin.installed && plugin.enabled
-            ? "bg-success/15 text-success"
-            : "bg-primary-200/60 dark:bg-primary-800/20 text-primary-600 dark:text-primary-400 hover:bg-primary-300/60 dark:hover:bg-primary-700/30"
+          plugin.installed
+            ? plugin.enabled
+              ? "bg-success/15 text-success"
+              : "bg-primary-200/60 dark:bg-primary-800/20 text-primary-600 dark:text-primary-400 hover:bg-primary-300/60 dark:hover:bg-primary-700/30"
+            : "button-neutral border-0 text-primary-800 dark:text-primary-200"
         }`}
         onClick={(e) => {
           e.stopPropagation();
@@ -425,6 +427,9 @@ function PluginCard({
 }
 
 // ── Plugin Detail ──
+
+const detailRowsClassName =
+  "rounded-3xl bg-(--glass-fill-surface) px-4 py-1.5 sm:px-6 divide-y divide-primary-200/60 dark:divide-primary-800/20";
 
 function PluginDetail({
   plugin,
@@ -638,7 +643,7 @@ function PluginDetail({
       {hasIncludes && (
         <div className="mb-8">
           <Heading3 className="mb-3">Includes</Heading3>
-          <div className="rounded-xl border border-primary-200/60 dark:border-primary-800/20 divide-y divide-primary-200/60 dark:divide-primary-800/20">
+          <div className={detailRowsClassName}>
             {groupAppsByCategory(detail.apps).map(({ category, apps: categoryApps }) => (
               <Fragment key={category ?? "uncategorized"}>
                 {category && (
@@ -647,7 +652,7 @@ function PluginDetail({
                     size="xs"
                     tone="subtle"
                     weight="medium"
-                    className="px-4 pt-2.5 pb-1"
+                    className="pt-2.5 pb-1"
                   >
                     {category}
                   </Text>
@@ -661,7 +666,7 @@ function PluginDetail({
                   return (
                     <div
                       key={app.id}
-                      className="flex flex-wrap items-center gap-3 px-4 py-3"
+                      className="flex flex-wrap items-center gap-3 py-3"
                     >
                       <AppIncludeIcon app={app} fallbackIcon={fallbackIcon} />
                       <div className="min-w-20 flex-1">
@@ -696,10 +701,10 @@ function PluginDetail({
             {detail.skills.map((skill) => (
               <div
                 key={skill.name}
-                className="flex items-center gap-3 px-4 py-3"
+                className="flex items-center gap-3 py-3"
               >
                 <div className="size-7 rounded-lg bg-primary-200/60 dark:bg-primary/10 flex items-center justify-center shrink-0">
-                  <Plugin className="size-4 -rotate-45  text-primary-800 dark:text-primary-200" />
+                  <Sparkles aria-hidden="true" className="size-4 text-primary-800 dark:text-primary-200" />
                 </div>
                 <div className="min-w-0">
                   <IncludeText
@@ -715,7 +720,7 @@ function PluginDetail({
               return (
                 <div
                   key={server.name}
-                  className="flex flex-wrap items-center gap-3 px-4 py-3"
+                  className="flex flex-wrap items-center gap-3 py-3"
                 >
                   <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary-200/60 dark:bg-primary/10">
                     <Text as="span" size="xs" tone="subtle">
@@ -786,7 +791,7 @@ function PluginDetail({
       {hasInformation && (
         <>
           <Heading3 className="mb-3">Information</Heading3>
-          <div className="rounded-xl border border-primary-200/60 dark:border-primary-800/20 divide-y divide-primary-200/60 dark:divide-primary-800/20">
+          <div className={detailRowsClassName}>
             {info?.category && <InfoRow label="Category" value={info.category} />}
             {info?.developerName && (
               <InfoRow label="Developer" value={info.developerName} />
@@ -910,7 +915,7 @@ function IncludeText({
 
 function PromptRow({ prompt }: { prompt: string }) {
   return (
-    <div className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-primary-200/60 dark:bg-primary/10 group">
+    <div className="flex items-center gap-2 px-4 py-2.5 sm:px-6 rounded-xl bg-(--glass-fill-surface) group">
       <Text as="span" tone="muted" className="flex-1">
         {prompt}
       </Text>
@@ -927,7 +932,7 @@ function PromptRow({ prompt }: { prompt: string }) {
 
 function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="flex items-center justify-between px-4 py-3">
+    <div className="flex items-center justify-between py-3">
       <Text as="span" tone="subtle">
         {label}
       </Text>
@@ -1198,6 +1203,7 @@ function ProviderPluginCatalog({
             onChange={(next) => { setCategoryFilter(next || null); setPage(1); }}
             options={categoryOptions}
             variant="plain"
+            indicatorClassName="bg-none bg-primary-200 dark:bg-primary-800"
             semantics="radiogroup"
             aria-label="Plugin category"
           />

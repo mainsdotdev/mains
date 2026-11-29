@@ -291,6 +291,32 @@ export const commandReceipts = sqliteTable(
   ],
 );
 
+export const homeCardFeeds = sqliteTable("home_card_feeds", {
+  accountId: text("account_id").notNull().references(() => accounts.id, { onDelete: "cascade" }),
+  providerId: text("provider_id").notNull(),
+  settings: text("settings", { mode: "json" }).notNull(),
+  state: text("state", { mode: "json" }).notNull(),
+}, (t) => [primaryKey({ columns: [t.accountId, t.providerId] })]);
+
+export const homeCardCompletions = sqliteTable("home_card_completions", {
+  accountId: text("account_id").notNull().references(() => accounts.id, { onDelete: "cascade" }),
+  providerId: text("provider_id").notNull(),
+  source: text("source").notNull(),
+  itemId: text("item_id").notNull(),
+  contentVersion: text("content_version").notNull(),
+}, (t) => [primaryKey({ columns: [t.accountId, t.providerId, t.source, t.itemId, t.contentVersion] })]);
+
+export const homeCardArtwork = sqliteTable("home_card_artwork", {
+  accountId: text("account_id").notNull().references(() => accounts.id, { onDelete: "cascade" }),
+  providerId: text("provider_id").notNull(),
+  key: text("key").notNull(),
+  mime: text("mime", { enum: ["image/png", "image/jpeg"] }).notNull(),
+  bytes: blob("bytes", { mode: "buffer" }).notNull(),
+  width: integer("width").notNull(),
+  height: integer("height").notNull(),
+  lastUsedAt: integer("last_used_at").notNull(),
+}, (t) => [primaryKey({ columns: [t.accountId, t.providerId, t.key] })]);
+
 /* -----------------------------
    PROVIDERS (LLM / agent runtimes)
    - shared by runs (terminal/code-writing flow)

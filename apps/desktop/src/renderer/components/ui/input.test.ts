@@ -4,10 +4,11 @@ import { Input, NativeSelect, Textarea } from "./input";
 import { describe, expect, it } from "vitest";
 
 describe("form control primitives", () => {
-  it("uses the standard glass treatment without imposing a minimum width", () => {
+  it("uses the standard field fill without imposing a minimum width", () => {
     const markup = renderToStaticMarkup(createElement(Input));
 
-    expect(markup).toContain("glass-input");
+    expect(markup).toContain("bg-primary-50");
+    expect(markup).toContain("dark:bg-primary-950");
     expect(markup).toContain("min-w-0");
     expect(markup).not.toContain("min-w-60");
   });
@@ -17,16 +18,21 @@ describe("form control primitives", () => {
       createElement(Textarea, { variant: "bare", className: "resize-none" }),
     );
 
-    expect(markup).not.toContain("glass-input");
+    expect(markup).not.toContain("bg-primary-");
     expect(markup).not.toContain("min-h-16");
     expect(markup).toContain("resize-none");
   });
 
-  it("exposes invalid state to assistive technology", () => {
-    const markup = renderToStaticMarkup(createElement(Input, { hasError: true }));
+  it.each([
+    createElement(Input, { hasError: true }),
+    createElement(Textarea, { hasError: true }),
+    createElement(NativeSelect, { variant: "bare", "aria-invalid": true }),
+  ])("exposes invalid state and applies the shared error outline", (control) => {
+    const markup = renderToStaticMarkup(control);
 
     expect(markup).toContain('aria-invalid="true"');
-    expect(markup).toContain("[--glass-rim:var(--color-danger)]");
+    expect(markup).toContain("aria-[invalid=true]:inset-ring-1");
+    expect(markup).toContain("aria-[invalid=true]:inset-ring-danger");
   });
 
   it("provides a distinctly named native select primitive", () => {
@@ -39,6 +45,6 @@ describe("form control primitives", () => {
     );
 
     expect(markup).toContain("<select");
-    expect(markup).toContain("glass-input");
+    expect(markup).toContain("bg-primary-50");
   });
 });

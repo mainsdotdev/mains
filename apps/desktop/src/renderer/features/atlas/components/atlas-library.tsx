@@ -537,7 +537,11 @@ export function AtlasLibrary({ accountId }: { accountId: string }) {
                   key={String(value)}
                   aria-label={value ? "Grid view" : "List view"}
                   aria-pressed={grid === value}
-                  className={`flex size-8 items-center justify-center  text-primary-500 focus-visible:ring-2 focus-visible:ring-accent/40 ${grid === value ? "bg-primary-200/70 dark:bg-primary-800/20" : "hover:bg-primary-100 dark:hover:bg-primary-900"}`}
+                  className={`flex size-8 items-center justify-center focus-visible:ring-2 focus-visible:ring-accent/40 ${
+                    grid === value
+                      ? "bg-primary-200 text-primary-900 dark:bg-primary-800 dark:text-primary-100"
+                      : "text-primary-500 hover:bg-primary-100 dark:hover:bg-primary-900"
+                  }`}
                   onClick={() => setFilter("layout", value ? "grid" : "list")}
                 >
                   {value ? (
@@ -649,6 +653,7 @@ export function AtlasLibrary({ accountId }: { accountId: string }) {
               variant="plain"
               options={scopes}
               className="text-xs"
+              indicatorClassName="bg-none bg-primary-200 dark:bg-primary-800"
               onChange={(value) => setFilter("view", value)}
             />
           )}
