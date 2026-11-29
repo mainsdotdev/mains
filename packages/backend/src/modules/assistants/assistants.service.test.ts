@@ -504,6 +504,86 @@ describe("scheduled assistant routines", () => {
         expect(tokens[0]).not.toBe(tokens[1]);
     });
 
+    it("revokes Pulse and Mate routine URLs as part of deleting their local records", async () => {
+        const mate = await makeAssistant("Webhook cleanup");
+        const mateRoutine = routine(mate, { scheduleEnabled: false });
+        const pulse = pulseService.create("default", { mode: "work", providerId: "codex", model: "test-model",
+            title: "Webhook Pulse", prompt: "Check the deployment", frequency: "daily", hour: 9, minute: 0, timezone: "UTC", scheduleEnabled: false });
+        vi.stubEnv("MAINS_WEBHOOK_RELAY_URL", "https://hooks.example.test");
+        const request = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) =>
+            Response.json(init?.method === "GET" ? { deliveries: [] } : { ok: true }));
+        const [normal, assistant] = await Promise.all([pulseWebhookService.configure(pulse.id, true), pulseWebhookService.configure(mateRoutine.id, true)]);
+
+        await pulseService.delete(pulse.id);
+        await pulseService.delete(mateRoutine.id);
+
+        for (const [record, settings] of [[pulse, normal], [mateRoutine, assistant]] as const) {
+            const url = settings.webhook!.url.replace("/hooks/pulse/", "/v1/pulse-webhooks/");
+            expect(pulseService.getById(record.id)).toBeNull();
+            expect(request.mock.calls.filter(([input, init]) => String(input) === url && init?.method === "DELETE")).toHaveLength(1);
+        }
+        expect(db.select().from(pulseWebhooks).all()).toEqual([]);
+    });
+
+    it("retries deleting a removed Mate's webhook on the issuing relay after restart", async () => {
+        const mate = await makeAssistant("Webhook retry");
+        const saved = routine(mate, { scheduleEnabled: false });
+        const issuer = "https://hooks.example.test";
+        vi.stubEnv("MAINS_WEBHOOK_RELAY_URL", issuer);
+        let reachable = false;
+        const request = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+            if (init?.method === "DELETE" && !reachable) throw new Error("Offline");
+            return Response.json(init?.method === "GET" ? { deliveries: [] } : { ok: true });
+        });
+        vi.useFakeTimers();
+        try {
+            const settings = await pulseWebhookService.configure(saved.id, true);
+            const endpoint = settings.webhook!.url.replace("/hooks/pulse/", "/v1/pulse-webhooks/");
+            const attempts = () => request.mock.calls.filter(([input, init]) => String(input) === endpoint && init?.method === "DELETE");
+            vi.stubEnv("MAINS_WEBHOOK_RELAY_URL", "https://new-relay.example.test");
+            assistantsService.archive(mate.id, "default", true);
+            await assistantsService.remove(mate.id, "default");
+            expect(pulseService.getById(saved.id)).toBeNull();
+            expect(attempts()).toHaveLength(1);
+            expect(db.select().from(pulseWebhooks).all()).toMatchObject([{ pulseId: saved.id, relayUrl: issuer }]);
+
+            await pulseService.stop();
+            reachable = true;
+            pulseService.start();
+            await vi.advanceTimersByTimeAsync(10_000);
+            expect(attempts()).toHaveLength(2);
+            expect(db.select().from(pulseWebhooks).all()).toEqual([]);
+        } finally { vi.useRealTimers(); }
+    });
+
+    it("revokes a webhook after a registration already in flight completes", async () => {
+        const mate = await makeAssistant("Webhook registration race");
+        const saved = routine(mate, { scheduleEnabled: false });
+        vi.stubEnv("MAINS_WEBHOOK_RELAY_URL", "https://hooks.example.test");
+        let acceptRegistration!: () => void;
+        const registration = new Promise<void>(resolve => { acceptRegistration = resolve; });
+        const request = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+            if (init?.method === "PUT") await registration;
+            return Response.json(init?.method === "GET" ? { deliveries: [] } : { ok: true });
+        });
+        const methods = () => request.mock.calls.map(([, init]) => init?.method);
+        const configuring = pulseWebhookService.configure(saved.id, true).catch((error: unknown) => error);
+        let deleting: Promise<void> | undefined;
+        try {
+            await vi.waitFor(() => expect(methods()).toEqual(["PUT"]));
+            deleting = pulseService.delete(saved.id);
+            expect(pulseService.getById(saved.id)).toBeNull();
+            await Promise.resolve();
+            expect(methods()).toEqual(["PUT"]);
+        } finally {
+            acceptRegistration();
+            await configuring;
+            await deleting;
+        }
+        expect(methods()).toEqual(["PUT", "DELETE"]);
+        expect(db.select().from(pulseWebhooks).all()).toEqual([]);
+    });
+
     it("creates a scheduled assignment through the assistant's frozen profile and exposes its chat and report", async () => {
         const assistant = await makeAssistant("Release");
         const pulse = routine(assistant, { providerId: "claude_code", model: "ignored-model" });
@@ -580,7 +660,7 @@ describe("scheduled assistant routines", () => {
         assistantsService.archive(assistant.id, "default", false);
         const fired = await pulseService.runNow(pulse.id);
         const taskId = fired!.lastAssignmentId!;
-        pulseService.delete(pulse.id);
+        await pulseService.delete(pulse.id);
         expect(pulseService.getById(pulse.id)).toBeNull();
         expect(assistantsRepo.assignment(taskId)).toBeTruthy();
     });

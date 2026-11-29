@@ -33,6 +33,7 @@ export interface BrowserChatContext {
   selectedCollectionId: string | null;
   /** Matches the parent renderer's theme without a second persistent writer. */
   dark: boolean;
+  glassEffects?: boolean;
   themeCss: string;
   rootStyle: string;
   contextItems: unknown[];

@@ -108,7 +108,7 @@ function DeviceDimensionInput({
         aria-label={label}
         className="glass-input h-full w-full appearance-none rounded-xl pl-2 pr-5 text-center text-xs font-semibold tabular-nums [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
       />
-      <div className="pointer-events-none absolute bottom-1 right-1 top-1 flex w-4 flex-col overflow-hidden rounded-md border border-primary-200/80 bg-primary-100/95 text-primary-700 opacity-0 shadow-sm backdrop-blur-sm transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 dark:border-primary-700/80 dark:bg-primary-900/95 dark:text-primary-300">
+      <div className="pointer-events-none absolute bottom-1 right-1 top-1 flex w-4 flex-col overflow-hidden rounded-md border border-primary-200/80 bg-primary-100/95 text-primary-700 opacity-0 shadow-sm glass-effects:backdrop-blur-sm transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 dark:border-primary-700/80 dark:bg-primary-900/95 dark:text-primary-300">
         <button
           type="button"
           tabIndex={-1}

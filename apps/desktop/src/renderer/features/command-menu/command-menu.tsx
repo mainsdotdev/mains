@@ -65,6 +65,8 @@ import {
 import { MODE_ICONS } from "@/lib/mode-icons";
 import { useKeyboardShortcut } from "@/providers/keyboard-shortcuts-provider";
 
+const COMMAND_SURFACE = "glass-command ring-1 ring-inset ring-primary-950/8 dark:ring-primary/8 glass-effects:backdrop-blur-sm";
+
 type IconTone = "neutral" | "blue" | "purple" | "amber";
 
 interface MenuItemModel {
@@ -682,7 +684,7 @@ export function CommandMenu() {
         loop
         className="flex min-h-0 flex-col gap-3 bg-transparent"
       >
-        <div className="glass-command flex h-14 shrink-0 items-center gap-3 rounded-3xl px-4 backdrop-blur-sm ">
+        <div className={`${COMMAND_SURFACE} flex h-14 shrink-0 items-center gap-3 rounded-3xl px-4`}>
           <MainsStroke className="size-5 shrink-0 text-primary-500 dark:text-primary-400" />
           <Command.Input
             ref={inputRef}
@@ -704,7 +706,7 @@ export function CommandMenu() {
           )}
         </div>
 
-        <div className="glass-command min-h-0 overflow-hidden rounded-4xl backdrop-blur-sm">
+        <div className={`${COMMAND_SURFACE} min-h-0 overflow-hidden rounded-4xl`}>
           <Command.List
             aria-busy={isFetching}
             className="noscrollbar max-h-[min(31rem,62vh)] min-h-24 overflow-y-auto overscroll-contain py-1.5"

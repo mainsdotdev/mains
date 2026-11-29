@@ -417,7 +417,7 @@ export function DropdownMenu({
         onMouseEnter={onMouseEnter}
         onMouseLeave={onMouseLeave}
         className={cn(
-          "fixed z-(--z-dropdown) overflow-hidden rounded-2xl glass-surface animate-dropdown-in",
+          "fixed z-(--z-dropdown) overflow-hidden rounded-2xl glass-menu shadow-lg animate-dropdown-in",
           scrollable ? "dropdown-scroll-menu" : "p-1.25 space-y-0.5",
           className,
         )}
@@ -592,7 +592,7 @@ export function DropdownMenuSub({
             onKeyDown={handleSubmenuKeyDown}
             onMouseEnter={() => overlay.open({ immediate: true })}
             onMouseLeave={startCloseTimer}
-            className="fixed z-(--z-dropdown-sub) overflow-x-hidden overflow-y-auto p-1.5 rounded-2xl glass-surface animate-dropdown-sub-in space-y-0.5"
+            className="fixed z-(--z-dropdown-sub) overflow-x-hidden overflow-y-auto p-1.5 rounded-2xl glass-menu shadow-lg animate-dropdown-sub-in space-y-0.5"
             style={{
               top: submenuPosition.top,
               left: submenuPosition.left,

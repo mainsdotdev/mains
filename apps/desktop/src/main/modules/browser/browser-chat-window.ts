@@ -42,7 +42,8 @@ function validContext(value: unknown): value is BrowserChatContext {
     typeof space.id === "string" && space.id.length > 0 &&
     space.providerId === context.providerId &&
     isModeId(space.mode) &&
-    typeof context.dark === "boolean"
+    typeof context.dark === "boolean" &&
+    (context.glassEffects === undefined || typeof context.glassEffects === "boolean")
   );
 }
 

@@ -191,7 +191,7 @@ describe("Scheduled execution through real SQLite services", () => {
       const spaces = await getAll(); entered.resolve(); await gate.promise; return spaces;
     });
     const preparing = pulseService.runNow(saved.id); await entered.promise;
-    if (change === "delete") pulseService.delete(saved.id);
+    if (change === "delete") await pulseService.delete(saved.id);
     else pulseService.update(saved.id, change === "disable" ? { isActive: false } : { minute: 45 });
     gate.resolve(); await preparing;
     expect(runsService.executeRun).not.toHaveBeenCalled();

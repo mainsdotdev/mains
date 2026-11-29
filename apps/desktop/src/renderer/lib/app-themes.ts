@@ -569,6 +569,12 @@ export function renderAppThemeCss(theme: ResolvedAppTheme): string {
 }
 
 const STYLE_ELEMENT_ID = "mains-app-theme";
+export const GLASS_EFFECTS_OFF_CLASS = "glass-effects-off";
+export const GLASS_EFFECTS_AVAILABLE = false;
+
+export function applyGlassEffects(doc: Document, enabled: boolean): void {
+  doc.documentElement.classList.toggle(GLASS_EFFECTS_OFF_CLASS, !GLASS_EFFECTS_AVAILABLE || !enabled);
+}
 
 /** Writes the theme's stylesheet into `<head>`, or removes it for stock. */
 export function applyAppTheme(doc: Document, theme: ResolvedAppTheme): void {

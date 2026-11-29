@@ -7,6 +7,7 @@ import type { BrowserChatContext } from "../shared/browser-chat-window";
 import type { Space } from "../shared/space";
 import { useActiveSpace } from "@/hooks/use-active-space";
 import { useMcpAppToolOpener } from "@/hooks/use-mcp-app-tool-opener";
+import { GLASS_EFFECTS_OFF_CLASS } from "@/lib/app-themes";
 import type { McpAppToolOpen } from "@mains/contracts/mcp-apps";
 
 const appResult: McpAppToolOpen = { runId: "run-1", title: "MagicPath", input: {}, output: { content: [] },
@@ -107,7 +108,7 @@ describe("browser chat Space sync", () => {
       expect(document.querySelector("iframe")).toBeNull();
     } finally { cleanup(); vi.unstubAllGlobals(); }
   });
-  it("follows the parent Space when switching providers in the live child renderer", () => {
+  it("follows the parent Space and keeps hidden glass effects off in the live child renderer", () => {
     let onContext: ((next: BrowserChatContext) => void) | undefined;
     vi.stubGlobal("api", {
       browserChat: {
@@ -122,12 +123,15 @@ describe("browser chat Space sync", () => {
     try {
       render(createElement(BrowserChatApp));
       expect(onContext).toBeDefined();
-      act(() => onContext?.(context(space("space-codex", "codex"))));
+      act(() => onContext?.({ ...context(space("space-codex", "codex")), glassEffects: false }));
       expect(screen.getByTestId("child-space").textContent).toBe("space-codex:codex");
+      expect(document.documentElement.classList.contains(GLASS_EFFECTS_OFF_CLASS)).toBe(true);
 
-      act(() => onContext?.(context(space("space-claude", "claude_code"))));
+      act(() => onContext?.({ ...context(space("space-claude", "claude_code")), glassEffects: true }));
       expect(screen.getByTestId("child-space").textContent).toBe("space-claude:claude_code");
+      expect(document.documentElement.classList.contains(GLASS_EFFECTS_OFF_CLASS)).toBe(true);
     } finally {
+      document.documentElement.classList.remove(GLASS_EFFECTS_OFF_CLASS);
       cleanup();
       vi.unstubAllGlobals();
     }

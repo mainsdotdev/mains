@@ -529,7 +529,7 @@ export const assistantWork = {
             return skill;
         }
         if (ASSISTANT_ROUTINE_TOOLS.includes(name)) {
-            const result = assistantRoutineTool(run, assistant.id, name, args);
+            const result = await assistantRoutineTool(run, assistant.id, name, args);
             if (!["ListAssistantRoutines", "ReadAssistantRoutine"].includes(name)) changed();
             return result;
         }

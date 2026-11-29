@@ -1,10 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
-import { desc, eq, lt } from "drizzle-orm";
+import { and, desc, eq, lt, notExists } from "drizzle-orm";
 import { makePulseWebhookKey, openPulseWebhook } from "@mains/contracts/pulse-webhook-crypto";
 import { DEFAULT_PULSE_WEBHOOK_RELAY_URL, PULSE_WEBHOOK_TOKEN, readPulseWebhookEvent,
   type PulseWebhookDelivery, type PulseWebhookSettings } from "@mains/contracts/pulse-webhooks";
 import { getDb } from "../../db/client";
-import { pulseWebhookIdentity, pulseWebhooks, pulseWebhookReceipts } from "../../db/schema";
+import { pulses, pulseWebhookIdentity, pulseWebhooks, pulseWebhookReceipts } from "../../db/schema";
 import { getBackendRuntime } from "../../runtime/backend-runtime";
 import { assertOwnedRecord } from "../bridge/bridge.ownership";
 import { pulseRepo } from "./pulse.repo";
@@ -23,34 +23,40 @@ type Execute = (pulseId: string, event: PulseWebhookExecution) => Promise<Pulse 
 const POLL_MS = 10_000;
 const RELAY_CONFIGURATION_ERROR = "Set MAINS_WEBHOOK_RELAY_URL to a valid HTTPS origin.";
 const STORAGE_ERROR = "Secure credential storage is unavailable.";
-const configurations = new Set<string>();
+const configurations = new Map<string, Promise<void>>();
+const revocations = new Map<string, Promise<void>>();
 const readHook = (pulseId: string) => getDb().select().from(pulseWebhooks).where(eq(pulseWebhooks.pulseId, pulseId)).get();
+const readIdentity = (url: string) => getDb().select().from(pulseWebhookIdentity).where(eq(pulseWebhookIdentity.relayUrl, url)).get();
 
-function relayOrigin(): string | null {
+function parseRelayOrigin(value: string): string | null {
   try {
-    const url = new URL(process.env.MAINS_WEBHOOK_RELAY_URL ?? DEFAULT_PULSE_WEBHOOK_RELAY_URL);
+    const url = new URL(value);
     const loopback = url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
     if ((!loopback && url.protocol !== "https:") || url.username || url.password || url.search || url.hash || url.pathname !== "/") return null;
     return url.origin;
   } catch { return null; }
 }
 
+function relayOrigin(): string | null {
+  return parseRelayOrigin(process.env.MAINS_WEBHOOK_RELAY_URL ?? DEFAULT_PULSE_WEBHOOK_RELAY_URL);
+}
+
 function connectRelay(url: string, create = false) {
   const db = getDb(), storage = getBackendRuntime().secretStorage;
-  if (!storage.isEncryptionAvailable()) return null;
-  const read = () => db.select().from(pulseWebhookIdentity).where(eq(pulseWebhookIdentity.relayUrl, url)).get();
-  let identity = read();
+  if (parseRelayOrigin(url) !== url || !storage.isEncryptionAvailable()) return null;
+  let identity = readIdentity(url);
   if (!identity && create) {
     db.insert(pulseWebhookIdentity).values({ relayUrl: url, token: storage.encryptString(randomBytes(32).toString("base64url")) })
       .onConflictDoNothing().run();
-    identity = read();
+    identity = readIdentity(url);
   }
   if (!identity) return null;
   const token = storage.decryptString(identity.token);
   if (!PULSE_WEBHOOK_TOKEN.test(token)) throw new Error("The webhook relay credential could not be read.");
   const current = () => url === relayOrigin();
   return { url, current, async request<T>(path: string, body?: unknown, method = body === undefined ? "GET" : "POST"): Promise<T> {
-    if (!current()) throw new Error("Webhook relay settings changed.");
+    // A deleted hook belongs to its saved relay, even after the active origin changes.
+    if (method !== "DELETE" && !current()) throw new Error("Webhook relay settings changed.");
     let response: Response;
     try {
       response = await fetch(new URL(`/v1/pulse-webhooks/${path}`, url), {
@@ -59,7 +65,7 @@ function connectRelay(url: string, create = false) {
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
     } catch { throw new Error("The webhook relay could not be reached."); }
-    if (!current()) throw new Error("Webhook relay settings changed.");
+    if (method !== "DELETE" && !current()) throw new Error("Webhook relay settings changed.");
     if (response.status === 429) throw new Error("The webhook relay is busy. Try again shortly.");
     if (response.status === 409) throw new Error("The webhook relay could not register this endpoint. Check the registration limit or create a new webhook.");
     if (!response.ok) throw new Error(`Webhook relay request failed (${response.status}).`);
@@ -67,6 +73,37 @@ function connectRelay(url: string, create = false) {
     if (!result) throw new Error("The webhook relay returned an invalid response.");
     return result as T;
   } };
+}
+
+function orphanedHooks() {
+  const db = getDb();
+  return db.select().from(pulseWebhooks).where(notExists(
+    db.select({ id: pulses.id }).from(pulses).where(eq(pulses.id, pulseWebhooks.pulseId)),
+  ));
+}
+
+function revokeOrphan(hook: Hook): Promise<void> {
+  const pending = revocations.get(hook.id);
+  if (pending) return pending;
+
+  const revoke = async () => {
+    // A registration already in flight may have reached the Worker.
+    await configurations.get(hook.pulseId);
+    const latest = readHook(hook.pulseId);
+    if (latest?.id !== hook.id || pulseRepo.findById(hook.pulseId)) return;
+
+    const connection = connectRelay(latest.relayUrl);
+    if (connection) await connection.request(latest.id, undefined, "DELETE");
+    else if (latest.registered || readIdentity(latest.relayUrl)) return;
+
+    // A legacy Bridge row without a standalone credential has no relay registration to revoke.
+    getDb().delete(pulseWebhooks).where(eq(pulseWebhooks.id, latest.id)).run();
+  };
+  const job = revoke().catch(() => {
+    // Keep the orphaned row so the next poll can retry, including after restart.
+  }).finally(() => { revocations.delete(hook.id); });
+  revocations.set(hook.id, job);
+  return job;
 }
 
 function requirePulse(id: string) {
@@ -141,21 +178,16 @@ let generation = 0;
 let active = false;
 let executeDelivery: Execute;
 
-async function poll(owned: () => boolean) {
+async function pollDeliveries(owned: () => boolean) {
   const db = getDb();
   const url = relayOrigin();
   const connection = url && connectRelay(url);
   if (!connection) return;
-  const hooks = db.select().from(pulseWebhooks).where(eq(pulseWebhooks.relayUrl, connection.url)).all();
-  if (!hooks.length) return;
+  const hook = db.select({ id: pulseWebhooks.id }).from(pulseWebhooks)
+    .innerJoin(pulses, eq(pulses.id, pulseWebhooks.pulseId))
+    .where(and(eq(pulseWebhooks.relayUrl, connection.url), eq(pulseWebhooks.registered, true))).limit(1).get();
+  if (!hook) return;
   db.delete(pulseWebhookReceipts).where(lt(pulseWebhookReceipts.receivedAt, Date.now() - 8 * 24 * 60 * 60_000)).run();
-  for (const hook of hooks) {
-    if (!owned() || !connection.current()) return;
-    if (pulseRepo.findById(hook.pulseId) || configurations.has(hook.pulseId)) continue;
-    await connection.request(hook.id, undefined, "DELETE");
-    db.delete(pulseWebhooks).where(eq(pulseWebhooks.id, hook.id)).run();
-  }
-  if (!owned() || !hooks.some((hook) => hook.registered)) return;
   const { deliveries } = await connection.request<{ deliveries: PulseWebhookDelivery[] }>("deliveries");
   const settled: string[] = [];
   for (const delivery of deliveries) {
@@ -165,12 +197,21 @@ async function poll(owned: () => boolean) {
   if (owned() && settled.length) await connection.request("deliveries", { ids: settled });
 }
 
+async function poll(owned: () => boolean) {
+  const pendingRevocations = Promise.all(orphanedHooks().all()
+    .filter(hook => !configurations.has(hook.pulseId)).map(revokeOrphan));
+  try { await pollDeliveries(owned); }
+  finally { await pendingRevocations; }
+}
+
 function schedule(delay = POLL_MS) {
   if (!active || polling) return;
   clearTimeout(timer);
   timer = undefined;
   const url = relayOrigin();
-  if (!url || !getDb().select({ id: pulseWebhooks.id }).from(pulseWebhooks).where(eq(pulseWebhooks.relayUrl, url)).limit(1).get()) return;
+  const hasCurrentHooks = url && getDb().select({ id: pulseWebhooks.id }).from(pulseWebhooks)
+    .where(eq(pulseWebhooks.relayUrl, url)).limit(1).get();
+  if (!hasCurrentHooks && !orphanedHooks().limit(1).get()) return;
   const revision = generation;
   const owned = () => active && revision === generation;
   timer = setTimeout(() => {
@@ -190,7 +231,13 @@ export const pulseWebhookService = {
   },
   async stop() {
     active = false; generation++; clearTimeout(timer); timer = undefined;
-    await polling;
+    await Promise.all([polling, ...revocations.values()]);
+  },
+  async revokeDeleted(ids: readonly string[]) {
+    const hooks = ids.map(readHook).filter((hook): hook is Hook => !!hook);
+    if (!hooks.length) return;
+    await Promise.all(hooks.map(revokeOrphan));
+    schedule();
   },
   updateAdmission(pulseId: string) {
     getDb().update(pulseWebhooks).set({ acceptAfter: Date.now() }).where(eq(pulseWebhooks.pulseId, pulseId)).run();
@@ -215,8 +262,9 @@ export const pulseWebhookService = {
     const url = relayOrigin();
     if (!url) throw new Error(RELAY_CONFIGURATION_ERROR);
     if (configurations.has(id)) throw new Error("Webhook settings are already being saved.");
-    configurations.add(id);
     const db = getDb();
+    let finish!: () => void;
+    configurations.set(id, new Promise<void>(resolve => { finish = resolve; }));
     try {
       let hook = readHook(id);
       if (!enabled) {
@@ -246,6 +294,6 @@ export const pulseWebhookService = {
         }
       }
       return this.settings(id);
-    } finally { configurations.delete(id); schedule(0); }
+    } finally { configurations.delete(id); finish(); schedule(0); }
   },
 };

@@ -14,6 +14,7 @@ import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import {
   setCodeFontSize,
   setFontFamily,
+  setGlassEffects,
   setInterfaceFontSize,
 } from "@/lib/redux/slices/appSettingsSlice";
 import {
@@ -28,6 +29,7 @@ import {
   loadInstalledFontFamilies,
 } from "@/lib/appearance-fonts";
 import {
+  GLASS_EFFECTS_AVAILABLE,
   appThemesFor,
   editAppearanceChoice,
   paintedPalette,
@@ -370,6 +372,8 @@ function CodeFontSizeSlider() {
  * would reflow the layout on every switch.
  */
 export default function AppearanceSettings() {
+  const dispatch = useAppDispatch();
+  const glassEffects = useAppSelector((s) => s.appSettings.glassEffects === true);
   const isMobile = useIsMobile();
   const { dockIcon } = useCapabilities();
   const { spaces } = useActiveSpace();
@@ -413,6 +417,12 @@ export default function AppearanceSettings() {
             <ThemePicker onChange={handleModeChange} />
           )}
         </SettingsRow>
+        {GLASS_EFFECTS_AVAILABLE && <>
+          <SettingsDivider />
+          <SettingsRow title="Glass effects" description="Adds highlights and background blur to interface surfaces">
+            <Toggle enabled={glassEffects} aria-label="Glass effects" onChange={(enabled) => dispatch(setGlassEffects(enabled))} />
+          </SettingsRow>
+        </>}
       </SettingsSection>
 
       <AppearanceCard

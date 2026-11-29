@@ -1,4 +1,5 @@
 import { getTransport } from "@/lib/transport";
+import { GLASS_EFFECTS_OFF_CLASS } from "@/lib/app-themes";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "@/components/ui";
@@ -283,6 +284,7 @@ function InteractiveWorkspaceProviderPage({
         runQueue: queueSnapshot && queueSnapshot.source === composerQueue ? queueSnapshot.display : composerQueue,
         draftRevision: composerQueue?.draftRevision,
         dark: document.documentElement.classList.contains("dark"),
+        glassEffects: !document.documentElement.classList.contains(GLASS_EFFECTS_OFF_CLASS),
         themeCss: document.getElementById("mains-app-theme")?.textContent ?? "",
         rootStyle: document.documentElement.style.cssText,
       });

@@ -18,8 +18,8 @@ vi.mock("@/lib/redux/api/pulseApi", () => ({
 vi.mock("@/lib/redux/api", () => ({
   useListWorkspacesQuery: () => ({ currentData: [
     { id: "repo", accountId: "account", projectId: "project", name: "feat/ios" },
-    { id: "website-root", accountId: "account", name: "website" },
-    { id: "website-worktree", accountId: "account", name: "website" },
+    { id: "website-root", accountId: "account", projectId: "website", name: "website" },
+    { id: "website-worktree", accountId: "account", projectId: "website", name: "preview worktree" },
     { id: "foreign", accountId: "foreign", name: "Foreign" },
     { id: "archived", accountId: "account", name: "Archived", isArchived: true },
     { id: "replica", accountId: "account", name: "Replica", isReplica: true },
@@ -28,7 +28,10 @@ vi.mock("@/lib/redux/api", () => ({
     { workspaceId: "website-root", branch: "main" },
     { workspaceId: "website-worktree", branch: "feat/preview" },
   ] }),
-  useListProjectsQuery: () => ({ currentData: [{ id: "project", accountId: "account", name: "Mains" }] }),
+  useListProjectsQuery: () => ({ currentData: [
+    { id: "project", accountId: "account", name: "Mains" },
+    { id: "website", accountId: "account", name: "website" },
+  ] }),
 }));
 const assistant = { id: "assistant", accountId: "account", name: "Release", providerId: "codex", model: "fixed-model" } as Assistant;
 const pulse = { id: "routine", accountId: "account", assistantId: "assistant", title: "Release digest", prompt: "Check and report release readiness", frequency: "daily", hour: 9, minute: 0, dayOfWeek: null, timezone: "Europe/Istanbul", mode: "work", workspaceId: null, isActive: true, nextRunAt: new Date("2026-11-17T06:00:00Z"), lastRunId: "last-chat", lastAssignmentStatus: "completed" } as Pulse;
@@ -106,7 +109,7 @@ describe("assistant routines", () => {
     await user.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.queryByRole("region", { name: "Webhook setup" })).toBeNull();
   });
-  it("shows active branches for same-named workspaces and saves the selected worktree", async () => {
+  it("shows project names and active branches and saves the selected worktree", async () => {
     const user = userEvent.setup();
     render(<AssistantRoutines assistant={assistant} onOpenChat={vi.fn()} />);
     await user.click(screen.getByRole("button", { name: "New routine" }));
@@ -116,9 +119,11 @@ describe("assistant routines", () => {
     for (const name of ["Foreign", "Archived", "Replica"]) expect(screen.queryByRole("option", { name })).toBeNull();
     expect(await screen.findByRole("option", { name: "Work (no workspace)" })).toBeTruthy();
     expect(screen.getByRole("option", { name: "Mains / feat/ios" })).toBeTruthy();
-    expect(screen.getByRole("option", { name: "website (main)" })).toBeTruthy();
-    await user.click(screen.getByRole("option", { name: "website (feat/preview)" }));
-    expect(screen.getByRole("button", { name: "Run in" }).textContent).toContain("website (feat/preview)");
+    expect(screen.getByRole("option", { name: "website main" })).toBeTruthy();
+    const worktree = screen.getByRole("option", { name: "website feat/preview" });
+    expect(worktree.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
+    await user.click(worktree);
+    expect(screen.getByRole("button", { name: "Run in" }).textContent).toContain("website feat/preview");
     await user.click(within(screen.getByRole("group", { name: "Routine schedule" })).getByRole("button"));
     await user.click(screen.getByRole("button", { name: "Frequency" }));
     await user.click(await screen.findByRole("option", { name: "Weekly" }));

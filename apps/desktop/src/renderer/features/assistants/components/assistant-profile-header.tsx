@@ -37,7 +37,7 @@ function AssistantHeaderTab({ children, chatColumnRef, className = "max-w-[50%]"
   return <div ref={trackRef} data-assistant-header-track="" className="pointer-events-none absolute inset-y-0 left-0 flex w-full min-w-0 items-end justify-center">
     <div className={cn("relative flex h-full min-w-0 rounded-t-2xl bg-primary dark:bg-primary-950", className)}>
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 hidden rounded-t-2xl dark:block"
-        style={{ boxShadow: "inset 0 1px 0 color-mix(in srgb, var(--color-primary) 20%, transparent)" }} />
+        style={{ boxShadow: "inset 0 1px 0 color-mix(in srgb, var(--color-primary) 15%, transparent)" }} />
       <InvertedCorner side="left" visible />
       <InvertedCorner side="right" visible />
       {children}

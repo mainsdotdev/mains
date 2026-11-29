@@ -7,6 +7,7 @@ import {
 } from "@/lib/redux/persist-boot";
 import {
   applyAppTheme,
+  applyGlassEffects,
   parseAppThemeSettings,
   resolveAppTheme,
   themeChoiceFor,
@@ -34,6 +35,7 @@ import { syncWindowAppearance } from "@/lib/window-appearance";
  */
 
 const isString = (value: unknown): value is string => typeof value === "string";
+const isBoolean = (value: unknown): value is boolean => typeof value === "boolean";
 const isAnything = (value: unknown): value is unknown => value !== undefined;
 
 function resolveFor(
@@ -59,6 +61,7 @@ if (typeof window !== "undefined") {
     ),
   );
   applyAppTheme(document, bootTheme);
+  applyGlassEffects(document, readPersistedAppSetting("glassEffects", isBoolean, false));
   syncWindowAppearance(bootTheme);
 }
 
@@ -82,11 +85,16 @@ export function useResolvedAppTheme(): ResolvedAppTheme {
 /** Applies the app theme in force. Mount once, at the app root. */
 export function useAppTheme() {
   const theme = useResolvedAppTheme();
+  const glassEffects = useAppSelector((s) => s.appSettings.glassEffects === true);
 
   useLayoutEffect(() => {
     applyAppTheme(document, theme);
     syncWindowAppearance(theme);
   }, [theme]);
+
+  useLayoutEffect(() => {
+    applyGlassEffects(document, glassEffects);
+  }, [glassEffects]);
 }
 
 /** The theme settings and their one setter, for the settings page. */

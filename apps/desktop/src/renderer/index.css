@@ -25,6 +25,7 @@
 }
 
 @custom-variant dark (&:where(.dark, .dark *));
+@custom-variant glass-effects (&:not(:where(.glass-effects-off, .glass-effects-off *)));
 
 /* Suppress all animations/transitions until the app signals readiness, so
    opens/closes during the launch churn are instant instead of stuttery.
@@ -1026,6 +1027,7 @@ html.mains-web.dark #root {
 
 @theme static {
   --glass-fill-command: color-mix(in srgb, var(--color-primary-100) 82%, transparent);
+  --glass-fill-menu: var(--color-primary);
 }
 
 :root {
@@ -1071,6 +1073,7 @@ html.mains-web.dark #root {
 
   --glass-fill-surface: var(--color-primary-900);
   --glass-fill-command: color-mix(in srgb, var(--color-primary-950) 80%, transparent);
+  --glass-fill-menu: color-mix(in srgb, var(--color-primary-900) 65%, var(--color-primary-800));
   --glass-fill-card: color-mix(in srgb, color-mix(in srgb, var(--color-primary-900) 78%, var(--color-primary-800)) 98%, transparent);
   --glass-fill-input: color-mix(in srgb, var(--color-primary-950) 75%, var(--color-primary-900));
   --glass-fill-toggle: var(--color-primary-800);
@@ -1112,6 +1115,15 @@ html.mains-web.dark #root {
 
   &:hover {
     --glass-tint: var(--glass-hover, var(--glass-fill));
+  }
+
+  :where(.glass-effects-off) & {
+    background: var(--glass-tint);
+    background-color: rgb(from var(--glass-tint) r g b / 1);
+
+    &[aria-invalid="true"] {
+      border-color: var(--color-danger);
+    }
   }
 }
 
@@ -1244,6 +1256,11 @@ html.mains-web.dark #root {
       linear-gradient(#000 0 0) content-box,
       linear-gradient(#000 0 0);
     mask-composite: exclude;
+  }
+
+  :where(.glass-effects-off) &::before {
+    /* Tailwind's before:* utilities can supply their own content. */
+    display: none;
   }
 }
 

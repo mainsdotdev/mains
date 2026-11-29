@@ -117,6 +117,8 @@ export interface AppSettingsState {
   theme: ThemePreference;
   /** App themes — the default and per-provider overrides (`lib/app-themes.ts`). */
   appTheme: AppThemeSettings;
+  /** App-wide surface highlights and backdrop blur. */
+  glassEffects: boolean;
   /** Root font size in pixels. Rescales every rem-based dimension. */
   interfaceFontSize: number;
   /** Code / diff font size in pixels. Absolute so it never scales twice. */
@@ -166,6 +168,7 @@ const initialState: AppSettingsState = {
   tasksDetailWidth: TASKS_DETAIL_WIDTH_DEFAULT,
   theme: "system",
   appTheme: DEFAULT_APP_THEME_SETTINGS,
+  glassEffects: false,
   interfaceFontSize: DEFAULT_INTERFACE_FONT_SIZE,
   codeFontSize: DEFAULT_CODE_FONT_SIZE,
   uiFontFamily: "",
@@ -343,6 +346,9 @@ const appSettingsSlice = createSlice({
     setThemeChoice: (state, action: PayloadAction<ThemeChoiceChange>) => {
       state.appTheme = applyThemeChoice(state.appTheme, action.payload);
     },
+    setGlassEffects: (state, action: PayloadAction<boolean>) => {
+      state.glassEffects = action.payload;
+    },
     setInterfaceFontSize: (state, action: PayloadAction<number>) => {
       state.interfaceFontSize = clampInterfaceFontSize(action.payload);
     },
@@ -472,6 +478,7 @@ export const {
   setDocumentViewerDoc,
   setTheme,
   setThemeChoice,
+  setGlassEffects,
   setInterfaceFontSize,
   setCodeFontSize,
   setFontFamily,

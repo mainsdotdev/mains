@@ -467,7 +467,9 @@ Scheduled and Webhook. Add webhook saves the routine with its schedule off and
 registers the endpoint, keeping the URL and secret in the creation form for
 copying. Registration retries reuse the saved routine. Settings for existing
 routines manage both triggers independently. Pausing the automation also pauses
-webhook launches.
+webhook launches. Deleting a routine stops its local execution and revokes its
+endpoint on the issuing relay. If revocation fails, the orphaned webhook record
+survives restart so the owning backend can retry it.
 The standalone webhook relay authenticates the sender and seals the bounded event
 to the owner before persisting it in its delivery queue. Mains uses a separate,
 locally encrypted device credential for relay registration and delivery reads.

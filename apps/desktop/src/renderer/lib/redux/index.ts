@@ -73,6 +73,7 @@ const appSettingsPersistConfig = {
     "tasksDetailWidth",
     "theme",
     "appTheme",
+    "glassEffects",
     "interfaceFontSize",
     "codeFontSize",
     "uiFontFamily",

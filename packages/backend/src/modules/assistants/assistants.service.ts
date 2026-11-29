@@ -377,7 +377,7 @@ export const assistantsService = {
 
             const { runsService } = await import("../runs");
             await runsService.deleteRunsByAssistant(accountId, id);
-            pulseService.deleteAssistantRoutines(accountId, id);
+            await pulseService.deleteAssistantRoutines(accountId, id);
             assistantsRepo.deleteArchived(id, accountId);
         });
     },

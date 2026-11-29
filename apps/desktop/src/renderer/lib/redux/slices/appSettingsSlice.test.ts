@@ -12,6 +12,7 @@ import reducer, {
   setWorkspaceListSourceVisible,
   setChatListSourceVisible,
   setMcpAppPinned,
+  setGlassEffects,
   forgetRunRightPane,
   forgetWorkspaceRightPanes,
 } from "./appSettingsSlice";
@@ -21,6 +22,14 @@ import { runOwnerKey, workspaceBrowserExpansionKey } from "../../../../shared/ui
 const open = () => reducer(undefined, setSessionPanelOpen(true));
 const context = (ownerKey: string, browserExpansionKey = ownerKey) =>
   setRightPaneContextKey({ ownerKey, browserExpansionKey });
+
+it("defaults to glass effects off and keeps the preference separate from the theme", () => {
+  const initial = reducer(undefined, { type: "init" });
+  expect(initial.glassEffects).toBe(false);
+  const on = reducer(initial, setGlassEffects(true));
+  expect(on.glassEffects).toBe(true);
+  expect(on.appTheme).toBe(initial.appTheme);
+});
 
 describe("appSettingsSlice — MCP app pins", () => {
   const availablePinKeys = ["a", "b", "c", "d", "e", "f"];

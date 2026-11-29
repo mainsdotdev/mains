@@ -273,7 +273,7 @@ export const assistantsMobile = {
             case "runRoutine": {
                 onlyKeys(value, ["action", "id"]);
                 const routine = ownRoutine(mate, text(value.id, "Routine"));
-                if (action === "deleteRoutine") pulseService.delete(routine.id);
+                if (action === "deleteRoutine") await pulseService.delete(routine.id);
                 else if (!await pulseService.runNow(routine.id)) throw new Error("Routine changed before dispatch");
                 return;
             }

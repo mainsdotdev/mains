@@ -548,7 +548,7 @@ export function ModelSelectDropdown({
               clearEffortCloseTimer();
             }}
             onMouseLeave={scheduleEffortMenuClose}
-            className={`fixed z-(--z-dropdown-sub) overflow-y-auto overscroll-contain noscrollbar rounded-2xl glass-card animate-dropdown-in p-1 ${iconOnly ? "w-40" : "min-w-36"}`}
+            className={`fixed z-(--z-dropdown-sub) overflow-y-auto overscroll-contain noscrollbar rounded-2xl glass-menu shadow-lg animate-dropdown-in p-1 ${iconOnly ? "w-40" : "min-w-36"}`}
             style={{
               top: effortMenuPosition.top,
               left: effortMenuPosition.left,

@@ -465,7 +465,7 @@ export function PrDiffView({ prRef }: { prRef: PrRefInput }) {
           as="div"
           size="xs"
           tone="muted"
-          className="bg-primary-100/50 dark:bg-primary-800/30 glass-primary backdrop-blur-md p-2"
+          className="bg-primary-100/50 dark:bg-primary-800/30 glass-primary glass-effects:backdrop-blur-md p-2"
         >
           This diff is large — only the available files and patches are shown.
           Open the pull request on GitHub for the full diff.

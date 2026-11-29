@@ -117,7 +117,7 @@ export default function CollectionModal({
             onClick={() => setIsPickerOpen((open) => !open)}
             aria-label="Choose project icon"
             aria-expanded={isPickerOpen}
-            className="size-9.5 flex items-center justify-center rounded-xl button-neutral"
+            className="size-9.5 flex items-center justify-center rounded-xl button-neutral border-0"
           >
             <CollectionIconPreview value={icon} color={iconColor} />
           </Button>

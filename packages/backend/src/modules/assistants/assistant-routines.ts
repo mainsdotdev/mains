@@ -21,7 +21,7 @@ function ownRoutine(accountId: string, assistantId: string, id: unknown): Pulse 
 }
 
 /** Actor identity and execution come from the persisted conversation, never model-supplied fields. */
-export function assistantRoutineTool(run: Pick<RunResponse, "id" | "accountId" | "mode" | "workspaceId">, assistantId: string, name: string, args: Record<string, unknown>) {
+export async function assistantRoutineTool(run: Pick<RunResponse, "id" | "accountId" | "mode" | "workspaceId">, assistantId: string, name: string, args: Record<string, unknown>) {
   if (run.mode !== "work" && run.mode !== "developer") throw new Error("Routines require a Work or Developer assistant conversation");
   if (name === "ListAssistantRoutines") {
     onlyKeys(args, ["offset"]);
@@ -45,7 +45,7 @@ export function assistantRoutineTool(run: Pick<RunResponse, "id" | "accountId" |
   if (name === "ReadAssistantRoutine") { onlyKeys(args, ["routineId"]); return summary(routine); }
   if (name === "DeleteAssistantRoutine") {
     onlyKeys(args, ["routineId"]);
-    pulseService.delete(routine.id);
+    await pulseService.delete(routine.id);
     return { deleted: true, id: routine.id, title: routine.title, message: "Future runs stopped. Already accepted tasks and chats are preserved." };
   }
   if (name !== "UpdateAssistantRoutine") throw new Error("Unknown assistant routine tool");

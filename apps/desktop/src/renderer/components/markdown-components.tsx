@@ -151,7 +151,7 @@ function LinkFavicon({ href }: { href: string | undefined }) {
       decoding="async"
       draggable={false}
       onError={() => setFailed(true)}
-      className="mr-1 inline-block size-3.5 rounded-[3px] bg-primary/5 object-contain align-[-0.125em] ring-1 ring-black/5 dark:ring-white/10"
+      className="mr-1 inline-block size-3.5 rounded-[3px] bg-primary/20 object-contain align-[-0.125em]  "
       style={{ marginTop: 0, marginBottom: 0 }}
     />
   );

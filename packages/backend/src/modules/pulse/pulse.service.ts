@@ -297,11 +297,12 @@ export const pulseService = {
     return pulse ?? null;
   },
 
-  delete(id: string): void {
+  async delete(id: string): Promise<void> {
     assertOwnedRecord("pulses", id);
     pulseRepo.delete(id);
     lifecycle.invalidate(id);
     scheduleNext();
+    await pulseWebhookService.revokeDeleted([id]);
   },
 
   toggle(id: string, isActive: boolean): Pulse | null {
@@ -316,9 +317,11 @@ export const pulseService = {
     scheduleNext();
   },
 
-  deleteAssistantRoutines(accountId: string, assistantId: string): void {
-    for (const id of pulseRepo.deleteAssistantRoutines(accountId, assistantId)) lifecycle.invalidate(id);
+  async deleteAssistantRoutines(accountId: string, assistantId: string): Promise<void> {
+    const ids = pulseRepo.deleteAssistantRoutines(accountId, assistantId);
+    for (const id of ids) lifecycle.invalidate(id);
     scheduleNext();
+    await pulseWebhookService.revokeDeleted(ids);
   },
 
   // ── Execution ──

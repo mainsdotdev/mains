@@ -22,6 +22,8 @@ import { Input } from "./input";
 export interface SelectOption<T extends string = string> {
   value: T;
   label: string;
+  /** Visual label; the plain label still drives search and accessibility. */
+  labelContent?: ReactNode;
   /**
    * What the closed trigger shows instead of `label`, for a choice that has to
    * restate its context once the list it was picked from is gone.
@@ -105,7 +107,7 @@ export default function Select<T extends string = string>(
     disabled,
     size = "md",
     onOpenChange,
-    animationDirection = "origin",
+    animationDirection = "down",
     showOptionDescriptionTooltip = false,
     searchable = props.multiple ?? false,
     searchPlaceholder = "Search options",
@@ -483,6 +485,7 @@ export default function Select<T extends string = string>(
                     .join(", ")
                 : placeholder
               : selectedOption?.selectedLabel ||
+                selectedOption?.labelContent ||
                 selectedOption?.label ||
                 placeholder}
           </Text>
@@ -564,6 +567,7 @@ export default function Select<T extends string = string>(
                     type="button"
                     variant="bare"
                     role="option"
+                    aria-label={option?.labelContent ? option.label : undefined}
                     aria-selected={isSelected}
                     tabIndex={-1}
                     key={option ? `option:${option.value}` : "create"}
@@ -600,7 +604,7 @@ export default function Select<T extends string = string>(
                     )}
                     <div className="flex min-w-0 flex-col">
                       <span className=" truncate">
-                        {option?.label ??
+                        {option?.labelContent ?? option?.label ??
                           ("create" in entry ? `Create “${entry.create}”` : "")}
                       </span>
                       {option?.description && (
@@ -638,7 +642,7 @@ export default function Select<T extends string = string>(
               className="inline-flex max-w-full items-center gap-1 rounded-lg bg-primary-100 px-2 py-1 text-xs text-primary-700 dark:bg-primary-800 dark:text-primary-300"
             >
               {option.selectedIcon ?? option.icon}
-              <span className="truncate">{option.label}</span>
+              <span className="truncate">{option.labelContent ?? option.label}</span>
               <Button
                 type="button"
                 disabled={disabled}

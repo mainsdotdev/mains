@@ -1,7 +1,7 @@
 import { useId, useState, type FormEvent } from "react";
 import type { Assistant } from "@mains/contracts/assistants";
 import { Alert, AsciiSpinner, Button, Input, Label, Select, Textarea, Toggle } from "@/components/ui";
-import { Clock, Edit, Trash } from "@/components/ui/icons";
+import { Branch, Clock, Edit, Trash } from "@/components/ui/icons";
 import { useListProjectsQuery, useListWorkspaceGitStatesQuery, useListWorkspacesQuery } from "@/lib/redux/api";
 import { useCreateAssistantRoutineMutation, useDeletePulseMutation, useGetPulsesQuery, useRunPulseNowMutation, useTogglePulseMutation, useUpdatePulseMutation, type Pulse, type PulseFrequency } from "@/lib/redux/api/pulseApi";
 import { SchedulePicker } from "@/features/pulse/components/pulse-pickers";
@@ -51,10 +51,23 @@ function RoutineForm({ assistant, pulse, onClose, onOpenChat }: { assistant: Ass
   const branchByWorkspaceId = new Map(gitStates?.map(({ workspaceId, branch }) => [workspaceId, branch]));
   const options = (workspaces ?? []).filter(workspace => workspace.accountId === assistant.accountId && !workspace.isArchived && !workspace.isReplica).map(workspace => {
     const project = projects?.find(project => project.id === workspace.projectId && project.accountId === assistant.accountId);
-    const name = project?.name && project.name !== workspace.name ? `${project.name} / ${workspace.name}` : workspace.name;
     const branch = branchByWorkspaceId.get(workspace.id);
-    return { value: workspace.id, label: branch ? `${name} (${branch})` : name };
+    if (!branch) {
+      const label = project?.name && project.name !== workspace.name ? `${project.name} / ${workspace.name}` : workspace.name;
+      return { value: workspace.id, label };
+    }
+    const name = project?.name || workspace.name;
+    return {
+      value: workspace.id,
+      label: `${name} ${branch}`,
+      labelContent: <span className="flex min-w-0 items-center gap-1.5">
+        <span className="truncate">{name}</span>{" "}
+        <Branch aria-hidden="true" className="size-3.25 shrink-0 text-primary-500" />
+        <span className="truncate text-primary-600 dark:text-primary-400">{branch}</span>
+      </span>,
+    };
   });
+  const selectedWorkspace = options.find(option => option.value === workspaceId);
   const [create, creating] = useCreateAssistantRoutineMutation();
   const [update, updating] = useUpdatePulseMutation();
   const input = { title: title.trim(), prompt: prompt.trim(), ...schedule, scheduleEnabled, timezone };
@@ -83,8 +96,8 @@ function RoutineForm({ assistant, pulse, onClose, onOpenChat }: { assistant: Ass
 
   const formError = isWebhookCreation || !setup.sameBackend ? setup.error : failure;
   return <form aria-label={pulse ? "Edit routine" : "New routine"} onSubmit={event => void submit(event)} className="glass-card space-y-3.5 rounded-2xl p-3.5">
-    <label className="flex flex-col gap-1.5"><Label as="span">Routine name</Label><Input required autoFocus maxLength={200} value={title} disabled={busy} onChange={event => setTitle(event.target.value)} placeholder="Morning release check" /></label>
-    <label className="flex flex-col gap-1.5"><Label as="span">Task and completion criteria</Label><Textarea required maxLength={24000} value={prompt} disabled={busy} onChange={event => setPrompt(event.target.value)} className="min-h-28 rounded-2xl" placeholder="What should happen, and what should the mate report?" /></label>
+    <label className="flex flex-col gap-2"><Label as="span">Routine name</Label><Input required autoFocus maxLength={200} value={title} disabled={busy} onChange={event => setTitle(event.target.value)} placeholder="Morning release check" /></label>
+    <label className="flex flex-col gap-2"><Label as="span">Task and completion criteria</Label><Textarea required maxLength={24000} value={prompt} disabled={busy} onChange={event => setPrompt(event.target.value)} className="min-h-28 rounded-2xl" placeholder="What should happen, and what should the mate report?" /></label>
     {pulse ? <Toggle label="Scheduled runs" enabled={scheduleEnabled} disabled={busy} onChange={setScheduleEnabled} />
       : <PulseTriggerPicker scheduleEnabled={scheduleEnabled} disabled={busy} onChange={setScheduleEnabled} />}
     {scheduleEnabled && <div role="group" aria-label="Routine schedule" className="space-y-1.5">
@@ -92,10 +105,10 @@ function RoutineForm({ assistant, pulse, onClose, onOpenChat }: { assistant: Ass
       <p className="text-xs text-primary-500">{timezone}</p>
     </div>}
     {pulse && <PulseWebhookSettings pulseId={pulse.id} disabled={busy || assistant.isArchived} onOpenChat={onOpenChat} />}
-    <div className="space-y-1.5">
+    <div className="flex flex-col gap-2">
       <Label id="routine-location-label" as="span">Run in</Label>
-      {pulse ? <p className="text-sm text-primary-600 dark:text-primary-300">{pulse.mode === "developer" ? options.find(option => option.value === workspaceId)?.label ?? "Workspace unavailable" : WORK_LOCATION.label}</p>
-        : <Select aria-labelledby="routine-location-label" value={workspaceId} disabled={busy} options={[WORK_LOCATION, ...options]} onChange={setWorkspaceId} />}
+      {pulse ? <p className="text-sm text-primary-600 dark:text-primary-300">{pulse.mode === "developer" ? selectedWorkspace?.labelContent ?? selectedWorkspace?.label ?? "Workspace unavailable" : WORK_LOCATION.label}</p>
+        : <Select animationDirection="down" aria-labelledby="routine-location-label" value={workspaceId} disabled={busy} options={[WORK_LOCATION, ...options]} onChange={setWorkspaceId} />}
     </div>
     <p className="text-xs leading-relaxed text-primary-500">Uses this mate’s model and memory.</p>
     {formError && <p role="alert" className="text-sm text-danger">{formError}</p>}
@@ -122,10 +135,10 @@ function RoutineRow({ pulse, disabled, onEdit, onDelete, onOpenChat }: { pulse: 
   }
 
   return <article aria-labelledby={`${id}-title`} className="glass-card min-w-0 rounded-2xl text-primary-900 dark:text-primary-100">
-    <div className="flex items-center">
+    <div className="flex items-center hover:bg-primary-300/20 dark:hover:bg-primary/5 rounded-2xl">
       <Button variant="bare" aria-labelledby={`${id}-title`} aria-describedby={`${id}-schedule`}
         aria-expanded={expanded} aria-controls={`${id}-details`} onClick={() => setExpanded(open => !open)}
-        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-left hover:bg-primary-300/20 dark:hover:bg-primary/5">
+        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-left ">
         <Clock aria-hidden="true" className="size-4 shrink-0 text-primary-500" />
         <span className="flex min-w-0 flex-col">
           <span id={`${id}-title`} title={pulse.title} className="truncate text-sm font-medium leading-5">{pulse.title}</span>
@@ -141,13 +154,13 @@ function RoutineRow({ pulse, disabled, onEdit, onDelete, onOpenChat }: { pulse: 
       className={`grid grid-cols-[minmax(0,1fr)] transition-[grid-template-rows,opacity] duration-250 ease-in-out motion-reduce:transition-none ${expanded ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}>
       <div className="min-h-0 overflow-hidden">
         <div className="space-y-2.5 border-t border-primary-200 px-3.5 py-3 dark:border-primary-800">
-          <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{pulse.prompt}</p>
+          <p className="whitespace-pre-wrap wrap-break-word text-sm leading-relaxed">{pulse.prompt}</p>
           {(scheduled || status || pulse.lastAssignmentStatus) && <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-primary-500">
             {scheduled && <span>{pulse.timezone}</span>}
             {status && <span>{status}</span>}
             {pulse.lastAssignmentStatus && <span>Last task: {pulse.lastAssignmentStatus}</span>}
           </div>}
-          {error && <p role="alert" className="break-words text-xs leading-relaxed text-danger">{error}</p>}
+          {error && <p role="alert" className="wrap-break-word text-xs leading-relaxed text-danger">{error}</p>}
           <div className="flex flex-wrap items-center justify-end gap-1">
             {pulse.lastRunId && <Button variant="ghost" onClick={() => onOpenChat(pulse.lastRunId!)}>Open last chat</Button>}
             <Button variant="ghost" disabled={disabled || running.isLoading} isLoading={running.isLoading} onClick={() => act(run(pulse.id).unwrap())}>Run now</Button>
