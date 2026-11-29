@@ -561,7 +561,7 @@ export function AtlasLibrary({ accountId }: { accountId: string }) {
                 placeholder="Search"
                 value={searchValue}
                 onChange={(event) => setSearchValue(event.target.value)}
-                className={`h-8 w-full rounded-xl glass-input [--glass-fill-input:var(--color-primary-100)] dark:[--glass-fill-input:var(--color-primary-900)] pl-8 text-xs ${searchValue ? "pr-8" : "pr-3"}`}
+                className={`h-8 w-full rounded-xl glass-input [--glass-fill-input:color-mix(in_srgb,var(--color-primary-200)_55%,var(--color-primary))] dark:[--glass-fill-input:var(--color-primary-900)] pl-8 text-xs placeholder:text-primary-600 ${searchValue ? "pr-8" : "pr-3"}`}
               />
               {searchValue && (
                 <Button

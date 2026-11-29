@@ -399,7 +399,7 @@ function PluginCard({
             ? plugin.enabled
               ? "bg-success/15 text-success"
               : "bg-primary-200/60 dark:bg-primary-800/20 text-primary-600 dark:text-primary-400 hover:bg-primary-300/60 dark:hover:bg-primary-700/30"
-            : "button-neutral border-0 text-primary-800 dark:text-primary-200"
+            : "button-neutral border-0 text-primary-800 not-dark:bg-primary-200/65 not-dark:enabled:hover:bg-primary-200/85 dark:text-primary-200"
         }`}
         onClick={(e) => {
           e.stopPropagation();
@@ -1224,7 +1224,7 @@ function ProviderPluginCatalog({
             }}
             placeholder="Search plugins..."
             aria-label="Search plugins"
-            className={`bg-primary-100 dark:bg-primary-900 pl-8 py-1.5 ${search ? "pr-8" : ""}`}
+            className={`bg-primary-200/55 pl-8 py-1.5 placeholder:text-primary-600 dark:bg-primary-900 ${search ? "pr-8" : ""}`}
           />
           {search && (
             <Button

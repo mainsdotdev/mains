@@ -225,7 +225,7 @@ export default function KeyboardShortcutsSettings() {
           onChange={(event) => setQuery(event.target.value)}
           placeholder="Search shortcuts"
           aria-label="Search keyboard shortcuts"
-          className={`h-11 rounded-2xl bg-primary-100 dark:bg-primary-900 pl-10 ${query ? "pr-9" : ""}`}
+          className={`h-11 rounded-2xl bg-primary-200/55 pl-10 placeholder:text-primary-600 dark:bg-primary-900 ${query ? "pr-9" : ""}`}
         />
         {query && (
           <Button

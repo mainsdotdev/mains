@@ -88,7 +88,7 @@ export default function GitSettings() {
             onBlur={handleCommitInstructionsBlur}
             placeholder="e.g., use conventional commits, keep under 72 chars"
             rows={2}
-            className="min-w-0"
+            className="not-dark:bg-primary-200/60 not-dark:placeholder:text-primary-600"
           />
         </SettingsRow>
 
@@ -105,7 +105,7 @@ export default function GitSettings() {
             onBlur={handlePrInstructionsBlur}
             placeholder="e.g., include test plan, link related issues"
             rows={2}
-            className="min-w-0"
+            className="not-dark:bg-primary-200/60 not-dark:placeholder:text-primary-600"
           />
         </SettingsRow>
       </SettingsSection>

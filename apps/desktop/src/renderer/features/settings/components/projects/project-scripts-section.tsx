@@ -20,7 +20,7 @@ export function ProjectScriptsSection({ setupScript, archiveScript, onFieldChang
           onChange={(e) => onFieldChange("setupScript", e.target.value)}
           placeholder="e.g., npm i && npm run build"
           rows={2}
-          className="min-w-0"
+          className="not-dark:bg-primary-200/60 not-dark:placeholder:text-primary-600"
         />
       </SettingsRow>
       <SettingsDivider />
@@ -34,7 +34,7 @@ export function ProjectScriptsSection({ setupScript, archiveScript, onFieldChang
           onChange={(e) => onFieldChange("archiveScript", e.target.value)}
           placeholder="e.g., rm -rf node_modules"
           rows={2}
-          className="min-w-0"
+          className="not-dark:bg-primary-200/60 not-dark:placeholder:text-primary-600"
         />
       </SettingsRow>
     </SettingsSection>

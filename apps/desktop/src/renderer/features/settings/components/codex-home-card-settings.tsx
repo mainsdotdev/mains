@@ -87,6 +87,7 @@ function HomeCardPreferences({ initial, providerEnabled }: { initial: HomeCardFe
   }
 
   const submit = async () => {
+    if (!dirty || isLoading) return;
     try {
       const saved = await save({ ...preferences, enabled, ...(model && { model }) }).unwrap();
       setSettings(saved);
@@ -97,7 +98,7 @@ function HomeCardPreferences({ initial, providerEnabled }: { initial: HomeCardFe
   };
 
   return (
-    <>
+    <form aria-label="Home Cards settings" onSubmit={event => { event.preventDefault(); void submit(); }}>
       <SettingsRow title="Prepare Home Cards" description={model
         ? "Prepare and show cards on paired iPhones." : "Choose a generation model to enable Home Cards."}>
         <Toggle aria-label="Prepare Home Cards" enabled={enabled} disabled={isLoading || !model} onChange={enabled => update({ enabled })} />
@@ -132,8 +133,8 @@ function HomeCardPreferences({ initial, providerEnabled }: { initial: HomeCardFe
       </SettingsRow>
       <SettingsDivider />
       <SettingsRow title="Save Home Cards settings">
-        <Button variant="secondary" disabled={!dirty || isLoading} onClick={() => { void submit(); }}>Save</Button>
+        <Button type="submit" variant="primary" disabled={!dirty} isLoading={isLoading}>Save</Button>
       </SettingsRow>
-    </>
+    </form>
   );
 }

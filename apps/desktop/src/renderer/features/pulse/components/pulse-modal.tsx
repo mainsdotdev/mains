@@ -118,7 +118,7 @@ function PulseStep({ pulseId, accountId, onOpenChat }: { pulseId?: string; accou
         onChange={(e) => setData({ title: e.target.value })}
         placeholder="Automation title"
         aria-label="Automation title"
-        className="w-full bg-transparent outline-none  text-primary-900 dark:text-primary-100 placeholder-primary-500 mb-3"
+        className="mb-3 w-full bg-transparent not-dark:rounded-xl not-dark:bg-primary-200/60 not-dark:px-3 not-dark:py-2 not-dark:placeholder:text-primary-600"
       />
 
       {!pulseId && <div className="mb-3">
@@ -194,7 +194,7 @@ function PulseStep({ pulseId, accountId, onOpenChat }: { pulseId?: string; accou
         onChange={(e) => setData({ prompt: e.target.value })}
         placeholder="Add prompt e.g. look for crashes in $sentry"
         aria-label="Automation prompt"
-        className={`w-full ${pulseId || isWebhookCreation ? "h-36" : "h-64"} py-4 bg-transparent outline-none resize-none text-sm text-primary-900 dark:text-primary-100 placeholder-primary-400 dark:placeholder-primary-700`}
+        className={`w-full ${pulseId || isWebhookCreation ? "h-36" : "h-64"} resize-none bg-transparent py-4 text-sm placeholder-primary-400 dark:placeholder-primary-700 not-dark:rounded-xl not-dark:bg-primary-200/60 not-dark:px-3 not-dark:placeholder:text-primary-600`}
       />
       {pulseId && <>
         <Toggle label="Scheduled runs" enabled={data.scheduleEnabled} disabled={ctx.isSubmitting} onChange={(scheduleEnabled) => setData({ scheduleEnabled })} />

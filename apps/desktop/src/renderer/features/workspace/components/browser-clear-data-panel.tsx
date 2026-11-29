@@ -115,7 +115,7 @@ export function BrowserClearDataPanel({
           </Text>
           <Select
             size="sm"
-            dropdownClassName="bg-primary-100 dark:bg-primary-800"
+            dropdownClassName="bg-primary not-dark:inset-ring-1 not-dark:inset-ring-primary-200/75 not-dark:shadow-xl dark:bg-primary-800"
             value={options.timeRange}
             options={TIME_RANGE_OPTIONS}
             disabled={clearing}

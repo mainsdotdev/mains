@@ -273,7 +273,7 @@ export function AssistantProfileForm({
           <div className="flex items-center justify-between gap-3">
             <span className="shrink-0 text-sm">Model & effort</span>
             <ModelSelectDropdown
-              triggerClassName="bg-primary-950/5 hover:bg-primary-950/8 dark:bg-primary/6"
+              triggerClassName="bg-primary-200 hover:bg-primary-300/60 dark:bg-primary/6"
               model={modelName}
               models={Array.from(modelsByName.keys())}
               modelEffortLevelsByModel={levels}

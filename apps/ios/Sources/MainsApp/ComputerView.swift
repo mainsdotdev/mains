@@ -429,6 +429,7 @@ private struct ManagedHomeCardSettingsEditor: View {
     @State private var sourcesError = false
     @State private var settingsError: String?
     @State private var loadingSources = false
+    @State private var showingPluginPicker = false
     private let languages = ["en", "en-US", "en-GB", "tr", "es", "fr", "de", "it", "pt", "nl", "ru", "hi", "ar", "ja", "ko", "zh-Hans", "zh-Hant"]
 
     private struct ReadKey: Equatable {
@@ -441,7 +442,7 @@ private struct ManagedHomeCardSettingsEditor: View {
     private var busy: Bool { session.savingHomeCardSettings || session.homeCardSettingsNeedsCheck || !session.isConnected }
 
     var body: some View {
-        SettingsScrollView {
+        SettingsScrollView(horizontalInset: 14) {
             if !session.isConnected {
                 SettingsSection { SettingsRow(title: "Computer offline", subtitle: "Reconnect to edit Home Cards settings.") }
             }
@@ -450,16 +451,12 @@ private struct ManagedHomeCardSettingsEditor: View {
             } else if session.isConnected && settingsError == nil {
                 SettingsSection { ProgressView().frame(maxWidth: .infinity).groupedListRowLayout() }
             }
-            if session.homeCardSettingsNeedsCheck || settingsError != nil || dirty {
+            if session.homeCardSettingsNeedsCheck || settingsError != nil {
                 SettingsSection {
                     if let settingsError { SettingsRow(title: "Home Cards settings", subtitle: settingsError) }
                     if session.homeCardSettingsNeedsCheck {
                         Button("Check save") { Task { await save(nil) } }
                             .groupedListRowLayout().disabled(!session.isConnected || session.savingHomeCardSettings)
-                    } else if dirty, let draft {
-                        Button("Save Home Cards settings") { Task { await save(draft) } }
-                            .groupedListRowLayout().disabled(busy)
-                            .accessibilityIdentifier("saveHomeCardSettings")
                     }
                     if !session.homeCardSettingsNeedsCheck, settingsError != nil {
                         Button("Reload settings") { Task { await loadSettings() } }
@@ -467,9 +464,29 @@ private struct ManagedHomeCardSettingsEditor: View {
                     }
                 }
             }
+            if !session.homeCardSettingsNeedsCheck, dirty, let draft {
+                Button { Task { await save(draft) } } label: {
+                    Text("Save settings").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glassProminent).tint(Color(uiColor: .systemBlue)).controlSize(.large)
+                .disabled(busy)
+                .accessibilityIdentifier("saveHomeCardSettings")
+            }
         }
         .id(session.ownership)
-        .onChange(of: session.ownership) { _, _ in saved = nil; draft = nil; sources = []; settingsError = nil; sourcesError = false }
+        .onChange(of: session.ownership) { _, _ in
+            saved = nil
+            draft = nil
+            sources = []
+            settingsError = nil
+            sourcesError = false
+            showingPluginPicker = false
+        }
+        .sheet(isPresented: $showingPluginPicker) {
+            HomeCardPluginPicker(available: sources, selection: Binding(
+                get: { draft?.sources ?? [] }, set: { draft?.sources = $0 }
+            ), isEditable: !busy, sourceName: sourceName)
+        }
         .task(id: ReadKey(owner: session.ownership, connected: session.isConnected, revision: session.homeCardSettingsRevision)) {
             if session.isConnected && !dirty && !session.savingHomeCardSettings { await loadSettings(preservingDraft: true) }
         }
@@ -483,69 +500,120 @@ private struct ManagedHomeCardSettingsEditor: View {
 
     private func editor(_ current: ManagedHomeCardSettings) -> some View {
         let hasModel = current.model != nil
-        let selected = current.sources.map(sourceName)
-        let model = session.models["codex"]?.first { $0.id == current.model }?.displayName ?? current.model
+        let models = (session.models["codex"] ?? []).filter { $0.id != "automatic" && $0.id != "previews" }
+        let model = models.first { $0.id == current.model }?.displayName ?? current.model
+        let language = current.language ?? "en"
         return Group {
             SettingsSection {
-                Toggle("Prepare Home Cards", isOn: Binding(get: { current.enabled }, set: { enabled in draft?.enabled = enabled }))
-                    .groupedListRowLayout().disabled(busy || !hasModel)
-                SettingsRow(title: hasModel ? "Applies to paired iPhones" : "Choose a generation model to enable Home Cards.")
-            }
-            SettingsSection("Plugins") {
-                Menu {
-                    ForEach(sources) { source in
-                        let selected = current.sources.contains(source.id)
-                        Button { toggleSource(source.id) } label: {
-                            if selected { Label(source.name, systemImage: "checkmark") }
-                            else { Text(source.name) }
+                Toggle(isOn: Binding(get: { current.enabled }, set: { draft?.enabled = $0 })) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Prepare Home Cards")
+                        if !hasModel {
+                            Text("Choose a model to enable Home Cards.").font(.footnote).foregroundStyle(.secondary)
                         }
-                        .disabled(!selected && current.sources.count >= ManagedHomeCardSettings.sourceLimit)
                     }
-                    ForEach(current.sources.filter { id in !sources.contains { $0.id == id } }, id: \.self) { id in
-                        Button(role: .destructive) { toggleSource(id) } label: { Label(sourceName(id), systemImage: "minus.circle") }
-                    }
-                } label: {
-                    SettingsRow(title: "Connected plugins", symbol: "chevron.up.chevron.down",
-                                subtitle: selected.isEmpty ? "Choose up to five connected plugins." : selected.joined(separator: ", "),
-                                value: "\(selected.count)/\(ManagedHomeCardSettings.sourceLimit)")
                 }
-                .menuActionDismissBehavior(.disabled)
-                .disabled(busy || (sources.isEmpty && selected.isEmpty))
-                if sources.isEmpty && !sourcesError {
-                    SettingsRow(title: loadingSources ? "Checking plugin connections…" : "No connected plugins available")
-                }
-                Button(sourcesError ? "Retry plugin list" : "Refresh plugins") { Task { await loadSources() } }
-                    .groupedListRowLayout().disabled(loadingSources || busy)
+                .toggleStyle(.switch).tint(Color(uiColor: .systemBlue))
+                .groupedListRowLayout().disabled(busy || !hasModel)
             }
-            SettingsSection("Generation model") {
-                Menu {
-                    ForEach((session.models["codex"] ?? []).filter { $0.id != "automatic" && $0.id != "previews" }) { model in
+            pluginsSection(current.sources)
+            SettingsSection {
+                pickerRow("Generation model", detail: "Codex uses short plugin previews.",
+                          value: model ?? String(localized: "Select a model"),
+                          identifier: "homeCardModel", disabled: busy || models.isEmpty) {
+                    ForEach(models) { model in
                         Button { draft?.model = model.id } label: {
                             if model.id == current.model { Label(model.displayName, systemImage: "checkmark") }
                             else { Text(model.displayName) }
                         }
                     }
-                } label: {
-                    SettingsRow(title: model ?? "Select a model", symbol: "chevron.up.chevron.down",
-                                subtitle: "Codex receives short previews from the selected plugins for summaries and illustrations.")
                 }
-                .disabled(busy || session.models["codex"]?.isEmpty != false)
-                .accessibilityIdentifier("homeCardModel")
             }
             SettingsSection {
-                SettingsRow(title: "Time zone", subtitle: "Uses the computer’s system time zone.", value: current.timeZone)
-                Menu {
-                    ForEach(languages, id: \.self) { language in
-                        Button { draft?.language = language } label: {
-                            if language == current.language { Label(languageName(language), systemImage: "checkmark") }
-                            else { Text(languageName(language)) }
+                SettingsRow(title: "Time zone", subtitle: "From your computer.", value: current.timeZone)
+                pickerRow("Card language", value: languageName(language), identifier: "homeCardLanguage", disabled: busy) {
+                    ForEach(languages, id: \.self) { option in
+                        Button { draft?.language = option } label: {
+                            if option == language { Label(languageName(option), systemImage: "checkmark") }
+                            else { Text(languageName(option)) }
                         }
                     }
-                } label: {
-                    SettingsRow(title: "Card language", symbol: "chevron.up.chevron.down", value: languageName(current.language ?? "en"))
-                }.disabled(busy)
+                }
             }
         }
+    }
+
+    private func pluginsSection(_ selected: [HomeCard.Source]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SettingsSection("Plugins") {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Connected plugins")
+                        Spacer(minLength: 8)
+                        Button { showingPluginPicker = true } label: {
+                            HStack(spacing: 6) {
+                                Text("\(selected.count)/\(ManagedHomeCardSettings.sourceLimit)").monospacedDigit()
+                                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                            }
+                            .font(.subheadline.weight(.medium))
+                        }
+                        .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.regular)
+                        .disabled(busy || (sources.isEmpty && selected.isEmpty))
+                        .accessibilityLabel("Choose connected plugins")
+                        .accessibilityValue("\(selected.count) of \(ManagedHomeCardSettings.sourceLimit) selected")
+                        .accessibilityIdentifier("homeCardPluginPicker")
+                    }
+                    if selected.isEmpty {
+                        if sources.isEmpty && !sourcesError {
+                            Text(loadingSources ? "Checking plugin connections…" : "No connected plugins available")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        } else if !sources.isEmpty {
+                            Text("Choose up to five plugins.").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    } else {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 125), spacing: 8, alignment: .leading)],
+                                  alignment: .leading, spacing: 8) {
+                            ForEach(selected, id: \.self) { id in
+                                Text(sourceName(id)).font(.footnote.weight(.medium))
+                                    .padding(.horizontal, 10).padding(.vertical, 6)
+                                    .background(.primary.opacity(0.08), in: .capsule)
+                            }
+                        }
+                        .padding(.bottom, 4)
+                    }
+                }
+                .groupedListRowLayout()
+            }
+            Button { Task { await loadSources() } } label: {
+                Label(sourcesError ? "Retry plugin list" : "Refresh plugins", systemImage: "arrow.clockwise")
+                    .font(.subheadline)
+            }
+            .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.regular)
+            .disabled(loadingSources || busy)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+    }
+
+    private func pickerRow<Options: View>(_ title: LocalizedStringKey, detail: LocalizedStringKey? = nil, value: String,
+                                          identifier: String, disabled: Bool, @ViewBuilder options: () -> Options) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                if let detail { Text(detail).font(.footnote).foregroundStyle(.secondary) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            Menu(content: options) {
+                HStack(spacing: 6) {
+                    Text(value).multilineTextAlignment(.trailing).foregroundStyle(.secondary)
+                    GroupedListRowIcon(symbol: "chevron.up.chevron.down")
+                }
+                .frame(minHeight: 44).contentShape(.rect)
+            }
+            .menuIndicator(.hidden).disabled(disabled)
+            .accessibilityLabel(title).accessibilityValue(value).accessibilityIdentifier(identifier)
+        }
+        .groupedListRowLayout()
     }
 
     private func sourceName(_ id: HomeCard.Source) -> String {
@@ -556,13 +624,6 @@ private struct ManagedHomeCardSettingsEditor: View {
     }
 
     private func languageName(_ code: String) -> String { Locale.current.localizedString(forIdentifier: code) ?? code }
-
-    private func toggleSource(_ source: HomeCard.Source) {
-        guard var current = draft else { return }
-        if current.sources.contains(source) { current.sources.removeAll { $0 == source } }
-        else if current.sources.count < ManagedHomeCardSettings.sourceLimit { current.sources.append(source) }
-        draft = current
-    }
 
     private func loadSettings(preservingDraft: Bool = false) async {
         do {
@@ -597,6 +658,75 @@ private struct ManagedHomeCardSettingsEditor: View {
         } catch {
             if owner == session.ownership { settingsError = error.localizedDescription }
         }
+    }
+}
+
+private struct HomeCardPluginPicker: View {
+    #if DEBUG && targetEnvironment(simulator)
+    @ObserveHotReload private var hotReload
+    #endif
+    @Environment(\.dismiss) private var dismiss
+    let available: [HomeCardSourceOption]
+    @Binding var selection: [HomeCard.Source]
+    let isEditable: Bool
+    let sourceName: (HomeCard.Source) -> String
+
+    private var unavailable: [HomeCard.Source] { selection.filter { id in !available.contains { $0.id == id } } }
+
+    var body: some View {
+        let unavailable = self.unavailable
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    if !available.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("\(selection.count) of \(ManagedHomeCardSettings.sourceLimit) selected")
+                                .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                                .padding(.horizontal, 4)
+                            GroupedListSection {
+                                ForEach(available) { source in
+                                    choice(source.id, title: source.name)
+                                        .groupedListRowSeparator(visible: source.id != available.last?.id)
+                                }
+                            }
+                        }
+                    }
+                    if !unavailable.isEmpty {
+                        GroupedListSection("Unavailable") {
+                            ForEach(unavailable, id: \.self) { id in
+                                choice(id, title: sourceName(id))
+                                    .groupedListRowSeparator(visible: id != unavailable.last)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
+            }
+            .navigationTitle("Select plugins")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+    }
+
+    private func choice(_ id: HomeCard.Source, title: String) -> some View {
+        let selected = selection.contains(id)
+        return Button {
+            if selected { selection.removeAll { $0 == id } }
+            else if selection.count < ManagedHomeCardSettings.sourceLimit { selection.append(id) }
+        } label: {
+            HStack {
+                Text(title)
+                Spacer()
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(selected ? Color(uiColor: .systemBlue) : .secondary)
+                    .accessibilityHidden(true)
+            }
+            .groupedListRowLayout()
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEditable || (!selected && selection.count >= ManagedHomeCardSettings.sourceLimit))
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -853,12 +983,13 @@ private struct SettingsScrollView<Content: View>: View {
     @ObserveHotReload private var hotReload
     #endif
     var spacing: CGFloat = 26
+    var horizontalInset: CGFloat = 20
     @ViewBuilder let content: Content
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: spacing) { content }
-                .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
+                .padding(.horizontal, horizontalInset).padding(.top, 8).padding(.bottom, 24)
         }
         .background(Color(.systemBackground))
         .navigationHeaderFade()
