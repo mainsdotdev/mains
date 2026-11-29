@@ -145,7 +145,7 @@ export function SelectResourcesStep<T extends SelectableResource>({
       )}
 
       {resources.length > 0 && (
-        <div className="relative">
+        <div className="relative ">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-primary-400" />
           <Input
             ref={searchInputRef}
@@ -162,7 +162,7 @@ export function SelectResourcesStep<T extends SelectableResource>({
             }}
             placeholder={searchPlaceholder}
             aria-label={searchPlaceholder}
-            className="pl-9 pr-9"
+            className="pl-9 pr-9 bg-primary! dark:bg-primary-950! "
           />
           {query && (
             <Button
