@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, Caption, Input, Text, toast } from "@/components/ui";
-import { Edit, Search, Trash, Undo } from "@/components/ui/icons";
+import { Close, Edit, Search, Trash, Undo } from "@/components/ui/icons";
 import { useKeyboardShortcuts } from "@/providers/keyboard-shortcuts-provider";
 import {
   formatKeyboardShortcut,
@@ -163,6 +163,7 @@ export default function KeyboardShortcutsSettings() {
   const { bindings, overrides, isLoading, error, update, resetAll } =
     useKeyboardShortcuts();
   const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
   const [recorderState, setRecorderState] = useState(idleShortcutRecorder);
   const recorder = useRef<ReturnType<typeof createShortcutRecorder> | null>(null);
   const overridesRef = useRef(overrides);
@@ -219,12 +220,29 @@ export default function KeyboardShortcutsSettings() {
           className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-primary-500"
         />
         <Input
+          ref={searchRef}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder="Search shortcuts"
           aria-label="Search keyboard shortcuts"
-          className="h-11 rounded-2xl pl-10"
+          className={`h-11 rounded-2xl bg-primary-100 dark:bg-primary-900 pl-10 ${query ? "pr-9" : ""}`}
         />
+        {query && (
+          <Button
+            type="button"
+            variant="icon"
+            iconSize="sm"
+            aria-label="Clear search"
+            tooltip="Clear search"
+            className="absolute right-2 top-1/2 -translate-y-1/2"
+            onClick={() => {
+              setQuery("");
+              searchRef.current?.focus();
+            }}
+          >
+            <Close aria-hidden="true" className="size-3" />
+          </Button>
+        )}
       </div>
 
       {CATEGORY_ORDER.map((category) => {

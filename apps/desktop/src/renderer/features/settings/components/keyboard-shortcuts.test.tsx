@@ -18,6 +18,22 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 async function record() { fireEvent.click(await screen.findByRole("button", { name: "Change Search Mains shortcut" })); return screen.getByRole("button", { name: "Press shortcut" }); }
+
+it("clears the search, restores all shortcuts, and returns focus to the field", async () => {
+  render(<KeyboardShortcutsSettings />, { wrapper: Wrapper });
+  const search = await screen.findByRole<HTMLInputElement>("textbox", { name: "Search keyboard shortcuts" });
+  const newItemShortcut = { name: "Change New item shortcut" };
+  expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
+  fireEvent.change(search, { target: { value: "Search Mains" } });
+  expect(screen.queryByRole("button", newItemShortcut)).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  expect(search.value).toBe("");
+  expect(document.activeElement).toBe(search);
+  expect(screen.getByRole("button", newItemShortcut)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
+});
+
 it("admits only one binding write before a duplicate key event can rerender busy", async () => {
   const save = deferred<unknown>(); api.update.mockReturnValue(save.promise);
   render(<KeyboardShortcutsSettings />, { wrapper: Wrapper });

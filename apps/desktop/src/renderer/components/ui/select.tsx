@@ -259,6 +259,12 @@ export default function Select<T extends string = string>(
     }
   };
 
+  const clearSearch = () => {
+    setQuery("");
+    setActiveIndex(-1);
+    searchRef.current?.focus();
+  };
+
   const createOption = () => {
     if (
       !props.multiple ||
@@ -270,9 +276,7 @@ export default function Select<T extends string = string>(
     const value = props.onCreateOption(query.trim());
     if (value === undefined) return;
     if (!props.value.includes(value)) props.onChange([...props.value, value]);
-    setQuery("");
-    setActiveIndex(-1);
-    searchRef.current?.focus();
+    clearSearch();
   };
 
   const handleTriggerKeyDown = (
@@ -544,12 +548,28 @@ export default function Select<T extends string = string>(
                   maxLength={maxSearchLength}
                   variant="bare"
                   value={query}
-                  className="h-8 w-full rounded-lg py-1 pl-8 pr-2 text-xs"
+                  className={cn(
+                    "h-8 w-full rounded-lg bg-primary-100 py-1 pl-8 text-xs dark:bg-primary-900 [&::-webkit-search-cancel-button]:hidden",
+                    query ? "pr-8" : "pr-2",
+                  )}
                   onChange={(event) => {
                     setQuery(event.target.value);
                     setActiveIndex(-1);
                   }}
                 />
+                {query && (
+                  <Button
+                    variant="icon"
+                    iconSize="xs"
+                    tabIndex={-1}
+                    aria-label="Clear search"
+                    tooltip="Clear search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2"
+                    onClick={clearSearch}
+                  >
+                    <Close aria-hidden="true" />
+                  </Button>
+                )}
               </div>
             )}
             <div

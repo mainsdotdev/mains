@@ -291,7 +291,7 @@ export function IssueFilterButton({
         minWidth={MENU_WIDTH}
         className="w-60 max-w-[calc(100vw-1rem)]"
       >
-        <div className="mx-1 mb-1 flex items-center gap-2 border-b border-primary-200 px-1 py-1 dark:border-primary-800">
+        <div className="mx-1 mb-1 flex items-center gap-2 rounded-lg bg-primary-100 px-2 py-1 dark:bg-primary-950">
           <Search aria-hidden className="size-4 shrink-0 text-primary-500" />
           <Input
             ref={searchRef}

@@ -168,7 +168,7 @@ export function AtlasTrashMenu({
             placeholder="Search in Trash"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            className="pl-9 glass-input"
+            className="pl-9 glass-input not-dark:[--glass-fill-input:var(--color-primary-100)]"
           />
         </div>
         <div className="min-h-0 overflow-y-auto noscrollbar">

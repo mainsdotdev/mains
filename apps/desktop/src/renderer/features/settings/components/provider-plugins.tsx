@@ -1218,7 +1218,7 @@ function ProviderPluginCatalog({
             }}
             placeholder="Search plugins..."
             aria-label="Search plugins"
-            className={`pl-8 py-1.5 ${search ? "pr-8" : ""}`}
+            className={`bg-primary-100 dark:bg-primary-900 pl-8 py-1.5 ${search ? "pr-8" : ""}`}
           />
           {search && (
             <Button

@@ -103,6 +103,23 @@ describe("Select", () => {
     expect(screen.getByLabelText("Selected values").textContent).toBe('["Design","react"]');
     expect(submit).not.toHaveBeenCalled();
   });
+  it("clears the search and returns focus without closing the list or changing selection", async () => {
+    const user = userEvent.setup();
+    render(<Multiple />);
+    await user.click(screen.getByRole("button", { name: "Topics" }));
+    await user.click(screen.getByRole("option", { name: "React" }));
+    const search = screen.getByRole<HTMLInputElement>("searchbox", { name: "Search topics" });
+    expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
+    await user.type(search, "css");
+    expect(screen.queryByRole("option", { name: "React" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(search.value).toBe("");
+    expect(document.activeElement).toBe(search);
+    expect(screen.getByRole("listbox")).toBeTruthy();
+    expect(screen.getByRole("option", { name: "React" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
+  });
   it("supports keyboard selection and Escape without submitting the enclosing form", async () => {
     const user = userEvent.setup(), submit = vi.fn();
     render(<Multiple onSubmit={submit} />);

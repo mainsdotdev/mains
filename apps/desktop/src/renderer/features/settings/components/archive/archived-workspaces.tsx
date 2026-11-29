@@ -326,7 +326,7 @@ function ArchiveSearch({
           onChange={(event) => onChange(event.target.value)}
           placeholder={label}
           aria-label={label}
-          className={`pl-9 ${value ? "pr-9" : "pr-3"}`}
+          className={`bg-primary-100 dark:bg-primary-900 pl-9 ${value ? "pr-9" : "pr-3"}`}
         />
         {value && (
           <Button

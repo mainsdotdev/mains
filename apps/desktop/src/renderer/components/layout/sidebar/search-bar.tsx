@@ -56,7 +56,7 @@ export default function SearchBar({
             className="w-full h-full bg-primary-950/5 dark:bg-primary/5 border-none
                         rounded-xl pl-9 pr-10 text-sm text-primary-900 dark:text-primary
                         placeholder:text-primary-500 dark:placeholder:text-primary-500
-                        transition-colors duration-200 focus:outline-none focus:bg-primary/20 dark:focus:bg-primary/10 "
+                        transition-colors duration-200 focus:outline-none focus:bg-primary-950/8 dark:focus:bg-primary/10 "
           />
           <Button
             variant="icon" iconSize="lg"

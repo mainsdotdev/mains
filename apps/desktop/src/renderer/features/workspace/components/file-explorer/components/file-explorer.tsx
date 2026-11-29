@@ -444,7 +444,7 @@ export const FileExplorer = memo(function FileExplorer({
   return (
     <div className={`flex flex-col h-full ${className}`}>
       <div className="flex items-center gap-1 shrink-0 mb-1">
-        <div className="relative flex-1 min-w-0 glass-outline rounded-xl bg-transparent dark:bg-primary/5">
+        <div className="relative flex-1 min-w-0 glass-outline rounded-xl bg-primary-950/4 dark:bg-primary/5">
           <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-primary-600 dark:text-primary-400 pointer-events-none" />
           <Input
             variant="bare"

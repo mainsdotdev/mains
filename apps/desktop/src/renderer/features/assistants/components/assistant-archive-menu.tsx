@@ -81,7 +81,7 @@ export function AssistantArchiveMenu({ accountId, assistants, error, onOpen, onR
       <div className="relative m-1 mb-3 shrink-0">
         <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-primary-500" aria-hidden />
         <Input ref={searchRef} aria-label="Search archived mates" placeholder="Search archived mates"
-          value={query} onChange={event => setQuery(event.target.value)} className="glass-input pl-9" />
+          value={query} onChange={event => setQuery(event.target.value)} className="glass-input not-dark:[--glass-fill-input:var(--color-primary-100)] pl-9" />
       </div>
       <div className="min-h-0 overflow-y-auto noscrollbar">
         {error ? <p role="alert" className="px-3 py-4 text-sm text-danger">{errorText(error)}</p>

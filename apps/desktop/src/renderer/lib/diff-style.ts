@@ -32,8 +32,8 @@ export const DIFF_TYPOGRAPHY_STYLE = {
 } as CSSProperties;
 
 /**
- * The editor's find/replace panel (Cmd+F), restyled as one of our glass
- * popovers. The library offers no API for the panel — no render hook, no
+ * The editor's find/replace panel (Cmd+F), styled with the app's surfaces.
+ * The library offers no API for the panel — no render hook, no
  * option — so the only seam is CSS against its `data-*` hooks, delivered
  * through `unsafeCSS` below.
  *
@@ -54,18 +54,12 @@ export const DIFF_TYPOGRAPHY_STYLE = {
  */
 const SEARCH_PANEL_CSS = `
 [data-search-panel] [data-editor-widget] {
-  --search-fill: var(--glass-fill-surface);
   font: 400 12px/18px var(--font-sans) !important;
   color: var(--diffs-fg) !important;
   padding: 6px !important;
-  border: 0.5px solid transparent !important;
+  border: 0 !important;
   border-radius: 14px !important;
-  background:
-    linear-gradient(var(--search-fill), var(--search-fill)) padding-box,
-    radial-gradient(130% 120% at 8% -10%, var(--glass-rim) 0 18%, transparent 48%) border-box,
-    radial-gradient(100% 90% at 104% 100%, var(--glass-rim) 0 12%, transparent 46%) border-box,
-    linear-gradient(135deg, var(--glass-rim) 0%, var(--glass-rim) 25%, transparent 47%,
-      var(--glass-rim-shadow) 70%, var(--glass-rim) 88%, var(--glass-rim) 100%) border-box !important;
+  background: var(--glass-fill-surface) !important;
   box-shadow: 0 6px 20px color-mix(in srgb, var(--color-primary-950) 14%, transparent) !important;
 }
 [data-search-panel] [data-search-grid] {
@@ -98,7 +92,7 @@ const SEARCH_PANEL_CSS = `
   line-height: 26px !important;
   color: var(--diffs-fg) !important;
   background-color: var(--glass-fill-input) !important;
-  border: 1px solid var(--glass-outline-rim) !important;
+  border: 0 !important;
   border-radius: 9px !important;
   padding-inline: 8px !important;
 }
@@ -110,7 +104,7 @@ const SEARCH_PANEL_CSS = `
 }
 [data-search-panel] [data-input-box] input:focus-visible {
   outline: none !important;
-  border-color: color-mix(in srgb, var(--color-accent) 55%, transparent) !important;
+  background-color: color-mix(in srgb, var(--glass-fill-input), var(--diffs-fg) 7%) !important;
 }
 [data-search-panel] [data-input-box] input::selection {
   background-color: color-mix(in srgb, var(--color-accent) 30%, transparent) !important;

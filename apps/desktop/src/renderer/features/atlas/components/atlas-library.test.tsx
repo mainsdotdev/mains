@@ -302,14 +302,22 @@ describe("Atlas library pagination", () => {
     expect(screen.getByTestId("url").textContent).toBe("/atlas?type=file&view=saved");
   });
 
-  it("resets pagination for a new search or source filter", async () => {
+  it("resets pagination and clears the search while keeping the source filter", async () => {
     pages();
     setup("/atlas?type=file&view=saved&page=2");
-    fireEvent.change(screen.getByRole("textbox", { name: "Search Atlas" }), { target: { value: "Report" } });
+    const search = screen.getByRole<HTMLInputElement>("textbox", { name: "Search Atlas" });
+    expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
+    fireEvent.change(search, { target: { value: "Report" } });
     await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, query: "Report" })));
     expect(screen.getByTestId("url").textContent).toBe("/atlas?type=file&view=saved&q=Report");
     fireEvent.click(screen.getByRole("radio", { name: "Favorites" }));
     expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, scope: "favorites" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(search.value).toBe("");
+    expect(document.activeElement).toBe(search);
+    expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("url").textContent).toBe("/atlas?type=file&view=favorites"));
   });
 
   it("clears the previous page while the next page is loading", () => {

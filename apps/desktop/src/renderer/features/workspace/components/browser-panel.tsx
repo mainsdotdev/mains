@@ -1649,7 +1649,7 @@ export function BrowserPanel({
               autoCapitalize="none"
               autoComplete="off"
               autoCorrect="off"
-              className="h-8 w-full max-w-3xl rounded-xl py-0 pr-9 text-xs text-primary-900 placeholder:text-primary-500 focus:bg-primary-200/60 dark:[--glass-fill-input:var(--color-primary-900)] dark:text-primary-100 dark:focus:bg-primary-800/60"
+              className="h-8 w-full max-w-3xl rounded-xl bg-primary-100 py-0 pr-9 text-xs text-primary-900 placeholder:text-primary-500 focus:bg-primary-200/60 dark:bg-primary-900 dark:text-primary-100 dark:focus:bg-primary-800/60"
               spellCheck={false}
             />
             {urlInput && (

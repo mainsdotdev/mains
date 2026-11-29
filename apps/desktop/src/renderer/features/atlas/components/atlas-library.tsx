@@ -557,8 +557,24 @@ export function AtlasLibrary({ accountId }: { accountId: string }) {
                 placeholder="Search"
                 value={searchValue}
                 onChange={(event) => setSearchValue(event.target.value)}
-                className="h-8 w-full rounded-xl glass-input bg-primary-50 dark:bg-primary-900 pl-8 pr-3 text-xs "
+                className={`h-8 w-full rounded-xl glass-input [--glass-fill-input:var(--color-primary-100)] dark:[--glass-fill-input:var(--color-primary-900)] pl-8 text-xs ${searchValue ? "pr-8" : "pr-3"}`}
               />
+              {searchValue && (
+                <Button
+                  type="button"
+                  variant="icon"
+                  iconSize="sm"
+                  aria-label="Clear search"
+                  tooltip="Clear search"
+                  className="absolute right-1 top-1/2 -translate-y-1/2"
+                  onClick={() => {
+                    setSearchValue("");
+                    searchRef.current?.focus();
+                  }}
+                >
+                  <Close aria-hidden="true" className="size-3" />
+                </Button>
+              )}
             </div>
             {type === "bookmark" ? (
               <Button variant="primary" className="inline-flex gap-2" onClick={() => openAtlasBookmark({ accountId, collectionId: collectionId || undefined })}>

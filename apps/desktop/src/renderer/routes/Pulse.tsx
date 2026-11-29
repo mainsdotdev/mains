@@ -107,7 +107,7 @@ export default function PulsePage() {
           }}
           placeholder="Search pulses and suggestions"
           aria-label="Search pulses and suggestions"
-          className={`w-full pl-10 ${query ? "pr-10" : "pr-4"} py-2 text-sm rounded-full bg-primary/40 dark:bg-primary/5 glass-outline`}
+          className={`w-full pl-10 ${query ? "pr-10" : "pr-4"} py-2 text-sm rounded-full bg-primary-100 dark:bg-primary/5 glass-outline`}
         />
         {query && (
           <Button
