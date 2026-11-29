@@ -102,8 +102,9 @@ public struct PendingMessage: Sendable {
     public var id: String { commandID }
     public var isSteering: Bool { channel == "runs:steer" }
     public var isQueueOwned: Bool { queueInputID != nil }
-    public func startsConversation(spaceID: String, workspaceID: String) -> Bool {
-        channel == "runs:execute" && payload["spaceId"].string == spaceID && payload["workspaceId"].string == workspaceID
+    public func startsConversation(spaceID: String, workspaceID: String?, collectionID: String? = nil) -> Bool {
+        channel == "runs:execute" && payload["spaceId"].string == spaceID &&
+            payload["workspaceId"].string == workspaceID && payload["collectionId"].string == collectionID
     }
     func matches(_ artifact: Artifact) -> Bool {
         guard let runID else { return false }
@@ -256,8 +257,8 @@ public final class BackendSession {
     @ObservationIgnored private var blocked: ConnectionState?
     @ObservationIgnored private var drafts: [String: ConversationDraft] = [:]
     private struct HomeDraftScope: Hashable {
-        let spaceID: String
-        let workspaceID: String?
+        let owner: TextDraftKey.Owner
+        let id: String
     }
     @ObservationIgnored private var homeDrafts: [HomeDraftScope: ConversationDraft] = [:]
     @ObservationIgnored private lazy var runQueues = RunQueueController(session: self)
@@ -567,13 +568,19 @@ public final class BackendSession {
     }
 
     public func homeDraft(for spaceID: String, workspaceID: String? = nil) -> ConversationDraft {
-        let scope = HomeDraftScope(spaceID: spaceID, workspaceID: workspaceID)
-        if let draft = homeDrafts[scope] { return draft }
-        let draft = if let workspaceID {
-            makeDraft(owner: .workspace, id: "\(spaceID.utf8.count):\(spaceID)\(workspaceID)")
-        } else {
-            makeDraft(owner: .home, id: spaceID)
+        if let workspaceID {
+            return homeDraft(scope: .init(owner: .workspace, id: "\(spaceID.utf8.count):\(spaceID)\(workspaceID)"))
         }
+        return homeDraft(scope: .init(owner: .home, id: spaceID))
+    }
+
+    public func homeDraft(for spaceID: String, collectionID: String) -> ConversationDraft {
+        homeDraft(scope: .init(owner: .collection, id: "\(spaceID.utf8.count):\(spaceID)\(collectionID)"))
+    }
+
+    private func homeDraft(scope: HomeDraftScope) -> ConversationDraft {
+        if let draft = homeDrafts[scope] { return draft }
+        let draft = makeDraft(owner: scope.owner, id: scope.id)
         homeDrafts[scope] = draft
         return draft
     }

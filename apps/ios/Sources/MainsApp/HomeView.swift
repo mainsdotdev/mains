@@ -201,6 +201,7 @@ struct HomeComposerArea: View {
     @Binding var consent: ConsentContext?
     let editorExpanded: Bool
     let fixedWorkspace: Workspace?
+    let fixedProject: ProjectCollection?
     let onWorkspaceRequired: (() -> Void)?
     let focusChanged: ((Bool) -> Void)?
     let isCurrent: () -> Bool
@@ -211,24 +212,31 @@ struct HomeComposerArea: View {
     private var workspace: Workspace? { session.workspaces.first { $0.id == workspaceID && $0.isReplica != true } }
     private var workspaceIcon: String? { session.projects.first { $0.id == workspace?.projectId }?.icon }
     private var collection: ProjectCollection? { session.collections.first { $0.id == target.collectionID } }
+    private var hasFixedTarget: Bool { fixedWorkspace != nil || fixedProject != nil }
     private var uncertain: Bool { session.pendingMessage?.status == .uncertain }
     private var ready: Bool { session.isConnected && !session.changingMode && !session.sending && !uncertain && session.pendingFork == nil && session.pendingConversationAction == nil }
     private var targetReady: Bool { space.mode != "developer" || workspace != nil && session.gitStates.first(where: { $0.workspaceId == workspace?.id })?.pathExists != false }
     init(session: BackendSession, space: Space, targetPicker: Binding<Bool>, modelSheet: Binding<Bool>, optionsSheet: Binding<Bool>,
          consent: Binding<ConsentContext?>, editorExpanded: Bool, fixedWorkspace: Workspace? = nil,
+         fixedProject: ProjectCollection? = nil,
          onWorkspaceRequired: (() -> Void)? = nil,
          focusChanged: ((Bool) -> Void)? = nil, isCurrent: @escaping () -> Bool = { true },
          onCreated: @escaping (String) -> Void) {
         self.session = session; self.space = space; _targetPicker = targetPicker; _modelSheet = modelSheet; _optionsSheet = optionsSheet
         _consent = consent; self.editorExpanded = editorExpanded
         self.onWorkspaceRequired = onWorkspaceRequired
-        self.fixedWorkspace = fixedWorkspace; self.focusChanged = focusChanged; self.isCurrent = isCurrent; self.onCreated = onCreated
-        draft = session.homeDraft(for: space.id, workspaceID: fixedWorkspace?.id)
+        self.fixedWorkspace = fixedWorkspace; self.fixedProject = fixedProject
+        self.focusChanged = focusChanged; self.isCurrent = isCurrent; self.onCreated = onCreated
+        if let fixedProject {
+            draft = session.homeDraft(for: space.id, collectionID: fixedProject.id)
+        } else {
+            draft = session.homeDraft(for: space.id, workspaceID: fixedWorkspace?.id)
+        }
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if !editorExpanded {
-                if fixedWorkspace == nil, session.isDemo, draft.text.isEmpty {
+                if !hasFixedTarget, session.isDemo, draft.text.isEmpty {
                     Button {
                         draft.text = "Review this workspace and suggest the next steps"
                     } label: {
@@ -270,7 +278,7 @@ struct HomeComposerArea: View {
                     }
                 } else if let failure = draft.failure {
                     ChatNotice(title: draft.failureTitle, message: failure, symbol: "exclamationmark.circle", warning: true) {
-                        if fixedWorkspace == nil, !targetReady {
+                        if !hasFixedTarget, !targetReady {
                             Button("Choose a workspace") { targetPicker = true }.accessibilityIdentifier("chooseRequiredWorkspace")
                         }
                         if let unsent = draft.unsentText {
@@ -280,7 +288,7 @@ struct HomeComposerArea: View {
                         Button("Dismiss") { draft.dismissFailure() }
                     }
                 }
-                if fixedWorkspace == nil {
+                if !hasFixedTarget {
                     Button { targetPicker = true } label: {
                         HStack(spacing: 8) {
                             if space.mode == "developer" {
@@ -298,8 +306,8 @@ struct HomeComposerArea: View {
                     .disabled(!ready).padding(.horizontal, 16).accessibilityIdentifier("chooseTarget")
                 }
             }
-            MessageComposer(session: session, context: ComposerContext(space: space, workspace: fixedWorkspace), draft: draft, canSend: ready,
-                         collapsesWhenUnfocused: fixedWorkspace == nil,
+            MessageComposer(session: session, context: ComposerContext(space: space, workspace: fixedWorkspace, project: fixedProject),
+                         draft: draft, canSend: ready, collapsesWhenUnfocused: true,
                          model: { modelSheet = true }, options: { optionsSheet = true }, send: prepareSend,
                          focusChanged: focusChanged)
         }.padding(.bottom, HomeView.composerBottomInset)
@@ -323,7 +331,8 @@ struct HomeComposerArea: View {
         let settings = session.settings(for: space)
         do {
             let id = try await session.send(submission.text, spaceID: space.id, workspaceID: workspaceID,
-                collectionID: collection?.id, settings: settings, attachments: submission.attachments, contextSkills: submission.contextSkills, contextScope: submission.contextScope)
+                collectionID: fixedProject?.id ?? collection?.id, settings: settings, attachments: submission.attachments,
+                contextSkills: submission.contextSkills, contextScope: submission.contextScope)
             guard owner == session.ownership else { return }
             draft.accept(submission)
             if isCurrent(), session.selectedSpaceID == space.id {
@@ -339,19 +348,18 @@ struct HomeComposerArea: View {
         guard isCurrent(), session.pendingMessage?.id == pending.id else { return }
         let owner = session.ownership
         do {
-            if let inputID = pending.queueInputID, fixedWorkspace != nil {
+            if let inputID = pending.queueInputID, hasFixedTarget {
                 _ = try await session.checkQueuedInput(inputID)
                 return
             }
             let id = try await session.checkDelivery()
             guard owner == session.ownership else { return }
-            draft.dismissFailure()
-            guard isCurrent() else { return }
-            if let fixedWorkspace {
+            if hasFixedTarget {
                 guard session.selectedSpaceID == space.id,
-                      pending.startsConversation(spaceID: space.id, workspaceID: fixedWorkspace.id) else { return }
+                      pending.startsConversation(spaceID: space.id, workspaceID: fixedWorkspace?.id, collectionID: fixedProject?.id) else { return }
             }
-            onCreated(id)
+            draft.dismissFailure()
+            if isCurrent() { onCreated(id) }
         } catch {
             if owner == session.ownership { draft.showFailure(error.localizedDescription) }
         }

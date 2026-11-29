@@ -182,7 +182,7 @@ struct ComputerView: View {
                 .font(.subheadline.weight(.medium)).multilineTextAlignment(.trailing)
                 .foregroundStyle(statusColor).accessibilityIdentifier("settingsConnectionStatus")
         }
-        .settingsRowLayout()
+        .groupedListRowLayout()
     }
     private var statusColor: Color {
         if session.isConnected { return .blue }
@@ -516,27 +516,11 @@ private struct SettingsRow: View {
             } else if loading {
                 SkeletonLine(width: 48, height: 11).accessibilityLabel("Loading value…")
             } else if let symbol {
-                SettingsRowIcon(symbol: symbol).foregroundStyle(destructive ? .red : .primary)
+                GroupedListRowIcon(symbol: symbol).foregroundStyle(destructive ? .red : .primary)
             }
         }
-        .font(.body).settingsRowLayout()
+        .font(.body).groupedListRowLayout()
         .accessibilityElement(children: .combine)
-    }
-}
-
-private struct SettingsRowIcon: View {
-    #if DEBUG && targetEnvironment(simulator)
-    @ObserveHotReload private var hotReload
-    #endif
-    @ScaledMetric(relativeTo: .subheadline) private var width: CGFloat = 20
-    let symbol: String
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.subheadline.weight(.medium))
-            .symbolRenderingMode(.monochrome)
-            .frame(width: width)
-            .accessibilityHidden(true)
     }
 }
 
@@ -544,30 +528,21 @@ private struct SettingsSection<Content: View>: View {
     #if DEBUG && targetEnvironment(simulator)
     @ObserveHotReload private var hotReload
     #endif
-    var title: String? = nil
-    @ViewBuilder let content: Content
-    init(_ title: String? = nil, @ViewBuilder content: () -> Content) {
-        self.title = title; self.content = content()
+    private let title: LocalizedStringKey?
+    private let content: Content
+
+    init(_ title: LocalizedStringKey? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
     }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let title {
-                Text(title).font(.title3.weight(.medium).width(.expanded)).padding(.horizontal, 4)
-                    .accessibilityAddTraits(.isHeader)
-            }
-            VStack(spacing: 0) {
-                Group(subviews: content) { rows in
-                    ForEach(rows) { row in
-                        row.overlay(alignment: .bottom) {
-                            if row.id != rows.last?.id {
-                                Divider().allowsHitTesting(false).accessibilityHidden(true)
-                            }
-                        }
-                    }
+        GroupedListSection(title) {
+            Group(subviews: content) { rows in
+                ForEach(rows) { row in
+                    row.groupedListRowSeparator(visible: row.id != rows.last?.id)
                 }
             }
-            .background(Color(.secondarySystemBackground))
-            .clipShape(.rect(cornerRadius: 14))
         }
     }
 }
@@ -695,12 +670,5 @@ private struct SettingsFooter: View {
         try await Task.sleep(for: .seconds(showsJapanese ? 2.5 : 4))
         try Task.checkCancellation()
         showsJapanese.toggle()
-    }
-}
-
-private extension View {
-    func settingsRowLayout() -> some View {
-        padding(.horizontal, 16).padding(.vertical, 10)
-            .frame(maxWidth: .infinity, minHeight: 52).contentShape(.rect)
     }
 }

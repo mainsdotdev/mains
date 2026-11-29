@@ -11,21 +11,18 @@ struct TargetConversationsView: View {
     }
     let target: Target
     let openConversation: (String) -> Void
-    var startConversation: () -> Void = {}
-    var onWorkspaceChatCreated: ((String) -> Void)? = nil
-    var isCurrentWorkspace: () -> Bool = { false }
-    @State private var query = ""
+    let onCreated: (String) -> Void
+    let isCurrentTarget: () -> Bool
     @State private var chatAction: ConversationActionRequest?
     @State private var composerFocused = false
     @State private var visible = false
     @State private var modelSheet = false
     @State private var optionsSheet = false
     @State private var consent: ConsentContext?
-    @FocusState private var searching: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if MAINS_GPT_LIVE
     private var preparingVoice: Bool {
-        guard let space = workspaceSpace, isCurrentWorkspace() else { return false }
+        guard isWorkspace, let space = composerSpace, isCurrentTarget() else { return false }
         return session.voice.ownsCall && session.voice.runID == nil && session.voiceMate == nil && session.voiceSpaceID == space.id
     }
     #endif
@@ -50,10 +47,9 @@ struct TargetConversationsView: View {
         return isWorkspace ? "Workspace" : "Project"
     }
     private var runs: [Conversation] {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return session.conversations.filter {
+        session.conversations.filter {
             $0.assistantId == nil && belongsToTarget($0) && $0.providerId == session.selectedSpace?.providerId &&
-            $0.mode == session.selectedSpace?.mode && (needle.isEmpty || $0.displayTitle.localizedCaseInsensitiveContains(needle))
+            $0.mode == session.selectedSpace?.mode
         }
     }
     private func belongsToTarget(_ run: Conversation) -> Bool {
@@ -62,64 +58,52 @@ struct TargetConversationsView: View {
         case .project(let id): run.collectionId == id
         }
     }
-    private var workspaceSpace: Space? {
-        guard let workspace, workspace.isReplica != true,
-              let space = session.selectedSpace, space.mode == "developer" else { return nil }
-        return space
-    }
-    private var canStartProjectChat: Bool {
-        project != nil && (session.selectedSpace?.mode == "work" || session.selectedSpace?.mode == "chat")
-    }
-    private var emptyMessage: LocalizedStringKey {
-        if isWorkspace { return "No runs in this workspace yet." }
-        return query.isEmpty ? "No chats in this project yet." : "No chats match."
+    private var composerSpace: Space? {
+        guard let space = session.selectedSpace else { return nil }
+        switch target {
+        case .workspace:
+            guard let workspace, workspace.isReplica != true, space.mode == "developer" else { return nil }
+            return space
+        case .project:
+            return project != nil && (space.mode == "work" || space.mode == "chat") ? space : nil
+        }
     }
     var body: some View {
-        Group {
-            if isWorkspace {
-                let space = workspaceSpace
-                listScreen
-                    #if MAINS_GPT_LIVE
-                    .opacity(preparingVoice ? 0 : 1)
-                    .allowsHitTesting(!preparingVoice)
-                    .accessibilityHidden(preparingVoice)
-                    #endif
-                    .composerInset { editorExpanded in
-                        if let workspace, let space {
-                            let isCurrent = { visible && workspaceSpace?.id == space.id && isCurrentWorkspace() }
-                            HomeComposerArea(session: session, space: space, targetPicker: .constant(false),
-                                             modelSheet: $modelSheet, optionsSheet: $optionsSheet, consent: $consent,
-                                             editorExpanded: editorExpanded, fixedWorkspace: workspace,
-                                             focusChanged: { composerFocused = $0 }, isCurrent: isCurrent,
-                                             onCreated: { id in
-                                if isCurrent() { onWorkspaceChatCreated?(id) }
-                            })
-                            .id(space.id)
-                            .onDisappear { composerFocused = false }
-                        }
-                    }
-                    #if MAINS_GPT_LIVE
-                    .modifier(VoicePresentationLayer(voice: session.voice, presented: preparingVoice))
-                    #endif
-                    .composerPickers(model: $modelSheet, options: $optionsSheet, session: session,
-                                     context: space.map { ComposerContext(space: $0, workspace: workspace) })
-                    .task(id: "\(space?.providerId ?? ""):\(session.isConnected)") {
-                        if let space { await session.loadModels(space.providerId) }
-                    }
-            } else {
-                listScreen.safeAreaInset(edge: .bottom, spacing: 0) { projectBottomBar }
+        let space = composerSpace
+        listScreen
+        #if MAINS_GPT_LIVE
+        .opacity(preparingVoice ? 0 : 1)
+        .allowsHitTesting(!preparingVoice)
+        .accessibilityHidden(preparingVoice)
+        #endif
+        .composerInset(composerFocused: space == nil ? nil : composerFocused) { editorExpanded in
+            if let space {
+                HomeComposerArea(session: session, space: space, targetPicker: .constant(false),
+                                 modelSheet: $modelSheet, optionsSheet: $optionsSheet, consent: $consent,
+                                 editorExpanded: editorExpanded, fixedWorkspace: workspace, fixedProject: project,
+                                 focusChanged: { composerFocused = $0 },
+                                 isCurrent: { visible && composerSpace?.id == space.id && isCurrentTarget() },
+                                 onCreated: onCreated)
+                    .id(space.id)
+                    .onDisappear { composerFocused = false }
             }
         }
+        .composerPickers(model: $modelSheet, options: $optionsSheet, session: session,
+                         context: space.map { ComposerContext(space: $0, workspace: workspace, project: project) })
+        .task(id: "\(space?.providerId ?? ""):\(session.isConnected)") {
+            if let space { await session.loadModels(space.providerId) }
+        }
         #if MAINS_GPT_LIVE
+        .modifier(VoicePresentationLayer(voice: session.voice, presented: preparingVoice))
         .toolbar {
-            if let space = workspaceSpace, let workspace {
+            if let space, let workspace {
                 ToolbarItem(placement: .topBarTrailing) {
                     VoiceStartButton(session: session, context: ComposerContext(space: space, workspace: workspace),
                                      workspaceRequired: {
                         session.homeDraft(for: space.id, workspaceID: workspace.id)
                             .showFailure("This workspace’s folder is unavailable on your computer.", title: "Workspace unavailable")
                     }, onCreated: { id in
-                        if visible && isCurrentWorkspace() { onWorkspaceChatCreated?(id) }
+                        if visible && isCurrentTarget() { onCreated(id) }
                     })
                 }
             }
@@ -153,13 +137,13 @@ struct TargetConversationsView: View {
 
     private var conversationReader: some View {
         let runs = self.runs
+        let emptyMessage: LocalizedStringKey = isWorkspace ? "No runs in this workspace yet." : "No chats in this project yet."
         return Group {
             if runs.isEmpty {
                 EmptyStateLayout {
                     targetHeader.padding(.horizontal, 16).padding(.top, 8)
                 } content: {
-                    EmptyStateView(artwork: query.isEmpty ? (isWorkspace ? .spaces : .chats) : .search,
-                                   description: Text(emptyMessage))
+                    EmptyStateView(artwork: isWorkspace ? .spaces : .chats, description: Text(emptyMessage))
                 }
             } else {
                 conversationList(runs)
@@ -193,9 +177,7 @@ struct TargetConversationsView: View {
                     targetHeader
                     ForEach(runs) { run in
                         let active = run.isActive && run.isReplica != true
-                        Button {
-                            searching = false; openConversation(run.id)
-                        } label: {
+                        Button { openConversation(run.id) } label: {
                             ConversationListRow(title: run.displayTitle,
                                                 detail: active ? (run.status == "queued" ? "Queued" : "Running") : compactRelativeAge(run.updatedAt, now: clock.date),
                                                 detailColor: active ? AppBrand.accent : Color(.tertiaryLabel))
@@ -205,34 +187,6 @@ struct TargetConversationsView: View {
                 }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24)
             }
         }
-    }
-    private var projectBottomBar: some View {
-        let height = MessageComposer.compactControlHeight
-        return HStack(spacing: 12) {
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").font(.system(size: 18)).foregroundStyle(.secondary)
-                TextField("Search chats", text: $query)
-                    .font(.body).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .submitLabel(.search).focused($searching).accessibilityIdentifier("projectSearch")
-            }.padding(.horizontal, 16).frame(height: height).modifier(GlassSurface(radius: height / 2))
-            if searching || !query.isEmpty {
-                RoundControl(symbol: "xmark", label: "Close search", size: height, iconSize: 18) { query = ""; searching = false }
-                    .accessibilityIdentifier("closeProjectSearch")
-            } else {
-                Button {
-                    guard canStartProjectChat, let space = session.selectedSpace, let project else { return }
-                    searching = false
-                    var target = session.homeTargets[space.id] ?? HomeTarget()
-                    target.collectionID = project.id
-                    session.selectTarget(target, spaceID: space.id)
-                    startConversation()
-                } label: {
-                    Image(systemName: "square.and.pencil").font(.system(size: 22))
-                        .foregroundStyle(.white).frame(width: height, height: height).background(AppBrand.accent, in: .circle)
-                }.buttonStyle(ChatPressStyle()).disabled(!canStartProjectChat)
-                    .accessibilityLabel("New conversation").accessibilityIdentifier("newConversation")
-            }
-        }.padding(.horizontal, 16).padding(.vertical, 8)
     }
 }
 

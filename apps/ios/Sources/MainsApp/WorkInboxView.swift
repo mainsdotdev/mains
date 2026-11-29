@@ -37,6 +37,7 @@ struct WorkInboxView: View {
             .background(Color(.systemBackground))
             .navigationHeaderFade()
             .scrollingNavigationTitle("Activity")
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("workInboxList")
         }
         .toolbar(.visible, for: .navigationBar)
@@ -45,39 +46,33 @@ struct WorkInboxView: View {
 
     private func inboxList(_ groups: WorkInboxGroups, now: Date, live: Bool, isLimited: Bool) -> some View {
         let finishedByDay = Dictionary(grouping: groups.finished) { calendar.startOfDay(for: $0.run.updatedAt) }
-        return List {
-            Section { PageTitle("Activity").listRow }
-            if !session.isConnected {
-                Section {
-                    DisconnectedState(message: "Showing saved activity. Connect for updates.", openSettings: openSettings).listRow
-                }
-            } else if let error = session.workInboxError {
-                Section {
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 20) {
+                PageTitle("Activity")
+                if !session.isConnected {
+                    DisconnectedState(message: "Showing saved activity. Connect for updates.", openSettings: openSettings)
+                } else if let error = session.workInboxError {
                     VStack(alignment: groups.isEmpty ? .center : .leading, spacing: 4) {
                         Text(error).font(.footnote).foregroundStyle(.secondary)
                         Button("Try again") { Task { await session.refreshWorkInbox() } }.font(.footnote.weight(.medium))
                     }
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: groups.isEmpty ? .center : .leading)
+                } else if session.workInboxLoading && !live && groups.isEmpty {
+                    ContentSkeleton(label: "Checking your work…")
                 }
-                .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-            } else if session.workInboxLoading && !live && groups.isEmpty {
-                ContentSkeleton(label: "Checking your work…").listRow
-            }
 
-            inboxSection("Needs you", items: groups.needsYou, kind: .waiting, now: now, live: live)
-            inboxSection("Running", items: groups.running, kind: .running, now: now, live: live)
-            inboxSection("Needs attention", items: groups.failed, kind: .failed, now: now, live: live)
-            ForEach(finishedByDay.keys.sorted(by: >), id: \.self) { day in
-                inboxSection(activityDay(day, now: now), items: finishedByDay[day] ?? [], kind: .finished, now: now, live: live)
-            }
+                inboxSection("Needs you", items: groups.needsYou, kind: .waiting, now: now, live: live)
+                inboxSection("Running", items: groups.running, kind: .running, now: now, live: live)
+                inboxSection("Needs attention", items: groups.failed, kind: .failed, now: now, live: live)
+                ForEach(finishedByDay.keys.sorted(by: >), id: \.self) { day in
+                    inboxSection(activityDay(day, now: now), items: finishedByDay[day] ?? [], kind: .finished, now: now, live: live)
+                }
 
-            if isLimited {
-                limitNotice.listRowBackground(Color.clear).listRowSeparator(.hidden)
+                if isLimited { limitNotice }
             }
+            .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
         }
-        .listStyle(.insetGrouped).scrollContentBackground(.hidden)
-        .contentMargins(.top, 8, for: .scrollContent)
-        .listSectionSpacing(.compact)
-        .environment(\.defaultMinListRowHeight, 44)
     }
 
     private var limitNotice: some View {
@@ -96,19 +91,11 @@ struct WorkInboxView: View {
     @ViewBuilder
     private func inboxSection(_ title: LocalizedStringKey, items: [WorkInboxItem], kind: WorkInboxRow.Kind, now: Date, live: Bool) -> some View {
         if !items.isEmpty {
-            Section {
+            GroupedListSection(title, count: items.count) {
                 ForEach(items) { item in
                     WorkInboxRow(session: session, item: item, kind: kind, now: now, live: live) { openConversation(item.id) }
-                        .listRowBackground(Color(.secondarySystemBackground))
-                        .listRowInsets(AppListStyle.rowInsets)
+                        .groupedListRowSeparator(visible: item.id != items.last?.id)
                 }
-            } header: {
-                HStack {
-                    Text(title).font(.title3.weight(.medium).width(.expanded)).foregroundStyle(.primary)
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    Text(items.count, format: .number).font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                }.textCase(nil)
             }
         }
     }
@@ -127,6 +114,7 @@ private struct WorkInboxRow: View {
     let open: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private var run: Conversation { item.run }
+    private var showsStop: Bool { live && run.isActive && run.isReplica != true }
     private var status: String {
         if kind == .waiting { return item.requestCount == 1 ? (item.hasQuestion ? "Answer needed" : "Approval needed") : "\(item.requestCount) requests waiting" }
         let label = kind == .running ? (run.status == "queued" ? "Queued" : "Running") : kind == .failed ? "Failed" : run.status == "canceled" ? "Stopped" : "Completed"
@@ -154,51 +142,74 @@ private struct WorkInboxRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            Button(action: open) {
-                HStack(alignment: .center, spacing: 10) {
-                    Image(systemName: symbol).font(.system(size: 17)).foregroundStyle(tint)
-                        .frame(width: 20, height: 22).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(run.displayTitle).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
-                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        HStack(alignment: .firstTextBaseline, spacing: 5) {
-                            Text([compactRelativeAge(run.updatedAt, now: now), projectName].compactMap { $0 }.joined(separator: " · "))
-                                .font(.caption2).foregroundStyle(.secondary)
-                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                            if run.isReplica == true { Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.secondary) }
-                            Spacer(minLength: 8)
-                            Text(Provider.name(run.providerId)).font(.caption2).foregroundStyle(.secondary).fixedSize()
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }.frame(minHeight: AppListStyle.minimumContentHeight).contentShape(.rect)
+        if showsStop {
+            HStack(spacing: 8) {
+                openButton
+                stopButton
             }
-            .buttonStyle(.plain).accessibilityIdentifier("inboxRun-\(run.id)")
-            .accessibilityLabel([run.displayTitle, Provider.name(run.providerId), projectName, status, compactRelativeAge(run.updatedAt, now: now), run.isReplica == true ? "Read-only · another computer" : nil].compactMap { $0 }.joined(separator: ", "))
-            .accessibilityHint(kind == .waiting ? "Open conversation to review and answer" : "Open conversation")
+            .groupedListRowLayout()
+        } else {
+            openButton
+        }
+    }
 
-            if live && run.isActive && run.isReplica != true {
-                Button {
-                    let owner = session.ownership
-                    Task {
-                        guard session.canStopInboxRun(run.id) else { return }
-                        do { try await session.stop(run.id) }
-                        catch { if owner == session.ownership { session.actionError = error.localizedDescription } }
-                    }
-                } label: {
-                    Image(systemName: "stop.fill").font(.system(size: 10))
-                    .opacity(session.stoppingRunID == run.id ? 0.5 : 1)
-                    .frame(width: 36, height: 36).modifier(GlassSurface(radius: 18))
-                    .frame(width: 44, height: 44).contentShape(.circle)
-                }
-                .buttonStyle(.borderless)
-                .disabled(!session.canStopInboxRun(run.id)).accessibilityLabel("Stop \(run.displayTitle)")
-                .accessibilityIdentifier("inboxStop-\(run.id)")
+    private var openButton: some View {
+        Button(action: open) {
+            if showsStop {
+                rowLabel.frame(minHeight: 44).contentShape(.rect)
             } else {
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
-                    .padding(.leading, 8)
+                rowLabel.groupedListRowLayout()
             }
         }
+        .buttonStyle(.plain).accessibilityIdentifier("inboxRun-\(run.id)")
+        .accessibilityLabel([run.displayTitle, Provider.name(run.providerId), projectName, status, compactRelativeAge(run.updatedAt, now: now), run.isReplica == true ? "Read-only · another computer" : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityHint(kind == .waiting ? "Open conversation to review and answer" : "Open conversation")
+    }
+
+    private var rowLabel: some View {
+        let provider = Provider.name(run.providerId)
+        return HStack(spacing: 10) {
+            GroupedListRowIcon(symbol: symbol).foregroundStyle(tint)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(run.displayTitle).foregroundStyle(.primary)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                HStack(spacing: 5) {
+                    Text([compactRelativeAge(run.updatedAt, now: now), projectName].compactMap { $0 }.joined(separator: " · "))
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                    if run.isReplica == true { Image(systemName: "lock.fill") }
+                }
+                .font(.footnote).foregroundStyle(.secondary)
+                if dynamicTypeSize.isAccessibilitySize {
+                    Text(provider).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !dynamicTypeSize.isAccessibilitySize {
+                Text(provider).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+            }
+            if !showsStop {
+                GroupedListRowIcon(symbol: "chevron.right").foregroundStyle(.primary)
+            }
+        }
+        .font(.body)
+    }
+
+    private var stopButton: some View {
+        Button {
+            let owner = session.ownership
+            Task {
+                guard session.canStopInboxRun(run.id) else { return }
+                do { try await session.stop(run.id) }
+                catch { if owner == session.ownership { session.actionError = error.localizedDescription } }
+            }
+        } label: {
+            Image(systemName: "stop.fill").font(.system(size: 10))
+                .opacity(session.stoppingRunID == run.id ? 0.5 : 1)
+                .frame(width: 36, height: 36).modifier(GlassSurface(radius: 18))
+                .frame(width: 44, height: 44).contentShape(.circle)
+        }
+        .buttonStyle(.borderless)
+        .disabled(!session.canStopInboxRun(run.id)).accessibilityLabel("Stop \(run.displayTitle)")
+        .accessibilityIdentifier("inboxStop-\(run.id)")
     }
 }

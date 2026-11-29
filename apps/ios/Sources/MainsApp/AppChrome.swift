@@ -5,6 +5,56 @@ enum AppListStyle {
     static let minimumContentHeight: CGFloat = 48
 }
 
+struct GroupedListSection<Content: View>: View {
+    #if DEBUG && targetEnvironment(simulator)
+    @ObserveHotReload private var hotReload
+    #endif
+    private let title: LocalizedStringKey?
+    private let count: Int?
+    private let content: Content
+
+    init(_ title: LocalizedStringKey? = nil, count: Int? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.count = count
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title {
+                HStack {
+                    Text(title).font(.title3.weight(.medium).width(.expanded))
+                        .accessibilityAddTraits(.isHeader)
+                    if let count {
+                        Spacer()
+                        Text(count, format: .number).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 4)
+            }
+            VStack(spacing: 0) { content }
+                .background(Color(.secondarySystemBackground))
+                .clipShape(.rect(cornerRadius: 24))
+        }
+    }
+}
+
+struct GroupedListRowIcon: View {
+    #if DEBUG && targetEnvironment(simulator)
+    @ObserveHotReload private var hotReload
+    #endif
+    @ScaledMetric(relativeTo: .subheadline) private var width: CGFloat = 20
+    let symbol: String
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.subheadline.weight(.medium))
+            .symbolRenderingMode(.monochrome)
+            .frame(width: width)
+            .accessibilityHidden(true)
+    }
+}
+
 enum AppNavigationStyle {
     // Keep toolbar spacing inside the safe area so destinations can draw edge to edge.
     static let topInset: CGFloat = 1
@@ -12,6 +62,17 @@ enum AppNavigationStyle {
 }
 
 extension View {
+    func groupedListRowLayout() -> some View {
+        padding(.horizontal, 14).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 60).contentShape(.rect)
+    }
+
+    func groupedListRowSeparator(visible: Bool) -> some View {
+        overlay(alignment: .bottom) {
+            if visible { Divider().allowsHitTesting(false).accessibilityHidden(true) }
+        }
+    }
+
     func actionToastHost(_ toast: ActionToast = ActionToast()) -> some View {
         modifier(ActionToastHost(toast: toast))
     }

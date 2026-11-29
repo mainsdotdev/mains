@@ -887,16 +887,6 @@ final class MainsUITests: XCTestCase {
         XCTAssertEqual(input.frame.maxY, restingInputBottom, accuracy: 2)
         XCTAssertEqual(input.value as? String, draft)
         openSidebar(app)
-        app.buttons["openProject-fixture-kitchen"].tap()
-        XCTAssertTrue(app.textFields["projectSearch"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.staticTexts["pageTitle"].label, "Kitchen Notes")
-        XCTAssertTrue(app.staticTexts["No chats in this project yet."].exists)
-        attachScreenshot(app, name: "Expanded project title")
-        app.buttons["newConversation"].tap()
-        XCTAssertTrue(input.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["chooseTarget"].label.contains("Kitchen Notes"))
-        XCTAssertEqual(input.value as? String, draft)
-        openSidebar(app)
         chooseSidebarSpace("fixture-code", in: app)
         openSidebar(app)
         XCTAssertTrue(app.buttons["workspace-fixture-workspace"].waitForExistence(timeout: 5))
@@ -4679,7 +4669,7 @@ final class MainsUITests: XCTestCase {
         forgetFixture(app)
     }
 
-    func testSearchControlsMatchTheRestingComposer() {
+    func testGlobalSearchControlsMatchTheRestingComposer() {
         continueAfterFailure = false
         let app = makeApplication()
         app.launchArguments += ["-appearancePreference", "dark"]
@@ -4698,22 +4688,71 @@ final class MainsUITests: XCTestCase {
         XCTAssertEqual(globalClose.frame.height, height, accuracy: 0.5)
         attachScreenshot(app, name: "Search controls above the keyboard")
         globalClose.tap()
+        XCTAssertTrue(globalInput.waitForNonExistence(timeout: 5))
+        forgetFixture(app)
+    }
 
+    func testProjectListUsesHomeComposerAndStartsChatsInPlace() async throws {
+        continueAfterFailure = false
+        let app = makeApplication()
+        pairTestComputer(app, code: "ios-test")
+        let input = app.textViews["homeMessageInput"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        let composer = app.descendants(matching: .any)["messageComposer"].firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        let restingSize = composer.frame.size
+        let homeTarget = app.buttons["chooseTarget"].label
+        let homeDraft = "Keep this draft on Home"
+        input.tap(); input.typeText(homeDraft)
+
+        openSidebar(app)
         let project = app.buttons["openProject-fixture-kitchen"]
         XCTAssertTrue(project.waitForExistence(timeout: 5))
         project.tap()
-        let projectInput = app.textFields["projectSearch"]
-        let newConversation = app.buttons["newConversation"]
-        XCTAssertTrue(projectInput.waitForExistence(timeout: 5))
-        XCTAssertEqual(newConversation.frame.height, height, accuracy: 0.5)
-        projectInput.tap()
-        let projectClose = app.buttons["closeProjectSearch"]
-        XCTAssertTrue(projectClose.waitForExistence(timeout: 5))
-        assertKeyboardVisible(app)
-        XCTAssertEqual(projectClose.frame.height, height, accuracy: 0.5)
-        attachScreenshot(app, name: "Project search controls above the keyboard")
-        projectClose.tap()
-        XCTAssertTrue(newConversation.waitForExistence(timeout: 5))
+        let title = app.staticTexts["pageTitle"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.label, "Kitchen Notes")
+        XCTAssertTrue(app.staticTexts["No chats in this project yet."].exists)
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        XCTAssertTrue((input.value as? String ?? "").isEmpty)
+        XCTAssertEqual(composer.frame.height, restingSize.height, accuracy: 0.5)
+        XCTAssertEqual(composer.frame.width, restingSize.width, accuracy: 0.5)
+        XCTAssertFalse(app.textFields["projectSearch"].exists)
+        XCTAssertFalse(app.buttons["newConversation"].exists)
+        attachScreenshot(app, name: "Project list with the home composer")
+
+        let prompt = "Plan dinner from this project"
+        input.tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["chooseModel"].waitForExistence(timeout: 5))
+        input.typeText(prompt)
+        assertComposerAboveKeyboard(app)
+        app.buttons["startConversation"].tap()
+        let consent = app.buttons["allowDataSharing"]
+        if consent.waitForExistence(timeout: 3) { consent.tap() }
+        assertConversationComposerAtBottom(app)
+        XCTAssertTrue(app.staticTexts[prompt].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["openSidebar"].exists)
+
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:18787/observations"))
+        let (data, _) = try await URLSession.shared.data(from: url)
+        let calls = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        let starts = calls.filter { $0["channel"] as? String == "runs:execute" }
+        XCTAssertEqual(starts.count, 1)
+        let arguments = try XCTUnwrap(starts.first?["args"] as? [[String: Any]])
+        XCTAssertEqual(arguments.first?["collectionId"] as? String, "fixture-kitchen")
+        XCTAssertEqual(arguments.first?["goal"] as? String, prompt)
+
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons["openSidebar"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["chooseTarget"].label, homeTarget)
+        XCTAssertEqual(input.value as? String, homeDraft)
+        openSidebar(app)
+        project.tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "conversation-", prompt))
+            .firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(input.label, "Start a run in Kitchen Notes")
+        XCTAssertTrue((input.value as? String ?? "").isEmpty)
         forgetFixture(app)
     }
 
@@ -4897,10 +4936,16 @@ final class MainsUITests: XCTestCase {
         let app = makeApplication()
         _ = pairFixture(app, code: "ios-test-workspace")
         chooseSidebarSpace("fixture-code", in: app)
+        let composer = app.descendants(matching: .any)["messageComposer"].firstMatch
+        if app.buttons["closeSidebar"].exists { app.buttons["closeSidebar"].tap() }
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        let restingSize = composer.frame.size
         openSidebar(app)
         app.buttons["workspace-fixture-workspace"].tap()
         let input = app.textViews["homeMessageInput"]
         XCTAssertTrue(input.waitForExistence(timeout: 5))
+        XCTAssertEqual(composer.frame.height, restingSize.height, accuracy: 0.5)
+        XCTAssertEqual(composer.frame.width, restingSize.width, accuracy: 0.5)
         XCTAssertFalse(app.textFields["workspaceSearch"].exists)
         let title = app.staticTexts["pageTitle"]
         XCTAssertTrue(title.exists)
@@ -4934,7 +4979,6 @@ final class MainsUITests: XCTestCase {
         XCTAssertTrue(title.waitForNonExistence(timeout: 5))
         XCTAssertFalse(list.exists)
         XCTAssertFalse(compactTitle.exists)
-        let composer = app.descendants(matching: .any)["messageComposer"].firstMatch
         let microphone = app.buttons["startDictation"]
         let send = app.buttons["startConversation"]
         XCTAssertTrue(microphone.exists)
@@ -5646,15 +5690,7 @@ final class MainsUITests: XCTestCase {
     }
 
     private func pairFixture(_ app: XCUIApplication, code: String, search: Bool = false, port: Int = 18787) -> XCUIElement {
-        prepareUnpaired(app)
-        app.buttons["scanPairingCode"].tap()
-        let field = app.textFields["pairingLink"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.tap()
-        field.typeText(fixtureLink(code, port: port))
-        app.buttons["reviewConnection"].tap()
-        let confirm = app.buttons["confirmPairing"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5)); confirm.tap()
+        pairTestComputer(app, code: code, port: port)
         openSidebar(app)
         if search {
             app.buttons["Search"].tap()
@@ -5666,6 +5702,18 @@ final class MainsUITests: XCTestCase {
         let conversation = app.buttons["conversation-fixture-run"]
         XCTAssertTrue(conversation.waitForExistence(timeout: 15))
         return conversation
+    }
+
+    private func pairTestComputer(_ app: XCUIApplication, code: String, port: Int = 18787) {
+        prepareUnpaired(app)
+        app.buttons["scanPairingCode"].tap()
+        let field = app.textFields["pairingLink"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(fixtureLink(code, port: port))
+        app.buttons["reviewConnection"].tap()
+        let confirm = app.buttons["confirmPairing"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5)); confirm.tap()
     }
 
     private func fixtureLink(_ code: String, port: Int = 18787) -> String {
