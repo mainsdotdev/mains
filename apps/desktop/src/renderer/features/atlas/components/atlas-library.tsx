@@ -557,7 +557,7 @@ export function AtlasLibrary({ accountId }: { accountId: string }) {
                 placeholder="Search"
                 value={searchValue}
                 onChange={(event) => setSearchValue(event.target.value)}
-                className="h-8 w-full rounded-full glass-input  pl-8 pr-3 text-xs "
+                className="h-8 w-full rounded-xl glass-input bg-primary-50 dark:bg-primary-900 pl-8 pr-3 text-xs "
               />
             </div>
             {type === "bookmark" ? (

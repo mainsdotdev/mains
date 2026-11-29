@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
+import { GLASS_EFFECTS_OFF_CLASS } from "@/lib/app-themes";
 import { browserAnnotationPrompt, browserAnnotationTheme } from "./browser-annotation";
 import type { ContextBrowserItem } from "./composer-context";
 
@@ -25,6 +26,7 @@ describe("browser annotations", () => {
     root.style.setProperty("--color-primary-900", "Canvas");
     root.style.setProperty("--color-primary-100", "CanvasText");
     root.style.setProperty("--color-accent", "Highlight");
+    root.style.setProperty("--glass-fill-input", "ButtonFace");
     const computedStyle = getComputedStyle;
     const readStyle = vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
       if (pseudo) return { background: (element as HTMLElement).style.getPropertyValue("--glass-outline-rim")
@@ -34,7 +36,7 @@ describe("browser annotations", () => {
     });
     try {
       expect(browserAnnotationTheme()).toMatchObject({
-        surface: "Canvas", foreground: "CanvasText", accent: "Highlight",
+        surface: "Canvas", inputSurface: "ButtonFace", foreground: "CanvasText", accent: "Highlight",
         glass: {
           outline: "radial-gradient(GrayText, transparent)",
           selectionOutline: "radial-gradient(Highlight, transparent)",
@@ -42,9 +44,15 @@ describe("browser annotations", () => {
         },
       });
       expect(root.querySelector(".glass-input")).toBeNull();
+      root.classList.add(GLASS_EFFECTS_OFF_CLASS);
+      readStyle.mockClear();
+      const flatTheme = browserAnnotationTheme();
+      expect(flatTheme.inputSurface).toBe("ButtonFace");
+      expect(flatTheme.glass).toBeUndefined();
+      expect(readStyle).toHaveBeenCalledExactlyOnceWith(root);
     } finally {
       readStyle.mockRestore();
-      root.classList.remove("dark");
+      root.classList.remove("dark", GLASS_EFFECTS_OFF_CLASS);
       root.removeAttribute("style");
     }
   });

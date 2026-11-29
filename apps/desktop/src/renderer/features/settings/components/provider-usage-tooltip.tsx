@@ -42,7 +42,7 @@ function ProviderUsageContent({
   const validRows = rows.filter((row) => Number.isFinite(row.usedPercent));
 
   return (
-    <div className="w-64 max-w-[calc(100vw-3rem)] space-y-3 whitespace-normal p-2">
+    <div className="w-64 max-w-[calc(100vw-3rem)] space-y-3 whitespace-normal p-3 dark:bg-primary-950 bg-primary-50 rounded-2xl">
       <div className="flex items-center justify-between gap-3">
         <Text as="span" size="xs" weight="medium">
           {name}

@@ -16,7 +16,7 @@ const sharedControlClasses =
 // owns no surface or layout styles so compact, inline, and embedded controls can
 // still share the semantic primitive without changing their visual treatment.
 const controlVariantClasses: Record<FormControlVariant, string> = {
-  default: "w-full rounded-xl glass-input px-3 py-2 text-sm",
+  default: "w-full rounded-xl dark:bg-primary-900 bg-primary-50 px-3 py-2 text-sm",
   bare: "",
 };
 const errorClasses = "[--glass-rim:var(--color-danger)]";

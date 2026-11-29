@@ -1,4 +1,5 @@
 import type { BrowserAnnotationTheme } from "../../../../shared/browser-annotation";
+import { GLASS_EFFECTS_OFF_CLASS } from "@/lib/app-themes";
 import type { ContextItem } from "./composer-context";
 
 export function browserAnnotationTheme(): BrowserAnnotationTheme {
@@ -7,7 +8,19 @@ export function browserAnnotationTheme(): BrowserAnnotationTheme {
   const style = getComputedStyle(root);
   const token = (name: string, fallback: string) =>
     style.getPropertyValue(name).trim() || fallback;
-  const accent = token("--color-accent", "Highlight");
+  const surface = token(dark ? "--color-primary-900" : "--color-primary-100", "Canvas");
+  const colors = {
+    surface,
+    inputSurface: token("--glass-fill-input", surface),
+    foreground: token(dark ? "--color-primary-100" : "--color-primary-900", "CanvasText"),
+    muted: token("--color-primary-500", "GrayText"),
+    border: token(dark ? "--color-primary-700" : "--color-primary-200", "GrayText"),
+    accent: token("--color-accent", "Highlight"),
+    accentForeground: token("--color-accent-foreground", "HighlightText"),
+    fontFamily: token("--font-sans", "system-ui, sans-serif"),
+  };
+  if (root.classList.contains(GLASS_EFFECTS_OFF_CLASS)) return colors;
+
   // The guest's shadow root cannot inherit our stylesheet. Resolve the real
   // utility paints here so their gradients and theme overrides stay in sync.
   const probe = document.createElement("span");
@@ -15,27 +28,16 @@ export function browserAnnotationTheme(): BrowserAnnotationTheme {
   probe.style.cssText = "position:fixed;visibility:hidden;pointer-events:none";
   probe.className = "glass-outline";
   root.appendChild(probe);
-  let glass: BrowserAnnotationTheme["glass"];
   try {
     const outline = getComputedStyle(probe, "::before").background;
-    probe.style.setProperty("--glass-outline-rim", accent);
+    probe.style.setProperty("--glass-outline-rim", colors.accent);
     const selectionOutline = getComputedStyle(probe, "::before").background;
     probe.className = "glass-input";
     const input = getComputedStyle(probe).background;
-    glass = { outline, selectionOutline, input };
+    return { ...colors, glass: { outline, selectionOutline, input } };
   } finally {
     probe.remove();
   }
-  return {
-    surface: token(dark ? "--color-primary-900" : "--color-primary-100", "Canvas"),
-    foreground: token(dark ? "--color-primary-100" : "--color-primary-900", "CanvasText"),
-    muted: token("--color-primary-500", "GrayText"),
-    border: token(dark ? "--color-primary-700" : "--color-primary-200", "GrayText"),
-    accent,
-    accentForeground: token("--color-accent-foreground", "HighlightText"),
-    fontFamily: token("--font-sans", "system-ui, sans-serif"),
-    glass,
-  };
 }
 
 /** An annotation's comment can be sent without typing a second prompt. */

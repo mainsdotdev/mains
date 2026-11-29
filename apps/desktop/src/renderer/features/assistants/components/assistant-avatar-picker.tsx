@@ -61,9 +61,9 @@ export function AssistantAvatarPicker({ avatar, seed, onChange, nameField, compa
         return <Button key={shape} ref={selected ? selectedButton : undefined} variant="bare" role="radio" aria-label={label} tooltip={label} tooltipPosition="bottom"
           tabIndex={shape === (selectedShape ?? shapes[0]) ? 0 : -1} aria-checked={selected}
           onClick={() => selectShape(shape)}
-          className={cn("flex shrink-0 items-center justify-center rounded-xl focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
+          className={cn("flex shrink-0 items-center justify-center rounded-xl focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
             compact ? "size-9" : "size-12",
-            selected ? "bg-primary-300/20 ring-1 ring-inset ring-primary-400/40 dark:bg-primary/10 dark:ring-primary/20" : "hover:bg-primary-300/20 dark:hover:bg-primary/5")}>
+            selected ? "bg-primary-300/20  dark:bg-primary/10 " : "hover:bg-primary-300/20 dark:hover:bg-primary/5")}>
           <AssistantRobotAvatar shape={shape} className={compact ? "size-8" : "size-10"} />
         </Button>;
       })}

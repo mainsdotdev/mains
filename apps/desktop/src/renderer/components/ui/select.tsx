@@ -11,6 +11,7 @@ import { createPortal } from "react-dom";
 import { useClickOutside } from "@/hooks/use-click-outside";
 import { isAppReady } from "@/lib/app-ready";
 import { useOverlayLifecycle } from "@/hooks/use-overlay-lifecycle";
+import { cn } from "@/lib/cn";
 import { restoreOverlayFocus } from "@/lib/overlay-lifecycle";
 import { Button } from "./button";
 import { focusNextFrom } from "./focus-navigation";
@@ -60,6 +61,10 @@ const OPTION_SIZE: Record<SelectSize, string> = {
 
 interface SelectBaseProps<T extends string = string> {
   id?: string;
+  /** Classes for the trigger button. */
+  className?: string;
+  /** Classes for the portaled dropdown surface. */
+  dropdownClassName?: string;
   options: SelectOption<T>[];
   placeholder?: string;
   title?: string;
@@ -101,6 +106,8 @@ export default function Select<T extends string = string>(
 ) {
   const {
     id,
+    className = "",
+    dropdownClassName,
     options,
     placeholder = "Select an option",
     title,
@@ -455,7 +462,7 @@ export default function Select<T extends string = string>(
         onKeyDown={handleTriggerKeyDown}
         className={`
           w-full ${TRIGGER_SIZE[size]}
-          glass-input
+          glass-outline border-[0.5px] border-transparent bg-(--glass-fill-input)
           pl-4.5 pr-2.5
           text-primary-900 dark:text-primary
           cursor-pointer
@@ -464,6 +471,7 @@ export default function Select<T extends string = string>(
           transition-[color,background-color,border-radius,box-shadow]
           focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2
           ${isOpen ? "rounded-t-xl shadow-lg" : "rounded-xl"}
+          ${className}
         `}
       >
         <div className="flex min-w-0 items-center gap-2">
@@ -510,13 +518,12 @@ export default function Select<T extends string = string>(
             data-animation-direction={animationDirection}
             onKeyDown={handleListboxKeyDown}
             onMouseDown={(event) => event.stopPropagation()}
-            className={`fixed z-(--z-modal-critical)
-              overflow-hidden rounded-b-xl border border-t-0 border-primary-950/10 shadow-lg dark:border-primary/10
+            className={cn(`fixed z-(--z-modal-critical)
+              overflow-hidden rounded-b-xl border border-t-0 border-primary-950/10 shadow-lg dark:border-primary/5
               ${animationDirection !== "origin"
                 ? `dropdown-vertical ${animateIn ? "animate-dropdown-vertical-in" : "dropdown-prewarm-vertical"}`
                 : animateIn ? "animate-dropdown-in" : "dropdown-prewarm"}
-              origin-top
-               bg-primary-50  dark:bg-primary-950`}
+              origin-top bg-primary-50 dark:bg-primary-950`, dropdownClassName)}
             style={{
               top: dropdownPosition.top,
               left: dropdownPosition.left,
@@ -583,7 +590,7 @@ export default function Select<T extends string = string>(
                     }
                     className={`
                       flex w-full cursor-pointer items-center px-3 text-left ${OPTION_SIZE[size]}
-                      ${props.multiple ? "gap-2 rounded-lg py-1.5" : "gap-1 rounded-[10px] py-1"}
+                      ${props.multiple ? "gap-2 rounded-lg py-1.5" : "gap-1 rounded-[10px] py-1.5"}
                       text-primary-900 transition-colors focus:outline-none dark:text-primary
                       hover:bg-primary-950/5 focus:bg-primary-950/5 dark:hover:bg-primary/5 dark:focus:bg-primary/5
                       ${isSelected || !props.multiple && isActive ? "bg-primary-950/5 dark:bg-primary/10" : isActive ? "bg-primary-950/5 dark:bg-primary/5" : ""}

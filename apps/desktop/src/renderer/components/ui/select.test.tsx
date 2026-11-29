@@ -25,6 +25,22 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("Select", () => {
+  it("lets callers override the trigger and portaled dropdown styles independently", () => {
+    render(<Select aria-label="Topic" value="react" onChange={vi.fn()} options={options}
+      className="bg-primary-100 rounded-2xl" dropdownClassName="bg-primary-200 dark:bg-primary-800 border-0" />);
+    const trigger = screen.getByRole("button", { name: "Topic" });
+    expect(trigger.classList.contains("bg-primary-100")).toBe(true);
+    expect(trigger.classList.contains("bg-(--glass-fill-input)")).toBe(false);
+    expect(trigger.classList.contains("rounded-2xl")).toBe(true);
+
+    fireEvent.click(trigger);
+    const dropdown = screen.getByRole("listbox").closest("[data-dropdown-portal]")!;
+    expect(dropdown.classList.contains("bg-primary-200")).toBe(true);
+    expect(dropdown.classList.contains("dark:bg-primary-800")).toBe(true);
+    expect(dropdown.classList.contains("dark:bg-primary-950")).toBe(false);
+    expect(trigger.classList.contains("bg-primary-200")).toBe(false);
+  });
+
   it("keeps single selection behavior and closes after choosing an option", () => {
     function Single() {
       const [value, setValue] = useState("react");

@@ -65,7 +65,7 @@ import {
 import { MODE_ICONS } from "@/lib/mode-icons";
 import { useKeyboardShortcut } from "@/providers/keyboard-shortcuts-provider";
 
-const COMMAND_SURFACE = "glass-command ring-1 ring-inset ring-primary-950/8 dark:ring-primary/8 glass-effects:backdrop-blur-sm";
+const COMMAND_SURFACE = "glass-card  ";
 
 type IconTone = "neutral" | "blue" | "purple" | "amber";
 

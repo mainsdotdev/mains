@@ -239,7 +239,7 @@ export default function WorkspaceItem({
 
   return (
     <SidebarItemHoverCard
-      className="relative group"
+      className="relative group "
       onHover={() => setHasHovered(true)}
       title={name}
       updatedAt={updatedAt}
