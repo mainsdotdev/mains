@@ -31,7 +31,7 @@ export function AssistantAssignmentCard({ task, assignee, openAssistant, initial
   const preview = plainActivityText((review?.result ?? task.result) || brief).replace(/\s+/g, " ");
 
   return (
-    <article aria-labelledby={titleId} className="glass-card min-w-0 rounded-2xl">
+    <article aria-labelledby={titleId} className="glass-card min-w-0 rounded-2xl p-1.5">
       <div className="p-1">
         <Button variant="bare" fullWidth aria-expanded={expanded} aria-controls={detailsId} aria-describedby={preview && !expanded ? previewId : undefined}
           onClick={() => setDisclosure(expanded ? "closed" : "open")}
@@ -80,7 +80,7 @@ export function AssistantAssignmentDetails({ task, openAssistant, showBrief = tr
 
   return <div className="min-w-0 space-y-2">
     {(result || evidence.length > 0) && (
-      <AssistantCardSection title="Report" emphasized>
+      <AssistantCardSection title="Report">
         <AssistantCardReport result={result} evidence={evidence} />
       </AssistantCardSection>
     )}

@@ -74,6 +74,8 @@ struct ConversationView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.mainPaneCovered) private var mainPaneCovered
+    @Environment(PromptHandoff.self) private var promptHandoff: PromptHandoff?
     private var expandedWorkspace: Bool { horizontalSizeClass == .regular && !dynamicTypeSize.isAccessibilitySize }
     @State private var outputPresence: (owner: Int, runID: String, available: Bool)?
     @State private var selectedFile: TurnFileSelection?
@@ -131,6 +133,10 @@ struct ConversationView: View {
         return run?.displayTitle ?? "Conversation"
     }
     private var pending: PendingMessage? { session.pendingMessage?.runID == runID ? session.pendingMessage : nil }
+    private var promptLaunch: PromptHandoff.Launch? {
+        guard let launch = promptHandoff?.launch, launch.runID == runID, launch.owner == session.ownership else { return nil }
+        return launch
+    }
     private var composerContext: ComposerContext? {
         if let run { return ComposerContext(run: run, mateName: conversationMate?.name) }
         #if MAINS_GPT_LIVE
@@ -343,6 +349,9 @@ struct ConversationView: View {
             } catch { /* Keep the last provider-confirmed summary on a transient read error. */ }
         }
         .onChange(of: draft.text) { _, _ in companion.focusConversation() }
+        .onChange(of: mainPaneCovered) { _, covered in
+            if covered, let launch = promptLaunch { promptHandoff?.finish(launch.id) }
+        }
         .onChange(of: focusedVoice) { _, focused in if focused { companion.close(); outputSelection = nil } }
         .onChange(of: session.ownership) { _, _ in
             companion.close(); outputSelection = nil; outputsSheet = false; presentedMateProfile = nil
@@ -353,6 +362,7 @@ struct ConversationView: View {
         }
         .modifier(ConversationActionPrompts(session: session, request: $conversationAction))
         .onDisappear {
+            if let launch = promptLaunch { promptHandoff?.finish(launch.id) }
             if selectedFile == nil && presentedMateProfile == nil && presentedMateTask == nil { session.leaveConversation(runID) }
         }
         .navigationDestination(item: $selectedFile) { selection in
@@ -487,6 +497,9 @@ struct ConversationView: View {
         }
         .background(alignment: .center) { KeyboardDismissBackground(color: Color(.systemBackground)) }
         .composerInset(composerFocused: composerFocused) { composerArea(editorExpanded: $0) }
+        .modifier(PromptHandoffOverlay(launch: focusedVoice || mainPaneCovered ? nil : promptLaunch) { id in
+            promptHandoff?.finish(id)
+        })
         .environment(\.mateChatTint, composerMate.map { MateRobotAssets.chatTint(for: $0.avatar) })
         .environment(\.solidChatNotices, true)
     }
@@ -744,15 +757,45 @@ struct ConversationView: View {
         }
     }
 
-    private func prepareSend() {
+    private func prepareSend(_ origin: CGRect?) {
         guard !archivedMate, let run, run.archivedReplyError == nil, owner == session.ownership,
               let backendID = session.pairing?.descriptor.backendId, !draft.isSending else { return }
         let queued = usesQueue
+        #if MAINS_GPT_LIVE
+        if ownsVoice && !run.isActive && queue.editingID == nil {
+            sendVoiceText()
+            return
+        }
+        #endif
         if !session.hasConsent(providerID: run.providerId) {
             consentQueuesMessage = queued; consentResumesQueue = false; consentForksConversation = false
             consent = ConsentContext(backendID: backendID, providerID: run.providerId, isDemo: session.isDemo)
-        } else { Task { await send(queued: queued) } }
+        } else { Task { await send(queued: queued, origin: origin) } }
     }
+
+    #if MAINS_GPT_LIVE
+    private func sendVoiceText() {
+        guard draft.attachments.isEmpty else {
+            draft.showFailure("End GPT Live to send the attached files.", title: "Couldn't send")
+            return
+        }
+        let text = ContextText(draft.text, skills: draft.contextSkills).readable
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        do {
+            let remainder = try session.sendVoiceText(text, runID: runID)
+            draft.contextSkills = []
+            draft.text = remainder
+            if remainder.isEmpty {
+                draft.dismissFailure()
+                acceptedCount += 1
+            } else {
+                draft.showFailure("The rest of your message is still in the text field.", title: "Message partly sent")
+            }
+        } catch {
+            draft.showFailure(error.localizedDescription, title: "Couldn't send")
+        }
+    }
+    #endif
 
     private func prepareQueueResume() {
         guard !archivedMate, let run, let backendID = session.pairing?.descriptor.backendId, owner == session.ownership else { return }
@@ -762,7 +805,7 @@ struct ConversationView: View {
         } else { Task { await session.resumeMessageQueue(runID) } }
     }
 
-    private func send(queued: Bool) async {
+    private func send(queued: Bool, origin: CGRect? = nil) async {
         guard !archivedMate, owner == session.ownership else { return }
         if queued {
             do { try session.submitQueuedDraft(runID); acceptedCount += 1 }
@@ -770,8 +813,10 @@ struct ConversationView: View {
             return
         }
         guard let submission = draft.begin() else { return }
+        let loadsLatest = session.transcript.page?.hasNewer == true
+        var launchID: String?
         do {
-            if session.transcript.page?.hasNewer == true {
+            if loadsLatest {
                 scroll.viewport.beginPage()
                 await session.loadHistory(direction: "latest")
                 guard session.viewingRunID == runID, session.historyError == nil,
@@ -782,11 +827,22 @@ struct ConversationView: View {
             } else { scroll.viewport.follow() }
             session.setHistoryFollowing(true)
             guard owner == session.ownership else { throw MainsError.changedBackend }
-            _ = try await session.send(submission.text, runID: runID, attachments: submission.attachments, contextSkills: submission.contextSkills, contextScope: submission.contextScope)
+            _ = try await session.send(submission.text, runID: runID, attachments: submission.attachments,
+                                       contextSkills: submission.contextSkills, contextScope: submission.contextScope) { pending in
+                guard session.viewingRunID == runID, !mainPaneCovered else { return }
+                if !loadsLatest, let origin {
+                    promptHandoff?.begin(origin: origin, pending: pending, owner: session.ownership)
+                    launchID = pending.id
+                }
+                if composerFocused, !draft.hasContent {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                }
+            }
             guard owner == session.ownership else { return }
             draft.accept(submission)
             acceptedCount += 1
         } catch {
+            if let launchID { promptHandoff?.finish(launchID) }
             guard owner == session.ownership else { return }
             if scroll.paging { scroll.viewport.finishPage(latestConfirmed: false) }
             draft.reject(submission, message: error.localizedDescription, uncertain: uncertain)

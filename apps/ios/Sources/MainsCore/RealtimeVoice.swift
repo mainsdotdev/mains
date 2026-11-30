@@ -201,6 +201,21 @@ public final class RealtimeVoiceController {
         muted.toggle(); call.media?.setMuted(muted || call.connectedFeedback != nil)
         if muted { inputLevel = 0 }
     }
+
+    /// Returns the text the data channel could not accept, so a retry cannot replay an accepted prefix.
+    func sendText(_ text: String, runID: String) throws -> String {
+        guard phase == .connected, self.runID == runID, let media = attempt?.media else {
+            throw MainsError.server("Wait for GPT Live to connect before sending.")
+        }
+        let chunks = Self.contextEvents(text, announce: false)
+        for (index, event) in chunks.enumerated() {
+            guard (try? media.send(event)) == true else {
+                if index == 0 { throw MainsError.server("GPT Live couldn't accept the message. Try again.") }
+                return chunks[index...].compactMap { $0["content"].array.first?["text"].string }.joined()
+            }
+        }
+        return ""
+    }
     func retire() {
         if let call = attempt { release(call) }
         attempt = nil; runID = nil; error = nil; phase = .idle

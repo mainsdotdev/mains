@@ -8,9 +8,15 @@ import Testing
     var onChannelOpen: (() -> Void)?
     var onLevels: ((Double, Double) -> Void)?
     var closed = false
+    var sendLimit: Int?
+    var sentEvents: [JSONValue] = []
     func offer() async throws -> String { "v=0\r\nfixture-offer" }
     func answer(_ sdp: String) async throws { onConnected?() }
-    func send(_ event: JSONValue) throws -> Bool { true }
+    func send(_ event: JSONValue) throws -> Bool {
+        if let sendLimit, sentEvents.count >= sendLimit { return false }
+        sentEvents.append(event)
+        return true
+    }
     func setMuted(_ muted: Bool) {}
     func close() { closed = true }
 }
@@ -85,6 +91,29 @@ import Testing
         try await eventually { session.isConnected }
         probe.runID = try #require(session.conversations.first { $0.providerId == "codex" && !$0.isActive && !$0.isArchived && $0.isReplica != true }?.id)
         return (session, backend, probe, media)
+    }
+
+    @Test @MainActor func typedTextUsesTheOwnedCallAndRetainsOnlyUnsentChunks() async throws {
+        let (session, backend, probe, media) = try await setup()
+        defer { try? session.forget(); backend.shutdown() }
+        session.grantConsent(providerID: "codex", backendID: DemoBackend.backendID)
+        await session.selectConversation(probe.runID)
+        await session.startVoice(runID: probe.runID)
+        try await eventually { session.voice.phase == .connected }
+
+        let prefix = String(repeating: "a", count: 499)
+        let tail = "İstanbul 🌍"
+        media.sendLimit = 1
+        #expect(try session.sendVoiceText(prefix + tail, runID: probe.runID) == tail)
+        #expect(media.sentEvents == RealtimeVoiceController.contextEvents(prefix, announce: false))
+        #expect(throws: MainsError.self) { try session.sendVoiceText(tail, runID: probe.runID) }
+        #expect(throws: MainsError.self) { try session.sendVoiceText(tail, runID: "other-chat") }
+
+        media.sendLimit = nil
+        #expect(try session.sendVoiceText(tail, runID: probe.runID).isEmpty)
+        #expect(media.sentEvents == RealtimeVoiceController.contextEvents(prefix + tail, announce: false))
+        #expect(session.voice.phase == .connected)
+        #expect(!probe.calls.contains { $0.channel == "runs:continue" || $0.channel == "runs:stopRealtime" })
     }
 
     @Test(arguments: [true, false]) @MainActor func mateListVoiceRequiresHostSupportAndStartsInTheSelectedMate(supportsMateVoice: Bool) async throws {

@@ -202,6 +202,12 @@ private final class ContextAttachment: NSTextAttachment {
 @MainActor final class ComposerEditorSelection {
     fileprivate weak var view: ComposerTextView?
 
+    var sendOrigin: CGRect? {
+        guard let view, let window = view.window, view.hasText, view.markedTextRange == nil else { return nil }
+        let frame = view.convert(view.bounds.inset(by: view.textContainerInset), to: window)
+        return frame.width > 0 && frame.height > 0 && frame.intersects(window.bounds) ? frame : nil
+    }
+
     var language: String? {
         guard let language = view?.textInputMode?.primaryLanguage, language != "emoji" else { return nil }
         return language

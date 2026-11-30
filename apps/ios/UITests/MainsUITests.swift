@@ -96,15 +96,18 @@ final class MainsUITests: XCTestCase {
         let close = app.buttons["homeCardCloseDraft"]
         let input = app.textViews["homeMessageInput"]
         let keyboard = app.keyboards.firstMatch
+        let target = app.buttons["chooseTarget"]
 
         func openCardDraft() {
             XCTAssertTrue(deck.waitForExistence(timeout: 15))
+            XCTAssertTrue(target.waitForExistence(timeout: 5))
             deck.tap()
             let action = app.buttons.matching(identifier: "Plan next steps").firstMatch
             XCTAssertTrue(action.waitForExistence(timeout: 5))
             action.tap()
             XCTAssertTrue(close.waitForExistence(timeout: 5))
             XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            XCTAssertTrue(target.waitForNonExistence(timeout: 5))
             XCTAssertTrue((input.value as? String)?.contains("https://linear.app/team/issue/TEAM-1") == true)
         }
 
@@ -113,6 +116,7 @@ final class MainsUITests: XCTestCase {
         XCTAssertTrue((input.value as? String)?.contains("Add a checklist.") == true)
         close.tap()
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(target.waitForExistence(timeout: 5))
         XCTAssertTrue(input.exists)
         XCTAssertEqual(input.value as? String ?? "", "")
 
@@ -2764,6 +2768,7 @@ final class MainsUITests: XCTestCase {
         let orb = app.buttons["voiceOrb"]
         let mute = app.buttons["muteVoice"]
         let end = app.buttons["endVoice"]
+        let send = app.buttons["sendMessage"]
         XCTAssertTrue(start.waitForExistence(timeout: 10))
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["newConversation"].exists)
@@ -2782,12 +2787,17 @@ final class MainsUITests: XCTestCase {
             XCTAssertEqual(input.frame.midY, attachment.frame.midY, accuracy: 1)
             XCTAssertLessThanOrEqual(input.frame.maxX, mute.frame.minX)
             XCTAssertLessThanOrEqual(mute.frame.maxX, end.frame.minX)
+            XCTAssertTrue(send.isHittable)
+            XCTAssertEqual(send.frame.midY, input.frame.midY, accuracy: 1)
+            XCTAssertLessThanOrEqual(send.frame.maxX, mute.frame.minX)
         }
 
         start.tap()
         waitForVoiceConnection(orb, minimumWidth: 180)
         XCTAssertEqual(orb.value as? String, "Focus, Water")
         checkCompactVoiceControls()
+        XCTAssertEqual(input.label, "Ask anything")
+        XCTAssertFalse(send.isEnabled)
         attachScreenshot(app, name: "GPT Live – compact Focus controls")
         input.tap()
         assertKeyboardVisible(app)
@@ -2797,6 +2807,7 @@ final class MainsUITests: XCTestCase {
         let draft = "Keep this written draft on a single line\nwhile the voice call is active."
         input.typeText(draft)
         checkCompactVoiceControls(keyboardVisible: true)
+        XCTAssertTrue(send.isEnabled)
         XCTAssertEqual(input.value as? String, draft)
         attachScreenshot(app, name: "GPT Live – compact Conversation controls")
         input.swipeRight(velocity: .slow)
@@ -2816,6 +2827,12 @@ final class MainsUITests: XCTestCase {
         XCTAssertEqual(orb.value as? String, "Focus, Water")
         checkCompactVoiceControls()
         XCTAssertEqual(input.value as? String, draft)
+        XCTAssertTrue(send.isEnabled)
+        send.tap()
+        XCTAssertEqual(input.value as? String, "")
+        XCTAssertFalse(send.isEnabled)
+        XCTAssertEqual(orb.value as? String, "Focus, Water")
+        XCTAssertTrue(mute.isEnabled)
         end.tap()
     }
 
@@ -5686,33 +5703,45 @@ final class MainsUITests: XCTestCase {
         XCTAssertEqual(message.value as? String, "Refuse this message")
 
         message.tap()
+        assertKeyboardVisible(app)
+        message.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
         message.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Refuse this message".count))
         message.typeText("Take your time")
+        XCTAssertEqual(message.value as? String, "Take your time")
         app.buttons["sendMessage"].tap()
         let stop = app.buttons["stopReply"]
         XCTAssertTrue(stop.waitForExistence(timeout: 10))
         message.tap(); message.typeText("My next thought stays here")
         let transcript = app.scrollViews["conversationTranscript"]
-        transcript.swipeDown()
         let latest = app.buttons["jumpToLatest"]
-        XCTAssertTrue(latest.waitForExistence(timeout: 5))
-        let anchor = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Earlier note")).allElementsBoundByIndex.first { $0.isHittable }
-        XCTAssertNotNil(anchor)
-        let before = anchor?.frame.minY
+        let earlierNotes = transcript.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Earlier note"))
+        func readEarlierMessages(needsVisibleNote: Bool = false) -> XCUIElement? {
+            // The first swipe can go toward dismissing the keyboard.
+            for attempt in 0...5 {
+                if latest.exists {
+                    guard needsVisibleNote else { return nil }
+                    if let note = earlierNotes.allElementsBoundByIndex.first(where: \.isHittable) { return note }
+                }
+                if attempt < 5 { transcript.swipeDown() }
+            }
+            XCTFail("Earlier messages should be visible with Jump to latest available")
+            return nil
+        }
+        let anchor = try XCTUnwrap(readEarlierMessages(needsVisibleNote: true))
+        let before = anchor.frame.minY
         stop.tap()
         let stopped = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: stop)
         let stoppedResult = await XCTWaiter.fulfillment(of: [stopped], timeout: 10)
         XCTAssertEqual(stoppedResult, .completed)
         XCTAssertTrue(latest.isHittable)
-        if let before, let anchor { XCTAssertEqual(anchor.frame.minY, before, accuracy: 8) }
+        XCTAssertEqual(anchor.frame.minY, before, accuracy: 8)
         XCTAssertEqual(message.value as? String, "My next thought stays here")
         attachScreenshot(app, name: "Native chat – reading while reply stops")
         // Sending from a frozen history window must first confirm the latest page.
         app.buttons["sendMessage"].tap()
         XCTAssertTrue(app.staticTexts["Native reply delivered."].waitForExistence(timeout: 15))
         message.tap(); message.typeText("My next thought stays here")
-        transcript.swipeDown()
-        XCTAssertTrue(latest.waitForExistence(timeout: 5))
+        _ = readEarlierMessages()
         latest.tap()
         XCTAssertTrue(app.staticTexts["Native reply delivered."].isHittable)
         attachScreenshot(app, name: "Native chat – latest reply and new draft")
@@ -5871,6 +5900,29 @@ final class MainsUITests: XCTestCase {
         app.buttons["startConversation"].tap()
         assertConversationComposerAtBottom(app)
         XCTAssertTrue(app.staticTexts["Native reply delivered."].waitForExistence(timeout: 15))
+
+        let followUp = app.textViews["messageInput"]
+        let send = app.buttons["sendMessage"]
+        let transcript = app.scrollViews["conversationTranscript"]
+        let keyboard = app.keyboards.firstMatch
+        let replies = transcript.staticTexts.matching(NSPredicate(format: "label == %@", "Native reply delivered."))
+        XCTAssertEqual(transcript.staticTexts.matching(NSPredicate(format: "label == %@", "Start a native conversation")).count, 1)
+        for (index, text) in ["Sent with the keyboard open", "Sent with the keyboard closed"].enumerated() {
+            followUp.tap(); followUp.typeText(text)
+            assertKeyboardVisible(app)
+            if index == 1 {
+                app.coordinate(withNormalizedOffset: .zero).withOffset(
+                    CGVector(dx: 25, dy: followUp.frame.minY - app.frame.minY - 55)).tap()
+                XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+            }
+            XCTAssertTrue(send.isEnabled)
+            send.tap()
+            assertConversationComposerAtBottom(app)
+            let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in replies.count == index + 2 }, object: app)
+            XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 12), .completed)
+            XCTAssertEqual(transcript.staticTexts.matching(NSPredicate(format: "label == %@", text)).count, 1)
+            XCTAssertEqual(followUp.value as? String, "")
+        }
 
         // Leave the installed app ready for the developer's real pairing.
         forgetFixture(app)

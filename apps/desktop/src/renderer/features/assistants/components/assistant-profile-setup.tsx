@@ -179,7 +179,7 @@ export function AssistantProfileSetupCard({ accountId, welcome, onRetry, busy, a
                   event.preventDefault();
                   if (!event.repeat) event.currentTarget.form?.requestSubmit();
                 }}
-                onChange={event => setAnswer({ step, text: event.target.value })} className="w-full" />
+                onChange={event => setAnswer({ step, text: event.target.value })} className="dark:bg-primary/8" />
               <Button variant="primary" type="submit" disabled={disabled || !answerText.trim()}
                 aria-keyshortcuts={usesCommand ? "Meta+Enter" : "Control+Enter"} className="inline-flex gap-2">
                 Send

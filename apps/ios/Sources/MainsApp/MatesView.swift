@@ -1359,7 +1359,7 @@ struct MateView: View {
             }
             MessageComposer(session: session, context: ComposerContext(mate: mate), draft: draft,
                 canSend: session.isConnected && !session.sending && session.pendingMessage?.status != .uncertain && !draft.isSending,
-                model: {}, options: {}, send: { withConsent(mate) { Task { await send(mate) } } },
+                model: {}, options: {}, send: { _ in withConsent(mate) { Task { await send(mate) } } },
                 focusChanged: focusChanged)
         }.padding(.bottom, 8)
     }

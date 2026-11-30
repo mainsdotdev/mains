@@ -8,7 +8,9 @@ export const HOME_CARD_MAX_SELECTED_SOURCES = 5;
 export const HOME_CARD_PER_SOURCE_LIMIT = 3;
 export const HOME_CARD_DISPLAY_LIMIT = 3;
 export const HOME_CARD_REFRESH_HOURS = [6, 12, 18, 22] as const;
-export const HOME_CARD_SUPPORTED_PLUGINS = ["linear", "gmail", "google-calendar", "outlook-calendar", "asana", "github"] as const;
+export const HOME_CARD_SUPPORTED_PLUGINS = [
+  "linear", "gmail", "google-calendar", "outlook-calendar", "asana", "github", "slack", "outlook-email",
+] as const;
 export type HomeCardPlugin = typeof HOME_CARD_SUPPORTED_PLUGINS[number];
 export const HOME_CARD_IMAGE_MAX_BYTES = 128 * 1024;
 export const HOME_CARD_IMAGE_MAX_SIDE = 256;

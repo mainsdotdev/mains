@@ -141,7 +141,7 @@ struct MessageComposer: View {
     var collapsesWhenUnfocused = false
     let model: () -> Void
     let options: () -> Void
-    let send: () -> Void
+    let send: (CGRect?) -> Void
     var focusChanged: ((Bool) -> Void)? = nil
     var focusRequest: Bool? = nil
     #if MAINS_GPT_LIVE
@@ -420,7 +420,7 @@ struct MessageComposer: View {
         let showsMeter = compact && dictating
         return ContextTextEditor(text: Binding(get: { dictatedText ?? draft.text }, set: { if !dictating { draft.text = $0 } }),
             skills: $draft.contextSkills, scope: contextScope, focused: $focused,
-            placeholder: ownsVoice ? "Ask Codex" : context.placeholder,
+            placeholder: ownsVoice ? "Ask anything" : context.placeholder,
             identifier: context.runID == nil ? "homeMessageInput" : "messageInput",
             fillsHeight: editorExpanded, reservedTrailingWidth: expandButtonSpace,
             compactRowHeight: usesCompactLayout ? Self.compactControlHeight : nil,
@@ -494,26 +494,29 @@ struct MessageComposer: View {
 
     private var voiceBlocksSending: Bool {
         #if MAINS_GPT_LIVE
-        session.pendingVoiceConversation != nil || ownsVoice && !active
+        session.pendingVoiceConversation != nil || ownsVoice && session.voice.phase != .connected
         #else
         false
         #endif
     }
 
     private var sendMessageButton: some View {
-        ComposerSendButton(providerID: context.providerId, sending: draft.isSending) {
+        let disabled = !canSend || draft.isSending || context.saving(session) || !hasVisibleContent || voiceBlocksSending ||
+            stopping || (active && !canSendDuringRun) || (dictating && dictation.phase == .finishing)
+        return ComposerSendButton(providerID: context.providerId, sending: draft.isSending) {
             if dictating { finishDictation(sendAfter: true) }
             else { submitMessage() }
         }
-        .disabled(!canSend || draft.isSending || context.saving(session) || !hasVisibleContent || voiceBlocksSending ||
-                  stopping || (active && !canSendDuringRun) || (dictating && dictation.phase == .finishing))
+        .disabled(disabled)
+        .opacity(ownsVoice && disabled && !draft.isSending ? 0.45 : 1)
         .accessibilityLabel(draft.isSending ? "Sending message" : sendLabel ?? "Send message")
         .accessibilityIdentifier(context.runID == nil ? "startConversation" : "sendMessage")
     }
 
     private func submitMessage() {
+        let origin = reduceMotion ? nil : editorSelection.sendOrigin
         expansion?.wrappedValue = false
-        send()
+        send(origin)
     }
 
     @ViewBuilder private var composerLeadingAction: some View {
@@ -646,7 +649,7 @@ struct MessageComposer: View {
     @ViewBuilder private func composerActions() -> some View {
         #if MAINS_GPT_LIVE
         if ownsVoice {
-            if session.voice.phase == .connected && !stopping && active && canSendDuringRun && draft.hasContent {
+            if context.runID != nil {
                 sendMessageButton
             }
         } else {

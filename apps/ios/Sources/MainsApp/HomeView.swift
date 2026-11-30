@@ -789,7 +789,9 @@ struct HomeComposerArea: View {
     let focusRequest: Bool?
     let isCurrent: () -> Bool
     let onCreated: (String) -> Void
+    private let isCardDraft: Bool
     @Bindable private var draft: ConversationDraft
+    @Environment(PromptHandoff.self) private var promptHandoff: PromptHandoff?
     private var target: HomeTarget { session.homeTargets[space.id] ?? HomeTarget() }
     private var workspaceID: String? { fixedWorkspace?.id ?? target.workspaceID }
     private var workspace: Workspace? { session.workspaces.first { $0.id == workspaceID && $0.isReplica != true } }
@@ -810,6 +812,7 @@ struct HomeComposerArea: View {
         self.onWorkspaceRequired = onWorkspaceRequired
         self.fixedWorkspace = fixedWorkspace; self.fixedProject = fixedProject
         self.focusChanged = focusChanged; self.focusRequest = focusRequest; self.isCurrent = isCurrent; self.onCreated = onCreated
+        isCardDraft = cardDraft != nil
         if let cardDraft {
             draft = cardDraft
         } else if let fixedProject {
@@ -873,7 +876,7 @@ struct HomeComposerArea: View {
                         Button("Dismiss") { draft.dismissFailure() }
                     }
                 }
-                if !hasFixedTarget {
+                if !hasFixedTarget && !isCardDraft {
                     Button { targetPicker = true } label: {
                         HStack(spacing: 8) {
                             if space.mode == "developer" {
@@ -904,13 +907,13 @@ struct HomeComposerArea: View {
             }
         }
     }
-    private func prepareSend() {
+    private func prepareSend(_ origin: CGRect?) {
         guard ready, isCurrent(), let backendID = session.pairing?.descriptor.backendId else { return }
         guard validateTarget() else { return }
         if !session.hasConsent(providerID: space.providerId) { consent = ConsentContext(backendID: backendID, providerID: space.providerId, isDemo: session.isDemo) }
-        else { Task { await send() } }
+        else { Task { await send(origin: origin) } }
     }
-    private func send() async {
+    private func send(origin: CGRect? = nil) async {
         guard ready, isCurrent(), session.selectedSpaceID == space.id, validateTarget(), let submission = draft.begin() else { return }
         let owner = session.ownership
         let settings = session.settings(for: space)
@@ -921,6 +924,9 @@ struct HomeComposerArea: View {
             guard owner == session.ownership else { return }
             draft.accept(submission)
             if isCurrent(), session.selectedSpaceID == space.id {
+                if let origin, let pending = session.pendingMessage, pending.runID == id {
+                    promptHandoff?.begin(origin: origin, pending: pending, owner: owner)
+                }
                 draft.transfer(to: session.draft(for: id))
                 onCreated(id)
             }

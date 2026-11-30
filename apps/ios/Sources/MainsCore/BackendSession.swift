@@ -528,6 +528,11 @@ public final class BackendSession {
         }
     }
 
+    func sendVoiceText(_ text: String, runID: String) throws -> String {
+        guard viewingRunID == runID, isConnected, hasConsent(providerID: "codex") else { throw MainsError.changedBackend }
+        return try voice.sendText(text, runID: runID)
+    }
+
     public func checkVoiceConversation() async throws -> String {
         guard let pending = pendingVoiceConversation, pending.uncertain, !checkingVoiceConversation else { throw MainsError.invalidReply }
         checkingVoiceConversation = true
@@ -2493,7 +2498,8 @@ public final class BackendSession {
     public func send(_ text: String, runID: String? = nil, spaceID: String? = nil, workspaceID: String? = nil,
                      collectionID: String? = nil, settings: ComposerSettings? = nil, attachments: [PromptAttachment] = [],
                      contextSkills: [ContextSkill] = [], contextScope: ContextScope? = nil, steering: Bool = false, queuedInputID: String? = nil,
-                     mate: Mate? = nil, useMateWelcome: Bool = false) async throws -> String {
+                     mate: Mate? = nil, useMateWelcome: Bool = false,
+                     onPending: ((PendingMessage) -> Void)? = nil) async throws -> String {
         #if MAINS_GPT_LIVE || SWIFT_PACKAGE
         guard pendingVoiceConversation == nil else { throw MainsError.server("Check the unconfirmed voice conversation before sending.") }
         guard voice.runID != runID || !voice.ownsCall || voice.phase == .connected && conversations.first(where: { $0.id == runID })?.isActive == true else {
@@ -2609,6 +2615,7 @@ public final class BackendSession {
                                      backendID: pairing.descriptor.backendId, owner: pairingOwner,
                                      previousArtifactID: transcript.page?.artifacts.map(\.id).max() ?? 0, attachments: attachments, contextSkills: attached, queueInputID: queuedInputID)
         pendingMessage = attempt
+        onPending?(attempt)
         return try await deliver(attempt)
     }
 

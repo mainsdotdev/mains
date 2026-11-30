@@ -148,3 +148,56 @@ it("uses Asana's standard task lookup and projects only open tasks", async () =>
   expect(projectHomeCards(target.id, { content: [], structuredContent: { data: [task, { ...task, gid: "2", completed: true }] } }))
     .toMatchObject([{ id: "1", title: "Review handoff", summary: "Check the draft · 2026-11-30" }]);
 });
+
+it("reads Slack and Outlook Email through their installed, callable, read-only tools", async () => {
+  const slack = owner("slack", "slack-app");
+  const outlook = owner("outlook-email", "outlook-app");
+  const slackTool = { ...readTool("slack.slack_search_context", "slack-app"), inputSchema: {
+    type: "object", required: ["query"], properties: { query: { type: "string" }, content_types: { type: "array" },
+      include_bots: { type: "boolean" }, include_context_messages: { type: "boolean" } },
+  } };
+  const recentTool = { ...readTool("microsoft_outlook_email.get_recent_emails", "outlook-app"), inputSchema: {
+    type: "object", properties: { limit: { type: "integer" } },
+  } };
+  const inboxTool = { ...readTool("microsoft_outlook_email.list_messages", "outlook-app"), inputSchema: {
+    type: "object", properties: { folder_id: { type: "string" }, top: { type: "integer" } },
+  } };
+  const now = new Date("2026-11-29T12:00:00Z");
+  const inventory = inventoryFor({ slackTool, recentTool, inboxTool, write: readTool("slack.send_message", "slack-app", false) });
+  const both = new Set(["slack-app", "outlook-app"]);
+  expect(connectedHomeCardTargets(inventory, [slack, outlook], new Set(), now).size).toBe(0);
+  expect(connectedHomeCardTargets(inventory, [owner("notion", "slack-app")], both, now).size).toBe(0);
+  expect(connectedHomeCardTargets(inventory, [{ ...slack, plugin: { ...slack.plugin, installed: false } }], both, now).size).toBe(0);
+  expect(connectedHomeCardTargets(inventoryFor({ write: readTool("slack.search", "slack-app", false) }), [slack], both, now).size).toBe(0);
+  const targets = connectedHomeCardTargets(inventory, [slack, outlook], both, now);
+  const [slackTarget, outlookTarget] = targets.values();
+  expect(slackTarget).toMatchObject({ plugin: "slack", tool: slackTool.name, args: { query: "to:me after:2026-11-22",
+    content_types: ["messages"], include_bots: false, include_context_messages: false } });
+  expect(outlookTarget).toMatchObject({ plugin: "outlook-email", tool: inboxTool.name, args: { folder_id: "inbox", top: 12 } });
+
+  const slackMessage = { author_name: "Sam", content: "Could you check the handoff?", permalink: "https://team.slack.com/archives/D1/p123" };
+  const mail = { subject: "Review launch timing", webLink: "https://outlook.office.com/mail/deeplink/read/1", bodyPreview: "Please confirm Friday." };
+  const sendRequest = vi.fn(async (method: string, params: { tool?: string }) => {
+    if (method === "thread/start") return { thread: { id: "temporary" } };
+    if (method === "thread/unsubscribe") return {};
+    if (params.tool === slackTool.name) return { content: [], structuredContent: { results: { messages: [
+      slackMessage, { ...slackMessage, permalink: `${slackMessage.permalink}?thread_ts=123` },
+      { ...slackMessage, permalink: "https://slack.com.example.com/archives/D1/p2" },
+      { ...slackMessage, permalink: "https://team.slack.com/archives/D1/p3", is_author_bot: true },
+    ] } } };
+    return { content: [], structuredContent: { value: [
+      { ...mail, id: "unread", isRead: false, webLink: "https://outlook.live.com/mail/deeplink/read/2" },
+      { ...mail, id: "flagged", isRead: true, flag: { flagStatus: "flagged" }, body: "Full mail is private" },
+      { ...mail, id: "read", isRead: true },
+      { ...mail, id: "other-host", isRead: false, webLink: "https://example.com/mail/deeplink/read/1" },
+    ] } };
+  });
+  const cards = await readCodexHomeCards(async () => ({ sendRequest } as unknown as CodexAppServer), async () => targets,
+    () => true, [slackTarget.id, outlookTarget.id]);
+  expect(cards[slackTarget.id]?.cards).toMatchObject([{ title: "Sam", summary: "Could you check the handoff?", url: slackMessage.permalink }]);
+  expect(cards[outlookTarget.id]?.cards).toMatchObject([
+    { id: "flagged", summary: "Please confirm Friday. · Flagged for follow-up" },
+    { id: "unread", summary: "Please confirm Friday. · Unread" },
+  ]);
+  expect(sendRequest.mock.calls.map(([, params]) => params.tool).filter(Boolean)).toEqual([slackTool.name, inboxTool.name]);
+});

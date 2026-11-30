@@ -60,6 +60,7 @@ struct VoiceAppearancePreview: View {
 
     private func startVoice(_ runID: String) async {
         guard let run = session.conversations.first(where: { $0.id == runID }) else { return }
+        session.grantConsent(providerID: "codex", backendID: DemoBackend.backendID)
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         await session.voice.start(label: run.displayTitle) {
             RealtimeVoiceSignaling(runID: run.id, start: { _, id in

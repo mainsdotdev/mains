@@ -37,6 +37,7 @@ struct AppShell: View {
     @State private var newMateDraft = NewMateDraft()
     @State private var homeRunID: String?
     @State private var targetChat: TargetChat?
+    @State private var promptHandoff = PromptHandoff()
     @State private var drawerOpen = false
     @State private var drag: CGFloat = 0
     @GestureState private var closingDragActive = false
@@ -180,6 +181,7 @@ struct AppShell: View {
                         }
                         .safeAreaPadding(.top, AppNavigationStyle.topInset)
                         .environment(\.mainPaneCovered, mainPaneCovered)
+                        .environment(promptHandoff)
                         #if MAINS_GPT_LIVE
                         .environment(\.voiceSurfaceVisible, !mainPaneCovered)
                         #endif

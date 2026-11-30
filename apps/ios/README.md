@@ -47,7 +47,8 @@ load from protected local storage, including offline.
 In **Mains Desktop → Settings → Codex → iPhone Home Cards** or iPhone
 **Settings → Home Cards → Codex**, choose a Codex model and up to five installed,
 connected plugins, then enable preparation. Both screens edit the computer's settings.
-The catalog supports Linear, Gmail, Google Calendar, Outlook Calendar, Asana, and GitHub.
+The catalog supports Linear, Gmail, Google Calendar, Outlook Calendar, Asana,
+GitHub, Slack, and Outlook Email.
 You can also choose the card language. The computer checks the current window
 once, starting at 06:00, 12:00, 18:00, or 22:00 in its system time zone.
 When it starts or wakes, it checks the current window. The last

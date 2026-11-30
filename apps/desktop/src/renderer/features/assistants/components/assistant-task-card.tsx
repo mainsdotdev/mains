@@ -57,7 +57,7 @@ export function AssistantTaskCard({ assignmentId, runId }: { assignmentId: strin
 
   return (
     <article aria-label={`${name} task`} className="my-2 flex w-full min-w-0 max-w-transcript-bubble flex-col gap-2 text-primary-900 dark:text-primary-100">
-      <div className="glass-card rounded-transcript-bubble">
+      <div className="glass-card rounded-transcript-bubble p-1.5">
         <div className="p-1.5">
           <Button variant="bare" aria-expanded={expanded} aria-controls={detailsId}
             onClick={() => setDisclosure({ taskKey, expanded: !expanded })}
@@ -84,7 +84,7 @@ export function AssistantTaskCard({ assignmentId, runId }: { assignmentId: strin
           <div className="min-h-0 overflow-hidden">
             {hasOpened && <div className="space-y-2 px-2.5 pb-2.5 pt-0.5">
               {taskError && !errorInActivity && <ErrorText role="alert" size="xs" className="wrap-anywhere px-2.5 py-1.5">{taskError}</ErrorText>}
-              {(result || evidence.length > 0) && <AssistantCardSection title="Report" label="Task report" status={reportActivity && deliveryLabels[reportActivity.deliveryStatus]} emphasized>
+              {(result || evidence.length > 0) && <AssistantCardSection title="Report" label="Task report" status={reportActivity && deliveryLabels[reportActivity.deliveryStatus]}>
                 <AssistantCardReport result={result} evidence={evidence} />
                 {reportActivity?.error && <ErrorText size="xs" className="wrap-anywhere">{errorText(reportActivity.error)}</ErrorText>}
               </AssistantCardSection>}
@@ -97,14 +97,13 @@ export function AssistantTaskCard({ assignmentId, runId }: { assignmentId: strin
               {review?.focus && <AssistantCardSection title="Review focus">
                 <Text size="s" tone="secondary" className="whitespace-pre-wrap wrap-anywhere">{review.focus}</Text>
               </AssistantCardSection>}
-              {!review && task.prompt && !requestInActivity && <AssistantCardSection title="Task request" emphasized>
+              {!review && task.prompt && !requestInActivity && <AssistantCardSection title="Task request">
                 <Text size="s" tone="secondary" className="whitespace-pre-wrap wrap-anywhere">{task.prompt}</Text>
               </AssistantCardSection>}
               {!!activityRows.length && <ol aria-label="Task activity" className="space-y-2">
                 {activityRows.map(item => {
                   const showMessage = item.kind !== "result" || item.content !== task.result;
-                  return <AssistantCardSection key={item.id} as="li" title={activityLabels[item.kind]} status={deliveryLabels[item.deliveryStatus]}
-                    emphasized={item.kind === "request" || item.kind === "result"}>
+                  return <AssistantCardSection key={item.id} as="li" title={activityLabels[item.kind]} status={deliveryLabels[item.deliveryStatus]}>
                     {(showMessage || item.error) ? <>
                       {showMessage && <AgentMarkdown className="wrap-anywhere text-s [&>.document-paragraph]:leading-relaxed">{item.kind === "status" ? errorText(item.content) : item.kind === "result" && review ? review.formatText(item.content) : item.content}</AgentMarkdown>}
                       {item.error && <ErrorText size="xs" className="wrap-anywhere">{errorText(item.error)}</ErrorText>}

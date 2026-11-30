@@ -25,6 +25,7 @@ struct ChatMessage: View {
     var fullText: String? = nil
     @Environment(\.openVoiceConversation) private var openVoiceConversation
     @Environment(\.mateChatTint) private var mateTint
+    @Environment(\.promptHandoffRowID) private var promptHandoffRowID
     @Environment(ActionToast.self) private var actionToast: ActionToast?
     private var isPreview: Bool { row.deferredArtifactID != nil && fullText == nil }
     var body: some View {
@@ -34,7 +35,8 @@ struct ChatMessage: View {
                 if !row.pendingAttachments.isEmpty { PendingPromptAttachments(attachments: row.pendingAttachments) }
                 else if !row.media.isEmpty { ChatMediaGallery(session: session, media: row.media, prompt: true) }
                 if !row.text.isEmpty {
-                    PromptBubble(text: row.text, skills: row.contextSkills, fill: Provider.accent(providerID))
+                    PromptBubble(text: row.text, skills: row.contextSkills, fill: Provider.accent(providerID),
+                                 isHandoffDestination: row.id == promptHandoffRowID)
                         .accessibilityIdentifier(row.id)
                 }
                 if row.delivery == .uncertain {
@@ -278,17 +280,140 @@ struct PromptBubble: View {
     let text: String
     let skills: [ContextSkill]
     let fill: Color
+    var isHandoffDestination = false
     @Environment(\.mateChatTint) private var mateTint
     @Environment(\.colorScheme) private var colorScheme
+    static let horizontalPadding: CGFloat = 16
+    static let verticalPadding: CGFloat = 12
+    static let cornerRadius: CGFloat = 22
 
     var body: some View {
         let dark = colorScheme == .dark
         let ink = mateTint?.mix(with: dark ? .white : .black, by: dark ? 0.12 : 0.60, in: .device) ?? .white
         let surface = mateTint?.mix(with: dark ? .black : .white, by: dark ? 0.78 : 0.84, in: .device) ?? fill
-        InlineContextText(text: text, skills: skills, ink: ink).textSelection(.enabled).font(.body).lineSpacing(3)
-            .padding(.horizontal, 16).padding(.vertical, 12)
-            .background(surface, in: .rect(cornerRadius: 22))
+        Self.label(text: text, skills: skills, ink: ink).textSelection(.enabled)
+            .background(surface, in: .rect(cornerRadius: Self.cornerRadius))
+            .opacity(isHandoffDestination ? 0 : 1)
+            .anchorPreference(key: PromptHandoffDestinationKey.self, value: .bounds) { bounds in
+                isHandoffDestination ? PromptHandoffDestination(bounds: bounds, text: text, skills: skills, ink: ink, fill: surface) : nil
+            }
             .padding(.leading, 56)
+    }
+
+    static func label(text: String, skills: [ContextSkill], ink: Color) -> some View {
+        InlineContextText(text: text, skills: skills, ink: ink).font(.body).lineSpacing(3)
+            .padding(.horizontal, horizontalPadding).padding(.vertical, verticalPadding)
+    }
+}
+
+/// Only a composer send can launch a flight. Both transcript copies already share the pending row ID.
+@MainActor @Observable
+final class PromptHandoff {
+    struct Launch: Identifiable {
+        let id: String
+        let runID: String
+        let owner: Int
+        let origin: CGRect
+        var rowID: String { "pending:" + id }
+    }
+
+    private(set) var launch: Launch?
+
+    func begin(origin: CGRect, pending: PendingMessage, owner: Int) {
+        guard let runID = pending.runID, !pending.text.isEmpty, !pending.isQueueOwned, !pending.isSteering else { return }
+        launch = Launch(id: pending.id, runID: runID, owner: owner, origin: origin)
+        // The destination may never mount if the reader is covered or navigation changes.
+        Task { [weak self, id = pending.id] in
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            self?.finish(id)
+        }
+    }
+
+    func finish(_ id: String) {
+        if launch?.id == id { launch = nil }
+    }
+}
+
+private extension EnvironmentValues {
+    @Entry var promptHandoffRowID: String? = nil
+}
+
+private struct PromptHandoffDestination {
+    let bounds: Anchor<CGRect>
+    let text: String
+    let skills: [ContextSkill]
+    let ink: Color
+    let fill: Color
+}
+
+private struct PromptHandoffDestinationKey: PreferenceKey {
+    static let defaultValue: PromptHandoffDestination? = nil
+    static func reduce(value: inout PromptHandoffDestination?, nextValue: () -> PromptHandoffDestination?) {
+        if let destination = nextValue() { value = destination }
+    }
+}
+
+struct PromptHandoffOverlay: ViewModifier {
+    #if DEBUG && targetEnvironment(simulator)
+    @ObserveHotReload private var hotReload
+    #endif
+    let launch: PromptHandoff.Launch?
+    let finished: (String) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.conversationPaneVisible) private var paneVisible
+
+    func body(content: Content) -> some View {
+        let active = paneVisible && !reduceMotion ? launch : nil
+        content.environment(\.promptHandoffRowID, active?.rowID)
+            .overlayPreferenceValue(PromptHandoffDestinationKey.self) { destination in
+                if let active, let destination {
+                    PromptHandoffFlight(launch: active, destination: destination, finished: finished)
+                        .id(active.id)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+}
+
+private struct PromptHandoffFlight: View {
+    #if DEBUG && targetEnvironment(simulator)
+    @ObserveHotReload private var hotReload
+    #endif
+    private static let duration = 0.42
+    let launch: PromptHandoff.Launch
+    let destination: PromptHandoffDestination
+    let finished: (String) -> Void
+    @State private var start = Date()
+
+    var body: some View {
+        GeometryReader { geometry in
+            let origin = geometry.frame(in: .global).origin
+            let from = launch.origin.offsetBy(dx: -origin.x, dy: -origin.y)
+                .insetBy(dx: -PromptBubble.horizontalPadding, dy: -PromptBubble.verticalPadding)
+            // Keep the landing anchored to the row as the keyboard and transcript move.
+            let to = geometry[destination.bounds]
+            TimelineView(.animation) { timeline in
+                let time = min(1, max(0, timeline.date.timeIntervalSince(start) / Self.duration))
+                let remaining = 1 - time
+                let progress = 1 - remaining * remaining * remaining
+                let fill = min(1, max(0, (time - 0.28) / 0.55))
+                let frame = CGRect(x: from.minX + (to.minX - from.minX) * progress,
+                                   y: from.minY + (to.minY - from.minY) * progress,
+                                   width: from.width + (to.width - from.width) * progress,
+                                   height: from.height + (to.height - from.height) * progress)
+                PromptBubble.label(text: destination.text, skills: destination.skills,
+                                   ink: Color.primary.mix(with: destination.ink, by: fill, in: .device))
+                    .frame(width: frame.width, height: frame.height, alignment: .topLeading)
+                    .clipped()
+                    .background(destination.fill.opacity(fill), in: .rect(cornerRadius: PromptBubble.cornerRadius))
+                    .position(x: frame.midX, y: frame.midY)
+            }
+        }
+        .task {
+            do { try await Task.sleep(for: .seconds(Self.duration)) } catch { return }
+            finished(launch.id)
+        }
     }
 }
 
