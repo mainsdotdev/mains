@@ -58,7 +58,7 @@ This is the independent SwiftUI iPhone app, targeting iOS 26 and later. Use nati
 Run from `apps/ios`:
 
 ```sh
-swift test
+xcrun swift test
 xcodebuild -project Mains.xcodeproj -scheme Mains -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
 

@@ -269,12 +269,12 @@ npm run beta:check
 npm run beta
 ```
 
-`beta:check` checks the local version settings, key file, selected Xcode 26+ and
-presence of a distribution identity without contacting Apple or uploading. It
-cannot verify API permissions, agreements or provisioning. `beta` runs that check,
-runs `swift test`, queries the latest TestFlight build for the app version,
-archives the **Release** scheme, exports the signed IPA, uploads it and waits for
-processing before setting the TestFlight notes. Optional `MAINS_BETA_CHANGELOG`
+`beta:check` checks the local version settings, key file, selected Xcode 26+ with
+Swift 6+, and presence of a distribution identity without contacting Apple. `beta`
+runs that check and `xcrun swift test` using the selected Xcode toolchain. It then
+contacts Apple to query the latest TestFlight build and obtain a provisioning
+profile, archives the **Release** scheme, exports the signed IPA, uploads it and
+waits for processing before setting the TestFlight notes. Optional `MAINS_BETA_CHANGELOG`
 in `fastlane/.env` supplies **What to Test**; otherwise notes contain the version
 and build number. UI/backend fixture tests remain a separate manual QA step.
 
@@ -804,7 +804,7 @@ In Demo Mode, send “Show Markdown formatting” to explore the native formatti
 Portable protocol/transcript tests run without Xcode simulators or a backend:
 
 ```sh
-swift test
+npm test
 ```
 
 The offline math engine also has a nonvisual macOS WebKit check (no window or
@@ -829,7 +829,7 @@ In another, run the core integration tests, then UI tests sequentially (both use
 and reset the same deterministic fixture):
 
 ```sh
-MAINS_TEST_BACKEND=http://127.0.0.1:18787 swift test
+MAINS_TEST_BACKEND=http://127.0.0.1:18787 npm test
 xcodebuild -project Mains.xcodeproj -scheme Mains \
   -destination 'platform=iOS Simulator,name=iPhone 18 Pro' \
   -resultBundlePath TestResults/NativeFlow.xcresult test

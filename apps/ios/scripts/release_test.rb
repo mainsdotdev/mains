@@ -87,11 +87,12 @@ class ReleaseTest < Minitest::Test
     FileUtils.remove_entry(@root)
   end
 
-  def run_lane(name = :beta, identities: '"Apple Distribution: Offline Test"')
+  def run_lane(name = :beta, identities: '"Apple Distribution: Offline Test"', swift_version: '6.4.2')
     local_command = lambda do |*args|
       status = Struct.new(:success?).new(true)
       case args
       when ['xcodebuild', '-version'] then ["Xcode 27.2\n", status]
+      when ['xcrun', 'swift', '--version'] then ["Apple Swift version #{swift_version}\n", status]
       when ['security', 'find-identity', '-v', '-p', 'codesigning'] then [identities, status]
       else raise "Unexpected local command: #{args.inspect}"
       end
@@ -121,6 +122,12 @@ class ReleaseTest < Minitest::Test
     assert_empty @harness.actions
   end
 
+  def test_old_xcode_swift_blocks_release
+    error = assert_raises(ArgumentError) { run_lane(swift_version: '5.6.3') }
+    assert_includes error.message, 'Swift 6+ from Xcode'
+    assert_empty @harness.actions
+  end
+
   def test_doctor_does_not_execute_release_actions
     run_lane(:doctor)
     assert_empty @harness.actions
@@ -140,7 +147,7 @@ class ReleaseTest < Minitest::Test
     before = File.read(File.join(@root, 'Version.xcconfig'))
     run_lane
     assert_equal [:sh, :api_key, :latest_build, :profile, :archive, :upload], @harness.actions.map(&:first)
-    assert_equal ['swift', 'test'], @harness.actions.first.last
+    assert_equal ['xcrun', 'swift', 'test'], @harness.actions.first.last
     archive = @harness.actions.assoc(:archive).last
     upload = @harness.actions.assoc(:upload).last
     assert_equal 'Release', archive.fetch(:configuration)
