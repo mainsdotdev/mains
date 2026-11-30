@@ -314,17 +314,41 @@ describe("Bridge transfer between independent SQLite databases", () => {
     expect(a.sqlite.prepare("SELECT generation FROM bridge_clock").get()).toEqual(before);
   });
 
-  it("remaps colliding integers and their foreign keys, but preserves opaque provider call ids", async () => {
+  it("remaps colliding integers and their foreign keys", async () => {
     const hub = await createBridgeTestHub(), a = await node(hub, "A"), b = await node(hub, "B");
     run(a, "ar"); run(b, "br");
     for (const n of [a, b]) n.sqlite.prepare("INSERT INTO run_turns(run_id,turn_index,response_content) VALUES(?,0,?)").run(`${n.id.toLowerCase()}r`, n.id);
-    a.sqlite.exec("INSERT INTO run_turn_changes(id,run_id,turn_id,diff_text,files_json) VALUES('patch','ar',1,'diff','[]'); INSERT INTO tool_calls(account_id,run_id,provider_id,tool_call_id,parent_tool_call_id,tool_name,status) VALUES('default','ar','claude_code','call-1','parent-opaque','Read','completed');");
+    a.sqlite.exec("INSERT INTO run_turn_changes(id,run_id,turn_id,diff_text,files_json) VALUES('patch','ar',1,'diff','[]');");
     await settle(a, b);
     const aTurnAtB = rows(b, "run_turns").find((r) => r.run_id === "ar")!;
     expect(aTurnAtB.id).not.toBe(1);
     expect(row(b, "run_turn_changes", "patch")?.turn_id).toBe(aTurnAtB.id);
-    expect(rows(b, "tool_calls")[0]).toMatchObject({ tool_call_id: "call-1", parent_tool_call_id: "parent-opaque" });
     expect(b.sqlite.pragma("foreign_key_check")).toEqual([]);
+  });
+
+  it("keeps tool calls and workspace diffs on their source backend during capture and backfill", async () => {
+    const hub = await createBridgeTestHub(), a = await node(hub, "A"), b = await node(hub, "B");
+    project(a, "local-details"); run(a, "local-details-run", "local-details-workspace");
+    a.sqlite.exec(`INSERT INTO tool_calls(account_id,run_id,tool_name,output) VALUES('default','local-details-run','Read',json_quote('output'));
+      INSERT INTO workspace_diffs(id,workspace_id,run_id,diff_text) VALUES('local-diff','local-details-workspace','local-details-run','diff');
+      UPDATE tool_calls SET output=json_quote('latest output') WHERE run_id='local-details-run';
+      UPDATE workspace_diffs SET diff_text='latest diff' WHERE id='local-diff';
+      INSERT INTO run_artifacts(run_id,kind,content) VALUES('local-details-run','report','Synced reply');`);
+    await backfill(a);
+    const localImages = a.sqlite.prepare("SELECT table_name FROM bridge_row_clock WHERE table_name IN ('tool_calls','workspace_diffs')");
+    expect(localImages.all()).toEqual([]);
+    expect(a.engine.pending().map((entry) => entry.table_name)).not.toContain("tool_calls");
+    expect(a.engine.pending().map((entry) => entry.table_name)).not.toContain("workspace_diffs");
+    await settle(a, b);
+    expect(rows(a, "tool_calls")).toMatchObject([{ output: JSON.stringify("latest output") }]);
+    expect(row(a, "workspace_diffs", "local-diff")).toMatchObject({ diff_text: "latest diff" });
+    expect(rows(b, "tool_calls")).toEqual([]);
+    expect(rows(b, "workspace_diffs")).toEqual([]);
+    expect(rows(b, "run_artifacts")).toMatchObject([{ content: "Synced reply" }]);
+    a.sqlite.exec("DELETE FROM tool_calls WHERE run_id='local-details-run'; DELETE FROM workspace_diffs WHERE id='local-diff';");
+    expect(a.engine.pending()).toEqual([]);
+    expect(localImages.all()).toEqual([]);
+    expect(a.sqlite.prepare("SELECT table_name FROM bridge_tombstones WHERE table_name IN ('tool_calls','workspace_diffs')").all()).toEqual([]);
   });
 
   it("does not clear a new generation when an older push is ACKed", async () => {

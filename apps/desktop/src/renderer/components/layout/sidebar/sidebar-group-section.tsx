@@ -111,7 +111,7 @@ export function SidebarGroupSection({
             toggleExpanded();
           }
         }}
-        className={`group/section w-full flex items-center gap-1.5 px-2 py-1 mb-px rounded-lg hover:bg-primary/50 dark:hover:bg-primary/5 transition-colors ${
+        className={`group/section w-full flex items-center gap-1.5 px-2 py-1.5 mb-0.5 rounded-xl hover:bg-primary/50 dark:hover:bg-primary/5 transition-colors ${
           isSortable
             ? "cursor-grab active:cursor-grabbing"
             : "cursor-pointer"

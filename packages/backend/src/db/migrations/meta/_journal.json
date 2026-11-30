@@ -379,6 +379,13 @@
       "when": 1795954175101,
       "tag": "0053_home_cards",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "6",
+      "when": 1796027235771,
+      "tag": "0054_bridge_local_tool_calls_and_workspace_diffs",
+      "breakpoints": true
     }
   ]
 }

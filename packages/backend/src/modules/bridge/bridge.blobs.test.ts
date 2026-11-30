@@ -20,7 +20,7 @@ import { randomBytes } from "@noble/hashes/utils.js";
 import { toBase64Url, utf8 } from "./bridge.encoding";
 import { deriveBridgeKeys } from "./bridge.keys";
 import { createClaudeSessionMirror } from "./bridge.session-mirror";
-import { largeToolFixture, seedLargeTools } from "../../../test/large-tool-fixture";
+import { largeToolFixture, seedLargeValueRuns } from "../../../test/large-tool-fixture";
 
 const key = new Uint8Array(32).fill(23);
 const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==", "base64");
@@ -177,11 +177,9 @@ describe.skipIf(!networkMode)("Bridge encrypted files through real R2 and two SQ
     expect(JSON.parse(await fs.readFile(await b.records.resolve("provider_session_entries", row.id, "entry"), "utf8"))).toEqual(entry);
   });
 
-  it("restores the complete Read, Read and Grep records byte for byte on B with A offline", async () => {
+  it("restores large report contents with A offline while tool calls stay local", async () => {
     const account = randomUUID(), a = await node(account, "A"), b = await node(account, "B");
-    const records = await largeToolFixture();
-    expect(records.map((record) => record.tool_name)).toEqual(["Read", "Read", "Grep"]);
-    const expected = seedLargeTools(a.sqlite, "A", records);
+    const expected = seedLargeValueRuns(a.sqlite, "A", await largeToolFixture());
     for (const record of expected) b.sqlite.prepare("INSERT OR IGNORE INTO providers(id,kind,display_name) VALUES(?,'agent_runtime','Test provider')").run(record.provider_id);
     await a.engine.push("account"); await b.engine.pull("account");
     for (const record of expected) await a.engine.push(`run:${record.run_id}`);
@@ -189,21 +187,20 @@ describe.skipIf(!networkMode)("Bridge encrypted files through real R2 and two SQ
     a.transport.close(); await a.blobs.stop(); await fs.rm(a.dataDir, { recursive: true, force: true });
     for (const record of expected) {
       await b.engine.pull(`run:${record.run_id}`);
-      const actual = b.sqlite.prepare("SELECT * FROM tool_calls WHERE run_id=? AND tool_name=?").get(record.run_id, record.tool_name) as Record<string, unknown>;
-      expect(!!actual).toBe(true);
-      for (const [column, value] of Object.entries(record)) if (column !== "id") {
-        // Boolean equality keeps private document bytes out of assertion reports.
-        expect(actual[column] === value, `exact tool field: ${column}`).toBe(true);
-      }
+      const actual = b.sqlite.prepare("SELECT content FROM run_artifacts WHERE run_id=? AND kind='report'").get(record.run_id) as { content: string } | undefined;
+      expect(actual?.content === record.output).toBe(true);
     }
+    expect(b.sqlite.prepare("SELECT count(*) AS n FROM tool_calls").get()).toEqual({ n: 0 });
     const hub = await getLocalBridgeTestWorker(), wire = await hub.inspect(account) as { envelope: string }[];
     const envelopes = wire.map((record) => JSON.parse(record.envelope) as BridgeEnvelope);
     expect(envelopes.every((envelope) => Buffer.byteLength(JSON.stringify(envelope)) <= BRIDGE_MAX_RECORD_BYTES)).toBe(true);
-    const tools = envelopes.map((envelope) => createBridgeSealingCodec(key).open(envelope).body).filter((body) => body.table === "tool_calls");
-    expect(tools).toHaveLength(3);
-    for (const body of tools) {
+    const bodies = envelopes.map((envelope) => createBridgeSealingCodec(key).open(envelope).body);
+    expect(bodies.some((body) => body.table === "tool_calls")).toBe(false);
+    const artifacts = bodies.filter((body) => body.table === "run_artifacts");
+    expect(artifacts).toHaveLength(3);
+    for (const body of artifacts) {
       expect("schemaVersion" in body && body.schemaVersion).toBe(4);
-      expect("values" in body && body.values.output === null).toBe(true);
+      expect("values" in body && body.values.content === null).toBe(true);
     }
   });
 
@@ -282,14 +279,14 @@ describe.skipIf(!networkMode)("Bridge encrypted files through real R2 and two SQ
   it("packs medium records within the frame limit and drains every queued row", async () => {
     const account = randomUUID(), a = await node(account, "A"), b = await node(account, "B");
     a.sqlite.exec("INSERT INTO runs(id,owner_backend_id,account_id,provider_id) VALUES('medium','A','default','codex')");
-    const input = JSON.stringify("i".repeat(100_000)), output = JSON.stringify("o".repeat(100_000));
-    const insert = a.sqlite.prepare("INSERT INTO tool_calls(account_id,run_id,tool_name,input,output) VALUES('default','medium','Search',?,?)");
-    a.sqlite.transaction(() => { for (let i = 0; i < 70; i++) insert.run(input, output); })();
+    const content = JSON.stringify("i".repeat(100_000)), metadata = JSON.stringify({ text: "o".repeat(100_000) });
+    const insert = a.sqlite.prepare("INSERT INTO run_artifacts(run_id,kind,content,metadata) VALUES('medium','report',?,?)");
+    a.sqlite.transaction(() => { for (let i = 0; i < 70; i++) insert.run(content, metadata); })();
     await a.engine.push(); await b.engine.pull();
     for (let i = 0; i < 5 && a.engine.pending().length; i++) await a.engine.push("run:medium");
     expect(a.engine.pending()).toEqual([]);
     await b.engine.pull("run:medium");
-    expect(b.sqlite.prepare("SELECT count(*) n FROM tool_calls WHERE run_id='medium'").get()).toMatchObject({ n: 70 });
+    expect(b.sqlite.prepare("SELECT count(*) n FROM run_artifacts WHERE run_id='medium'").get()).toMatchObject({ n: 70 });
   }, 30_000);
 
   it("spills accumulated small fields and returns to inline values when they shrink", async () => {

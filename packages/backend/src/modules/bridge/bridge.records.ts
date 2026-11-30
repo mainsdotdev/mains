@@ -21,8 +21,8 @@ export interface BridgeTableDefinition {
 
 /** Explicit column lists make schema changes fail the audit until classified.
  * Atlas's revision pointer and graph are added in B6 before its replication is enabled.
- * Attachment ownership/stream is resolved through run_attachment_refs; unreferenced
- * attachments and tool_calls with no run are not eligible for transfer.
+ * Attachment ownership and stream are resolved through run_attachment_refs.
+ * Unreferenced attachments are not eligible for transfer.
  */
 export const BRIDGE_TABLES: Readonly<Record<string, BridgeTableDefinition>> = {
   provider_session_entries: {
@@ -33,6 +33,7 @@ export const BRIDGE_TABLES: Readonly<Record<string, BridgeTableDefinition>> = {
     uniqueIndexes: {}, blobColumns: ["entry"], retention: "30d-idle",
   },
   ...Object.fromEntries(Object.entries({
+    tool_calls: ["id"], workspace_diffs: ["id"],
     assistant_welcomes: ["assistant_id"], assistants: ["id"], assistant_teams: ["id"], assistant_memories: ["id"], assistant_assignments: ["id"], assistant_messages: ["id"],
     atlas_source_removals: ["id"],
     home_card_feeds: ["account_id", "provider_id"],
@@ -316,25 +317,11 @@ export const BRIDGE_TABLES: Readonly<Record<string, BridgeTableDefinition>> = {
     localColumns: [], references: {},
     uniqueIndexes: {}, blobColumns: [],
   },
-  "tool_calls": {
-    class: "backend-owned", primaryKey: ["id"], idKind: "run-integer", stream: "run",
-    ownerRoot: "runs", primaryRegister: "row",
-    registers: {"row": ["id", "account_id", "run_id", "provider_id", "tool_call_id", "parent_tool_call_id", "tool_name", "status", "input", "output", "error", "started_at", "ended_at", "latency_ms", "cost_micros", "metadata", "created_at", "updated_at"]},
-    localColumns: [], references: {"account_id": {"table": "accounts", "class": "required"}, "run_id": {"table": "runs", "class": "required"}, "provider_id": {"table": "providers", "class": "seeded"}},
-    uniqueIndexes: {}, blobColumns: [],
-  },
   "workspace_activity": {
     class: "backend-owned", primaryKey: ["id"], idKind: "text", stream: "account",
     ownerRoot: "workspaces", primaryRegister: "row",
     registers: {"row": ["id", "workspace_id", "type", "title", "summary", "metadata", "ref_id", "created_at"]},
     localColumns: [], references: {"workspace_id": {"table": "workspaces", "class": "required"}},
-    uniqueIndexes: {}, blobColumns: [],
-  },
-  "workspace_diffs": {
-    class: "backend-owned", primaryKey: ["id"], idKind: "text", stream: "account",
-    ownerRoot: "workspaces", primaryRegister: "row",
-    registers: {"row": ["id", "workspace_id", "run_id", "base_ref", "diff_text", "files_json", "stats_json", "untracked_json", "created_at"]},
-    localColumns: [], references: {"workspace_id": {"table": "workspaces", "class": "required"}, "run_id": {"table": "runs", "class": "required"}},
     uniqueIndexes: {}, blobColumns: [],
   },
   "workspaces": {

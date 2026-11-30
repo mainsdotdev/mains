@@ -25,6 +25,9 @@ stores routing headers and ciphertext; it never receives an account key or a
 plaintext record body. Desktop and standalone startup activate background sync
 after account sign-in and backend approval, or with explicit development configuration. Without either, local execution and iPad remote control continue unchanged.
 
+Tool calls and the current workspace Git diff stay on the source backend. Replicas
+receive conversation messages, attachments and per-turn Git diffs.
+
 ## Claude session mirror (B9)
 
 Once Bridge tracking has been enabled, Claude turn cleanup imports the native
@@ -79,12 +82,13 @@ offline. A failed download leaves the page/cursor unapplied. Restored values are
 capped at 50 MiB per record; pull pages exceeding a 16 MiB restoration budget are
 retried one record at a time. Existing file manifests remain lazy.
 
-`test/value-hosts.test.ts` exercises Read/Read/Grep records through two actual
+`test/value-hosts.test.ts` exercises large report values through two actual
 backend processes, with A offline during B's download and B restarted without
-its cache. The regular fixtures are synthetic. For a private acceptance run,
-set `MAINS_BRIDGE_REAL_TOOL_RECORDS` to an external, owner-readable JSON array of
-the three captured tool rows. Private payloads stay outside the repository and
-assertions compare field equality without printing document contents.
+its cache. It also verifies that the tool calls stay on A. The regular fixtures
+are synthetic. For a private acceptance run, set `MAINS_BRIDGE_REAL_TOOL_RECORDS`
+to an external, owner-readable JSON array of three Read/Read/Grep rows. The test
+uses their output values as report content and checks equality without printing
+document contents.
 
 ## Try the existing UI quickly
 
