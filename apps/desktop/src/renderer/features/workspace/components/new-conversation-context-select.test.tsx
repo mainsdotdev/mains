@@ -105,8 +105,8 @@ describe("new conversation context selector", () => {
     data.mode = "developer";
     const { user, trigger, onChange } = setup(undefined, data.workspaces[0]);
     await user.click(trigger);
-    const search = screen.getByRole("textbox", { name: "Search workspaces and branches" });
-    expect(search.getAttribute("placeholder")).toBe("Search workspaces and branches");
+    const search = screen.getByRole("textbox", { name: "Search workspaces" });
+    expect(search.getAttribute("placeholder")).toBe("Search workspaces");
     expect(document.activeElement).toBe(search);
     await user.type(search, "MAINS");
     expect(screen.getAllByRole("menuitemradio")).toHaveLength(2);

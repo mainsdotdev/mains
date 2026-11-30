@@ -5,7 +5,6 @@ export const MANAGED_HOME_CARD_SETTINGS_CAPABILITY = "managedHomeCardSettings";
 export const HOME_CARD_SOURCES = ["linear", "gmail"] as const;
 export type HomeCardSource = typeof HOME_CARD_SOURCES[number] | `plugin-${string}`;
 export const HOME_CARD_MAX_SELECTED_SOURCES = 5;
-export const HOME_CARD_PER_SOURCE_LIMIT = 3;
 export const HOME_CARD_DISPLAY_LIMIT = 3;
 export const HOME_CARD_REFRESH_HOURS = [6, 12, 18, 22] as const;
 export const HOME_CARD_SUPPORTED_PLUGINS = [
@@ -14,6 +13,12 @@ export const HOME_CARD_SUPPORTED_PLUGINS = [
 export type HomeCardPlugin = typeof HOME_CARD_SUPPORTED_PLUGINS[number];
 export const HOME_CARD_IMAGE_MAX_BYTES = 128 * 1024;
 export const HOME_CARD_IMAGE_MAX_SIDE = 256;
+
+export function homeCardPerSourceLimit(sourceCount: number): number {
+  if (sourceCount <= 2) return 6;
+  if (sourceCount === 3) return 4;
+  return 3;
+}
 
 export function isHomeCardSource(value: unknown): value is HomeCardSource {
   return value === "linear" || value === "gmail" ||
@@ -57,6 +62,7 @@ export interface HomeCardFeed {
   enabled?: boolean;
   snapshot?: MobileHomeCards;
   pluginSources?: MobileHomeCards;
+  /** Maximum visible cards from one source. */
   sourceLimit?: number;
 }
 

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { HomeCardFeedSettings, HomeCardSource, MobileHomeCards } from "@mains/contracts/mobile-home-cards";
 import { encodeWireValue } from "@mains/contracts/ws-protocol";
@@ -144,10 +145,10 @@ it.each([undefined, "previews", "automatic"])("requires a model and clears the c
   await vi.waitFor(() => expect(fixture.generate).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ model: "test-model" })));
 });
 
-it("selects a balanced deck and publishes each parallel image as it completes", async () => {
+it("shows the three highest ranked cards from one plugin and publishes each image as it completes", async () => {
   const pluginIcon = { mime: "image/png" as const, data: Buffer.from("logo").toString("base64"), width: 32, height: 32 };
-  fixture.read.mockResolvedValue({ linear: { ...source("linear", ["L1", "L2", "L3"]), pluginIcon },
-    gmail: source("gmail", ["G1", "G2", "G3"]) });
+  fixture.read.mockResolvedValue({ linear: source("linear", ["L1", "L2", "L3"]),
+    gmail: { ...source("gmail", ["G1", "G2", "G3"]), pluginIcon } });
   fixture.generate.mockResolvedValue(JSON.stringify({ cards: [3, 4, 5, 0, 1, 2].map(key => ({
     key, title: `Ranked ${key}`, summary: "Review the next step.", action: "Review", artworkSubject: `Artwork ${key}`,
   })) }));
@@ -159,29 +160,31 @@ it("selects a balanced deck and publishes each parallel image as it completes", 
   mobileHomeCards.start();
   mobileHomeCards.setSettings(settings);
   await vi.waitFor(() => expect(finish.size).toBe(3));
-  expect([...finish.keys()]).toEqual(["Artwork 3", "Artwork 4", "Artwork 0"]);
-  expect(list("linear").map(card => card.id)).toEqual(["L1"]);
-  expect(list("gmail").map(card => card.id)).toEqual(["G1", "G2"]);
+  expect([...finish.keys()]).toEqual(["Artwork 3", "Artwork 4", "Artwork 5"]);
+  expect(list("gmail").map(card => card.id)).toEqual(["G1", "G2", "G3"]);
+  expect(list("linear")).toEqual([]);
   const textFeed = mobileHomeCards.read();
-  expect(textFeed.snapshot?.linear?.pluginIcon).toEqual(pluginIcon);
+  expect(textFeed.sourceLimit).toBe(3);
+  expect(textFeed.snapshot?.gmail?.pluginIcon).toEqual(pluginIcon);
   expect(encodeWireValue(textFeed)).not.toContain('"$undefined"');
-  expect(list("linear")[0].presentation).toMatchObject({ title: "Ranked 0", artworkSubject: "Artwork 0" });
-  expect(list("linear")[0].presentation).not.toHaveProperty("image");
+  expect(list("gmail")[0].presentation).toMatchObject({ title: "Ranked 3", artworkSubject: "Artwork 3" });
+  expect(list("gmail")[0].presentation).not.toHaveProperty("image");
 
-  finish.get("Artwork 0")!();
-  await vi.waitFor(() => expect(list("linear")[0].presentation?.image).toBeDefined());
+  finish.get("Artwork 3")!();
+  await vi.waitFor(() => expect(list("gmail")[0].presentation?.image).toBeDefined());
   const partialFeed = mobileHomeCards.read(textFeed.revision);
   expect(partialFeed.revision).not.toBe(textFeed.revision);
   expect(encodeWireValue(partialFeed)).not.toContain('"$undefined"');
-  expect(partialFeed.snapshot?.linear?.cards[0].presentation?.image).toBeDefined();
-  expect(partialFeed.snapshot?.linear).not.toHaveProperty("pluginIcon");
-  expect(partialFeed.snapshot?.gmail?.cards[0].presentation).not.toHaveProperty("image");
+  expect(partialFeed.snapshot?.gmail?.cards[0].presentation?.image).toBeDefined();
+  expect(partialFeed.snapshot?.gmail?.pluginIcon).toEqual(pluginIcon);
+  expect(partialFeed.snapshot?.gmail?.cards[1].presentation).not.toHaveProperty("image");
   finish.get("Artwork 4")!();
   await vi.waitFor(() => expect(list("gmail")[1].presentation?.image).toBeDefined());
   expect(mobileHomeCards.read().revision).not.toBe(partialFeed.revision);
-  expect(list("gmail")[0].presentation).not.toHaveProperty("image");
-  finish.get("Artwork 3")!();
+  expect(list("gmail")[2].presentation).not.toHaveProperty("image");
+  finish.get("Artwork 5")!();
   await vi.waitFor(() => expect(list("gmail").every(card => card.presentation?.image)).toBe(true));
+  expect(mobileHomeCards.read().snapshot?.gmail).not.toHaveProperty("pluginIcon");
 
   await mobileHomeCards.stop();
   mobileHomeCards.start();
@@ -189,13 +192,104 @@ it("selects a balanced deck and publishes each parallel image as it completes", 
   expect(fixture.read).toHaveBeenCalledTimes(2);
   expect(fixture.generate).toHaveBeenCalledTimes(1);
   expect(fixture.image).toHaveBeenCalledTimes(3);
-  expect(list("linear")[0].presentation?.image).toBeDefined();
+  expect(list("gmail")[0].presentation?.image).toBeDefined();
+});
+
+it.each([[1, 6], [2, 6], [3, 4], [4, 3], [5, 3]])(
+  "%i selected plugins allow up to %i prepared cards per plugin",
+  async (sourceCount, limit) => {
+    const plugins = ["a", "b", "c"].map((id): HomeCardSource => `plugin-${id.repeat(32)}`);
+    const sources = [...settings.sources, ...plugins].slice(0, sourceCount);
+    const raw = Object.fromEntries(sources.map(kind => [kind,
+      source(kind, Array.from({ length: 7 }, (_, index) => `${kind}-${index}`)),
+    ]));
+    fixture.read.mockResolvedValue(raw);
+    fixture.generate.mockImplementation(async (prompt: string) => {
+      const { items } = JSON.parse(prompt) as { items: { key: number }[] };
+      return JSON.stringify({ cards: items.map(({ key }) => ({
+        key, title: `Ranked ${key}`, summary: "Review the next step.", action: "Review",
+      })) });
+    });
+
+    mobileHomeCards.start();
+    mobileHomeCards.setSettings({ ...settings, sources });
+    await vi.waitFor(() => expect(homeCardStore.load("default")?.state.ranked).toBeDefined());
+    const ranked = homeCardStore.load("default")!.state.ranked!;
+    expect(sources.map(kind => ranked[kind]?.cards.length)).toEqual(sources.map(() => limit));
+    expect(fixture.generate).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+      system: expect.stringContaining(`Select exactly ${limit} distinct items from each source that has that many candidates.`),
+    }));
+    if (limit > 3) {
+      const first = list("linear")[0];
+      mobileHomeCards.setDone({ source: "linear", id: first.id, contentVersion: first.contentVersion!, done: true });
+      expect(list("linear").map(card => card.id)).toEqual(["linear-1", "linear-2", "linear-3"]);
+    }
+  },
+);
+
+it("fills an omitted plugin's quota from its previews without displacing the three highest ranked cards", async () => {
+  const calendar: HomeCardSource = `plugin-${"a".repeat(32)}`;
+  const github: HomeCardSource = `plugin-${"b".repeat(32)}`;
+  const linear = source("linear", ["L1", "L2", "L3", "L4"]);
+  for (const card of linear.cards) card.summary = "Todo";
+  fixture.read.mockResolvedValue({ linear, gmail: source("gmail", ["G1", "G2", "G3"]),
+    [calendar]: source(calendar, []), [github]: source(github, []) });
+  fixture.generate.mockResolvedValue(JSON.stringify({ cards: [4, 5, 6].map(key => ({
+    key, title: `Ranked ${key}`, summary: "Review the failure.", action: "Review",
+  })) }));
+
+  mobileHomeCards.start();
+  mobileHomeCards.setSettings({ ...settings, sources: [...settings.sources, calendar, github] });
+  await vi.waitFor(() => expect(list("gmail").map(card => card.id)).toEqual(["G1", "G2", "G3"]));
+  expect(list("linear")).toEqual([]);
+  const reserved = homeCardStore.load("default")?.state.ranked?.linear?.cards;
+  expect(reserved?.map(card => card.id)).toEqual(["L1", "L2", "L3"]);
+  expect(reserved?.[0].presentation).toEqual({ title: "Card L1", summary: "Todo", action: "İncele", priority: 3 });
+
+  const first = list("gmail")[0];
+  mobileHomeCards.setDone({ source: "gmail", id: first.id, contentVersion: first.contentVersion!, done: true });
+  expect(list("gmail").map(card => card.id)).toEqual(["G2", "G3"]);
+  expect(list("linear").map(card => card.id)).toEqual(["L1"]);
+  await vi.advanceTimersByTimeAsync(6_000);
+  expect(fixture.read).toHaveBeenCalledTimes(1);
+});
+
+it("publishes the new order for a saved deck and ranks unchanged candidates again on the next scan", async () => {
+  const raw = { linear: source("linear", ["L1", "L2", "L3", "L4"]), gmail: source("gmail", ["G1"]) };
+  const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  const inputVersions = Object.entries(raw).flatMap(([kind, snapshot]) => snapshot.cards.map(card =>
+    JSON.stringify([kind, card.id, card.url, hash([card.title, card.summary])]))).sort();
+  const decorate = (card: (typeof raw.linear.cards)[number], priority: number) => ({
+    ...card, presentation: { title: `Ranked ${priority}`, summary: "Review the next step.", action: "Review", priority },
+  });
+  homeCardStore.save("default", settings, {
+    revision: "old-policy", slot: "2026-11-29@06", raw, fingerprint: hash(inputVersions),
+    ranked: { linear: { ...raw.linear, cards: raw.linear.cards.slice(0, 3).map(decorate) },
+      gmail: { ...raw.gmail, cards: [decorate(raw.gmail.cards[0], 3)] } },
+  });
+  fixture.read.mockResolvedValue(raw);
+  fixture.generate.mockResolvedValue(JSON.stringify({ cards: [0, 1, 2, 3, 4].map(key => ({
+    key, title: `Updated ${key}`, summary: "Review the next step.", action: "Review",
+  })) }));
+
+  mobileHomeCards.start();
+  const updated = mobileHomeCards.read("old-policy");
+  expect(updated.revision).not.toBe("old-policy");
+  expect(updated.revision).toBe(mobileHomeCards.revision());
+  expect(updated).toMatchObject({ sourceLimit: 3, snapshot: { gmail: { cards: [] } } });
+  expect(updated.snapshot?.linear?.cards.map(card => card.id)).toEqual(["L1", "L2", "L3"]);
+  expect(mobileHomeCards.read(updated.revision)).toEqual({ revision: updated.revision });
+  expect(fixture.read).not.toHaveBeenCalled();
+
+  await vi.advanceTimersByTimeAsync(4 * 60 * 60_000);
+  await vi.waitFor(() => expect(homeCardStore.load("default")?.state.ranked?.linear?.cards).toHaveLength(4));
+  expect(fixture.generate).toHaveBeenCalledTimes(1);
 });
 
 it("reads only newly selected plugins during the existing window and admits at most five sources", async () => {
   const calendar: HomeCardSource = `plugin-${"a".repeat(32)}`;
   const plugins = ["a", "b", "c", "d"].map((id): HomeCardSource => `plugin-${id.repeat(32)}`);
-  fixture.read.mockResolvedValueOnce({ linear: source("linear", ["L1", "L2"]), gmail: source("gmail", ["G1"]) });
+  fixture.read.mockResolvedValueOnce({ linear: source("linear", ["L1", "L2"]), gmail: source("gmail", []) });
   fixture.read.mockResolvedValueOnce({ [calendar]: source(calendar, ["E1"]) });
   mobileHomeCards.start();
   mobileHomeCards.setSettings(settings);
@@ -204,7 +298,7 @@ it("reads only newly selected plugins during the existing window and admits at m
   mobileHomeCards.setSettings({ ...settings, sources: [...settings.sources, calendar] });
   await vi.waitFor(() => expect(list(calendar)).toHaveLength(1));
   expect(fixture.read).toHaveBeenLastCalledWith(expect.any(Function), [calendar]);
-  expect([list("linear").length, list("gmail").length, list(calendar).length]).toEqual([1, 1, 1]);
+  expect([list("linear").length, list("gmail").length, list(calendar).length]).toEqual([2, 0, 1]);
   const card = list(calendar)[0];
   expect(mobileHomeCards.setDone({ source: calendar, id: card.id, contentVersion: card.contentVersion!, done: true })).toEqual({ done: true });
   expect(list(calendar)).toEqual([]);
@@ -269,6 +363,54 @@ it("uses saved candidates first and refills at two cards once per window, exclud
   expect(fixture.read).toHaveBeenCalledTimes(4);
   expect(fixture.read).toHaveBeenLastCalledWith(expect.any(Function), ["linear"], "refill");
   expect(list("linear").map(card => card.id)).toEqual(["L7", "L8"]);
+});
+
+it.each([false, true])("keeps surviving artwork during a Done refill (previous artwork failure: %s)", async (failed) => {
+  fixture.read.mockResolvedValueOnce({ linear: source("linear", ["L1"]), gmail: source("gmail", ["G1", "G2"]) });
+  const refreshed = source("gmail", ["G1", "G2", "G3"]);
+  refreshed.cards[0].summary = "The same thread has an update.";
+  fixture.read.mockResolvedValueOnce({ linear: source("linear", ["L1"]), gmail: refreshed });
+  fixture.generate.mockResolvedValueOnce(JSON.stringify({ cards: [0, 1, 2].map(key => ({
+    key, title: `Initial ${key}`, summary: "Review the next step.", action: "Review", artworkSubject: `Original ${key}`,
+  })) }));
+  fixture.generate.mockResolvedValueOnce(JSON.stringify({ cards: [2, 1, 0].map(key => ({
+    key, title: `Updated ${key}`, summary: "Review what's changed.", action: "Review", artworkSubject: `New ${key}`,
+  })) }));
+  let finishNewImage: (() => void) | undefined;
+  fixture.image.mockImplementation(async (subject, _model, signal) => {
+    if (failed && subject === "Original 2") throw new Error("Image unavailable");
+    if (subject !== "New 2") return Buffer.from(subject);
+    return new Promise((resolve, reject) => {
+      finishNewImage = () => resolve(Buffer.from(subject));
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+  });
+
+  mobileHomeCards.start();
+  mobileHomeCards.setSettings(settings);
+  await vi.waitFor(() => {
+    expect(fixture.image).toHaveBeenCalledTimes(3);
+    expect(list("gmail")[0].presentation?.image).toBeDefined();
+    expect(Boolean(list("gmail")[1].presentation?.image)).toBe(!failed);
+  });
+  const previousImages = new Map(list("gmail").map(card => [card.id, card.presentation?.image]));
+  const completedCard = list("linear")[0];
+  mobileHomeCards.setDone({ source: "linear", id: completedCard.id, contentVersion: completedCard.contentVersion!, done: true });
+  await vi.advanceTimersByTimeAsync(6_000);
+  await vi.waitFor(() => expect(finishNewImage).toBeDefined());
+
+  const [newCard, second, first] = list("gmail");
+  expect([newCard.id, second.id, first.id]).toEqual(["G3", "G2", "G1"]);
+  expect([second.presentation?.title, first.presentation?.title]).toEqual(["Updated 1", "Updated 0"]);
+  expect(first.summary).toBe("The same thread has an update.");
+  expect(first.presentation?.image).toEqual(previousImages.get("G1"));
+  expect(second.presentation?.image).toEqual(previousImages.get("G2"));
+  expect(newCard.presentation?.image).toBeUndefined();
+  expect(fixture.image.mock.calls.map(([subject]) => subject)).toEqual(["Original 0", "Original 1", "Original 2", "New 2"]);
+
+  finishNewImage!();
+  await vi.waitFor(() => expect(list("gmail")[0].presentation?.image).toBeDefined());
+  expect(fixture.image).toHaveBeenCalledTimes(4);
 });
 
 it("uses one overnight window through a repeated daylight-saving hour", () => {

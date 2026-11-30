@@ -42,13 +42,15 @@ describe("visualization controls using the shared components", () => {
   it("uses the common Select and Button for named variants and boundary navigation", () => {
     const { send, container } = setup();
     const picker = screen.getByRole("button", { name: "Choose a variant" });
-    expect(picker.className).toContain("glass-input");
+    expect(picker.getAttribute("aria-haspopup")).toBe("listbox");
     expect(picker.textContent).toContain("1 / 3 Expand");
     expect((screen.getByRole("button", { name: "Previous" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByRole("button", { name: "Next" }).className).toContain("button-control");
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(send).toHaveBeenLastCalledWith({ type: "select-variant", carouselId: "carousel", variantId: "trace" });
     fireEvent.click(picker);
+    expect(screen.getByRole("option", { name: "Expand", selected: true })).toBeTruthy();
     fireEvent.click(screen.getByRole("option", { name: "Connect" }));
-    expect(send).toHaveBeenCalledWith({ type: "select-variant", carouselId: "carousel", variantId: "connect" });
+    expect(send).toHaveBeenLastCalledWith({ type: "select-variant", carouselId: "carousel", variantId: "connect" });
     expect(container.querySelector("select")).toBeNull();
   });
 
@@ -68,10 +70,12 @@ describe("visualization controls using the shared components", () => {
     expect(screen.getByRole("dialog", { name: "Design settings" })).toBeTruthy();
     fireEvent.click(screen.getByRole("switch", { name: "Enabled" }));
     expect(send).toHaveBeenCalledWith({ type: "set-control", groupId: "group", controlId: "enabled", value: false });
-    const tint = screen.getByRole("textbox", { name: "Tint" });
-    expect(tint.className).toContain("glass-input");
+    const tint = screen.getByRole("textbox", { name: "Tint" }) as HTMLInputElement;
+    expect(tint.value).toBe("#1234");
+    const commandsBeforeDraft = send.mock.calls.length;
     fireEvent.change(tint, { target: { value: "#" } });
-    expect((tint as HTMLInputElement).value).toBe("#");
+    expect(tint.value).toBe("#");
+    expect(send).toHaveBeenCalledTimes(commandsBeforeDraft);
     fireEvent.change(tint, { target: { value: "#abcdef80" } });
     expect(send).toHaveBeenCalledWith({ type: "set-control", groupId: "group", controlId: "color", value: "#abcdef80" });
     await waitFor(() => expect(screen.getByRole("button", { name: "Close" })).toBe(document.activeElement));

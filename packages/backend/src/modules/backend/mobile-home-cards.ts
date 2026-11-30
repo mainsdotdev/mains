@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { CHANNELS } from "@mains/contracts/channels";
 import { HOME_CARD_DISPLAY_LIMIT, HOME_CARD_IMAGE_MAX_BYTES, HOME_CARD_IMAGE_MAX_SIDE, HOME_CARD_MAX_SELECTED_SOURCES,
-  HOME_CARD_PER_SOURCE_LIMIT, HOME_CARD_REFRESH_HOURS, HOME_CARD_SOURCES, isHomeCardGenerationModel, isHomeCardSource,
+  HOME_CARD_REFRESH_HOURS, HOME_CARD_SOURCES, homeCardPerSourceLimit, isHomeCardGenerationModel, isHomeCardSource,
   type HomeCardCompletion, type HomeCardFeed, type HomeCardFeedSettings, type HomeCardImage,
   type HomeCardSource, type MobileHomeCard, type MobileHomeCards } from "@mains/contracts/mobile-home-cards";
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
@@ -11,11 +11,12 @@ import { getBackendRuntime } from "../../runtime/backend-runtime";
 import { createWorkAdapter } from "../providers/adapters";
 import { homeCardArtworkStyleDigest } from "../providers/adapters/codex/codex-home-card-image";
 import { providersRepo } from "../providers/providers.repo";
-import { applyHomeCardPresentation, homeCardInput, homeCardInstructions } from "./mobile-home-card-presentation";
+import { applyHomeCardPresentation, fillHomeCardQuotas, homeCardInput, homeCardInstructions } from "./mobile-home-card-presentation";
 import { homeCardWindow, HOME_CARD_REFILL_DELAY_MS } from "./home-card-schedule";
 import { homeCardStore, type HomeCardState } from "./home-card-store";
 
 const lifecycle = createSchedulerLifecycle<void>();
+const rankingPolicyVersion = 3;
 const maxArtworkJobs = 3;
 const artworkJobs = new Map<string, { controller: AbortController; work: Promise<void> }>();
 const artworkFailures = new Set<string>();
@@ -98,39 +99,32 @@ function keepCompletedPresentations(
 function eligible(feed: SavedFeed, done: Set<string>): Entry[] {
   if (!feed.settings.enabled) return [];
   const snapshot = feed.state.ranked ?? feed.state.raw;
+  const perSourceLimit = homeCardPerSourceLimit(feed.settings.sources.length);
   const entries = feed.settings.sources.flatMap(source => (snapshot[source]?.cards ?? [])
     .filter(card => !done.has(completionKey({ source, id: card.id })))
-    .slice(0, HOME_CARD_PER_SOURCE_LIMIT).map(card => ({ source, card })));
+    .slice(0, perSourceLimit).map(card => ({ source, card })));
+  if (feed.state.ranked) entries.sort((a, b) => (a.card.presentation?.priority ?? 0) - (b.card.presentation?.priority ?? 0));
   const distinct = new Set<string>();
-  const unique = (feed.state.ranked ? entries.sort((a, b) => (a.card.presentation?.priority ?? 0) - (b.card.presentation?.priority ?? 0)) : entries)
-    .filter(({ card }) => {
-      if (distinct.has(card.url)) return false;
-      distinct.add(card.url);
-      return true;
-    });
-  if (feed.state.ranked) return unique;
-  // Keep source previews balanced before there is an agent ranking.
-  const first = feed.settings.sources.flatMap(source => unique.find(item => item.source === source) ?? []);
-  return [...first, ...unique.filter(item => !first.includes(item))];
+  return entries.filter(({ card }) => {
+    if (distinct.has(card.url)) return false;
+    distinct.add(card.url);
+    return true;
+  });
 }
 
 function display(feed: SavedFeed, done = completed(feed.accountId)): Entry[] {
-  const sourceLimit = feed.settings.sources.length > 1 ? 2 : HOME_CARD_DISPLAY_LIMIT;
-  const entries = eligible(feed, done);
-  const first = new Map<HomeCardSource, Entry>();
-  for (const entry of entries) if (!first.has(entry.source)) first.set(entry.source, entry);
-  const selected = new Set([...first.values()].slice(0, HOME_CARD_DISPLAY_LIMIT));
-  const counts = new Map<HomeCardSource, number>();
-  for (const { source } of selected) counts.set(source, 1);
-  for (const entry of entries) {
-    if (selected.size >= HOME_CARD_DISPLAY_LIMIT) break;
-    if (selected.has(entry)) continue;
-    const count = counts.get(entry.source) ?? 0;
-    if (count >= sourceLimit) continue;
-    selected.add(entry);
-    counts.set(entry.source, count + 1);
+  return eligible(feed, done).slice(0, HOME_CARD_DISPLAY_LIMIT);
+}
+
+function keepRefillArtwork(ranked: MobileHomeCards, previous: Entry[]) {
+  for (const { source, card } of previous) {
+    const presentation = ranked[source]?.cards.find(item => item.id === card.id)?.presentation;
+    if (!presentation) continue;
+    // Preserve the cache key (and any in-flight image job) while refreshing the copy and rank.
+    const subject = card.presentation?.artworkSubject;
+    if (subject) presentation.artworkSubject = subject;
+    else delete presentation.artworkSubject;
   }
-  return entries.filter(entry => selected.has(entry));
 }
 
 function imageKey(feed: SavedFeed, { source, card }: Entry): string | undefined {
@@ -183,6 +177,12 @@ function save(feed: SavedFeed, old: MobileHomeCards, notify = false) {
 }
 
 function settingsSnapshot(settings: HomeCardFeedSettings) { return { ...settings, revision: hash(settings) }; }
+
+function feedRevision(feed: SavedFeed | undefined): string {
+  const revision = feed?.state.revision ?? "unconfigured";
+  // A policy change can change the visible deck before the next scan.
+  return revision === "unconfigured" ? revision : hash([rankingPolicyVersion, revision]);
+}
 
 function announce(settings?: HomeCardFeedSettings) {
   emit(CHANNELS.backend.homeCardsChanged, settings ? { settingsRevision: hash(settings) } : {});
@@ -303,7 +303,7 @@ function schedule() {
     if (normal) state.slot = window.slot;
     else state.refillSlot = window.slot;
     state.refillPendingAt = undefined;
-    artworkFailures.clear();
+    if (normal) artworkFailures.clear();
   }
   feed.state.rerank = false;
   feed.state.pendingSources = undefined;
@@ -334,7 +334,9 @@ function schedule() {
     const items = homeCardInput(raw).filter(item => feed.settings.sources.includes(item.source));
     const done = completed(feed.accountId);
     const pending = items.filter(({ source, card }) => !done.has(completionKey({ source, id: card.id })));
-    const fingerprint = hash(pending.map(({ source, card }) => JSON.stringify([source, card.id, card.url, version(card)])).sort());
+    const perSourceLimit = homeCardPerSourceLimit(feed.settings.sources.length);
+    const inputVersions = pending.map(({ source, card }) => JSON.stringify([source, card.id, card.url, version(card)])).sort();
+    const fingerprint = hash([rankingPolicyVersion, perSourceLimit, inputVersions]);
     if (!items.length || !adapter.generateText) {
       storeUpdate(feed.accountId, latest => Object.assign(latest.state, { raw, ranked: undefined, fingerprint: undefined, modelId: undefined }));
       return;
@@ -343,35 +345,39 @@ function schedule() {
       storeUpdate(feed.accountId, latest => { latest.state.raw = raw; });
       return;
     }
-    const models = await adapter.listModels?.() ?? [];
-    const model = models.find(item => item.id === feed.settings.model);
-    if (!current()) return;
+    let ranked: MobileHomeCards;
+    let preparedFingerprint: string | undefined;
+    let modelId = feed.state.modelId;
     try {
+      const models = await adapter.listModels?.() ?? [];
+      if (!current()) return;
+      const model = models.find(item => item.id === feed.settings.model);
       if (!model) throw new Error("Home Cards model unavailable");
       const output = pending.length ? await adapter.generateText(
         JSON.stringify({ language: feed.settings.language, items: pending.map(({ input }, key) => ({ key, ...input })) }),
-        { system: homeCardInstructions, model: model.id, isolated: true, signal: controller.signal },
+        { system: homeCardInstructions(perSourceLimit), model: model.id, isolated: true, signal: controller.signal },
       ) : '{"cards":[]}';
       if (!current()) return;
-      const ranked = applyHomeCardPresentation(raw, pending, output);
-      storeUpdate(feed.accountId, latest => {
-        // Keep prepared cards out of model input once completed, while preserving Undo across a refresh.
-        for (const key of completed(feed.accountId)) done.add(key);
-        keepCompletedPresentations(ranked, latest.state.ranked, raw, done);
-        Object.assign(latest.state, { raw, ranked, fingerprint, modelId: model.id });
-      });
+      ranked = applyHomeCardPresentation(raw, pending, output, perSourceLimit, feed.settings.language);
+      preparedFingerprint = fingerprint;
+      modelId = model.id;
     } catch {
       if (!current()) return;
-      // Preserve only matching cards on a transient model failure. A confirmed empty source clears its cards.
-      const previous = feed.state.ranked;
-      const ranked = previous && Object.fromEntries(feed.settings.sources.map(source => [source, {
-        ...raw[source], updatedAt: raw[source]?.updatedAt ?? new Date(0).toISOString(),
-        cards: (previous[source]?.cards ?? []).filter(card => raw[source]?.cards.some(item =>
-          item.id === card.id && item.url === card.url && version(item) === version(card))),
-      }]));
-      storeUpdate(feed.accountId, latest => Object.assign(latest.state, { raw, ranked: homeCardInput(ranked ?? {}).length ? ranked : undefined,
-        fingerprint: undefined }));
+      // Reuse copy for unchanged items and fill the remaining slots from current previews.
+      const retained = homeCardInput(feed.state.ranked ?? {}).filter(({ source, card }) => pending.some(item =>
+        item.source === source && item.card.id === card.id && item.card.url === card.url && version(item.card) === version(card)))
+        .sort((a, b) => (a.card.presentation?.priority ?? 0) - (b.card.presentation?.priority ?? 0))
+        .map(({ source, card }) => ({ source, card, presentation: card.presentation }));
+      ranked = fillHomeCardQuotas(raw, pending, perSourceLimit, feed.settings.language, retained);
     }
+    storeUpdate(feed.accountId, latest => {
+      const latestDone = completed(feed.accountId);
+      if (refill) keepRefillArtwork(ranked, display(latest, latestDone));
+      // Keep prepared cards out of model input once completed, while preserving Undo across a refresh.
+      for (const key of latestDone) done.add(key);
+      keepCompletedPresentations(ranked, latest.state.ranked, raw, done);
+      Object.assign(latest.state, { raw, ranked, fingerprint: preparedFingerprint, modelId });
+    });
   }, () => {
     if (scanController === controller) scanController = undefined;
     schedule();
@@ -408,14 +414,15 @@ export const mobileHomeCards = {
     kickArtwork();
   },
   resume() { schedule(); kickArtwork(); },
-  revision() { return currentFeed()?.state.revision ?? "unconfigured"; },
+  revision() { return feedRevision(currentFeed()); },
   read(ifRevision?: string): HomeCardFeed {
     const feed = currentFeed();
-    if (!feed) return { revision: "unconfigured", ...(ifRevision !== "unconfigured" && { snapshot: {} }) };
-    if (ifRevision === feed.state.revision) return { revision: feed.state.revision };
+    const revision = feedRevision(feed);
+    if (ifRevision === revision) return { revision };
+    if (!feed) return { revision, snapshot: {} };
     const { linear, gmail, ...pluginSources } = snapshot(feed);
-    return { revision: feed.state.revision, enabled: feed.settings.enabled, snapshot: { linear, gmail }, pluginSources,
-      sourceLimit: feed.settings.sources.length > 1 ? 2 : HOME_CARD_DISPLAY_LIMIT };
+    return { revision, enabled: feed.settings.enabled, snapshot: { linear, gmail }, pluginSources,
+      sourceLimit: HOME_CARD_DISPLAY_LIMIT };
   },
   getSettings() { return currentFeed()?.settings; },
   getSettingsSnapshot() {

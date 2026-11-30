@@ -56,19 +56,21 @@ available deck stays visible while the next deck is prepared. When completion
 leaves two or fewer unfinished cards in the pool, one extra scan can run in
 that window after a brief Undo grace period. Completed source items stay hidden
 until undone.
-The selected Codex model ranks short previews and writes up to three
-meaningful cards per selected plugin.
-Up to three cards appear at once. With multiple plugins selected, at most two
-visible cards can come from any one plugin.
+The selected Codex model ranks short previews and fills each plugin's quota
+when enough distinct items are available. Each plugin gets up to six cards with
+one or two plugins selected, four with three selected, and three with four or
+five selected. Source previews fill any remaining slots. Up to three cards
+appear at once, and all three can come from the same plugin.
 
 The backend queries the chosen plugins through read-only MCP tools. Adding a
-plugin checks that source without rescanning the existing selection. Up to
-three cards are shown, prioritizing different sources when available. For a generated
-card, Codex draws an original illustration from a short visual description
+plugin checks that source without rescanning the existing selection. For a
+generated card, Codex draws an original illustration from a short visual description
 and the bundled style references. Up to three missing images generate in
 parallel. The feed includes the installed plugin's logo thumbnail when the
 catalog has local artwork. The iPhone caches it with the cards and uses it until
 the generated illustration is ready. Each ready illustration is sent and saved independently.
+After a Done-triggered scan, cards that stay in the deck keep their artwork.
+Newly visible cards can generate their own illustrations.
 
 Swipe left on an expanded card to mark it **Done**. **Undo** restores the
 card. These changes apply to the Mains feed and sync back on reconnection.

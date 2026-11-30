@@ -1,4 +1,4 @@
-import { HOME_CARD_PER_SOURCE_LIMIT, HOME_CARD_SOURCES,
+import { HOME_CARD_SOURCES,
   type HomeCardPlugin, type HomeCardSource, type HomeCardSourceOption, type MobileHomeCard, type MobileHomeCards } from "@mains/contracts/mobile-home-cards";
 import { createHash } from "node:crypto";
 import { isIP } from "node:net";
@@ -26,7 +26,7 @@ const outlookMessageHosts = new Set(["outlook.office.com", "outlook.office365.co
 const resultLimitFields = ["limit", "max_results", "top", "count", "topn", "page_size", "size", "num_emails", "max_items"];
 const issueFields = ["id", "title", "status", "statusType", "url", "description", "dueDate", "completedAt", "canceledAt"];
 const linearOrigin = "https://mcp.linear.app";
-const candidatesPerSource = HOME_CARD_PER_SOURCE_LIMIT * 2;
+const candidatesPerSource = 6;
 type LegacySource = typeof HOME_CARD_SOURCES[number];
 type Arguments = Record<string, JsonValue>;
 export interface SourceTarget extends HomeCardSourceOption {
@@ -53,19 +53,19 @@ function toolAction(name: string) { return name.split(".").at(-1) ?? name; }
 
 function messageReadArguments(tool: Tool, plugin: HomeCardPlugin, props: Record<string, unknown>, now: Date): Arguments | undefined {
   const action = toolAction(tool.name);
-  const limitKey = resultLimitFields.find(key => Object.hasOwn(props, key));
-  if (plugin === "slack" && slackSearchActions.has(action) && Object.hasOwn(props, "query")) {
+  const limitKey = resultLimitFields.find(key => Object.prototype.hasOwnProperty.call(props, key));
+  if (plugin === "slack" && slackSearchActions.has(action) && Object.prototype.hasOwnProperty.call(props, "query")) {
     const after = new Date(now.getTime() - 7 * 86_400_000).toISOString().slice(0, 10);
     return {
       query: `to:me after:${after}`,
       ...(limitKey && { [limitKey]: candidatesPerSource }),
-      ...(Object.hasOwn(props, "content_types") && { content_types: ["messages"] }),
-      ...(Object.hasOwn(props, "include_context_messages") && { include_context_messages: false }),
-      ...(Object.hasOwn(props, "include_bots") && { include_bots: false }),
+      ...(Object.prototype.hasOwnProperty.call(props, "content_types") && { content_types: ["messages"] }),
+      ...(Object.prototype.hasOwnProperty.call(props, "include_context_messages") && { include_context_messages: false }),
+      ...(Object.prototype.hasOwnProperty.call(props, "include_bots") && { include_bots: false }),
     };
   }
   if (plugin === "outlook-email" && ["list_messages", "get_recent_emails"].includes(action) && limitKey) {
-    const folder = ["folder_id", "folder_name", "folder"].find(key => Object.hasOwn(props, key));
+    const folder = ["folder_id", "folder_name", "folder"].find(key => Object.prototype.hasOwnProperty.call(props, key));
     return { [limitKey]: candidatesPerSource * 2, ...(folder && { [folder]: "inbox" }) };
   }
   return undefined;
@@ -122,7 +122,7 @@ export function connectedHomeCardTargets(inventory: McpServerStatus[], owners: M
         : server.pluginId ? server.pluginId === plugin.id : mcpServers.includes(server.name)));
       if (!owner) continue;
       const name = owner.plugin.name;
-      const plugin = legacy ?? (isHosted && Object.hasOwn(hostedPluginTools, tool.name)
+      const plugin = legacy ?? (isHosted && Object.prototype.hasOwnProperty.call(hostedPluginTools, tool.name)
         ? hostedPluginTools[tool.name as keyof typeof hostedPluginTools]
         : isHosted && (name === "slack" || name === "outlook-email") ? name : undefined);
       if (!plugin) continue;
