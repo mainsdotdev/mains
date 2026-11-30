@@ -6,7 +6,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type RefObject,
 } from "react";
-import { createOverlayFocusLifecycle, restoreOverlayFocus } from "@/lib/overlay-lifecycle";
+import { createOverlayFocusLifecycle, focusOverlayTarget, restoreOverlayFocus } from "@/lib/overlay-lifecycle";
 
 const FOCUSABLE_SELECTOR = [
   "a[href]",
@@ -75,7 +75,7 @@ export function useDialogFocus({
         if (!dialog) return;
         const requestedFocus = initialFocusRef?.current;
         const firstFocusable = getFocusableElements(dialog)[0];
-        (requestedFocus ?? firstFocusable ?? dialog).focus();
+        focusOverlayTarget(requestedFocus ?? firstFocusable ?? dialog);
       },
       restore: () => restoreOverlayFocus(previousFocus, surface),
     });

@@ -10,6 +10,7 @@ import type { ToolApprovalRequest } from "@mains/contracts/runs";
 import type { Pulse } from "@/lib/redux/api/pulseApi";
 import type { ModelInfo } from "@/lib/redux/api/providersApi";
 import { MainHeaderProvider, useMainHeader } from "@/hooks/use-main-header";
+import { installOverlayFrameClock } from "@/lib/overlay-test-fixtures";
 import { useAppDispatch } from "@/lib/redux/hooks";
 import appSettingsReducer from "@/lib/redux/slices/appSettingsSlice";
 import assistantsReducer from "@/lib/redux/slices/assistantsSlice";
@@ -671,6 +672,38 @@ describe("assistant profile and conversation", () => {
     } finally {
       if (descriptor) Object.defineProperty(document, "startViewTransition", descriptor);
       else Reflect.deleteProperty(document, "startViewTransition");
+    }
+  });
+
+  it("moves focus into and out of Skills without opening button tooltips", async () => {
+    setup("/assistants?assistant=release&run=first&tab=profile");
+    const expand = await screen.findByRole("button", { name: "Expand Skills" });
+    vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const frames = installOverlayFrameClock();
+    try {
+      fireEvent.click(expand);
+      const dialog = screen.getByRole("dialog", { name: "Skills" });
+      const minimize = within(dialog).getByRole("button", { name: "Minimize Skills" });
+      act(() => frames.flush());
+      expect(dialog.contains(document.activeElement)).toBe(true);
+      act(() => vi.advanceTimersByTime(100));
+      expect(screen.queryByRole("tooltip", { name: "Minimize Skills" })).toBeNull();
+
+      fireEvent.mouseEnter(minimize);
+      act(() => vi.advanceTimersByTime(100));
+      expect(screen.getByRole("tooltip", { name: "Minimize Skills" })).toBeTruthy();
+      fireEvent.click(minimize);
+      act(() => frames.flush());
+      expect(document.activeElement).toBe(expand);
+      act(() => vi.advanceTimersByTime(100));
+      expect(screen.queryByRole("tooltip", { name: "Expand Skills" })).toBeNull();
+
+      fireEvent.mouseEnter(expand);
+      act(() => vi.advanceTimersByTime(100));
+      expect(screen.getByRole("tooltip", { name: "Expand Skills" })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
     }
   });
 
