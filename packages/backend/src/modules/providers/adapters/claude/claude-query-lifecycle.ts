@@ -16,6 +16,19 @@ export interface ClaudeQueryScope {
   cancel(reason?: Error): Promise<void>;
 }
 
+/** Keep a control-only query alive without sending a model turn. */
+export function idleClaudeInput(signal: AbortSignal): AsyncIterable<never> {
+  const idle = new Promise<void>((resolve) => {
+    if (signal.aborted) resolve();
+    else signal.addEventListener("abort", () => resolve(), { once: true });
+  });
+  return {
+    [Symbol.asyncIterator]: () => ({
+      next: () => idle.then(() => ({ done: true as const, value: undefined })),
+    }),
+  };
+}
+
 /** Per-driver ownership, including prepared sessions and short control queries.
  * preparing -> running -> closing -> closed; close failures retain ownership.
  * Shutdown retires the generation immediately, joins every release, and only

@@ -6,8 +6,9 @@ import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { backupFile, createPrivateDirectory, loadOperationsTarget, OperationsError, restoreLocalObjects, sha256, verifyBackupFiles, type OperationsTarget } from "./operations-lib";
 import { runWrangler, withRemoteBindings } from "./operations";
-import { backupKeyPair, backupLease, backupRoot, captureAccount, checkFreshness, downloadSnapshot, listObjects, pruneSnapshots, publishSnapshot,
-  readBackupKey, snapshotIndexes, storeSealed, type AutomaticManifest, type ObjectReceipt, type SealedFile } from "./automatic-backup-lib";
+import { backupErrorDetails, backupKeyPair, backupLease, backupPool, backupRoot, captureAccount, checkFreshness, downloadSnapshot, listObjects,
+  pruneSnapshots, publishSnapshot, r2Request, readBackupKey, RETENTION_DAYS, snapshotIndexes, storeSealed,
+  type AutomaticManifest, type ObjectReceipt, type SealedFile } from "./automatic-backup-lib";
 import type { HubPage, HubSnapshot } from "../src/hub-backup";
 
 async function destination(target: OperationsTarget) {
@@ -20,93 +21,115 @@ async function destination(target: OperationsTarget) {
 }
 export async function runBackup(target: OperationsTarget, publicKey: string, output: string,
   dependencies = { runWrangler, withRemoteBindings, destination }) {
-  const dir = await createPrivateDirectory(output), startedAt = new Date().toISOString();
-  const bucketName = await dependencies.destination(target), root = backupRoot(target, publicKey);
-  let phase = "connection";
-  try { await dependencies.withRemoteBindings(target, false, async (env) => backupLease(env.BACKUPS, root, async (guard) => {
-    phase = "backup inventory";
-    const verified = new Map<string, ObjectReceipt>();
-    for (const { index } of await snapshotIndexes(env.BACKUPS, root)) for (const ref of [index.manifest, ...index.objects]) verified.set(ref.key, ref);
-    phase = "D1 export";
-    await dependencies.runWrangler(["d1", "export", "AUTH_DB", "--remote", "--output", join(dir, "auth.sql"), "--skip-confirmation"], target);
-    await chmod(join(dir, "auth.sql"), 0o600);
-    const manifest: AutomaticManifest = { version: 2, target, startedAt, completedAt: "", files: [], accounts: [] };
-    const refs: Awaited<ReturnType<typeof storeSealed>>["receipt"][] = [];
-    const save = async (path: string, bytes: Uint8Array | string) => {
-      const plain = typeof bytes === "string" ? Buffer.from(bytes) : bytes;
-      const stored = await storeSealed(env.BACKUPS, root, `file:${sha256(plain)}`, publicKey, async () => plain, verified);
-      const file: SealedFile = { path, key: stored.receipt.key, size: stored.plainSize, sha256: stored.plainSha };
-      manifest.files.push(file); refs.push(stored.receipt);
-    };
-    phase = "D1 encryption";
-    const auth = await readFile(join(dir, "auth.sql")); await save("auth.sql", auth);
-    // Enumerate from the exported D1 point, not a later live query: accounts
-    // created during a run must wait for the next complete backup.
-    phase = "D1 account inventory";
-    const local = new DatabaseSync(":memory:");
-    let accounts: { account_id: string }[];
-    try { local.exec(auth.toString()); accounts = local.prepare("SELECT account_id FROM bridge_accounts ORDER BY account_id").all() as { account_id: string }[]; }
-    finally { local.close(); }
-    phase = "deployment metadata";
-    for (const [path, args] of [["d1-time-travel.json", ["d1", "time-travel", "info", "AUTH_DB", "--json"]], ["deployments.json", ["deployments", "list", "--json"]]] as const) {
-      await save(path, JSON.stringify(JSON.parse(await dependencies.runWrangler([...args], target))));
-    }
-    const requiredChunks = new Map<string, number>();
-    phase = "hub SQL capture";
-    for (const [i, account] of accounts.entries()) {
-      guard();
-      // Spool pages to private runner disk, not memory or remote R2, while the
-      // optimistic source fence is open. Slow uploads happen AFTER validation.
-      const captured = await captureAccount(env.OPS, account.account_id, async (path, bytes) => { await backupFile(dir, path, bytes); }, `hub/${i}`);
-      console.log(`Captured hub ${i + 1}/${accounts.length}: ${captured.pages.length} pages.`);
-      phase = "hub encryption";
-      for (const [fileIndex, path] of [captured.snapshot, ...captured.pages.map((page) => page.path)].entries()) {
-        await save(path, await readFile(join(dir, path)));
-        if ((fileIndex + 1) % 20 === 0) console.log(`Verified hub backup files: ${fileIndex + 1}/${captured.pages.length + 1}.`);
+  const startedAt = new Date().toISOString(), started = performance.now();
+  const label = `[${target.environment}] backup`;
+  const duration = (since: number) => `${((performance.now() - since) / 1_000).toFixed(1)}s`;
+  let phase = "configuration", phaseStarted = started, published = false;
+  const finishPhase = () => console.log(`${label} ${phase} finished in ${duration(phaseStarted)}.`);
+  const startPhase = (next: string) => {
+    finishPhase();
+    phase = next;
+    phaseStarted = performance.now();
+    console.log(`${label} ${phase} started.`);
+  };
+  try {
+    const dir = await createPrivateDirectory(output);
+    const bucketName = await dependencies.destination(target), root = backupRoot(target, publicKey);
+    startPhase("R2 connection and lease");
+    await dependencies.withRemoteBindings(target, false, async (env) => backupLease(env.BACKUPS, root, async (guard) => {
+      startPhase("backup inventory");
+      const verified = new Map<string, ObjectReceipt>();
+      for (const { index } of await snapshotIndexes(env.BACKUPS, root)) for (const ref of [index.manifest, ...index.objects]) verified.set(ref.key, ref);
+      const pool = await backupPool(env.BACKUPS, root, true);
+      startPhase("D1 export");
+      await dependencies.runWrangler(["d1", "export", "AUTH_DB", "--remote", "--output", join(dir, "auth.sql"), "--skip-confirmation"], target);
+      await chmod(join(dir, "auth.sql"), 0o600);
+      const manifest: AutomaticManifest = { version: 2, target, startedAt, completedAt: "", files: [], accounts: [] };
+      const refs: Awaited<ReturnType<typeof storeSealed>>["receipt"][] = [];
+      const save = async (path: string, bytes: Uint8Array | string) => {
+        const plain = typeof bytes === "string" ? Buffer.from(bytes) : bytes;
+        const stored = await storeSealed(env.BACKUPS, root, `file:${sha256(plain)}`, publicKey, async () => plain, verified, pool);
+        const file: SealedFile = { path, key: stored.receipt.key, size: stored.plainSize, sha256: stored.plainSha };
+        manifest.files.push(file); refs.push(stored.receipt);
+      };
+      startPhase("D1 encryption");
+      const auth = await readFile(join(dir, "auth.sql")); await save("auth.sql", auth);
+      // Enumerate from the exported D1 point, not a later live query: accounts
+      // created during a run must wait for the next complete backup.
+      startPhase("D1 account inventory");
+      const local = new DatabaseSync(":memory:");
+      let accounts: { account_id: string }[];
+      try { local.exec(auth.toString()); accounts = local.prepare("SELECT account_id FROM bridge_accounts ORDER BY account_id").all() as { account_id: string }[]; }
+      finally { local.close(); }
+      console.log(`${label} found ${accounts.length} Bridge accounts in the D1 export.`);
+      startPhase("deployment metadata");
+      for (const [path, args] of [["d1-time-travel.json", ["d1", "time-travel", "info", "AUTH_DB", "--json"]], ["deployments.json", ["deployments", "list", "--json"]]] as const) {
+        await save(path, JSON.stringify(JSON.parse(await dependencies.runWrangler([...args], target))));
       }
-      for (const page of captured.pages.filter((page) => page.table === "quota_chunks")) {
-        for (const row of (JSON.parse(await readFile(join(dir, page.path), "utf8")) as HubPage).rows) if (row.values[2] === 1) requiredChunks.set(String(row.values[0]), Number(row.values[1]));
-      }
-      manifest.accounts.push(captured);
-      phase = "hub SQL capture";
-    }
-    const copiedChunks = new Map<string, number>();
-    phase = "R2 copy";
-    for (const binding of ["BLOBS", "BLOB_ARCHIVE"] as const) {
-      let number = 0;
-      console.log(`Verifying ${binding} ciphertext inventory.`);
-      for (const object of await listObjects(env[binding], "")) {
+      const requiredChunks = new Map<string, number>();
+      for (const [i, account] of accounts.entries()) {
+        startPhase(`hub SQL capture (${i + 1}/${accounts.length})`);
         guard();
-        const stored = await storeSealed(env.BACKUPS, root, `r2:${binding}:${object.key}:${object.etag}`, publicKey, async () => {
-          const result = await env[binding].get(object.key, { onlyIf: { etagMatches: object.etag } });
-          const stream = result?.body;
-          if (!stream || result.size > 64 * 1024 * 1024) throw new OperationsError("Source R2 object changed during backup");
-          const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
-          if (bytes.length !== object.size) throw new OperationsError("Incomplete source R2 read");
-          return bytes;
-        }, verified);
-        const head = await env[binding].head(object.key);
-        if (!head || head.etag !== object.etag) throw new OperationsError("Source R2 object changed during backup");
-        manifest.files.push({ path: `r2/${binding}/${number++}.bin`, key: stored.receipt.key, size: stored.plainSize, sha256: stored.plainSha,
-          object: { bucket: binding, key: object.key, etag: object.etag, httpMetadata: head.httpMetadata, customMetadata: head.customMetadata } });
-        refs.push(stored.receipt);
-        copiedChunks.set(binding === "BLOBS" ? object.key : head.customMetadata?.sourceKey ?? "", stored.plainSize);
+        // Spool pages to private runner disk, not memory or remote R2, while the
+        // optimistic source fence is open. Slow uploads happen AFTER validation.
+        const captured = await captureAccount(env.OPS, account.account_id, async (path, bytes) => { await backupFile(dir, path, bytes); }, `hub/${i}`);
+        console.log(`Captured hub ${i + 1}/${accounts.length}: ${captured.pages.length} pages.`);
+        startPhase(`hub encryption and R2 verification (${i + 1}/${accounts.length})`);
+        for (const [fileIndex, path] of [captured.snapshot, ...captured.pages.map((page) => page.path)].entries()) {
+          guard();
+          await save(path, await readFile(join(dir, path)));
+          if ((fileIndex + 1) % 20 === 0) console.log(`Verified hub backup files: ${fileIndex + 1}/${captured.pages.length + 1}.`);
+        }
+        for (const page of captured.pages.filter((page) => page.table === "quota_chunks")) {
+          for (const row of (JSON.parse(await readFile(join(dir, page.path), "utf8")) as HubPage).rows) if (row.values[2] === 1) requiredChunks.set(String(row.values[0]), Number(row.values[1]));
+        }
+        manifest.accounts.push(captured);
       }
-    }
-    if ([...requiredChunks].some(([key, size]) => copiedChunks.get(key) !== size)) throw new OperationsError("A hub snapshot references a missing ciphertext chunk; backup was not published");
-    manifest.completedAt = new Date().toISOString(); guard();
-    phase = "completion";
-    console.log("Verifying snapshot completion references.");
-    const used = new Set(manifest.files.map((file) => file.key));
-    const key = await publishSnapshot(env.BACKUPS, root, publicKey, manifest, refs.filter((ref) => used.has(ref.key)));
-    await backupFile(dir, "receipt.json", JSON.stringify({ version: 1, environment: target.environment, completedAt: manifest.completedAt, index: key,
-      accounts: manifest.accounts.length, files: manifest.files.length }));
-    phase = "retention"; guard(); await pruneSnapshots(env.BACKUPS, root);
-    console.log(`Verified ${target.environment} automatic backup: ${manifest.accounts.length} accounts, ${manifest.files.length} files. Retention: 35 days.`);
-  }), bucketName); }
-  catch (error) {
-    if (error instanceof OperationsError) throw error;
-    throw new OperationsError(`Automatic backup failed during ${phase}. No live restore was attempted; sensitive provider details are not logged.`);
+      const copiedChunks = new Map<string, number>();
+      for (const binding of ["BLOBS", "BLOB_ARCHIVE"] as const) {
+        startPhase(`R2 copy (${binding})`);
+        let number = 0;
+        const objects = await listObjects(env[binding], "", binding);
+        for (const object of objects) {
+          guard();
+          const stored = await storeSealed(env.BACKUPS, root, `r2:${binding}:${object.key}:${object.etag}`, publicKey, () =>
+            r2Request(`${binding} ciphertext GET`, async () => {
+              const result = await env[binding].get(object.key, { onlyIf: { etagMatches: object.etag } });
+              const stream = result?.body;
+              if (!stream || result.size > 64 * 1024 * 1024) throw new OperationsError("Source R2 object changed during backup");
+              const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+              if (bytes.length !== object.size) throw new OperationsError("Incomplete source R2 read");
+              return bytes;
+            }, true), verified, pool);
+          const head = await r2Request(`${binding} HEAD`, async () => env[binding].head(object.key), true);
+          if (!head || head.etag !== object.etag) throw new OperationsError("Source R2 object changed during backup");
+          manifest.files.push({ path: `r2/${binding}/${number++}.bin`, key: stored.receipt.key, size: stored.plainSize, sha256: stored.plainSha,
+            object: { bucket: binding, key: object.key, etag: object.etag, httpMetadata: head.httpMetadata, customMetadata: head.customMetadata } });
+          refs.push(stored.receipt);
+          copiedChunks.set(binding === "BLOBS" ? object.key : head.customMetadata?.sourceKey ?? "", stored.plainSize);
+          if (number % 100 === 0) console.log(`${label} verified ${number}/${objects.length} ${binding} objects.`);
+        }
+        console.log(`${label} verified ${number} ${binding} objects.`);
+      }
+      startPhase("snapshot verification and publication");
+      if ([...requiredChunks].some(([key, size]) => copiedChunks.get(key) !== size)) throw new OperationsError("A hub snapshot references a missing ciphertext chunk; backup was not published");
+      manifest.completedAt = new Date().toISOString(); guard();
+      const used = new Set(manifest.files.map((file) => file.key));
+      const key = await publishSnapshot(env.BACKUPS, root, publicKey, manifest, refs.filter((ref) => used.has(ref.key)), guard);
+      published = true;
+      console.log(`${label} published and verified the snapshot with ${manifest.accounts.length} accounts and ${manifest.files.length} files.`);
+      await backupFile(dir, "receipt.json", JSON.stringify({ version: 1, environment: target.environment, completedAt: manifest.completedAt, index: key,
+        accounts: manifest.accounts.length, files: manifest.files.length }));
+      startPhase("retention");
+      const retention = await pruneSnapshots(env.BACKUPS, root, Date.now(), guard);
+      console.log(`${label} kept ${retention.retainedSnapshots} snapshots (${RETENTION_DAYS}-day policy) and deleted ${retention.deletedObjects} orphan objects.`);
+      startPhase("lease release and proxy cleanup");
+    }), bucketName);
+    finishPhase();
+    console.log(`${label} completed in ${duration(started)}.`);
+  } catch (error) {
+    const detail = error instanceof OperationsError ? error.message : backupErrorDetails(error).reason;
+    throw new OperationsError(`${label} ${phase} failed after ${duration(phaseStarted)} (snapshot=${published ? "published" : "unconfirmed"}). ${detail}`);
   }
 }
 
@@ -186,7 +209,10 @@ if (import.meta.url === pathToFileURL(resolve(process.argv[1] ?? "")).href) try 
     else if (command === "run") await runBackup(target, await readBackupKey(value("--public-key")), value("--output"));
     else if (command === "check") {
       const publicKey = await readBackupKey(value("--public-key"));
-      await withRemoteBindings(target, false, async (env) => { await checkFreshness(env.BACKUPS, backupRoot(target, publicKey)); console.log(`${target.environment} backup is fresh.`); }, await destination(target));
+      await withRemoteBindings(target, false, async (env) => {
+        const completedAt = await checkFreshness(env.BACKUPS, backupRoot(target, publicKey));
+        console.log(`${target.environment} backup is fresh (completed at ${completedAt}).`);
+      }, await destination(target));
     } else if (command === "download") {
       const dir = await createPrivateDirectory(value("--output")), privateKey = await readBackupKey(value("--private-key"));
       await withRemoteBindings(target, false, async (env) => {

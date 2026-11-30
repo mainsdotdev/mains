@@ -81,7 +81,7 @@ export function AtlasPageCard({ item, activity, menu, imagePaths, onOpen, onTag,
           )}
         </Button>
         {item.isFavorite && (
-          <span className="pointer-events-none absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-primary/85 shadow-sm ring-1 ring-primary-950/5 backdrop-blur-md dark:bg-primary-950/80 dark:ring-primary/10">
+          <span className="pointer-events-none absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-primary/85 shadow-sm ring-1 ring-primary-950/5 glass-effects:backdrop-blur-md dark:bg-primary-950/80 dark:ring-primary/10">
             <Star filled role="img" aria-label="Favorite" className="size-3.5 text-accent" />
           </span>
         )}

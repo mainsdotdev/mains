@@ -1,4 +1,5 @@
 import { EmojiPicker } from "frimousse";
+import { useRef, useState } from "react";
 import {
   availableIcons,
   iconTintClass,
@@ -9,6 +10,44 @@ import { Button, Text } from "@/components/ui";
 import { Close } from "@/components/ui/icons";
 
 export type IconPickerMode = "emoji" | "icon";
+
+function EmojiSearch() {
+  const [query, setQuery] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  return (
+    <div className="relative mb-2">
+      <EmojiPicker.Search
+        ref={inputRef}
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        aria-label="Search emoji"
+        placeholder="Search emoji..."
+        className={`w-full rounded-xl glass-input py-1.5 pl-2 text-sm text-primary-700 placeholder:text-primary-500 outline-none not-dark:[--glass-fill-input:var(--color-primary-100)] dark:text-primary-300 [&::-webkit-search-cancel-button]:hidden ${query ? "pr-8" : "pr-2"}`}
+      />
+      {query && (
+        <Button
+          variant="icon"
+          iconSize="xs"
+          tabIndex={-1}
+          aria-label="Clear search"
+          tooltip="Clear search"
+          className="absolute right-1.5 top-1/2 -translate-y-1/2"
+          onKeyDown={(event) => {
+            // The picker otherwise treats Enter anywhere inside it as emoji selection.
+            if (event.key === "Enter") event.stopPropagation();
+          }}
+          onClick={() => {
+            setQuery("");
+            inputRef.current?.focus();
+          }}
+        >
+          <Close aria-hidden="true" />
+        </Button>
+      )}
+    </div>
+  );
+}
 
 /**
  * The picker's popover body — emoji/icon tabs, the emoji grid, the colour row,
@@ -88,10 +127,7 @@ export function IconPickerPanel({
             <EmojiPicker.Root
               onEmojiSelect={(emoji) => onSelectEmoji(emoji.emoji)}
             >
-              <EmojiPicker.Search
-                placeholder="Search emoji..."
-                className="w-full mb-2 px-2 py-1.5 glass-input dark:text-primary-300 text-primary-700 dark:placeholder:text-primary-500 placeholder:text-primary-500  rounded-xl text-sm outline-none "
-              />
+              <EmojiSearch />
               <EmojiPicker.Viewport className="h-64 overflow-y-auto w-full noscrollbar">
                 <EmojiPicker.Loading>
                   <Text

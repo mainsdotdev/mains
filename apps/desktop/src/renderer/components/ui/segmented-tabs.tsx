@@ -26,13 +26,15 @@ interface SegmentedTabsBaseProps<T extends string> {
   panelId?: string;
   /**
    * Visual treatment:
-   *  - `pill`  (default) — container bg + sliding indicator (Dashboard, Plugins)
-   *  - `plain` — no container, just the sliding active highlight (Connections)
+   *  - `pill`  (default) — container bg + sliding indicator (Dashboard, Archive)
+   *  - `plain` — sliding active highlight without a group fill (Atlas Library, Plugins)
    */
   variant?: "pill" | "plain";
   /** When true, all tabs render disabled (used by sections behind a toggle). */
   disabled?: boolean;
   className?: string;
+  /** Classes for the sliding selection indicator. */
+  indicatorClassName?: string;
 }
 
 type SegmentedTabsAccessibleName =
@@ -79,6 +81,7 @@ export function SegmentedTabs<T extends string>({
   variant = "pill",
   disabled = false,
   className = "",
+  indicatorClassName,
   "aria-label": ariaLabel,
   "aria-labelledby": ariaLabelledBy,
 }: SegmentedTabsProps<T>) {
@@ -139,7 +142,7 @@ export function SegmentedTabs<T extends string>({
 
   const containerClass =
     variant === "pill"
-      ? "relative flex rounded-full glass-outline p-0.5 bg-primary-50/20 dark:bg-primary/2"
+      ? "relative flex rounded-full glass-outline p-0.5 bg-primary-200/60 dark:bg-primary/6"
       : "relative flex gap-1";
 
   const tabClass = (isActive: boolean) => {
@@ -178,10 +181,10 @@ export function SegmentedTabs<T extends string>({
         aria-hidden
         className={cn(
           "absolute transition-all duration-300 ease-in-out",
-          // Keep the light selection tone consistent on page and card surfaces.
           variant === "pill"
-            ? "top-0.75 glass-outline-soft bg-[color-mix(in_srgb,var(--color-primary-200)_40%,var(--color-primary))] dark:bg-primary/10 rounded-full"
+            ? "top-0.75 glass-outline-soft bg-primary-300/50 dark:bg-primary/10 rounded-full"
             : "inset-y-0 bg-primary-200/80 dark:bg-primary-800/60 glass-card rounded-xl",
+          indicatorClassName,
         )}
         style={{
           left: indicator.left,

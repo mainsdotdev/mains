@@ -331,7 +331,7 @@ export function createCodexSessionAcquisition(
    * each call site — create, resume, and fork all need it, and three copies is
    * how `sandbox` ended up re-derived after every spread.
    */
-  async function threadSettingsFor(overrides: Record<string, unknown> = {}, cwd?: string, mode?: string) {
+  async function threadSettingsFor(overrides: Record<string, unknown> = {}, cwd?: string, mode?: string, mateApprovalMode?: WorkRunRequest["mateApprovalMode"]) {
     const sandboxMode =
       typeof overrides.sandboxMode === "string"
         ? (overrides.sandboxMode as CodexAdapterConfig["sandboxMode"])
@@ -340,7 +340,7 @@ export function createCodexSessionAcquisition(
       ? overrides.additionalDirectories as string[]
       : config.additionalDirectories ?? [];
     let permissionProfile = typeof overrides.permissionProfile === "string" ? overrides.permissionProfile : config.permissionProfile ?? "";
-    const approvalPolicy = config.approvalMode ?? "on-request";
+    const approvalPolicy = mateApprovalMode ?? config.approvalMode ?? "on-request";
     const catalog = await readCodexPermissions(await ensureServer(cwd), cwd);
     if (mode === "chat") permissionProfile = catalog.profiles.some((profile) => profile.id === ":read-only" && profile.allowed) ? ":read-only" : "";
     const sandbox = mode === "chat" ? "read-only" : mapSandboxMode(sandboxMode);
@@ -409,13 +409,13 @@ export function createCodexSessionAcquisition(
       request.configSnapshot ?? {}
     ) as Record<string, unknown>;
     const toggles = runTogglesFor(overrides);
-    const settings = await threadSettingsFor(overrides, request.execution.cwd, request.mode);
+    const settings = await threadSettingsFor(overrides, request.execution.cwd, request.mode, request.mateApprovalMode);
     const threadStartParams: CodexThreadStartParams = {
       cwd: request.execution.cwd,
       ...settings,
       ...(model ? { model } : {}),
       ...buildDeveloperInstructionsParam(request.extraInstructions),
-      dynamicTools: toCodexDynamicTools(request.mode),
+      dynamicTools: toCodexDynamicTools(request.mode, !!request.configSnapshot?.assistantId),
     };
 
     logger.info(
@@ -444,6 +444,7 @@ export function createCodexSessionAcquisition(
       threadId: threadId ?? null,
       mode: request.mode,
       mainsCtx: mainsContext(runId, request.execution),
+      assistantId: typeof request.configSnapshot?.assistantId === "string" ? request.configSnapshot.assistantId : null,
     });
 
     const { effort, serviceTier } = turnSettingsFor(overrides);
@@ -497,7 +498,7 @@ export function createCodexSessionAcquisition(
     const resumeOverrides = (
       request.configSnapshot ?? {}
     ) as Record<string, unknown>;
-    const settings = await threadSettingsFor(resumeOverrides, request.execution.cwd, request.mode);
+    const settings = await threadSettingsFor(resumeOverrides, request.execution.cwd, request.mode, request.mateApprovalMode);
     try {
       const resumeResult = await server.sendRequest("thread/resume", {
         threadId,
@@ -517,7 +518,7 @@ export function createCodexSessionAcquisition(
         throw normalizeCodexResumeError(resumeError);
       }
       if (!isCodexMissingThreadError(resumeError)) {
-        throw resumeError;
+        throw normalizeCodexResumeError(resumeError);
       }
       logger.warn(
         `Thread resume failed (${codexErrorMessage(resumeError)}), starting new thread`,
@@ -527,7 +528,7 @@ export function createCodexSessionAcquisition(
         ...settings,
         ...(model ? { model } : {}),
         ...buildDeveloperInstructionsParam(request.extraInstructions),
-        dynamicTools: toCodexDynamicTools(request.mode),
+        dynamicTools: toCodexDynamicTools(request.mode, !!request.configSnapshot?.assistantId),
       };
       const threadResult = await server.sendRequest(
         "thread/start",
@@ -551,6 +552,7 @@ export function createCodexSessionAcquisition(
       threadId,
       mode: request.mode,
       mainsCtx: mainsContext(runId, request.execution),
+      assistantId: typeof request.configSnapshot?.assistantId === "string" ? request.configSnapshot.assistantId : null,
       subAgents: persistedSubAgents,
     });
     const interruptedSubAgents =
@@ -634,7 +636,7 @@ export function createCodexSessionAcquisition(
     const forkOverrides = (
       request.configSnapshot ?? {}
     ) as Record<string, unknown>;
-    const settings = await threadSettingsFor(forkOverrides, request.execution.cwd, request.mode);
+    const settings = await threadSettingsFor(forkOverrides, request.execution.cwd, request.mode, request.mateApprovalMode);
     const forkResult = await server.sendRequest("thread/fork", {
       threadId: sourceThreadId,
       excludeTurns: true,
@@ -660,6 +662,7 @@ export function createCodexSessionAcquisition(
       threadId: forkedThreadId,
       mode: request.mode,
       mainsCtx: mainsContext(runId, request.execution),
+      assistantId: typeof request.configSnapshot?.assistantId === "string" ? request.configSnapshot.assistantId : null,
     });
 
     const { effort, serviceTier } = turnSettingsFor(forkOverrides);
@@ -781,7 +784,7 @@ export function createCodexSessionAcquisition(
       await bridge?.start();
       let model = await effectiveModel(request.model);
       const overrides = request.configSnapshot ?? {};
-      const settings = await threadSettingsFor(overrides, request.execution.cwd, request.mode);
+      const settings = await threadSettingsFor(overrides, request.execution.cwd, request.mode, request.mateApprovalMode);
       const turn = turnSettingsFor(overrides);
       const params = {
         cwd: request.execution.cwd, ...settings,
@@ -806,7 +809,7 @@ export function createCodexSessionAcquisition(
           model = resolveSessionModel(model, resumed.model, "thread/resume");
         } catch (error) { throw normalizeCodexResumeError(error); }
       } else {
-        const started = await server.sendRequest("thread/start", { ...params, dynamicTools: toCodexDynamicTools(request.mode) });
+        const started = await server.sendRequest("thread/start", { ...params, dynamicTools: toCodexDynamicTools(request.mode, !!request.configSnapshot?.assistantId) });
         model = resolveSessionModel(model, started.model, "thread/start");
         threadId = started.thread.id;
         if (!threadId) throw new Error("Codex did not create a conversation for voice chat.");
@@ -817,6 +820,7 @@ export function createCodexSessionAcquisition(
         runId: request.runId, threadId,
         mode: request.mode,
         mainsCtx: { workspaceId: request.execution.workspaceId, rootPath: request.execution.cwd, runId: request.runId },
+        assistantId: typeof request.configSnapshot?.assistantId === "string" ? request.configSnapshot.assistantId : null,
         subAgents: !runCoordinator.hasSessionSubAgentState(request.runId)
           ? await findPersistedSubAgents?.(request.runId)
           : [],

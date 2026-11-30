@@ -175,10 +175,56 @@ describe("runsService", () => {
         work = handlers;
       });
       const stopRealtime = vi.fn(async () => { publish({ ...payload, type: "closed", reason: "ended" }); });
-      vi.mocked(createWorkAdapter).mockReturnValue({ startRealtime, stopRealtime } as never);
+      const generateTitle = vi.fn().mockResolvedValue("Spoken Request");
+      vi.mocked(createWorkAdapter).mockReturnValue({ startRealtime, stopRealtime, generateTitle } as never);
       const voice = (event: RunRealtimeUpdate) => publish({ runId: run.id, connectionId: payload.connectionId, ...event });
-      return { run, payload, startRealtime, stopRealtime, voice, work: () => work };
+      return { run, payload, startRealtime, stopRealtime, generateTitle, voice, work: () => work };
     }
+
+    it("closes a disconnected phone's call and keeps signaling scoped to that socket", async () => {
+      const h = voiceFixture();
+      const lifetime = new AbortController();
+      const events: Array<{ channel: string; scope: unknown }> = [];
+      const off = registerEventSink({ kind: "voice-device-test", send(channel, _payload, scope) { events.push({ channel, scope }); } });
+      try {
+        await runsService.startRealtime(h.payload, { deviceId: "phone", clientId: "socket", signal: lifetime.signal });
+        h.voice({ type: "sdp", sdp: "v=0\r\n" });
+        expect(events.find(event => event.channel === CHANNELS.runs.realtimeEvent)?.scope).toEqual({ clientId: "socket" });
+        await expect(runsService.stopRealtime(h.payload, "another-phone")).rejects.toThrow("another device");
+        expect(h.stopRealtime).not.toHaveBeenCalled();
+        lifetime.abort();
+        await flushBackground();
+        expect(h.stopRealtime).toHaveBeenCalledOnce();
+        await runsService.archiveRun(h.run.id);
+      } finally { off(); await runsService.stopRealtime(h.payload); }
+    });
+
+    it("persists recovered voice with its original timestamp and no inferred turn", async () => {
+      const h = voiceFixture();
+      try {
+        await runsService.startRealtime(h.payload);
+        await h.work().onTurnStarted("active-turn", "Current work", "resolved-model");
+        h.voice({ type: "transcript", itemId: "recovered", role: "user", text: "Earlier speech",
+          final: true, recovered: true, observedAtMs: 1_760_000_000_000 });
+        await vi.waitFor(async () => {
+          const [artifact] = await runsRepo.findArtifactsByRun(h.run.id);
+          expect(artifact).toMatchObject({ kind: "user-prompt", content: "Earlier speech",
+            metadata: { voiceRecovered: true, voiceStartedAt: 1_760_000_000_000 } });
+          expect(artifact.metadata).not.toHaveProperty("providerTurnId");
+          expect(artifact.metadata).not.toHaveProperty("delivery");
+        });
+      } finally {
+        await runSessionRegistry.get(h.run.id)?.finalize({ status: "canceled" });
+        await runsService.stopRealtime(h.payload);
+      }
+    });
+
+    it("never starts voice from a socket already closed during command admission", async () => {
+      const h = voiceFixture();
+      const lifetime = new AbortController(); lifetime.abort();
+      await expect(runsService.startRealtime(h.payload, { deviceId: "phone", signal: lifetime.signal })).rejects.toThrow("closed");
+      expect(h.startRealtime).not.toHaveBeenCalled();
+    });
 
     it("requires confirmed voice closure before archiving or deleting the conversation", async () => {
       const h = voiceFixture();
@@ -190,8 +236,8 @@ describe("runsService", () => {
       expect(await runsService.getRunById(h.run.id)).not.toBeNull();
     });
 
-    it("links a separate worker with inherited settings, attributes its prompt and recovers it on the next call", async () => {
-      const space = createSpace(db, { providerId: "codex", mode: "chat" });
+    it("links a separate worker in the conversation's mode and recovers it on the next call", async () => {
+      const space = createSpace(db, { providerId: "codex", mode: "developer" });
       const h = voiceFixture(false, space.id);
       const worker = createRun(db, { providerId: "codex", spaceId: space.id, mode: "chat", status: "running", goal: "Worker task" });
       const execute = vi.spyOn(runsService, "executeRun").mockResolvedValue({ runId: worker.id });
@@ -204,7 +250,7 @@ describe("runsService", () => {
         const args = { taskKey: "hero", title: "Hero refactor", prompt: "Refactor the hero, preserve the appearance." };
         await expect(request.voiceTools!.start(args)).resolves.toMatchObject({ runId: worker.id, reused: false });
         expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-          accountId: "default", providerId: "codex", goal: args.prompt,
+          accountId: "default", providerId: "codex", mode: "chat", goal: args.prompt,
           providerTurnLineage: { parentTurnId: "coordinator-turn", rootTurnId: "spoken-root" },
           configSnapshot: request.configSnapshot, conversationSettings: expect.any(Object),
           initialContext: [{ kind: "note", content: expect.any(String), metadata: {
@@ -284,10 +330,10 @@ describe("runsService", () => {
 
     it("creates a blank conversation with selected settings without writing a prompt or starting work", async () => {
       createProvider(db, { id: "codex" });
-      const space = createSpace(db, { providerId: "codex", mode: "work" });
+      const space = createSpace(db, { providerId: "codex", mode: "developer" });
       const collection = createCollection(db);
       const result = await runsService.createRealtimeConversation({
-        accountId: "default", spaceId: space.id, collectionId: collection.id,
+        accountId: "default", spaceId: space.id, mode: "work", collectionId: collection.id,
         conversationSettings: { model: "selected-model", config: { modelReasoningEffort: "ultra" } },
       });
       expect(await runsService.getRunById(result.runId)).toMatchObject({
@@ -300,19 +346,51 @@ describe("runsService", () => {
       expect(runSessionRegistry.get(result.runId)).toBeUndefined();
     });
 
-    it("accepts a sessionless conversation and uses the first spoken user sentence as its goal", async () => {
+    it("uses the first completed user transcript to set the goal and generate a title once", async () => {
       const h = voiceFixture(true);
+      const send = vi.fn();
+      const off = registerEventSink({ kind: "test", send });
       try {
         await runsService.startRealtime(h.payload);
         expect(h.startRealtime).toHaveBeenCalledOnce();
+        h.voice({ type: "transcript", itemId: "first", role: "user", text: "My first", final: false });
         h.voice({ type: "transcript", itemId: "first", role: "user", text: "My first spoken request", final: true });
         h.voice({ type: "transcript", itemId: "first", role: "user", text: "My first spoken request", final: true });
-        await vi.waitFor(async () => expect((await runsService.getRunById(h.run.id))?.goal).toBe("My first spoken request"));
-        const artifacts = await runsRepo.findArtifactsByRun(h.run.id);
-        expect(artifacts).toHaveLength(1);
-        expect(artifacts[0]).toMatchObject({ kind: "user-prompt", content: "My first spoken request", metadata: { voice: true } });
+        h.voice({ type: "transcript", itemId: "next", role: "user", text: "A follow-up request", final: true });
+        await vi.waitFor(async () => {
+          expect(await runsService.getRunById(h.run.id)).toMatchObject({
+            goal: "My first spoken request", title: "Spoken Request",
+          });
+          const artifacts = await runsRepo.findArtifactsByRun(h.run.id);
+          expect(artifacts).toHaveLength(2);
+          expect(artifacts[0]).toMatchObject({ kind: "user-prompt", content: "My first spoken request", metadata: { voice: true } });
+        });
+        expect(h.generateTitle).toHaveBeenCalledExactlyOnceWith("My first spoken request", undefined);
+        expect(send.mock.calls.filter(([channel]) => channel === CHANNELS.runs.updated)).toHaveLength(2);
         expect(await runsRepo.findTurnsByRun(h.run.id)).toHaveLength(0);
-      } finally { await runsService.stopRealtime(h.payload); }
+      } finally {
+        off();
+        await runsService.stopRealtime(h.payload);
+      }
+    });
+
+    it("keeps a manual voice chat title when background title generation finishes later", async () => {
+      const h = voiceFixture(true);
+      let resolveTitle!: (value: string) => void;
+      const title = new Promise<string>((resolve) => { resolveTitle = resolve; });
+      h.generateTitle.mockReturnValueOnce(title);
+      try {
+        await runsService.startRealtime(h.payload);
+        h.voice({ type: "transcript", itemId: "first", role: "user", text: "My first spoken request", final: true });
+        await vi.waitFor(() => expect(h.generateTitle).toHaveBeenCalledOnce());
+        await runsService.updateRun(h.run.id, { title: "My Voice Chat" });
+        resolveTitle("Spoken Request");
+        await title;
+        expect((await runsService.getRunById(h.run.id))?.title).toBe("My Voice Chat");
+      } finally {
+        resolveTitle("Spoken Request");
+        await runsService.stopRealtime(h.payload);
+      }
     });
 
     it("validates the space provider and Developer workspace before creating a voice conversation", async () => {
@@ -358,6 +436,7 @@ describe("runsService", () => {
         expect(turns[1].metadata).not.toHaveProperty("providerRootTurnId");
         expect(turns.every((turn) => turn.endedAt !== null)).toBe(true);
         expect((await runsService.getRunById(h.run.id))?.goal).toBe("Existing conversation");
+        expect(h.generateTitle).not.toHaveBeenCalled();
       } finally {
         await runSessionRegistry.get(h.run.id)?.finalize({ status: "canceled" });
         await runsService.stopRealtime(h.payload);
@@ -1157,6 +1236,33 @@ describe("runsService", () => {
       expect(await runsService.getRunsByAccount("default")).toEqual([]);
     });
 
+    it("starts and resumes a Cursor Atlas image run from a Developer Space", async () => {
+      createProvider(db, { id: "cursor" });
+      const space = createSpace(db, { providerId: "cursor", mode: "developer" });
+      const collection = createCollection(db);
+      const startRun = vi.fn().mockResolvedValue({ status: "succeeded" });
+      const continueRun = vi.fn().mockResolvedValue({ status: "succeeded" });
+      vi.mocked(createWorkAdapter).mockReturnValue({ startRun, continueRun } as never);
+      const payload = { accountId: "default", spaceId: space.id, providerId: "cursor", mode: "work" as const,
+        collectionId: collection.id, goal: "Generate an image of a mountain" };
+
+      await expect(runsService.executeRun(payload)).rejects.toThrow("does not support work mode");
+      const { runId } = await runsService.executeRun({ ...payload, atlasImage: true });
+      await flushBackground();
+      expect(await runsService.getRunById(runId)).toMatchObject({
+        providerId: "cursor", mode: "work", spaceId: space.id, workspaceId: null,
+        collectionId: collection.id, configSnapshot: { atlasImage: true },
+      });
+      expect(startRun).toHaveBeenCalledOnce();
+      expect(startRun.mock.calls[0][0]).toMatchObject({ goal: payload.goal, mode: "work",
+        execution: { workspaceId: null }, configSnapshot: { atlasImage: true } });
+      await runsService.continueRun({ runId, accountId: "default", message: "Make it snowy" });
+      await flushBackground();
+      expect(continueRun.mock.calls[0][0]).toMatchObject({ message: "Make it snowy", mode: "work",
+        execution: startRun.mock.calls[0][0].execution, configSnapshot: { atlasImage: true } });
+      expect((await spaceService.getById(space.id))?.mode).toBe("developer");
+    });
+
     it("snapshots work mode from the space and passes the delta to the adapter", async () => {
       createSpace(db, {
         id: "sp-work",
@@ -1637,13 +1743,13 @@ describe("runsService", () => {
       );
     });
 
-    it("still runs a review from a Developer space", async () => {
+    it.each(["developer", "work"] as const)("runs a Code review from a Space with a %s default", async (spaceMode) => {
       createWorkspace(db, { id: "ws-dev-review", accountId: "default" });
       createSpace(db, {
         id: "sp-dev-review",
         accountId: "default",
         providerId: "claude_code",
-        mode: "developer",
+        mode: spaceMode,
       });
       const reviewRun = vi.fn().mockResolvedValue({ status: "succeeded" });
       vi.mocked(createWorkAdapter).mockReturnValue({ reviewRun } as any);
@@ -1652,6 +1758,7 @@ describe("runsService", () => {
         accountId: "default",
         workspaceId: "ws-dev-review",
         spaceId: "sp-dev-review",
+        ...(spaceMode === "work" ? { mode: "developer" as const } : {}),
         providerId: "claude_code",
         target: { type: "uncommittedChanges" },
         toolPolicySnapshot: { allowedTools: ["Read", "Read"], disallowedTools: [] },
@@ -2562,6 +2669,20 @@ describe("runsService", () => {
   // Run Artifact Operations
   // ─────────────────────────────────────────────────────────────
   describe("getArtifactsByRun", () => {
+    it("serves native conversation previews above the legacy mobile byte limit", async () => {
+      const runId = "native-history-budget";
+      createRun(db, { id: runId });
+      for (let index = 0; index < 180; index++) {
+        createRunArtifact(db, { runId, kind: "report", content: "x".repeat(7900) });
+      }
+
+      const native = await runsService.getHistoryPage({ runId, profile: "mobile", conversationWindow: true });
+      const legacy = await runsService.getHistoryPage({ runId, profile: "mobile" });
+      expect(native.artifacts).toHaveLength(180);
+      expect(Buffer.byteLength(JSON.stringify(native))).toBeGreaterThan(1024 * 1024);
+      expect(Buffer.byteLength(JSON.stringify(legacy))).toBeLessThanOrEqual(1024 * 1024);
+    });
+
     it("keeps a large deliverable available for saving while rejecting its inline preview", async () => {
       const runId = "large-registered-document";
       createRun(db, { id: runId, mode: "work", status: "running" });
@@ -3709,6 +3830,25 @@ describe("runsService", () => {
     function createContinuableRun(overrides: Parameters<typeof createRun>[1]) {
       return createRun(db, { status: "succeeded", ...overrides });
     }
+
+    it("applies a Codex plan as an execution turn while preserving its sandbox settings", async () => {
+      createProvider(db, { id: "codex" });
+      const workspace = createWorkspace(db);
+      const run = createContinuableRun({ providerId: "codex", accountId: "default", mode: "developer", workspaceId: workspace.id,
+        configSnapshot: JSON.stringify({ conversationSettings: { model: "gpt-5", config: { planMode: true, sandboxMode: "workspace-write" } } }) });
+      const plan = createToolCall(db, { runId: run.id, toolName: "Plan", input: JSON.stringify({ plan: "Review code" }), status: "done" });
+      const continueRun = vi.fn(async ({ onInputAccepted }: { onInputAccepted: () => Promise<void> }) => {
+        await onInputAccepted();
+        return { status: "succeeded" };
+      });
+      setupContinueAdapter({ continueRun });
+      await expect(runsService.decidePlan({ runId: run.id, accountId: "default", toolCallId: plan.id, decision: "apply" })).resolves.toEqual({ status: "applied" });
+      expect(continueRun).toHaveBeenCalledWith(expect.objectContaining({
+        clientUserMessageId: `plan-decision-${plan.id}`, configSnapshot: expect.objectContaining({ planMode: false, sandboxMode: "workspace-write" }),
+      }), expect.any(Function));
+      expect((await runsService.getRunById(run.id))?.configSnapshot?.conversationSettings).toMatchObject({ config: { planMode: false, sandboxMode: "workspace-write" } });
+      await flushBackground();
+    });
 
     it.each(["question", "plan"] as const)("does not deliver a %s stopped during continuation preparation", async (kind) => {
       createProvider(db, { id: "codex" });

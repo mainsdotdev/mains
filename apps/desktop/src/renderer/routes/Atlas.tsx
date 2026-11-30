@@ -26,8 +26,8 @@ export default function Atlas({ imageCreation = false }: { imageCreation?: boole
   const { itemId } = useParams();
   const { activeSpace } = useActiveSpace();
   const workSpace = useMemo(() => activeSpace ? { ...activeSpace, mode: "work" as const } : null, [activeSpace]);
-  if (!provider.supportsAtlas && (imageCreation || itemId)) return <PageShell>
-    <Heading3 className="mb-6">Atlas</Heading3>
+  if (!provider.supportsAtlas && itemId && !imageCreation) return <PageShell>
+    <Heading3 className="mb-6 font-sf-expanded">Atlas</Heading3>
     <Muted>Atlas isn&apos;t available for this agent yet.</Muted>
   </PageShell>;
   return workSpace ? <ActiveSpaceOverrideProvider space={workSpace}>

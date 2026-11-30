@@ -242,6 +242,8 @@ export function createWorkRunAdapter(driver: ProviderDriver): WorkRunAdapter {
     adapter.generateTitle = driver.generateTitle.bind(driver);
   if (driver.generateText)
     adapter.generateText = driver.generateText.bind(driver);
+  if (driver.generateHomeCardImage)
+    adapter.generateHomeCardImage = driver.generateHomeCardImage.bind(driver);
   if (driver.getRateLimits)
     adapter.getRateLimits = driver.getRateLimits.bind(driver);
   if (driver.getCodexPermissions) adapter.getCodexPermissions = driver.getCodexPermissions.bind(driver);
@@ -278,6 +280,10 @@ export function createWorkRunAdapter(driver: ProviderDriver): WorkRunAdapter {
     adapter.listConnectors = driver.listConnectors.bind(driver);
   if (driver.startConnectorOAuth)
     adapter.startConnectorOAuth = driver.startConnectorOAuth.bind(driver);
+  if (driver.readMobileHomeCards)
+    adapter.readMobileHomeCards = driver.readMobileHomeCards.bind(driver);
+  if (driver.listHomeCardSources)
+    adapter.listHomeCardSources = driver.listHomeCardSources.bind(driver);
   if (driver.listMcpAppEntrypoints)
     adapter.listMcpAppEntrypoints = driver.listMcpAppEntrypoints.bind(driver);
   if (driver.openMcpAppSession)

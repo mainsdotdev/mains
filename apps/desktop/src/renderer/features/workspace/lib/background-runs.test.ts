@@ -189,10 +189,7 @@ describe("resolveRunSpaceTarget", () => {
   it("prefers the space the run was started in", () => {
     const run = makeRun({ spaceId: "codex-review", providerId: "codex" });
 
-    expect(resolveRunSpaceTarget(run, spaces, "claude")).toEqual({
-      spaceId: "codex-review",
-      modeSwitch: null,
-    });
+    expect(resolveRunSpaceTarget(run, spaces, "claude")?.id).toBe("codex-review");
   });
 
   it("falls back to a space driving the run's provider", () => {
@@ -200,28 +197,19 @@ describe("resolveRunSpaceTarget", () => {
     // the run, so the jump has to find one that can actually show it.
     const run = makeRun({ spaceId: null, providerId: "claude_code" });
 
-    expect(resolveRunSpaceTarget(run, spaces, "codex")).toEqual({
-      spaceId: "claude",
-      modeSwitch: null,
-    });
+    expect(resolveRunSpaceTarget(run, spaces, "codex")?.id).toBe("claude");
   });
 
   it("stays in the active space when it already drives the provider", () => {
     const run = makeRun({ spaceId: null, providerId: "codex" });
 
-    expect(resolveRunSpaceTarget(run, spaces, "codex-review")).toEqual({
-      spaceId: "codex-review",
-      modeSwitch: null,
-    });
+    expect(resolveRunSpaceTarget(run, spaces, "codex-review")?.id).toBe("codex-review");
   });
 
   it("ignores a space the run names but that no longer exists", () => {
     const run = makeRun({ spaceId: "archived", providerId: "codex" });
 
-    expect(resolveRunSpaceTarget(run, spaces, "claude")).toEqual({
-      spaceId: "codex",
-      modeSwitch: null,
-    });
+    expect(resolveRunSpaceTarget(run, spaces, "claude")?.id).toBe("codex");
   });
 
   it("returns null when no space drives the provider", () => {
@@ -230,38 +218,14 @@ describe("resolveRunSpaceTarget", () => {
     expect(resolveRunSpaceTarget(run, spaces, "claude")).toBeNull();
   });
 
-  it("switches the run's own space back to the mode it ran under", () => {
-    // The space picker rewrites `mode` in place, so a Chat run's own space is
-    // in Developer the moment the user flips back — without the switch its
-    // card is unopenable, which is what "No space is set up" used to mean.
-    const run = makeRun({ spaceId: "codex", providerId: "codex", mode: "chat" });
-
-    expect(resolveRunSpaceTarget(run, spaces, "claude")).toEqual({
-      spaceId: "codex",
-      modeSwitch: "chat",
-    });
-  });
-
-  it("prefers a space already in the run's mode over switching one", () => {
+  it("opens the run in its own space when another space has the same mode", () => {
     const inChat = [
       ...spaces,
       { id: "codex-chat", providerId: "codex", mode: "chat" as const },
     ];
     const run = makeRun({ spaceId: "codex", providerId: "codex", mode: "chat" });
 
-    expect(resolveRunSpaceTarget(run, inChat, "codex")).toEqual({
-      spaceId: "codex-chat",
-      modeSwitch: null,
-    });
-  });
-
-  it("switches the active space when the run names none", () => {
-    const run = makeRun({ spaceId: null, providerId: "codex", mode: "work" });
-
-    expect(resolveRunSpaceTarget(run, spaces, "codex")).toEqual({
-      spaceId: "codex",
-      modeSwitch: "work",
-    });
+    expect(resolveRunSpaceTarget(run, inChat, "codex-chat")?.id).toBe("codex");
   });
 });
 

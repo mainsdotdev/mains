@@ -12,8 +12,8 @@ import type { BridgeBlobs } from "./bridge.blobs";
 import { createBridgeValueBlobs } from "./bridge.value-blobs";
 import { bindBridgeBlobManifest, releasableBridgeCaptures } from "./bridge.blob-lifecycle";
 
-export type BridgeFileTable = "run_attachments" | "run_artifacts" | "collection_sources" | "atlas_items" | "provider_session_entries";
-const fileTables: readonly string[] = ["run_attachments", "run_artifacts", "collection_sources", "atlas_items", "provider_session_entries"];
+export type BridgeFileTable = "run_attachments" | "run_artifacts" | "collection_sources" | "atlas_items";
+const fileTables: readonly string[] = ["run_attachments", "run_artifacts", "collection_sources", "atlas_items"];
 const within = (root: string, file: string) => { const relative = path.relative(root, file); return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative); };
 
 async function snapshotFile(file: string, roots: string[]): Promise<Buffer | undefined> {
@@ -107,10 +107,6 @@ export function createBridgeBlobRecords(options: { sqlite: SQLiteInstance; backe
           await blobs.publish(bytes, ref);
         } else await blobs.publishCaptured(ref, async () => {
           const row = readRow(store, clock.table_name, clock.pk);
-          // Native entry wire images replace entry with null; its immutable
-          // source row retains the exact bytes and the blob HMAC verifies them.
-          if (clock.table_name === "provider_session_entries" && ref.column === "entry" && typeof row?.entry === "string")
-            return Buffer.from(row.entry);
           const roots = [path.join(dataDir, "attachments"), path.join(dataDir, "collections"), path.join(dataDir, "atlas", "files")];
           const runId = typeof values.run_id === "string" ? values.run_id : undefined;
           if (runId && /^[\w-]+$/.test(runId)) {
@@ -145,12 +141,7 @@ export function createBridgeBlobRecords(options: { sqlite: SQLiteInstance; backe
         refs.push(await blobs.publish(bytes, { column, name: typeof file === "string" ? path.basename(file) : name, mime,
           ...(typeof file === "string" ? { sourcePath: file } : {}) }));
       };
-      if (entry.table_name === "provider_session_entries") {
-        if (typeof row.entry !== "string") throw new Error("Source Claude session entry is missing");
-        const bytes = Buffer.from(row.entry);
-        if (bytes.length > BRIDGE_BLOB_MAX_BYTES) throw new Error("Claude session entry exceeds the 50 MiB Bridge blob limit; local entry remains queued");
-        if (bytes.length > 256 * 1024) refs.push(await blobs.publish(bytes, { column: "entry", name: "session-entry.json", mime: "application/json" }));
-      } else if (entry.table_name === "run_attachments") {
+      if (entry.table_name === "run_attachments") {
         const expected = `attachments/${row.id}/${row.name}`;
         if (/^[a-f0-9]{64}$/.test(String(row.id)) && path.basename(String(row.name)) === row.name && row.storage_key === expected)
           await publish("storage_key", path.join(dataDir, expected), [path.join(dataDir, "attachments")], String(row.content_hash));

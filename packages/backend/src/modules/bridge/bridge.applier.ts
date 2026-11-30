@@ -1,7 +1,7 @@
-import type { BridgeEnvelope, BridgeLogRecord, BridgeStream, BridgeUpsertBody, BridgeValue } from "@mains/contracts/bridge-protocol";
+import { isBridgeRetiredRunDelete, type BridgeEnvelope, type BridgeLogRecord, type BridgeStream, type BridgeUpsertBody, type BridgeValue } from "@mains/contracts/bridge-protocol";
 import { isSeededSpaceId } from "@mains/contracts/spaces";
 import { bridgeRecordKeys } from "./bridge.crypto";
-import { BRIDGE_TABLES } from "./bridge.records";
+import { BRIDGE_TABLES, RETIRED_BRIDGE_TABLES } from "./bridge.records";
 import { aliasSet, canonicalPk, clockOf, compareClock, definition, deleted, getClock, headerClock, isAtlas, quote, rowWhere, syncedTables, type RowClock, type SqlRow } from "./bridge.sql";
 import { bestClock, captureExisting, inScope, normalizeCompositeIdentity, physicalPk, portableValues, readRow, type BridgeStore, type PreparedRecord } from "./bridge.store";
 import { ownerSql } from "./bridge.capture";
@@ -10,6 +10,10 @@ import { BridgeMembershipNotReadyError } from "./bridge.membership";
 
 export interface AppliedChange { table: string; pk: string; runId?: string; op: "upsert" | "delete" }
 type Outcome = "applied" | "ignored" | string;
+
+function isRetired(store: BridgeStore, { header, body }: ReturnType<typeof verifyEnvelope>): boolean {
+  return RETIRED_BRIDGE_TABLES.has(body.table) && (header.op === "delete" || (body as BridgeUpsertBody).schemaVersion <= store.schemaVersion);
+}
 
 export function verifyEnvelope(store: BridgeStore, envelope: BridgeEnvelope) {
   const opened = store.codec.open(envelope), { header, body } = opened;
@@ -22,10 +26,13 @@ export function verifyEnvelope(store: BridgeStore, envelope: BridgeEnvelope) {
   if (def?.idKind === "run-integer" && !/^.+:\d+$/.test(body.pk)) throw new Error("Invalid Bridge integer identity");
   if (def?.idKind === "run-integer" && header.runId !== body.pk.slice(0, body.pk.lastIndexOf(":"))) throw new Error("Bridge integer identity is routed to a different run");
   if (body.table === "run_attachment_refs" && header.runId !== JSON.parse(body.pk)[0]) throw new Error("Bridge attachment reference is routed to a different run");
-  if (def?.ownerRoot && (!header.owner || header.owner !== header.origin)) throw new Error("Invalid Bridge owner");
+  const retiredRunDelete = isBridgeRetiredRunDelete(header);
+  if (retiredRunDelete && (!envelope.auth || body.table !== "runs" || body.pk !== header.runId))
+    throw new Error("Bridge account deletion must identify the retired run");
+  if (def?.ownerRoot && (!header.owner || header.owner !== header.origin && !retiredRunDelete)) throw new Error("Invalid Bridge owner");
   // A remotely supplied owner id must never create an executable root on this host.
   // Its local capture clock is the provenance; a verified echo may repair a lost projection.
-  if (def?.ownerRoot === body.table && header.owner === store.backendId &&
+  if (!retiredRunDelete && def?.ownerRoot === body.table && header.owner === store.backendId &&
       !(def.primaryRegister && getClock(store.sqlite, body.table, body.pk, def.primaryRegister)) && !readRow(store, body.table, body.pk))
     throw new Error("Bridge cannot introduce a locally owned execution root");
   if (def && !def.ownerRoot && (header.owner || header.runId) || def?.stream === "account" && body.table !== "runs" && header.runId)
@@ -488,6 +495,7 @@ export function applyBridgeBatch(store: BridgeStore, stream: BridgeStream, recor
       if (!checked.opened) { setAside(stream, record.seq, record.envelope, checked.error); continue; }
       const opened = checked.opened;
       advanceClock(store, record.envelope);
+      if (isRetired(store, opened)) continue;
       if (opened.header.op === "delete") {
         const reason = !BRIDGE_TABLES[opened.body.table] ? "schema" : isAtlas(opened.body.table) && !store.atlasEnabled ? "disabled" : undefined;
         if (reason) park(record, opened, reason);

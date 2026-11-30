@@ -19,6 +19,7 @@
 import type { ReviewComment } from "@mains/contracts/review-comments";
 import type { PresentationAnnotation } from "@mains/contracts/presentation-annotations";
 import type { DocumentAnnotation } from "@mains/contracts/document-annotations";
+import type { AtlasPageMention } from "@mains/contracts/atlas";
 import type { FileNode } from "@/features/workspace/types/file-explorer";
 import type { AppshotCapture } from "../../../../shared/appshots";
 import type { BrowserSelectionElement } from "../../../../shared/browser-annotation";
@@ -107,8 +108,13 @@ export interface ContextMcpAppItem {
   structuredContent?: Record<string, unknown>;
 }
 
+export type ContextAssistantItem = { kind: "assistant"; id: string; assistantId: string; name: string; token: string };
+export type ContextAtlasPageItem = { kind: "atlas-page" } & AtlasPageMention;
+
 export type ContextItem =
   | ContextFileItem
+  | ContextAssistantItem
+  | ContextAtlasPageItem
   | ContextIssueItem
   | ContextSignalItem
   | ContextSkillItem
@@ -137,6 +143,8 @@ export function contextItemKey(item: ContextItem): string {
       return item.entityId;
     case "skill":
       return item.name;
+    case "atlas-page":
+      return item.pageId;
     case "browser":
     case "appshot":
     case "code":
@@ -144,6 +152,7 @@ export function contextItemKey(item: ContextItem): string {
     case "presentation":
     case "document":
     case "mcp-app":
+    case "assistant":
       return item.id;
   }
 }
@@ -155,6 +164,7 @@ export function contextItemKey(item: ContextItem): string {
  */
 export function isSameContextItem(a: ContextItem, b: ContextItem): boolean {
   if (a.kind !== b.kind) return false;
+  if (a.kind === "assistant" && b.kind === "assistant") return a.assistantId === b.assistantId;
   if (a.kind === "code" && b.kind === "code") {
     return (
       a.filePath === b.filePath &&
@@ -180,6 +190,8 @@ export function withoutSubmittedContext(current: readonly ContextItem[], submitt
 
 /** Read-only by contract: these are views onto store state, never buffers. */
 export interface GroupedContext {
+  readonly assistants: readonly ContextAssistantItem[];
+  readonly atlasPages: readonly ContextAtlasPageItem[];
   readonly files: readonly ContextFileItem[];
   readonly issues: readonly ContextIssueItem[];
   readonly signals: readonly ContextSignalItem[];
@@ -202,6 +214,8 @@ type MutableGroupedContext = {
  * shared instance keeps that case identity-stable.
  */
 const EMPTY_GROUPED: GroupedContext = Object.freeze({
+  assistants: [],
+  atlasPages: [],
   files: [],
   issues: [],
   signals: [],
@@ -223,6 +237,8 @@ const EMPTY_GROUPED: GroupedContext = Object.freeze({
 export function groupContextItems(items: readonly ContextItem[]): GroupedContext {
   if (items.length === 0) return EMPTY_GROUPED;
   const grouped: MutableGroupedContext = {
+    assistants: [],
+    atlasPages: [],
     files: [],
     issues: [],
     signals: [],
@@ -236,6 +252,12 @@ export function groupContextItems(items: readonly ContextItem[]): GroupedContext
   };
   for (const item of items) {
     switch (item.kind) {
+      case "assistant":
+        grouped.assistants.push(item);
+        break;
+      case "atlas-page":
+        grouped.atlasPages.push(item);
+        break;
       case "file":
         grouped.files.push(item);
         break;

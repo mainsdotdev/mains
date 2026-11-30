@@ -100,9 +100,10 @@ const ReviewFileDiff = memo(function ReviewFileDiff({ file, workspaceId, rootPat
         commentCount={comments.length} muted={reviewed} />
       <label className={`flex shrink-0 items-center gap-1.5 pr-4 text-xs text-primary-500 ${file.reviewUnavailable ? "cursor-not-allowed" : "cursor-pointer"}`}
         title={file.reviewUnavailable ? "The file's changes cannot be verified. Refresh changes to try again." : undefined}>
-        <Checkbox checked={reviewed} disabled={file.reviewUnavailable} aria-label={`Reviewed ${file.path}`}
+        <Checkbox checked={reviewed} disabled={file.reviewUnavailable}
+          aria-label={file.reviewUnavailable ? `Review unavailable for ${file.path}` : `Reviewed ${file.path}`}
           onChange={(checked) => onReviewedChange(file, checked)} />
-        <span>Reviewed</span>
+        <span>{file.reviewUnavailable ? "Review unavailable" : "Reviewed"}</span>
       </label>
     </div>
     {!collapsed && <ReviewGutterTooltip ref={gutterTooltip} />}

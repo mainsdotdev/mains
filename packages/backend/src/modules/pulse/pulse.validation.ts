@@ -16,6 +16,7 @@ function validEffort(providerId: string, level: unknown): boolean {
 }
 
 export function validateCreate(input: CreatePulseInput): string | null {
+  if (input.scheduleEnabled !== undefined && typeof input.scheduleEnabled !== "boolean") return "Invalid schedule setting";
   if (input.mode !== undefined && !isModeId(input.mode)) {
     return `Invalid mode: ${input.mode}`;
   }
@@ -31,8 +32,7 @@ export function validateCreate(input: CreatePulseInput): string | null {
     return "workspaceId is only allowed for developer pulses";
   }
   if (!input.providerId) return "providerId is required";
-  // A pulse executes under a space of its own provider+mode pair, so a pair no
-  // provider can hold would only fail later, at fire time.
+  // Check that the provider supports the scheduled execution mode before saving.
   if (!providerSupportsMode(input.providerId, mode)) {
     return `${input.providerId} pulses support ${providerModes(input.providerId).join(", ")}`;
   }
@@ -62,6 +62,7 @@ export function validateCreate(input: CreatePulseInput): string | null {
 
 /** Validate the merged settings so an effort-only patch uses the saved provider. */
 export function validateUpdate(input: UpdatePulseInput & { providerId: string }): string | null {
+  if (input.scheduleEnabled !== undefined && typeof input.scheduleEnabled !== "boolean") return "Invalid schedule setting";
   if (input.frequency !== undefined && !FREQUENCIES.includes(input.frequency)) {
     return `Invalid frequency: ${input.frequency}`;
   }

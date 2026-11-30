@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { assistantHref } from "@/features/assistants/lib/assistant-navigation";
 import { Close, Plus, Search } from "@/components/ui/icons";
 import { useGetPulsesQuery, type Pulse } from "@/lib/redux/api/pulseApi";
 import { useModeConfig } from "@/hooks/use-mode-config";
@@ -16,7 +17,11 @@ import { PageShell } from "@/components/layout/page-shell";
 
 export default function PulsePage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const { data: pulses = [], isLoading } = useGetPulsesQuery();
+  const navigate = useNavigate();
+  const { currentData: pulses, isError, isSuccess, refetch } = useGetPulsesQuery(undefined, {
+    pollingInterval: 15_000,
+    skipPollingIfUnfocused: true,
+  });
   const { mode } = useModeConfig();
   const [query, setQuery] = useState("");
   const [editingPulse, setEditingPulse] = useState<Pulse | null>(null);
@@ -33,14 +38,14 @@ export default function PulsePage() {
   const linkedModalOpen = linkedCreate || linkedTemplate !== null;
 
   const searching = query.trim().length > 0;
-  const visiblePulses = pulses.filter((p) =>
+  const visiblePulses = (pulses ?? []).filter((p) =>
     matchesSearch(query, p.title, p.prompt),
   );
   const visibleTemplates = templatesForMode(mode).filter((t) =>
     matchesSearch(query, t.title, t.description),
   );
   const noMatches =
-    searching && visiblePulses.length === 0 && visibleTemplates.length === 0;
+    isSuccess && searching && visiblePulses.length === 0 && visibleTemplates.length === 0;
 
   const openCreate = () => {
     setEditingPulse(null);
@@ -55,6 +60,7 @@ export default function PulsePage() {
   };
 
   const openEdit = (pulse: Pulse) => {
+    if (pulse.assistantId) { navigate(`${assistantHref(pulse.assistantId)}&tab=routines`); return; }
     setEditingPulse(pulse);
     setActiveTemplate(null);
     setModalOpen(true);
@@ -71,14 +77,14 @@ export default function PulsePage() {
     <PageShell bottomPadded>
       <header className="flex items-start justify-between mb-6">
         <div>
-          <Heading3>Pulse</Heading3>
+          <Heading3 className="font-sf-expanded">Pulse</Heading3>
           <Muted className="mt-1">
             Pulse keeps your work in motion with scheduled, automated runs.
           </Muted>
         </div>
         <Button
           type="button"
-          variant="submit"
+          variant="primary"
           onClick={openCreate}
           className="flex items-center gap-1.5 cursor-pointer"
         >
@@ -101,7 +107,7 @@ export default function PulsePage() {
           }}
           placeholder="Search pulses and suggestions"
           aria-label="Search pulses and suggestions"
-          className={`w-full pl-10 ${query ? "pr-10" : "pr-4"} py-2 text-sm rounded-full bg-primary/40 dark:bg-primary/5 glass-outline`}
+          className={`w-full pl-10 ${query ? "pr-10" : "pr-4"} py-2 text-sm rounded-full bg-primary-100 dark:bg-primary/5 glass-outline`}
         />
         {query && (
           <Button
@@ -122,7 +128,9 @@ export default function PulsePage() {
         <div className="space-y-12">
           <PulseList
             pulses={visiblePulses}
-            isLoading={isLoading}
+            isLoading={!isSuccess && !isError && !pulses?.length}
+            loadFailed={isError}
+            onRetry={() => void refetch()}
             searching={searching}
             onEdit={openEdit}
           />

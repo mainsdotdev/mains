@@ -5,10 +5,13 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { assistantMentionTextColor } from "@/features/assistants/components/assistant-avatar";
+import { atlasPageMentionToken } from "@mains/contracts/atlas";
 
-const { openFile, openDocument } = vi.hoisted(() => ({ openFile: vi.fn(), openDocument: vi.fn() }));
+const { openFile, openDocument, openLink } = vi.hoisted(() => ({ openFile: vi.fn(), openDocument: vi.fn(), openLink: vi.fn() }));
 vi.mock("../hooks/use-open-file-in-editor", () => ({ useOpenFileInEditor: () => openFile }));
 vi.mock("@/hooks/use-document-viewer", () => ({ useDocumentViewer: () => ({ open: openDocument }) }));
+vi.mock("@/hooks/use-open-link", () => ({ useOpenLink: () => openLink }));
 import { appApi } from "@/lib/transport";
 
 import {
@@ -24,6 +27,37 @@ function Location() {
 }
 
 describe("PromptMarkdown", () => {
+  it("restores saved Atlas icons, opens pages and preserves sentence punctuation", () => {
+    const pages = [
+      { pageId: "roadmap-1", title: "Product Roadmap", icon: "emoji:🗺️" },
+      { pageId: "notes-2", title: "Release Notes" },
+    ];
+    const [roadmap, notes] = pages.map(({ pageId }) => atlasPageMentionToken(pageId));
+    const { container } = render(createElement(MemoryRouter, null, createElement(PromptMarkdown, {
+      atlasPages: pages,
+    }, `Read ${roadmap}. Compare it to ${notes}.`)));
+
+    const roadmapLink = screen.getByRole("link", { name: "Product Roadmap" });
+    expect(roadmapLink.textContent).toContain("🗺️");
+    expect(screen.getByRole("link", { name: "Release Notes" }).querySelector("svg")).toBeTruthy();
+    expect(container.textContent).toBe("Read 🗺️Product Roadmap. Compare it to Release Notes.");
+    fireEvent.click(roadmapLink);
+    expect(openLink).toHaveBeenCalledExactlyOnceWith("/atlas/roadmap-1");
+  });
+
+  it("renders a saved assistant's exact token as its human name without a skill destination", () => {
+    const avatar = { shape: "cube", color: "mint" } as const;
+    render(createElement(MemoryRouter, null, createElement(PromptMarkdown, {
+      skills: [{ name: "123", token: "@assistant-123", displayName: "TestFlight", scope: "assistant", assistantAvatar: avatar }],
+    }, "@assistant-123 check build 42")));
+    expect(screen.getByText("TestFlight").parentElement?.style.color).toBe(assistantMentionTextColor(avatar));
+    expect(document.querySelector('[data-avatar-shape="cube"]')).toBeTruthy();
+    expect(screen.queryByText(/@assistant-123/)).toBeNull();
+    fireEvent.click(screen.getByText("TestFlight"));
+    expect(openDocument).not.toHaveBeenCalled();
+    expect(openFile).not.toHaveBeenCalled();
+  });
+
   it("opens a sent skill mention's Markdown document through the composer navigation", async () => {
     const path = "/Users/user/.claude/skills/frontend-design/SKILL.md";
     const checkPath = vi.spyOn(appApi.fileExplorer, "getPathInfo").mockResolvedValue({

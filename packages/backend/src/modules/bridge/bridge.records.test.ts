@@ -29,7 +29,7 @@ describe("Bridge schema registry", () => {
   it("keeps equal local integers on different runs distinct on the wire", () => {
     expect(bridgePortablePk("run_turns", { id: 1, run_id: "a" })).toBe("a:1");
     expect(bridgePortablePk("run_turns", { id: 1, run_id: "b" })).toBe("b:1");
-    expect(() => bridgePortablePk("tool_calls", { id: 1 })).toThrow(/run/);
+    expect(() => bridgePortablePk("run_turns", { id: 1 })).toThrow(/run/);
     expect(() => bridgePortablePk("providers", { id: "codex" })).toThrow(/does not sync/);
     expect(bridgePortablePk("atlas_page_file_refs", { revision_id: "r", file_id: "f" })).toBe('["r","f"]');
   });

@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useEffect, useRef, Fragment } from "react";
+import { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore, Fragment } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   Heading2,
@@ -13,12 +13,15 @@ import {
   Select,
   SegmentedTabs,
   HorizontalFadeScroller,
+  StatusBadge,
+  type StatusTone,
 } from "@/components/ui";
 import {
   useReadProviderPluginQuery,
 } from "@/lib/redux/api";
 import type {
   ConnectorMcpServerInfo,
+  MarketplaceInfo,
   PluginAppSummary,
   PluginInfo,
   PluginScope,
@@ -26,8 +29,11 @@ import type {
 import { PROVIDER_IDS } from "../../../../shared/provider-ids";
 import { getPluginInstallBlockReason } from "../../../../shared/plugin-install-availability";
 import { extractErrorMessage } from "@/lib/extract-error-message";
+import { faviconUrlForHref } from "@/lib/favicon-url";
 import { proxiedImageSrc } from "@/lib/proxied-image-src";
 import { appEvents } from "@/lib/transport/events";
+import { getTransport, onTransportChange } from "@/lib/transport/registry";
+import { TerminalSection } from "@/features/workspace/components/terminal-section";
 import { usePluginMutations } from "../hooks/use-plugin-mutations";
 import { usePluginCatalog } from "../hooks/use-plugin-catalog";
 import { useConnectorOAuth } from "../hooks/use-connector-oauth";
@@ -38,7 +44,19 @@ import {
   Plus,
   ArrowUp,
   Close,
-  Plugin,
+  Download,
+  Figma,
+  Gmail,
+  Github,
+  GoogleCalendar,
+  Linear,
+  Lock,
+  Minus,
+  Notion,
+  Refresh,
+  Sparkles,
+  Slack,
+  Warning,
 } from "@/components/ui/icons";
 
 // ── Helpers ──
@@ -106,9 +124,55 @@ function formatInstalls(n: number): string {
   return `${(n / 1_000_000).toFixed(1)}M`;
 }
 
-/** Deterministic avatar background for plugins without a brand color (e.g.
- *  Claude marketplace plugins, which publish no logo/brandColor). Same key →
- *  same hue, so the grid is colorful but stable. Dark enough for white text. */
+function marketplaceLabel(marketplace: string): string {
+  if (marketplace === "claude-plugins-official") return "Official Claude Code";
+  if (marketplace === "anthropic-plugin-directory") return "Anthropic Directory";
+  return marketplace;
+}
+
+const CLAUDE_PLUGIN_BRANDS = new Map<string, { name: string; Icon?: typeof Github; logo?: string }>([
+  ["github", { name: "GitHub", Icon: Github }],
+  ["slack", { name: "Slack", Icon: Slack }],
+  ["notion", { name: "Notion", Icon: Notion }],
+  ["figma", { name: "Figma", Icon: Figma }],
+  ["linear", { name: "Linear", Icon: Linear }],
+  ["gmail", { name: "Gmail", Icon: Gmail }],
+  ["google-calendar", { name: "Google Calendar", Icon: GoogleCalendar }],
+  ["browser-use", { name: "Browser Use", logo: "https://browser-use.com/favicon-32x32.png" }],
+  ["synthflow", { name: "Synthflow", logo: "https://raw.githubusercontent.com/synthflowai/anthropicplugin/e2b375d91cac13dc740e8c965c2f84ced3320516/plugins/synthflow/.claude-plugin/icon.png" }],
+  ["zyte-web-data", { name: "Zyte Web Data", logo: "https://www.zyte.com/favicon-32x32.png?v=2" }],
+  ["aiven", { name: "Aiven", logo: "https://aiven.io/favicons/favicon-64x64.png" }],
+  ["alloydb", { name: "AlloyDB", logo: "https://docs.cloud.google.com/_static/clouddocs/images/icons/products/alloydb-color.svg" }],
+]);
+
+function isAnthropicMarketplace(marketplace: string | undefined): boolean {
+  return marketplace === "claude-plugins-official" || marketplace === "anthropic-plugin-directory";
+}
+
+function claudePluginBrand(plugin: PluginInfo, marketplace: string | undefined) {
+  if (!isAnthropicMarketplace(marketplace)) return;
+  return CLAUDE_PLUGIN_BRANDS.get(plugin.name.toLowerCase());
+}
+
+const SHARED_PLUGIN_HOMEPAGE_HOSTS = new Set([
+  "github.com", "raw.githubusercontent.com", "gitlab.com", "bitbucket.org", "npmjs.com", "pypi.org",
+]);
+
+function claudePluginFavicon(websiteUrl: string | undefined, marketplace: string | undefined) {
+  if (!isAnthropicMarketplace(marketplace)) return;
+  const favicon = faviconUrlForHref(websiteUrl);
+  if (!favicon?.startsWith("https://")) return;
+  const { hostname, port } = new URL(favicon);
+  // A repository homepage identifies the host's logo, which would be shared by unrelated plugins.
+  if (port || SHARED_PLUGIN_HOMEPAGE_HOSTS.has(hostname.replace(/^www\./, ""))) return;
+  return favicon;
+}
+
+function pluginDisplayName(plugin: PluginInfo, marketplace?: string): string {
+  return plugin.interface?.displayName || claudePluginBrand(plugin, marketplace)?.name || humanizePluginName(plugin.name);
+}
+
+/** Deterministic background for a plugin's initial when artwork is unavailable. */
 function pluginAvatarColor(key: string): string {
   let h = 0;
   for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
@@ -117,34 +181,52 @@ function pluginAvatarColor(key: string): string {
 
 function PluginLogo({
   plugin,
+  marketplace,
   size = "md",
 }: {
   plugin: PluginInfo;
+  marketplace?: string;
   size?: "sm" | "md" | "lg";
 }) {
-  const [logoFailed, setLogoFailed] = useState(false);
+  const [failedLogos, setFailedLogos] = useState<string[]>([]);
   const sizeClass =
     size === "lg" ? "size-14" : size === "md" ? "size-8" : "size-8";
   const roundedClass = size === "lg" ? "rounded-2xl" : "rounded-xl";
   const textSize =
     size === "lg" ? "text-xl" : size === "md" ? "text-sm" : "text-xs";
   const brandColor = plugin.interface?.brandColor;
-  const logo = plugin.interface?.logo;
-  const name = plugin.interface?.displayName || humanizePluginName(plugin.name);
+  const catalogLogo = plugin.interface?.logo;
+  const brand = claudePluginBrand(plugin, marketplace);
+  const logo = [
+    catalogLogo,
+    brand?.logo,
+    brand?.Icon ? undefined : claudePluginFavicon(plugin.interface?.websiteUrl, marketplace),
+  ].find((url) => url && !failedLogos.includes(url));
+  const name = pluginDisplayName(plugin, marketplace);
   // No brand color (Claude plugins) → derive a stable color from the id so each
   // plugin gets a distinct avatar instead of an identical grey one.
   const generatedColor = brandColor ? null : pluginAvatarColor(plugin.id || plugin.name);
 
-  if (logo && !logoFailed) {
+  if (logo) {
     return (
       <img
+        key={logo}
         src={proxiedImageSrc(logo)}
         alt={name}
         loading="lazy"
         decoding="async"
-        className={`${sizeClass} ${roundedClass} object-cover shrink-0`}
-        onError={() => setLogoFailed(true)}
+        className={`${sizeClass} ${roundedClass} shrink-0 ${logo === catalogLogo ? "object-cover" : "object-contain"}`}
+        onError={() => setFailedLogos((failed) => [...failed, logo])}
       />
+    );
+  }
+
+  if (brand?.Icon) {
+    const { Icon } = brand;
+    return (
+      <span className={`${sizeClass} ${roundedClass} grid shrink-0 place-items-center bg-primary-200/60 text-primary-900 dark:bg-primary/10 dark:text-primary-100`}>
+        <Icon aria-hidden="true" className={size === "lg" ? "size-8" : "size-6"} />
+      </span>
     );
   }
 
@@ -162,10 +244,12 @@ function InstalledPluginShelf({
   plugins,
   isLoading,
   onSelect,
+  claudeMarketplaces,
 }: {
   plugins: PluginInfo[];
   isLoading: boolean;
   onSelect: (pluginId: string) => void;
+  claudeMarketplaces?: ReadonlyMap<string, MarketplaceInfo>;
 }) {
   if (!isLoading && plugins.length === 0) return null;
 
@@ -179,26 +263,27 @@ function InstalledPluginShelf({
           ? Array.from({ length: 7 }, (_, index) => (
               <div
                 key={index}
-                className="size-12 shrink-0 rounded-2xl glass-surface animate-pulse"
+                className="size-12 shrink-0 rounded-2xl button-neutral border-0 animate-pulse"
                 aria-hidden="true"
               />
             ))
           : plugins.map((plugin) => {
-              const name =
-                plugin.interface?.displayName ||
-                humanizePluginName(plugin.name);
+              const marketplace = claudeMarketplaces?.get(plugin.id)?.name;
+              const label = marketplace ? marketplaceLabel(marketplace) : undefined;
+              const name = pluginDisplayName(plugin, marketplace);
               return (
                 <Button
                   key={plugin.id}
-                  tooltip={name}
+                  tooltip={label ? `${name} · ${label}` : name}
                   tooltipPosition="bottom"
                   aria-label={`Open ${name}`}
+                  aria-description={label}
                   onClick={() => onSelect(plugin.id)}
-                  className={`size-12 shrink-0 snap-start rounded-2xl glass-surface flex items-center justify-center transition-[transform,opacity] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 cursor-pointer ${
+                  className={`size-12 shrink-0 snap-start rounded-2xl button-neutral border-0 flex items-center justify-center focus-visible:ring-accent/70 ${
                     plugin.enabled ? "" : "opacity-55"
                   }`}
                 >
-                  <PluginLogo plugin={plugin} size="md" />
+                  <PluginLogo plugin={plugin} marketplace={marketplace} size="md" />
                 </Button>
               );
             })}
@@ -263,32 +348,47 @@ function AppIncludeIcon({
   );
 }
 
-function appConnectionState(app: PluginAppSummary): {
-  label: string;
-  tone: "success" | "warning" | "subtle";
-} {
-  if (app.callable) return { label: "Connected", tone: "success" };
-  if (app.runtimeEnabled === false || app.isEnabled === false) {
-    return { label: "Disabled", tone: "subtle" };
+function McpIncludeIcon({ iconUrl }: { iconUrl?: string }) {
+  const [failedIcon, setFailedIcon] = useState<string>();
+  if (iconUrl && iconUrl !== failedIcon) {
+    return <img src={proxiedImageSrc(iconUrl)} alt="" loading="lazy" decoding="async"
+      className="size-8 shrink-0 rounded-lg object-contain"
+      onError={() => setFailedIcon(iconUrl)} />;
   }
-  if (app.installed) return { label: "Needs setup", tone: "warning" };
-  if (app.installed === false && app.needsAuth) {
-    return { label: "Not connected", tone: "warning" };
-  }
-  if (app.isAccessible) return { label: "Available", tone: "subtle" };
-  return { label: "Included", tone: "subtle" };
+  return (
+    <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary-200/60 dark:bg-primary/10">
+      <Text as="span" size="xs" tone="subtle">MCP</Text>
+    </div>
+  );
 }
 
-function mcpConnectionState(server: ConnectorMcpServerInfo): {
+type ConnectionStatus = {
   label: string;
-  tone: "success" | "warning" | "subtle";
+  tone: StatusTone;
+  icon?: typeof Check;
+};
+
+function appConnectionState(app: PluginAppSummary): ConnectionStatus {
+  if (app.callable) return { label: "Connected", tone: "success", icon: Check };
+  if (app.runtimeEnabled === false || app.isEnabled === false) {
+    return { label: "Disabled", tone: "neutral", icon: Minus };
+  }
+  if (app.installed) return { label: "Needs setup", tone: "warning", icon: Warning };
+  if (app.installed === false && app.needsAuth) {
+    return { label: "Not connected", tone: "warning", icon: Warning };
+  }
+  if (app.isAccessible) return { label: "Available", tone: "neutral" };
+  return { label: "Included", tone: "neutral" };
+}
+
+function mcpConnectionState(server: ConnectorMcpServerInfo): ConnectionStatus & {
   action: "Connect" | "Reconnect" | null;
 } {
   if (server.runtimeStatus === "connected") {
-    return { label: "Connected", tone: "success", action: null };
+    return { label: "Connected", tone: "success", icon: Check, action: null };
   }
   if (server.runtimeStatus === "starting") {
-    return { label: "Connecting", tone: "subtle", action: null };
+    return { label: "Connecting", tone: "info", icon: Refresh, action: null };
   }
   if (
     server.runtimeStatus === "authenticationRequired" ||
@@ -297,6 +397,7 @@ function mcpConnectionState(server: ConnectorMcpServerInfo): {
     return {
       label: "Authentication required",
       tone: "warning",
+      icon: Lock,
       action: "Connect",
     };
   }
@@ -304,47 +405,24 @@ function mcpConnectionState(server: ConnectorMcpServerInfo): {
     return {
       label: "Reconnect required",
       tone: "warning",
+      icon: Refresh,
       action: "Reconnect",
     };
   }
   if (server.runtimeStatus === "failed") {
-    return { label: "Connection failed", tone: "warning", action: null };
+    return { label: "Connection failed", tone: "danger", icon: Close, action: null };
   }
   if (server.runtimeStatus === "disabled") {
-    return { label: "Disabled", tone: "subtle", action: null };
+    return { label: "Disabled", tone: "neutral", icon: Minus, action: null };
   }
-  return { label: "Included", tone: "subtle", action: null };
-}
-
-function ConnectionBadge({
-  label,
-  tone,
-}: {
-  label: string;
-  tone: "success" | "warning" | "subtle";
-}) {
-  const background =
-    tone === "success"
-      ? "bg-success/15"
-      : tone === "warning"
-        ? "bg-warning/15"
-        : "bg-primary-200/60 dark:bg-primary/10";
-  return (
-    <Text
-      as="span"
-      size="xs"
-      tone={tone}
-      className={`shrink-0 rounded-full  px-2 py-0.5 ${background}`}
-    >
-      {label}
-    </Text>
-  );
+  return { label: "Included", tone: "neutral", action: null };
 }
 
 // ── Plugin Card (Connection-style) ──
 
 function PluginCard({
   plugin,
+  marketplace,
   onSelect,
   onInstall,
   onUninstall,
@@ -352,6 +430,7 @@ function PluginCard({
   compact = false,
 }: {
   plugin: PluginInfo;
+  marketplace?: string;
   onSelect: () => void;
   onInstall: () => void;
   onUninstall: () => void;
@@ -359,8 +438,11 @@ function PluginCard({
   /** Tighter padding + smaller controls, for the featured rail. */
   compact?: boolean;
 }) {
-  const name = plugin.interface?.displayName || humanizePluginName(plugin.name);
+  const name = pluginDisplayName(plugin, marketplace);
   const description = plugin.interface?.shortDescription || "";
+  const marketplaceName = marketplace ? marketplaceLabel(marketplace) : undefined;
+  const installs = plugin.installs && plugin.installs > 0 ? `${formatInstalls(plugin.installs)} installs` : undefined;
+  const compactMarketplace = compact ? marketplaceName : undefined;
   const installBlockReason = plugin.installed
     ? null
     : getPluginInstallBlockReason(plugin);
@@ -368,49 +450,34 @@ function PluginCard({
   return (
     <div
       className={`glass-surface cursor-pointer rounded-3xl transition-colors flex items-center gap-3 ${
-        compact ? "px-4 py-4" : " px-4 py-6"
+        compact ? "h-full px-4 py-4" : "px-4 py-6"
       }`}
       onClick={onSelect}
       role="button"
       tabIndex={0}
+      title={compactMarketplace ? installs : undefined}
       onKeyDown={(e) => {
         if (e.key === "Enter") onSelect();
       }}
     >
-      <PluginLogo plugin={plugin} size="md" />
+      <PluginLogo plugin={plugin} marketplace={marketplace} size="md" />
       <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2 mb-1">
+        <div className={`mb-1 flex items-center gap-x-2 gap-y-1 ${compact ? "" : "flex-wrap"}`}>
           <Text as="span" weight="medium" className="truncate">
             {name}
           </Text>
           {plugin.installed && !plugin.enabled && (
-            <Text
-              as="span"
-              size="t"
-              tone="subtle"
-              className="shrink-0 px-1.5 py-0.5 rounded-full bg-primary-200 dark:bg-primary/10"
-            >
-              Disabled
-            </Text>
+            <StatusBadge tone="neutral" icon={Minus}>Disabled</StatusBadge>
           )}
           {plugin.updateAvailable && (
-            <Text
-              as="span"
-              size="t"
-              tone="warning"
-              className="shrink-0 px-1.5 py-0.5 rounded-full bg-warning/15"
-            >
-              Update
-            </Text>
+            <StatusBadge tone="info" icon={Download}>Update</StatusBadge>
           )}
           {installBlockReason && (
-            <Text
-              as="span"
-              size="t"
-              tone="warning"
-              className="shrink-0 px-1.5 py-0.5 rounded-full bg-warning/15"
-            >
-              Unavailable
+            <StatusBadge tone="warning" icon={Warning}>Unavailable</StatusBadge>
+          )}
+          {compactMarketplace && (
+            <Text as="span" size="xxs" tone="subtle" className="min-w-0 grow basis-0 truncate" title={compactMarketplace}>
+              {compactMarketplace}
             </Text>
           )}
         </div>
@@ -418,22 +485,29 @@ function PluginCard({
           as="div"
           size="xs"
           tone="subtle"
-          className="flex items-center gap-2 min-w-0"
+          className={`flex items-center gap-2 min-w-0 ${compact ? "min-h-lh" : ""}`}
         >
           <span className="truncate">{description}</span>
-          {typeof plugin.installs === "number" && plugin.installs > 0 && (
+          {installs && !compactMarketplace && (
             <span className="shrink-0 tabular-nums opacity-70">
-              {formatInstalls(plugin.installs)} installs
+              {installs}
             </span>
           )}
         </Text>
+        {!compact && marketplaceName && (
+          <Text as="div" size="xs" tone="subtle" className="mt-1 truncate" title={marketplace}>
+            {marketplaceName}
+          </Text>
+        )}
       </div>
       <Button
         type="button"
         className={`shrink-0 ${compact ? "size-7" : "size-8"} flex items-center justify-center rounded-full text-lg transition-colors cursor-pointer ${
           plugin.installed
-            ? "bg-success/15 text-success"
-            : "bg-primary-200/60 dark:bg-primary-800/20 text-primary-600 dark:text-primary-400 hover:bg-primary-300/60 dark:hover:bg-primary-700/30"
+            ? plugin.enabled
+              ? "bg-success/15 text-success"
+              : "bg-primary-200/60 dark:bg-primary-800/20 text-primary-600 dark:text-primary-400 hover:bg-primary-300/60 dark:hover:bg-primary-700/30"
+            : "button-neutral border-0 text-primary-800 not-dark:bg-primary-200/65 not-dark:enabled:hover:bg-primary-200/85 dark:text-primary-200"
         }`}
         onClick={(e) => {
           e.stopPropagation();
@@ -462,9 +536,13 @@ function PluginCard({
 
 // ── Plugin Detail ──
 
+const detailRowsClassName =
+  "rounded-3xl bg-(--glass-fill-surface) px-4 py-1.5 sm:px-6 divide-y divide-primary-200/60 dark:divide-primary-800/20";
+
 function PluginDetail({
   plugin,
   providerId,
+  marketplace,
   marketplacePath,
   onBack,
   onInstall,
@@ -480,6 +558,7 @@ function PluginDetail({
 }: {
   plugin: PluginInfo;
   providerId: string;
+  marketplace?: string;
   marketplacePath: string;
   onBack: () => void;
   onInstall: () => void;
@@ -494,10 +573,9 @@ function PluginDetail({
   isUpdating: boolean;
 }) {
   const iface = plugin.interface;
-  const name = iface?.displayName || humanizePluginName(plugin.name);
+  const name = pluginDisplayName(plugin, marketplace);
   const pluginName = plugin.name || plugin.id.split("@")[0];
-  // Scope only applies to Claude's CLI install; Codex has no scope concept.
-  const supportsScope = providerId === PROVIDER_IDS.claude;
+  const isClaude = providerId === PROVIDER_IDS.claude;
   // Codex remote-catalog plugins have no plugin-level enable/disable — their
   // enabled state lives server-side and the config flag is ignored. Only
   // install/uninstall applies.
@@ -505,14 +583,69 @@ function PluginDetail({
 
   // Remote-catalog plugins have no marketplace path — the codex driver resolves
   // them by backend id, so an empty path is fine to send.
-  const { data: detail, refetch: refetchDetail } = useReadProviderPluginQuery(
-    { providerId, pluginName, marketplacePath },
+  const { data: detail, isFetching, refetch: refetchDetail } = useReadProviderPluginQuery(
+    { providerId, pluginName, marketplacePath, ...(isClaude ? { pluginId: plugin.id } : {}) },
     { skip: !pluginName, refetchOnMountOrArgChange: true },
   );
   const { startLogin, isPending: isOAuthPending } = useConnectorOAuth(providerId);
+  const transport = useSyncExternalStore(onTransportChange, getTransport);
+  const [terminal, setTerminal] = useState<{
+    id: string;
+    transport: typeof transport;
+    title: string;
+    cwd: string;
+    pendingCommand: string | null;
+  } | null>(null);
+  const activeTerminal = terminal?.transport === transport && plugin.installed && plugin.enabled ? terminal : null;
+  const controlsBusy = isBusy || !!activeTerminal;
+  const terminalId = activeTerminal?.id;
+  const terminalRef = useRef<HTMLDivElement>(null);
+  if (terminal && !activeTerminal) setTerminal(null);
+
+  useLayoutEffect(() => onTransportChange(() => setTerminal(null)), []);
+  useEffect(() => {
+    const panel = terminalRef.current;
+    if (!terminalId || !panel) return;
+
+    let active = true;
+    const animations = panel.getAnimations?.() ?? [];
+    void Promise.allSettled(animations.map(({ finished }) => finished)).then(() => {
+      if (!active) return;
+      const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      panel.scrollIntoView?.({ block: "nearest", behavior: reducedMotion ? "instant" : "smooth" });
+    });
+    return () => { active = false; };
+  }, [terminalId]);
+
+  function connectServer(server: ConnectorMcpServerInfo) {
+    if (!isClaude) {
+      void startLogin(server.name);
+      return;
+    }
+    if (isFetching || !server.terminalLogin || getTransport() !== transport) return;
+    const { command, cwd } = server.terminalLogin;
+    setTerminal((current) => current ?? {
+      id: `claude-mcp-${crypto.randomUUID()}`,
+      transport,
+      title: `Connect ${server.title || server.name}`,
+      cwd,
+      pendingCommand: command,
+    });
+  }
+
+  const onTerminalExit = useCallback((exitCode: number) => {
+    if (!terminalId || getTransport() !== transport) return;
+    if (exitCode === 0) setTerminal((current) => current?.id === terminalId ? null : current);
+    void refetchDetail();
+  }, [terminalId, transport, refetchDetail]);
+
+  const closeTerminal = useCallback(() => {
+    setTerminal((current) => current?.id === terminalId ? null : current);
+    if (getTransport() === transport) void refetchDetail();
+  }, [terminalId, transport, refetchDetail]);
 
   useEffect(() => {
-    if (!pluginName) return;
+    if (!pluginName || terminalId) return;
     const refresh = () => { void refetchDetail(); };
     const onVisible = () => {
       if (document.visibilityState === "visible") refresh();
@@ -529,18 +662,19 @@ function PluginDetail({
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [providerId, pluginName, refetchDetail]);
+  }, [providerId, pluginName, terminalId, refetchDetail]);
 
   const hasIncludes =
     detail &&
     (detail.skills.length > 0 ||
       detail.apps.length > 0 ||
-      detail.mcpServers.length > 0);
+      detail.mcpServers.length > 0 ||
+      Boolean(detail.mcpServerStatuses?.length));
   const mcpServerStatuses: ConnectorMcpServerInfo[] =
     detail?.mcpServerStatuses ??
     detail?.mcpServers.map((name) => ({
       name,
-      runtimeStatus: null,
+      runtimeStatus: isClaude && plugin.installed && !plugin.enabled ? "disabled" as const : null,
       authStatus: "unknown" as const,
       toolCount: 0,
     })) ??
@@ -592,14 +726,21 @@ function PluginDetail({
       </Button>
 
       <div className="flex items-start gap-4 mb-6">
-        <PluginLogo plugin={plugin} size="lg" />
+        <PluginLogo plugin={plugin} marketplace={marketplace} size="lg" />
         <div className="flex-1 min-w-0">
           <div className="flex items-center justify-between gap-4">
-            <Heading2>{name}</Heading2>
+            <div className="min-w-0">
+              <Heading2>{name}</Heading2>
+              {marketplace && (
+                <Text as="div" size="xs" tone="subtle" className="mt-1 truncate" title={marketplace}>
+                  {marketplaceLabel(marketplace)}
+                </Text>
+              )}
+            </div>
             <div className="flex items-center gap-2 shrink-0">
               {!plugin.installed ? (
                 <>
-                  {supportsScope && (
+                  {isClaude && (
                     <Select<PluginScope>
                       value={installScope}
                       aria-label="Plugin install scope"
@@ -615,53 +756,24 @@ function PluginDetail({
                   <Button
                     onClick={onInstall}
                     disabled={isBusy || Boolean(installBlockReason)}
+                    isLoading={isInstalling}
                     title={installBlockReason ?? undefined}
                     variant="primary"
                   >
-                    {isInstalling ? (
-                      <div className="px-1.5">
-                        <AsciiSpinner variant="null" />
-                      </div>
-                    ) : (
-                      "Add"
-                    )}
+                    Add
                   </Button>
                 </>
               ) : (
                 <>
                   {plugin.updateAvailable && (
-                    <Button onClick={onUpdate} disabled={isBusy} variant="primary">
-                      {isUpdating ? (
-                        <div className="px-1.5">
-                          <AsciiSpinner variant="null" />
-                        </div>
-                      ) : (
-                        "Update"
-                      )}
-                    </Button>
+                    <Button onClick={onUpdate} disabled={controlsBusy} isLoading={isUpdating} variant="primary">Update</Button>
                   )}
                   {supportsEnableToggle && (
-                    <Button onClick={onToggleEnabled} disabled={isBusy} variant="secondary">
-                      {isToggling ? (
-                        <div className="px-1.5">
-                          <AsciiSpinner variant="null" />
-                        </div>
-                      ) : plugin.enabled ? (
-                        "Disable"
-                      ) : (
-                        "Enable"
-                      )}
+                    <Button onClick={onToggleEnabled} disabled={controlsBusy} isLoading={isToggling} variant="secondary">
+                      {plugin.enabled ? "Disable" : "Enable"}
                     </Button>
                   )}
-                  <Button onClick={onUninstall} disabled={isBusy} variant="secondary">
-                    {isInstalling ? (
-                      <div className="px-1.5">
-                        <AsciiSpinner variant="null" />
-                      </div>
-                    ) : (
-                      "Uninstall"
-                    )}
-                  </Button>
+                  <Button onClick={onUninstall} disabled={controlsBusy} isLoading={isInstalling} variant="secondary">Uninstall</Button>
                 </>
               )}
             </div>
@@ -699,11 +811,11 @@ function PluginDetail({
         </div>
       )}
 
-      {/* Includes (skills, apps, MCP servers) */}
+      {/* Includes */}
       {hasIncludes && (
         <div className="mb-8">
           <Heading3 className="mb-3">Includes</Heading3>
-          <div className="rounded-xl border border-primary-200/60 dark:border-primary-800/20 divide-y divide-primary-200/60 dark:divide-primary-800/20">
+          <div className={detailRowsClassName}>
             {groupAppsByCategory(detail.apps).map(({ category, apps: categoryApps }) => (
               <Fragment key={category ?? "uncategorized"}>
                 {category && (
@@ -712,7 +824,7 @@ function PluginDetail({
                     size="xs"
                     tone="subtle"
                     weight="medium"
-                    className="px-4 pt-2.5 pb-1"
+                    className="pt-2.5 pb-1"
                   >
                     {category}
                   </Text>
@@ -726,10 +838,10 @@ function PluginDetail({
                   return (
                     <div
                       key={app.id}
-                      className="flex items-center gap-3 px-4 py-3"
+                      className="flex flex-wrap items-center gap-3 py-3"
                     >
                       <AppIncludeIcon app={app} fallbackIcon={fallbackIcon} />
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-20 flex-1">
                         <IncludeText
                           name={app.name || name}
                           kind="App"
@@ -737,15 +849,15 @@ function PluginDetail({
                         />
                       </div>
                       {plugin.installed && state.label !== "Included" && (
-                        <ConnectionBadge {...state} />
+                        <StatusBadge tone={state.tone} icon={state.icon}>{state.label}</StatusBadge>
                       )}
                       {plugin.installed &&
                         !app.callable &&
                         app.isEnabled !== false &&
                         app.installUrl && (
                           <Button
-                            variant="submit"
-                            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-0"
+                            variant="secondary"
+                            className="ml-auto inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-0"
                             onClick={() =>
                               window.api.shell.openExternal(app.installUrl!)
                             }
@@ -758,13 +870,45 @@ function PluginDetail({
                 })}
               </Fragment>
             ))}
+            {mcpServerStatuses.map((server) => {
+              const state = mcpConnectionState(server);
+              return (
+                <div
+                  key={server.name}
+                  className="flex flex-wrap items-center gap-3 py-3"
+                >
+                  <McpIncludeIcon iconUrl={server.iconUrl} />
+                  <div className="min-w-20 flex-1">
+                    <IncludeText
+                      name={server.title || server.name}
+                      kind="MCP Server"
+                      description={server.description}
+                    />
+                  </div>
+                  {plugin.installed && state.label !== "Included" && (
+                    <StatusBadge tone={state.tone} icon={state.icon}>{state.label}</StatusBadge>
+                  )}
+                  {plugin.installed && state.action && (!isClaude || (plugin.enabled && server.terminalLogin)) && (
+                    <Button
+                      className="ml-auto"
+                      variant="secondary"
+                      disabled={isClaude && (controlsBusy || isFetching)}
+                      isLoading={isOAuthPending(server.name)}
+                      onClick={() => connectServer(server)}
+                    >
+                      {state.action}
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
             {detail.skills.map((skill) => (
               <div
                 key={skill.name}
-                className="flex items-center gap-3 px-4 py-3"
+                className="flex items-center gap-3 py-3"
               >
                 <div className="size-7 rounded-lg bg-primary-200/60 dark:bg-primary/10 flex items-center justify-center shrink-0">
-                  <Plugin className="size-4 -rotate-45  text-primary-800 dark:text-primary-200" />
+                  <Sparkles aria-hidden="true" className="size-4 text-primary-800 dark:text-primary-200" />
                 </div>
                 <div className="min-w-0">
                   <IncludeText
@@ -775,46 +919,29 @@ function PluginDetail({
                 </div>
               </div>
             ))}
-            {mcpServerStatuses.map((server) => {
-              const state = mcpConnectionState(server);
-              return (
-                <div
-                  key={server.name}
-                  className="flex items-center gap-3 px-4 py-3"
-                >
-                  <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary-200/60 dark:bg-primary/10">
-                    <Text as="span" size="xs" tone="subtle">
-                      MCP
-                    </Text>
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <IncludeText
-                      name={server.title || server.name}
-                      kind="MCP Server"
-                      description={server.description}
-                    />
-                  </div>
-                  {plugin.installed && state.label !== "Included" && (
-                    <ConnectionBadge label={state.label} tone={state.tone} />
-                  )}
-                  {plugin.installed && state.action && (
-                    <Button
-                      variant={
-                        state.action === "Reconnect" ? "primary" : "secondary"
-                      }
-                      disabled={isOAuthPending(server.name)}
-                      onClick={() => startLogin(server.name)}
-                    >
-                      {isOAuthPending(server.name) ? (
-                        <AsciiSpinner variant="null" />
-                      ) : (
-                        state.action
-                      )}
-                    </Button>
-                  )}
-                </div>
-              );
-            })}
+          </div>
+        </div>
+      )}
+
+      {activeTerminal && (
+        <div
+          key={activeTerminal.id}
+          ref={terminalRef}
+          className="grid grid-rows-[1fr] pb-8 opacity-100 transition-[grid-template-rows,opacity,padding-bottom] duration-300 ease-out motion-reduce:transition-none starting:grid-rows-[0fr] starting:pb-0 starting:opacity-0"
+        >
+          <div className="min-h-0 overflow-clip">
+            <TerminalSection
+              id={activeTerminal.id}
+              isOpen
+              panel
+              title={activeTerminal.title}
+              rootPath={activeTerminal.cwd}
+              pendingCommand={activeTerminal.pendingCommand}
+              onPendingCommandSent={() => setTerminal((current) =>
+                current?.id === activeTerminal.id ? { ...current, pendingCommand: null } : current)}
+              onExit={onTerminalExit}
+              onClose={closeTerminal}
+            />
           </div>
         </div>
       )}
@@ -856,7 +983,7 @@ function PluginDetail({
       {hasInformation && (
         <>
           <Heading3 className="mb-3">Information</Heading3>
-          <div className="rounded-xl border border-primary-200/60 dark:border-primary-800/20 divide-y divide-primary-200/60 dark:divide-primary-800/20">
+          <div className={detailRowsClassName}>
             {info?.category && <InfoRow label="Category" value={info.category} />}
             {info?.developerName && (
               <InfoRow label="Developer" value={info.developerName} />
@@ -980,7 +1107,7 @@ function IncludeText({
 
 function PromptRow({ prompt }: { prompt: string }) {
   return (
-    <div className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-primary-200/60 dark:bg-primary/10 group">
+    <div className="flex items-center gap-2 px-4 py-2.5 sm:px-6 rounded-xl bg-(--glass-fill-surface) group">
       <Text as="span" tone="muted" className="flex-1">
         {prompt}
       </Text>
@@ -997,7 +1124,7 @@ function PromptRow({ prompt }: { prompt: string }) {
 
 function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="flex items-center justify-between px-4 py-3">
+    <div className="flex items-center justify-between py-3">
       <Text as="span" tone="subtle">
         {label}
       </Text>
@@ -1050,15 +1177,20 @@ function ProviderPluginCatalog({
 
   // Native catalogs can repeat an identity across marketplace entries. Keep
   // the same first entry used by detail lookup, with one shelf item/card per id.
-  const allPlugins = useMemo(() => {
+  const { allPlugins, pluginMarketplaces } = useMemo(() => {
     const plugins = new Map<string, PluginInfo>();
+    const marketplaces = new Map<string, MarketplaceInfo>();
     for (const marketplace of pluginData?.marketplaces ?? []) {
       for (const plugin of marketplace.plugins) {
-        if (!plugins.has(plugin.id)) plugins.set(plugin.id, plugin);
+        if (!plugins.has(plugin.id)) {
+          plugins.set(plugin.id, plugin);
+          marketplaces.set(plugin.id, marketplace);
+        }
       }
     }
-    return Array.from(plugins.values());
+    return { allPlugins: Array.from(plugins.values()), pluginMarketplaces: marketplaces };
   }, [pluginData]);
+  const claudeMarketplaces = providerId === PROVIDER_IDS.claude ? pluginMarketplaces : undefined;
 
   // `plugin/installed` can retain legacy marketplace entries after they have
   // been uninstalled (for example `@openai-curated` after migration to
@@ -1127,14 +1259,31 @@ function ProviderPluginCatalog({
   // Highlight row: curated "Featured" when the marketplace provides it, else
   // fall back to the most-installed plugins ("Popular") — useful for Claude,
   // which has no featured list but does report install counts.
-  const featured = useMemo(
-    () =>
-      filteredPlugins
-        .filter((p) => featuredRank.has(p.id))
-        .sort((a, b) => featuredRank.get(a.id)! - featuredRank.get(b.id)!)
-        .slice(0, PLUGIN_HIGHLIGHT_LIMIT),
-    [filteredPlugins, featuredRank],
-  );
+  const featured = useMemo(() => {
+    const ranked = filteredPlugins
+      .filter((p) => featuredRank.has(p.id))
+      .sort((a, b) => featuredRank.get(a.id)! - featuredRank.get(b.id)!);
+    if (!claudeMarketplaces) return ranked.slice(0, PLUGIN_HIGHLIGHT_LIMIT);
+
+    // The two Anthropic marketplaces can list the same plugin under different
+    // IDs. Keep one slot in Featured while the catalog retains both variants.
+    const cards = new Map<string, PluginInfo>();
+    for (const plugin of ranked) {
+      const marketplace = claudeMarketplaces.get(plugin.id)?.name;
+      const key = isAnthropicMarketplace(marketplace)
+        ? `name:${(plugin.name || plugin.id.split("@")[0]).toLowerCase()}`
+        : `id:${plugin.id}`;
+      const current = cards.get(key);
+      if (!current || (plugin.installed && !current.installed) || (
+        plugin.installed === current.installed &&
+        marketplace === "claude-plugins-official" &&
+        claudeMarketplaces.get(current.id)?.name !== marketplace
+      )) {
+        cards.set(key, plugin);
+      }
+    }
+    return Array.from(cards.values()).slice(0, PLUGIN_HIGHLIGHT_LIMIT);
+  }, [filteredPlugins, featuredRank, claudeMarketplaces]);
   const popular = useMemo(() => {
     if (featuredRank.size > 0) return [];
     return [...filteredPlugins]
@@ -1184,15 +1333,7 @@ function ProviderPluginCatalog({
   );
 
   // Find marketplace path for the selected plugin
-  const selectedPluginMarketplacePath = useMemo(() => {
-    if (!selectedPluginId || !pluginData) return "";
-    for (const mp of pluginData.marketplaces) {
-      // Remote marketplaces report a null path — normalize so the read query
-      // still fires and the driver can resolve the plugin by backend id.
-      if (mp.plugins.some((p) => p.id === selectedPluginId)) return mp.path ?? "";
-    }
-    return "";
-  }, [selectedPluginId, pluginData]);
+  const selectedMarketplace = selectedPluginId ? pluginMarketplaces.get(selectedPluginId) : undefined;
 
   const handleInstall = (pluginId: string) => mutations.perform({ type: "install", pluginId, scope: installScope });
   const handleUninstall = (pluginId: string) => mutations.perform({ type: "uninstall", pluginId });
@@ -1206,6 +1347,7 @@ function ProviderPluginCatalog({
           plugins={installedPlugins}
           isLoading={isLoading}
           onSelect={onSelectPlugin}
+          claudeMarketplaces={claudeMarketplaces}
         />
         <Muted>Loading plugins... This may take a moment on first load.</Muted>
       </div>
@@ -1219,6 +1361,7 @@ function ProviderPluginCatalog({
           plugins={installedPlugins}
           isLoading={isLoading}
           onSelect={onSelectPlugin}
+          claudeMarketplaces={claudeMarketplaces}
         />
         <Muted>Failed to load plugins: {extractErrorMessage(error, "Unknown error")}</Muted>
       </div>
@@ -1230,9 +1373,11 @@ function ProviderPluginCatalog({
     const pending = mutations.pending(selectedPlugin.id)?.type;
     return (
       <PluginDetail
+        key={selectedPlugin.id}
         plugin={selectedPlugin}
         providerId={providerId}
-        marketplacePath={selectedPluginMarketplacePath}
+        marketplace={claudeMarketplaces ? selectedMarketplace?.name : undefined}
+        marketplacePath={selectedMarketplace?.path ?? ""}
         onBack={() => onSelectPlugin(null)}
         onInstall={() => handleInstall(selectedPlugin.id)}
         onUninstall={() => handleUninstall(selectedPlugin.id)}
@@ -1255,6 +1400,7 @@ function ProviderPluginCatalog({
         plugins={installedPlugins}
         isLoading={isLoading}
         onSelect={onSelectPlugin}
+        claudeMarketplaces={claudeMarketplaces}
       />
 
       {/* Category filter + search */}
@@ -1268,6 +1414,7 @@ function ProviderPluginCatalog({
             onChange={(next) => { setCategoryFilter(next || null); setPage(1); }}
             options={categoryOptions}
             variant="plain"
+            indicatorClassName="bg-none bg-primary-200 dark:bg-primary-800"
             semantics="radiogroup"
             aria-label="Plugin category"
           />
@@ -1288,7 +1435,7 @@ function ProviderPluginCatalog({
             }}
             placeholder="Search plugins..."
             aria-label="Search plugins"
-            className={`pl-8 py-1.5 ${search ? "pr-8" : ""}`}
+            className={`bg-primary-200/55 pl-8 py-1.5 placeholder:text-primary-600 dark:bg-primary-900 ${search ? "pr-8" : ""}`}
           />
           {search && (
             <Button
@@ -1306,7 +1453,7 @@ function ProviderPluginCatalog({
 
       {/* Featured / Popular — horizontal rail in curated order */}
       {highlight.length > 0 && !categoryFilter && (
-        <div className="my-12">
+        <section className="my-12" aria-label={highlightLabel}>
           <Body weight="medium" className="mb-3">
             {highlightLabel}
           </Body>
@@ -1316,6 +1463,7 @@ function ProviderPluginCatalog({
                 <PluginCard
                   compact
                   plugin={p}
+                  marketplace={claudeMarketplaces?.get(p.id)?.name}
                   onSelect={() => onSelectPlugin(p.id)}
                   onInstall={() => handleInstall(p.id)}
                   onUninstall={() => handleUninstall(p.id)}
@@ -1324,7 +1472,7 @@ function ProviderPluginCatalog({
               </div>
             ))}
           </HorizontalFadeScroller>
-        </div>
+        </section>
       )}
 
       {/* Grouped by category */}
@@ -1339,6 +1487,7 @@ function ProviderPluginCatalog({
                 <PluginCard
                   key={p.id}
                   plugin={p}
+                  marketplace={claudeMarketplaces?.get(p.id)?.name}
                   onSelect={() => onSelectPlugin(p.id)}
                   onInstall={() => handleInstall(p.id)}
                   onUninstall={() => handleUninstall(p.id)}
@@ -1355,8 +1504,8 @@ function ProviderPluginCatalog({
               {(currentPage - 1) * PLUGIN_PAGE_SIZE + 1}–{Math.min(currentPage * PLUGIN_PAGE_SIZE, catalogPlugins.length)} of {catalogPlugins.length} · Page {currentPage} of {pageCount}
             </Text>
             <div className="flex items-center gap-2">
-              <Button variant="primary" disabled={currentPage === 1} onClick={() => changePage(currentPage - 1)}>Previous</Button>
-              <Button variant="primary" disabled={currentPage === pageCount} onClick={() => changePage(currentPage + 1)}>Next</Button>
+              <Button variant="ghost" disabled={currentPage === 1} onClick={() => changePage(currentPage - 1)}>Previous</Button>
+              <Button variant="ghost" disabled={currentPage === pageCount} onClick={() => changePage(currentPage + 1)}>Next</Button>
             </div>
           </nav>
         )}

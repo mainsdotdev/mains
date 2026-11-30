@@ -29,26 +29,28 @@ export function BrowserFindBar({
   }, []);
 
   return (
-    <div className="flex items-center gap-1.5 border-b border-primary-200/50 bg-primary-50/70 px-2 py-1.5 dark:border-primary-800/50 dark:bg-primary-950/60">
-      <Search className="ml-1 size-3.5 shrink-0 text-primary-400" />
-      <Input
-        ref={inputRef}
-        value={query}
-        onChange={(event) => onQueryChange(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            if (event.shiftKey) onPrevious();
-            else onNext();
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            onClose();
-          }
-        }}
-        placeholder="Find in page"
-        aria-label="Find in page"
-        className="min-w-0 flex-1 rounded-md px-1.5 py-1 text-xs"
-      />
+    <div className="flex items-center gap-1.5 border-b border-primary-200/50 px-2 py-1.5 dark:border-primary-800/50">
+      <div className="relative min-w-0 flex-1">
+        <Search aria-hidden="true" className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-primary-400" />
+        <Input
+          ref={inputRef}
+          value={query}
+          onChange={(event) => onQueryChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              if (event.shiftKey) onPrevious();
+              else onNext();
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              onClose();
+            }
+          }}
+          placeholder="Find in page"
+          aria-label="Find in page"
+          className="rounded-lg bg-primary-100 py-1 pl-7 pr-2 text-xs dark:bg-primary-900"
+        />
+      </div>
       <Text
         as="span"
         size="xxs"

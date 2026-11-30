@@ -195,7 +195,7 @@ export function BrowserHistoryPanel({
                 as="div"
                 size="xxs"
                 tone="subtle"
-                className="sticky top-0 z-10 bg-primary-50/95 px-3 pb-1 pt-2 backdrop-blur-sm dark:bg-primary-950/95"
+                className="sticky top-0 z-10 bg-primary-50/95 px-3 pb-1 pt-2 glass-effects:backdrop-blur-sm dark:bg-primary-950/95"
               >
                 {group.label}
               </Text>

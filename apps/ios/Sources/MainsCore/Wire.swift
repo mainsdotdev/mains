@@ -35,6 +35,9 @@ public enum JSONValue: Codable, Equatable, Sendable {
     public func decode<T: Decodable>(_ type: T.Type) throws -> T {
         try Wire.decoder().decode(type, from: JSONEncoder().encode(self))
     }
+    func decodeOffMain<T: Decodable & Sendable>(_ type: T.Type) async throws -> T {
+        try await Wire.decodeOffMain { try decode(type) }
+    }
     public static func encode<T: Encodable>(_ value: T) throws -> Self {
         try JSONDecoder().decode(Self.self, from: Wire.encoder().encode(value))
     }
@@ -53,6 +56,22 @@ extension KeyedDecodingContainer {
 public enum Wire {
     public static let protocolVersion = 1
     public static let maxMessageBytes = 4 * 1024 * 1024
+
+    static func decodeOffMain<T: Sendable>(_ decode: @escaping @Sendable () throws -> T) async throws -> T {
+        try Task.checkCancellation()
+        let job = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            return try decode()
+        }
+        let result = try await withTaskCancellationHandler {
+            try await job.value
+        } onCancel: {
+            job.cancel()
+        }
+        try Task.checkCancellation()
+        return result
+    }
+
     public static func decoder() -> JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
@@ -93,6 +112,15 @@ public enum Wire {
 
 public enum MainsError: Error, LocalizedError, Equatable, Sendable {
     case invalidLink, disconnected, timeout, unauthorized, incompatible, server(String), invalidReply, changedBackend
+    public static let steerTurnEnded = Self.server("The agent finished before your message reached it. Send it again to continue.")
+    var isResponseBusy: Bool {
+        guard case .server(let message) = self else { return false }
+        return message.range(of: "already (?:has an active response|starting a response)", options: [.regularExpression, .caseInsensitive]) != nil
+    }
+    var isEndedSteer: Bool {
+        guard case .server(let message) = self else { return false }
+        return message.range(of: "no active (?:codex |claude )?turn to steer|active turn changed", options: .regularExpression.union(.caseInsensitive)) != nil
+    }
     public var isUnconfirmedCommand: Bool {
         guard case .server(let message) = self else { return false }
         // packages/backend/src/ipc-kit/command-delivery.ts returns these receipt failures.

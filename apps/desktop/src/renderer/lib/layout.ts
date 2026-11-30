@@ -5,6 +5,10 @@ export function isWorkspaceRoute(pathname: string): boolean {
     pathname === "/code" || pathname.startsWith("/code/");
 }
 
+export function isAssistantsRoute(pathname: string): boolean {
+  return pathname === "/assistants" || pathname.startsWith("/assistants/");
+}
+
 export function isSettingsRoute(pathname: string): boolean {
   return pathname === "/settings" || pathname.startsWith("/settings/");
 }
@@ -22,6 +26,7 @@ export function hasSidebarPanel(pathname: string): boolean {
   return (
     isWorkspaceRoute(pathname) ||
     isSettingsRoute(pathname) ||
+    isAssistantsRoute(pathname) ||
     isAtlasRoute(pathname) ||
     isTasksRoute(pathname)
   );
@@ -35,7 +40,7 @@ export function shouldHideRightPanel(pathname: string): boolean {
 
 /** Atlas keeps document/browser previews, but never workspace tool panels. */
 export function shouldHideWorkspacePanels(pathname: string): boolean {
-  return isAtlasRoute(pathname) || shouldHideRightPanel(pathname);
+  return isAtlasRoute(pathname) || isAssistantsRoute(pathname) || shouldHideRightPanel(pathname);
 }
 
 /**
@@ -72,6 +77,10 @@ export const PANEL_WIDTH_DEFAULT = 352; // 22rem
 export const PANEL_WIDTH_MIN = 300;
 export const PANEL_WIDTH_MAX = 500;
 
+export const ASSISTANT_INFO_PANEL_WIDTH_DEFAULT = 416; // 26rem
+export const ASSISTANT_INFO_PANEL_WIDTH_MIN = 320;
+export const ASSISTANT_INFO_PANEL_WIDTH_MAX = 640;
+
 export const BROWSER_PANEL_WIDTH_VAR = "--browser-panel-width";
 export const BROWSER_PANEL_WIDTH_DEFAULT = 608; // 38rem
 export const BROWSER_PANEL_WIDTH_MIN = 420;
@@ -93,6 +102,8 @@ export const SESSION_PANEL_GUTTER = "0.4375rem";
  * opens — one constant so the two can't drift apart.
  */
 export const BOTTOM_TERMINAL_HEIGHT = "15.5rem";
+export const BOTTOM_TERMINAL_ANIM_MS = 300;
+export const BOTTOM_TERMINAL_EASE = "cubic-bezier(0.33, 0, 0.67, 1)";
 /** Keep xterm's grid stable while the drawer's outer height animates. */
 export const BOTTOM_TERMINAL_CONTENT_HEIGHT = `calc(${BOTTOM_TERMINAL_HEIGHT} - 0.3125rem)`;
 

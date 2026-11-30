@@ -151,7 +151,7 @@ function LinkFavicon({ href }: { href: string | undefined }) {
       decoding="async"
       draggable={false}
       onError={() => setFailed(true)}
-      className="mr-1 inline-block size-3.5 rounded-[3px] bg-primary/5 object-contain align-[-0.125em] ring-1 ring-black/5 dark:ring-white/10"
+      className="mr-1 inline-block size-3.5 rounded-[3px] bg-primary/20 object-contain align-[-0.125em]  "
       style={{ marginTop: 0, marginBottom: 0 }}
     />
   );
@@ -167,6 +167,14 @@ function LinkFavicon({ href }: { href: string | undefined }) {
  * renderer is the one place that knows, so it says so.
  */
 const InCodeBlock = createContext(false);
+
+export function MarkdownCodeBlock({ children }: { children?: ReactNode }) {
+  return (
+    <InCodeBlock.Provider value={true}>
+      <pre className="document-code-block overflow-x-auto">{children}</pre>
+    </InCodeBlock.Provider>
+  );
+}
 
 /** Network URLs — the only sources whose mere loading has a side effect. */
 export function isRemoteImageSrc(src: string | undefined | null): src is string {
@@ -429,13 +437,7 @@ export const markdownComponents: Components = {
   code: MarkdownCode,
   // Owns the block's surface and its horizontal scroll — an ASCII diagram wider
   // than the column has to slide inside the box rather than out of it.
-  pre: ({ children }) => (
-    <InCodeBlock.Provider value={true}>
-      <pre className="document-code-block overflow-x-auto">
-        {children}
-      </pre>
-    </InCodeBlock.Provider>
-  ),
+  pre: MarkdownCodeBlock,
   a: ({ href, children }) => <MarkdownLink href={href}>{children}</MarkdownLink>,
   // The three inline marks size themselves from the sentence they sit in.
   blockquote: ({ children }) => (

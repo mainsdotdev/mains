@@ -15,7 +15,9 @@ import type { GoalMutationOrigin, GoalSetParams } from "@mains/contracts/provide
 export type { ConnectorOAuthStartResult } from "@mains/contracts/provider-connectors";
 export type { GoalMutationOrigin, GoalSetParams } from "@mains/contracts/provider-goals";
 import type { ProviderTurnLineage, RealtimeVoiceCatalog, VoiceOrbColor, VoiceOrbStyle } from "@mains/contracts/realtime";
+import type { MateCodexApprovalMode } from "@mains/contracts/assistants";
 import type { McpAppEntrypoint } from "@mains/contracts/mcp-apps";
+import type { HomeCardSource, HomeCardSourceOption, MobileHomeCards } from "@mains/contracts/mobile-home-cards";
 import type { AsyncQuestionReply } from "@mains/contracts/async-questions";
 import type { ModeToolPolicy } from "./mode-harness";
 import type {
@@ -61,6 +63,8 @@ export interface RunExecutionContext {
  * Request to start a work run
  */
 export interface WorkRunRequest {
+  /** Resolved by the backend from the owning Mate profile. */
+  mateApprovalMode?: MateCodexApprovalMode;
   providerTurnLineage?: ProviderTurnLineage;
   /** Display correlation only; does not alter provider input acceptance. */
   clientPromptId?: string;
@@ -162,6 +166,8 @@ export interface WorkRunArtifactEvent {
   metadata?: Record<string, unknown>;
   /** When true, pushed to renderer but NOT persisted to DB */
   ephemeral?: boolean;
+  /** A live preview whose content cannot be recovered as a final artifact. */
+  requiresCompletedItem?: boolean;
   /** Identifies the streaming source — renderer uses this to accumulate deltas */
   streamId?: string;
   ts?: number;
@@ -442,6 +448,7 @@ export type WorkRunEventHandler = (event: WorkRunEvent) => void | Promise<void>;
  * Request to continue an existing run (resume session)
  */
 export interface WorkRunContinueRequest {
+  mateApprovalMode?: MateCodexApprovalMode;
   asyncQuestionReply?: AsyncQuestionReply;
   providerTurnLineage?: ProviderTurnLineage;
   clientPromptId?: string;
@@ -513,6 +520,7 @@ export type WorkRunSteerRequest = Pick<WorkRunContinueRequest,
  * Creates a new session branched from the source run's session state.
  */
 export interface WorkRunForkRequest {
+  mateApprovalMode?: MateCodexApprovalMode;
   /** The new run ID for the forked session */
   runId: string;
   /** The source run whose session will be forked */
@@ -738,8 +746,9 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
    */
   generateText?(
     prompt: string,
-    opts?: { system?: string; model?: string },
+    opts?: { system?: string; model?: string; effort?: string; signal?: AbortSignal; isolated?: boolean },
   ): Promise<string>;
+  generateHomeCardImage?(subject: string, model: string, signal: AbortSignal): Promise<Buffer | undefined>;
 
   /**
    * Get current rate limit information from the provider.
@@ -765,11 +774,11 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
 
   // ── Thread goal controls (Codex `thread/goal/*`) ──
   /** Set/update the goal for a run's thread. Partial — omitted fields unchanged. */
-  setGoal?(runId: string, params: GoalSetParams): Promise<GoalInfo | null>;
+  setGoal?(runId: string, params: GoalSetParams, guard?: GoalWriteGuard): Promise<GoalInfo | null>;
   /** Read the current goal for a run's thread (null if none). */
   getGoal?(runId: string): Promise<GoalInfo | null>;
   /** Clear the goal on a run's thread. Returns true if cleared. */
-  clearGoal?(runId: string, origin?: GoalMutationOrigin): Promise<boolean>;
+  clearGoal?(runId: string, origin?: GoalMutationOrigin, guard?: GoalWriteGuard): Promise<boolean>;
 
   /**
    * Read account info from the provider.
@@ -801,7 +810,7 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
   /**
    * Read detailed plugin info including skills, apps, and MCP servers.
    */
-  readPlugin?(pluginName: string, marketplacePath: string): Promise<PluginDetail>;
+  readPlugin?(pluginName: string, marketplacePath: string, pluginId?: string): Promise<PluginDetail>;
 
   /**
    * Install a plugin by ID.
@@ -831,6 +840,10 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
 
   /** Start or repeat OAuth for a configured connector MCP server. */
   startConnectorOAuth?(serverName: string): Promise<ConnectorOAuthStartResult>;
+
+  /** Fetch the fixed read-only connector projections for native Home. */
+  readMobileHomeCards?(current: () => boolean, sources?: readonly HomeCardSource[], mode?: "refill"): Promise<MobileHomeCards>;
+  listHomeCardSources?(): Promise<HomeCardSourceOption[]>;
 
   /** Discover and host plugin entrypoints independently of an agent run. */
   listMcpAppEntrypoints?(): Promise<McpAppEntrypoint[]>;
@@ -898,6 +911,7 @@ export type WorkRunRealtimeRequest = Omit<WorkRunContinueRequest,
 > & Pick<import("@mains/contracts/realtime").RunRealtimeStartPayload, "connectionId" | "sdp"> & {
   voiceTools?: import("./voice-task-tools").VoiceTaskTools;
   voiceInstructions?: string;
+  voiceInitialInstructions?: string;
 };
 
 export interface RealtimeAdapterControls {
@@ -985,8 +999,9 @@ export interface ProviderDriver extends RealtimeAdapterControls {
   generateTitle?(goal: string, context?: WorkRunContextItem[]): Promise<string>;
   generateText?(
     prompt: string,
-    opts?: { system?: string; model?: string },
+    opts?: { system?: string; model?: string; effort?: string; signal?: AbortSignal; isolated?: boolean },
   ): Promise<string>;
+  generateHomeCardImage?(subject: string, model: string, signal: AbortSignal): Promise<Buffer | undefined>;
   getRateLimits?(): Promise<RateLimitInfo | null>;
   listRealtimeVoices?(): Promise<RealtimeVoiceCatalog>;
   consumeRateLimitResetCredit?(
@@ -1000,13 +1015,15 @@ export interface ProviderDriver extends RealtimeAdapterControls {
   updateCli?(): Promise<CliUpdateResult>;
   listPlugins?(signal?: AbortSignal): Promise<PluginListResponse>;
   listInstalledPlugins?(workspacePath?: string): Promise<PluginListResponse>;
-  readPlugin?(pluginName: string, marketplacePath: string): Promise<PluginDetail>;
+  readPlugin?(pluginName: string, marketplacePath: string, pluginId?: string): Promise<PluginDetail>;
   installPlugin?(pluginId: string, scope?: PluginScope): Promise<void>;
   uninstallPlugin?(pluginId: string): Promise<void>;
   setPluginEnabled?(pluginId: string, enabled: boolean): Promise<void>;
   updatePlugin?(pluginId: string): Promise<void>;
   listConnectors?(forceRefresh?: boolean): Promise<ConnectorOverview>;
   startConnectorOAuth?(serverName: string): Promise<ConnectorOAuthStartResult>;
+  readMobileHomeCards?(current: () => boolean, sources?: readonly HomeCardSource[], mode?: "refill"): Promise<MobileHomeCards>;
+  listHomeCardSources?(): Promise<HomeCardSourceOption[]>;
   listMcpAppEntrypoints?(): Promise<McpAppEntrypoint[]>;
   openMcpAppSession?(entrypointId: string): Promise<McpAppExtensionSession>;
   callMcpAppSessionTool?(
@@ -1025,11 +1042,11 @@ export interface ProviderDriver extends RealtimeAdapterControls {
 
   // ── Thread goal controls (Codex `thread/goal/*`) ──
   /** Set/update the goal for a run's thread. Partial — omitted fields unchanged. */
-  setGoal?(runId: string, params: GoalSetParams): Promise<GoalInfo | null>;
+  setGoal?(runId: string, params: GoalSetParams, guard?: GoalWriteGuard): Promise<GoalInfo | null>;
   /** Read the current goal for a run's thread (null if none). */
   getGoal?(runId: string): Promise<GoalInfo | null>;
   /** Clear the goal on a run's thread. Returns true if cleared. */
-  clearGoal?(runId: string, origin?: GoalMutationOrigin): Promise<boolean>;
+  clearGoal?(runId: string, origin?: GoalMutationOrigin, guard?: GoalWriteGuard): Promise<boolean>;
 }
 
 /**
@@ -1046,6 +1063,11 @@ export interface GoalInfo {
   timeUsedSeconds?: number;
   createdAt?: number;
   updatedAt?: number;
+}
+
+export interface GoalWriteGuard {
+  ownsRun(): Promise<boolean>;
+  matches(goal: GoalInfo): boolean;
 }
 
 /**
@@ -1462,6 +1484,8 @@ export interface CommandInfo {
  * Skills are Claude Agent SDK capabilities defined as SKILL.md files
  */
 export interface SkillInfo {
+  /** Owning installed plugin, when the provider reports one. */
+  pluginId?: string | null;
   /** Skill name (e.g., "explain-code", "deploy") */
   name: string;
   /** Human-readable description of what the skill does */
@@ -2174,13 +2198,16 @@ export interface ConnectorInfo {
   tools: ConnectorToolSummary[];
 }
 
-/** Live connection and authentication state for one Codex MCP server. */
+/** Live connection and authentication state for one MCP server. */
 export interface ConnectorMcpServerInfo {
   name: string;
   runtimeStatus: ConnectorRuntimeStatus | null;
   authStatus: ConnectorAuthStatus;
   pluginId?: string | null;
   title?: string | null;
+  iconUrl?: string;
+  /** A provider-generated command for a temporary login terminal on this backend. */
+  terminalLogin?: { command: string; cwd: string };
   description?: string | null;
   websiteUrl?: string | null;
   toolCount: number;

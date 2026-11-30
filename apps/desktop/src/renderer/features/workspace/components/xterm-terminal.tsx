@@ -1,4 +1,4 @@
-import { useEffect, useRef, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useMemo, useState, useSyncExternalStore } from "react";
 import { getTransport, onTransportChange } from "@/lib/transport";
 import type { Transport } from "@/lib/transport";
 import { CHANNELS } from "@mains/contracts/channels";
@@ -49,6 +49,7 @@ const ANSI_HUES = {
 };
 
 const SCALE_TOKENS = [
+  "--glass-fill-surface",
   "--color-primary",
   "--color-primary-100",
   "--color-primary-200",
@@ -64,14 +65,16 @@ type ScaleValues = Record<(typeof SCALE_TOKENS)[number], string>;
 const FONT_TOKENS = ["--font-mono"] as const;
 
 /**
- * The terminal's neutrals are steps of the theme scale, picked to match the
- * surface it sits on (`bg-primary` / `dark:bg-primary-950`) and the grays it
- * used before themes (each within a shade of its old literal).
+ * Use the surrounding surface for the viewport so the panel and text area
+ * share one background across app themes.
  */
-function terminalTheme(scale: ScaleValues, isDark: boolean): ITheme {
+function terminalTheme(scale: ScaleValues, isDark: boolean, panelBackground: boolean): ITheme {
+  const background = panelBackground
+    ? scale["--glass-fill-surface"]
+    : scale[isDark ? "--color-primary-950" : "--color-primary"];
   if (!isDark) {
     return {
-      background: scale["--color-primary"],
+      background,
       foreground: scale["--color-primary-900"],
       cursor: scale["--color-primary-900"],
       selectionBackground: scale["--color-primary-200"],
@@ -86,7 +89,7 @@ function terminalTheme(scale: ScaleValues, isDark: boolean): ITheme {
   // hex, which the scale always is once the stylesheet has loaded.
   const [hover, above] = [scale["--color-primary-800"], scale["--color-primary-700"]];
   return {
-    background: scale["--color-primary-950"],
+    background,
     foreground: scale["--color-primary-200"],
     cursor: scale["--color-primary-200"],
     selectionBackground:
@@ -105,16 +108,20 @@ interface XtermTerminalProps {
   persistent?: boolean;
   /** Undefined asks the backend to start the PTY in its own home directory. */
   rootPath?: string;
+  panelBackground?: boolean;
   pendingCommand?: string | null;
   onPendingCommandSent?: () => void;
+  onExit?: (exitCode: number) => void;
 }
 
 export function XtermTerminal({
   id,
   persistent = false,
   rootPath,
+  panelBackground = false,
   pendingCommand,
   onPendingCommandSent,
+  onExit,
 }: XtermTerminalProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -132,9 +139,12 @@ export function XtermTerminal({
   const [retry, setRetry] = useState(0);
   const [command] = useState(createTerminalCommand);
   const commandOwner = useRef(command);
+  const exitCallback = useRef(onExit);
+
+  useLayoutEffect(() => { exitCallback.current = onExit; }, [onExit]);
 
   const scale = useThemeTokens(SCALE_TOKENS);
-  const theme = useMemo(() => terminalTheme(scale, darkMode), [scale, darkMode]);
+  const theme = useMemo(() => terminalTheme(scale, darkMode, panelBackground), [scale, darkMode, panelBackground]);
   // The code font from Settings › Appearance; xterm measures glyphs itself,
   // so it takes the resolved stack rather than a var().
   const fontFamily =
@@ -163,7 +173,7 @@ export function XtermTerminal({
     commandOwner.current = temporary?.command ?? command;
 
     const term = new Terminal({
-      cursorBlink: true,
+      cursorBlink: !persistent,
       fontSize: 12,
       fontFamily,
       theme,
@@ -182,10 +192,18 @@ export function XtermTerminal({
     let frame = 0;
     let lastSize: { cols: number; rows: number } | null = null;
     let nativeInstance: string | undefined;
+    let reportedExit = false;
     const replay = createTerminalReplay((data) => { if (attachment.alive && data) term.write(data); });
     setConnection(null);
     setError(null);
     setExitCode(null);
+
+    const reportExit = (code: number | null) => {
+      setExitCode(code);
+      if (code === null || reportedExit) return;
+      reportedExit = true;
+      exitCallback.current?.(code);
+    };
 
     const syncSize = () => {
       if (!attachment.ready || (lastSize?.cols === term.cols && lastSize.rows === term.rows)) return;
@@ -226,7 +244,7 @@ export function XtermTerminal({
         replay.restore(snapshot);
         attachment.restore(snapshot);
         setConnection(attachment.ready ? { id, transport, instanceId: nativeInstance, attachment } : null);
-        setExitCode(attachment.exitCode);
+        reportExit(attachment.exitCode);
         setError(null);
         if (fitted) syncSize();
         else fit();
@@ -246,7 +264,7 @@ export function XtermTerminal({
       const payload = value as TerminalExitEvent;
       if (payload.id !== id || !attachment.exit(payload.exitCode)) return;
       setConnection(null);
-      setExitCode(payload.exitCode);
+      reportExit(payload.exitCode);
     });
 
     // xterm input → PTY

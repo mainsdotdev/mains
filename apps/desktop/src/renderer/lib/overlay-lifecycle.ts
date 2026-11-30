@@ -4,6 +4,23 @@ export function overlayView(phase: OverlayPhase) {
 }
 export interface OverlayOpenOptions { delay?: number; immediate?: boolean; autoHideAfter?: number }
 
+let autoFocusTarget: HTMLElement | null = null;
+
+/** Overlay focus placement and restoration should not claim a focus tooltip. */
+export function focusOverlayTarget(target: HTMLElement) {
+  const previousTarget = autoFocusTarget;
+  autoFocusTarget = target;
+  try {
+    target.focus();
+  } finally {
+    autoFocusTarget = previousTarget;
+  }
+}
+
+export function isOverlayAutoFocus(target: EventTarget) {
+  return target === autoFocusTarget;
+}
+
 /** Restore only an unclaimed focus position; a new editor/dialog keeps its focus. */
 export function canRestoreOverlayFocus(target: HTMLElement | null, surface?: HTMLElement | null): target is HTMLElement {
   if (!target?.isConnected || target.matches(":disabled") || target.closest("[inert]")) return false;
@@ -12,7 +29,7 @@ export function canRestoreOverlayFocus(target: HTMLElement | null, surface?: HTM
   return !active || active === document.body || active === target || !!surface?.contains(active);
 }
 export function restoreOverlayFocus(target: HTMLElement | null, surface?: HTMLElement | null) {
-  if (canRestoreOverlayFocus(target, surface)) target.focus();
+  if (canRestoreOverlayFocus(target, surface)) focusOverlayTarget(target);
 }
 
 /** One owner for mount/enter/exit and all callbacks belonging to that opening. */

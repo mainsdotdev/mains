@@ -22,9 +22,25 @@ beforeEach(() => {
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => window.setTimeout(() => callback(0), 0));
   vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("Select", () => {
+  it("lets callers override the trigger and portaled dropdown styles independently", () => {
+    render(<Select aria-label="Topic" value="react" onChange={vi.fn()} options={options}
+      className="bg-primary-100 rounded-2xl" dropdownClassName="bg-primary-200 dark:bg-primary-800 border-0" />);
+    const trigger = screen.getByRole("button", { name: "Topic" });
+    expect(trigger.classList.contains("bg-primary-100")).toBe(true);
+    expect(trigger.classList.contains("bg-[color:color-mix(in_srgb,currentColor_6%,transparent)]")).toBe(false);
+    expect(trigger.classList.contains("rounded-2xl")).toBe(true);
+
+    fireEvent.click(trigger);
+    const dropdown = screen.getByRole("listbox").closest("[data-dropdown-portal]")!;
+    expect(dropdown.classList.contains("bg-primary-200")).toBe(true);
+    expect(dropdown.classList.contains("dark:bg-primary-800")).toBe(true);
+    expect(dropdown.classList.contains("dark:bg-(--glass-fill-menu)")).toBe(false);
+    expect(trigger.classList.contains("bg-primary-200")).toBe(false);
+  });
+
   it("keeps single selection behavior and closes after choosing an option", () => {
     function Single() {
       const [value, setValue] = useState("react");
@@ -60,7 +76,7 @@ describe("Select", () => {
     const trigger = screen.getByRole("button", { name: "Topics" });
     let bottom = 300;
     vi.spyOn(trigger, "getBoundingClientRect").mockImplementation(() =>
-      ({ bottom, left: 80, width: 400 }) as DOMRect);
+      ({ top: bottom - 32, bottom, left: 80, width: 400 }) as DOMRect);
     fireEvent.click(trigger);
     const dropdown = screen.getByRole("listbox").parentElement!;
     expect(dropdown.style.top).toBe("300px");
@@ -71,6 +87,29 @@ describe("Select", () => {
     await waitFor(() => expect(dropdown.style.top).toBe("284px"));
     unmount();
     expect(disconnect).toHaveBeenCalledOnce();
+  });
+  it("opens below when the options fit and flips above when space runs out", async () => {
+    vi.stubGlobal("innerHeight", 400);
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(100);
+    render(<Select aria-label="Topic" value="react" onChange={vi.fn()} options={options} />);
+    const trigger = screen.getByRole("button", { name: "Topic" });
+    let bottom = 275;
+    vi.spyOn(trigger, "getBoundingClientRect").mockImplementation(() =>
+      ({ top: bottom - 32, bottom, left: 80, width: 200 }) as DOMRect);
+
+    fireEvent.click(trigger);
+    const dropdown = screen.getByRole("listbox").parentElement!;
+    expect(dropdown.style.top).toBe("275px");
+    expect(dropdown.style.maxHeight).toBe("117px");
+
+    bottom = 380;
+    fireEvent.resize(window);
+    await waitFor(() => expect(dropdown.style.bottom).toBe("52px"));
+    expect(dropdown.style.top).toBe("");
+    expect(dropdown.style.maxHeight).toBe("240px");
+    expect(dropdown.dataset.animationDirection).toBe("up");
+    expect(trigger.classList.contains("rounded-b-xl")).toBe(true);
+    expect(document.activeElement).toBe(screen.getByRole("option", { name: "React" }));
   });
   it("creates a typed option with Enter and resolves an existing label without creating duplicates", () => {
     const submit = vi.fn(), create = vi.fn((name: string) => name);
@@ -86,6 +125,23 @@ describe("Select", () => {
     expect(create).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText("Selected values").textContent).toBe('["Design","react"]');
     expect(submit).not.toHaveBeenCalled();
+  });
+  it("clears the search and returns focus without closing the list or changing selection", async () => {
+    const user = userEvent.setup();
+    render(<Multiple />);
+    await user.click(screen.getByRole("button", { name: "Topics" }));
+    await user.click(screen.getByRole("option", { name: "React" }));
+    const search = screen.getByRole<HTMLInputElement>("searchbox", { name: "Search topics" });
+    expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
+    await user.type(search, "css");
+    expect(screen.queryByRole("option", { name: "React" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(search.value).toBe("");
+    expect(document.activeElement).toBe(search);
+    expect(screen.getByRole("listbox")).toBeTruthy();
+    expect(screen.getByRole("option", { name: "React" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
   });
   it("supports keyboard selection and Escape without submitting the enclosing form", async () => {
     const user = userEvent.setup(), submit = vi.fn();

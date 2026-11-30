@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
+import { AnimatePresence } from "motion/react";
 import { SidebarHeader } from "./sidebar-header";
+import { SidebarTopRows } from "./sidebar-top-rows";
 import { SidebarFooter } from "./sidebar-footer";
 import { SidebarContent } from "./sidebar-content";
 import { NavigationRail } from "./navigation-rail";
+import { AssistantsSidebar } from "@/features/assistants/components/assistants-sidebar";
 import { AtlasSidebar } from "@/features/atlas/components/atlas-sidebar";
 import { TasksSidebar } from "@/features/tasks/components/tasks-sidebar";
 import DeleteConfirmationModal from "./delete-confirmation-modal";
@@ -28,11 +31,10 @@ import { useSidebarData } from "@/hooks/use-sidebar-data";
 import { useSidebarActions } from "@/hooks/use-sidebar-actions";
 import { useSidebarConfig } from "@/hooks/use-sidebar-config";
 import { useModeConfig } from "@/hooks/use-mode-config";
-import { useActiveSpace } from "@/hooks/use-active-space";
+import { useActiveSpace, useRememberSpaceMode } from "@/hooks/use-active-space";
 import { useSpaceProviderVariant } from "@/hooks/use-space-provider-variant";
 import { useScriptNotifications } from "@/hooks/use-script-notifications";
 import { useSidebarSpaceSwipe } from "@/hooks/use-sidebar-space-swipe";
-import { useUpdateSpaceMutation } from "@/lib/redux/api";
 import { UpdateBanner } from "./update-banner";
 import { BackgroundRunsDock } from "@/features/workspace/components/background-runs";
 import { Button, Text, Tooltip } from "@/components/ui";
@@ -40,6 +42,7 @@ import { ResizeHandle } from "@/components/layout/resize-handle";
 import { useAppSelector, useAppDispatch } from "@/lib/redux/hooks";
 import { setSidebarCollapsed, setSidebarWidth } from "@/lib/redux/slices/appSettingsSlice";
 import { setLayoutWidthVar } from "@/hooks/use-layout-width-vars";
+import { WORKSPACE_BASE_PATH } from "@/lib/route-utils";
 import {
   LAYOUT_PANEL_ANIM_MS,
   SIDEBAR_WIDTH_VAR,
@@ -48,6 +51,7 @@ import {
   SIDEBAR_WIDTH_DEFAULT,
   hasSidebarPanel,
   isAtlasRoute,
+  isAssistantsRoute,
   isSettingsRoute,
   isTasksRoute,
   isWorkspaceRoute,
@@ -78,8 +82,9 @@ export default function Sidebar({ collapsed }: SidebarProps) {
   const isHomeRoute = isWorkspaceRoute(location.pathname);
   const settingsRoute = isSettingsRoute(location.pathname);
   const { spaces, activeSpaceId, activeSpace } = useActiveSpace();
-  const [updateSpace] = useUpdateSpaceMutation();
+  const rememberSpaceMode = useRememberSpaceMode();
   const spaceProvider = useSpaceProviderVariant();
+  const assistantsRoute = isAssistantsRoute(location.pathname);
   const atlasRoute = isAtlasRoute(location.pathname);
 
   const { searchQuery } = useSidebarSearch();
@@ -150,16 +155,15 @@ export default function Sidebar({ collapsed }: SidebarProps) {
   const {
     handleSpaceChange,
     handleOpenAddProjectModal,
-    handleAddProjectTabChange,
+    handleAddProjectViewChange,
     handleCloseAddProjectModal,
-    addProjectTab,
+    addProjectDialog,
     handleNewChat,
     handleAddProject,
     isAddingLocal,
     handleCloneRepo,
     handleOpenCloneModal,
     handleOpenCloneFor,
-    cloneDraftUrl,
     pendingClones,
     handleCancelClone,
     handleRetryClone,
@@ -268,8 +272,10 @@ export default function Sidebar({ collapsed }: SidebarProps) {
   const showTasksSidebar = tasksRoute && !isMobile && modeConfig.showTasksNav;
 
   const handleModeChange = (mode: ModeId) => {
-    if (!activeSpace || mode === activeSpace.mode) return;
-    void updateSpace({ id: activeSpace.id, payload: { mode } });
+    if (!activeSpace || !rememberSpaceMode(activeSpace, mode)) return;
+    if (mode !== activeSpace.mode && isHomeRoute && location.pathname !== WORKSPACE_BASE_PATH) {
+      navigate(WORKSPACE_BASE_PATH, { replace: true });
+    }
   };
 
   return (
@@ -324,25 +330,28 @@ export default function Sidebar({ collapsed }: SidebarProps) {
         }}
         role="complementary"
         aria-label={
-          atlasRoute ? "Atlas sidebar" : showTasksSidebar ? "Tasks sidebar" : "Workspace sidebar"
+          assistantsRoute ? "Mates sidebar" : atlasRoute ? "Atlas sidebar" : showTasksSidebar ? "Tasks sidebar" : "Workspace sidebar"
         }
         aria-hidden={panelHidden}
         inert={panelHidden}
       >
         {isSettingsOpen ? (
           <SettingsView onClose={handleCloseSettings} />
+        ) : assistantsRoute ? (
+          <AssistantsSidebar />
         ) : atlasRoute ? (
           <AtlasSidebar />
         ) : showTasksSidebar ? (
           <TasksSidebar />
         ) : (
           <div className="h-full overflow-hidden flex flex-col">
-            <SidebarHeader
-              mode={activeSpace?.mode}
-              providerId={activeSpace?.providerId}
-              onModeChange={handleModeChange}
-            />
-            <div className="px-3 py-1">
+            <SidebarTopRows header={
+              <SidebarHeader
+                mode={activeSpace?.mode}
+                providerId={activeSpace?.providerId}
+                onModeChange={handleModeChange}
+              />
+            }>
               <NewButton
                 onClick={isChatShell ? () => handleNewChat() : handleOpenAddProjectModal}
                 shortcutLabel={newItemShortcut}
@@ -357,7 +366,7 @@ export default function Sidebar({ collapsed }: SidebarProps) {
                 title={sidebarConfig.title}
                 actionPrefix={sidebarConfig.actionPrefix}
               />
-            </div>
+            </SidebarTopRows>
             {isMobile && modeConfig.showTasksNav && (
               <div className="px-3 mb-px">
                 <Button
@@ -591,20 +600,23 @@ export default function Sidebar({ collapsed }: SidebarProps) {
         onClose={handleCloseHelpMenu}
       />
 
-      {addProjectTab && (
-        <AddProjectModal
-          activeTab={addProjectTab}
-          onTabChange={handleAddProjectTabChange}
-          isAddingLocal={isAddingLocal}
-          isCreating={isCreatingProject}
-          addLocalShortcut={addLocalShortcut}
-          onAddLocal={() => void handleAddProject()}
-          onClone={handleCloneRepo}
-          cloneUrl={cloneDraftUrl || undefined}
-          onCreate={handleCreateProject}
-          onClose={handleCloseAddProjectModal}
-        />
-      )}
+      <AnimatePresence>
+        {addProjectDialog && (
+          <AddProjectModal
+            key={addProjectDialog.id}
+            view={addProjectDialog.view}
+            onViewChange={handleAddProjectViewChange}
+            isAddingLocal={isAddingLocal}
+            isCreating={isCreatingProject}
+            addLocalShortcut={addLocalShortcut}
+            onAddLocal={() => void handleAddProject()}
+            onClone={handleCloneRepo}
+            cloneUrl={addProjectDialog.cloneUrl}
+            onCreate={handleCreateProject}
+            onClose={handleCloseAddProjectModal}
+          />
+        )}
+      </AnimatePresence>
 
       <CollectionModal
         isOpen={isCreateCollectionModalOpen}

@@ -9,6 +9,14 @@ private final class DecisionFaults {
     var failBefore: String?
     var failAfter: String?
     var delay: String?
+    var holdNextHistory = false
+    var heldHistory: CheckedContinuation<Void, Never>?
+
+    func releaseHistory() {
+        let continuation = heldHistory
+        heldHistory = nil
+        continuation?.resume()
+    }
 }
 
 extension SessionIntegrationTests {
@@ -16,7 +24,7 @@ extension SessionIntegrationTests {
         let endpoint = ProcessInfo.processInfo.environment["MAINS_TEST_BACKEND"]!
         let storage = MemoryStorage()
         let session = BackendSession(storage: storage)
-        session.restore(); session.setActive(true)
+        await session.restore(); session.setActive(true)
         defer { session.setActive(false) }
         let encoded = endpoint.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
         try await session.pair(PairingLink("mains://pair#code=ios-test&endpoint=\(encoded)"), deviceName: "Test iPhone")
@@ -64,6 +72,11 @@ private final class DecisionFaultTransport: BackendTransport {
         if faults.failBefore == channel { faults.failBefore = nil; throw MainsError.timeout }
         if faults.delay == channel { faults.delay = nil; try await Task.sleep(for: .milliseconds(150)) }
         let result = try await base.perform(channel, args: args, commandId: commandId, timeout: timeout)
+        if channel == "runs:getHistory", faults.holdNextHistory {
+            faults.holdNextHistory = false
+            await withCheckedContinuation { faults.heldHistory = $0 }
+            faults.heldHistory = nil
+        }
         if faults.failAfter == channel { faults.failAfter = nil; throw MainsError.timeout }
         return result
     }
@@ -71,6 +84,56 @@ private final class DecisionFaultTransport: BackendTransport {
 
 @Suite(.serialized)
 struct DecisionTests {
+    @Test func planProposalsStayVisibleOutsideCollapsedWork() throws {
+        let date = Date(timeIntervalSince1970: 10)
+        let call = try JSONValue.object(["id": .number(3), "toolName": .string("Plan"), "status": .string("done"),
+            "createdAt": .number(10_000), "input": .object(["plan": .string("## Summary")])]).decode(ToolCall.self)
+        let rows = [
+            TranscriptRow(id: "intro", kind: .response, text: "Starting", date: date, live: false, deferredArtifactID: nil),
+            TranscriptRow(id: "plan", kind: .tool, text: "Plan", date: date, live: false, deferredArtifactID: nil, tool: call),
+            TranscriptRow(id: "reply", kind: .response, text: "Finished", date: date, live: false, deferredArtifactID: nil),
+        ]
+        let section = try #require(TranscriptSection.build(rows).first)
+        #expect(section.displayedRows(expanded: false).map(\.id) == ["plan", "reply"])
+        #expect(section.displayedRows(expanded: true).map(\.id) == ["intro", "plan", "reply"])
+    }
+
+    @Test(arguments: [PlanProposal.Decision.apply, .dismiss]) @MainActor
+    func demoPlanDecisionsKeepOneDurableOutcome(_ choice: PlanProposal.Decision) async throws {
+        let (session, backend, faults) = try await makeSession()
+        defer { session.setActive(false); backend.shutdown() }
+        try await eventually { session.isConnected && session.supportsPlanDecisions }
+        var settings = session.settings(for: try #require(session.spaces.first { $0.id == "codex" }))
+        settings.config["planMode"] = .bool(true)
+        let id = try await session.send("Review the code", spaceID: "codex", workspaceID: session.homeTargets["codex"]?.workspaceID, settings: settings)
+        await session.selectConversation(id)
+        try await eventually {
+            session.transcript.rows.contains { $0.plan != nil } && session.conversations.first { $0.id == id }?.isActive == false
+        }
+        let plan = try #require(session.transcript.rows.compactMap(\.plan).first)
+        #expect(plan.text.contains("## Review the sample workspace"))
+        #expect(session.canDecidePlan(plan, runID: id))
+        faults.failAfter = choice == .apply ? "runs:decidePlan" : nil
+        if choice == .apply {
+            await #expect(throws: MainsError.timeout) { try await session.decidePlan(plan, runID: id, decision: choice) }
+            #expect(session.pendingPlanDecision?.uncertain == true)
+            await session.selectConversation(DemoBackend.tourID)
+            try await session.checkPlanDecision()
+        } else { try await session.decidePlan(plan, runID: id, decision: choice) }
+        #expect(session.pendingPlanDecision == nil)
+        await session.selectConversation(id)
+        try await eventually { session.transcript.rows.compactMap(\.plan).first?.status == choice.status }
+        let calls = faults.calls.filter { $0.channel == "runs:decidePlan" }
+        #expect(calls.count == (choice == .apply ? 2 : 1))
+        #expect(calls.first?.commandID != nil && calls.first?.args.first?["checkOnly"] != .bool(true))
+        if choice == .apply {
+            #expect(calls.last?.args.first?["checkOnly"] == .bool(true))
+            #expect(calls.first?.args.first?["toolCallId"] == calls.last?.args.first?["toolCallId"])
+            #expect(session.settings(forRunID: id)?.config["planMode"] == .bool(false))
+        }
+        #expect(session.transcript.rows.filter { $0.kind == .prompt && $0.text == "Execute the plan above." }.count == (choice == .apply ? 1 : 0))
+    }
+
     @Test func shellApprovalPreviewMatchesDesktopWithoutRewritingAmbiguousCommands() {
         let simple = ApprovalCommandPreview(command: #"/bin/zsh -lc "pwd && rg --files -g 'AGENTS.md'""#)
         #expect(simple.shell == "zsh -lc" && simple.command == "pwd && rg --files -g 'AGENTS.md'")
@@ -187,7 +250,7 @@ struct DecisionTests {
     }
 
     @Test @MainActor func approvalQuestionFormLinkAndAsyncAnswersUseSessionChannels() async throws {
-        let (session, backend, faults) = try makeSession()
+        let (session, backend, faults) = try await makeSession()
         defer { session.exitDemo(); backend.shutdown() }
         try await openWalkthrough(session)
         let first = try #require(session.pendingApprovals.first)
@@ -215,8 +278,27 @@ struct DecisionTests {
         #expect(faults.calls.filter { $0.channel == "runs:answerAsyncQuestions" }.count == 1)
     }
 
+    @Test @MainActor func acceptedAsyncAnswerStaysHiddenWhileAnOlderHistoryReadCompletes() async throws {
+        let (session, backend, faults) = try await makeSession()
+        defer { faults.releaseHistory(); session.exitDemo(); backend.shutdown() }
+        try await openWalkthrough(session)
+        try await skipApprovals(session)
+        let pending = try #require(session.pendingQuestions)
+        faults.holdNextHistory = true
+        let refresh = Task { await session.loadHistory(direction: "refresh") }
+        try await eventually { faults.heldHistory != nil }
+
+        try await session.answerQuestions(pending, answers: ["Functionality", "Keep the answer settled"])
+        #expect(session.decisionState(for: pending.id).phase == .done)
+        #expect(session.pendingQuestions == nil, "An accepted answer must disappear before a delayed history refresh completes.")
+        faults.releaseHistory()
+        _ = await refresh.value
+        #expect(session.pendingQuestions == nil, "An older history response must not bring an accepted question back.")
+        #expect(faults.calls.filter { $0.channel == "runs:answerAsyncQuestions" }.count == 1)
+    }
+
     @Test @MainActor func uncertainApprovalCannotChangeAnswerAndChecksOriginalReceipt() async throws {
-        let (session, backend, faults) = try makeSession()
+        let (session, backend, faults) = try await makeSession()
         defer { session.exitDemo(); backend.shutdown() }
         try await openWalkthrough(session)
         let approval = try #require(session.pendingApprovals.first)
@@ -232,7 +314,7 @@ struct DecisionTests {
     }
 
     @Test @MainActor func uncertainAsyncAnswerOnlyChecksAndDismissDoesNotSend() async throws {
-        let (session, backend, faults) = try makeSession()
+        let (session, backend, faults) = try await makeSession()
         defer { session.exitDemo(); backend.shutdown() }
         try await openWalkthrough(session)
         try await skipApprovals(session)
@@ -252,7 +334,7 @@ struct DecisionTests {
     }
 
     @Test @MainActor func pendingDecisionSurvivesReconnectButCannotCrossRunOrBackend() async throws {
-        let (session, backend, faults) = try makeSession()
+        let (session, backend, faults) = try await makeSession()
         defer { session.exitDemo(); backend.shutdown() }
         let id = try await openWalkthrough(session)
         let approval = try #require(session.pendingApprovals.first)
@@ -276,7 +358,7 @@ struct DecisionTests {
     }
 
     @Test @MainActor func lostAsyncAcknowledgementReconcilesWithoutAnotherAnswerPrompt() async throws {
-        let (session, backend, faults) = try makeSession()
+        let (session, backend, faults) = try await makeSession()
         defer { session.exitDemo(); backend.shutdown() }
         let id = try await openWalkthrough(session)
         try await skipApprovals(session)
@@ -293,7 +375,7 @@ struct DecisionTests {
     }
 
     @Test @MainActor func dismissingAsyncQuestionsNeedsNoSharingConsentAndSendsNoPrompt() async throws {
-        let (session, backend, faults) = try makeSession()
+        let (session, backend, faults) = try await makeSession()
         defer { session.exitDemo(); backend.shutdown() }
         try await openWalkthrough(session); try await skipApprovals(session)
         let pending = try #require(session.pendingQuestions)
@@ -305,7 +387,7 @@ struct DecisionTests {
     }
 
     @Test @MainActor func lateQuestionAnswerDoesNotChangeAnotherConversationsReadingPosition() async throws {
-        let (session, backend, faults) = try makeSession()
+        let (session, backend, faults) = try await makeSession()
         defer { session.exitDemo(); backend.shutdown() }
         try await openWalkthrough(session); try await skipApprovals(session)
         let pending = try #require(session.pendingQuestions)
@@ -339,11 +421,11 @@ struct DecisionTests {
         }
     }
 
-    @MainActor private func makeSession() throws -> (BackendSession, DemoBackend, DecisionFaults) {
+    @MainActor private func makeSession() async throws -> (BackendSession, DemoBackend, DecisionFaults) {
         let backend = try DemoBackend(stepDelay: .milliseconds(1), streamDelay: .milliseconds(1))
         let faults = DecisionFaults()
         let session = BackendSession(storage: MemoryStorage(), makeTransport: { _ in DecisionFaultTransport(backend, faults: faults) })
-        session.restore(); session.setActive(true); try session.startDemo()
+        await session.restore(); session.setActive(true); try session.startDemo()
         session.grantConsent(providerID: "codex", backendID: DemoBackend.backendID)
         return (session, backend, faults)
     }

@@ -39,12 +39,12 @@ function installInspector(enabled: boolean, sentinel: string, theme: BrowserAnno
   style.textContent = `
     * { box-sizing:border-box; }
     .glass-outline { position:relative;border:0; }
-    .glass-outline::before { content:"";position:absolute;inset:0;padding:1px;border-radius:inherit;
-      pointer-events:none;background:${glass?.outline || "var(--mains-border)"};
+    .glass-outline::before { content:${glass ? '""' : "none"};position:absolute;inset:0;padding:1px;border-radius:inherit;
+      pointer-events:none;background:${glass?.outline || "none"};
       mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude; }
     .outline { position:fixed;pointer-events:none;border-radius:8px;
       background:color-mix(in srgb,var(--mains-accent) 5%,transparent); }
-    .outline::before { background:${glass?.selectionOutline || "var(--mains-accent)"}; }
+    .outline::before { content:"";background:${glass?.selectionOutline || "var(--mains-accent)"}; }
     .hover { background:color-mix(in srgb,var(--mains-accent) 9%,transparent); }
     .hover::before { opacity:.7; }
     .number { position:absolute;top:1px;left:1px;min-width:16px;padding:1px 4px;border-radius:7px 0 6px 0;
@@ -68,11 +68,12 @@ function installInspector(enabled: boolean, sentinel: string, theme: BrowserAnno
     .chips { display:flex;flex-wrap:nowrap;gap:5px;overflow-x:auto;overflow-y:hidden;margin-bottom:8px;
       padding:1px 0 5px;overscroll-behavior-x:contain;scrollbar-width:thin;scrollbar-color:var(--mains-border) transparent; }
     .chip { display:flex;flex:0 0 auto;align-items:center;gap:5px;max-width:100%;min-width:0;
-      padding:4px 6px;border-radius:9px; }
+      padding:4px 6px;border-radius:9px;
+      background:color-mix(in srgb,var(--mains-surface),var(--mains-foreground) 8%); }
     .tag { flex-shrink:0;font:11px/16px ui-monospace,monospace;color:var(--mains-muted); }
     .text { max-width:175px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
     .chip button { flex-shrink:0;line-height:16px;width:16px;border-radius:4px; }
-    .glass-input { background:${glass?.input || "var(--mains-surface)"};border:.5px solid transparent; }
+    .glass-input { background:${glass?.input || "var(--mains-inputSurface,var(--mains-surface))"};border:.5px solid transparent; }
     textarea { display:block;resize:none;width:100%;min-height:54px;max-height:140px;
       border-radius:12px;padding:8px 10px;color:var(--mains-foreground);outline:none;
       user-select:text;cursor:text; }

@@ -6,8 +6,13 @@ import { runsService } from "../runs/runs.service";
 import { appSettingsService } from "../appSettings";
 import { spaceService } from "../space";
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import { createHash, randomUUID } from "node:crypto";
+import { assistantsService } from "../assistants";
+import { computeRoutineNextRunAt } from "./routine-schedule";
+import { pulseWebhookService, type PulseWebhookExecution } from "./pulse-webhooks";
 import type {
   CreatePulseInput,
+  CreateAssistantRoutineInput,
   Pulse,
   PulseFrequency,
   UpdatePulseInput,
@@ -104,6 +109,25 @@ export function computeNextRunAt(spec: ScheduleSpec, from: Date): Date {
 // ─────────────────────────────────────────────────────────────
 
 const lifecycle = createSchedulerLifecycle<Pulse>();
+const nextTime = (pulse: CreatePulseInput, from: Date) => pulse.assistantId ? computeRoutineNextRunAt(pulse, from) : computeNextRunAt(pulse, from);
+
+function routineProfile(accountId: string, input: CreatePulseInput): CreatePulseInput {
+  if (input.assistantId != null && !input.assistantId.trim()) throw new Error("Assistant is required");
+  if (!input.assistantId) return input;
+  if (input.isActive !== undefined && typeof input.isActive !== "boolean") throw new Error("Routine activity must be true or false");
+  const assistant = assistantsService.require(input.assistantId, accountId);
+  if (input.collectionId) throw new Error("Assistant routines do not target a collection");
+  if (input.mode === "chat") throw new Error("Assistant routines run in Work or Developer mode");
+  if (input.title?.length > 200 || input.prompt?.length > 24_000) throw new Error("Routine names allow 200 characters and tasks allow 24000 characters");
+  if (!Number.isInteger(input.hour) || !Number.isInteger(input.minute) || input.dayOfWeek != null && !Number.isInteger(input.dayOfWeek)) throw new Error("Choose a valid routine time");
+  if (input.workspaceId) {
+    const workspace = pulseRepo.routineWorkspace(input.workspaceId);
+    if (!workspace || workspace.accountId !== accountId || workspace.isArchived) throw new Error("Workspace is unavailable");
+  }
+  try { new Intl.DateTimeFormat("en-US", { timeZone: input.timezone }).format(); }
+  catch { throw new Error("Choose a valid routine timezone"); }
+  return { ...input, mode: input.mode ?? (input.workspaceId ? "developer" : "work"), providerId: assistant.providerId, model: assistant.model, effortLevel: assistant.effort || null, thinkingMode: false };
+}
 
 function clearNextTimer() {
   lifecycle.cancel("next");
@@ -131,6 +155,11 @@ function scheduleNext() {
 export const pulseService = {
   start(): void {
     if (!lifecycle.start()) return;
+    pulseWebhookService.start((id, event) => {
+      if (!lifecycle.running || lifecycle.hasPending(id) || !event.current()) return;
+      event.reserve();
+      return this.executePulse(id, `pulse:${id}:webhook:${event.id}`, event);
+    });
 
     // Catch-up: any active pulse with nextRunAt in the past — fire once,
     // then re-schedule normally.
@@ -147,9 +176,9 @@ export const pulseService = {
     scheduleNext();
   },
 
-  stop(): Promise<void> {
+  async stop(): Promise<void> {
     clearNextTimer();
-    return lifecycle.stop();
+    await Promise.all([lifecycle.stop(), pulseWebhookService.stop()]);
   },
 
   // ── CRUD ──
@@ -167,33 +196,85 @@ export const pulseService = {
     return pulseRepo.findNextScheduled() ?? null;
   },
 
-  create(accountId: string, input: CreatePulseInput): Pulse {
+  create(accountId: string, input: CreatePulseInput, requestKey?: string): Pulse {
+    input = routineProfile(accountId, input);
     const validationError = validateCreate(input);
     if (validationError) throw new Error(validationError);
 
     if (input.workspaceId) assertOwnedRecord("workspaces", input.workspaceId);
-    const nextRunAt = computeNextRunAt(input, new Date());
-    const pulse = pulseRepo.create(accountId, input, nextRunAt);
+    const id = requestKey ? `routine-${createHash("sha256").update(JSON.stringify([accountId, input.assistantId, requestKey])).digest("hex")}` : undefined;
+    const existing = id ? pulseRepo.findById(id) : undefined;
+    if (existing) {
+      assertOwnedRecord("pulses", existing.id);
+      if (existing.accountId !== accountId || existing.assistantId !== input.assistantId) throw new Error("Routine request belongs to another assistant");
+      for (const key of ["title", "prompt", "frequency", "hour", "minute", "timezone", "mode"] as const) {
+        if (existing[key] !== input[key]) throw new Error("This routine request already exists with different settings. Read and update it instead.");
+      }
+      if (existing.workspaceId !== (input.workspaceId ?? null) || existing.dayOfWeek !== (input.dayOfWeek ?? null) || existing.isActive !== (input.isActive ?? true)) throw new Error("This routine request already exists with different settings. Read and update it instead.");
+      return existing;
+    }
+    const nextRunAt = nextTime(input, new Date());
+    const pulse = pulseRepo.create(accountId, input, nextRunAt, id);
     scheduleNext();
     return pulse;
+  },
+
+  createRoutine(accountId: string, assistantId: string, input: CreateAssistantRoutineInput, requestKey?: string): Pulse {
+    if (!assistantId?.trim()) throw new Error("Assistant is required");
+    // A distinct command prevents older backends from silently creating an unbound Pulse.
+    return this.create(accountId, { ...input, assistantId, providerId: "", model: "" }, requestKey);
+  },
+
+  forAssistant(accountId: string, assistantId: string, offset = 0, { includeArchivedMate = false } = {}): Pulse[] {
+    if (includeArchivedMate) {
+      if (!assistantsService.get(assistantId, accountId)) throw new Error("Assistant is unavailable");
+    } else assistantsService.require(assistantId, accountId);
+    return pulseRepo.findForAssistant(accountId, assistantId, offset);
   },
 
   update(id: string, input: UpdatePulseInput): Pulse | null {
     assertOwnedRecord("pulses", id);
     const existing = pulseRepo.findById(id);
     if (!existing) throw new Error("Pulse not found");
+    if ("assistantId" in input || "mode" in input) throw new Error("A pulse keeps its original assistant and mode");
+    const allowed = new Set(["workspaceId", "collectionId", "providerId", "model", "title", "prompt", "frequency", "dayOfWeek", "hour", "minute", "timezone", "thinkingMode", "effortLevel", "isActive", "scheduleEnabled"]);
+    if (Object.keys(input).some(key => !allowed.has(key))) throw new Error("Unknown pulse setting");
+    if (existing.assistantId) {
+      if (input.isActive !== undefined && typeof input.isActive !== "boolean") throw new Error("Routine activity must be true or false");
+      if (input.isActive !== false) assistantsService.require(existing.assistantId, existing.accountId);
+      for (const key of ["providerId", "model", "effortLevel", "thinkingMode", "collectionId"] as const) {
+        if (input[key] !== undefined && input[key] !== existing[key]) throw new Error("This routine uses its assistant's fixed profile");
+      }
+      if (input.timezone !== undefined) {
+        try { new Intl.DateTimeFormat("en-US", { timeZone: input.timezone }).format(); }
+        catch { throw new Error("Choose a valid routine timezone"); }
+      }
+      if (input.workspaceId) {
+        const workspace = pulseRepo.routineWorkspace(input.workspaceId);
+        if (!workspace || workspace.accountId !== existing.accountId || workspace.isArchived) throw new Error("Workspace is unavailable");
+      }
+      if (input.title != null && input.title.length > 200 || input.prompt != null && input.prompt.length > 24_000) throw new Error("Routine names allow 200 characters and tasks allow 24000 characters");
+      if (input.hour != null && !Number.isInteger(input.hour) || input.minute != null && !Number.isInteger(input.minute) || input.dayOfWeek != null && !Number.isInteger(input.dayOfWeek)) throw new Error("Choose a valid routine time");
+    }
 
     if (input.workspaceId) assertOwnedRecord("workspaces", input.workspaceId);
     const merged = { ...existing, ...input };
     const validationError = validateUpdate(merged);
     if (validationError) throw new Error(validationError);
+    if (existing.assistantId) {
+      const routineError = validateCreate(merged);
+      if (routineError) throw new Error(routineError);
+    }
 
     // Recompute nextRunAt if any scheduling field changed
     const scheduleChanged =
+      input.scheduleEnabled !== undefined && input.scheduleEnabled !== existing.scheduleEnabled ||
       input.frequency !== undefined ||
       input.hour !== undefined ||
       input.minute !== undefined ||
-      input.dayOfWeek !== undefined;
+      input.dayOfWeek !== undefined ||
+      !!existing.assistantId && input.timezone !== undefined ||
+      input.isActive === true && !existing.isActive;
 
     // Mode is fixed at creation; an update must keep the target shape
     // consistent with it (developer ⇄ workspace, work/chat ⇄ collection).
@@ -206,66 +287,100 @@ export const pulseService = {
       throw new Error("workspaceId is only allowed for developer pulses");
     }
     const nextRunAt = scheduleChanged
-      ? computeNextRunAt(merged, new Date())
+      ? merged.scheduleEnabled ? nextTime(merged, new Date()) : null
       : undefined;
 
     const pulse = pulseRepo.update(id, input, nextRunAt);
+    if (input.isActive !== undefined && input.isActive !== existing.isActive) pulseWebhookService.updateAdmission(id);
     lifecycle.invalidate(id);
     scheduleNext();
     return pulse ?? null;
   },
 
-  delete(id: string): void {
+  async delete(id: string): Promise<void> {
     assertOwnedRecord("pulses", id);
     pulseRepo.delete(id);
     lifecycle.invalidate(id);
     scheduleNext();
+    await pulseWebhookService.revokeDeleted([id]);
   },
 
   toggle(id: string, isActive: boolean): Pulse | null {
     return this.update(id, { isActive });
   },
 
+  pauseAssistantRoutines(assistantId: string): void {
+    for (const id of pulseRepo.pauseAssistantRoutines(assistantId)) {
+      lifecycle.invalidate(id);
+      pulseWebhookService.updateAdmission(id);
+    }
+    scheduleNext();
+  },
+
+  async deleteAssistantRoutines(accountId: string, assistantId: string): Promise<void> {
+    const ids = pulseRepo.deleteAssistantRoutines(accountId, assistantId);
+    for (const id of ids) lifecycle.invalidate(id);
+    scheduleNext();
+    await pulseWebhookService.revokeDeleted(ids);
+  },
+
   // ── Execution ──
 
-  async executePulse(id: string): Promise<Pulse | null> {
-    return lifecycle.run(id, async (current) => {
+  async executePulse(id: string, manualTaskKey?: string, webhook?: PulseWebhookExecution): Promise<Pulse | null> {
+    return lifecycle.run(id, async (owned) => {
+      const current = () => owned() && (!webhook || webhook.current());
+      if (!current()) return null;
       assertOwnedRecord("pulses", id);
       const pulse = pulseRepo.findById(id);
       if (!pulse) throw new Error("Pulse not found");
 
       const now = new Date();
-      const nextRunAt = computeNextRunAt(pulse, now);
+      const nextRunAt = !webhook && pulse.scheduleEnabled !== false ? nextTime(pulse, now) : undefined;
+      const initialContext = webhook ? [{ kind: "note" as const, content: webhook.content, metadata: { source: "pulse-webhook" } }] : undefined;
 
       // Claim the pulse synchronously BEFORE awaiting anything so that a
       // concurrent scheduleNext()/tick() pass cannot see it as still due
       // and fire a duplicate run. (See: catch-up race in start().)
-      pulseRepo.claimNextRun(id, nextRunAt);
+      if (nextRunAt) pulseRepo.claimNextRun(id, nextRunAt);
 
       let launched = false;
       try {
+        if (pulse.assistantId) {
+          const { assistantWork } = await import("../assistants");
+          if (!current()) return null;
+          assistantsService.require(pulse.assistantId, pulse.accountId);
+          const previous = pulse.lastAssignmentId ? assistantsService.assignment(pulse.accountId, pulse.lastAssignmentId) : null;
+          if (previous && !["completed", "failed", "canceled"].includes(previous.status)) {
+            throw new Error("The previous routine task is still open. Review it before starting another run.");
+          }
+          const occurrence = pulse.nextRunAt?.getTime() ?? now.getTime();
+          const task = await assistantWork.assign({
+            accountId: pulse.accountId, toAssistantId: pulse.assistantId,
+            taskKey: manualTaskKey ?? `pulse:${pulse.id}:${occurrence}`,
+            title: pulse.title, prompt: pulse.prompt,
+            execution: pulse.mode === "developer" ? { mode: "developer", workspaceId: pulse.workspaceId } : { mode: "work" },
+          }, undefined, () => { if (!current()) throw new Error("Routine changed before dispatch"); },
+          initialContext ? { kind: "pulse-webhook", context: { initialContext } } : undefined);
+          launched = true;
+          pulseRepo.markRun(id, { lastRunAt: now, nextRunAt: current() ? nextRunAt : undefined, lastAssignmentId: task.id, lastError: null });
+          const latest = pulseRepo.findById(id);
+          return latest && webhook ? { ...latest, lastRunId: task.workerRunId } : latest ?? null;
+        }
         const settings = await appSettingsService.getSettings();
         if (!current()) return null;
         const configSnapshot = buildConfigSnapshot(pulse.providerId, pulse);
-        // The run must execute under a space of the pulse's own mode — a work
-        // digest must not inherit the developer harness (or vice versa). Prefer
-        // the active space when it matches, else any live space of that pair.
         const spaces = await spaceService.getAll();
         if (!current()) return null;
-        const activeSpace = settings.activeSpaceId
-          ? spaces.find((space) => space.id === settings.activeSpaceId)
-          : undefined;
-        const matchesPulse = (space: (typeof spaces)[number]) =>
-          space.providerId === pulse.providerId &&
-          space.mode === pulse.mode &&
-          !space.isArchived;
-        const runSpace =
-          activeSpace && matchesPulse(activeSpace)
-            ? activeSpace
-            : spaces.find(matchesPulse);
+        const providerSpaces = spaces.filter((space) =>
+          space.accountId === pulse.accountId && space.providerId === pulse.providerId && !space.isArchived);
+        // Preserve the preferred Space when available. The schedule supplies
+        // the execution mode even when no Space has that default anymore.
+        const sameMode = providerSpaces.filter((space) => space.mode === pulse.mode);
+        const candidates = sameMode.length ? sameMode : providerSpaces;
+        const runSpace = candidates.find((space) => space.id === settings.activeSpaceId) ?? candidates[0];
         if (!runSpace) {
           throw new Error(
-            `No ${pulse.mode} space is available for provider "${pulse.providerId}"`,
+            `No space is available for provider "${pulse.providerId}"`,
           );
         }
 
@@ -278,10 +393,12 @@ export const pulseService = {
           workspaceId: pulse.workspaceId ?? undefined,
           collectionId: pulse.collectionId ?? undefined,
           spaceId: runSpace.id,
+          mode: pulse.mode,
           providerId: pulse.providerId,
           model: pulse.model,
           goal: pulse.prompt,
           configSnapshot,
+          ...(webhook ? { reservedRunId: webhook.id, initialContext } : {}),
         });
 
         pulseRepo.markRun(id, {
@@ -292,17 +409,18 @@ export const pulseService = {
         });
         return pulseRepo.findById(id) ?? null;
       } catch (err: any) {
+        if (!launched && !current()) return null;
         const message = err?.message ?? String(err);
         pulseRepo.markRun(id, { lastRunAt: now, nextRunAt: current() ? nextRunAt : undefined, lastError: message });
         throw err instanceof Error ? err : new Error(message);
       } finally {
-        if (!launched && !current()) pulseRepo.releaseClaim(id, nextRunAt, pulse.nextRunAt);
+        if (nextRunAt && !launched && !current()) pulseRepo.releaseClaim(id, nextRunAt, pulse.nextRunAt);
       }
     }, scheduleNext);
   },
 
   async runNow(id: string): Promise<Pulse | null> {
-    return this.executePulse(id);
+    return this.executePulse(id, `pulse:${id}:manual:${randomUUID()}`);
   },
 
   async tick(): Promise<void> {
@@ -312,7 +430,7 @@ export const pulseService = {
     for (const pulse of due) {
       if (!current()) return;
       const latest = pulseRepo.findById(pulse.id);
-      if (!latest?.isActive || !latest.nextRunAt || latest.nextRunAt.getTime() > Date.now()) continue;
+      if (!latest?.isActive || latest.scheduleEnabled === false || !latest.nextRunAt || latest.nextRunAt.getTime() > Date.now()) continue;
       // One failing pulse must not starve the rest of the due list; the
       // failure is already recorded on the row (lastError) by executePulse.
       try {

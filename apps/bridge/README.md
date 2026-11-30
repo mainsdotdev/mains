@@ -25,39 +25,19 @@ stores routing headers and ciphertext; it never receives an account key or a
 plaintext record body. Desktop and standalone startup activate background sync
 after account sign-in and backend approval, or with explicit development configuration. Without either, local execution and iPad remote control continue unchanged.
 
-## Claude session mirror (B9)
+Tool calls and the current workspace Git diff stay on the source backend. Replicas
+receive conversation messages, attachments and per-turn Git diffs.
 
-Once Bridge tracking has been enabled, Claude turn cleanup imports the native
-SDK session into `provider_session_entries`: exact main/subagent entries and
-agent metadata, including signed thinking and tool results. Re-imports deduplicate
-UUIDs and preserve repeated UUID-less lines without growing on each turn. The
-live query keeps using the native Claude session files; this does not yet enable
-continuing a run on another backend.
+## Claude session mirror (B9, removed)
 
-Entries travel in the owner's lazy run stream under E2EE and the same project
-Local only rules. Entries above 256 KiB use the existing encrypted R2 blob/cache
-path; the 50 MiB per-entry blob limit applies. Smaller entries above the 128 KiB
-field limit travel as ordinary value blobs and arrive inline. Failed import leaves the Claude
-turn's outcome unchanged and is retried after the next turn. Refused uploads stay
-queued locally.
-
-The hub sees an authenticated `30d-idle` storage policy, never a table name or
-session content. Any accepted run activity refreshes retention; compaction and
-scheduled alarms expire idle mirror records after 30 days. Visible chat records,
-writer bindings and permanent tombstones survive. Locally active owners whose
-old mirror may have expired requeue original clocks before backfill. Expired
-record ciphertext stops counting toward record quota; unreferenced R2 chunks
-enter the blob collection grace period described below.
-
-Upgrade the hub and backends together for B9's new authenticated retention
-header. Clients that understand the header but use an older record schema park
-schema-3 entries until their record support is upgraded.
-
-`test:replication` includes real SDK import fixtures and a large opaque entry
-through workerd/R2 between independent SQLite databases. `test:hosts` includes
-two actual server processes: import A's temporary native session, sync to B,
-remove the source, then verify exact main/subagent entries across B's restart.
-These tests invoke no model and never read the user's Claude profile.
+B9 imported each Claude session into a replicated `provider_session_entries`
+table. It was removed before the first public release; backends no longer
+publish mirror records and drop any they still receive. The authenticated
+`30d-idle` storage policy remains: the hub still expires the mirror records it
+holds after 30 days without run activity, preserving visible chat records,
+writer bindings and permanent tombstones. Expired record ciphertext stops
+counting toward record quota; unreferenced R2 chunks enter the blob collection
+grace period described below.
 
 ## Large database values
 
@@ -79,12 +59,13 @@ offline. A failed download leaves the page/cursor unapplied. Restored values are
 capped at 50 MiB per record; pull pages exceeding a 16 MiB restoration budget are
 retried one record at a time. Existing file manifests remain lazy.
 
-`test/value-hosts.test.ts` exercises Read/Read/Grep records through two actual
+`test/value-hosts.test.ts` exercises large report values through two actual
 backend processes, with A offline during B's download and B restarted without
-its cache. The regular fixtures are synthetic. For a private acceptance run,
-set `MAINS_BRIDGE_REAL_TOOL_RECORDS` to an external, owner-readable JSON array of
-the three captured tool rows. Private payloads stay outside the repository and
-assertions compare field equality without printing document contents.
+its cache. It also verifies that the tool calls stay on A. The regular fixtures
+are synthetic. For a private acceptance run, set `MAINS_BRIDGE_REAL_TOOL_RECORDS`
+to an external, owner-readable JSON array of three Read/Read/Grep rows. The test
+uses their output values as report content and checks equality without printing
+document contents.
 
 ## Try the existing UI quickly
 
@@ -782,12 +763,14 @@ usage and outstanding reservations are never cached by this policy helper.
 
 Storage counts current encrypted registers, permanent tombstones, a conservative
 256-byte charge per signed-publication replay receipt (kept until the replay
-horizon passes it), stored R2
-chunks and unexpired upload reservations. Retried/duplicate chunks count once.
+horizon passes it), charged R2 chunks and unexpired upload reservations.
+Retried/duplicate chunks count once, including blobs shared across registers.
 Expired reservations reconcile R2 before releasing space, including a crash
-between a PUT and its receipt. Stored chunks remain charged until physically
-deleted by blob collection. Record replacements and deletes reclaim their superseded
-logical register bytes. Reads and tombstones remain available at quota/rate
+between a PUT and its receipt. Unpublished uploads stay charged. When a known
+blob loses its last current register, the same transaction releases its quota
+charge. The log holds the physical bytes for safe replication, after which the
+existing collection grace applies. Publishing the blob again recharges it.
+Reads and tombstones remain available at quota/rate
 limits. Failed writes stay in the local outbox and retry after capacity returns.
 
 Because tombstones are permanent and bypass quota and subscription checks, they
@@ -817,10 +800,20 @@ and quota checks do not rescan the ciphertext or chunk inventory. Row/run
 deletes remove their superseded current registers immediately while preserving
 the permanent tombstones and log/cursor rules. Reservation expiry uses an index.
 
-Backends sample usage after changes at most once per minute and reuse the cached
-sample while idle. Entering/recovering from a quota refusal refreshes the sample;
+Backends ordinarily sample usage once per minute and reuse the cached sample
+while idle. A synced deletion refreshes it at the end of the sync cycle.
+Entering/recovering from a quota refusal refreshes the sample;
 repeated refusals and failed samples remain throttled. A failed usage request
 does not interrupt replication. The hub still enforces every upload/write.
+
+The **Manage storage** view shows the 100 largest conversations and
+account files from current encrypted records. Released bytes are estimated
+per item: shared blobs still count while another current item references them.
+The approved backend supplies titles from its local data. A current member can
+sign a permanent delete for the exact root of a conversation owned by a removed
+device. The hub binds that authorization to verified membership and the existing
+run owner and root. Updated replicas verify the same historical membership before
+applying the tombstone. Older replicas set it aside for verification after upgrade.
 
 ### Fair-use write budget (monitoring only)
 

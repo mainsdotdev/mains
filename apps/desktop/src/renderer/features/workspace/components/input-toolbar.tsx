@@ -1,8 +1,6 @@
 import { useState, useRef, useCallback, useLayoutEffect, type RefObject } from "react";
 import { getProviderVariant } from "@/lib/provider-variants";
-import type { SkillInfo } from "@/lib/redux/api/providersApi";
 import { ComposerPermissionDropdown } from "./composer-permission-dropdown";
-import { PluginsButton } from "./plugins-button";
 import { useIsMobile } from "@/lib/platform";
 import { useModeConfig } from "@/hooks/use-mode-config";
 import {
@@ -28,6 +26,8 @@ import type { ModelServiceTier } from "@mains/contracts/run-settings";
 import type { ProviderVariant } from "@/lib/provider-variants";
 
 interface InputToolbarProps {
+  assistantComposer?: boolean;
+  assistantMultiline?: boolean;
   primaryAction: ComposerPrimaryAction & { onClick: () => void };
   voiceMute?: { muted: boolean; disabled: boolean; onToggle: () => void };
   variant: ProviderVariant;
@@ -51,11 +51,6 @@ interface InputToolbarProps {
   // Goal mode (Codex only) — registers the prompt as the thread's tracked goal
   goalMode?: boolean;
   onGoalModeToggle?: () => void;
-  // Plugins picker (work mode) — opens the context menu narrowed to plugins
-  pluginSkills?: SkillInfo[];
-  pluginsMenuOpen?: boolean;
-  onTogglePluginsMenu?: () => void;
-  pluginsButtonRef?: RefObject<HTMLButtonElement | null>;
   // Thinking mode (Claude only)
   thinkingMode: boolean;
   onThinkingModeToggle: () => void;
@@ -83,6 +78,8 @@ interface InputToolbarProps {
 }
 
 export function InputToolbar({
+  assistantComposer = false,
+  assistantMultiline = false,
   primaryAction,
   voiceMute,
   variant,
@@ -99,10 +96,6 @@ export function InputToolbar({
   onPlanModeToggle,
   goalMode,
   onGoalModeToggle,
-  pluginSkills,
-  pluginsMenuOpen = false,
-  onTogglePluginsMenu,
-  pluginsButtonRef,
   thinkingMode,
   onThinkingModeToggle,
   fastMode,
@@ -201,7 +194,8 @@ export function InputToolbar({
   ) : (
     <FileUploadDropdown isOpen={showFileDropdown} onToggle={() => setShowFileDropdown(!showFileDropdown)}
       onImageUpload={handleImageUpload} onDocumentUpload={handleDocumentUpload} dropdownRef={fileDropdownRef}
-      openUpward compact={layout === "floating"} />
+      openUpward compact={layout === "floating" || assistantComposer}
+      triggerIcon={assistantComposer ? <Plus className="size-5" aria-hidden="true" /> : undefined} />
   );
   const uploadInput = <Input variant="bare" ref={fileInputRef} type="file" className="hidden"
     aria-label={attachmentMode === "images" ? "Upload images" : "Upload files"}
@@ -209,7 +203,9 @@ export function InputToolbar({
 
   const actionButtons = (
     <>
-      {voiceMute && <VoiceMuteButton {...voiceMute} />}
+      {voiceMute && <VoiceMuteButton {...voiceMute} className={assistantComposer
+        ? "text-[color:color-mix(in_srgb,var(--mate-color)_60%,var(--color-primary-950))] dark:text-[color:var(--mate-color)]"
+        : undefined} />}
       <SendButton
         loading={primaryAction.kind === "send" && isLoading}
         showStop={primaryAction.kind === "stop"}
@@ -221,14 +217,26 @@ export function InputToolbar({
         stopDisabled={primaryAction.disabled}
         icon={<Microphone aria-hidden="true" />}
         showCustomIcon={primaryAction.kind === "voice"}
-        compact={layout === "floating"}
+        compact={layout === "floating" || assistantComposer}
+        className={assistantComposer ? "bg-(--mate-color) text-action-foreground dark:bg-(--mate-color) dark:text-action-foreground" : undefined}
       />
     </>
   );
 
   const speedControl = serviceTiers && serviceTiers.length > 1 && onServiceTierChange
-    ? <ServiceTierSelect value={serviceTier ?? "default"} options={serviceTiers} onChange={onServiceTierChange} compact={layout === "floating"} />
-    : supportsFastMode ? <FastModeButton fastMode={fastMode} onToggle={onFastModeToggle} compact={layout === "floating"} /> : null;
+    ? <ServiceTierSelect value={serviceTier ?? "default"} options={serviceTiers} onChange={onServiceTierChange} compact={layout === "floating" || assistantComposer} />
+    : supportsFastMode ? <FastModeButton fastMode={fastMode} onToggle={onFastModeToggle} compact={layout === "floating" || assistantComposer} /> : null;
+
+  if (assistantComposer) {
+    return <div className="contents">
+      <div className={`col-start-1 flex h-8 items-center ${assistantMultiline ? "row-start-2 mt-2" : "row-start-1"}`}>
+        {uploadButton}{uploadInput}
+      </div>
+      <div className={`col-start-3 flex h-8 items-center justify-end ${assistantMultiline ? "row-start-2 mt-2" : "row-start-1"}`}>
+        {actionButtons}
+      </div>
+    </div>;
+  }
 
   if (layout === "floating") {
     return (
@@ -349,17 +357,6 @@ export function InputToolbar({
             modeConfig.showGoalControls &&
             onGoalModeToggle && (
               <GoalButton goalMode={!!goalMode} onToggle={onGoalModeToggle} />
-            )}
-          {modeConfig.showPluginsButton &&
-            onTogglePluginsMenu &&
-            pluginSkills &&
-            pluginSkills.length > 0 && (
-              <PluginsButton
-                ref={pluginsButtonRef}
-                plugins={pluginSkills}
-                isOpen={pluginsMenuOpen}
-                onToggle={onTogglePluginsMenu}
-              />
             )}
         </div>
         <div className="flex shrink-0 items-center pb-0.5">

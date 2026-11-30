@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Button, DropdownMenu, DropdownMenuItem, Text, toast } from "@/components/ui";
 import { Option, Plus, Settings } from "@/components/ui/icons";
@@ -33,6 +33,8 @@ import DeleteConfirmationModal from "./delete-confirmation-modal";
 
 const PAGE_SIZE = 50;
 const PROJECT_ROWS = 5;
+const RunHandoffDialog = lazy(() => import("@/features/workspace/components/run-handoff-dialog")
+  .then((module) => ({ default: module.RunHandoffDialog })));
 
 export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQuery, pendingClones, isLoadingWorkspaces = false,
   onCancelClone, onRetryClone, onDismissClone }: {
@@ -60,6 +62,8 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
   const { data: chats, isLoading, isFetching, error, refetch } = useRecentChats({ limit });
   const { data: bridgeStatus } = useBridgeStatus();
   const { renameChat, archiveChat, deleteChat } = useChatActions();
+  const [handoffRunId, setHandoffRunId] = useState<string | null>(null);
+  const closeHandoff = useCallback(() => setHandoffRunId(null), []);
   const [deleteTarget, setDeleteTarget] = useState<RecentRun | null>(null);
   const [deleting, setDeleting] = useState(false);
   const activeTab = useAppSelector((state) => state.workspace.activeTab);
@@ -102,6 +106,7 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
       device={run.isReplica ? bridgeBackend(bridgeStatus, run.ownerBackendId) : undefined}
       isActive={location.pathname.startsWith("/code") && activeTab === run.id}
       onSelect={() => void jumpToRun(run)} onRename={(title) => void renameChat(run, title)}
+      onHandoff={run.workspaceId && !run.isReplica ? () => setHandoffRunId(run.id) : undefined}
       onArchive={() => void archiveChat(run)} onDelete={() => setDeleteTarget(run)}
       collections={[]} onMove={() => {}} />;
   };
@@ -142,7 +147,7 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
           {projectChats.slice(0, shown).map((run) => renderChat(run, true))}
           {!projectChats.length && <div className={`flex items-center ${SIDEBAR_PROJECT_CHILD_ROW_CLASS}`}><Text as="span" size="xxs" tone="muted">No chats</Text></div>}
           {projectChats.length > shown && <Button onClick={() => setShownByProject((previous) => ({ ...previous,
-            [project.id]: shown + PROJECT_ROWS }))} className={`${SIDEBAR_PROJECT_CHILD_ROW_CLASS} block w-full text-left text-xs text-primary-500`}>Show more</Button>}
+            [project.id]: shown + PROJECT_ROWS }))} className={`${SIDEBAR_PROJECT_CHILD_ROW_CLASS} block w-full text-left text-s dark:text-primary-400 text-primary-500`}>Show more</Button>}
         </div>
       </SidebarGroupSection>;
     })}</div>
@@ -172,6 +177,9 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
         <Plus className="size-3.5" /><span>New worktree</span>
       </DropdownMenuItem>
     </DropdownMenu>
+    {handoffRunId && <Suspense fallback={null}>
+      <RunHandoffDialog key={handoffRunId} sourceRunId={handoffRunId} onClose={closeHandoff} />
+    </Suspense>}
     <DeleteConfirmationModal isOpen={!!deleteTarget} isDeleting={deleting}
       title={`Delete ${deleteTarget ? chatLabel(deleteTarget) : "chat"}?`}
       description="This permanently deletes the chat and its messages. Archive keeps it recoverable."

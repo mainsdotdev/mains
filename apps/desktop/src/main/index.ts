@@ -1,3 +1,4 @@
+import { registerAssistantsIpc, unregisterAssistantsIpc, assistantWork } from "@mains/backend/modules/assistants";
 import { shutdownUserDecisions } from "@mains/backend/modules/runs";
 import { createResourceLifecycle, type ResourceScope } from "@mains/backend/runtime/resource-lifecycle";
 import { shutdownRecordLifecycles } from "@mains/backend/runtime/record-lifecycle";
@@ -5,7 +6,7 @@ if (process.platform === "win32") {
   if (require("electron-squirrel-startup")) process.exit(0);
 }
 
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, powerMonitor, shell } from "electron";
 
 if (process.platform === "win32") app.setAppUserModelId("com.squirrel.Mains.Mains");
 
@@ -75,7 +76,7 @@ import {
 } from "./modules/workspace/workspace.dialog.ipc";
 import { registerAtlasIpc, unregisterAtlasIpc, shutdownAtlasBookmarks } from "@mains/backend/modules/atlas";
 import { registerRunsIpc, unregisterRunsIpc, configureRunNotificationSink, startAttachmentMaintenance, stopAttachmentMaintenance } from "@mains/backend/modules/runs";
-import { createElectronRunNotificationSink } from "./modules/runs/run-notifications";
+import { createElectronRunNotificationSink, startPullRequestNotifications } from "./modules/runs/run-notifications";
 import { runSessionRegistry } from "@mains/backend/modules/runs";
 import { registerProjectsIpc, unregisterProjectsIpc } from "@mains/backend/modules/projects";
 import {
@@ -149,13 +150,9 @@ import {
   pulseService,
 } from "@mains/backend/modules/pulse";
 import {
-  registerGuardsIpc,
-  unregisterGuardsIpc,
-  shutdownAllGuardAdapters,
-} from "@mains/backend/modules/guards";
-import {
   registerPullRequestsIpc,
   unregisterPullRequestsIpc,
+  pullRequestWatchService,
 } from "@mains/backend/modules/pullRequests";
 import {
   registerBrowserIpc,
@@ -187,7 +184,7 @@ import {
   registerRemoteBackendsIpc,
   unregisterRemoteBackendsIpc,
 } from "./modules/remoteBackends";
-import { registerBackendIpc, unregisterBackendIpc } from "@mains/backend/modules/backend";
+import { registerBackendIpc, unregisterBackendIpc, resumeHomeCardSchedule } from "@mains/backend/modules/backend";
 import { bridgeService, registerBridgeIpc, unregisterBridgeIpc } from "@mains/backend/modules/bridge";
 import { startBridgeNotifications } from "./modules/bridge/bridge-notifications";
 import { registerSearchIpc, unregisterSearchIpc } from "@mains/backend/modules/search";
@@ -226,6 +223,7 @@ configureBackendRuntime(createElectronBackendRuntime());
 configureIpcMainAdapter(ipcMain);
 configureRunNotificationSink(createElectronRunNotificationSink());
 let stopBridgeNotifications: (() => void) | undefined;
+let stopPullRequestNotifications: (() => void) | undefined;
 
 // ─────────────────────────────────────────────────────────────
 // Installed workspace app detection (macOS and Windows)
@@ -905,6 +903,7 @@ async function initializeAppResources(scope: ResourceScope) {
     registerWorkspaceIpc();
     registerWorkspaceDialogIpc();
     registerProjectsIpc();
+    registerAssistantsIpc();
     registerCollectionsIpc();
     registerAtlasIpc();
     registerRunsIpc();
@@ -923,7 +922,6 @@ async function initializeAppResources(scope: ResourceScope) {
     updatesService.initialize();
     registerAutomationsIpc();
     registerPulseIpc();
-    registerGuardsIpc();
     registerPullRequestsIpc();
     registerBrowserIpc();
     registerBrowserChatWindowIpc();
@@ -932,8 +930,10 @@ async function initializeAppResources(scope: ResourceScope) {
     registerSshIpc();
     registerRemoteBackendsIpc();
     registerBackendIpc();
+    powerMonitor.on("resume", resumeHomeCardSchedule);
     registerBridgeIpc();
     stopBridgeNotifications = startBridgeNotifications();
+    stopPullRequestNotifications = startPullRequestNotifications();
     registerLocalBackendIpc();
     registerSearchIpc();
     await step(bridgeService.start());
@@ -941,6 +941,8 @@ async function initializeAppResources(scope: ResourceScope) {
     void localBackendService.restore();
     automationsService.start();
     pulseService.start();
+    pullRequestWatchService.start();
+    assistantWork.start();
 
     // Shell utilities
     ipcMain.handle(CHANNELS.shell.openExternal, async (_, url: string) => {
@@ -1245,7 +1247,8 @@ function cleanupApp(): Promise<void> { return appLifecycle.close(); }
 async function cleanupAppResources() {
   try {
     console.log("Cleaning up application...");
-    await Promise.all([automationsService.stop(), pulseService.stop(), sshService.closeAllTunnels(), shutdownAtlasBookmarks(), appshotsService.stop(), keyboardShortcutsService.stop()]);
+    await assistantWork.stop();
+    await Promise.all([automationsService.stop(), pulseService.stop(), pullRequestWatchService.stop(), sshService.closeAllTunnels(), shutdownAtlasBookmarks(), appshotsService.stop(), keyboardShortcutsService.stop()]);
 
     // Destroy tray and the Dock menu's status feed
     hideTray();
@@ -1257,6 +1260,7 @@ async function cleanupAppResources() {
 
     // Tear down the in-app exposure (WS host + tailscale serve), if any
     stopBridgeNotifications?.();
+    stopPullRequestNotifications?.();
     await Promise.all([shutdownWorkspaceIntakes(), shutdownRecordLifecycles(), shutdownGitFlow(), shutdownFileWrites(), shutdownWorkspaceDiffs(), shutdownConnections(), shutdownSourceSync(), shutdownUserDecisions()]);
     await bridgeService.stop();
     await localBackendService.shutdown();
@@ -1264,7 +1268,8 @@ async function cleanupAppResources() {
     await tailscaleService.stopServeIfActive();
 
     // Shutdown work adapters (Copilot, Claude Code, etc.)
-    await shutdownAllWorkAdapters();
+    powerMonitor.off("resume", resumeHomeCardSchedule);
+    await Promise.all([unregisterBackendIpc(), shutdownAllWorkAdapters()]);
 
     // Force-finalize any active run sessions (releases sleep blockers,
     // marks runs as failed in DB so they don't sit as "running" across restart)
@@ -1282,6 +1287,7 @@ async function cleanupAppResources() {
     unregisterWorkspaceIpc();
     unregisterWorkspaceDialogIpc();
     unregisterProjectsIpc();
+    unregisterAssistantsIpc();
     unregisterCollectionsIpc();
     await unregisterAtlasIpc();
     await stopAttachmentMaintenance();
@@ -1297,9 +1303,7 @@ async function cleanupAppResources() {
     unregisterUpdatesIpc();
     unregisterAutomationsIpc();
     unregisterPulseIpc();
-    unregisterGuardsIpc();
     unregisterPullRequestsIpc();
-    await shutdownAllGuardAdapters();
     try { browserService.destroy(); } catch { /* ignore */ }
     unregisterBrowserIpc();
     unregisterBrowserChatWindowIpc();
@@ -1307,7 +1311,6 @@ async function cleanupAppResources() {
     unregisterKeyboardShortcutsIpc();
     unregisterSshIpc();
     unregisterRemoteBackendsIpc();
-    unregisterBackendIpc();
     unregisterBridgeIpc();
     unregisterLocalBackendIpc();
     unregisterSearchIpc();

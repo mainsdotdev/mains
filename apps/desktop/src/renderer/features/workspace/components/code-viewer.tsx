@@ -282,7 +282,7 @@ function CodeViewerContent({ content, filename, className = "", filePath, mtimeM
   return (
     <div className={`relative h-full ${className}`} onKeyDown={handleKeyDown}>
       {filePath && saveState !== "idle" && (
-        <div className="absolute top-1 right-2 z-10 flex items-center gap-1.5 rounded-lg px-2 py-1 bg-primary/20 dark:bg-primary-950/50 backdrop-blur-sm">
+        <div className="absolute top-1 right-2 z-10 flex items-center gap-1.5 rounded-lg px-2 py-1 bg-primary/20 dark:bg-primary-950/50 glass-effects:backdrop-blur-sm">
           {saveState === "error" ? (
             <>
               <Text
@@ -297,25 +297,25 @@ function CodeViewerContent({ content, filename, className = "", filePath, mtimeM
               {conflict ? (
                 <>
                   <Button
-                    variant="primary"
+                    variant="secondary"
                     onClick={() => void handleReload()}
-                    className="px-2 py-1 text-xs!"
+                    className="min-h-7 px-2 py-1 text-xs"
                   >
                     Reload
                   </Button>
                   <Button
                     variant="danger"
                     onClick={handleOverwrite}
-                    className="px-2 py-1 text-xs!"
+                    className="min-h-7 px-2 py-1 text-xs"
                   >
                     Overwrite
                   </Button>
                 </>
               ) : (
                 <Button
-                  variant="submit"
+                  variant="primary"
                   onClick={handleRetry}
-                  className="px-2 py-1 text-xs!"
+                  className="min-h-7 px-2 py-1 text-xs"
                 >
                   Retry
                 </Button>

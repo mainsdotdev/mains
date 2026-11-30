@@ -21,6 +21,7 @@ export interface PulseFormState {
   hour: number;
   minute: number;
   dayOfWeek: number | null;
+  scheduleEnabled: boolean;
   thinkingMode: boolean;
   effortLevel: string;
 }
@@ -45,6 +46,7 @@ export const EMPTY_PULSE_FORM: PulseFormState = {
   hour: 9,
   minute: 0,
   dayOfWeek: null,
+  scheduleEnabled: true,
   thinkingMode: false,
   effortLevel: "",
 };
@@ -62,6 +64,7 @@ export function pulseToForm(pulse: Pulse): PulseFormState {
     hour: pulse.hour,
     minute: pulse.minute,
     dayOfWeek: pulse.dayOfWeek,
+    scheduleEnabled: pulse.scheduleEnabled !== false,
     thinkingMode: pulse.thinkingMode,
     effortLevel: pulse.effortLevel ?? "",
   };
@@ -99,6 +102,7 @@ export function formToCreateInput(form: PulseFormState): CreatePulseInput {
     hour: form.hour,
     minute: form.minute,
     dayOfWeek: form.frequency === "weekly" ? form.dayOfWeek ?? 1 : null,
+    scheduleEnabled: form.scheduleEnabled,
     thinkingMode: form.thinkingMode,
     effortLevel: form.effortLevel || null,
     timezone: getLocalTimezone(),

@@ -53,6 +53,7 @@ interface ChatItemProps {
   onSelect: () => void;
   /** Opens the linked Atlas Page with this chat selected. */
   onOpenPage?: () => void;
+  onHandoff?: () => void;
   /** Reversible: the chat leaves the list but is restorable in Settings → Archive. */
   onArchive: () => void;
   /** Permanent: the run row and its turns go for good. Confirmed by the caller. */
@@ -72,6 +73,7 @@ export function ChatItem({
   isActive,
   onSelect,
   onOpenPage,
+  onHandoff,
   onArchive,
   onDelete,
   onRename,
@@ -185,7 +187,7 @@ export function ChatItem({
             onSelect();
           }
         }}
-        className={`group/chat relative w-full flex items-center gap-1.5 ${inProject ? SIDEBAR_PROJECT_CHILD_ROW_CLASS : "px-2.5 py-1"} rounded-[10px] cursor-pointer transition-colors ${
+        className={`group/chat relative w-full flex items-center gap-1.5 ${inProject ? SIDEBAR_PROJECT_CHILD_ROW_CLASS : "px-2.5 py-1.5"} rounded-[10px] cursor-pointer transition-colors ${
           isActive
             ? "bg-primary/50 glass-outline-soft glass-outline dark:bg-primary/5"
             : "hover:bg-primary/50 dark:hover:bg-primary/5"
@@ -320,6 +322,13 @@ export function ChatItem({
         >
           <Pin className="size-3.5" />
           <span>{isPinned ? "Unpin" : "Pin"}</span>
+        </DropdownMenuItem>}
+        {onHandoff && <DropdownMenuItem disabled={isLive} onClick={() => {
+          setIsMenuOpen(false);
+          onHandoff();
+        }}>
+          <OpenWith className="size-3.5" />
+          <span>Continue with another agent</span>
         </DropdownMenuItem>}
         {run.mode !== "developer" && <DropdownMenuSub
           label={

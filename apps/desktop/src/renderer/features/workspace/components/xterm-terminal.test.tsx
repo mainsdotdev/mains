@@ -141,6 +141,7 @@ describe("terminal view lifecycle", () => {
       data: channel === CHANNELS.terminal.attach ? { ...snapshot, session: { ...snapshot.session, instanceId: "native-t" } } : undefined }));
     render(<XtermTerminal id="t" persistent />);
     await waitFor(() => expect(mocks.terms[0].write).toHaveBeenCalledOnce());
+    expect(mocks.terms[0].options.cursorBlink).toBe(false);
     act(() => mocks.terms[0].input("pwd\r"));
     expect(mocks.invoke).toHaveBeenCalledWith(CHANNELS.terminal.write, ["t", "pwd\r", { instanceId: "native-t" }]);
     expect(mocks.invoke).toHaveBeenCalledWith(CHANNELS.terminal.resize, ["t", 120, 12, "native-t"]);
@@ -238,6 +239,19 @@ describe("terminal view lifecycle", () => {
     expect(mocks.invoke).toHaveBeenCalledWith(CHANNELS.terminal.write, ["t", "claude auth login\r", { commandId: "provider-login" }]);
     view.unmount();
     await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith(CHANNELS.terminal.destroy, ["t"]));
+  });
+
+  it("reports the login terminal's native exit once and keeps its output visible", async () => {
+    const onExit = vi.fn();
+    render(<XtermTerminal id="t" onExit={onExit} />);
+    await waitFor(() => expect(mocks.terms[0].write).toHaveBeenCalledOnce());
+    act(() => {
+      emit(CHANNELS.terminal.exit, { id: "another-terminal", exitCode: 0 });
+      emit(CHANNELS.terminal.exit, { id: "t", exitCode: 1 });
+      emit(CHANNELS.terminal.exit, { id: "t", exitCode: 1 });
+    });
+    expect(onExit).toHaveBeenCalledExactlyOnceWith(1);
+    expect(screen.getByText("Process exited (1)")).toBeTruthy();
   });
 
   it("does not duplicate output received before the attach reply", async () => {

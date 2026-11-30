@@ -36,9 +36,9 @@ function harness() {
   const controller = createRunQueueController({ getState: store.getState, dispatch: store.dispatch,
     getTransport: () => transport, serializeUploads, clearUploads });
   const ownerKey = runOwnerKey("local", "run");
-  const add = (id: string, backendId = "local") => {
+  const add = (id: string, backendId = "local", contextItems: QueuedRunMessage["contextItems"] = []) => {
     const owner = runOwnerKey(backendId, "run");
-    const message: QueuedRunMessage = { id, text: id, status: "queued", contextItems: [],
+    const message: QueuedRunMessage = { id, text: id, status: "queued", contextItems,
       uploadOwnerKey: `${owner}:${id}`, attachmentNames: ["image.png"], model: "chosen-model", additionalDirectories: ["/folder"] };
     store.dispatch(enqueueRunMessage({ ownerKey: owner, backendId, runId: "run", runStatus: "running", message }));
     return message;
@@ -49,6 +49,20 @@ function harness() {
 }
 
 describe("local run queue delivery", () => {
+  it("keeps a Mate request queued until a new turn can accept the mention", async () => {
+    const h = harness();
+    const mate = { kind: "assistant", id: "selection", assistantId: "release", name: "Release", token: "@assistant-release" } as const;
+    h.add("@assistant-release Check signing", "local", [mate]);
+    await expect(h.controller.send(h.ownerKey, "@assistant-release Check signing", "steer")).resolves.toBe(false);
+    expect(h.sends()).toEqual([]);
+    expect(h.messages()[0].status).toBe("queued");
+    h.state.status = "succeeded";
+    await h.controller.pump();
+    expect(h.sends()).toEqual([[CHANNELS.runs.continue, [expect.objectContaining({
+      additionalContext: [{ kind: "note", ref: "Release", metadata: { source: "assistant_mention", assistantId: "release", name: "Release", token: "@assistant-release", requestId: "selection" } }],
+    })]]]);
+  });
+
   it("delivers the reordered FIFO head with its own attachments", async () => {
     const h = harness(); h.add("first"); const second = h.add("second"); h.add("third");
     h.store.dispatch(reorderRunMessages({ ownerKey: h.ownerKey, orderedIds: ["second", "third", "first"] }));
@@ -86,7 +100,7 @@ describe("local run queue delivery", () => {
     h.store.dispatch(reorderRunMessages({ ownerKey: h.ownerKey, orderedIds: ["third", "second", "first"] }));
     expect(h.messages().map((entry) => entry.id)).toEqual(["first", "second", "third"]);
     const editing = harness(); editing.add("first"); editing.add("second");
-    editing.store.dispatch(beginRunMessageEdit({ ownerKey: editing.ownerKey, id: "first", backup: { text: "draft", contextItems: [], uploadOwnerKey: "backup", model: "", additionalDirectories: [] } }));
+    editing.store.dispatch(beginRunMessageEdit({ ownerKey: editing.ownerKey, id: "first", backup: { text: "draft", contextItems: [], uploadOwnerKey: "backup", model: "" } }));
     editing.store.dispatch(reorderRunMessages({ ownerKey: editing.ownerKey, orderedIds: ["second", "first"] }));
     expect(editing.messages().map((entry) => entry.id)).toEqual(["first", "second"]);
   });
@@ -134,7 +148,7 @@ describe("local run queue delivery", () => {
 
   it("holds the FIFO head while it is edited without moving its position", async () => {
     const h = harness(); const first = h.add("first"); h.add("second");
-    h.store.dispatch(beginRunMessageEdit({ ownerKey: h.ownerKey, id: "first", backup: { text: "draft", contextItems: [], uploadOwnerKey: "backup", model: "", additionalDirectories: [] } }));
+    h.store.dispatch(beginRunMessageEdit({ ownerKey: h.ownerKey, id: "first", backup: { text: "draft", contextItems: [], uploadOwnerKey: "backup", model: "" } }));
     h.state.status = "succeeded";
     await h.controller.pump();
     expect(h.sends()).toHaveLength(0);
@@ -150,7 +164,7 @@ describe("local run queue delivery", () => {
     const normal = h.invoke.getMockImplementation()!;
     h.invoke.mockImplementation((channel, args) => channel === CHANNELS.runs.getById ? read.promise as any : normal(channel, args));
     const pending = h.controller.pump();
-    h.store.dispatch(beginRunMessageEdit({ ownerKey: h.ownerKey, id: "first", backup: { text: "draft", contextItems: [], uploadOwnerKey: "backup", model: "", additionalDirectories: [] } }));
+    h.store.dispatch(beginRunMessageEdit({ ownerKey: h.ownerKey, id: "first", backup: { text: "draft", contextItems: [], uploadOwnerKey: "backup", model: "" } }));
     h.store.dispatch(finishRunMessageEdit({ ownerKey: h.ownerKey, message: { ...first, text: "latest edit" } }));
     read.resolve({ success: true, data: { status: "succeeded" } });
     await pending;

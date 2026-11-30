@@ -15,7 +15,6 @@ import { deferred, prFixture } from "./pull-request-test-fixtures";
 
 // Only the third-party diff DOM/highlighter is replaced. PR components,
 // permissions, Redux endpoints and transport envelopes are real.
-vi.mock("@/components/markdown-components", () => ({ markdownComponents: {} }));
 vi.mock("@/lib/diff-highlighter", () => ({ warmDiffHighlighter: vi.fn(), useDiffHighlighterReady: () => true }));
 vi.mock("@pierre/diffs/react", () => ({ PatchDiff: ({ lineAnnotations, renderAnnotation, renderGutterUtility }: any) => <div>
   {renderGutterUtility(() => ({ lineNumber: hoveredLine, side: "additions" }))}
@@ -46,6 +45,9 @@ beforeEach(() => {
   hoveredLine = 1;
   invoke.mockImplementation(async (channel) => {
     if (channel === CHANNELS.pullRequests.getDetail) return { success: true, data: { ...prFixture, reviewThreads: [thread] } };
+    if (channel === CHANNELS.pullRequests.getActivity || channel === CHANNELS.pullRequests.getCommits) return {
+      success: true, data: { items: [], startCursor: null, hasPreviousPage: false, totalCount: 0 },
+    };
     if (channel === CHANNELS.pullRequests.getDiff) return { success: true, data: { diffText: patch, truncated: false } };
     return { success: true, data: undefined };
   });

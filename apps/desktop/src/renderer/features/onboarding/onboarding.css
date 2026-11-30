@@ -23,14 +23,9 @@
     var(--onboarding-ink) 8%,
     transparent
   );
-  --glass-fill-primary: color-mix(
+  --onboarding-button-fill: color-mix(
     in srgb,
     var(--onboarding-ink) 5%,
-    var(--onboarding-surface)
-  );
-  --glass-hover-primary: color-mix(
-    in srgb,
-    var(--onboarding-ink) 8%,
     var(--onboarding-surface)
   );
   --onboarding-muted: color-mix(
@@ -234,6 +229,7 @@
   flex: 1;
   min-height: 0;
   margin-top: 35px;
+  container-type: inline-size;
 }
 .onboarding-step-panel {
   position: absolute;
@@ -252,6 +248,11 @@
   letter-spacing: -0.03em;
   white-space: pre-line;
   outline: none;
+}
+@media (width > 650px) {
+  .mains-macos .onboarding-story h1 {
+    font-size: clamp(24px, 12cqi, 40px);
+  }
 }
 .onboarding-story p {
   margin: 21px 0 0;
@@ -407,6 +408,11 @@
   --onboarding-riso-y: 22%;
   --onboarding-riso-width: 420px;
   --onboarding-riso-rotation: -18deg;
+}
+.onboarding-step-riso-github-cli {
+  --onboarding-riso-x: 76%;
+  --onboarding-riso-y: 56%;
+  --onboarding-riso-rotation: -15deg;
 }
 .onboarding-step-riso-theme {
   --onboarding-riso-x: 82%;
@@ -616,9 +622,9 @@ label:has(:checked) > .onboarding-radio::after {
   top: 50%;
   right: 80px;
   transform: translateY(-50%);
-  padding: 5px 7px;
+  padding: 4px 10px;
   color: var(--onboarding-muted);
-  font-size: 10px;
+  font-size: 12px;
   transition-property: box-shadow;
 }
 .onboarding-setup-button:hover {
@@ -656,7 +662,7 @@ label:has(:checked) > .onboarding-radio::after {
   gap: 8px;
   width: 100%;
   padding: 10px 12px;
-  border-radius: 9px;
+  border-radius: 16px;
   background: var(--onboarding-surface);
 }
 .onboarding-command code {
@@ -691,7 +697,7 @@ label:has(:checked) > .onboarding-radio::after {
   align-items: center;
   gap: 6px;
   padding: 7px 10px;
-  color: var(--onboarding-muted);
+  color: var(--onboarding-ink);
   font-size: 11px;
   transition-property: box-shadow;
 }

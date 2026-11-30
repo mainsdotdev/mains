@@ -516,11 +516,11 @@ export const providersApi = baseApi.injectEndpoints({
 
     readProviderPlugin: builder.query<
       PluginDetailResponse,
-      { providerId: string; pluginName: string; marketplacePath: string }
+      { providerId: string; pluginName: string; marketplacePath: string; pluginId?: string }
     >({
-      query: ({ providerId, pluginName, marketplacePath }) => ({
+      query: ({ providerId, pluginName, marketplacePath, pluginId }) => ({
         handler: CHANNELS.providers.readPlugin,
-        args: [providerId, pluginName, marketplacePath],
+        args: pluginId ? [providerId, pluginName, marketplacePath, pluginId] : [providerId, pluginName, marketplacePath],
       }),
       providesTags: (_result, _error, { providerId }) => [{ type: "ProviderPlugins", id: providerId }],
     }),

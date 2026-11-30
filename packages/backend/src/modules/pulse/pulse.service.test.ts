@@ -53,6 +53,7 @@ function makePulse(overrides: Record<string, unknown> = {}) {
 
 const space = (id: string, providerId: string, mode: string) => ({
   id,
+  accountId: "default",
   providerId,
   mode,
   isArchived: false,
@@ -76,6 +77,7 @@ describe("pulseService.executePulse — space resolution by the pulse's mode", (
 
     const payload = vi.mocked(runsService.executeRun).mock.calls[0][0];
     expect(payload.spaceId).toBe("sp-dev");
+    expect(payload.mode).toBe("developer");
     expect(payload.workspaceId).toBe("ws-1");
     expect(payload.collectionId).toBeUndefined();
   });
@@ -114,11 +116,12 @@ describe("pulseService.executePulse — space resolution by the pulse's mode", (
 
     const payload = vi.mocked(runsService.executeRun).mock.calls[0][0];
     expect(payload.spaceId).toBe("sp-work");
+    expect(payload.mode).toBe("work");
     expect(payload.workspaceId).toBeUndefined();
     expect(payload.collectionId).toBe("col-1");
   });
 
-  it("fails with a readable error when no space of the pulse's mode exists", async () => {
+  it("dispatches the saved mode when the provider's only space has another default", async () => {
     vi.mocked(pulseRepo.findById).mockReturnValue(
       makePulse({ mode: "chat", workspaceId: null }) as never,
     );
@@ -126,8 +129,20 @@ describe("pulseService.executePulse — space resolution by the pulse's mode", (
       space("sp-dev", "claude_code", "developer"),
     ] as never);
 
+    await pulseService.executePulse("pulse-1");
+    expect(runsService.executeRun).toHaveBeenCalledWith(expect.objectContaining({
+      spaceId: "sp-dev", mode: "chat", workspaceId: undefined,
+    }));
+  });
+
+  it("fails when the account has no space for the scheduled provider", async () => {
+    vi.mocked(pulseRepo.findById).mockReturnValue(makePulse() as never);
+    vi.mocked(spaceService.getAll).mockResolvedValue([
+      space("sp-other-provider", "codex", "developer"),
+      { ...space("sp-other-account", "claude_code", "developer"), accountId: "other" },
+    ] as never);
     await expect(pulseService.executePulse("pulse-1")).rejects.toThrow(
-      'No chat space is available for provider "claude_code"',
+      'No space is available for provider "claude_code"',
     );
     expect(runsService.executeRun).not.toHaveBeenCalled();
   });

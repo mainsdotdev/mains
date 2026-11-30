@@ -362,6 +362,20 @@ describe("appendPromptSections", () => {
 });
 
 describe("emitUserPromptArtifact", () => {
+  it("persists Atlas mention presentation for each referenced page", async () => {
+    const onEvent = vi.fn().mockResolvedValue(undefined);
+    const roadmap = { pageId: "roadmap-1", title: "Product Roadmap", icon: "emoji:🗺️" };
+    const notes = { pageId: "notes-2", title: "Release Notes" };
+    const message = "Compare @atlas-page-roadmap-1 and @atlas-page-notes-2";
+    await emitUserPromptArtifact(onEvent, message, {
+      context: [roadmap, notes].map((page) => ({ kind: "note", metadata: { source: "atlas_page_mention", ...page } })),
+    });
+    expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({
+      content: message,
+      metadata: expect.objectContaining({ atlasPageMentions: [roadmap, notes] }),
+    }));
+  });
+
   it.each(["pptx", "pdf", "docx"])("retains common %s annotations with text anchors and a durable screenshot", async (documentType) => {
     const onEvent = vi.fn().mockResolvedValue(undefined);
     await emitUserPromptArtifact(onEvent, "rewrite it", {

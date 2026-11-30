@@ -3,7 +3,10 @@ import { useNavigate } from "react-router-dom";
 import { useActiveSpace } from "@/hooks/use-active-space";
 import { useCapabilities } from "@/lib/platform";
 import { useCommandNavigation } from "@/features/command-menu/use-command-navigation";
-import { useJumpToRun } from "@/features/workspace/hooks/use-jump-to-run";
+import { useJumpToRun, type RunJumpTarget } from "@/features/workspace/hooks/use-jump-to-run";
+import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
+import { setActiveBackend } from "@/lib/redux/slices/backendsSlice";
+import { disconnectRemoteBackend, getTransport } from "@/lib/transport";
 import type { WindowRequest } from "../../shared/window-request";
 import type { ServiceResponse } from "../../shared/ipc-kit/service-response";
 import { createWindowRequestDelivery } from "../../shared/window-lifecycle";
@@ -17,16 +20,31 @@ import { createWindowRequestDelivery } from "../../shared/window-lifecycle";
  */
 export function useWindowRequests(): void {
   const caps = useCapabilities();
-  const { isLoaded } = useActiveSpace();
+  const { isLoaded, allSpaces } = useActiveSpace();
+  const dispatch = useAppDispatch();
+  const backendId = useAppSelector((state) => state.backends.activeBackendId);
   const navigate = useNavigate();
   const jumpToRun = useJumpToRun();
   const { newChat, openWorkspace } = useCommandNavigation();
+  const pendingLocalRun = useRef<RunJumpTarget | null>(null);
+  useEffect(() => {
+    const localRun = pendingLocalRun.current;
+    if (!localRun || backendId || getTransport().kind !== "ipc" || !isLoaded || !allSpaces.length) return;
+    pendingLocalRun.current = null;
+    void jumpToRun(localRun);
+  }, [backendId, isLoaded, allSpaces.length, jumpToRun]);
+
   const carryOut = useRef<(request: WindowRequest) => void | Promise<unknown>>(() => {});
   useLayoutEffect(() => {
     carryOut.current = (request) => {
+      pendingLocalRun.current = null;
       switch (request.kind) {
         case "openRun": {
           const { runId, ...run } = request.run;
+          if (request.localBackend && getTransport().kind !== "ipc") {
+            pendingLocalRun.current = { id: runId, ...run };
+            return disconnectRemoteBackend(() => dispatch(setActiveBackend(null)));
+          }
           return jumpToRun({ id: runId, ...run });
         }
         case "openWorkspace":
@@ -39,7 +57,7 @@ export function useWindowRequests(): void {
           return;
       }
     };
-  }, [jumpToRun, newChat, openWorkspace, navigate]);
+  }, [dispatch, jumpToRun, newChat, openWorkspace, navigate]);
 
   useEffect(() => {
     if (!caps.windowChrome || !isLoaded) return;

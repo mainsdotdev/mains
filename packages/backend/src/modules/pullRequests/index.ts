@@ -3,6 +3,7 @@ export {
   unregisterPullRequestsIpc,
 } from "./pullRequests.ipc";
 export { pullRequestsService } from "./pullRequests.service";
+export { pullRequestWatchService } from "./pull-request-watch";
 export type {
   PrAvailability,
   PrRefInput,

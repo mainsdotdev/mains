@@ -21,9 +21,10 @@ export async function largeToolFixture(): Promise<LargeToolRecord[]> {
 }
 
 /** Only call while the host is stopped, or on a test-owned SQLite instance. */
-export function seedLargeTools(sqlite: SQLiteInstance, backendId: string, records: LargeToolRecord[]): SeededLargeTool[] {
+export function seedLargeValueRuns(sqlite: SQLiteInstance, backendId: string, records: LargeToolRecord[]): SeededLargeTool[] {
   const columns = new Set((sqlite.prepare("PRAGMA table_info(tool_calls)").all() as { name: string }[]).map((column) => column.name));
   const expected = records.map((record, index) => ({ ...record, run_id: String(record.run_id ?? `large-${index}`), provider_id: String(record.provider_id ?? "codex"), account_id: "default" }));
+  const insertArtifact = sqlite.prepare("INSERT INTO run_artifacts(run_id,kind,content) VALUES(?,'report',?)");
   sqlite.transaction(() => {
     for (const record of expected) {
       sqlite.prepare("INSERT OR IGNORE INTO providers(id,kind,display_name) VALUES(?,'agent_runtime','Test provider')").run(record.provider_id);
@@ -31,6 +32,7 @@ export function seedLargeTools(sqlite: SQLiteInstance, backendId: string, record
       const keys = Object.keys(record).filter((column) => column !== "id");
       if (!keys.every((column) => columns.has(column))) throw new Error("Unknown tool fixture column");
       sqlite.prepare(`INSERT INTO tool_calls(${keys.map((column) => `"${column}"`).join(",")}) VALUES(${keys.map(() => "?").join(",")})`).run(...keys.map((column) => (record as LargeToolRecord)[column]));
+      insertArtifact.run(record.run_id, (record as LargeToolRecord).output);
     }
   })();
   return expected;

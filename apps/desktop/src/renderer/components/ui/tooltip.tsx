@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { cn } from "../../lib/cn";
 import Text from "./text";
 import { useOverlayLifecycle } from "@/hooks/use-overlay-lifecycle";
+import { isOverlayAutoFocus } from "@/lib/overlay-lifecycle";
 
 export type TooltipPosition =
   | "top"
@@ -163,7 +164,9 @@ export default function Tooltip({
     let current = true;
     const show = () => { if (current && target.isConnected) showRef.current("pointer"); };
     const hide = () => { if (current) leaveRef.current("pointer"); };
-    const focus = () => { if (current && target.isConnected) showRef.current("focus"); };
+    const focus = () => {
+      if (current && target.isConnected && !isOverlayAutoFocus(target)) showRef.current("focus");
+    };
     const blur = () => { if (current) leaveRef.current("focus"); };
     const dismiss = () => { if (current) hideRef.current(); };
     target.addEventListener("mouseenter", show);
@@ -261,7 +264,9 @@ export default function Tooltip({
         style={{ display: "contents" }}
         onMouseEnter={() => showTooltip("pointer")}
         onMouseLeave={() => overlay.release("pointer")}
-        onFocus={() => showTooltip("focus")}
+        onFocus={(event) => {
+          if (!isOverlayAutoFocus(event.target)) showTooltip("focus");
+        }}
         onBlur={() => overlay.release("focus")}
         onClick={hideOnClick ? () => hideTooltip() : undefined}
         onKeyDown={(event) => {

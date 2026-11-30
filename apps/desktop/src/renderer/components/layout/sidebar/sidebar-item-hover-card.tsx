@@ -281,7 +281,7 @@ export function SidebarItemHoverCard({
             ref={cardRef}
             role="dialog"
             aria-labelledby={titleId}
-            className="fixed z-(--z-dropdown) w-48 max-w-[calc(100vw-1rem)] max-h-[calc(100vh-1rem)] rounded-2xl glass-surface p-2.5 animate-dropdown-in"
+            className="fixed z-(--z-dropdown) w-48 max-w-[calc(100vw-1rem)] max-h-[calc(100vh-1rem)] rounded-2xl glass-menu shadow-lg p-2.5 animate-dropdown-in"
             style={{
               left: position.left,
               top: position.top,

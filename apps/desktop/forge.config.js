@@ -233,6 +233,7 @@ module.exports = {
     extraResource: [
       '../../packages/backend/src/db/migrations',
       '../../packages/backend/assets/atlas-covers',
+      '../../packages/backend/assets/home-card-style',
       'src/renderer/public/icon.png',
       'src/renderer/public/icons',
       // Menu-bar icon: both representations, so the packaged app resolves them

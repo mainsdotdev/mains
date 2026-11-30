@@ -24,6 +24,13 @@ export function isSupportedPrProvider(
 export async function createPrSource(
   provider: SupportedPrProvider,
 ): Promise<PrSource | null> {
+  return (await leasePrSource(provider))?.source ?? null;
+}
+
+export async function leasePrSource(provider: SupportedPrProvider): Promise<{
+  source: PrSource;
+  current(): boolean;
+} | null> {
   const connection = await getConnectionWithSecrets(provider);
   if (!connection) return null;
 
@@ -31,7 +38,10 @@ export async function createPrSource(
     case "github": {
       const token = connection.secrets.token;
       if (!token) return null;
-      return createGithubPrSource({ token });
+      return {
+        source: createGithubPrSource({ token }),
+        current: () => connection.lease?.current() ?? true,
+      };
     }
     default:
       return null;

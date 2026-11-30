@@ -2,6 +2,110 @@ import Foundation
 import Testing
 @testable import MainsCore
 
+@Test(arguments: ["codex", "claude_code"])
+func mateChatProfileAcceptsUndefinedApprovalOverrides(provider: String) throws {
+    let undefined: JSONValue = .object(["$undefined": .bool(true)])
+    let providerApproval: JSONValue = provider == "codex" ? .string("on-request") : undefined
+    let directory = try JSONValue.object([
+        "teams": .array([]),
+        "mates": .array([.object([
+            "id": .string("mate"), "name": .string("Reviewer"), "description": .string(""),
+            "avatar": .object(["shape": .string("robot"), "color": .string("#123456")]),
+            "providerId": .string(provider), "model": .string("test-model"), "needsSetup": .bool(false),
+            "details": .object([
+                "spaceName": .string("Work"), "effort": .string("high"), "instructions": .string("Review releases."),
+                "runtime": .object([
+                    "skills": .array([]), "permissionMode": .string(provider == "codex" ? "workspace-write" : "default"),
+                    "codexApprovalMode": undefined, "providerApprovalMode": providerApproval,
+                ]),
+            ]),
+        ])]),
+    ]).decode(MateDirectory.self)
+    let mate = try #require(directory.mates.first)
+    let runtime = try #require(mate.details?.runtime)
+    #expect(mate.ready)
+    #expect(runtime.codexApprovalMode == nil)
+    #expect(runtime.providerApprovalMode == providerApproval.string)
+}
+
+@Test func mateRuntimeSettingsKeepOldDetailsAndEncodeExpectedValues() throws {
+    let details = try JSONValue.object(["spaceName": .string("Work"), "effort": .string("high"),
+                                        "instructions": .string("Review the release.")]).decode(MateDetails.self)
+    #expect(details.runtime == nil)
+    let profile = try JSONValue.object([
+        "name": .string("Reviewer"), "description": .string("Reviews releases"),
+        "instructions": .string(details.instructions), "avatar": .object(["shape": .string("robot"), "color": .string("#123456")]),
+    ]).decode(MateEditableProfile.self)
+    let id = String(repeating: "a", count: 64)
+    let skills = MateSkillChange(ids: [id], expectedIds: [])
+    let codex = MatePermissionChange(mode: "read-only", expectedMode: "workspace-write", codex: true,
+                                     approvalMode: nil, expectedApprovalMode: "untrusted")
+    let payload = try MateChange.updateProfile(profile, original: profile, teamID: nil, originalTeamID: nil,
+                                               skillChange: skills, permissionChange: codex).payload()
+    #expect(payload["skillChange"] == .object(["ids": .array([.string(id)]), "expectedIds": .array([])]))
+    #expect(payload["permissionChange"] == .object(["mode": .string("read-only"), "expectedMode": .string("workspace-write"),
+                                                    "approvalMode": .null, "expectedApprovalMode": .string("untrusted")]))
+    let claude = MatePermissionChange(mode: "acceptEdits", expectedMode: "default", codex: false,
+                                      approvalMode: nil, expectedApprovalMode: nil)
+    #expect(claude.payload == .object(["mode": .string("acceptEdits"), "expectedMode": .string("default")]))
+}
+
+@Test func conversationTitlesMatchDesktopWhitespaceAndUntitledFallback() throws {
+    for (title, expected) in [(nil, "Untitled chat"), ("", "Untitled chat"), (" \n\t", "Untitled chat"),
+                              ("  Hallo  ", "Hallo"), ("Hey, naber", "Hey, naber"), ("🌍 İstanbul", "🌍 İstanbul")] as [(String?, String)] {
+        let run = Conversation(id: "chat", accountId: "account", providerId: "codex", mode: "work", spaceId: nil,
+            title: title, status: "succeeded", model: nil, isArchived: false, isReplica: false,
+            lastError: nil, createdAt: Date(), updatedAt: Date())
+        let decoded = try JSONValue.encode(run).decode(Conversation.self)
+        #expect(decoded.displayTitle == expected)
+    }
+}
+
+@Test func openCodeModelLabelsKeepDesktopGroupsAndOriginalSelectionIdentities() throws {
+    let names = [
+        ("github-copilot/raw-sonnet", "github-copilot/Claude Sonnet 5.5"),
+        ("openai/raw-sol", "openai/GPT-6.1 Sol"),
+        ("copilot/raw-haiku", "copilot/Claude Haiku 4.5"),
+        ("openai/raw-fast", "openai/GPT-6.1 Sol Fast"),
+        ("local/custom", "local-ai-lab/some-org/model-v2"),
+        ("auto", "Auto"),
+    ]
+    let models = try JSONValue.array(names.map { .object(["id": .string($0.0), "displayName": .string($0.1)]) }).decode([ModelChoice].self)
+    let groups = OpenCodeModelDisplay.groups(models)
+    #expect(groups.map(\.provider) == ["GitHub Copilot", "OpenAI", "Local AI Lab", "Other"])
+    #expect(groups[0].models.map(\.id) == ["github-copilot/raw-sonnet", "copilot/raw-haiku"])
+    #expect(groups[1].models.map(\.id) == ["openai/raw-sol", "openai/raw-fast"])
+    #expect(models[0].label(for: "opencode") == "Claude Sonnet 5.5")
+    #expect(models[1].label(for: "opencode") == "GPT-6.1 Sol")
+    #expect(models[4].label(for: "opencode") == "some-org/model-v2")
+    #expect(OpenCodeModelDisplay.parts(models[4].displayName)?.name == "some-org/model-v2")
+    var settings = ComposerSettings()
+    settings.select(groups[0].models[1], provider: "opencode")
+    #expect(settings.model == "copilot/raw-haiku")
+    #expect(Set(groups.flatMap(\.models).map(\.id)) == Set(models.map(\.id)))
+}
+
+@Test func claudeModelLabelsMatchDesktopCatalogueFormats() throws {
+    let cases: [(String, String, String?, String)] = [
+        ("fable", "Fable", "Fable 5.2 · Best for complex work", "Fable 5.2"),
+        ("sonnet", "Claude Sonnet", "Claude Sonnet 5.5 · Best for everyday work", "Claude Sonnet 5.5"),
+        ("opus[1m]", "Opus", "Opus 5.5 with 1M context", "Opus 5.5 [1M]"),
+        ("opus", "Opus 5.5", "Most capable · Ambitious work", "Opus 5.5"),
+        ("sonnet", "Sonnet", "SonnetPlus 5.5 · A different model", "Sonnet"),
+        ("haiku", "Haiku", nil, "Haiku"),
+    ]
+    for (id, displayName, description, label) in cases {
+        let model = try JSONValue.object([
+            "id": .string(id), "displayName": .string(displayName), "description": description.map(JSONValue.string) ?? .null,
+        ]).decode(ModelChoice.self)
+        #expect(model.label(for: "claude_code") == label)
+        #expect(model.label(for: "codex") == displayName)
+        var settings = ComposerSettings()
+        settings.select(model, provider: "claude_code")
+        #expect(settings.model == id)
+    }
+}
+
 @Test func pairingLinkPreservesEncodedEndpointsAndAcceptsVariants() throws {
     for scheme in ["mains", "mains-dev", "mains-preview", "mains-native"] {
         let link = try PairingLink("\(scheme)://pair#code=a%2Bb&name=Work+Mac&endpoint=http%3A%2F%2F192.168.1.2%3A8787&endpoint=https%3A%2F%2Fmac.example.com&endpoint=javascript%3Abad")
@@ -22,6 +126,16 @@ import Testing
     #expect(roundtrip["at"]["$date"].string == "2026-11-09T10:20:30.123Z")
     #expect(roundtrip["trailing"] == .object(["$undefined": .bool(true)]))
     #expect(try Wire.webSocketURL(URL(string: "https://mac.example.com:8787/socket")!).absoluteString == "wss://mac.example.com:8787/socket")
+}
+
+@Test @MainActor func largeWireDecodeRunsOutsideTheMainThread() async throws {
+    let payload = JSONValue.array(Array(repeating: .string(String(repeating: "x", count: 5_000)), count: 400))
+    let (isMainThread, values) = try await Wire.decodeOffMain {
+        (Thread.isMainThread, try payload.decode([String].self))
+    }
+    #expect(!isMainThread)
+    #expect(values.count == 400)
+    #expect(values.last?.utf8.count == 5_000)
 }
 
 @Test func unknownCommandReceiptIsNeverTreatedAsDefiniteRefusal() {
@@ -108,7 +222,7 @@ func delta(_ text: String, id: String = "answer-1") -> JSONValue {
     #expect(transcript.rows.first?.kind == .prompt)
 }
 
-@Test @MainActor func aiConsentRevocationIsScopedAndSurvivesRestore() throws {
+@Test @MainActor func aiConsentRevocationIsScopedAndSurvivesRestore() async throws {
     let storage = MemoryStorage()
     let descriptor = BackendDescriptor(backendId: "my-computer", name: "My Mac", appVersion: "1.0", protocolVersion: 1,
                                        capabilities: [], serverTime: "2026-11-10T10:00:00Z")
@@ -117,7 +231,7 @@ func delta(_ text: String, id: String = "answer-1") -> JSONValue {
     storage.grantConsent(backendID: "my-computer", providerID: "claude_code")
     storage.grantConsent(backendID: "other-computer", providerID: "codex")
     let session = BackendSession(storage: storage)
-    session.restore()
+    await session.restore()
     session.revokeConsent(providerID: "codex", backendID: "other-computer")
     session.revokeAllConsents(backendID: "other-computer")
     #expect(session.hasConsent(providerID: "codex"))
@@ -126,7 +240,7 @@ func delta(_ text: String, id: String = "answer-1") -> JSONValue {
     #expect(!session.hasConsent(providerID: "codex"))
     #expect(session.hasConsent(providerID: "claude_code"))
     let restored = BackendSession(storage: storage)
-    restored.restore()
+    await restored.restore()
     #expect(!restored.hasConsent(providerID: "codex"))
     restored.revokeAllConsents(backendID: "my-computer")
     #expect(!restored.hasConsent(providerID: "claude_code"))

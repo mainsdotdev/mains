@@ -33,6 +33,7 @@ export interface BrowserChatContext {
   selectedCollectionId: string | null;
   /** Matches the parent renderer's theme without a second persistent writer. */
   dark: boolean;
+  glassEffects?: boolean;
   themeCss: string;
   rootStyle: string;
   contextItems: unknown[];
@@ -55,6 +56,7 @@ export type BrowserChatAction =
   | { type: "conversationSettings"; ownerKey: string; settings: ConversationSettings; source?: SettingsChangeSource }
   | { type: "directories"; ownerKey: string; directories: string[] }
   | { type: "selectRun"; ownerKey: string; runId: string }
+  | { type: "openAtlasPage"; ownerKey: string; pageId: string }
   | { type: "openMcpApp"; ownerKey: string; result: McpAppToolOpen; automatic: boolean }
   | { type: "providerChanged"; providerId: string }
   | { type: "uploads"; ownerKey: string; uploads: BrowserChatUpload[] }

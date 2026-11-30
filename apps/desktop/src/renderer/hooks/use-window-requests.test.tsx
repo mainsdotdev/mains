@@ -9,17 +9,31 @@ import { useWindowRequests } from "./use-window-requests";
 const native = vi.hoisted(() => ({
   consume: vi.fn(), ping: undefined as (() => void) | undefined,
   loaded: true, windowChrome: true,
+  spaces: [] as unknown[],
+  backendId: null as string | null,
+  transport: "ipc",
+  disconnect: vi.fn(),
   jump: vi.fn(), newChat: vi.fn(), openWorkspace: vi.fn(), off: vi.fn(),
 }));
-vi.mock("@/hooks/use-active-space", () => ({ useActiveSpace: () => ({ isLoaded: native.loaded }) }));
+vi.mock("@/hooks/use-active-space", () => ({ useActiveSpace: () => ({ isLoaded: native.loaded, allSpaces: native.spaces }) }));
 vi.mock("@/lib/platform", () => ({ useCapabilities: () => ({ windowChrome: native.windowChrome }) }));
 vi.mock("@/features/workspace/hooks/use-jump-to-run", () => ({ useJumpToRun: () => native.jump }));
 vi.mock("@/features/command-menu/use-command-navigation", () => ({ useCommandNavigation: () => ({ newChat: native.newChat, openWorkspace: native.openWorkspace }) }));
+vi.mock("@/lib/redux/hooks", () => ({
+  useAppDispatch: () => vi.fn(),
+  useAppSelector: (selector: (state: unknown) => unknown) => selector({ backends: { activeBackendId: native.backendId } }),
+}));
+vi.mock("@/lib/transport", () => ({
+  getTransport: () => ({ kind: native.transport }),
+  disconnectRemoteBackend: native.disconnect,
+}));
 
 beforeEach(() => {
   native.newChat.mockReset(); native.jump.mockReset(); native.openWorkspace.mockReset();
   native.consume.mockReset().mockResolvedValue(ok(null));
   native.off.mockReset(); native.loaded = true; native.windowChrome = true;
+  native.spaces = []; native.backendId = null; native.transport = "ipc";
+  native.disconnect.mockReset().mockResolvedValue(undefined);
   vi.stubGlobal("api", { app: { consumeWindowRequest: native.consume, onWindowRequest: (callback: () => void) => {
     native.ping = callback; return native.off;
   } } });
@@ -91,4 +105,25 @@ it("retries a rejected consume on the next ping", async () => {
   await act(async () => { native.ping!(); });
   expect(h.result.current).toBe("/pulse");
   expect(native.consume).toHaveBeenCalledTimes(2);
+});
+
+it("opens a local notification's chat only after switching back from a remote backend", async () => {
+  native.backendId = "remote";
+  native.transport = "ws";
+  const run = {
+    runId: "watched-chat", workspaceId: "workspace", collectionId: null,
+    spaceId: "space", providerId: "codex", mode: "developer",
+  };
+  native.consume.mockResolvedValueOnce(ok({ kind: "openRun", localBackend: true, run }));
+  const h = view();
+  await waitFor(() => expect(native.disconnect).toHaveBeenCalledOnce());
+  expect(native.jump).not.toHaveBeenCalled();
+  native.transport = "ipc";
+  native.backendId = null;
+  native.spaces = [{}];
+  h.rerender();
+  await waitFor(() => expect(native.jump).toHaveBeenCalledWith({
+    id: "watched-chat", workspaceId: "workspace", collectionId: null,
+    spaceId: "space", providerId: "codex", mode: "developer",
+  }));
 });

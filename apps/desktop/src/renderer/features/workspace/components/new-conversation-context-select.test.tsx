@@ -105,14 +105,15 @@ describe("new conversation context selector", () => {
     data.mode = "developer";
     const { user, trigger, onChange } = setup(undefined, data.workspaces[0]);
     await user.click(trigger);
-    const search = screen.getByRole("textbox", { name: "Search projects" });
+    const search = screen.getByRole("textbox", { name: "Search workspaces" });
+    expect(search.getAttribute("placeholder")).toBe("Search workspaces");
     expect(document.activeElement).toBe(search);
     await user.type(search, "MAINS");
     expect(screen.getAllByRole("menuitemradio")).toHaveLength(2);
     await user.clear(search);
     await user.type(search, "no match");
     expect(screen.queryByRole("menuitemradio")).toBeNull();
-    expect(screen.getByText("No matching projects or branches")).toBeTruthy();
+    expect(screen.getByText("No matching workspaces or branches")).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: "New project" })).toBeTruthy();
     await user.clear(search);
     await user.type(search, "feature");

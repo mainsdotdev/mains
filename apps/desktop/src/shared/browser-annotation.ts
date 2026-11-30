@@ -16,6 +16,7 @@ export interface BrowserSelectionElement {
 /** The host's resolved theme tokens, also used inside the isolated guest UI. */
 export interface BrowserAnnotationTheme {
   surface: string;
+  inputSurface?: string;
   foreground: string;
   muted: string;
   border: string;

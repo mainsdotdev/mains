@@ -1,3 +1,4 @@
+import type { PrActivityFilter, PrActivityPage, PrCommitPage, PrRevision } from "@mains/contracts/pull-requests";
 // ─────────────────────────────────────────────────────────────
 // PR Source Types
 // Live pull-request data fetched per provider (GitHub today;
@@ -93,11 +94,17 @@ export interface PrNewReviewComment {
 }
 
 export interface PrCheck {
+  id: string;
+  url: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
   name: string;
   status: PrCiStatus;
 }
 
 export interface PullRequestDetail extends PullRequestSummary {
+  revision?: PrRevision;
+  commitCount: number;
   /** Full markdown body (bodyText on the summary is a plain-text preview). */
   body: string;
   mergedAt: string | null;
@@ -115,6 +122,14 @@ export interface PrRef {
   owner: string;
   repo: string;
   number: number;
+}
+
+export interface PrWatchSnapshot {
+  title: string;
+  state: PrState;
+  headOid: string;
+  ciFailed: boolean;
+  reviews: { id: string; submittedAt: string; author: string | null }[];
 }
 
 export type PrMergeMethod = "merge" | "squash" | "rebase";
@@ -137,7 +152,15 @@ export interface PrSource {
 
   getDetail(ref: PrRef): Promise<PullRequestDetail>;
 
+  getWatchSnapshot(ref: PrRef, since: string, signal: AbortSignal): Promise<PrWatchSnapshot>;
+
+  getReviewDetails(ref: PrRef): Promise<{ title: string; body: string; state: PrState; revision: PrRevision }>;
+
   getDiff(ref: PrRef): Promise<PrDiff>;
+
+  getCommits(ref: PrRef, page: PrSearchPageInput): Promise<PrCommitPage>;
+
+  getActivity(ref: PrRef, page: PrSearchPageInput, filter: PrActivityFilter): Promise<PrActivityPage>;
 
   merge(ref: PrRef, method: PrMergeMethod): Promise<void>;
 

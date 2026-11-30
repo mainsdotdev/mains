@@ -41,7 +41,7 @@ function ReviewFileSearch({ files, anchorRef, onJump }: {
         event.stopPropagation();
         if (event.key === "Escape") { event.preventDefault(); close(); trigger.current?.focus(); }
       }}>
-      <div className="flex items-center gap-2 border-b border-primary-200/60 px-2 py-2 dark:border-primary-700/60">
+      <div className="flex items-center gap-2 rounded-lg bg-primary-100 px-2 py-2 dark:bg-primary-950">
         <Search aria-hidden="true" className="size-3.5 shrink-0 text-primary-500" />
         <Input variant="bare" autoFocus role="combobox" aria-label="Search changed files" placeholder="Jump to file"
           aria-expanded="true" aria-autocomplete="list" aria-controls={`${id}-files`}

@@ -9,6 +9,7 @@ import { McpAppToolOpenerProvider } from "@/hooks/use-mcp-app-tool-opener";
 import type { McpAppToolOpen } from "@mains/contracts/mcp-apps";
 import { WorkspaceProviderPage } from "@/features/workspace/components/workspace-provider-page";
 import { getProviderVariantById } from "@/lib/provider-variants";
+import { applyGlassEffects } from "@/lib/app-themes";
 import { useAppDispatch } from "@/lib/redux/hooks";
 import { persistor } from "@/lib/redux";
 import { mirrorRunQueue, type ConversationQueue } from "@/lib/redux/slices/runQueueSlice";
@@ -122,6 +123,7 @@ function usePassThroughMouse() {
 function applyParentTheme(context: BrowserChatContext) {
   const root = document.documentElement;
   root.classList.toggle("dark", context.dark);
+  applyGlassEffects(document, context.glassEffects === true);
   root.style.cssText = context.rootStyle;
   let style = document.getElementById("mains-app-theme");
   if (!context.themeCss) {

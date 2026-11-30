@@ -74,7 +74,7 @@ export function FeatureCard({ feature, index, animate }: FeatureCardProps) {
         <span
           className={cn(
             "flex size-12 shrink-0 items-center justify-center rounded-2xl",
-            "bg-primary-50/70 backdrop-blur-md glass-outline dark:bg-primary/2",
+            "bg-primary-50/70 glass-effects:backdrop-blur-md glass-outline dark:bg-primary/2",
             "shadow-[0_6px_18px_-12px_rgba(0,0,0,0.6)]",
             "transition-transform duration-300 ease-out group-hover:scale-105",
           )}

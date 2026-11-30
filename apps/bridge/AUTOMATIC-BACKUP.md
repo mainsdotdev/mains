@@ -116,17 +116,20 @@ be retried after release/expiry; no incomplete capture is listed as successful.
    native bookmark or edge keepalive behavior.
 3. List live R2 and the deletion archive. New source key/ETag combinations are
    downloaded, encrypted, uploaded immutably, read back and checksum-verified.
-   Unchanged combinations reuse their verified backup object using HEAD; they
-   are not downloaded/re-uploaded daily. Every stored chunk in the hub snapshot
+   Unchanged combinations reuse verified backup objects from the paginated R2
+   inventory. Every stored chunk in the hub snapshot
    must be present in the captured live/archive inventory. A disappeared/changed
    object or missing referenced chunk fails completion.
 4. Encrypt the file inventory and capture times. Publish the completion index
    **last**, after checking every referenced encrypted object's ETag and size.
+   Use a fresh R2 listing for this check while holding the environment lease.
    The private plaintext index contains opaque object references/checksums only;
    account identities, original object keys and auth SQL stay encrypted.
 5. Retain completed snapshots for **35 days**, always keeping the last success
    even after a long scheduler outage. Validate all retained references before
-   pruning anything. Delete shared pool objects only when no retained snapshot
+   pruning anything. Reuse the listing from retention validation to find
+   unreferenced objects, then delete expired indexes and objects in separate
+   batches. Delete shared pool objects only when no retained snapshot
    needs them; unreferenced/interrupted uploads have a 48-hour grace. Never put
    blanket lifecycle expiration on the shared pool: a year-old unchanged file
    can still be necessary for today's snapshot.
@@ -136,6 +139,11 @@ per-sync/per-status SQL scans. Source and backup buckets have distinct roles:
 live R2 remains the user's active storage, the existing deletion archive retains
 GC'd ciphertext for 35 days, and this destination stores encrypted recovery sets.
 Backup bytes are not charged to users' Bridge storage quotas.
+
+The job logs time spent in each phase and confirms when the completion index is
+published and verified. A later retention failure still fails the job and
+reports the published snapshot. Transient R2 reads retry up to twice, with the
+operation, delay and error category recorded in the log.
 
 ## Encryption and key custody
 

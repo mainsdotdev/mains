@@ -107,20 +107,12 @@ describe("sidebar chat Page navigation", () => {
     expect(store.getState().workspace.pendingRunId).toBe(run.id);
   });
 
-  it("waits for the chat's saved mode before navigating from its Page", async () => {
-    let finishModeSwitch!: () => void;
-    const switching = new Promise<void>((resolve) => { finishModeSwitch = resolve; });
-    mocks.updateSpace.mockReturnValue({ unwrap: () => switching });
+  it("opens a chat in another mode from its Page without writing to the Space", async () => {
     const { store, user } = setup();
     await user.click(screen.getByRole("button", { name: "Open page" }));
     await user.click(screen.getByText(run.title!));
-    expect(mocks.updateSpace).toHaveBeenCalledExactlyOnceWith({
-      id: "page-space", payload: { mode: "work" },
-    });
-    expect(screen.getByTestId("location").textContent).toBe("/");
-    expect(store.getState().workspace.pendingRunId).toBeNull();
-    await act(async () => finishModeSwitch());
     await waitFor(() => expect(screen.getByTestId("location").textContent).toBe(`/code/runs/${run.id}`));
+    expect(mocks.updateSpace).not.toHaveBeenCalled();
     expect(store.getState().workspace.pendingRunId).toBe(run.id);
   });
 

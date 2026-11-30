@@ -52,7 +52,7 @@ export function ProjectInstructionsSection({ commitInstructions, prInstructions,
           onChange={(e) => onFieldChange("commitInstructions", e.target.value)}
           placeholder="Overrides global setting if provided"
           rows={3}
-          className="min-w-0"
+          className="not-dark:bg-primary-200/60 not-dark:placeholder:text-primary-600"
         />
       </SettingsRow>
       <SettingsDivider />
@@ -67,12 +67,12 @@ export function ProjectInstructionsSection({ commitInstructions, prInstructions,
             onChange={(e) => onFieldChange("prInstructions", e.target.value)}
             placeholder="Overrides global setting if provided"
             rows={3}
-            className="min-w-0"
+            className="not-dark:bg-primary-200/60 not-dark:placeholder:text-primary-600"
           />
           <div className="flex justify-end">
             <Button
               type="button"
-              variant="primary"
+              variant="secondary"
               disabled={importing || saving}
               isLoading={importing}
               onClick={handleImportPrTemplate}

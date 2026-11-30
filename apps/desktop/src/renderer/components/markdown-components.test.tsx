@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 
 import { AgentMarkdown } from "./agent-markdown";
@@ -17,6 +17,14 @@ const linkHarness = vi.hoisted(() => ({
   signImage: vi.fn(),
 }));
 
+const mermaid = vi.hoisted(() => ({
+  initialize: vi.fn(),
+  render: vi.fn(),
+  mermaidAPI: { defaultConfig: { secure: ["securityLevel"] } },
+}));
+
+vi.mock("mermaid", () => ({ default: mermaid }));
+
 vi.mock("@/features/workspace/hooks/use-open-file-in-editor", () => ({
   useOpenFileInEditor: () => linkHarness.openFile,
 }));
@@ -27,7 +35,10 @@ vi.mock("@/hooks/use-browser-panel", () => ({
   useBrowserPanel: () => ({ openHtmlFile: linkHarness.openHtmlFile }),
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 beforeEach(() => {
   vi.clearAllMocks();
   Object.defineProperty(window, "api", {
@@ -39,6 +50,124 @@ beforeEach(() => {
 function renderMarkdown(source: string, isStreaming = false) {
   return render(<AgentMarkdown isStreaming={isStreaming}>{source}</AgentMarkdown>);
 }
+
+describe("AgentMarkdown / Mermaid", () => {
+  const flowchart = "flowchart TD\n  A[Snapshot] --> B[Retention]";
+  const fence = (source: string) => `\`\`\`mermaid\n${source}\n\`\`\``;
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 160"><title>Backup timeline</title></svg>';
+
+  it("renders the saved Mermaid fence without changing surrounding prose", async () => {
+    mermaid.render.mockResolvedValueOnce({ svg });
+    const { container } = renderMarkdown(`### Backup\n\n${fence(flowchart)}\n\nAfter the diagram.`);
+
+    const image = await screen.findByRole("img", { name: "Backup timeline" });
+    expect(image.getAttribute("src")).toBe(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`);
+    expect(image.getAttribute("width")).toBe("320");
+    expect(container.querySelector("pre, svg")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Backup" })).toBeTruthy();
+    expect(screen.getByText("After the diagram.")).toBeTruthy();
+    expect(mermaid.render).toHaveBeenCalledWith(expect.any(String), `${flowchart}\n`, expect.any(HTMLElement));
+  });
+
+  it("waits until the message settles before rendering", async () => {
+    mermaid.render.mockResolvedValueOnce({ svg });
+    const source = fence(`${flowchart} --> C[Streaming]`);
+    const view = renderMarkdown(source, true);
+    expect(view.container.querySelector("pre code")?.textContent).toContain(flowchart);
+    expect(mermaid.render).not.toHaveBeenCalled();
+
+    view.rerender(<AgentMarkdown>{source}</AgentMarkdown>);
+    await screen.findByRole("img", { name: "Backup timeline" });
+    expect(mermaid.render).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps invalid Mermaid readable and continues drawing other blocks", async () => {
+    mermaid.render.mockRejectedValueOnce(new Error("Invalid Mermaid")).mockResolvedValueOnce({ svg });
+    const { container } = renderMarkdown(`${fence("invalid diagram")}\n\n${fence(`${flowchart} --> C[Next]`)}`);
+
+    await screen.findByRole("img", { name: "Backup timeline" });
+    expect(container.querySelector("pre code")?.textContent).toContain("invalid diagram");
+    expect(mermaid.render).toHaveBeenCalledTimes(2);
+  });
+
+  it("queues only nearby blocks, skips blocks that leave while waiting, and draws serially", async () => {
+    type OnIntersection = (entries: Array<{ isIntersecting: boolean }>) => void;
+    const observers: OnIntersection[] = [];
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(callback: OnIntersection) { observers.push(callback); }
+      observe() {}
+      disconnect() {}
+    });
+    const intersect = (index: number, isIntersecting: boolean) => {
+      act(() => observers[index]([{ isIntersecting }]));
+    };
+    let finishFirst!: (result: { svg: string }) => void;
+    const first = new Promise<{ svg: string }>((resolve) => { finishFirst = resolve; });
+    const reports = ["Offscreen", "First", "Leaves", "Stays"].map((label) => `${flowchart} --> C[${label}]`);
+    mermaid.render.mockReturnValueOnce(first).mockResolvedValueOnce({ svg });
+    const { container } = renderMarkdown(reports.map(fence).join("\n\n"));
+
+    intersect(0, false);
+    expect(mermaid.initialize).not.toHaveBeenCalled();
+    expect(container.querySelectorAll("pre")).toHaveLength(4);
+
+    intersect(1, true);
+    await waitFor(() => expect(mermaid.render).toHaveBeenCalledTimes(1));
+    intersect(2, true);
+    intersect(3, true);
+    intersect(2, false);
+    expect(mermaid.initialize).toHaveBeenCalledTimes(1);
+    finishFirst({ svg });
+
+    await waitFor(() => expect(screen.getAllByRole("img")).toHaveLength(2));
+    expect(mermaid.render.mock.calls.map(([, source]) => source)).toEqual([
+      `${reports[1]}\n`,
+      `${reports[3]}\n`,
+    ]);
+    expect(container.querySelectorAll("pre")).toHaveLength(2);
+  });
+
+  it("shares pending drawings across blocks and reuses the completed SVG after remount", async () => {
+    let finish!: (result: { svg: string }) => void;
+    mermaid.render.mockReturnValueOnce(new Promise<{ svg: string }>((resolve) => { finish = resolve; }));
+    const source = fence(`${flowchart} --> C[Duplicate]`);
+    const first = renderMarkdown(source);
+    const second = renderMarkdown(source);
+    await waitFor(() => expect(mermaid.render).toHaveBeenCalledTimes(1));
+
+    first.unmount();
+    finish({ svg });
+    const image = await screen.findByRole("img", { name: "Backup timeline" });
+    second.unmount();
+
+    renderMarkdown(source);
+    const cached = await screen.findByRole("img", { name: "Backup timeline" });
+    expect(cached.getAttribute("src")).toBe(image.getAttribute("src"));
+    expect(mermaid.render).toHaveBeenCalledTimes(1);
+  });
+
+  it("keys the cache by effective theme colors and reuses the original theme when restored", async () => {
+    const source = fence(`${flowchart} --> C[Theme]`);
+    mermaid.render.mockResolvedValueOnce({ svg }).mockResolvedValueOnce({
+      svg: svg.replace("Backup timeline", "New accent"),
+    });
+    renderMarkdown(source);
+    await screen.findByRole("img", { name: "Backup timeline" });
+
+    const style = document.documentElement.style;
+    const accent = style.getPropertyValue("--color-accent");
+    const priority = style.getPropertyPriority("--color-accent");
+    try {
+      style.setProperty("--color-accent", "#fa6014");
+      await screen.findByRole("img", { name: "New accent" });
+    } finally {
+      style.setProperty("--color-accent", accent, priority);
+    }
+
+    await screen.findByRole("img", { name: "Backup timeline" });
+    expect(mermaid.render).toHaveBeenCalledTimes(2);
+  });
+});
 
 // Only network URLs can act as exfiltration beacons — everything else
 // (app schemes, data URIs, workspace paths) must keep loading directly.

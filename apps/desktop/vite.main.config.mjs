@@ -223,6 +223,9 @@ export default defineConfig(({ command }) => {
         const srcDir = '../../packages/backend/assets/atlas-covers';
         if (!existsSync(srcDir)) throw new Error(`Atlas cover images are missing: ${srcDir}`);
         cpSync(srcDir, '.vite/build/atlas-covers', { recursive: true });
+        const artDir = '../../packages/backend/assets/home-card-style';
+        if (!existsSync(artDir)) throw new Error(`Home Card style references are missing: ${artDir}`);
+        cpSync(artDir, '.vite/build/home-card-style', { recursive: true });
       }
     }
   ],

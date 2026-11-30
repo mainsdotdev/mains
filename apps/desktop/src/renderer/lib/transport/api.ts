@@ -30,7 +30,14 @@ function method<F extends AsyncFn>(channel: string): F {
 }
 
 export const appApi = {
+  pulse: {
+    webhookSettings: method<typeof window.api.pulse.webhookSettings>(CHANNELS.pulse.webhookSettings),
+    configureWebhook: method<typeof window.api.pulse.configureWebhook>(CHANNELS.pulse.configureWebhook),
+    sendWebhookTest: method<typeof window.api.pulse.sendWebhookTest>(CHANNELS.pulse.sendWebhookTest),
+  },
   bridge: {
+    storageOverview: method<typeof window.api.bridge.storageOverview>(CHANNELS.bridge.storageOverview),
+    deleteStorageRun: method<typeof window.api.bridge.deleteStorageRun>(CHANNELS.bridge.deleteStorageRun),
     signIn: method<typeof window.api.bridge.signIn>(CHANNELS.bridge.signIn),
     signOut: method<typeof window.api.bridge.signOut>(CHANNELS.bridge.signOut),
     setProjectLocalOnly: method<typeof window.api.bridge.setProjectLocalOnly>(CHANNELS.bridge.setProjectLocalOnly),
@@ -56,6 +63,8 @@ export const appApi = {
   },
   runs: {
     getHistory: method<typeof window.api.runs.getHistory>(CHANNELS.runs.getHistory),
+    previewHandoff: method<typeof window.api.runs.previewHandoff>(CHANNELS.runs.previewHandoff),
+    startHandoff: method<typeof window.api.runs.startHandoff>(CHANNELS.runs.startHandoff),
     getById: method<typeof window.api.runs.getById>(CHANNELS.runs.getById),
     getByWorkspace: method<typeof window.api.runs.getByWorkspace>(
       CHANNELS.runs.getByWorkspace,

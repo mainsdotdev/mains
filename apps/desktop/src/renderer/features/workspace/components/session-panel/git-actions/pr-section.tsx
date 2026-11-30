@@ -29,6 +29,16 @@ import { useOpenPullRequest } from "@/features/pull-requests/hooks/use-open-pull
 
 const PR_VIEW_TRANSITION_NAME = "pr-editor";
 
+interface PrViewTransition {
+  finished: Promise<void>;
+  skipTransition(): void;
+}
+
+// Declare the optional browser API for editors with older DOM typings.
+type TransitionDocument = Document & {
+  startViewTransition?: (update: () => void) => PrViewTransition;
+};
+
 /**
  * Open a pull request from the checked-out branch. Offered only when the repo
  * has a remote; the Publish section takes this slot when it doesn't.
@@ -73,7 +83,7 @@ export function PrSection({
   const sendingRef = useRef(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const expandButtonRef = useRef<HTMLButtonElement>(null);
-  const viewTransitionRef = useRef<ViewTransition | null>(null);
+  const viewTransitionRef = useRef<PrViewTransition | null>(null);
   const editorRestoredRef = useRef(true);
   /**
    * The base picked in this form. Empty means "whatever the workspace resolves
@@ -215,13 +225,14 @@ export function PrSection({
       viewTransitionRef.current?.skipTransition();
       editorRestoredRef.current = !open;
       const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-      if (typeof document.startViewTransition !== "function" || reducedMotion) {
+      const transitionDocument = document as TransitionDocument;
+      if (typeof transitionDocument.startViewTransition !== "function" || reducedMotion) {
         setEditorOpen(open);
         onEditorOpenChange(open, false);
         return;
       }
 
-      const transition = document.startViewTransition(() => {
+      const transition = transitionDocument.startViewTransition(() => {
         flushSync(() => {
           setEditorOpen(open);
           onEditorOpenChange(open, true);
@@ -288,6 +299,7 @@ export function PrSection({
         </div>
         <Select
           value={base}
+          animationDirection="down"
           options={baseOptions}
           onChange={setPickedBase}
           disabled={busy || generatingPr}
@@ -384,7 +396,7 @@ export function PrSection({
         initialFocusRef={titleInputRef}
         returnFocusRef={expandButtonRef}
         motion={
-          typeof document.startViewTransition === "function" ||
+          typeof (document as TransitionDocument).startViewTransition === "function" ||
           window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
             ? "none"
             : "command"
@@ -414,7 +426,7 @@ export function PrSection({
           <div className="ml-auto flex items-center gap-2">
 
             <Button
-              variant="submit"
+              variant="primary"
               onClick={handleCreatePr}
               disabled={busy || generatingPr}
               isLoading={pending === "pr"}

@@ -152,6 +152,7 @@ describe("workspace reviewed files", () => {
     query.currentData = { diffText: "", files: ["missing.bin"] };
     const { view } = setup();
     render(view());
-    expect((screen.getByRole("checkbox", { name: "Reviewed missing.bin" }) as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole("checkbox", { name: "Review unavailable for missing.bin" }) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByText("Review unavailable")).toBeTruthy();
   });
 });

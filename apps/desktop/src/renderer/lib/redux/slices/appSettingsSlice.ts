@@ -2,6 +2,7 @@ import { createSlice, PayloadAction } from "@reduxjs/toolkit";
 import {
   SIDEBAR_WIDTH_DEFAULT,
   PANEL_WIDTH_DEFAULT,
+  ASSISTANT_INFO_PANEL_WIDTH_DEFAULT,
   BROWSER_PANEL_WIDTH_DEFAULT,
   DOC_VIEWER_PANEL_WIDTH_DEFAULT,
   TASKS_DETAIL_WIDTH_DEFAULT,
@@ -24,6 +25,7 @@ import { isNewRunTab } from "@/features/workspace/lib/repo-utils";
 import { openNewRunTab, setActiveTab } from "./workspaceSlice";
 import { isWorkspaceDraftOwnerKey, runOwnerKey, workspaceBrowserExpansionKey } from "../../../../shared/ui-state-keys";
 import type { McpAppEntrypoint } from "@mains/contracts/mcp-apps";
+import type { ModeId } from "@mains/contracts/modes";
 import { normalizeMcpAppPins, MAX_PINNED_MCP_APPS } from "@/lib/mcp-app-extensions";
 
 /** The document currently shown in the document viewer panel. */
@@ -100,6 +102,8 @@ export interface AppSettingsState {
   sidebarWidth: number;
   /** Right panel width in pixels. Mirrored onto `--panel-width`. */
   rightPanelWidth: number;
+  /** Independent width of the assistant information panel. */
+  assistantInfoPanelWidth: number;
   /** Embedded browser panel width in pixels. Mirrored onto `--browser-panel-width`. */
   browserPanelWidth: number;
   /** Whether the in-app document viewer panel is open. */
@@ -114,6 +118,8 @@ export interface AppSettingsState {
   theme: ThemePreference;
   /** App themes — the default and per-provider overrides (`lib/app-themes.ts`). */
   appTheme: AppThemeSettings;
+  /** App-wide surface highlights and backdrop blur. */
+  glassEffects: boolean;
   /** Root font size in pixels. Rescales every rem-based dimension. */
   interfaceFontSize: number;
   /** Code / diff font size in pixels. Absolute so it never scales twice. */
@@ -128,6 +134,7 @@ export interface AppSettingsState {
   workspaceListGrouping: WorkspaceGrouping;
   /** Optional project/chat sidebar; workspace navigation remains the default. */
   developerSidebarView: DeveloperSidebarView;
+  preferredSpaceModes: Record<string, ModeId>;
   /** Which origins the sidebar workspace list includes. */
   workspaceListSources: WorkspaceListSources;
   /** Which origins the chat sidebar includes. Independent of the workspace list. */
@@ -155,6 +162,7 @@ const initialState: AppSettingsState = {
   onboardingCompleted: false,
   sidebarWidth: SIDEBAR_WIDTH_DEFAULT,
   rightPanelWidth: PANEL_WIDTH_DEFAULT,
+  assistantInfoPanelWidth: ASSISTANT_INFO_PANEL_WIDTH_DEFAULT,
   browserPanelWidth: BROWSER_PANEL_WIDTH_DEFAULT,
   documentViewerOpen: false,
   documentViewerWidth: DOC_VIEWER_PANEL_WIDTH_DEFAULT,
@@ -162,6 +170,7 @@ const initialState: AppSettingsState = {
   tasksDetailWidth: TASKS_DETAIL_WIDTH_DEFAULT,
   theme: "system",
   appTheme: DEFAULT_APP_THEME_SETTINGS,
+  glassEffects: false,
   interfaceFontSize: DEFAULT_INTERFACE_FONT_SIZE,
   codeFontSize: DEFAULT_CODE_FONT_SIZE,
   uiFontFamily: "",
@@ -169,6 +178,7 @@ const initialState: AppSettingsState = {
   bottomTerminalOpen: false,
   workspaceListGrouping: "project",
   developerSidebarView: "workspaces",
+  preferredSpaceModes: {},
   workspaceListSources: DEFAULT_WORKSPACE_LIST_SOURCES,
   chatListSources: DEFAULT_WORKSPACE_LIST_SOURCES,
   workspaceGroupExpanded: {},
@@ -180,6 +190,9 @@ const appSettingsSlice = createSlice({
   name: "appSettings",
   initialState,
   reducers: {
+    setPreferredSpaceMode: (state, action: PayloadAction<{ key: string; mode: ModeId }>) => {
+      state.preferredSpaceModes[action.payload.key] = action.payload.mode;
+    },
     setDeveloperSidebarView: (state, action: PayloadAction<DeveloperSidebarView>) => {
       state.developerSidebarView = action.payload;
     },
@@ -312,6 +325,9 @@ const appSettingsSlice = createSlice({
     setRightPanelWidth: (state, action: PayloadAction<number>) => {
       state.rightPanelWidth = action.payload;
     },
+    setAssistantInfoPanelWidth: (state, action: PayloadAction<number>) => {
+      state.assistantInfoPanelWidth = action.payload;
+    },
     setBrowserPanelWidth: (state, action: PayloadAction<number>) => {
       state.browserPanelWidth = action.payload;
     },
@@ -335,6 +351,9 @@ const appSettingsSlice = createSlice({
     },
     setThemeChoice: (state, action: PayloadAction<ThemeChoiceChange>) => {
       state.appTheme = applyThemeChoice(state.appTheme, action.payload);
+    },
+    setGlassEffects: (state, action: PayloadAction<boolean>) => {
+      state.glassEffects = action.payload;
     },
     setInterfaceFontSize: (state, action: PayloadAction<number>) => {
       state.interfaceFontSize = clampInterfaceFontSize(action.payload);
@@ -443,6 +462,7 @@ const appSettingsSlice = createSlice({
 });
 
 export const {
+  setPreferredSpaceMode,
   setDeveloperSidebarView,
   setRightPaneContextKey,
   transferRightPaneContext,
@@ -457,6 +477,7 @@ export const {
   setOnboardingCompleted,
   setSidebarWidth,
   setRightPanelWidth,
+  setAssistantInfoPanelWidth,
   setBrowserPanelWidth,
   setDocumentViewerOpen,
   setDocumentViewerPanelWidth,
@@ -464,6 +485,7 @@ export const {
   setDocumentViewerDoc,
   setTheme,
   setThemeChoice,
+  setGlassEffects,
   setInterfaceFontSize,
   setCodeFontSize,
   setFontFamily,

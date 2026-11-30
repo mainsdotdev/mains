@@ -21,6 +21,34 @@ function baseEvents(): RunEvent[] {
 }
 
 describe("groupEvents", () => {
+  const browserCall = ev({ id: "browser", type: "tool_call", content: "mcp__cua_repl__js: {}" });
+  const browserComplete = ev({ id: "browser-complete", content: '::browser-complete{title="Paused for a sign-in code"}',
+    metadata: { kind: "report", source: "agent_message", messagePhase: "commentary" } });
+
+  it("folds a completed browser marker into its tool group without showing its live prefix", () => {
+    const shell = ev({ id: "shell", type: "tool_call", content: "Bash: {}" });
+    const preview = ev({ id: "preview", content: "::brow", metadata: { kind: "report", source: "agent_message_streaming", streaming: true } });
+    const live = groupEvents([browserCall, shell, preview], "codex");
+    const complete = reconcileEventGroups(live, groupEvents([browserCall, shell, browserComplete], "codex"));
+
+    expect(live).toHaveLength(1);
+    expect(live[0].browserActivityTitle).toBeUndefined();
+    expect(complete).toHaveLength(1);
+    expect(complete[0]).toMatchObject({ id: live[0].id, events: [browserCall, shell], browserActivityTitle: "Paused for a sign-in code" });
+  });
+
+  it("keeps unpaired titles at their own turn and preserves marker examples and other providers' prose", () => {
+    const prompt = ev({ id: "prompt", metadata: { kind: "user-prompt" } });
+    const example = { ...browserComplete, id: "example", content: `\`\`\`md\n${browserComplete.content}\n\`\`\`` };
+    const final = { ...browserComplete, id: "final", metadata: { ...browserComplete.metadata, messagePhase: "final_answer" } };
+    const groups = groupEvents([browserCall, prompt, browserComplete, example, final], "codex");
+
+    expect(groups[0].browserActivityTitle).toBeUndefined();
+    expect(groups[2]).toMatchObject({ type: "browser_activity", browserActivityTitle: "Paused for a sign-in code" });
+    expect(groups.slice(3).map((group) => group.events[0].content)).toEqual([example.content, final.content]);
+    expect(groupEvents([browserComplete], "claude_code")[0]).toMatchObject({ type: "response", events: [browserComplete] });
+  });
+
   it("keeps one stable status row when a native review completes or replays", () => {
     const start = ev({ id: "review-start", type: "log", content: "Codex is reviewing the action", metadata: {
       source: "codex_runtime_status", statusId: "review:1", kind: "review", phase: "start", level: "info",
@@ -87,10 +115,27 @@ describe("groupEvents", () => {
       .toBe("response-artifact-44");
   });
 
+  it("keeps image inspections with surrounding tool calls in chronological order", () => {
+    const view = (id: string, path: string) => ev({ id, type: "tool_call", content: `ImageView: ${JSON.stringify({ path })}`,
+      metadata: { codexItemType: "imageView", input: { path } } });
+    const groups = groupEvents([
+      ev({ id: "capture", type: "tool_call", content: "Bash: capture" }),
+      view("view-1", "/out/first.png"),
+      ev({ id: "first-preview", metadata: { kind: "image", path: "/out/first.png" } }),
+      ev({ id: "edit", type: "tool_call", content: "Edit: view.ts" }),
+      view("view-2", "/out/second.png"),
+      ev({ id: "verify", type: "tool_call", content: "Bash: verify" }),
+    ]);
+
+    expect(groups.map((group) => group.type)).toEqual(["tool_calls"]);
+    expect(groups[0].events.map((event) => event.id)).toEqual(["capture", "view-1", "edit", "view-2", "verify"]);
+  });
+
   it("restores legacy imageView logs as tool calls and hides their large preview artifacts", () => {
     const firstPage = "/runs/work/tmp/pdfs/page-1.png";
     const secondPage = "/runs/work/tmp/pdfs/page-2.png";
     const events = [
+      ev({ id: "render", type: "tool_call", content: "Bash: render pages" }),
       ev({ id: "log-1", type: "log", content: `[codex:item:imageView] ${JSON.stringify({ type: "imageView", id: "view-1", path: firstPage })}`, metadata: { kind: "log", level: "info" } }),
       ev({ id: "image-1", metadata: { kind: "image", path: firstPage } }),
       ev({ id: "log-2", type: "log", content: `[codex:item:imageView] ${JSON.stringify({ type: "imageView", id: "view-2", path: secondPage })}`, metadata: { kind: "log", level: "info" } }),
@@ -100,12 +145,12 @@ describe("groupEvents", () => {
 
     const groups = groupEvents(events);
     expect(groups.map((group) => group.type)).toEqual(["tool_calls", "response"]);
-    expect(groups[0].events).toHaveLength(2);
-    expect(groups[0].events[0]).toMatchObject({
+    expect(groups[0].events).toHaveLength(3);
+    expect(groups[0].events[1]).toMatchObject({
       type: "tool_call",
       metadata: { toolName: "ImageView", input: { path: firstPage } },
     });
-    expect(groups[0].events[1].metadata?.input).toEqual({ path: secondPage });
+    expect(groups[0].events[2].metadata?.input).toEqual({ path: secondPage });
     expect(groups.flatMap((group) => group.events).some((event) => event.metadata?.kind === "image"))
       .toBe(false);
   });

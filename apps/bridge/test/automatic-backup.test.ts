@@ -8,10 +8,10 @@ import { promisify } from "node:util";
 import { DatabaseSync } from "node:sqlite";
 import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { backupFile, loadOperationsTarget, sha256 } from "../scripts/operations-lib";
-import { backupKeyPair, backupLease, backupRoot, captureAccount, checkFreshness, downloadSnapshot, listObjects, pruneSnapshots, publishSnapshot,
-  seal, storeSealed, unseal, type AutomaticManifest } from "../scripts/automatic-backup-lib";
+import { backupKeyPair, backupLease, backupRoot, captureAccount, checkFreshness, downloadSnapshot, listObjects, pruneSnapshots, publishSnapshot, r2Request,
+  seal, storeSealed, unseal, type AutomaticManifest, type SnapshotIndex } from "../scripts/automatic-backup-lib";
 import { createHubBackup, type HubSnapshot } from "../src/hub-backup";
 import { runBackup, restoreLocal } from "../scripts/automatic-backup";
 
@@ -143,7 +143,7 @@ it("exports real paginated hub state without writes; restores tombstones, sequen
   await restore("initialize", [snapshot]);
   for (const page of capture.pages) await restore("page", [page.table, JSON.parse(source.get(page.path)!)]);
   const expectedRows = capture.pages.reduce((sum, page) => sum + JSON.parse(source.get(page.path)!).rows.length, 0);
-  expect(await restore("finish", [snapshot])).toMatchObject({ tables: 25, rows: expectedRows });
+  expect(await restore("finish", [snapshot])).toMatchObject({ tables: 27, rows: expectedRows });
   const pulled = await restore("pull", ["account", 0]);
   expect(pulled.records).toHaveLength(91); expect(pulled.next).toBe(91);
   expect(pulled.records.at(-1).envelope.header.op).toBe("delete");
@@ -153,8 +153,10 @@ it("exports real paginated hub state without writes; restores tombstones, sequen
   // Earlier backup schema fixtures have no cleanup queue/indexes or
   // triggers. Restore those bytes into a separate empty hub and let normal
   // initialization seed resumable legacy work without changing user data.
-  const legacy: HubSnapshot = { ...snapshot, tables: snapshot.tables.filter((table) => !["compaction_jobs", "blob_uploads", "write_budget"].includes(table)),
-    schema: snapshot.schema.filter((entry) => !["compaction_jobs", "blob_uploads", "write_budget"].includes(entry.tbl_name) && !entry.sql.includes("compaction_jobs") &&
+  const legacyTables = ["compaction_jobs", "blob_uploads", "write_budget", "blob_quota_refs", "blob_quota_state"];
+  const legacy: HubSnapshot = { ...snapshot, tables: snapshot.tables.filter((table) => !legacyTables.includes(table)),
+    schema: snapshot.schema.filter((entry) => !legacyTables.includes(entry.tbl_name) && !entry.sql.includes("compaction_jobs") &&
+      !entry.sql.includes("blob_quota_") &&
       !["log_register_seq", "latest_retention"].includes(entry.name)) };
   const oldRestore = (action: string, args: unknown[]) => call("recovery", { account: "legacy", action, args });
   await oldRestore("initialize", [legacy]);
@@ -162,8 +164,9 @@ it("exports real paginated hub state without writes; restores tombstones, sequen
   expect(await oldRestore("finish", [legacy])).toMatchObject({ tables: 22 });
   expect(await oldRestore("pull", ["account", 0])).toEqual(pulled);
   expect(await oldRestore("push", ["A", "account", [record(4)]])).toMatchObject({ results: [{ deleted: { header: { op: "delete" } } }] });
-  const previous: HubSnapshot = { ...snapshot, tables: snapshot.tables.filter((table) => !["blob_uploads", "write_budget"].includes(table)),
-    schema: snapshot.schema.filter((entry) => !["blob_uploads", "write_budget"].includes(entry.tbl_name)) };
+  const previousTables = ["blob_uploads", "write_budget", "blob_quota_refs", "blob_quota_state"];
+  const previous: HubSnapshot = { ...snapshot, tables: snapshot.tables.filter((table) => !previousTables.includes(table)),
+    schema: snapshot.schema.filter((entry) => !previousTables.includes(entry.tbl_name) && !entry.sql.includes("blob_quota_")) };
   const previousRestore = (action: string, args: unknown[]) => call("recovery", { account: "previous", action, args });
   await previousRestore("initialize", [previous]);
   for (const page of capture.pages.filter((page) => previous.tables.includes(page.table))) await previousRestore("page", [page.table, JSON.parse(source.get(page.path)!)]);
@@ -227,16 +230,21 @@ it("never accepts writes during bookmark-based resumption, including a write rac
     return { bookmark: `local-${changes}` };
   } };
   const source = new Map<string, string>();
+  const retryDelays: number[] = [];
+  const waitBeforeRetry = async (milliseconds: number) => { retryDelays.push(milliseconds); };
   const capture = await captureAccount(durable, "fixture", async (path, bytes) => {
     source.set(path, bytes);
     if (!restarted) { restarted = true; await call("hub", { account: "fixture", method: "restartBackupSession" }); }
-  }, "hub/0");
+  }, "hub/0", waitBeforeRetry);
   expect(capture.snapshot).toContain("/1/");
+  expect(retryDelays).toEqual([15_000]);
   expect(capture.pages.filter((page) => page.table === "log").flatMap((page) => JSON.parse(source.get(page.path)!).rows)).toHaveLength(1);
   let i = 2;
+  retryDelays.length = 0;
   await expect(captureAccount(durable, "fixture", async () => {
     await call("hub", { account: "fixture", method: "seed", args: [[record(i++)]] });
-  }, "hub/1")).rejects.toThrow(/three backup attempts/);
+  }, "hub/1", waitBeforeRetry)).rejects.toThrow(/three backup attempts/);
+  expect(retryDelays).toEqual([15_000, 45_000]);
   await expect(captureAccount({ ...ops, checkpoint: async () => { throw new Error("PITR unavailable"); } }, "fixture", async () => {}, "hub/2")).rejects.toThrow(/PITR unavailable/);
 });
 
@@ -307,16 +315,31 @@ it("retains shared objects for newer backups, removes expired unreferenced data,
   const base: AutomaticManifest = { version: 2, target, startedAt: old, completedAt: old, files: [], accounts: [] };
   const oldKey = await publishSnapshot(bucket, root, pair.publicKey, base, [shared.receipt, obsolete.receipt]);
   const freshKey = await publishSnapshot(bucket, root, pair.publicKey, { ...base, startedAt: fresh, completedAt: fresh }, [shared.receipt]);
+  const newerKey = await publishSnapshot(bucket, root, pair.publicKey, { ...base, completedAt: new Date(now).toISOString() }, [shared.receipt]);
+  const newerIndex = await (await bucket.get(newerKey))!.text();
+  const conflictingIndex = JSON.parse(newerIndex) as SnapshotIndex;
+  conflictingIndex.objects[0].sha256 = sha256("conflicting checksum");
+  await bucket.put(newerKey, JSON.stringify(conflictingIndex));
+  await expect(pruneSnapshots(bucket, root, now + 3 * 86_400_000)).rejects.toThrow(/references disagree/);
+  expect(await bucket.head(oldKey)).not.toBeNull();
+  expect(await bucket.head(obsolete.receipt.key)).not.toBeNull();
+  await bucket.put(newerKey, newerIndex);
   await bucket.put("v1/production/unrelated", "untouched");
+  const measuredBucket = { list: vi.fn(bucket.list.bind(bucket)), get: bucket.get.bind(bucket),
+    delete: vi.fn(bucket.delete.bind(bucket)), head: vi.fn(bucket.head.bind(bucket)) };
   // Age the pool only for the retention simulation; the freshest snapshot is
   // always retained even when the scheduler has stopped for over 35 days.
-  expect((await pruneSnapshots(bucket, root, now + 3 * 86_400_000)).deletedObjects).toBeGreaterThan(0);
-  expect(await bucket.head(oldKey)).toBeNull(); expect(await bucket.head(freshKey)).not.toBeNull();
+  expect((await pruneSnapshots(measuredBucket, root, now + 3 * 86_400_000)).deletedObjects).toBeGreaterThan(0);
+  expect(measuredBucket.list.mock.calls.filter(([options]) => options?.prefix === `${root}/objects/`)).toHaveLength(1);
+  expect(measuredBucket.head).not.toHaveBeenCalled();
+  expect(measuredBucket.delete.mock.calls[0][0]).toEqual([oldKey]);
+  expect(measuredBucket.delete.mock.calls[1][0]).toContain(obsolete.receipt.key);
+  expect(await bucket.head(oldKey)).toBeNull(); expect(await bucket.head(freshKey)).not.toBeNull(); expect(await bucket.head(newerKey)).not.toBeNull();
   expect(await bucket.head(shared.receipt.key)).not.toBeNull(); expect(await bucket.head(obsolete.receipt.key)).toBeNull();
   expect(await bucket.head("v1/production/unrelated")).not.toBeNull();
   await pruneSnapshots(bucket, root, now + 100 * 86_400_000);
-  expect(await bucket.head(freshKey)).not.toBeNull(); expect(await bucket.head(shared.receipt.key)).not.toBeNull();
-  await expect(checkFreshness(bucket, root, now + 3 * 86_400_000)).rejects.toThrow(/stale/);
+  expect(await bucket.head(freshKey)).toBeNull(); expect(await bucket.head(newerKey)).not.toBeNull(); expect(await bucket.head(shared.receipt.key)).not.toBeNull();
+  await expect(checkFreshness(bucket, root, now + 3 * 86_400_000)).rejects.toThrow(/last completed .*72\.00h old \(limit 36h\)/);
   await bucket.put(`${root}/snapshots/bad.json`, "{}");
   await expect(pruneSnapshots(bucket, root)).rejects.toThrow(/retention stopped/);
   expect(await bucket.head(shared.receipt.key)).not.toBeNull();
@@ -334,6 +357,18 @@ it("serializes manual and scheduled jobs and never publishes success for an inte
   await expect(checkFreshness(bucket, root)).rejects.toThrow(/missing/);
 });
 
+it("retries transient R2 reads and reports a safe diagnostic for failed mutations", async () => {
+  const providerError = new Error("response.statusCode = 500 with a sensitive diagnostic");
+  const list = vi.fn()
+    .mockRejectedValueOnce(providerError)
+    .mockResolvedValueOnce({ objects: [], truncated: false });
+  await expect(listObjects({ list }, "backup-prefix")).resolves.toEqual([]);
+  expect(list).toHaveBeenCalledTimes(2);
+  const put = vi.fn().mockRejectedValue(providerError);
+  await expect(r2Request("BACKUPS PUT", put)).rejects.toThrow(/^BACKUPS PUT failed \(HTTP 500, attempts=1\)$/);
+  expect(put).toHaveBeenCalledTimes(1);
+});
+
 it("runs two complete daily jobs locally, reads unchanged source objects once, and refuses a missing referenced file", async () => {
   const { mf, call, ops, bucket } = await runtime(), pair = backupKeyPair(), target = await loadOperationsTarget("staging"), root = backupRoot(target, pair.publicKey);
   const source = await mf.getR2Bucket("BLOBS", "hub"), archive = await mf.getR2Bucket("BLOB_ARCHIVE", "hub");
@@ -349,8 +384,18 @@ it("runs two complete daily jobs locally, reads unchanged source objects once, a
     } });
   };
   const backupReads = new Map<string, number>();
-  const backupsProxy = { list: (...args: any[]) => (bucket.list as any)(...args), head: (...args: any[]) => (bucket.head as any)(...args),
-    put: (...args: any[]) => (bucket.put as any)(...args), delete: (...args: any[]) => (bucket.delete as any)(...args),
+  let failRetention = false, retentionStarted = false;
+  const backupsProxy = {
+    list: async (options?: Parameters<typeof bucket.list>[0]) => {
+      if (failRetention && retentionStarted) throw Object.assign(new Error("sensitive provider details"), { status: 403 });
+      return bucket.list(options);
+    },
+    head: vi.fn(bucket.head.bind(bucket)),
+    put: (key: string, ...args: any[]) => {
+      if (failRetention && key.startsWith(`${root}/snapshots/`)) retentionStarted = true;
+      return (bucket.put as any)(key, ...args);
+    },
+    delete: (...args: any[]) => (bucket.delete as any)(...args),
     get: async (key: string) => { backupReads.set(key, (backupReads.get(key) ?? 0) + 1); return singleTransfer(await bucket.get(key)); } };
   const sourceProxy = { list: (...args: any[]) => (source.list as any)(...args), head: (...args: any[]) => (source.head as any)(...args),
     get: async (...args: any[]) => { gets++; return singleTransfer(await (source.get as any)(...args)); } };
@@ -370,7 +415,9 @@ it("runs two complete daily jobs locally, reads unchanged source objects once, a
   await runBackup(target, pair.publicKey, join(base, "first"), dependencies);
   await runBackup(target, pair.publicKey, join(base, "second"), dependencies);
   expect(gets).toBe(1);
-  expect(backupReads.get(`${root}/objects/${sha256(`r2:BLOBS:opaque/attachment/0:${original!.etag}`)}`)).toBe(1);
+  const backedUpChunk = `${root}/objects/${sha256(`r2:BLOBS:opaque/attachment/0:${original!.etag}`)}`;
+  expect(backupReads.get(backedUpChunk)).toBe(1);
+  expect(backupsProxy.head).not.toHaveBeenCalledWith(backedUpChunk);
   expect(await call("hub", { account: "fixture", method: "state" })).toEqual(before);
   expect(await listObjects(bucket, `${root}/snapshots/`)).toHaveLength(2);
   const receipt = JSON.parse(await readFile(join(base, "second", "receipt.json"), "utf8")), restored = await directory();
@@ -378,7 +425,7 @@ it("runs two complete daily jobs locally, reads unchanged source objects once, a
   expect(manifest.accounts).toHaveLength(1);
   expect(await readFile(join(restored, "r2/BLOBS/0.bin"))).toEqual(bytes);
   await source.delete("opaque/attachment/0");
-  await expect(runBackup(target, pair.publicKey, join(base, "missing"), dependencies)).rejects.toThrow(/missing ciphertext/);
+  await expect(runBackup(target, pair.publicKey, join(base, "missing"), dependencies)).rejects.toThrow(/snapshot=unconfirmed.*missing ciphertext/);
   expect(await listObjects(bucket, `${root}/snapshots/`)).toHaveLength(2);
   // A chunk collected after the account's point can be recovered from the
   // deletion archive into its original live key, before that hub is restored.
@@ -389,4 +436,8 @@ it("runs two complete daily jobs locally, reads unchanged source objects once, a
   await backupFile(download, "manifest.json", JSON.stringify(archivedManifest)); await backupFile(download, "public-key.pem", pair.publicKey);
   const drill = join(base, "archived-drill"); await restoreLocal(target, download, drill);
   expect(JSON.parse(await readFile(join(drill, "restore-verification.json"), "utf8"))).toMatchObject({ rehydratedObjects: 1, restoredObjects: 1, remoteWrites: false });
+  failRetention = true;
+  await expect(runBackup(target, pair.publicKey, join(base, "retention-error"), dependencies))
+    .rejects.toThrow(/retention failed .*snapshot=published.*BACKUPS LIST failed \(HTTP 403, attempts=1\)/);
+  expect(await listObjects(bucket, `${root}/snapshots/`)).toHaveLength(4);
 }, 45_000);

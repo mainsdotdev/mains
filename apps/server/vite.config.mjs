@@ -76,6 +76,8 @@ export default defineConfig({
         cpSync(source, path.resolve(import.meta.dirname, ".vite/server/atlas-covers"), {
           recursive: true,
         });
+        const style = path.resolve(import.meta.dirname, "../../packages/backend/assets/home-card-style");
+        cpSync(style, path.resolve(import.meta.dirname, ".vite/server/home-card-style"), { recursive: true });
       },
     },
   ],

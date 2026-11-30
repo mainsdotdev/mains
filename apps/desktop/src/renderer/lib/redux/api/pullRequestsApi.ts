@@ -1,5 +1,6 @@
+import { pullRequestKey, type PrActivityInput, type PrActivityPage, type PrCommitPage, type PrWatch, type SetPrWatchInput } from "@mains/contracts/pull-requests";
 export type { PrRefInput } from "@mains/contracts/pull-requests";
-import type { PrRefInput } from "@mains/contracts/pull-requests";
+import type { PrRefInput, PrRevision } from "@mains/contracts/pull-requests";
 import { baseApi } from "./baseApi";
 import { CHANNELS } from "../../../../shared/ipc-kit/channels";
 
@@ -78,11 +79,17 @@ export interface PrReviewThread {
 }
 
 export interface PrCheck {
+  id: string;
+  url: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
   name: string;
   status: PrCiStatus;
 }
 
 export interface PullRequestDetail extends PullRequestSummary {
+  revision?: PrRevision;
+  commitCount: number;
   body: string;
   mergedAt: string | null;
   mergeable: string;
@@ -105,8 +112,21 @@ export interface PrDiff {
 export const pullRequestDetailTag = (ref: PrRefInput) =>
   ({ type: "PullRequestDetail", id: `${ref.provider ?? "github"}:${ref.owner.toLowerCase()}/${ref.repo.toLowerCase()}#${ref.number}` }) as const;
 
+export const pullRequestWatchTag = (ref: PrRefInput) =>
+  ({ type: "PullRequestWatch", id: pullRequestKey(ref) }) as const;
+
 export const pullRequestsApi = baseApi.injectEndpoints({
   endpoints: (builder) => ({
+    getPrWatch: builder.query<PrWatch | null, PrRefInput>({
+      query: (input) => ({ handler: CHANNELS.pullRequests.getWatch, args: [input] }),
+      providesTags: (_result, _error, input) => [pullRequestWatchTag(input)],
+    }),
+
+    setPrWatch: builder.mutation<PrWatch | null, SetPrWatchInput>({
+      query: (input) => ({ handler: CHANNELS.pullRequests.setWatch, args: [input], timeoutMs: 30_000 }),
+      invalidatesTags: (_result, _error, input) => [pullRequestWatchTag(input)],
+    }),
+
     // Both PR reads are derived from the provider connection: availability is
     // the token check itself, and search is scoped to the repos selected on
     // that connection. Tagging them `Connection` makes connecting, revoking,
@@ -132,6 +152,30 @@ export const pullRequestsApi = baseApi.injectEndpoints({
       query: (input) => ({
         handler: CHANNELS.pullRequests.getDetail,
         args: [input],
+      }),
+      providesTags: (_result, _error, input) => [pullRequestDetailTag(input), "Connection"],
+    }),
+
+    getPrCommits: builder.infiniteQuery<PrCommitPage, PrRefInput, string | null>({
+      infiniteQueryOptions: {
+        initialPageParam: null,
+        getNextPageParam: (last) => last.hasPreviousPage && last.startCursor ? last.startCursor : undefined,
+      },
+      query: ({ queryArg, pageParam }) => ({
+        handler: CHANNELS.pullRequests.getCommits,
+        args: [{ ...queryArg, cursor: pageParam }],
+      }),
+      providesTags: (_result, _error, input) => [pullRequestDetailTag(input), "Connection"],
+    }),
+
+    getPrActivity: builder.infiniteQuery<PrActivityPage, PrActivityInput, string | null>({
+      infiniteQueryOptions: {
+        initialPageParam: null,
+        getNextPageParam: (last) => last.hasPreviousPage && last.startCursor ? last.startCursor : undefined,
+      },
+      query: ({ queryArg, pageParam }) => ({
+        handler: CHANNELS.pullRequests.getActivity,
+        args: [{ ...queryArg, cursor: pageParam }],
       }),
       providesTags: (_result, _error, input) => [pullRequestDetailTag(input), "Connection"],
     }),
@@ -219,10 +263,14 @@ export const pullRequestsApi = baseApi.injectEndpoints({
 });
 
 export const {
+  useGetPrWatchQuery,
+  useSetPrWatchMutation,
   useGetPrAvailabilityQuery,
   useSearchPullRequestsQuery,
   useLazySearchPullRequestsQuery,
   useGetPrDetailQuery,
+  useGetPrCommitsInfiniteQuery,
+  useGetPrActivityInfiniteQuery,
   useGetPrDiffQuery,
   useMergePrMutation,
   useMarkPrReadyMutation,

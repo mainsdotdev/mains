@@ -1,3 +1,8 @@
+import type { Assistant, AssistantOverview } from "@mains/contracts/assistants";
+import type { AtlasPageMention } from "@mains/contracts/atlas";
+import { AssistantAvatar } from "@/features/assistants/components/assistant-avatar";
+import { assistantsReadyForWork } from "@/features/assistants/lib/assistant-ui";
+import { AtlasPageIcon } from "@/features/atlas/components/atlas-page-icon";
 import { ReactNode, RefObject, useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import { Button, DropdownWrapper, Text } from "@/components/ui";
 import { useClickOutside } from "@/hooks/use-click-outside";
@@ -20,12 +25,6 @@ import { isAbsoluteFilePath, isWindowsAbsolutePath } from "@/lib/file-path";
  * "$" narrows to skills only and "#" to issues only.
  */
 export type UnifiedContextTrigger = "@" | "/" | "$" | "#";
-
-/**
- * Optional narrowing on top of the trigger: the toolbar's plugins picker opens
- * the "$" menu restricted to the plugins bucket, with no token in the text.
- */
-export type UnifiedContextBucket = "plugins";
 
 interface FetchState {
   entries: DirEntry[];
@@ -192,6 +191,8 @@ function RowButton({
 }
 
 type FlatRow =
+  | { kind: "assistant"; assistant: Assistant }
+  | { kind: "atlas-page"; page: AtlasPageMention }
   | { kind: "skill"; skill: SkillInfo; bucket: "plugins" | "mac_apps" | "skills" }
   | { kind: "file"; entry: DirEntry; dirPath: string }
   | { kind: "issue"; item: IssueWithEntity }
@@ -201,12 +202,15 @@ interface UnifiedContextDropdownProps {
   isOpen: boolean;
   trigger: UnifiedContextTrigger;
   providerId?: string;
-  /** Restrict the menu to one skill bucket (toolbar-opened pickers). */
-  bucket?: UnifiedContextBucket | null;
   filterText: string;
   workspacePath?: string;
   projectId?: string;
   commands: CommandInfo[];
+  assistantOverview?: Pick<AssistantOverview, "assistants" | "welcomes">;
+  onSelectAssistant?: (assistant: Assistant) => void;
+  atlasPages?: readonly AtlasPageMention[];
+  isLoadingAtlasPages?: boolean;
+  onSelectAtlasPage?: (page: AtlasPageMention) => void;
   skills: SkillInfo[];
   isLoadingSkills?: boolean;
   onSelectCommand: (command: CommandInfo) => void;
@@ -216,8 +220,6 @@ interface UnifiedContextDropdownProps {
   onSelectIssue: (issue: IssueWithEntity) => void;
   onClose: () => void;
   dropdownRef: RefObject<HTMLDivElement | null>;
-  /** A toolbar trigger that opened this menu — clicks on it are not "outside". */
-  triggerRef?: RefObject<HTMLElement | null>;
 }
 
 function buildSections(
@@ -295,12 +297,16 @@ export function UnifiedContextDropdown({
   isOpen,
   trigger,
   providerId,
-  bucket = null,
   filterText,
   workspacePath,
   projectId,
   commands,
   skills,
+  assistantOverview,
+  onSelectAssistant,
+  atlasPages,
+  isLoadingAtlasPages,
+  onSelectAtlasPage,
   isLoadingSkills = false,
   onSelectCommand,
   onSelectSkill,
@@ -309,15 +315,13 @@ export function UnifiedContextDropdown({
   onSelectIssue,
   onClose,
   dropdownRef,
-  triggerRef,
 }: UnifiedContextDropdownProps) {
-  const pluginsOnly = bucket === "plugins";
-  const isCombined = !pluginsOnly && (trigger === "@" || trigger === "/");
-  const wantsSkills = isCombined || trigger === "$" || pluginsOnly;
+  const isCombined = trigger === "@" || trigger === "/";
+  const wantsSkills = isCombined || trigger === "$";
   const wantsFiles = isCombined && Boolean(workspacePath);
-  const wantsIssues = isCombined || (!pluginsOnly && trigger === "#");
+  const wantsIssues = isCombined || trigger === "#";
   const wantsCommands = isCombined;
-  const wantsMacApps = providerId === PROVIDER_IDS.codex && trigger === "@" && !pluginsOnly && filterText.trim().length > 0;
+  const wantsMacApps = providerId === PROVIDER_IDS.codex && trigger === "@" && filterText.trim().length > 0;
 
   const { currentData: mentionableApps = [], isFetching: isSearchingMacApps } = useGetMentionableAppsQuery(filterText, {
     skip: !isOpen || !wantsMacApps,
@@ -329,13 +333,9 @@ export function UnifiedContextDropdown({
     error: null,
   });
 
-  useClickOutside(
-    dropdownRef,
-    () => {
-      if (isOpen) onClose();
-    },
-    triggerRef,
-  );
+  useClickOutside(dropdownRef, () => {
+    if (isOpen) onClose();
+  });
 
   const { dirPath, nameFilter } = useMemo(() => parseFileFilterText(filterText, workspacePath), [filterText, workspacePath]);
 
@@ -501,19 +501,26 @@ export function UnifiedContextDropdown({
   }, [filteredFileEntries, isWorkspaceFileSearch, workspacePath]);
 
   const sections = useMemo(() => {
-    return buildSections(
+    const assistantRows: FlatRow[] = trigger === "@"
+      ? assistantsReadyForWork(assistantOverview)
+        .filter(assistant => `${assistant.name} ${assistant.description}`.toLocaleLowerCase().includes(filterText.toLocaleLowerCase()))
+        .map(assistant => ({ kind: "assistant", assistant }))
+      : [];
+    const pageRows: FlatRow[] = atlasPages?.map((page) => ({ kind: "atlas-page", page })) ?? [];
+    return [...(pageRows.length ? [{ title: "Atlas Pages", rows: pageRows }] : []),
+      ...(assistantRows.length ? [{ title: "Mates", rows: assistantRows }] : []), ...buildSections(
       wantsSkills ? pluginSkills : [],
-      wantsSkills && !pluginsOnly ? [...matchingMacApps, ...macSkills] : [],
-      wantsSkills && !pluginsOnly ? regularSkills : [],
+      wantsSkills ? [...matchingMacApps, ...macSkills] : [],
+      wantsSkills ? regularSkills : [],
       wantsFiles ? sortedFiles : [],
       dirPath,
       wantsFiles,
       wantsIssues ? filteredIssues : [],
       wantsCommands ? filteredCommands : [],
-    );
+    )];
   }, [
+    assistantOverview, atlasPages, trigger, filterText,
     wantsSkills,
-    pluginsOnly,
     pluginSkills,
     macSkills,
     matchingMacApps,
@@ -544,6 +551,14 @@ export function UnifiedContextDropdown({
       const row = flatRows[index];
       if (!row) return;
       switch (row.kind) {
+        case "assistant":
+          onSelectAssistant?.(row.assistant);
+          onClose();
+          break;
+        case "atlas-page":
+          onSelectAtlasPage?.(row.page);
+          onClose();
+          break;
         case "command":
           onSelectCommand(row.command);
           onClose();
@@ -571,7 +586,7 @@ export function UnifiedContextDropdown({
         }
       }
     },
-    [flatRows, onClose, onSelectCommand, onSelectFile, onSelectIssue, onSelectSkill],
+    [flatRows, onSelectAssistant, onSelectAtlasPage, onClose, onSelectCommand, onSelectFile, onSelectIssue, onSelectSkill],
   );
 
   const navigateToDirectory = useCallback(
@@ -598,23 +613,21 @@ export function UnifiedContextDropdown({
 
   const isLoading =
     flatRows.length === 0 &&
-    ((wantsSkills && isLoadingSkills) || (wantsMacApps && isSearchingMacApps
+    (isLoadingAtlasPages || (wantsSkills && isLoadingSkills) || (wantsMacApps && isSearchingMacApps
       ? true
-      : trigger === "$" || pluginsOnly
+      : trigger === "$"
       ? isLoadingSkills
       : trigger === "#"
         ? Boolean(projectId) && isLoadingIssues
         : fetchState.loading || (Boolean(projectId) && isLoadingIssues)));
 
-  const emptyText = pluginsOnly
-    ? "No plugins installed"
-    : trigger === "$"
-      ? "No skills available"
-      : trigger === "#"
-        ? projectId
-          ? "No matching issues"
-          : "No project linked"
-        : "No matches";
+  const emptyText = trigger === "$"
+    ? "No skills available"
+    : trigger === "#"
+      ? projectId
+        ? "No matching issues"
+        : "No project linked"
+      : "No matches";
 
   return (
     <div ref={dropdownRef} >
@@ -679,6 +692,17 @@ export function UnifiedContextDropdown({
                       onHover: () => setActiveIndex(idx),
                       onSelect: () => selectRowAt(idx),
                     };
+                    if (row.kind === "assistant") return <RowButton key={`assistant-${row.assistant.id}`} {...rowProps} ariaLabel={`Call ${row.assistant.name}`}>
+                      <div className="flex items-center gap-2.5"><AssistantAvatar avatar={row.assistant.avatar} seed={row.assistant.id} className="size-7" /><div className="min-w-0"><Text as="div" size="xs" weight="medium">{row.assistant.name}</Text><Text as="div" size="xxs" tone="subtle" className="truncate">{row.assistant.description}</Text></div></div>
+                    </RowButton>;
+                    if (row.kind === "atlas-page") return (
+                      <RowButton key={`atlas-page-${row.page.pageId}`} {...rowProps}>
+                        <div className="flex items-center gap-2">
+                          <AtlasPageIcon icon={row.page.icon} className="size-5" />
+                          <Text as="span" size="xs" weight="medium" className="truncate">{row.page.title}</Text>
+                        </div>
+                      </RowButton>
+                    );
                     if (row.kind === "skill") {
                       const skill = row.skill;
                       const title = skill.displayName || skill.name;

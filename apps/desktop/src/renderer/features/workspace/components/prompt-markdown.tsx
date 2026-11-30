@@ -13,8 +13,16 @@ import { useLocalImageUrl } from "@/hooks/use-local-image-url";
 import { useOpenComposerMention } from "../hooks/use-open-composer-mention";
 import { useOpenFileInEditor } from "../hooks/use-open-file-in-editor";
 import { composerSkillDestination } from "../lib/composer-mention";
+import { AtlasPageIcon } from "@/features/atlas/components/atlas-page-icon";
+import { atlasPageHref, atlasPageMentionToken, type AtlasPageMention } from "@mains/contracts/atlas";
+
+import { AssistantAvatar, assistantMentionTextColor } from "@/features/assistants/components/assistant-avatar";
+import type { AssistantAvatar as Avatar } from "@mains/contracts/assistants";
 
 export interface PromptMarkdownSkill {
+  assistantAvatar?: Avatar;
+  assistantId?: string;
+  token?: string;
   name: string;
   path?: string;
   mentionPath?: string;
@@ -81,7 +89,7 @@ function mentionPattern(skillTokens: string[], filePaths: string[]): RegExp {
   }
   if (appNames.length > 0) {
     parts.push(
-      `(?<app>${appNames.map((name) => name.replace(REGEX_ESC, "\\$&")).join("|")})(?![\\w./-])`,
+      `(?<app>${appNames.map((name) => name.replace(REGEX_ESC, "\\$&")).join("|")})(?![\\w/-]|\\.[\\w./-])`,
     );
   }
   // Code selections precede files because both begin with an absolute path and
@@ -168,6 +176,8 @@ function PromptSkillChip({ skill, onOpen }: {
   const label = skill.displayName || skill.name;
   const tooltip = skill.shortDescription || skill.description || label;
   const clickable = composerSkillDestination(skill) !== null;
+  const color = skill.scope === "assistant" ? assistantMentionTextColor(skill.assistantAvatar)
+    : skill.brandColor ? `color-mix(in srgb, ${skill.brandColor} 60%, var(--color-primary))` : undefined;
   const FallbackIcon = ["plugin", "mac", "mac_app", "computer"].includes((skill.scope || "").toLowerCase()) ? Apps : Sparkles;
   const Chip = clickable ? Button : "span";
 
@@ -175,16 +185,14 @@ function PromptSkillChip({ skill, onOpen }: {
     <Chip
       type={clickable ? "button" : undefined}
       className={`inline-flex align-middle items-center gap-1 mb-0.5 h-6 mx-0.5 rounded-lg text-s font-medium leading-none select-none text-accent hover:decoration-dotted hover:underline ${clickable ? "cursor-pointer focus-visible:ring-2 focus-visible:ring-accent/40" : "cursor-default"}`}
-      style={
-        skill.brandColor
-          ? { color: `color-mix(in srgb, ${skill.brandColor} 60%, var(--color-primary))` }
-          : undefined
-      }
+      style={color ? { color } : undefined}
       title={tooltip}
       onClick={clickable ? () => onOpen(skill.name) : undefined}
     >
-      <span className="inline-flex items-center justify-center size-3.5 shrink-0 rounded-sm overflow-hidden">
-        {iconPath && resolved && !failed ? (
+      <span className={`inline-flex items-center justify-center ${skill.scope === "assistant" ? "size-5" : "size-3.5"} shrink-0 rounded-sm overflow-hidden`}>
+        {skill.scope === "assistant" ? (
+          <AssistantAvatar avatar={skill.assistantAvatar} seed={skill.assistantId ?? skill.name} className="size-5" />
+        ) : iconPath && resolved && !failed ? (
           <img
             src={resolved}
             alt=""
@@ -274,6 +282,7 @@ export function promptMessageMentionsFile(
 interface PromptMarkdownProps {
   children?: string;
   skills?: PromptMarkdownSkill[];
+  atlasPages?: AtlasPageMention[];
   files?: PromptMarkdownFile[];
   providerId?: string;
 }
@@ -281,13 +290,14 @@ interface PromptMarkdownProps {
 export function PromptMarkdown({
   children = "",
   skills = [],
+  atlasPages,
   files = [],
   providerId,
 }: PromptMarkdownProps) {
   const openSkillMention = useOpenComposerMention(skills, providerId);
   const skillsByToken = useMemo(
     () => new Map(skills.map((skill) => [
-      skill.scope === "computer" ? `@${skill.displayName || skill.name}` : `$${skill.name}`,
+      skill.token ?? (skill.scope === "computer" ? `@${skill.displayName || skill.name}` : `$${skill.name}`),
       skill,
     ])),
     [skills],
@@ -296,13 +306,17 @@ export function PromptMarkdown({
     () => new Map(files.map((file) => [file.fullPath, file])),
     [files],
   );
+  const atlasPagesByToken = useMemo(
+    () => new Map(atlasPages?.map((page) => [atlasPageMentionToken(page.pageId), page])),
+    [atlasPages],
+  );
   const contextPlugin = useMemo(
     () =>
       createPromptContextPlugin(
-        Array.from(skillsByToken.keys()).sort((a, b) => b.length - a.length),
+        [...skillsByToken.keys(), ...atlasPagesByToken.keys()].sort((a, b) => b.length - a.length),
         Array.from(filesByPath.keys()).sort((a, b) => b.length - a.length),
       ),
-    [skillsByToken, filesByPath],
+    [skillsByToken, filesByPath, atlasPagesByToken],
   );
   const components = useMemo<Components>(
     () => ({
@@ -310,6 +324,15 @@ export function PromptMarkdown({
       a: ({ href, children: linkChildren }) => {
         const context = parseContextHref(href);
         if (context?.kind === "skill") {
+          const page = atlasPagesByToken.get(context.value);
+          if (page) return (
+            <MarkdownLink href={atlasPageHref(page.pageId)}>
+              <span className="inline-flex align-middle items-center gap-1 mb-0.5 h-6 mx-0.5 rounded-lg text-s font-medium leading-none text-accent">
+                <AtlasPageIcon icon={page.icon} className="size-3.5 text-sm" />
+                <span>{page.title}</span>
+              </span>
+            </MarkdownLink>
+          );
           const skill = skillsByToken.get(context.value);
           if (skill) return <PromptSkillChip skill={skill} onOpen={openSkillMention} />;
         }
@@ -327,7 +350,7 @@ export function PromptMarkdown({
         );
       },
     }),
-    [filesByPath, skillsByToken, openSkillMention],
+    [filesByPath, skillsByToken, atlasPagesByToken, openSkillMention],
   );
 
   return (

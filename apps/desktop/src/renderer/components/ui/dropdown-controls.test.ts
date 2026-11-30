@@ -79,7 +79,7 @@ describe("accessible select and dropdown primitives", () => {
     expect(submenuMarkup).toContain('aria-expanded="false"');
   });
 
-  it("draws a bordered box, not an empty check column, for checkbox items", () => {
+  it("draws a bordered checkbox indicator and exposes its checked state", () => {
     const item = (selected: boolean) =>
       renderToStaticMarkup(
         createElement(
@@ -89,12 +89,14 @@ describe("accessible select and dropdown primitives", () => {
         ),
       );
 
-    expect(item(false)).toContain('role="menuitemcheckbox"');
-    expect(item(false)).toContain("glass-outline");
-    // No hidden check reserving space, and no real input nested in the button.
-    expect(item(false)).not.toContain("opacity-0");
-    expect(item(false)).not.toContain("<input");
-    expect(item(true)).toContain('aria-checked="true"');
-    expect(item(true)).toContain("<svg");
+    const unchecked = item(false);
+    const checked = item(true);
+    expect(unchecked).toContain('role="menuitemcheckbox"');
+    expect(unchecked).toContain('aria-checked="false"');
+    expect(unchecked).toMatch(/<span[^>]+class="[^"]* border /);
+    expect(unchecked).not.toContain("<svg");
+    expect(unchecked).not.toContain("<input");
+    expect(checked).toContain('aria-checked="true"');
+    expect(checked).toContain("<svg");
   });
 });

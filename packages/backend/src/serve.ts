@@ -1,3 +1,4 @@
+import { registerAssistantsIpc, unregisterAssistantsIpc, assistantWork } from "./modules/assistants";
 import { shutdownUserDecisions } from "./modules/runs";
 import { shutdownRecordLifecycles } from "./runtime/record-lifecycle";
 import { createResourceLifecycle } from "./runtime/resource-lifecycle";
@@ -74,10 +75,10 @@ import {
   pulseService,
   unregisterPulseIpc,
 } from "./modules/pulse";
-import { registerGuardsIpc, unregisterGuardsIpc } from "./modules/guards";
 import {
   registerPullRequestsIpc,
   unregisterPullRequestsIpc,
+  pullRequestWatchService,
 } from "./modules/pullRequests";
 import { imageProxyService } from "./modules/imageProxy/imageProxy.service";
 import {
@@ -142,6 +143,7 @@ interface BackendRegistration {
 }
 
 const BACKEND_REGISTRATIONS: readonly BackendRegistration[] = [
+  { register: registerAssistantsIpc, unregister: unregisterAssistantsIpc },
   { register: registerBridgeIpc, unregister: unregisterBridgeIpc },
   { register: registerAccountIpc, unregister: unregisterAccountIpc },
   { register: registerBackendIpc, unregister: unregisterBackendIpc },
@@ -166,7 +168,6 @@ const BACKEND_REGISTRATIONS: readonly BackendRegistration[] = [
   { register: registerStatsIpc, unregister: unregisterStatsIpc },
   { register: registerAutomationsIpc, unregister: unregisterAutomationsIpc },
   { register: registerPulseIpc, unregister: unregisterPulseIpc },
-  { register: registerGuardsIpc, unregister: unregisterGuardsIpc },
   {
     register: registerPullRequestsIpc,
     unregister: unregisterPullRequestsIpc,
@@ -230,7 +231,7 @@ export function startBackendServer(options: ServeOptions = {}): Promise<BackendS
       webRoot,
       fetchProxiedImage: (url) => imageProxyService.proxyImage(url),
       serveLocalImage: (url) => serveLocalImage(url),
-      serveLocalDocument: (url) => serveLocalDocument(url),
+      serveLocalDocument,
       verifyDeviceToken: (deviceToken) =>
         backendService.verifyDeviceToken(deviceToken),
       retirePairingCodes: clearPairingCodes,
@@ -247,9 +248,12 @@ export function startBackendServer(options: ServeOptions = {}): Promise<BackendS
     scope.defer(() => wsHost.close());
     scope.defer(async () => { await Promise.all([shutdownWorkspaceIntakes(), shutdownRecordLifecycles(), shutdownGitFlow(), shutdownFileWrites(), shutdownWorkspaceDiffs(), shutdownConnections(), shutdownSourceSync(), shutdownUserDecisions(), shutdownAtlasBookmarks()]); });
     scope.assertActive();
-    scope.defer(async () => { await Promise.all([automationsService.stop(), pulseService.stop()]); });
+    scope.defer(async () => { await Promise.all([automationsService.stop(), pulseService.stop(), pullRequestWatchService.stop()]); });
+    scope.defer(() => assistantWork.stop());
+    assistantWork.start();
     automationsService.start();
     pulseService.start();
+    pullRequestWatchService.start();
     console.log(`[serve] mains backend listening on ws://${host}:${wsHost.port}`);
     if (webRoot) console.log(`[serve] web UI ready at http://${host}:${wsHost.port}/ (serving ${webRoot})`);
     else console.log("[serve] web UI disabled — no renderer build found. Run `npm run build:web` first.");
