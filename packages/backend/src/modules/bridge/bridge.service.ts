@@ -16,7 +16,6 @@ import { createBridgeIdentity, type BridgeIdentityClient } from "./bridge.identi
 import type { BridgeDevConfig } from "./bridge.config";
 import { beginBridgeEnrollment, bindBridgeAccount, bridgeProjectScopes, includeBridgeLocalHistory, removeBridgeReplicas, setBridgeProjectScope } from "./bridge.product";
 import { installBridgeCapture, scopeSql } from "./bridge.capture";
-import { importClaudeSessionMirror } from "./bridge.session-mirror";
 import { createBridgeServiceLifecycle, type BridgeServiceScope } from "./bridge.service-lifecycle";
 
 let replicator: BridgeReplicator | null = null;
@@ -245,16 +244,6 @@ export const bridgeService = {
     return replicator.resolveFile(table, id, column, sourcePath);
   },
   captureOutput(file: string, roots: string[], mime: string | null) { return lifecycle.active ? replicator?.captureOutput(file, roots, mime) : undefined; },
-  async mirrorClaudeSession(input: { runId: string; sessionId: string; dir: string }): Promise<void> {
-    if (!lifecycle.active || !identity && !replicator) return;
-    await exclusive(async () => {
-      if (!lifecycle.active || !identity && !replicator) return;
-      const sqlite = getSqlite();
-      if (!sqlite.prepare("SELECT 1 FROM bridge_config WHERE id=1 AND (enabled=1 OR tracking_enabled=1)").get()) return;
-      await importClaudeSessionMirror({ ...input, sqlite, backendId: getLocalBackendId() });
-      replicator?.wake();
-    });
-  },
   watchRun(runId: string, watcherId: string): void { if (lifecycle.active) replicator?.watchRun(runId, watcherId); },
   unwatchRun(watcherId: string): void { replicator?.unwatchRun(watcherId); },
   async stop(): Promise<void> {

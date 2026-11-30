@@ -28,39 +28,16 @@ after account sign-in and backend approval, or with explicit development configu
 Tool calls and the current workspace Git diff stay on the source backend. Replicas
 receive conversation messages, attachments and per-turn Git diffs.
 
-## Claude session mirror (B9)
+## Claude session mirror (B9, removed)
 
-Once Bridge tracking has been enabled, Claude turn cleanup imports the native
-SDK session into `provider_session_entries`: exact main/subagent entries and
-agent metadata, including signed thinking and tool results. Re-imports deduplicate
-UUIDs and preserve repeated UUID-less lines without growing on each turn. The
-live query keeps using the native Claude session files; this does not yet enable
-continuing a run on another backend.
-
-Entries travel in the owner's lazy run stream under E2EE and the same project
-Local only rules. Entries above 256 KiB use the existing encrypted R2 blob/cache
-path; the 50 MiB per-entry blob limit applies. Smaller entries above the 128 KiB
-field limit travel as ordinary value blobs and arrive inline. Failed import leaves the Claude
-turn's outcome unchanged and is retried after the next turn. Refused uploads stay
-queued locally.
-
-The hub sees an authenticated `30d-idle` storage policy, never a table name or
-session content. Any accepted run activity refreshes retention; compaction and
-scheduled alarms expire idle mirror records after 30 days. Visible chat records,
-writer bindings and permanent tombstones survive. Locally active owners whose
-old mirror may have expired requeue original clocks before backfill. Expired
-record ciphertext stops counting toward record quota; unreferenced R2 chunks
-enter the blob collection grace period described below.
-
-Upgrade the hub and backends together for B9's new authenticated retention
-header. Clients that understand the header but use an older record schema park
-schema-3 entries until their record support is upgraded.
-
-`test:replication` includes real SDK import fixtures and a large opaque entry
-through workerd/R2 between independent SQLite databases. `test:hosts` includes
-two actual server processes: import A's temporary native session, sync to B,
-remove the source, then verify exact main/subagent entries across B's restart.
-These tests invoke no model and never read the user's Claude profile.
+B9 imported each Claude session into a replicated `provider_session_entries`
+table. It was removed before the first public release; backends no longer
+publish mirror records and drop any they still receive. The authenticated
+`30d-idle` storage policy remains: the hub still expires the mirror records it
+holds after 30 days without run activity, preserving visible chat records,
+writer bindings and permanent tombstones. Expired record ciphertext stops
+counting toward record quota; unreferenced R2 chunks enter the blob collection
+grace period described below.
 
 ## Large database values
 

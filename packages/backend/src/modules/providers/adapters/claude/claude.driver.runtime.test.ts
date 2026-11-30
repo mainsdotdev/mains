@@ -18,7 +18,6 @@ import {
 } from "../adapter.factory";
 import type { ProviderResponse } from "../../providers.dto";
 import { runsRepo } from "../../../runs/runs.repo";
-import { bridgeService } from "../../../bridge";
 import { appSettingsService } from "../../../appSettings";
 import { clearAllPendingRequests, handleToolApprovalResponse, listPendingApprovals } from "../../../runs/user-input-broker";
 import type { WorkRunEvent } from "../../../../../shared/adapter.types";
@@ -45,7 +44,6 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
   deleteSession: sdk.deleteSession,
   getSessionMessages: sdk.getSessionMessages,
 }));
-vi.mock("../../../bridge", () => ({ bridgeService: { mirrorClaudeSession: vi.fn().mockResolvedValue(undefined) } }));
 
 describe("Claude runtime without a system CLI", () => {
   let fixture: string;
@@ -994,12 +992,8 @@ if (command === "plugin") {
     expect(events.some((event) => event.type === "log" && event.level === "sdk-user")).toBe(false);
     expect(cancel).not.toHaveBeenCalled();
     await expect(driver.steerRun!({ runId: "steer", clientUserMessageId: "late", message: "Late" })).rejects.toThrow("no active");
-    await driver.cleanup?.(acquired.session);
-    expect(bridgeService.mirrorClaudeSession).toHaveBeenCalledWith({ runId: "steer", sessionId: acquired.sessionId, dir: fixture });
-    expect(sdk.close.mock.invocationCallOrder.at(-1)).toBeLessThan(vi.mocked(bridgeService.mirrorClaudeSession).mock.invocationCallOrder.at(-1)!);
-    expect(sdk.query.mock.calls.at(-1)?.[0].options).not.toHaveProperty("sessionStore");
-    vi.mocked(bridgeService.mirrorClaudeSession).mockRejectedValueOnce(new Error("Private raw session must not be logged"));
     await expect(driver.cleanup?.(acquired.session)).resolves.toBeUndefined();
+    expect(sdk.query.mock.calls.at(-1)?.[0].options).not.toHaveProperty("sessionStore");
   });
 
   it("acknowledges a queued continuation by its client uuid before its assistant reply", async () => {
@@ -1058,7 +1052,6 @@ if (command === "plugin") {
     await expect(execution).resolves.toMatchObject({ status: "canceled" }); await rejected;
     expect(request).toHaveBeenCalledWith({ subtype: "interrupt", cancel_queued: true });
     await driver.cleanup?.(acquired.session);
-    expect(bridgeService.mirrorClaudeSession).toHaveBeenCalledWith({ runId: "stop", sessionId: acquired.sessionId, dir: fixture });
   });
 
   it("delivers a deferred web result after an intermediate turn without completing the call early", async () => {

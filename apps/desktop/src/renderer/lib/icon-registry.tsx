@@ -92,9 +92,12 @@ export const iconRegistry: Record<string, IconComponent> = {
  */
 const providerIconNames = new Set(["claude", "copilot", "codex", "cursor", "opencode"]);
 
+/** Retired from the picker; kept in `iconRegistry` so saved values still resolve. */
+const retiredIconNames = new Set(["slash", "sparkles"]);
+
 /** Icons offered in the icon picker grid. */
 export const availableIcons = Object.entries(iconRegistry)
-  .filter(([name]) => !providerIconNames.has(name))
+  .filter(([name]) => !providerIconNames.has(name) && !retiredIconNames.has(name))
   .map(([name, component]) => ({
     name,
     component,

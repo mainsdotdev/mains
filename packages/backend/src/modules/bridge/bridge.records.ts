@@ -19,19 +19,17 @@ export interface BridgeTableDefinition {
   retention?: "30d-idle";
 }
 
+/** Tables that once replicated and were removed. Their records can still arrive from the hub
+ * until it expires them; receivers drop them instead of parking them for a schema they will
+ * never gain. A newer schema version is still parked, so a reintroduced table is not lost. */
+export const RETIRED_BRIDGE_TABLES: ReadonlySet<string> = new Set(["provider_session_entries"]);
+
 /** Explicit column lists make schema changes fail the audit until classified.
  * Atlas's revision pointer and graph are added in B6 before its replication is enabled.
  * Attachment ownership and stream are resolved through run_attachment_refs.
  * Unreferenced attachments are not eligible for transfer.
  */
 export const BRIDGE_TABLES: Readonly<Record<string, BridgeTableDefinition>> = {
-  provider_session_entries: {
-    class: "append-only", primaryKey: ["id"], idKind: "text", stream: "run",
-    ownerRoot: "runs", primaryRegister: "row",
-    registers: { row: ["id", "run_id", "session_id", "subpath", "seq", "uuid", "entry", "byte_size", "content_hash"] },
-    localColumns: [], references: { run_id: { table: "runs", class: "required" } },
-    uniqueIndexes: {}, blobColumns: ["entry"], retention: "30d-idle",
-  },
   ...Object.fromEntries(Object.entries({
     tool_calls: ["id"], workspace_diffs: ["id"],
     assistant_welcomes: ["assistant_id"], assistants: ["id"], assistant_teams: ["id"], assistant_memories: ["id"], assistant_assignments: ["id"], assistant_messages: ["id"],

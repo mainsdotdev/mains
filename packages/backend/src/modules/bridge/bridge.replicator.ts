@@ -12,7 +12,6 @@ import type { AppliedChange } from "./bridge.applier";
 import type { BridgeDevConfig } from "./bridge.config";
 import { createBridgeBlobs } from "./bridge.blobs";
 import { createBridgeBlobRecords, type BridgeFileTable } from "./bridge.blob-records";
-import { refreshClaudeSessionMirrors } from "./bridge.session-mirror";
 import { createBridgeSigningCodec } from "./bridge.signing";
 import { BRIDGE_MEMBERSHIP_HEARTBEAT_MS, bridgeMember, bridgeOwnerRetiredAt } from "@mains/contracts/bridge-membership";
 import { bridgeAccountKeyCommitment } from "./bridge.keys";
@@ -220,7 +219,6 @@ export function createBridgeReplicator(options: BridgeReplicatorOptions) {
       if (wasReadOnly) { if (pending() || refreshUsage) quotaDirty = true; await refreshQuota(refreshUsage); }
       if (!current()) return;
       const deletesOnly = readOnly();
-      refreshClaudeSessionMirrors(sqlite, backendId);
       while (!(sqlite.prepare("SELECT backfill_done FROM bridge_config WHERE id=1").get() as { backfill_done: number }).backfill_done) {
         await engine.backfill(100); await new Promise<void>((resolve) => setImmediate(resolve));
         if (!current()) return;

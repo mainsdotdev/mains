@@ -19,7 +19,6 @@ import { xchacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { randomBytes } from "@noble/hashes/utils.js";
 import { toBase64Url, utf8 } from "./bridge.encoding";
 import { deriveBridgeKeys } from "./bridge.keys";
-import { createClaudeSessionMirror } from "./bridge.session-mirror";
 import { largeToolFixture, seedLargeValueRuns } from "../../../test/large-tool-fixture";
 
 const key = new Uint8Array(32).fill(23);
@@ -160,23 +159,6 @@ describe.skipIf(!networkMode)("Bridge encrypted files through real R2 and two SQ
     expect(await fs.readFile(await b.records.resolve("atlas_items", "orphan"))).toEqual(image);
   });
 
-  it("republishes an orphaned native session blob from its captured SQLite entry after cache eviction", async () => {
-    const account = randomUUID(), a = await node(account, "A"), b = await node(account, "B"), hub = await getLocalBridgeTestWorker(), sessionId = randomUUID();
-    for (const n of [a, b]) n.sqlite.exec("INSERT INTO providers(id,kind,display_name) VALUES('claude_code','agent_runtime','Claude')");
-    a.sqlite.prepare("INSERT INTO runs(id,owner_backend_id,account_id,provider_id,session_id) VALUES('mirror-orphan','A','default','claude_code',?)").run(sessionId);
-    const entry = { type: "assistant", uuid: randomUUID(), message: { role: "assistant", content: "session output".repeat(30_000) } };
-    await createClaudeSessionMirror({ sqlite: a.sqlite, backendId: "A", runId: "mirror-orphan", sessionId }).append({ projectKey: "fixture", sessionId }, [entry]);
-    await a.engine.push(); await b.engine.pull();
-    const push = vi.spyOn(a.transport, "push").mockRejectedValueOnce(new Error("offline before metadata commit"));
-    await expect(a.engine.push("run:mirror-orphan")).rejects.toThrow(/offline/); push.mockRestore();
-    await hub.quotaSql(account, "UPDATE blob_objects SET delete_after=0 WHERE refs=0"); await a.transport.compact();
-    await fs.rm(join(a.dataDir, "bridge", "blobs"), { recursive: true, force: true });
-    await expect(a.engine.push("run:mirror-orphan")).rejects.toThrow(/republishing/);
-    await a.engine.push("run:mirror-orphan"); await b.engine.pull("run:mirror-orphan");
-    const row = b.sqlite.prepare("SELECT id FROM provider_session_entries").get() as { id: string };
-    expect(JSON.parse(await fs.readFile(await b.records.resolve("provider_session_entries", row.id, "entry"), "utf8"))).toEqual(entry);
-  });
-
   it("restores large report contents with A offline while tool calls stay local", async () => {
     const account = randomUUID(), a = await node(account, "A"), b = await node(account, "B");
     const expected = seedLargeValueRuns(a.sqlite, "A", await largeToolFixture());
@@ -305,51 +287,6 @@ describe.skipIf(!networkMode)("Bridge encrypted files through real R2 and two SQ
     await a.engine.push(); await b.engine.pull();
     expect(b.sqlite.prepare("SELECT bio,company,website FROM accounts WHERE id='default'").get()).toEqual({ bio: "small", company: "small", website: "small" });
     expect(b.sqlite.prepare("SELECT blob_refs_json FROM bridge_row_clock WHERE table_name='accounts'").get()).toMatchObject({ blob_refs_json: "[]" });
-  });
-
-  it("restores a large opaque Claude session entry from R2 on B after A's profile disappears", async () => {
-    const account = randomUUID(), a = await node(account, "A"), b = await node(account, "B"), sessionId = randomUUID();
-    for (const n of [a, b]) n.sqlite.exec("INSERT INTO providers(id,kind,display_name) VALUES('claude_code','agent_runtime','Claude')");
-    a.sqlite.prepare("INSERT INTO runs(id,owner_backend_id,account_id,provider_id,session_id) VALUES('r','A','default','claude_code',?)").run(sessionId);
-    const entry = { type: "assistant", uuid: randomUUID(), message: { role: "assistant", content: [
-      { type: "thinking", thinking: "Private signed thinking", signature: "opaque-signature" },
-      { type: "tool_result", content: "private-tool-output-".repeat(100_000) },
-    ] } };
-    const key = { projectKey: "source-directory", sessionId };
-    await createClaudeSessionMirror({ sqlite: a.sqlite, backendId: "A", runId: "r", sessionId }).append(key, [entry]);
-    await a.engine.push("account"); await b.engine.pull(); await a.engine.push("run:r"); await b.engine.pull("run:r");
-    const row = b.sqlite.prepare("SELECT id,entry FROM provider_session_entries").get() as { id: string; entry: null };
-    expect(row.entry).toBeNull();
-    const hub = await getLocalBridgeTestWorker(), wire = JSON.stringify(await hub.inspect(account));
-    expect(wire).not.toContain("Private signed thinking"); expect(wire.length).toBeLessThan(20_000);
-    const payloads = await (await hub.bucket()).list();
-    const object = await (await hub.bucket()).get(payloads.objects[0].key);
-    expect(Buffer.from(await object!.arrayBuffer()).includes(Buffer.from("private-tool-output"))).toBe(false);
-    a.transport.close(); await a.blobs.stop(); await fs.rm(a.dataDir, { recursive: true, force: true });
-    const replica = createClaudeSessionMirror({ sqlite: b.sqlite, backendId: "B", runId: "r", sessionId,
-      resolveEntry: (id) => b.records.resolve("provider_session_entries", id, "entry") });
-    expect(await replica.load({ ...key, projectKey: "different-device" })).toEqual([entry]);
-    expect(await replica.load(key)).toEqual([entry]);
-  });
-
-  it("sends a medium Claude session entry as a value blob once instead of re-uploading it while queued", async () => {
-    const account = randomUUID(), a = await node(account, "A"), b = await node(account, "B"), sessionId = randomUUID();
-    for (const n of [a, b]) n.sqlite.exec("INSERT INTO providers(id,kind,display_name) VALUES('claude_code','agent_runtime','Claude')");
-    a.sqlite.prepare("INSERT INTO runs(id,owner_backend_id,account_id,provider_id,session_id) VALUES('medium','A','default','claude_code',?)").run(sessionId);
-    const entry = { type: "user", uuid: randomUUID(), message: { role: "user", content: [{ type: "tool_result", content: "medium-tool-output-".repeat(8_000) }] } };
-    const key = { projectKey: "source-directory", sessionId };
-    await createClaudeSessionMirror({ sqlite: a.sqlite, backendId: "A", runId: "medium", sessionId }).append(key, [entry]);
-    // Above the 128 KiB inline field limit, below the 256 KiB native entry file threshold.
-    const stored = (a.sqlite.prepare("SELECT entry FROM provider_session_entries").get() as { entry: string }).entry;
-    expect(Buffer.byteLength(JSON.stringify(stored))).toBeGreaterThan(128 * 1024); expect(Buffer.byteLength(stored)).toBeLessThan(256 * 1024);
-    await a.engine.push("account"); await b.engine.pull();
-    const presigns = vi.spyOn(globalThis, "fetch");
-    expect(await a.engine.push("run:medium")).toBeGreaterThan(0);
-    expect(a.engine.pending().filter((queued) => queued.table_name === "provider_session_entries")).toEqual([]);
-    expect(presigns.mock.calls.filter(([url]) => new URL(String(url)).pathname === "/v1/blobs/presign")).toHaveLength(1);
-    await b.engine.pull("run:medium");
-    expect((b.sqlite.prepare("SELECT entry FROM provider_session_entries").get() as { entry: string }).entry).toBe(stored);
-    expect(await createClaudeSessionMirror({ sqlite: b.sqlite, backendId: "B", runId: "medium", sessionId }).load(key)).toEqual([entry]);
   });
 
   it("lazily opens A's attached image on B, with A disconnected, without reading A's path", async () => {

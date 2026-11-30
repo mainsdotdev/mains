@@ -1,7 +1,7 @@
 import { isBridgeRetiredRunDelete, type BridgeEnvelope, type BridgeLogRecord, type BridgeStream, type BridgeUpsertBody, type BridgeValue } from "@mains/contracts/bridge-protocol";
 import { isSeededSpaceId } from "@mains/contracts/spaces";
 import { bridgeRecordKeys } from "./bridge.crypto";
-import { BRIDGE_TABLES } from "./bridge.records";
+import { BRIDGE_TABLES, RETIRED_BRIDGE_TABLES } from "./bridge.records";
 import { aliasSet, canonicalPk, clockOf, compareClock, definition, deleted, getClock, headerClock, isAtlas, quote, rowWhere, syncedTables, type RowClock, type SqlRow } from "./bridge.sql";
 import { bestClock, captureExisting, inScope, normalizeCompositeIdentity, physicalPk, portableValues, readRow, type BridgeStore, type PreparedRecord } from "./bridge.store";
 import { ownerSql } from "./bridge.capture";
@@ -10,6 +10,10 @@ import { BridgeMembershipNotReadyError } from "./bridge.membership";
 
 export interface AppliedChange { table: string; pk: string; runId?: string; op: "upsert" | "delete" }
 type Outcome = "applied" | "ignored" | string;
+
+function isRetired(store: BridgeStore, { header, body }: ReturnType<typeof verifyEnvelope>): boolean {
+  return RETIRED_BRIDGE_TABLES.has(body.table) && (header.op === "delete" || (body as BridgeUpsertBody).schemaVersion <= store.schemaVersion);
+}
 
 export function verifyEnvelope(store: BridgeStore, envelope: BridgeEnvelope) {
   const opened = store.codec.open(envelope), { header, body } = opened;
@@ -491,6 +495,7 @@ export function applyBridgeBatch(store: BridgeStore, stream: BridgeStream, recor
       if (!checked.opened) { setAside(stream, record.seq, record.envelope, checked.error); continue; }
       const opened = checked.opened;
       advanceClock(store, record.envelope);
+      if (isRetired(store, opened)) continue;
       if (opened.header.op === "delete") {
         const reason = !BRIDGE_TABLES[opened.body.table] ? "schema" : isAtlas(opened.body.table) && !store.atlasEnabled ? "disabled" : undefined;
         if (reason) park(record, opened, reason);
