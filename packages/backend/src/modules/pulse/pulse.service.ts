@@ -369,25 +369,18 @@ export const pulseService = {
         const settings = await appSettingsService.getSettings();
         if (!current()) return null;
         const configSnapshot = buildConfigSnapshot(pulse.providerId, pulse);
-        // The run must execute under a space of the pulse's own mode — a work
-        // digest must not inherit the developer harness (or vice versa). Prefer
-        // the active space when it matches, else any live space of that pair.
         const spaces = await spaceService.getAll();
         if (!current()) return null;
-        const activeSpace = settings.activeSpaceId
-          ? spaces.find((space) => space.id === settings.activeSpaceId)
-          : undefined;
-        const matchesPulse = (space: (typeof spaces)[number]) =>
-          space.providerId === pulse.providerId &&
-          space.mode === pulse.mode &&
-          !space.isArchived;
-        const runSpace =
-          activeSpace && matchesPulse(activeSpace)
-            ? activeSpace
-            : spaces.find(matchesPulse);
+        const providerSpaces = spaces.filter((space) =>
+          space.accountId === pulse.accountId && space.providerId === pulse.providerId && !space.isArchived);
+        // Preserve the preferred Space when available. The schedule supplies
+        // the execution mode even when no Space has that default anymore.
+        const sameMode = providerSpaces.filter((space) => space.mode === pulse.mode);
+        const candidates = sameMode.length ? sameMode : providerSpaces;
+        const runSpace = candidates.find((space) => space.id === settings.activeSpaceId) ?? candidates[0];
         if (!runSpace) {
           throw new Error(
-            `No ${pulse.mode} space is available for provider "${pulse.providerId}"`,
+            `No space is available for provider "${pulse.providerId}"`,
           );
         }
 
@@ -400,6 +393,7 @@ export const pulseService = {
           workspaceId: pulse.workspaceId ?? undefined,
           collectionId: pulse.collectionId ?? undefined,
           spaceId: runSpace.id,
+          mode: pulse.mode,
           providerId: pulse.providerId,
           model: pulse.model,
           goal: pulse.prompt,

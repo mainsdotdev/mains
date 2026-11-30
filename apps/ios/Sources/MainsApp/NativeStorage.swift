@@ -9,6 +9,12 @@ final class NativeStorage: SessionStorage {
     private let cache = SQLiteConversationCache(directory: URL.cachesDirectory.appendingPathComponent("MainsConversations", isDirectory: true))
     private let draftStore = TextDraftFileStore(root: URL.applicationSupportDirectory.appendingPathComponent("MainsDrafts-v1", isDirectory: true))
     private let homeCardChangeStore = TextDraftFileStore(root: URL.applicationSupportDirectory.appendingPathComponent("MainsHomeCardChanges-v1", isDirectory: true))
+    func loadSpaceModes(backendID: String) -> [String: String] {
+        defaults.dictionary(forKey: "space-modes-v1." + backendID) as? [String: String] ?? [:]
+    }
+    func saveSpaceModes(_ modes: [String: String], backendID: String) {
+        defaults.set(modes, forKey: "space-modes-v1." + backendID)
+    }
     func loadDraftText(_ key: TextDraftKey) throws -> String? { try draftStore.load(key) }
     func saveDraftText(_ text: String, for key: TextDraftKey) throws { try draftStore.save(text, for: key) }
     func removeDraftTexts(backendID: String, deviceID: String) throws { try draftStore.remove(backendID: backendID, deviceID: deviceID) }

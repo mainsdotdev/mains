@@ -36,6 +36,7 @@ import { PreviewNewTabButton } from "./features/workspace/components/preview-new
 import { useDocumentViewer, DocumentViewerProvider } from "./hooks/use-document-viewer";
 import { useWorkspaceVariant } from "./hooks/use-workspace-variant";
 import { useModeConfig } from "./hooks/use-mode-config";
+import { SpaceModeProvider } from "./hooks/use-active-space";
 import { ReduxProvider } from "./providers/redux-provider";
 import { ErrorBoundary, Toaster } from "@/components/ui";
 import { useAppSelector, useAppDispatch } from "./lib/redux/hooks";
@@ -421,19 +422,21 @@ export default function App() {
     <ErrorBoundary level="app">
       <ReduxProvider>
         <Router>
-          <KeyboardShortcutsProvider>
-            <MainHeaderProvider>
-              <BrowserPanelProvider>
-                <DocumentViewerProvider>
-                  <PreviewTabLifecycleProvider>
-                    <McpAppPanelProvider>
-                      <AppContent />
-                    </McpAppPanelProvider>
-                  </PreviewTabLifecycleProvider>
-                </DocumentViewerProvider>
-              </BrowserPanelProvider>
-            </MainHeaderProvider>
-          </KeyboardShortcutsProvider>
+          <SpaceModeProvider>
+            <KeyboardShortcutsProvider>
+              <MainHeaderProvider>
+                <BrowserPanelProvider>
+                  <DocumentViewerProvider>
+                    <PreviewTabLifecycleProvider>
+                      <McpAppPanelProvider>
+                        <AppContent />
+                      </McpAppPanelProvider>
+                    </PreviewTabLifecycleProvider>
+                  </DocumentViewerProvider>
+                </BrowserPanelProvider>
+              </MainHeaderProvider>
+            </KeyboardShortcutsProvider>
+          </SpaceModeProvider>
         </Router>
       </ReduxProvider>
     </ErrorBoundary>

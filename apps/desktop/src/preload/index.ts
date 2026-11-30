@@ -889,6 +889,7 @@ const api = {
       accountId: string;
       workspaceId: string;
       spaceId?: string;
+      mode?: ModeId;
       providerId: string;
       target: {
         type: "uncommittedChanges" | "baseBranch" | "commit" | "custom";

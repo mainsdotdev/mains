@@ -4,7 +4,7 @@ import { hostname } from "node:os";
 import { MOBILE_MATE_INFO_CAPABILITY, MOBILE_MATE_MODEL_EDITING_CAPABILITY, MOBILE_MATE_PINNING_CAPABILITY, MOBILE_MATE_RUNTIME_SETTINGS_CAPABILITY, MOBILE_MATE_TEAM_CREATION_CAPABILITY } from "@mains/contracts/assistants";
 import { CHANNELS } from "@mains/contracts/channels";
 import { MOBILE_GOAL_CONTROLS_CAPABILITY, MOBILE_GOAL_SUMMARY_CAPABILITY } from "@mains/contracts/provider-goals";
-import { MATE_REALTIME_CONVERSATION_CAPABILITY } from "@mains/contracts/realtime";
+import { MATE_REALTIME_CONVERSATION_CAPABILITY, REALTIME_CONVERSATION_MODE_CAPABILITY } from "@mains/contracts/realtime";
 import { WORKSPACE_FILE_SEARCH_CAPABILITY } from "@mains/contracts/search";
 import { MOBILE_PLAN_DECISION_CAPABILITY } from "@mains/contracts/plan-decision";
 import { MOBILE_PLUGIN_ICONS_CAPABILITY } from "@mains/contracts/plugin-icons";
@@ -182,7 +182,7 @@ export const PAIRED_DEVICE_COMMANDS: ReadonlySet<string> = new Set([
   CHANNELS.runs.dismissAsyncQuestions,
   // Only next-message model/config preferences; general runs:update stays private.
   CHANNELS.runs.updateConversationSettings,
-  // The desktop's mode picker is a space update; the phone's works the same way.
+  // Legacy paired clients still store their mode on the Space.
   CHANNELS.space.update,
   // The composer toolbar's settings (effort, permission mode, fast / goal /
   // plan) as one narrow patch: `providers:update` replaces the whole config,
@@ -335,7 +335,7 @@ export const backendService = {
     }
     if (reachable.includes(CHANNELS.assistants.createTeam)) namespaces.push(MOBILE_MATE_TEAM_CREATION_CAPABILITY);
     if (reachable.includes(CHANNELS.runs.createRealtimeConversation) && reachable.includes(CHANNELS.runs.startRealtime)) {
-      namespaces.push(MATE_REALTIME_CONVERSATION_CAPABILITY);
+      namespaces.push(MATE_REALTIME_CONVERSATION_CAPABILITY, REALTIME_CONVERSATION_MODE_CAPABILITY);
     }
     if (reachable.includes(CHANNELS.providers.getMobileGoalSummary)) namespaces.push(MOBILE_GOAL_SUMMARY_CAPABILITY);
     if (reachable.includes(CHANNELS.search.workspaceFiles)) namespaces.push(WORKSPACE_FILE_SEARCH_CAPABILITY);

@@ -265,7 +265,7 @@ describe("session panel running servers", () => {
     expect(screen.getAllByRole("heading").map((heading) => heading.textContent)).toEqual(["Running servers"]);
     fireEvent.click(screen.getByRole("button", { name: /^node :8080/ }));
     await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/code/b"));
-    expect(spaces[0].mode).toBe("developer");
+    expect(spaces[0].mode).toBe(mode);
     expect(testStore.getState().terminal.selectedByWorkspace[terminalWorkspaceKey("local", "b")]).toBe("api");
   });
 });

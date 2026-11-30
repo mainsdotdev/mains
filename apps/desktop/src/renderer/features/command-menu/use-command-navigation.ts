@@ -3,11 +3,8 @@ import { useNavigate } from "react-router-dom";
 import type { GlobalSearchResult } from "@mains/contracts/search";
 import type { ModeId } from "@mains/contracts/modes";
 import { toast } from "@/components/ui";
-import { useActiveSpace } from "@/hooks/use-active-space";
-import {
-  useSetActiveSpaceMutation,
-  useUpdateSpaceMutation,
-} from "@/lib/redux/api";
+import { useActiveSpace, useRememberSpaceMode } from "@/hooks/use-active-space";
+import { useSetActiveSpaceMutation } from "@/lib/redux/api";
 import { useAppDispatch } from "@/lib/redux/hooks";
 import {
   openNewRunTab,
@@ -22,7 +19,7 @@ export function useCommandNavigation() {
   const dispatch = useAppDispatch();
   const { activeSpace, activeSpaceId, spaces } = useActiveSpace();
   const [setActiveSpace] = useSetActiveSpaceMutation();
-  const [updateSpace] = useUpdateSpaceMutation();
+  const rememberSpaceMode = useRememberSpaceMode();
 
   const openWorkspace = useCallback(
     async (workspaceId: string) => {
@@ -33,17 +30,9 @@ export function useCommandNavigation() {
       }
 
       try {
-        if (targetSpace.mode !== "developer" || targetSpace.id !== activeSpaceId) {
+        if (targetSpace.id !== activeSpaceId) {
           navigate("/", { replace: true });
-          if (targetSpace.mode !== "developer") {
-            await updateSpace({
-              id: targetSpace.id,
-              payload: { mode: "developer" },
-            }).unwrap();
-          }
-          if (targetSpace.id !== activeSpaceId) {
-            await setActiveSpace(targetSpace.id).unwrap();
-          }
+          await setActiveSpace(targetSpace.id).unwrap();
         }
         navigate(`${WORKSPACE_BASE_PATH}/${workspaceId}`);
         return true;
@@ -52,7 +41,7 @@ export function useCommandNavigation() {
         toast.error("Failed to open workspace");
         return false;
       }
-    }, [activeSpace, activeSpaceId, spaces, navigate, setActiveSpace, updateSpace],
+    }, [activeSpace, activeSpaceId, spaces, navigate, setActiveSpace],
   );
 
   const openRun = useCallback(
@@ -66,7 +55,6 @@ export function useCommandNavigation() {
         {
           spaceId: result.spaceId,
           providerId: result.providerId,
-          mode: result.mode,
         },
         spaces,
         activeSpaceId || null,
@@ -77,16 +65,9 @@ export function useCommandNavigation() {
       }
 
       try {
-        const needsSpaceSwitch = target.spaceId !== activeSpaceId;
-        if (needsSpaceSwitch || target.modeSwitch) {
+        if (target.id !== activeSpaceId) {
           navigate("/", { replace: true });
-          if (target.modeSwitch) {
-            await updateSpace({
-              id: target.spaceId,
-              payload: { mode: target.modeSwitch },
-            }).unwrap();
-          }
-          if (needsSpaceSwitch) await setActiveSpace(target.spaceId).unwrap();
+          await setActiveSpace(target.id).unwrap();
         }
 
         dispatch(setSelectedCollectionId(result.collectionId));
@@ -102,7 +83,7 @@ export function useCommandNavigation() {
         toast.error("Failed to switch space");
         return false;
       }
-    }, [activeSpaceId, spaces, dispatch, navigate, setActiveSpace, updateSpace],
+    }, [activeSpaceId, spaces, dispatch, navigate, setActiveSpace],
   );
 
   const newChat = useCallback(() => {
@@ -112,16 +93,9 @@ export function useCommandNavigation() {
   }, [dispatch, navigate]);
 
   const switchMode = useCallback(
-    async (mode: ModeId) => {
-      if (!activeSpace || activeSpace.mode === mode) return;
-      try {
-        await updateSpace({ id: activeSpace.id, payload: { mode } }).unwrap();
-        navigate(WORKSPACE_BASE_PATH);
-      } catch (error) {
-        console.error("Failed to switch mode from command menu:", error);
-        toast.error("Failed to switch mode");
-      }
-    }, [activeSpace, navigate, updateSpace],
+    (mode: ModeId) => {
+      if (activeSpace && rememberSpaceMode(activeSpace, mode)) navigate(WORKSPACE_BASE_PATH);
+    }, [activeSpace, navigate, rememberSpaceMode],
   );
 
   return { newChat, openRun, openWorkspace, switchMode };

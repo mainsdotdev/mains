@@ -14,6 +14,9 @@ import { hasComposerMessage } from "../lib/composer-message";
  */
 
 import { useCallback, useState } from "react";
+import type { BackendDescriptor } from "@mains/contracts/backend";
+import { CHANNELS } from "@mains/contracts/channels";
+import { REALTIME_CONVERSATION_MODE_CAPABILITY } from "@mains/contracts/realtime";
 import type { ConversationSettings } from "@mains/contracts/run-settings";
 import { appApi, getTransport } from "@/lib/transport";
 import { waitForConversationSettings } from "../lib/conversation-settings-writer";
@@ -63,7 +66,9 @@ export function useRunOperations({
   // accepted it, but nothing filled it — so every run read back as belonging to
   // no space, and anything asking "which space is this run from?" got null.
   // Forks inherit it from their source run; continues reuse the row.
-  const { activeSpaceId, activeSpace } = useActiveSpace();
+  const { activeSpaceId, activeSpace, allSpaces } = useActiveSpace();
+  const voiceMode = activeSpace?.mode;
+  const defaultVoiceMode = allSpaces?.find((space) => space.id === activeSpaceId)?.mode;
 
   /** Wraps async run operations with loading state, account fetch, and error handling */
   const runOperation = useCallback(async <T>(
@@ -105,17 +110,27 @@ export function useRunOperations({
     collectionId?: string | null,
     additionalDirectories?: string[],
     conversationSettings?: ConversationSettings,
-  ): Promise<string | null> => runOperation(async (accountId) => {
+  ): Promise<string | null> => runOperation(async (accountId, assertCurrent) => {
+    const transport = getTransport();
+    if (transport.kind === "ws" && voiceMode && voiceMode !== defaultVoiceMode) {
+      const reply = await transport.invoke(CHANNELS.backend.describe);
+      const descriptor = reply.success ? reply.data as BackendDescriptor | undefined : undefined;
+      if (!descriptor?.capabilities?.includes(REALTIME_CONVERSATION_MODE_CAPABILITY)) {
+        throw new Error("Update Mains on the connected computer to start a voice chat in this mode.");
+      }
+      assertCurrent();
+    }
     const result = await appApi.runs.createRealtimeConversation({
       accountId, spaceId: activeSpaceId || undefined,
-      workspaceId: activeSpace?.mode === "developer" ? selectedWorkspace || undefined : undefined,
-      collectionId: activeSpace?.mode === "developer" ? undefined : collectionId || undefined,
+      mode: voiceMode,
+      workspaceId: voiceMode === "developer" ? selectedWorkspace || undefined : undefined,
+      collectionId: voiceMode === "developer" ? undefined : collectionId || undefined,
       conversationSettings,
       ...(additionalDirectories !== undefined ? { additionalDirectories } : {}),
     });
     if (!result.success) throw new Error(result.error || "Failed to create voice conversation");
     return registerNewRun(result.data.runId);
-  }, null, "Failed to create voice conversation"), [runOperation, registerNewRun, activeSpaceId, activeSpace?.mode]);
+  }, null, "Failed to create voice conversation"), [runOperation, registerNewRun, activeSpaceId, voiceMode, defaultVoiceMode]);
 
   const executeRun = useCallback(
     async (
@@ -279,6 +294,7 @@ export function useRunOperations({
           accountId,
           workspaceId: selectedWorkspace,
           spaceId: activeSpaceId || undefined,
+          mode: activeSpace?.mode,
           providerId: selectedProvider,
           target,
           model: model || undefined,
@@ -292,7 +308,7 @@ export function useRunOperations({
         return registerNewRun(result.data.runId);
       }, null, "Failed to execute review");
     },
-    [runOperation, registerNewRun, activeSpaceId],
+    [runOperation, registerNewRun, activeSpaceId, activeSpace?.mode],
   );
 
   const checkCanResume = useCallback(

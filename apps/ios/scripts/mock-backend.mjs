@@ -1225,7 +1225,7 @@ wss.on('connection', socket => {
           if (!artifacts.has(runId)) {
             artifacts.set(runId, []);
             const space = spaces.find(s => s.id === input.spaceId);
-            runs.unshift({ ...runs[0], id: runId, title: input.goal, spaceId: input.spaceId, providerId: space.providerId, mode: space.mode,
+            runs.unshift({ ...runs[0], id: runId, title: input.goal, spaceId: input.spaceId, providerId: space.providerId, mode: input.mode ?? space.mode,
               workspaceId: input.workspaceId ?? null, collectionId: input.collectionId ?? null, model: input.model ?? null,
               configSnapshot: { conversationSettings: input.conversationSettings },
               createdAt: new Date(), updatedAt: new Date() });

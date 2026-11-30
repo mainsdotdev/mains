@@ -25,6 +25,7 @@ import { isNewRunTab } from "@/features/workspace/lib/repo-utils";
 import { openNewRunTab, setActiveTab } from "./workspaceSlice";
 import { isWorkspaceDraftOwnerKey, runOwnerKey, workspaceBrowserExpansionKey } from "../../../../shared/ui-state-keys";
 import type { McpAppEntrypoint } from "@mains/contracts/mcp-apps";
+import type { ModeId } from "@mains/contracts/modes";
 import { normalizeMcpAppPins, MAX_PINNED_MCP_APPS } from "@/lib/mcp-app-extensions";
 
 /** The document currently shown in the document viewer panel. */
@@ -133,6 +134,7 @@ export interface AppSettingsState {
   workspaceListGrouping: WorkspaceGrouping;
   /** Optional project/chat sidebar; workspace navigation remains the default. */
   developerSidebarView: DeveloperSidebarView;
+  preferredSpaceModes: Record<string, ModeId>;
   /** Which origins the sidebar workspace list includes. */
   workspaceListSources: WorkspaceListSources;
   /** Which origins the chat sidebar includes. Independent of the workspace list. */
@@ -176,6 +178,7 @@ const initialState: AppSettingsState = {
   bottomTerminalOpen: false,
   workspaceListGrouping: "project",
   developerSidebarView: "workspaces",
+  preferredSpaceModes: {},
   workspaceListSources: DEFAULT_WORKSPACE_LIST_SOURCES,
   chatListSources: DEFAULT_WORKSPACE_LIST_SOURCES,
   workspaceGroupExpanded: {},
@@ -187,6 +190,9 @@ const appSettingsSlice = createSlice({
   name: "appSettings",
   initialState,
   reducers: {
+    setPreferredSpaceMode: (state, action: PayloadAction<{ key: string; mode: ModeId }>) => {
+      state.preferredSpaceModes[action.payload.key] = action.payload.mode;
+    },
     setDeveloperSidebarView: (state, action: PayloadAction<DeveloperSidebarView>) => {
       state.developerSidebarView = action.payload;
     },
@@ -456,6 +462,7 @@ const appSettingsSlice = createSlice({
 });
 
 export const {
+  setPreferredSpaceMode,
   setDeveloperSidebarView,
   setRightPaneContextKey,
   transferRightPaneContext,

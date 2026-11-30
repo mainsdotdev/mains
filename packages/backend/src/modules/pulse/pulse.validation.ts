@@ -32,8 +32,7 @@ export function validateCreate(input: CreatePulseInput): string | null {
     return "workspaceId is only allowed for developer pulses";
   }
   if (!input.providerId) return "providerId is required";
-  // A pulse executes under a space of its own provider+mode pair, so a pair no
-  // provider can hold would only fail later, at fire time.
+  // Check that the provider supports the scheduled execution mode before saving.
   if (!providerSupportsMode(input.providerId, mode)) {
     return `${input.providerId} pulses support ${providerModes(input.providerId).join(", ")}`;
   }

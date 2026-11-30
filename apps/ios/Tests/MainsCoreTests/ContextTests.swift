@@ -156,11 +156,11 @@ import Testing
         let mate = ContextSkill.mate(id: "release", name: "Release", providerID: "codex")
         let scope = session.contextScope(providerID: "codex", workspaceID: nil)
         let text = ContextMentions.mention(mate) + " Compare routes"
-        try await session.setSpaceMode("chat", spaceID: codex.id)
+        try session.setSpaceMode("chat", spaceID: codex.id)
         await #expect(throws: MainsError.server("Call Mates from a standard Code or Work conversation.")) {
             _ = try await session.send(text, spaceID: codex.id, contextSkills: [mate], contextScope: scope)
         }
-        try await session.setSpaceMode("work", spaceID: codex.id)
+        try session.setSpaceMode("work", spaceID: codex.id)
         _ = try await session.send(text, spaceID: codex.id, contextSkills: [mate], contextScope: scope)
         let sends = faults.calls.filter { $0.channel == "runs:execute" }
         #expect(sends.count == 1)

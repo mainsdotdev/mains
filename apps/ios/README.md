@@ -545,9 +545,11 @@ underlying tooling.
   below its 110-point, text-scaled label threshold, while Settings stays at the edge.
   Provider selection, Search and Settings close the strip. Controls retain 44-point
   hit targets and respect Reduce Motion and Reduce Transparency.
-- Code / Work / Chat selection
-  persists through `space:update` on the computer and updates the list while
-  keeping the sidebar open. Unsupported experiences are hidden for code-only providers.
+- Code / Work / Chat selection is saved on this iPhone for each paired backend
+  and Space. The computer's Space mode supplies the initial default. New chats
+  carry the selected mode. Opening an existing chat uses its saved mode, and
+  returning to Home restores the iPhone's selection. Unsupported experiences
+  are hidden for code-only providers.
 - Home and conversation headers share a centered capsule showing the computer
   name and connection state while disconnected or syncing. It opens Settings and
   hides once live; conversation headers then restore their title. Connection changes

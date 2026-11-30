@@ -68,19 +68,24 @@ extension SessionIntegrationTests {
         let codeID = try await session.send("Start in Code", spaceID: space.id, workspaceID: "fixture-workspace", collectionID: "fixture-kitchen", settings: settings, attachments: [attachment])
         await session.selectConversation(codeID)
         try await eventually { session.conversations.first(where: { $0.id == codeID })?.isActive == false }
-        try await session.setSpaceMode("work", spaceID: space.id)
+        try session.setSpaceMode("work", spaceID: space.id)
+        await session.refresh()
         #expect(session.selectedSpace?.mode == "work")
         let chatID = try await session.send("Start in Work", spaceID: space.id, workspaceID: "fixture-workspace", collectionID: "fixture-kitchen", settings: settings)
         await session.selectConversation(chatID)
         try await eventually { session.conversations.first(where: { $0.id == chatID })?.isActive == false }
         #expect(session.conversations.first(where: { $0.id == codeID })?.mode == "developer")
+        #expect(session.conversations.first(where: { $0.id == chatID })?.mode == "work")
         #expect(session.conversations.first(where: { $0.id == chatID })?.collectionId == "fixture-kitchen")
-        await #expect(throws: MainsError.self) { try await session.setSpaceMode("chat", spaceID: "fixture-copilot") }
+        await session.selectConversation(codeID)
+        #expect(session.selectedSpace?.mode == "work")
+        #expect(throws: MainsError.self) { try session.setSpaceMode("chat", spaceID: "fixture-copilot") }
 
         let (data, _) = try await URLSession.shared.data(from: URL(string: endpoint + "/observations")!)
         let calls = try JSONDecoder().decode([JSONValue].self, from: data)
         let requests = calls.filter { $0["channel"].string == "runs:execute" }
         let code = try #require(requests.first?["args"].array.first)
+        #expect(code["mode"] == .string("developer"))
         #expect(code["workspaceId"].string == "fixture-workspace")
         #expect(code["collectionId"] == .null)
         #expect(code["model"].string == "fixture-deep")
@@ -88,16 +93,17 @@ extension SessionIntegrationTests {
         #expect(code["conversationSettings"]["config"]["permissionMode"].string == "plan")
         #expect(code["attachments"].array.first?["data"].string == Data("Context".utf8).base64EncodedString())
         let work = try #require(requests.last?["args"].array.first)
+        #expect(work["mode"] == .string("work"))
         #expect(work["workspaceId"] == .null)
         #expect(work["collectionId"].string == "fixture-kitchen")
-        let mode = try #require(calls.first { $0["channel"].string == "space:update" })
-        #expect(mode["commandId"].string?.isEmpty == false)
-        #expect(mode["args"].array.last?["mode"].string == "work")
+        #expect(!calls.contains { $0["channel"].string == "space:update" })
+        #expect(storage.snapshot?.spaces.first { $0.id == space.id }?.mode == "developer")
         #expect(!calls.contains { $0["channel"].string == "providers:updateRunSettings" })
 
         let restored = BackendSession(storage: storage)
         await restored.restore()
         #expect(restored.selectedSpaceID == space.id)
+        #expect(restored.selectedSpace?.mode == "work")
         #expect(restored.homeTargets[space.id]?.workspaceID == "fixture-workspace")
         #expect(restored.settings(for: try #require(restored.selectedSpace)) == settings)
         try session.forget()

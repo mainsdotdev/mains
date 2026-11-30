@@ -47,9 +47,10 @@ struct TargetConversationsView: View {
         return isWorkspace ? "Workspace" : "Project"
     }
     private var runs: [Conversation] {
-        session.conversations.filter {
-            $0.assistantId == nil && belongsToTarget($0) && $0.providerId == session.selectedSpace?.providerId &&
-            $0.mode == session.selectedSpace?.mode
+        guard let targetSpace else { return [] }
+        return session.conversations.filter {
+            $0.assistantId == nil && belongsToTarget($0) && $0.providerId == targetSpace.providerId &&
+            $0.mode == targetSpace.mode
         }
     }
     private func belongsToTarget(_ run: Conversation) -> Bool {
@@ -58,11 +59,16 @@ struct TargetConversationsView: View {
         case .project(let id): run.collectionId == id
         }
     }
+    private var targetSpace: Space? {
+        guard var space = session.selectedSpace else { return nil }
+        if isWorkspace { space.mode = "developer" }
+        return space
+    }
     private var composerSpace: Space? {
-        guard let space = session.selectedSpace else { return nil }
+        guard let space = targetSpace else { return nil }
         switch target {
         case .workspace:
-            guard let workspace, workspace.isReplica != true, space.mode == "developer" else { return nil }
+            guard let workspace, workspace.isReplica != true else { return nil }
             return space
         case .project:
             return project != nil && (space.mode == "work" || space.mode == "chat") ? space : nil

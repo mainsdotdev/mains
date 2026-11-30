@@ -4,7 +4,7 @@ import type { TerminalSession } from "@mains/contracts/terminal";
 import { Text, toast } from "@/components/ui";
 import { ArrowUp, Trash } from "@/components/ui/icons";
 import { useActiveSpace } from "@/hooks/use-active-space";
-import { useSetActiveSpaceMutation, useStopTerminalMutation, useUpdateSpaceMutation } from "@/lib/redux/api";
+import { useSetActiveSpaceMutation, useStopTerminalMutation } from "@/lib/redux/api";
 import { extractErrorMessage } from "@/lib/extract-error-message";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { setBottomTerminalOpen } from "@/lib/redux/slices/appSettingsSlice";
@@ -88,7 +88,6 @@ export function SessionServersSection({
   const backendId = useAppSelector((state) => state.backends.activeBackendId ?? "local");
   const { activeSpace, spaces } = useActiveSpace();
   const [setActiveSpace] = useSetActiveSpaceMutation();
-  const [updateSpace] = useUpdateSpaceMutation();
   const opening = useRef(false);
 
   const openTerminal = async ({ id, workspaceId }: TerminalSession) => {
@@ -98,14 +97,9 @@ export function SessionServersSection({
 
     try {
       if (activeSpace?.mode !== "developer") {
-        // The workspace drawer renders in Code. Prefer a Code space without
-        // changing the current chat's space configuration when one is available.
+        // The workspace route opens in Code with the selected Space.
         const target = spaces.find((space) => space.mode === "developer") ?? activeSpace ?? spaces[0];
         if (!target) throw new Error("Set up an agent before opening a workspace terminal.");
-        if (target.mode !== "developer") {
-          await updateSpace({ id: target.id, payload: { mode: "developer" } }).unwrap();
-        }
-        if (getTransport() !== transport) return;
         if (target.id !== activeSpace?.id) await setActiveSpace(target.id).unwrap();
       }
 

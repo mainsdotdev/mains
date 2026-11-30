@@ -12,6 +12,9 @@ final class MemoryStorage: SessionStorage {
     private var histories: [String: HistoryPage] = [:]
     var consents: Set<String> = []
     var draftTexts: [TextDraftKey: String] = [:]
+    private var spaceModes: [String: [String: String]] = [:]
+    func loadSpaceModes(backendID: String) -> [String: String] { spaceModes[backendID] ?? [:] }
+    func saveSpaceModes(_ modes: [String: String], backendID: String) { spaceModes[backendID] = modes }
     private var homeCardSettings: [String: HomeCardPreferences] = [:]
     private var pendingHomeCardChanges: [String: [HomeCardChange]] = [:]
     func loadHomeCardPreferences(_ pairing: PairedBackend) -> HomeCardPreferences {

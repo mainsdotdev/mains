@@ -28,7 +28,7 @@ final class DemoBackend {
     private var turns: [String: [[String: JSONValue]]]
     private var patches: [String: [Int: String]] = [:]
     private var goals: [String: MobileGoalSummary] = [:]
-    private var spaces: [[String: JSONValue]]
+    private let spaces: [[String: JSONValue]]
     private var images: [Int: JSONValue] = [:]
     private var attachments: [String: DemoFile] = [:]
     private var outputs: [String: [Int: DemoFile]] = [DemoBackend.tourID: [-9001: .pdf, -9002: .notes]]
@@ -123,7 +123,7 @@ final class DemoBackend {
 #endif
 
     private let mutationChannels: Set<String> = ["assistants:create", "assistants:setupProfile", "assistants:send", "assistants:mobileManage",
-        "runs:execute", "runs:continue", "runs:fork", "runs:archive", "runs:delete", "runs:moveToCollection", "runs:rename", "runs:setPinned", "workspace:mobileManage", "runs:steer", "runs:inputStatus", "runs:abort", "space:update", "runs:updateConversationSettings", "providers:changeMobileGoal",
+        "runs:execute", "runs:continue", "runs:fork", "runs:archive", "runs:delete", "runs:moveToCollection", "runs:rename", "runs:setPinned", "workspace:mobileManage", "runs:steer", "runs:inputStatus", "runs:abort", "runs:updateConversationSettings", "providers:changeMobileGoal",
         "runs:toolApprovalResponse", "runs:decidePlan", "runs:answerAsyncQuestions", "runs:dismissAsyncQuestions", "providers:updateRunSettings", "atlas:saveMobileFile", "atlas:saveMobileBookmark", "atlas:updateMobileItem", "atlas:editMobileBookmark", "atlas:setMobileTrash", "atlas:deleteMobileTrash", "atlas:setMobileTags"]
 
     var pairing: PairedBackend {
@@ -432,12 +432,6 @@ final class DemoBackend {
             return .null
         case "runs:getHistory": try requireRun(runID); return try history(first)
         case "runs:readHistoryContent": try requireRun(runID); return try content(first)
-        case "space:update":
-            guard let index = spaces.firstIndex(where: { $0["id"]?.string == first.string }), args.count > 1,
-                  let provider = spaces[index]["providerId"]?.string, let mode = args[1]["mode"].string,
-                  Experience.modes(for: provider).contains(mode) else { throw MainsError.server("This demo mode is unavailable.") }
-            spaces[index]["mode"] = .string(mode); push("space:changed", ["spaceId": first])
-            return .object(spaces[index])
         case "runs:updateConversationSettings":
             guard args.count > 1, let index = runs.firstIndex(where: { $0["id"]?.string == runID }) else { throw MainsError.invalidReply }
             let settings = try args[1].decode(ComposerSettings.self)
@@ -676,13 +670,16 @@ final class DemoBackend {
         guard runs.filter({ $0["status"]?.string == "running" }).count < 8 else {
             throw MainsError.server("Finish or stop a demo reply before starting another.")
         }
-        guard let space = spaces.first(where: { $0["id"]?.string == payload["spaceId"].string }) else { throw MainsError.server("Choose a demo space.") }
+        guard let space = spaces.first(where: { $0["id"]?.string == payload["spaceId"].string }),
+              let provider = space["providerId"]?.string else { throw MainsError.server("Choose a demo space.") }
+        let mode = mateID == nil ? payload["mode"].string ?? space["mode"]?.string ?? "chat" : "work"
+        guard Experience.modes(for: provider).contains(mode) else { throw MainsError.server("This demo mode is unavailable.") }
         let id = reservedRunID ?? "demo-run-" + UUID().uuidString.lowercased()
         let settings = payload["conversationSettings"] == .null
             ? JSONValue.object(["model": space["model"] ?? .string(""), "config": .object([:])]) : payload["conversationSettings"]
         let run: [String: JSONValue] = [
-            "id": .string(id), "accountId": seed["account"]["id"], "providerId": space["providerId"] ?? .string("codex"),
-            "spaceId": space["id"]!, "mode": mateID == nil ? space["mode"] ?? .string("chat") : .string("work"), "workspaceId": payload["workspaceId"],
+            "id": .string(id), "accountId": seed["account"]["id"], "providerId": .string(provider),
+            "spaceId": space["id"]!, "mode": .string(mode), "workspaceId": payload["workspaceId"],
             "assistantId": mateID.map(JSONValue.string) ?? .null,
             "collectionId": payload["collectionId"], "model": settings["model"], "configSnapshot": .object(["conversationSettings": settings]),
             "title": .string(String((payload["title"].string ?? payload["goal"].string ?? "Demo conversation").prefix(56))),

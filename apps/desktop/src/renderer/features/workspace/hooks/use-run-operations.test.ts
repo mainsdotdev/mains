@@ -124,7 +124,7 @@ describe("useRunOperations collection payload", () => {
     });
     expect(runId).toBe("voice-run");
     expect(mocks.createRealtimeConversation).toHaveBeenCalledWith({
-      accountId: "account-1", spaceId: "space-1", workspaceId: "workspace-1", collectionId: undefined,
+      accountId: "account-1", spaceId: "space-1", mode: "developer", workspaceId: "workspace-1", collectionId: undefined,
       additionalDirectories: ["/tmp"], conversationSettings: settings,
     });
     expect(mocks.execute).not.toHaveBeenCalled();
@@ -137,7 +137,7 @@ describe("useRunOperations collection payload", () => {
       await result.current.createVoiceConversation("stale-workspace", "collection-1");
     });
     expect(mocks.createRealtimeConversation).toHaveBeenCalledWith(expect.objectContaining({
-      workspaceId: undefined, collectionId: "collection-1", spaceId: "space-1",
+      workspaceId: undefined, collectionId: "collection-1", spaceId: "space-1", mode: "work",
     }));
     expect(mocks.execute).not.toHaveBeenCalled();
   });

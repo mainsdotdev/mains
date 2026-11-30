@@ -85,6 +85,7 @@ const appSettingsPersistConfig = {
     "subagentPanelCollapsed",
     "workspaceListGrouping",
     "developerSidebarView",
+    "preferredSpaceModes",
     "workspaceListSources",
     "chatListSources",
     "workspaceGroupExpanded",

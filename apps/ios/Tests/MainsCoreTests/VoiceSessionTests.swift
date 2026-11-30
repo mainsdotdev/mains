@@ -27,6 +27,7 @@ import Testing
     var unknownCreate = false
     var unknownStop = false
     var mateVoiceCapability: Bool?
+    var supportsLocalMode = false
     var creations = 0
     var receipts: [String: JSONValue] = [:]
     var transports: [SessionVoiceTransport] = []
@@ -64,11 +65,14 @@ import Testing
             if probe.unknownStop { probe.unknownStop = false; throw MainsError.timeout }
             return .null
         }
-        if channel == "backend:describe", let supportsMateVoice = probe.mateVoiceCapability {
+        if channel == "backend:describe" {
             var descriptor = try await base.perform(channel, args: args, commandId: commandId, timeout: timeout).objectValue
             var capabilities = descriptor["capabilities"]?.array ?? []
-            capabilities.append(.string("assistants"))
-            if supportsMateVoice { capabilities.append(.string("mateRealtimeConversation")) }
+            if let supportsMateVoice = probe.mateVoiceCapability {
+                capabilities.append(.string("assistants"))
+                if supportsMateVoice { capabilities.append(.string("mateRealtimeConversation")) }
+            }
+            if probe.supportsLocalMode { capabilities.append(.string("realtimeConversationMode")) }
             descriptor["capabilities"] = .array(capabilities)
             return .object(descriptor)
         }
@@ -77,12 +81,13 @@ import Testing
 }
 
 @Suite(.serialized) struct VoiceSessionTests {
-    @MainActor private func setup(mateVoiceCapability: Bool? = nil) async throws -> (BackendSession, DemoBackend, SessionVoiceProbe, SessionVoiceMedia) {
+    @MainActor private func setup(mateVoiceCapability: Bool? = nil, supportsLocalMode: Bool = false) async throws -> (BackendSession, DemoBackend, SessionVoiceProbe, SessionVoiceMedia) {
         let backend = try DemoBackend(), storage = MemoryStorage(), probe = SessionVoiceProbe(), media = SessionVoiceMedia()
         // A saved pairing uses the real session path, with an in-memory fixture
         // transport. No microphone, socket, provider or real credentials exist.
         storage.pairing = backend.pairing
         probe.mateVoiceCapability = mateVoiceCapability
+        probe.supportsLocalMode = supportsLocalMode
         let session = BackendSession(storage: storage, makeTransport: { _ in
             let transport = SessionVoiceTransport(backend, probe); probe.transports.append(transport); return transport
         })
@@ -182,12 +187,14 @@ import Testing
     }
 
     @Test @MainActor func homeVoiceStartsWithSavedSettingsWithoutWaitingForConversationMetadata() async throws {
-        let (session, backend, probe, _) = try await setup()
+        let (session, backend, probe, _) = try await setup(supportsLocalMode: true)
         defer { try? session.forget(); backend.shutdown() }
         session.grantConsent(providerID: "codex", backendID: DemoBackend.backendID)
         let space = try #require(session.spaces.first { $0.providerId == "codex" })
         session.selectSpace(space.id)
         session.selectTarget(HomeTarget(workspaceID: backend.defaultWorkspaceID), spaceID: space.id)
+        let mode = space.mode == "work" ? "chat" : "work"
+        try session.setSpaceMode(mode, spaceID: space.id)
 
         await session.startVoice(spaceID: space.id)
         try await eventually { session.voice.phase == .connected }
@@ -197,8 +204,20 @@ import Testing
         #expect(!probe.calls.prefix(start).contains { $0.channel == "runs:getById" && $0.args == [.string(probe.runID)] })
         let createPayload = try #require(probe.calls[create].args.first)
         let startPayload = try #require(probe.calls[start].args.first)
+        #expect(createPayload["mode"] == .string(mode))
+        #expect(createPayload["workspaceId"] == .null)
         #expect(createPayload["conversationSettings"] != .null)
         #expect(startPayload["conversationSettings"] == .null)
+    }
+
+    @Test @MainActor func oldComputersRequireAnUpdateForVoiceInAnotherMode() async throws {
+        let (session, backend, probe, _) = try await setup()
+        defer { try? session.forget(); backend.shutdown() }
+        let space = try #require(session.spaces.first { $0.providerId == "codex" })
+        try session.setSpaceMode(space.mode == "work" ? "chat" : "work", spaceID: space.id)
+        #expect(session.voiceStartAvailability(spaceID: space.id) == .modeHostUpdateRequired)
+        await session.startVoice(spaceID: space.id)
+        #expect(probe.creations == 0)
     }
 
     @Test @MainActor func stopRecoveryKeepsTheOriginalCommandAndPairingRetirementReleasesAllMedia() async throws {

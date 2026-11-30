@@ -236,8 +236,8 @@ describe("runsService", () => {
       expect(await runsService.getRunById(h.run.id)).not.toBeNull();
     });
 
-    it("links a separate worker with inherited settings, attributes its prompt and recovers it on the next call", async () => {
-      const space = createSpace(db, { providerId: "codex", mode: "chat" });
+    it("links a separate worker in the conversation's mode and recovers it on the next call", async () => {
+      const space = createSpace(db, { providerId: "codex", mode: "developer" });
       const h = voiceFixture(false, space.id);
       const worker = createRun(db, { providerId: "codex", spaceId: space.id, mode: "chat", status: "running", goal: "Worker task" });
       const execute = vi.spyOn(runsService, "executeRun").mockResolvedValue({ runId: worker.id });
@@ -250,7 +250,7 @@ describe("runsService", () => {
         const args = { taskKey: "hero", title: "Hero refactor", prompt: "Refactor the hero, preserve the appearance." };
         await expect(request.voiceTools!.start(args)).resolves.toMatchObject({ runId: worker.id, reused: false });
         expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-          accountId: "default", providerId: "codex", goal: args.prompt,
+          accountId: "default", providerId: "codex", mode: "chat", goal: args.prompt,
           providerTurnLineage: { parentTurnId: "coordinator-turn", rootTurnId: "spoken-root" },
           configSnapshot: request.configSnapshot, conversationSettings: expect.any(Object),
           initialContext: [{ kind: "note", content: expect.any(String), metadata: {
@@ -330,10 +330,10 @@ describe("runsService", () => {
 
     it("creates a blank conversation with selected settings without writing a prompt or starting work", async () => {
       createProvider(db, { id: "codex" });
-      const space = createSpace(db, { providerId: "codex", mode: "work" });
+      const space = createSpace(db, { providerId: "codex", mode: "developer" });
       const collection = createCollection(db);
       const result = await runsService.createRealtimeConversation({
-        accountId: "default", spaceId: space.id, collectionId: collection.id,
+        accountId: "default", spaceId: space.id, mode: "work", collectionId: collection.id,
         conversationSettings: { model: "selected-model", config: { modelReasoningEffort: "ultra" } },
       });
       expect(await runsService.getRunById(result.runId)).toMatchObject({
@@ -1743,13 +1743,13 @@ describe("runsService", () => {
       );
     });
 
-    it("still runs a review from a Developer space", async () => {
+    it.each(["developer", "work"] as const)("runs a Code review from a Space with a %s default", async (spaceMode) => {
       createWorkspace(db, { id: "ws-dev-review", accountId: "default" });
       createSpace(db, {
         id: "sp-dev-review",
         accountId: "default",
         providerId: "claude_code",
-        mode: "developer",
+        mode: spaceMode,
       });
       const reviewRun = vi.fn().mockResolvedValue({ status: "succeeded" });
       vi.mocked(createWorkAdapter).mockReturnValue({ reviewRun } as any);
@@ -1758,6 +1758,7 @@ describe("runsService", () => {
         accountId: "default",
         workspaceId: "ws-dev-review",
         spaceId: "sp-dev-review",
+        ...(spaceMode === "work" ? { mode: "developer" as const } : {}),
         providerId: "claude_code",
         target: { type: "uncommittedChanges" },
         toolPolicySnapshot: { allowedTools: ["Read", "Read"], disallowedTools: [] },

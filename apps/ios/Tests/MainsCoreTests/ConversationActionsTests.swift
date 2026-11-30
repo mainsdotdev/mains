@@ -59,7 +59,7 @@ import Testing
         await session.restore(); session.setActive(true); try session.startDemo()
         try await eventually { session.isConnected }
         session.grantConsent(providerID: "codex", backendID: DemoBackend.backendID)
-        try await session.setSpaceMode(mode, spaceID: "codex")
+        try session.setSpaceMode(mode, spaceID: "codex")
         let id = try await session.send("Chat to organize", spaceID: "codex", workspaceID: mode == "developer" ? backend.defaultWorkspaceID : nil)
         await session.selectConversation(id)
         try await eventually { session.pendingMessage == nil && session.conversations.first { $0.id == id }?.status == "succeeded" }

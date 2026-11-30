@@ -519,6 +519,7 @@ export interface ReviewRunPayload {
   accountId: string;
   workspaceId: string;
   spaceId?: string;
+  mode?: ModeId;
   providerId: string;
   target: ReviewTarget;
   model?: string;

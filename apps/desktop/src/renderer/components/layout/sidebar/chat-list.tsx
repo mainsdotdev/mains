@@ -29,7 +29,6 @@ import {
   useRemoveCollectionMutation,
   useReorderCollectionsMutation,
   useSetActiveSpaceMutation,
-  useUpdateSpaceMutation,
   type Collection,
   type RecentRun,
 } from "@/lib/redux/api";
@@ -78,7 +77,6 @@ export function SidebarChatList({
   const { spaces, activeSpaceId } = useActiveSpace();
   const { data: account } = useGetAccountQuery();
   const [setActiveSpace] = useSetActiveSpaceMutation();
-  const [updateSpace] = useUpdateSpaceMutation();
   const { renameChat, toggleChatPin, moveChat, archiveChat, deleteChat } =
     useChatActions();
   const [removeCollection] = useRemoveCollectionMutation();
@@ -181,17 +179,11 @@ export function SidebarChatList({
       toast.error("No space is set up for this chat's agent");
       return;
     }
-    const needsSpaceSwitch = target.spaceId !== activeSpaceId;
-    if (needsSpaceSwitch || target.modeSwitch) {
+    const needsSpaceSwitch = target.id !== activeSpaceId;
+    if (needsSpaceSwitch) {
       try {
         navigate("/", { replace: true });
-        if (target.modeSwitch) {
-          await updateSpace({
-            id: target.spaceId,
-            payload: { mode: target.modeSwitch },
-          }).unwrap();
-        }
-        if (needsSpaceSwitch) await setActiveSpace(target.spaceId).unwrap();
+        await setActiveSpace(target.id).unwrap();
       } catch (error) {
         console.error("Failed to switch space for chat:", error);
         toast.error("Failed to switch space");

@@ -39,6 +39,8 @@ public protocol SessionStorage: AnyObject {
     func removeOfflineFile(_ file: OfflineFile, backendID: String, deviceID: String) async throws
     func saveSnapshot(_ snapshot: CachedSnapshot, deviceID: String, history: CachedHistoryChange?)
     func removeSnapshot()
+    func loadSpaceModes(backendID: String) -> [String: String]
+    func saveSpaceModes(_ modes: [String: String], backendID: String)
     func loadHomeCardPreferences(_ pairing: PairedBackend) -> HomeCardPreferences
     func saveHomeCardPreferences(_ preferences: HomeCardPreferences?, pairing: PairedBackend)
     func loadHomeCardChanges(_ pairing: PairedBackend) throws -> [HomeCardChange]
@@ -53,6 +55,8 @@ public protocol SessionStorage: AnyObject {
 }
 
 extension SessionStorage {
+    public func loadSpaceModes(backendID: String) -> [String: String] { [:] }
+    public func saveSpaceModes(_ modes: [String: String], backendID: String) {}
     public func loadHomeCardPreferences(_ pairing: PairedBackend) -> HomeCardPreferences { HomeCardPreferences() }
     public func saveHomeCardPreferences(_ preferences: HomeCardPreferences?, pairing: PairedBackend) {}
     public func loadHomeCardChanges(_ pairing: PairedBackend) throws -> [HomeCardChange] { [] }
@@ -168,13 +172,21 @@ public final class BackendSession {
     public private(set) var lastSyncedAt: Date?
     public private(set) var connection: ConnectionState = .idle
     public private(set) var conversations: [Conversation] = []
-    public private(set) var spaces: [Space] = []
+    private var spaceRecords: [Space] = []
+    private var preferredSpaceModes: [String: String] = [:]
+    public var spaces: [Space] {
+        spaceRecords.map { record in
+            guard let mode = preferredSpaceModes[record.id], Experience.modes(for: record.providerId).contains(mode) else { return record }
+            var space = record
+            space.mode = mode
+            return space
+        }
+    }
     public private(set) var workspaces: [Workspace] = []
     public private(set) var collections: [ProjectCollection] = []
     public private(set) var projects: [CodeProject] = []
     public private(set) var gitStates: [WorkspaceGitState] = []
     public private(set) var selectedSpaceID: String?
-    public private(set) var changingMode = false
     public private(set) var savingConversationSettings: Set<String> = []
     public private(set) var uncertainConversationSettings: Set<String> = []
     public private(set) var models: [String: [ModelChoice]] = [:]
@@ -434,10 +446,10 @@ public final class BackendSession {
     }
 
     enum VoiceStartAvailability {
-        case unavailable, workspaceRequired, mateHostUpdateRequired, ready
+        case unavailable, workspaceRequired, mateHostUpdateRequired, modeHostUpdateRequired, ready
     }
 
-    func voiceStartAvailability(runID: String? = nil, spaceID: String? = nil, mate: Mate? = nil,
+    func voiceStartAvailability(runID: String? = nil, spaceID: String? = nil, mode: String? = nil, mate: Mate? = nil,
                                 workspaceID: String? = nil) -> VoiceStartAvailability {
         guard isConnected, !isDemo, voice.makeMedia != nil, !voice.ownsCall, pendingVoiceConversation == nil,
               pendingFork == nil, pendingConversationAction == nil, pendingMessage == nil, voiceSelectionChange == nil, !sending, stoppingRunID == nil else { return .unavailable }
@@ -452,8 +464,12 @@ public final class BackendSession {
             guard mate.ready, mate.providerId == "codex", supportsMates else { return .unavailable }
             return connectedDescriptor?.capabilities.contains("mateRealtimeConversation") == true ? .ready : .mateHostUpdateRequired
         }
-        guard let space = spaces.first(where: { $0.id == spaceID }), space.providerId == "codex", !changingMode,
+        guard let space = spaceForNewConversation(spaceID, mode: mode), space.providerId == "codex",
               workspaceID == nil || space.mode == "developer" else { return .unavailable }
+        if spaceRecords.first(where: { $0.id == space.id })?.mode != space.mode,
+           connectedDescriptor?.capabilities.contains("realtimeConversationMode") != true {
+            return .modeHostUpdateRequired
+        }
         if space.mode == "developer" {
             guard let workspaceID = workspaceID ?? homeTargets[space.id]?.workspaceID,
                   workspaces.contains(where: { $0.id == workspaceID && $0.isReplica != true }),
@@ -462,14 +478,14 @@ public final class BackendSession {
         return .ready
     }
 
-    public func canStartVoice(runID: String? = nil, spaceID: String? = nil, mate: Mate? = nil, workspaceID: String? = nil) -> Bool {
-        voiceStartAvailability(runID: runID, spaceID: spaceID, mate: mate, workspaceID: workspaceID) == .ready
+    public func canStartVoice(runID: String? = nil, spaceID: String? = nil, mode: String? = nil, mate: Mate? = nil, workspaceID: String? = nil) -> Bool {
+        voiceStartAvailability(runID: runID, spaceID: spaceID, mode: mode, mate: mate, workspaceID: workspaceID) == .ready
     }
 
     /// Creates an idle conversation only when the user explicitly starts voice.
     /// A new-chat draft and its attachments remain owned by the source composer.
-    public func startVoice(runID: String? = nil, spaceID: String? = nil, mate: Mate? = nil, workspaceID: String? = nil) async {
-        guard canStartVoice(runID: runID, spaceID: spaceID, mate: mate, workspaceID: workspaceID),
+    public func startVoice(runID: String? = nil, spaceID: String? = nil, mode: String? = nil, mate: Mate? = nil, workspaceID: String? = nil) async {
+        guard canStartVoice(runID: runID, spaceID: spaceID, mode: mode, mate: mate, workspaceID: workspaceID),
               let pairing, let accountID, let candidate = transport else { return }
         guard hasConsent(providerID: "codex") else { actionError = "Allow data sharing with OpenAI before starting voice chat."; return }
         let owner = pairingOwner, current = generation
@@ -480,9 +496,9 @@ public final class BackendSession {
         if let newMate {
             creation = PendingVoiceConversation(commandID: UUID().uuidString,
                 payload: .object(["accountId": .string(accountID), "assistantId": .string(newMate.id)]), owner: owner)
-        } else if runID == nil, let space = spaces.first(where: { $0.id == spaceID }) {
+        } else if runID == nil, let space = spaceForNewConversation(spaceID, mode: mode) {
             let target = homeTargets[space.id] ?? HomeTarget()
-            var payload: [String: JSONValue] = ["accountId": .string(accountID), "spaceId": .string(space.id)]
+            var payload: [String: JSONValue] = ["accountId": .string(accountID), "spaceId": .string(space.id), "mode": .string(space.mode)]
             do { payload["conversationSettings"] = try .encode(settings(for: space)) }
             catch { actionError = error.localizedDescription; return }
             if space.mode == "developer", let workspaceID = workspaceID ?? target.workspaceID { payload["workspaceId"] = .string(workspaceID) }
@@ -739,19 +755,23 @@ public final class BackendSession {
         composerSettings[spaceID] = safe; saveCache()
     }
 
-    public func setSpaceMode(_ mode: String, spaceID: String) async throws {
-        guard !changingMode, isConnected, let space = spaces.first(where: { $0.id == spaceID }),
+    public func setSpaceMode(_ mode: String, spaceID: String) throws {
+        guard let space = spaceRecords.first(where: { $0.id == spaceID }),
               Experience.modes(for: space.providerId).contains(mode) else { throw MainsError.server("This mode is unavailable for this space.") }
-        guard space.mode != mode else { return }
-        changingMode = true
-        let owner = pairingOwner
-        defer { if pairingOwner == owner { changingMode = false } }
-        _ = try await command("space:update", args: [.string(spaceID), .object(["mode": .string(mode)])], owner: owner)
-        guard owner == pairingOwner else { throw MainsError.changedBackend }
-        // The command is durable before changing the shell. The next snapshot stays authoritative.
-        if let index = spaces.firstIndex(where: { $0.id == spaceID }) { spaces[index].mode = mode }
-        saveCache()
-        await refresh()
+        guard preferredSpaceModes[spaceID] != mode else { return }
+        preferredSpaceModes[spaceID] = mode
+        if !isDemo, let pairing {
+            storage.saveSpaceModes(preferredSpaceModes, backendID: pairing.descriptor.backendId)
+        }
+    }
+
+    private func spaceForNewConversation(_ id: String?, mode: String?) -> Space? {
+        guard var space = spaces.first(where: { $0.id == id }) else { return nil }
+        if let mode {
+            guard Experience.modes(for: space.providerId).contains(mode) else { return nil }
+            space.mode = mode
+        }
+        return space
     }
 
     public func settings(forRunID id: String) -> ComposerSettings? {
@@ -1727,6 +1747,7 @@ public final class BackendSession {
             pairing = try storage.loadPairing()
             if pairing == nil, storage.demoEnabled { try startDemo(); return }
             if let pairing {
+                preferredSpaceModes = storage.loadSpaceModes(backendID: pairing.descriptor.backendId)
                 homeCardPreferences = storage.loadHomeCardPreferences(pairing)
                 homeCardChanges = (try? storage.loadHomeCardChanges(pairing)) ?? []
                 storage.setDemoEnabled(false)
@@ -1752,7 +1773,7 @@ public final class BackendSession {
                         cached.conversations.map(Self.safeConversation)
                     }.value
                     guard owner == pairingOwner else { return }
-                    conversations = safeRuns; spaces = cached.spaces; workspaces = cached.workspaces
+                    conversations = safeRuns; spaceRecords = cached.spaces; workspaces = cached.workspaces
                     collections = cached.collections ?? []; projects = cached.projects ?? []; gitStates = cached.gitStates ?? []
                     selectedSpaceID = cached.selectedSpaceID
                     homeTargets = cached.homeTargets ?? [:]; composerSettings = cached.composerSettings ?? [:]
@@ -1840,6 +1861,7 @@ public final class BackendSession {
         resetProjection()
         storage.removeSnapshot()
         pairing = result
+        preferredSpaceModes = storage.loadSpaceModes(backendID: result.descriptor.backendId)
         homeCardPreferences = storage.loadHomeCardPreferences(result)
         homeCardChanges = (try? storage.loadHomeCardChanges(result)) ?? []
         endpointIndex = 0
@@ -1890,12 +1912,12 @@ public final class BackendSession {
         initialHistoryCursor = nil
         activeEndpoint = nil; connectedDescriptor = nil; lastSyncedAt = nil
         consentRevision += 1
-        conversations = []; spaces = []; workspaces = []; histories = [:]; historyOrder = []; offlineAtlasFavoritesRead = nil
+        conversations = []; spaceRecords = []; preferredSpaceModes = [:]; workspaces = []; histories = [:]; historyOrder = []; offlineAtlasFavoritesRead = nil
         transcript = Transcript(); viewingRunID = nil; pendingMessage = nil; pendingFork = nil; pendingAtlasSave = nil; pendingMateCommand = nil; matesRevision += 1; accountID = nil
         sending = false; stoppingRunID = nil; drafts = [:]
         homeDrafts = [:]; collections = []; projects = []; gitStates = []
         selectedSpaceID = nil; homeTargets = [:]; composerSettings = [:]; providerConfigs = [:]
-        models = [:]; modelErrors = [:]; loadingModels = []; changingMode = false
+        models = [:]; modelErrors = [:]; loadingModels = []
         savingConversationSettings = []; uncertainConversationSettings = []; settingsChanges = [:]
         settingsRevision = 0; settingsVersions = [:]
         contextCatalogues = [:]; contextRequests = [:]; contextRevisions = [:]; contextOrder = []
@@ -2156,7 +2178,7 @@ public final class BackendSession {
         let recentIDs = Set(runs.map(\.id))
         storeConversationList((runs + pins.filter { !recentIDs.contains($0.id) })
             .map { keepingSettings($0, readVersion: settingsReadVersion) }, keeping: viewed)
-        spaces = newSpaces.filter { $0.isArchived != true }.sorted { ($0.sortOrder ?? 0) < ($1.sortOrder ?? 0) }
+        spaceRecords = newSpaces.filter { $0.isArchived != true }.sorted { ($0.sortOrder ?? 0) < ($1.sortOrder ?? 0) }
         workspaces = newWorkspaces.filter { !$0.isArchived }.sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
         collections = newCollections.filter { !$0.isArchived }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         projects = newProjects; gitStates = newGitStates
@@ -2495,7 +2517,7 @@ public final class BackendSession {
         #endif
     }
 
-    public func send(_ text: String, runID: String? = nil, spaceID: String? = nil, workspaceID: String? = nil,
+    public func send(_ text: String, runID: String? = nil, spaceID: String? = nil, mode: String? = nil, workspaceID: String? = nil,
                      collectionID: String? = nil, settings: ComposerSettings? = nil, attachments: [PromptAttachment] = [],
                      contextSkills: [ContextSkill] = [], contextScope: ContextScope? = nil, steering: Bool = false, queuedInputID: String? = nil,
                      mate: Mate? = nil, useMateWelcome: Bool = false,
@@ -2559,9 +2581,10 @@ public final class BackendSession {
             if let queuedInputID { payload["clientUserMessageId"] = .string(queuedInputID) }
         } else {
             guard !steering else { throw MainsError.steerTurnEnded }
-            guard let space = spaces.first(where: { $0.id == spaceID }) else { throw MainsError.server("Choose a space first.") }
+            guard let space = spaceForNewConversation(spaceID, mode: mode) else { throw MainsError.server("Choose an available space and mode first.") }
             providerID = space.providerId; channel = "runs:execute"; actualWorkspaceID = space.mode == "developer" ? workspaceID : nil
             payload["spaceId"] = .string(space.id); payload["providerId"] = .string(space.providerId); payload["goal"] = .string(message)
+            payload["mode"] = .string(space.mode)
             if let settings {
                 payload["conversationSettings"] = try .encode(settings)
                 if !settings.model.isEmpty { payload["model"] = .string(settings.model) }
@@ -2577,7 +2600,7 @@ public final class BackendSession {
         }
         if !mateMentions.isEmpty {
             let source = runID.flatMap { id in conversations.first { $0.id == id } }
-            let mode = source?.mode ?? spaces.first { $0.id == spaceID }?.mode
+            let mode = source?.mode ?? payload["mode"]?.string
             let hasLocalWorkspace = workspaces.contains { $0.id == actualWorkspaceID && $0.isReplica != true }
             guard Experience.allowsMateMentions(mode, isMateConversation: mate != nil || source?.assistantId != nil,
                                                  hasLocalWorkspace: hasLocalWorkspace) else {
@@ -2999,7 +3022,7 @@ public final class BackendSession {
     private func saveCache(history: CachedHistoryChange? = nil) {
         guard !isDemo, let pairing else { return }
         storage.saveSnapshot(CachedSnapshot(backendID: pairing.descriptor.backendId, conversations: conversations,
-                                           spaces: spaces, workspaces: workspaces,
+                                           spaces: spaceRecords, workspaces: workspaces,
                                            collections: collections, projects: projects, gitStates: gitStates,
                                            selectedSpaceID: selectedSpaceID, homeTargets: homeTargets, composerSettings: composerSettings,
                                            lastSyncedAt: lastSyncedAt), deviceID: pairing.deviceId, history: history)

@@ -488,7 +488,6 @@ struct AppShell: View {
             if session.viewingRunID != id { leaveCurrentConversation() }
         } else { leaveCurrentConversation() }
         if case .workspace(let id) = route {
-            if session.selectedSpace?.mode != "developer", let code = session.spaces.first(where: { $0.mode == "developer" }) { session.selectSpace(code.id) }
             if let space = session.selectedSpace, space.mode == "developer",
                session.workspaces.contains(where: { $0.id == id && $0.isReplica != true }) {
                 var target = session.homeTargets[space.id] ?? HomeTarget()

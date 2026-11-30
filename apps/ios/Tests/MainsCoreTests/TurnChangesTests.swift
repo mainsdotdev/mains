@@ -146,7 +146,7 @@ import Testing
         session.exitDemo(); try session.startDemo(); try await eventually { session.isConnected }
         await session.selectConversation(DemoBackend.tourID)
         await #expect(throws: MainsError.self) { try await session.readFileDiff(runID: DemoBackend.tourID, turnID: 9_000_001, file: changes.files[0], owner: owner) }
-        try await session.setSpaceMode("chat", spaceID: "codex")
+        try session.setSpaceMode("chat", spaceID: "codex")
         session.grantConsent(providerID: "codex", backendID: DemoBackend.backendID)
         let chat = try await session.send(DemoBackend.changesPrompt, spaceID: "codex")
         await session.selectConversation(chat)

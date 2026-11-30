@@ -799,7 +799,7 @@ struct HomeComposerArea: View {
     private var collection: ProjectCollection? { session.collections.first { $0.id == target.collectionID } }
     private var hasFixedTarget: Bool { fixedWorkspace != nil || fixedProject != nil }
     private var uncertain: Bool { session.pendingMessage?.status == .uncertain }
-    private var ready: Bool { session.isConnected && !session.changingMode && !session.sending && !uncertain && session.pendingFork == nil && session.pendingConversationAction == nil }
+    private var ready: Bool { session.isConnected && !session.sending && !uncertain && session.pendingFork == nil && session.pendingConversationAction == nil }
     private var targetReady: Bool { space.mode != "developer" || workspace != nil && session.gitStates.first(where: { $0.workspaceId == workspace?.id })?.pathExists != false }
     init(session: BackendSession, space: Space, targetPicker: Binding<Bool>, modelSheet: Binding<Bool>, optionsSheet: Binding<Bool>,
          consent: Binding<ConsentContext?>, editorExpanded: Bool, fixedWorkspace: Workspace? = nil,
@@ -918,7 +918,7 @@ struct HomeComposerArea: View {
         let owner = session.ownership
         let settings = session.settings(for: space)
         do {
-            let id = try await session.send(submission.text, spaceID: space.id, workspaceID: workspaceID,
+            let id = try await session.send(submission.text, spaceID: space.id, mode: space.mode, workspaceID: workspaceID,
                 collectionID: fixedProject?.id ?? collection?.id, settings: settings, attachments: submission.attachments,
                 contextSkills: submission.contextSkills, contextScope: submission.contextScope)
             guard owner == session.ownership else { return }

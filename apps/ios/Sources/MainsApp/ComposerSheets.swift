@@ -52,7 +52,7 @@ struct HomeTargetPicker: View {
     private var title: String { isWorkspace ? "Workspace" : "Project" }
     private var savedTarget: HomeTarget { context.spaceID.flatMap { session.homeTargets[$0] } ?? HomeTarget() }
     private var savedID: String? { isWorkspace ? savedTarget.workspaceID : savedTarget.collectionID }
-    private var blocked: Bool { closing || !session.isConnected || session.changingMode || session.sending }
+    private var blocked: Bool { closing || !session.isConnected || session.sending }
 
     private var choices: [Choice] {
         if isWorkspace {

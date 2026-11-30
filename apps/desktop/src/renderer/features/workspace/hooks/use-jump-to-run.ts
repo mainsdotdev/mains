@@ -4,7 +4,6 @@ import { toast } from "@/components/ui";
 import { useActiveSpace } from "@/hooks/use-active-space";
 import {
   useSetActiveSpaceMutation,
-  useUpdateSpaceMutation,
   type ActiveRun,
 } from "@/lib/redux/api";
 import { useAppDispatch } from "@/lib/redux/hooks";
@@ -33,7 +32,6 @@ export function useJumpToRun(): (run: RunJumpTarget) => Promise<void> {
   const dispatch = useAppDispatch();
   const { activeSpaceId, spaces } = useActiveSpace();
   const [setActiveSpace] = useSetActiveSpaceMutation();
-  const [updateSpace] = useUpdateSpaceMutation();
 
   return useCallback(
     async (run: RunJumpTarget) => {
@@ -55,22 +53,13 @@ export function useJumpToRun(): (run: RunJumpTarget) => Promise<void> {
         return;
       }
 
-      const needsSpaceSwitch = target.spaceId !== activeSpaceId;
-      if (needsSpaceSwitch || target.modeSwitch) {
+      if (target.id !== activeSpaceId) {
         try {
           // Same ordering as the space picker: leave `/code/:workspaceId`
           // before switching, so the incoming space's provider never renders
           // against the outgoing space's workspace param.
           navigate("/", { replace: true });
-          // A run can be reached from a surface that spans modes, so the jump
-          // has to put a space back into the mode its run was started in.
-          if (target.modeSwitch) {
-            await updateSpace({
-              id: target.spaceId,
-              payload: { mode: target.modeSwitch },
-            }).unwrap();
-          }
-          if (needsSpaceSwitch) await setActiveSpace(target.spaceId).unwrap();
+          await setActiveSpace(target.id).unwrap();
         } catch (error) {
           console.error("Failed to switch space for run:", error);
           toast.error("Failed to switch space");
@@ -88,6 +77,6 @@ export function useJumpToRun(): (run: RunJumpTarget) => Promise<void> {
           : `${WORKSPACE_BASE_PATH}/runs/${run.id}`,
       );
     },
-    [activeSpaceId, spaces, dispatch, navigate, setActiveSpace, updateSpace],
+    [activeSpaceId, spaces, dispatch, navigate, setActiveSpace],
   );
 }

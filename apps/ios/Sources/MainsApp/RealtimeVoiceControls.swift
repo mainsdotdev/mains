@@ -109,6 +109,7 @@ struct VoiceStartButton: View {
         let owner: Int
         let runID: String?
         let spaceID: String?
+        let mode: String
         let workspaceID: String?
         let mateID: String?
     }
@@ -121,11 +122,11 @@ struct VoiceStartButton: View {
 
     private var destination: Destination {
         Destination(owner: session.ownership, runID: context.runID, spaceID: context.spaceID,
-                    workspaceID: context.workspaceID, mateID: context.mate?.id)
+                    mode: context.mode, workspaceID: context.workspaceID, mateID: context.mate?.id)
     }
     private var availability: BackendSession.VoiceStartAvailability {
         guard !mainPaneCovered, ComposerDictation.shared.owner == nil, !context.saving(session) else { return .unavailable }
-        return session.voiceStartAvailability(runID: context.runID, spaceID: context.spaceID,
+        return session.voiceStartAvailability(runID: context.runID, spaceID: context.spaceID, mode: context.mode,
                                               mate: context.mate, workspaceID: context.workspaceID)
     }
 
@@ -181,6 +182,8 @@ struct VoiceStartButton: View {
         case .workspaceRequired: workspaceRequired()
         case .mateHostUpdateRequired:
             session.actionError = "Update Mains on your computer to start a new Mate voice chat. You can also start voice from an existing chat."
+        case .modeHostUpdateRequired:
+            session.actionError = "Update Mains on your computer to start a new voice chat in this mode."
         case .ready:
             guard let backendID = session.pairing?.descriptor.backendId else { return }
             if session.hasConsent(providerID: "codex") { begin() }
@@ -203,7 +206,7 @@ struct VoiceStartButton: View {
             guard destination == self.destination, availability == .ready else { return }
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             starting = destination
-            await session.startVoice(runID: destination.runID, spaceID: destination.spaceID,
+            await session.startVoice(runID: destination.runID, spaceID: destination.spaceID, mode: destination.mode,
                                      mate: context.mate, workspaceID: destination.workspaceID)
         }
     }

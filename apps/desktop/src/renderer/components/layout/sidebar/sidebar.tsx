@@ -31,11 +31,10 @@ import { useSidebarData } from "@/hooks/use-sidebar-data";
 import { useSidebarActions } from "@/hooks/use-sidebar-actions";
 import { useSidebarConfig } from "@/hooks/use-sidebar-config";
 import { useModeConfig } from "@/hooks/use-mode-config";
-import { useActiveSpace } from "@/hooks/use-active-space";
+import { useActiveSpace, useRememberSpaceMode } from "@/hooks/use-active-space";
 import { useSpaceProviderVariant } from "@/hooks/use-space-provider-variant";
 import { useScriptNotifications } from "@/hooks/use-script-notifications";
 import { useSidebarSpaceSwipe } from "@/hooks/use-sidebar-space-swipe";
-import { useUpdateSpaceMutation } from "@/lib/redux/api";
 import { UpdateBanner } from "./update-banner";
 import { BackgroundRunsDock } from "@/features/workspace/components/background-runs";
 import { Button, Text, Tooltip } from "@/components/ui";
@@ -83,7 +82,7 @@ export default function Sidebar({ collapsed }: SidebarProps) {
   const isHomeRoute = isWorkspaceRoute(location.pathname);
   const settingsRoute = isSettingsRoute(location.pathname);
   const { spaces, activeSpaceId, activeSpace } = useActiveSpace();
-  const [updateSpace] = useUpdateSpaceMutation();
+  const rememberSpaceMode = useRememberSpaceMode();
   const spaceProvider = useSpaceProviderVariant();
   const assistantsRoute = isAssistantsRoute(location.pathname);
   const atlasRoute = isAtlasRoute(location.pathname);
@@ -273,11 +272,10 @@ export default function Sidebar({ collapsed }: SidebarProps) {
   const showTasksSidebar = tasksRoute && !isMobile && modeConfig.showTasksNav;
 
   const handleModeChange = (mode: ModeId) => {
-    if (!activeSpace || mode === activeSpace.mode) return;
-    if (isHomeRoute && location.pathname !== WORKSPACE_BASE_PATH) {
+    if (!activeSpace || !rememberSpaceMode(activeSpace, mode)) return;
+    if (mode !== activeSpace.mode && isHomeRoute && location.pathname !== WORKSPACE_BASE_PATH) {
       navigate(WORKSPACE_BASE_PATH, { replace: true });
     }
-    void updateSpace({ id: activeSpace.id, payload: { mode } });
   };
 
   return (

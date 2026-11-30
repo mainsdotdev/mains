@@ -712,12 +712,12 @@ export const runsService = {
     payload: CreateRealtimeConversationPayload,
   ): Promise<CreateRealtimeConversationResponse> {
     const { assistantId } = payload;
-    if (assistantId !== undefined && [payload.spaceId, payload.workspaceId, payload.collectionId,
+    if (assistantId !== undefined && [payload.spaceId, payload.mode, payload.workspaceId, payload.collectionId,
       payload.conversationSettings, payload.additionalDirectories].some(value => value !== undefined)) {
       throw new Error("A Mate voice chat uses the Mate’s saved profile.");
     }
     const assistant = assistantId === undefined ? null : assistantsService.requireForWork(assistantId, payload.accountId);
-    const { spaceId, mode, space } = assistant
+    const { spaceId, mode: spaceMode, space } = assistant
       ? { spaceId: assistant.spaceId, mode: "work" as const, space: assistant.spaceSnapshot }
       : await resolveRunMode(payload.spaceId);
     if (!spaceId || !space)
@@ -726,6 +726,10 @@ export const runsService = {
       throw new Error("Space does not belong to this account");
     if (space.providerId !== PROVIDER_IDS.codex)
       throw new Error("Voice chat is currently available for Codex.");
+    const mode = payload.mode === undefined ? spaceMode : payload.mode;
+    if (!isModeId(mode) || !providerSupportsMode(space.providerId, mode)) {
+      throw new Error("This mode is unavailable for voice chat.");
+    }
     const provider = await providersService.getById(space.providerId);
     if (!provider?.isEnabled || provider.kind !== "agent_runtime")
       throw new Error("Codex is not enabled");
@@ -920,13 +924,12 @@ export const runsService = {
               }
             : undefined;
           const target = assistant
-            ? { spaceId: assistant.spaceId, space: assistant.spaceSnapshot, mode: run.mode }
+            ? { spaceId: assistant.spaceId, space: assistant.spaceSnapshot }
             : await resolveRunMode(run.spaceId ?? undefined);
           if (
             !target.space ||
             target.space.accountId !== run.accountId ||
-            target.space.providerId !== run.providerId ||
-            target.mode !== run.mode
+            target.space.providerId !== run.providerId
           ) {
             throw new Error(
               "The voice conversation's space settings changed. Reopen voice in the intended space before delegating work.",
@@ -937,7 +940,7 @@ export const runsService = {
             assistantId: assistant?.id,
             providerId: run.providerId,
             spaceId: target.spaceId ?? undefined,
-            mode: assistant ? run.mode : undefined,
+            mode: run.mode,
             workspaceId: run.workspaceId ?? undefined,
             collectionId: run.collectionId ?? undefined,
             goal: args.prompt,
@@ -2465,12 +2468,12 @@ export const runsService = {
 
       // Reviews are a Developer-mode surface: they feed the review/finding
       // rows and the git ceremony the other modes hide, and the review request
-      // carries no mode harness (no toolPolicy, no configSnapshot). A Work or
-      // Chat space is refused here rather than allowed to run unharnessed —
-      // before the workspace flips to in_review, so a refusal leaves no trace.
-      const { spaceId: resolvedSpaceId, mode } = await resolveRunMode(
+      // carries no mode harness. Check the caller's effective mode before
+      // changing the workspace. Older callers still use the Space default.
+      const { spaceId: resolvedSpaceId, mode: spaceMode } = await resolveRunMode(
         payload.spaceId,
       );
+      const mode = payload.mode === undefined ? spaceMode : payload.mode;
       if (mode !== "developer") {
         throw new Error("Code review is only available in Developer spaces");
       }

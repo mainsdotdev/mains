@@ -34,6 +34,7 @@ export interface CreateRealtimeConversationPayload {
   /** Uses the Mate's pinned Work profile instead of a caller-selected target. */
   assistantId?: string;
   spaceId?: string;
+  mode?: ModeId;
   workspaceId?: string;
   collectionId?: string;
   conversationSettings?: ConversationSettings;
@@ -46,6 +47,7 @@ export interface CreateRealtimeConversationResponse {
 }
 
 export const MATE_REALTIME_CONVERSATION_CAPABILITY = "mateRealtimeConversation";
+export const REALTIME_CONVERSATION_MODE_CAPABILITY = "realtimeConversationMode";
 
 export interface RunRealtimeStartPayload {
   runId: string;

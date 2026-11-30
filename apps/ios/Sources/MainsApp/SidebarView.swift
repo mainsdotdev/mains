@@ -23,7 +23,6 @@ struct SidebarView: View {
     let openWorkInbox: () -> Void
     let openAtlas: () -> Void
     let openMates: () -> Void
-    @State private var pendingMode: String?
     @State private var chatAction: ConversationActionRequest?
     @State private var branchEdit: BranchEdit?
     @State private var workspaceToDelete: WorkspaceDeletion?
@@ -116,7 +115,7 @@ struct SidebarView: View {
         }
         .onChange(of: space?.id) { _, _ in providersExpanded = false }
         .onChange(of: session.ownership) { _, _ in
-            providersExpanded = false; pendingMode = nil; branchEdit = nil; workspaceToDelete = nil
+            providersExpanded = false; branchEdit = nil; workspaceToDelete = nil
         }
         .onChange(of: isVisible) { _, visible in
             if !visible {
@@ -415,14 +414,11 @@ struct SidebarView: View {
                                       showLabel: showLabel && selected, selection: modeSelection) {
                         RegistryIcon(token: "icon:\(mode == "developer" ? "code" : mode == "work" ? "bag" : "chat")",
                                      size: 22, tint: selected ? .primary : .primary.opacity(0.8))
-                        .opacity(pendingMode == mode ? 0.5 : 1)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: pendingMode)
                     }
                 }
                 .buttonStyle(ChatPressStyle())
-                .disabled(!session.isConnected || session.changingMode || session.sending || pendingMode != nil)
+                .disabled(session.sending)
                 .accessibilityLabel(Experience.label(mode)).accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityValue(pendingMode == mode ? "Switching mode" : "")
                 .accessibilityIdentifier("sidebarMode-\(mode)")
             }
         }
@@ -431,15 +427,10 @@ struct SidebarView: View {
         .accessibilityElement(children: .contain).accessibilityLabel("Mode")
     }
     private func chooseMode(_ mode: String) {
-        guard let space, space.mode != mode, pendingMode == nil else { return }
+        guard let space else { return }
         setProvidersExpanded(false)
-        let owner = session.ownership
-        pendingMode = mode
-        Task {
-            defer { if owner == session.ownership { pendingMode = nil } }
-            do { try await session.setSpaceMode(mode, spaceID: space.id) }
-            catch { if owner == session.ownership { session.actionError = error.localizedDescription } }
-        }
+        do { try session.setSpaceMode(mode, spaceID: space.id) }
+        catch { session.actionError = error.localizedDescription }
     }
     private func sectionTitle(_ title: String) -> some View {
         Text(title).font(.footnote.weight(.semibold).width(.expanded)).foregroundStyle(.secondary)
