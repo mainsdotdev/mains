@@ -42,6 +42,8 @@ vi.mock("@/lib/redux/api", () => ({
   useGetProviderAccountInfoQuery: () => ({ data: undefined }),
 }));
 vi.mock("@/lib/redux/api/assistantsApi", () => ({ useAssistantOverviewQuery: () => ({ currentData: undefined }) }));
+vi.mock("@/lib/redux/api/accountApi", () => ({ useGetAccountQuery: () => ({}) }));
+vi.mock("@/lib/redux/api/atlasApi", () => ({ useAtlasLibraryQuery: () => ({}) }));
 vi.mock("@/lib/redux/api/providersApi", () => ({
   useGetProviderInstalledPluginsQuery: () => ({ data: mocks.installed, isLoading: false, refetch: vi.fn() }),
   useGetProviderPluginsQuery: () => ({ data: mocks.catalog }),

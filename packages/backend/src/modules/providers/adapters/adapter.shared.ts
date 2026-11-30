@@ -1,4 +1,5 @@
 import { readReviewComments } from "@mains/contracts/review-comments";
+import { readAtlasPageMentions } from "@mains/contracts/atlas";
 import { presentationAnnotationAttachmentName, readPresentationAnnotations } from "@mains/contracts/presentation-annotations";
 import { documentAnnotationAttachmentName, readDocumentAnnotations } from "@mains/contracts/document-annotations";
 import type { ProviderTurnLineage } from "@mains/contracts/realtime";
@@ -570,6 +571,9 @@ export async function emitUserPromptArtifact(
   },
 ): Promise<void> {
   const assistantMentions = options?.context?.flatMap(item => item.metadata?.source === "assistant_mention" ? [{ id: item.metadata.assistantId, name: item.metadata.name, token: item.metadata.token }] : []) ?? [];
+  const atlasPageMentions = readAtlasPageMentions(
+    options?.context?.flatMap(({ metadata }) => metadata?.source === "atlas_page_mention" ? [metadata] : []),
+  );
   const reviewComments = readReviewComments((options?.context ?? []).flatMap(({ metadata }) => metadata?.source === "review" ? [metadata] : []));
   const documentAnnotations = readDocumentAnnotations((options?.context ?? []).flatMap(({ metadata }) => metadata?.source === "document" ? [metadata] : []))
     .map((annotation) => {
@@ -632,6 +636,7 @@ export async function emitUserPromptArtifact(
         attachmentId, name, type, mimeType, byteSize,
       })),
       ...(assistantMentions.length ? { assistantMentions } : {}),
+      ...(atlasPageMentions.length ? { atlasPageMentions } : {}),
       issues: options?.contextIssues,
       signals: options?.contextSignals,
       files: options?.contextFiles,

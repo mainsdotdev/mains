@@ -34,6 +34,29 @@ export interface AtlasIdentity { accountId: string; id: string }
 export function atlasPageHref(id: string): string {
   return `/atlas/${encodeURIComponent(id)}`;
 }
+
+/** The presentation saved with a user message. The page ID also resolves the live content. */
+export interface AtlasPageMention {
+  pageId: string;
+  title: string;
+  icon?: string;
+}
+
+export function atlasPageMentionToken(pageId: string): string {
+  return `@atlas-page-${pageId}`;
+}
+
+export function readAtlasPageMentions(value: unknown): AtlasPageMention[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const { pageId, title, icon } = entry as Partial<AtlasPageMention>;
+    if (typeof pageId !== "string" || !/^[\w-]{1,100}$/.test(pageId)
+      || typeof title !== "string" || !title.trim()) return [];
+    return [{ pageId, title, ...(typeof icon === "string" && icon ? { icon } : {}) }];
+  });
+}
+
 /** Page presentation is independent of its content revisions. */
 export interface AtlasMetadata {
   /** An embedded Page asset was explicitly added to the library. Internal save state. */

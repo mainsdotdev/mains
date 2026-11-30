@@ -8,6 +8,7 @@ const harness = vi.hoisted(() => ({
   openBrowserUrl: vi.fn(),
   openExternal: vi.fn(),
   openPullRequest: vi.fn(),
+  postChatAction: vi.fn(),
   toastError: vi.fn(),
   navigate: vi.fn(),
   pathname: "/code",
@@ -27,6 +28,7 @@ vi.mock("@/lib/redux/api/accountApi", () => ({
 vi.mock("@/lib/redux/hooks", () => ({
   useAppSelector: (select: (state: unknown) => unknown) => select({
     backends: { activeBackendId: harness.backendId },
+    workspace: { composerContextKey: "browser-chat-owner" },
   }),
 }));
 
@@ -72,9 +74,13 @@ describe("useOpenLink", () => {
     harness.openPullRequest.mockReturnValue(false);
     harness.openBrowserUrl.mockResolvedValue(undefined);
     harness.openExternal.mockResolvedValue(undefined);
+    harness.postChatAction.mockResolvedValue({ success: true, data: null });
     Object.defineProperty(window, "api", {
       configurable: true,
-      value: { shell: { openExternal: harness.openExternal } },
+      value: {
+        shell: { openExternal: harness.openExternal },
+        browserChat: { postAction: harness.postChatAction },
+      },
     });
   });
 
@@ -108,6 +114,22 @@ describe("useOpenLink", () => {
       expect(harness.openExternal).not.toHaveBeenCalled();
     } finally {
       unsubscribe();
+    }
+  });
+
+  it("asks the main window to open an Atlas page selected from the native browser chat", async () => {
+    const original = window.location.href;
+    window.history.replaceState(null, "", "?browserChatOverlay=1");
+    try {
+      const { result } = renderHook(() => useOpenLink());
+      await act(async () => result.current("/atlas/roadmap-1"));
+
+      expect(harness.postChatAction).toHaveBeenCalledExactlyOnceWith({
+        type: "openAtlasPage", ownerKey: "browser-chat-owner", pageId: "roadmap-1",
+      });
+      expect(harness.navigate).not.toHaveBeenCalled();
+    } finally {
+      window.history.replaceState(null, "", original);
     }
   });
 

@@ -1,6 +1,8 @@
 import type { Assistant, AssistantOverview } from "@mains/contracts/assistants";
+import type { AtlasPageMention } from "@mains/contracts/atlas";
 import { AssistantAvatar } from "@/features/assistants/components/assistant-avatar";
 import { assistantsReadyForWork } from "@/features/assistants/lib/assistant-ui";
+import { AtlasPageIcon } from "@/features/atlas/components/atlas-page-icon";
 import { ReactNode, RefObject, useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import { Button, DropdownWrapper, Text } from "@/components/ui";
 import { useClickOutside } from "@/hooks/use-click-outside";
@@ -190,6 +192,7 @@ function RowButton({
 
 type FlatRow =
   | { kind: "assistant"; assistant: Assistant }
+  | { kind: "atlas-page"; page: AtlasPageMention }
   | { kind: "skill"; skill: SkillInfo; bucket: "plugins" | "mac_apps" | "skills" }
   | { kind: "file"; entry: DirEntry; dirPath: string }
   | { kind: "issue"; item: IssueWithEntity }
@@ -205,6 +208,9 @@ interface UnifiedContextDropdownProps {
   commands: CommandInfo[];
   assistantOverview?: Pick<AssistantOverview, "assistants" | "welcomes">;
   onSelectAssistant?: (assistant: Assistant) => void;
+  atlasPages?: readonly AtlasPageMention[];
+  isLoadingAtlasPages?: boolean;
+  onSelectAtlasPage?: (page: AtlasPageMention) => void;
   skills: SkillInfo[];
   isLoadingSkills?: boolean;
   onSelectCommand: (command: CommandInfo) => void;
@@ -298,6 +304,9 @@ export function UnifiedContextDropdown({
   skills,
   assistantOverview,
   onSelectAssistant,
+  atlasPages,
+  isLoadingAtlasPages,
+  onSelectAtlasPage,
   isLoadingSkills = false,
   onSelectCommand,
   onSelectSkill,
@@ -497,7 +506,9 @@ export function UnifiedContextDropdown({
         .filter(assistant => `${assistant.name} ${assistant.description}`.toLocaleLowerCase().includes(filterText.toLocaleLowerCase()))
         .map(assistant => ({ kind: "assistant", assistant }))
       : [];
-    return [...(assistantRows.length ? [{ title: "Mates", rows: assistantRows }] : []), ...buildSections(
+    const pageRows: FlatRow[] = atlasPages?.map((page) => ({ kind: "atlas-page", page })) ?? [];
+    return [...(pageRows.length ? [{ title: "Atlas Pages", rows: pageRows }] : []),
+      ...(assistantRows.length ? [{ title: "Mates", rows: assistantRows }] : []), ...buildSections(
       wantsSkills ? pluginSkills : [],
       wantsSkills ? [...matchingMacApps, ...macSkills] : [],
       wantsSkills ? regularSkills : [],
@@ -508,7 +519,7 @@ export function UnifiedContextDropdown({
       wantsCommands ? filteredCommands : [],
     )];
   }, [
-    assistantOverview, trigger, filterText,
+    assistantOverview, atlasPages, trigger, filterText,
     wantsSkills,
     pluginSkills,
     macSkills,
@@ -544,6 +555,10 @@ export function UnifiedContextDropdown({
           onSelectAssistant?.(row.assistant);
           onClose();
           break;
+        case "atlas-page":
+          onSelectAtlasPage?.(row.page);
+          onClose();
+          break;
         case "command":
           onSelectCommand(row.command);
           onClose();
@@ -571,7 +586,7 @@ export function UnifiedContextDropdown({
         }
       }
     },
-    [flatRows, onSelectAssistant, onClose, onSelectCommand, onSelectFile, onSelectIssue, onSelectSkill],
+    [flatRows, onSelectAssistant, onSelectAtlasPage, onClose, onSelectCommand, onSelectFile, onSelectIssue, onSelectSkill],
   );
 
   const navigateToDirectory = useCallback(
@@ -598,7 +613,7 @@ export function UnifiedContextDropdown({
 
   const isLoading =
     flatRows.length === 0 &&
-    ((wantsSkills && isLoadingSkills) || (wantsMacApps && isSearchingMacApps
+    (isLoadingAtlasPages || (wantsSkills && isLoadingSkills) || (wantsMacApps && isSearchingMacApps
       ? true
       : trigger === "$"
       ? isLoadingSkills
@@ -680,6 +695,14 @@ export function UnifiedContextDropdown({
                     if (row.kind === "assistant") return <RowButton key={`assistant-${row.assistant.id}`} {...rowProps} ariaLabel={`Call ${row.assistant.name}`}>
                       <div className="flex items-center gap-2.5"><AssistantAvatar avatar={row.assistant.avatar} seed={row.assistant.id} className="size-7" /><div className="min-w-0"><Text as="div" size="xs" weight="medium">{row.assistant.name}</Text><Text as="div" size="xxs" tone="subtle" className="truncate">{row.assistant.description}</Text></div></div>
                     </RowButton>;
+                    if (row.kind === "atlas-page") return (
+                      <RowButton key={`atlas-page-${row.page.pageId}`} {...rowProps}>
+                        <div className="flex items-center gap-2">
+                          <AtlasPageIcon icon={row.page.icon} className="size-5" />
+                          <Text as="span" size="xs" weight="medium" className="truncate">{row.page.title}</Text>
+                        </div>
+                      </RowButton>
+                    );
                     if (row.kind === "skill") {
                       const skill = row.skill;
                       const title = skill.displayName || skill.name;

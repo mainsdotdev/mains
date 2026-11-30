@@ -11,6 +11,7 @@ import { useAssistantOverviewQuery } from "@/lib/redux/api/assistantsApi";
 import { AssistantProfileSetupHistory, AssistantSetupMessage } from "@/features/assistants/components/assistant-profile-setup";
 import { AssistantTaskCard } from "@/features/assistants/components/assistant-task-card";
 import { readAssistantTaskInput, type AssistantWelcomeQuestion } from "@mains/contracts/assistants";
+import { readAtlasPageMentions } from "@mains/contracts/atlas";
 import { AgentMarkdown } from "@/components/agent-markdown";
 import type { EventGroup } from "../../lib/group-events";
 import { Code, Globe } from "@/components/ui/icons/space";
@@ -305,6 +306,7 @@ function InfoGroupImpl({
     const reviewComments = readReviewComments(event.metadata?.reviewComments);
     const documentAnnotations = [...readDocumentAnnotations(event.metadata?.documentAnnotations), ...readDocumentAnnotations(event.metadata?.presentationAnnotations)];
     const mentions = (event.metadata?.assistantMentions ?? []) as Array<{ id: string; name: string; token: string }>;
+    const atlasPages = readAtlasPageMentions(event.metadata?.atlasPageMentions);
     const skills = [...((event.metadata?.skills ?? []) as PromptMarkdownSkill[]), ...mentions.map(m => ({ name: m.id, displayName: m.name, token: m.token, scope: "assistant", assistantId: m.id, assistantAvatar: assistantOverview?.assistants.find(a => a.id === m.id)?.avatar }))];
 
     if (isReview) {
@@ -409,6 +411,7 @@ function InfoGroupImpl({
                 >
                   <PromptMarkdown
                     skills={skills}
+                    atlasPages={atlasPages}
                     files={files}
                     providerId={providerId}
                   >

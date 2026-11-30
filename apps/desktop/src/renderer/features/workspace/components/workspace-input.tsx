@@ -1,6 +1,10 @@
 import { useGetAccountQuery } from "@/lib/redux/api";
 import { useAssistantOverviewQuery } from "@/lib/redux/api/assistantsApi";
+import { useAtlasLibraryQuery } from "@/lib/redux/api/atlasApi";
 import { allowsAssistantMentions, type Assistant } from "@mains/contracts/assistants";
+import { atlasPageMentionToken, type AtlasPageMention } from "@mains/contracts/atlas";
+import { AtlasPageIcon } from "@/features/atlas/components/atlas-page-icon";
+import { useOpenAtlasPage } from "@/features/atlas/hooks/use-open-atlas-page";
 import { AssistantAvatar, assistantMentionTextColor } from "@/features/assistants/components/assistant-avatar";
 import { cn } from "@/lib/cn";
 import { isAbsoluteFilePath } from "@/lib/file-path";
@@ -79,11 +83,23 @@ import { CONTENT_COLUMN_WIDTH } from "../lib/content-column";
 
 const EMPTY_UPLOADED_FILES: UploadedFile[] = [];
 const EMPTY_DIRECTORIES: string[] = [];
+const ATLAS_MENTION_SEARCH_DELAY_MS = 180;
 
 function assistantChip(token: string, name: string, id: string, avatar?: Assistant["avatar"]): RichSkillChipData {
   return { name: token, displayName: name, token, clickable: false, scope: "assistant", iconSize: "md",
     textColor: assistantMentionTextColor(avatar),
     icon: <AssistantAvatar avatar={avatar} seed={id} animated={false} className="size-5" /> };
+}
+
+function atlasPageChip(page: AtlasPageMention): RichSkillChipData {
+  const token = atlasPageMentionToken(page.pageId);
+  return {
+    name: token,
+    token,
+    displayName: page.title,
+    clickable: true,
+    icon: <AtlasPageIcon icon={page.icon} className="size-3.5 text-sm" />,
+  };
 }
 
 function directoryName(folderPath: string): string {
@@ -264,6 +280,7 @@ export function WorkspaceInput({
     items: contextItems,
     skills: contextSkills,
     assistants: contextAssistants,
+    atlasPages: contextAtlasPages,
     codeSelections: contextCodeSelections,
     browserSelections: contextBrowserSelections,
     add: addContext,
@@ -272,15 +289,22 @@ export function WorkspaceInput({
 
   const spaceProvider = useSpaceProviderVariant();
   const activeProviderId = providerId ?? spaceProvider.providerId;
-  const providerVariant = (getProviderVariantById(activeProviderId) ?? spaceProvider).variant;
+  const activeDescriptor = getProviderVariantById(activeProviderId) ?? spaceProvider;
+  const providerVariant = activeDescriptor.variant;
   const openFile = useOpenFileInEditor();
   const openSkillMention = useOpenComposerMention(contextSkills, activeProviderId);
+  const openAtlasPage = useOpenAtlasPage();
+  const openInlineMention = useCallback((name: string) => {
+    const page = contextAtlasPages.find((entry) => atlasPageMentionToken(entry.pageId) === name);
+    if (page) return openAtlasPage(page.pageId);
+    return openSkillMention(name);
+  }, [contextAtlasPages, openAtlasPage, openSkillMention]);
   // Empty-state backlight: the centered composer glows in the accent.
   const { composerPlaceholder, mode: effectiveMode } = useModeConfig(mode);
   const mentionRun = isNewRunTabActive ? undefined : activeRun;
   const canMentionMates = !assistantComposer && !mentionRun?.isReplica &&
     allowsAssistantMentions(mentionRun?.mode ?? effectiveMode, mentionRun?.assistantId);
-  const { data: account } = useGetAccountQuery();
+  const { data: account, currentData: atlasAccount } = useGetAccountQuery();
   const { currentData: assistantOverview } = useAssistantOverviewQuery(account?.id ?? "", {
     skip: !account || suspended || (!canMentionMates && !contextAssistants.length),
   });
@@ -348,11 +372,6 @@ export function WorkspaceInput({
   // masquerade as "signed out" — detect it first and offer an update instead.
   const cliHealth = accountInfo?.cli;
   const cliUnsupported = cliHealth?.compatibility === "unsupported";
-  // The providerId prop can override the space's provider — resolve the
-  // descriptor from the id actually in use.
-  const activeDescriptor =
-    getProviderVariantById(activeProviderId) ?? spaceProvider;
-
   useKeyboardShortcut(
     "app.focusComposer",
     () => inputRef.current?.focus(),
@@ -397,6 +416,41 @@ export function WorkspaceInput({
     (prev: UnifiedMenuState, next: Partial<UnifiedMenuState>) => ({ ...prev, ...next }),
     { visible: false, filter: "", trigger: "@" },
   );
+
+  const wantsAtlasPages = !!atlasAccount && !disabled && !suspended && !mentionRun?.isReplica &&
+    (mentionRun?.mode ?? effectiveMode) === "work" && activeDescriptor.supportsAtlas &&
+    unifiedMenu.visible && unifiedMenu.trigger === "@";
+  const atlasFilter = unifiedMenu.filter.trim();
+  const [atlasQuery, setAtlasQuery] = useState("");
+  useEffect(() => {
+    if (!wantsAtlasPages || !atlasFilter || atlasQuery === atlasFilter) return;
+    const timer = setTimeout(() => setAtlasQuery(atlasFilter), ATLAS_MENTION_SEARCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [wantsAtlasPages, atlasFilter, atlasQuery]);
+  const waitingForAtlasQuery = wantsAtlasPages && !!atlasFilter && atlasFilter !== atlasQuery;
+  const atlasLibrary = useAtlasLibraryQuery({
+    accountId: atlasAccount?.id ?? "",
+    type: "page",
+    scope: "saved",
+    query: atlasFilter || undefined,
+  }, { skip: !wantsAtlasPages || waitingForAtlasQuery });
+  const atlasSuggestions = useMemo(() => wantsAtlasPages && !waitingForAtlasQuery
+    ? (atlasLibrary.currentData?.items ?? []).flatMap(({ saved }) => saved?.kind === "page"
+      ? [{ pageId: saved.id, title: saved.title, icon: saved.metadata?.icon ?? undefined }]
+      : [])
+    : [], [wantsAtlasPages, waitingForAtlasQuery, atlasLibrary.currentData]);
+
+  const selectAtlasPage = (page: AtlasPageMention) => {
+    const existing = contextAtlasPages.find((entry) => entry.pageId === page.pageId);
+    const chip = atlasPageChip(existing ?? page);
+    const replaced = inputRef.current?.replaceTokenWithSkillChip("@", chip, false);
+    if (!replaced) {
+      const next = replaceMentionInGoal(goal, "@", unifiedMenu.filter, `${chip.token} `);
+      if (next === null) return;
+      onGoalChange(next);
+    }
+    if (!existing) addContext({ kind: "atlas-page", ...page });
+  };
 
   const selectAssistant = (assistant: Assistant) => {
     const token = `@assistant-${assistant.id}`;
@@ -612,6 +666,7 @@ export function WorkspaceInput({
   const skillChipMap = useMemo(() => {
     const m = new Map<string, RichSkillChipData>();
     for (const assistant of contextAssistants) m.set(assistant.token, assistantChip(assistant.token, assistant.name, assistant.assistantId, assistantOverview?.assistants.find(a => a.id === assistant.assistantId)?.avatar));
+    for (const page of contextAtlasPages) m.set(atlasPageMentionToken(page.pageId), atlasPageChip(page));
     for (const s of contextSkills) {
       m.set(skillMentionToken(s), {
         name: s.name,
@@ -625,7 +680,7 @@ export function WorkspaceInput({
       });
     }
     return m;
-  }, [contextSkills, contextAssistants, assistantOverview]);
+  }, [contextSkills, contextAssistants, contextAtlasPages, assistantOverview]);
 
   const fileChipMap = useMemo(() => {
     const m = new Map<string, RichFileChipData>();
@@ -673,11 +728,12 @@ export function WorkspaceInput({
     (names: string[]) => {
       const present = new Set(names);
       for (const assistant of contextAssistants) if (!present.has(assistant.token)) removeContext(assistant);
+      for (const page of contextAtlasPages) if (!present.has(atlasPageMentionToken(page.pageId))) removeContext(page);
       for (const skill of contextSkillsRef.current) {
         if (!present.has(skill.name)) removeContext(skill);
       }
     },
-    [removeContext, contextAssistants],
+    [removeContext, contextAssistants, contextAtlasPages],
   );
 
   const handleFileChipsChange = useCallback(
@@ -1122,7 +1178,7 @@ export function WorkspaceInput({
               onFileChipsChange={handleFileChipsChange}
               onCodeChipsChange={handleCodeChipsChange}
               onFileChipClick={openFile}
-              onSkillChipClick={openSkillMention}
+              onSkillChipClick={openInlineMention}
               onCaretContextChange={handleCaretContext}
               onPasteFiles={handlePasteFiles}
               skillChipMap={skillChipMap}
@@ -1149,6 +1205,9 @@ export function WorkspaceInput({
               commands={providerCommands}
               assistantOverview={canMentionMates ? assistantOverview : undefined}
               onSelectAssistant={canMentionMates ? selectAssistant : undefined}
+              atlasPages={atlasSuggestions}
+              isLoadingAtlasPages={wantsAtlasPages && (waitingForAtlasQuery || atlasLibrary.isFetching)}
+              onSelectAtlasPage={selectAtlasPage}
               skills={providerSkills}
               isLoadingSkills={isLoadingSkills}
               onSelectCommand={handleSlashCommandSelect}

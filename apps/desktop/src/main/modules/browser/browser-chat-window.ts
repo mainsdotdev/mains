@@ -71,6 +71,8 @@ function validAction(value: unknown): value is BrowserChatAction {
       conversationSettingsFrom({ conversationSettings: action.settings }) !== null;
     case "directories": return typeof action.ownerKey === "string" && Array.isArray(action.directories) && action.directories.every((dir) => typeof dir === "string");
     case "selectRun": return typeof action.ownerKey === "string" && typeof action.runId === "string" && action.runId.length > 0;
+    case "openAtlasPage": return typeof action.ownerKey === "string" &&
+      typeof action.pageId === "string" && /^[\w-]{1,100}$/.test(action.pageId);
     case "openMcpApp": {
       const result = action.result as Record<string, unknown> | null;
       const app = result?.app as Record<string, unknown> | null;

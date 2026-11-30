@@ -656,7 +656,7 @@ function rebuildContent(
     parts.push(`(?<skill>${selectedSkills.map(escapeRegExp).join("|")})(?![\\w-])`);
   }
   if (selectedApps.length > 0) {
-    parts.push(`(?<app>${selectedApps.map(escapeRegExp).join("|")})(?![\\w./-])`);
+    parts.push(`(?<app>${selectedApps.map(escapeRegExp).join("|")})(?![\\w/-]|\\.[\\w./-])`);
   }
   // Code keys (`<path>#L<range>`) go before file paths: both start with `@` and a
   // code key extends a path, so the file alternative would otherwise win at `@path`.
@@ -729,11 +729,13 @@ function hasUnrenderedContextToken(
   skillChipMap?: ReadonlyMap<string, RichSkillChipData>,
 ): boolean {
   const tokens = [
-    ...Array.from(fileChipMap?.keys() ?? [], path => `@${path}`),
-    ...Array.from(skillChipMap?.keys() ?? []).filter(key => key.startsWith("@") || key.startsWith("$")),
+    ...Array.from(fileChipMap?.keys() ?? [], path => `${escapeRegExp(`@${path}`)}(?![\\w./#-])`),
+    ...Array.from(skillChipMap?.keys() ?? [])
+      .filter(key => key.startsWith("@") || key.startsWith("$"))
+      .map(key => `${escapeRegExp(key)}(?![\\w/#-]|\\.[\\w./-])`),
   ];
   if (!tokens.length) return false;
-  const token = new RegExp(`(?:${tokens.map(escapeRegExp).join("|")})(?![\\w./#-])`);
+  const token = new RegExp(tokens.join("|"));
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let node: Node | null;
   while ((node = walker.nextNode())) {

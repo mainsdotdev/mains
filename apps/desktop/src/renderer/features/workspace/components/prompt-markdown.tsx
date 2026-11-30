@@ -13,6 +13,8 @@ import { useLocalImageUrl } from "@/hooks/use-local-image-url";
 import { useOpenComposerMention } from "../hooks/use-open-composer-mention";
 import { useOpenFileInEditor } from "../hooks/use-open-file-in-editor";
 import { composerSkillDestination } from "../lib/composer-mention";
+import { AtlasPageIcon } from "@/features/atlas/components/atlas-page-icon";
+import { atlasPageHref, atlasPageMentionToken, type AtlasPageMention } from "@mains/contracts/atlas";
 
 import { AssistantAvatar, assistantMentionTextColor } from "@/features/assistants/components/assistant-avatar";
 import type { AssistantAvatar as Avatar } from "@mains/contracts/assistants";
@@ -87,7 +89,7 @@ function mentionPattern(skillTokens: string[], filePaths: string[]): RegExp {
   }
   if (appNames.length > 0) {
     parts.push(
-      `(?<app>${appNames.map((name) => name.replace(REGEX_ESC, "\\$&")).join("|")})(?![\\w./-])`,
+      `(?<app>${appNames.map((name) => name.replace(REGEX_ESC, "\\$&")).join("|")})(?![\\w/-]|\\.[\\w./-])`,
     );
   }
   // Code selections precede files because both begin with an absolute path and
@@ -280,6 +282,7 @@ export function promptMessageMentionsFile(
 interface PromptMarkdownProps {
   children?: string;
   skills?: PromptMarkdownSkill[];
+  atlasPages?: AtlasPageMention[];
   files?: PromptMarkdownFile[];
   providerId?: string;
 }
@@ -287,6 +290,7 @@ interface PromptMarkdownProps {
 export function PromptMarkdown({
   children = "",
   skills = [],
+  atlasPages,
   files = [],
   providerId,
 }: PromptMarkdownProps) {
@@ -302,13 +306,17 @@ export function PromptMarkdown({
     () => new Map(files.map((file) => [file.fullPath, file])),
     [files],
   );
+  const atlasPagesByToken = useMemo(
+    () => new Map(atlasPages?.map((page) => [atlasPageMentionToken(page.pageId), page])),
+    [atlasPages],
+  );
   const contextPlugin = useMemo(
     () =>
       createPromptContextPlugin(
-        Array.from(skillsByToken.keys()).sort((a, b) => b.length - a.length),
+        [...skillsByToken.keys(), ...atlasPagesByToken.keys()].sort((a, b) => b.length - a.length),
         Array.from(filesByPath.keys()).sort((a, b) => b.length - a.length),
       ),
-    [skillsByToken, filesByPath],
+    [skillsByToken, filesByPath, atlasPagesByToken],
   );
   const components = useMemo<Components>(
     () => ({
@@ -316,6 +324,15 @@ export function PromptMarkdown({
       a: ({ href, children: linkChildren }) => {
         const context = parseContextHref(href);
         if (context?.kind === "skill") {
+          const page = atlasPagesByToken.get(context.value);
+          if (page) return (
+            <MarkdownLink href={atlasPageHref(page.pageId)}>
+              <span className="inline-flex align-middle items-center gap-1 mb-0.5 h-6 mx-0.5 rounded-lg text-s font-medium leading-none text-accent">
+                <AtlasPageIcon icon={page.icon} className="size-3.5 text-sm" />
+                <span>{page.title}</span>
+              </span>
+            </MarkdownLink>
+          );
           const skill = skillsByToken.get(context.value);
           if (skill) return <PromptSkillChip skill={skill} onOpen={openSkillMention} />;
         }
@@ -333,7 +350,7 @@ export function PromptMarkdown({
         );
       },
     }),
-    [filesByPath, skillsByToken, openSkillMention],
+    [filesByPath, skillsByToken, atlasPagesByToken, openSkillMention],
   );
 
   return (

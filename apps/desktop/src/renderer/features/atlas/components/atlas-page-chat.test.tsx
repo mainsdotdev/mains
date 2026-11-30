@@ -70,6 +70,8 @@ vi.mock("@/lib/redux/api", () => ({
   useGetProviderAccountInfoQuery: () => ({ data: undefined }),
 }));
 vi.mock("@/lib/redux/api/assistantsApi", () => ({ useAssistantOverviewQuery: () => ({ currentData: undefined }) }));
+vi.mock("@/lib/redux/api/accountApi", () => ({ useGetAccountQuery: () => ({}) }));
+vi.mock("@/lib/redux/api/atlasApi", () => ({ useAtlasLibraryQuery: () => ({}) }));
 vi.mock("@/lib/redux/api/providersApi", () => ({
   useGetProviderByIdQuery: () => ({ data: mocks.provider }),
   useGetProviderModelsQuery: () => ({ data: mocks.models }),

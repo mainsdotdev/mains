@@ -6,10 +6,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { assistantMentionTextColor } from "@/features/assistants/components/assistant-avatar";
+import { atlasPageMentionToken } from "@mains/contracts/atlas";
 
-const { openFile, openDocument } = vi.hoisted(() => ({ openFile: vi.fn(), openDocument: vi.fn() }));
+const { openFile, openDocument, openLink } = vi.hoisted(() => ({ openFile: vi.fn(), openDocument: vi.fn(), openLink: vi.fn() }));
 vi.mock("../hooks/use-open-file-in-editor", () => ({ useOpenFileInEditor: () => openFile }));
 vi.mock("@/hooks/use-document-viewer", () => ({ useDocumentViewer: () => ({ open: openDocument }) }));
+vi.mock("@/hooks/use-open-link", () => ({ useOpenLink: () => openLink }));
 import { appApi } from "@/lib/transport";
 
 import {
@@ -25,6 +27,24 @@ function Location() {
 }
 
 describe("PromptMarkdown", () => {
+  it("restores saved Atlas icons, opens pages and preserves sentence punctuation", () => {
+    const pages = [
+      { pageId: "roadmap-1", title: "Product Roadmap", icon: "emoji:🗺️" },
+      { pageId: "notes-2", title: "Release Notes" },
+    ];
+    const [roadmap, notes] = pages.map(({ pageId }) => atlasPageMentionToken(pageId));
+    const { container } = render(createElement(MemoryRouter, null, createElement(PromptMarkdown, {
+      atlasPages: pages,
+    }, `Read ${roadmap}. Compare it to ${notes}.`)));
+
+    const roadmapLink = screen.getByRole("link", { name: "Product Roadmap" });
+    expect(roadmapLink.textContent).toContain("🗺️");
+    expect(screen.getByRole("link", { name: "Release Notes" }).querySelector("svg")).toBeTruthy();
+    expect(container.textContent).toBe("Read 🗺️Product Roadmap. Compare it to Release Notes.");
+    fireEvent.click(roadmapLink);
+    expect(openLink).toHaveBeenCalledExactlyOnceWith("/atlas/roadmap-1");
+  });
+
   it("renders a saved assistant's exact token as its human name without a skill destination", () => {
     const avatar = { shape: "cube", color: "mint" } as const;
     render(createElement(MemoryRouter, null, createElement(PromptMarkdown, {

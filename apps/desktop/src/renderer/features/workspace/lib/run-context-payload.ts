@@ -23,6 +23,7 @@ import type { BrowserSelectionElement } from "../../../../shared/browser-annotat
 import { browserAnnotationAttachmentName } from "@mains/contracts/browser-annotations";
 import { presentationAnnotationAttachmentName } from "@mains/contracts/presentation-annotations";
 import { documentAnnotationAttachmentName, documentAnnotationPageLabel, readDocumentAnnotations } from "@mains/contracts/document-annotations";
+import { atlasPageHref, atlasPageMentionToken } from "@mains/contracts/atlas";
 
 export type Attachments = Array<{
   name: string;
@@ -285,6 +286,7 @@ export function buildRunContextPayload(
 ): RunContextPayload {
   const {
     assistants,
+    atlasPages,
     files,
     issues,
     signals,
@@ -303,6 +305,12 @@ export function buildRunContextPayload(
   const apps = mcpAppContextPayload(mcpApps);
   const initialContext = [
     ...assistants.map(item => ({ kind: "note" as const, ref: item.name, metadata: { source: "assistant_mention", assistantId: item.assistantId, name: item.name, token: item.token, requestId: item.id } })),
+    ...atlasPages.map(({ pageId, title, icon }) => ({
+      kind: "note" as const,
+      ref: atlasPageHref(pageId),
+      content: `${atlasPageMentionToken(pageId)} refers to Atlas page ${JSON.stringify(title)}. Use AtlasReadPage with pageId ${JSON.stringify(pageId)} to read its current content.`,
+      metadata: { source: "atlas_page_mention", pageId, title, icon },
+    })),
     ...capturedWindows.initialContext,
     ...browser.initialContext,
     ...documents.initialContext,

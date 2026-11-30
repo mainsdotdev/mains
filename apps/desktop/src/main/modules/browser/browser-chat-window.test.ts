@@ -125,6 +125,10 @@ describe("native browser chat window", () => {
       { type: "composerHeight", height: 76 },
     );
     expect((post({ sender: harness.child!.webContents }, { type: "composerHeight", height: Number.NaN }) as { success: boolean }).success).toBe(false);
+    const openPage = { type: "openAtlasPage", ownerKey: "run", pageId: "roadmap-1" };
+    expect((post({ sender: harness.child!.webContents }, openPage) as { success: boolean }).success).toBe(true);
+    expect(harness.parent.webContents.send).toHaveBeenCalledWith(CHANNELS.browser.chatAction, openPage);
+    expect((post({ sender: harness.child!.webContents }, { ...openPage, pageId: "../roadmap-1" }) as { success: boolean }).success).toBe(false);
   });
 
   it("relays queue actions and frozen input to the parent without starting a second consumer", () => {
