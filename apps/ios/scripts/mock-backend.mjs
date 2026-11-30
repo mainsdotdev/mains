@@ -89,6 +89,7 @@ function homeCardSnapshot(sources = ['linear', 'gmail']) {
     ],
     gmail: [
       { id: 'handoff', title: 'Design handoff is ready', summary: 'The design team shared the handoff notes.', url: 'https://mail.google.com/mail/u/0/#inbox/handoff' },
+      { id: 'launch', title: 'Review the launch notes', summary: 'The launch notes are ready for a final pass.', url: 'https://mail.google.com/mail/u/0/#inbox/launch' },
     ],
   };
   return Object.fromEntries(Object.entries(cards).map(([source, entries]) => [source, {

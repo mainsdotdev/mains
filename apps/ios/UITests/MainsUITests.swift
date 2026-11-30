@@ -177,7 +177,9 @@ final class MainsUITests: XCTestCase {
         deck.tap()
 
         let title = app.staticTexts["Release checklist needs review"]
+        let replacement = app.staticTexts["Review the launch notes"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertFalse(replacement.exists)
         let restX = title.frame.minX
         let start = title.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -92, dy: 21)),
@@ -193,9 +195,11 @@ final class MainsUITests: XCTestCase {
         fullSwipe.press(forDuration: 0.05, thenDragTo: fullSwipe.withOffset(CGVector(dx: -174, dy: 16)),
                         withVelocity: .fast, thenHoldForDuration: 0)
         XCTAssertTrue(title.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(replacement.waitForExistence(timeout: 5))
         XCTAssertTrue(undo.exists)
         undo.tap()
         XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertTrue(replacement.waitForNonExistence(timeout: 5))
         forgetFixture(app)
     }
 

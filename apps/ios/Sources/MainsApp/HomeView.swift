@@ -9,6 +9,14 @@ struct HomeView: View {
         let draft: ConversationDraft
     }
 
+    private struct CardDeparture {
+        let id = UUID()
+        let owner: Int
+        let spaceID: String?
+        let cardID: String
+        let cards: [HomeCard]
+    }
+
     #if DEBUG && targetEnvironment(simulator)
     @ObserveHotReload private var hotReload
     #endif
@@ -26,6 +34,7 @@ struct HomeView: View {
     @State private var cardComposerFocus: Bool?
     @State private var cardComposer: CardComposer?
     @State private var deckControl = HomeDeckControl()
+    @State private var cardDeparture: CardDeparture?
     @State private var cardsRevealed = false
     @State private var workspaceToast = ActionToast()
     #if MAINS_GPT_LIVE
@@ -37,7 +46,12 @@ struct HomeView: View {
     @Environment(\.launchIntroVisible) private var launchIntroVisible
     private var space: Space? { session.selectedSpace }
     private var workspaceID: String? { space.flatMap { session.homeTargets[$0.id]?.workspaceID } }
-    private var shouldRevealCards: Bool { !launchIntroVisible && !session.visibleHomeCards.isEmpty }
+    private var activeDeparture: CardDeparture? {
+        guard let cardDeparture, cardDeparture.owner == session.ownership, cardDeparture.spaceID == space?.id else { return nil }
+        return cardDeparture
+    }
+    private var displayedCards: [HomeCard] { activeDeparture?.cards ?? session.visibleHomeCards }
+    private var shouldRevealCards: Bool { !launchIntroVisible && !displayedCards.isEmpty }
     private var showsGreeting: Bool {
         guard let space else { return false }
         return session.isConnected && !session.homeDraft(for: space.id).hasContent
@@ -58,7 +72,7 @@ struct HomeView: View {
         .toolbar {
             ToolbarItem(placement: .topBarLeading) { sidebarControl }
                 .sharedBackgroundVisibility(.hidden)
-            if cardComposer != nil || (deckControl.isOpen && !session.visibleHomeCards.isEmpty) {
+            if cardComposer != nil || (deckControl.isOpen && !displayedCards.isEmpty) {
                 ToolbarItem(placement: .topBarTrailing) {
                     if cardComposer != nil {
                         Button("Close card", systemImage: "xmark", action: closeSelectedCard)
@@ -117,9 +131,12 @@ struct HomeView: View {
         }
         .onChange(of: space?.mode) { _, _ in resetCardPresentation(); targetPicker = false; workspaceToast.dismiss() }
         .onChange(of: session.homeCardPreferences) { _, _ in resetCardPresentation() }
-        .onChange(of: session.visibleHomeCards.isEmpty) { _, empty in if empty { resetCardPresentation() } }
+        .onChange(of: displayedCards.isEmpty) { _, empty in if empty { resetCardPresentation() } }
         .onChange(of: targetPicker) { _, presented in if presented { workspaceToast.dismiss() } }
-        .onDisappear(perform: closeSelectedCard)
+        .onDisappear {
+            closeSelectedCard()
+            cardDeparture = nil
+        }
         .task(id: shouldRevealCards) {
             guard shouldRevealCards else { cardsRevealed = false; return }
             guard !cardsRevealed else { return }
@@ -158,7 +175,7 @@ struct HomeView: View {
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.hidden)
             .accessibilityIdentifier("homeCardDraftReference")
-        } else if !session.visibleHomeCards.isEmpty || showsGreeting {
+        } else if !displayedCards.isEmpty || showsGreeting {
             homeDeck
         } else {
             Spacer(minLength: 20)
@@ -175,8 +192,8 @@ struct HomeView: View {
             let draft = session.homeDraft(for: space.id)
             return draft.text.isEmpty && !draft.hasContent && !draft.isSending ? space.id : nil
         }
-        let markDone: ((HomeCard) -> Void)? = session.supportsManagedHomeCardFeed ? { card in completeCard(card) } : nil
-        return HomeCardsDeck(cards: session.visibleHomeCards, cardsRevealed: cardsRevealed,
+        let markDone: ((HomeCard) -> Bool)? = session.supportsManagedHomeCardFeed ? { card in completeCard(card) } : nil
+        return HomeCardsDeck(cards: displayedCards, cardsRevealed: cardsRevealed, departingCardID: activeDeparture?.cardID,
                              control: deckControl, composerFocused: composerFocused, canPrepareDraft: draftSpaceID != nil,
                              markDone: markDone, prepareDraft: { card in
             if let draftSpaceID { prepareCardDraft(card, spaceID: draftSpaceID) }
@@ -196,21 +213,31 @@ struct HomeView: View {
         }
     }
 
-    private func completeCard(_ card: HomeCard) {
+    private func completeCard(_ card: HomeCard) -> Bool {
+        let cards = session.visibleHomeCards
+        guard activeDeparture == nil, let current = cards.first(where: {
+            $0.id == card.id && $0.contentVersion == card.contentVersion
+        }) else { return false }
+        let departure = CardDeparture(owner: session.ownership, spaceID: space?.id, cardID: current.id, cards: cards)
         do {
-            try withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
-                try session.setHomeCardDone(card, done: true)
+            try withAnimation(.easeOut(duration: reduceMotion ? 0.16 : 0.23), completionCriteria: .logicallyComplete) {
+                try session.setHomeCardDone(current, done: true)
+                // Keep the row in the deck until the swipe finishes animating.
+                cardDeparture = departure
+            } completion: {
+                guard activeDeparture?.id == departure.id else { return }
+                cardDeparture = nil
+                workspaceToast.show("Card completed · Undo") {
+                    guard session.ownership == departure.owner else { return }
+                    do { try session.setHomeCardDone(current, done: false) }
+                    catch { workspaceToast.show("Could not restore the card", warning: true) }
+                }
             }
-            let owner = session.ownership
-            workspaceToast.show("Card completed · Undo") {
-                guard session.ownership == owner else { return }
-                do {
-                    try withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
-                        try session.setHomeCardDone(card, done: false)
-                    }
-                } catch { workspaceToast.show("Could not restore the card", warning: true) }
-            }
-        } catch { workspaceToast.show("Could not complete the card", warning: true) }
+            return true
+        } catch {
+            workspaceToast.show("Could not complete the card", warning: true)
+            return false
+        }
     }
 
     private func prepareCardDraft(_ card: HomeCard, spaceID: String) {
@@ -240,6 +267,7 @@ struct HomeView: View {
     }
 
     private func resetCardPresentation() {
+        cardDeparture = nil
         closeSelectedCard()
         deckControl.close()
     }
@@ -277,20 +305,36 @@ private struct HomeCardsDeck<Greeting: View>: View {
     }
     let cards: [HomeCard]
     let cardsRevealed: Bool
+    let departingCardID: String?
     let control: HomeDeckControl
     let composerFocused: Bool
     let canPrepareDraft: Bool
-    let markDone: ((HomeCard) -> Void)?
+    let markDone: ((HomeCard) -> Bool)?
     let prepareDraft: (HomeCard) -> Void
     @ViewBuilder let greeting: () -> Greeting
     @State private var position = ScrollPosition(y: 0)
     @State private var offset = Offset()
+    @State private var previousCardIDs: [String] = []
     @ScaledMetric(relativeTo: .body) private var compactHeight = 76.0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var canScroll: Bool { cardsRevealed && !cards.isEmpty }
     private var progress: CGFloat { canScroll ? min(1, offset.bounded / Self.travel) : 0 }
     private var isOpen: Bool { canScroll && offset.bounded >= Self.travel - 1 }
+    private var cardIDs: [String] { cards.map(\.id) }
+    private var layoutAnimation: Animation? {
+        guard isOpen, !reduceMotion else { return nil }
+        // A feed reorder can send existing cards across each other.
+        let ids = cardIDs
+        guard previousCardIDs.filter(ids.contains) == ids.filter(previousCardIDs.contains) else { return nil }
+        return .easeInOut(duration: 0.24)
+    }
+    private var cardTransition: AnyTransition {
+        guard isOpen else { return .identity }
+        let entrance: AnyTransition = reduceMotion ? .opacity : .offset(y: 22).combined(with: .opacity)
+        return .asymmetric(insertion: entrance.animation(.easeOut(duration: reduceMotion ? 0.16 : 0.27).delay(0.06)),
+                           removal: .identity)
+    }
 
     var body: some View {
         GeometryReader { viewport in
@@ -299,17 +343,21 @@ private struct HomeCardsDeck<Greeting: View>: View {
                                compactHeight: compactHeight, entranceProgress: cardsRevealed ? 1 : 0) {
                     greeting()
                     ForEach(Array(cards.enumerated()), id: \.element.id) { index, card in
-                        cardFace(card, index: index)
-                            .opacity(cardsRevealed ? 1 : 0)
-                            .allowsHitTesting(cardsRevealed)
-                            .accessibilityHidden(!cardsRevealed)
+                        let departing = card.id == departingCardID
+                        let canInteract = cardsRevealed && !departing && (isOpen || index == 0)
+                        cardFace(card, index: index, departureDistance: departing ? viewport.size.width : nil)
+                            .opacity(cardsRevealed && !departing ? 1 : 0)
+                            .allowsHitTesting(canInteract)
+                            .accessibilityHidden(!canInteract)
                             .zIndex(-Double(index))
+                            .transition(cardTransition)
                     }
                 }
+                .animation(layoutAnimation, value: cardIDs)
                 .frame(maxWidth: 520)
                 .padding(.horizontal, 22)
                 .frame(maxWidth: .infinity)
-                .background { KeyboardDismissBackground().allowsHitTesting(composerFocused) }
+                .background(alignment: .center) { KeyboardDismissBackground().allowsHitTesting(composerFocused) }
                 .offset(y: offset.overscroll)
             }
             .scrollPosition($position)
@@ -334,6 +382,7 @@ private struct HomeCardsDeck<Greeting: View>: View {
             }
             .accessibilityIdentifier("homeSourceCards")
         }
+        .onChange(of: cardIDs, initial: true) { _, ids in previousCardIDs = ids }
         .onChange(of: isOpen) { _, open in control.isOpen = open }
         .onChange(of: control.closeRequest) { _, _ in scroll(to: 0) }
         .onDisappear { control.isOpen = false }
@@ -343,21 +392,28 @@ private struct HomeCardsDeck<Greeting: View>: View {
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.32)) { position.scrollTo(y: offset) }
     }
 
-    private func cardFace(_ card: HomeCard, index: Int) -> some View {
+    private func cardFace(_ card: HomeCard, index: Int, departureDistance: CGFloat?) -> some View {
         let detail = min(1, max(0, (progress - 0.12 - CGFloat(index) * 0.09) / 0.5))
-        let compact = max(0, 1 - progress / 0.32)
+        let done = doneAction(for: card)
         return ExpandedHomeCard(card: card, prepareDraft: canPrepareDraft ? { prepareDraft(card) } : nil)
             .fixedSize(horizontal: false, vertical: true)
             .opacity(detail)
             .allowsHitTesting(isOpen)
+            .accessibilityActions {
+                if let done { Button("Done") { _ = done() } }
+            }
             .accessibilityHidden(!isOpen)
             .frame(minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+            .background(alignment: .center) { HomeCardSurface() }
+            .clipShape(.rect(cornerRadius: HomeCardSurface.radius))
+            .modifier(HomeCardDoneSwipe(enabled: isOpen, departureDistance: departureDistance, done: done))
             .overlay(alignment: .topLeading) {
                 if index == 0 && !isOpen {
                     Button { scroll(to: Self.travel) } label: {
                         compactPreview(card)
-                            .opacity(compact)
+                            .opacity(1 - detail)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .clipShape(.rect(cornerRadius: HomeCardSurface.radius))
                             .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
@@ -365,12 +421,9 @@ private struct HomeCardsDeck<Greeting: View>: View {
                     .accessibilityIdentifier("homeCardsExpand")
                 }
             }
-            .background(alignment: .center) { HomeCardSurface() }
-            .clipShape(.rect(cornerRadius: HomeCardSurface.radius))
-            .modifier(HomeCardDoneSwipe(enabled: isOpen, done: doneAction(for: card)))
     }
 
-    private func doneAction(for card: HomeCard) -> (() -> Void)? {
+    private func doneAction(for card: HomeCard) -> (() -> Bool)? {
         guard let markDone, card.contentVersion != nil else { return nil }
         return { markDone(card) }
     }
@@ -396,43 +449,46 @@ private struct HomeCardsDeck<Greeting: View>: View {
 
 private struct HomeCardDoneSwipe: ViewModifier {
     let enabled: Bool
-    let done: (() -> Void)?
+    let departureDistance: CGFloat?
+    let done: (() -> Bool)?
     @State private var dragging = false
     @State private var revealed: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let revealWidth: CGFloat = 86
     private let completionDistance: CGFloat = 145
 
-    @ViewBuilder func body(content: Content) -> some View {
-        if let done, enabled || dragging {
-            content
-                .offset(x: -revealed)
-                .background(alignment: .trailing) {
-                    if revealed > 0 {
-                        doneIndicator(revealed: revealed)
-                    }
+    func body(content: Content) -> some View {
+        let canSwipe = done != nil && (enabled || dragging) && departureDistance == nil
+        return content
+            .offset(x: -(reduceMotion ? revealed : departureDistance ?? revealed))
+            .background(alignment: .trailing) {
+                if revealed > 0 {
+                    doneIndicator(revealed: revealed)
                 }
-                // The deck clips at the viewport, letting the card draw through its resting gutter.
-                .contentShape(.rect)
-                .gesture(HomeCardHorizontalPan { phase, x in
-                    switch phase {
-                    case .began, .changed:
-                        dragging = true
-                        revealed = distance(for: x)
-                    case .ended, .cancelled, .failed:
-                        if phase == .ended && distance(for: x) >= completionDistance { done() }
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.27, dampingFraction: 0.82)) {
-                            dragging = false
-                            revealed = 0
-                        }
-                    default:
-                        break
+            }
+            // Keep the card mounted when the deck crosses the expanded threshold.
+            .contentShape(.rect)
+            .gesture(HomeCardHorizontalPan(enabled: canSwipe) { phase, x in
+                switch phase {
+                case .began, .changed:
+                    dragging = true
+                    revealed = distance(for: x)
+                case .ended, .cancelled, .failed:
+                    if phase == .ended, distance(for: x) >= completionDistance, done?() == true {
+                        dragging = false
+                        return
                     }
-                })
-                .accessibilityAction(named: Text("Done"), done)
-        } else {
-            content
-        }
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.27, dampingFraction: 0.82)) {
+                        dragging = false
+                        revealed = 0
+                    }
+                default:
+                    break
+                }
+            })
+            .onChange(of: departureDistance != nil) { _, departing in
+                if !departing { revealed = 0 }
+            }
     }
 
     private func doneIndicator(revealed: CGFloat) -> some View {
@@ -463,6 +519,7 @@ private struct HomeCardDoneSwipe: ViewModifier {
 }
 
 private struct HomeCardHorizontalPan: UIGestureRecognizerRepresentable {
+    let enabled: Bool
     let update: (UIGestureRecognizer.State, CGFloat) -> Void
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
@@ -471,7 +528,12 @@ private struct HomeCardHorizontalPan: UIGestureRecognizerRepresentable {
         let pan = Pan()
         pan.maximumNumberOfTouches = 1
         pan.delegate = context.coordinator
+        pan.isEnabled = enabled
         return pan
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: Pan, context: Context) {
+        if recognizer.isEnabled != enabled { recognizer.isEnabled = enabled }
     }
 
     func handleUIGestureRecognizerAction(_ recognizer: Pan, context: Context) {
@@ -521,7 +583,7 @@ private struct HomeCardHorizontalPan: UIGestureRecognizerRepresentable {
         // Let the card decide the axis before the enclosing deck starts scrolling.
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            guard let scroll = other.view as? UIScrollView, other === scroll.panGestureRecognizer,
+            guard gestureRecognizer.isEnabled, let scroll = other.view as? UIScrollView, other === scroll.panGestureRecognizer,
                   let cardView = gestureRecognizer.view else { return false }
             return cardView.isDescendant(of: scroll)
         }
