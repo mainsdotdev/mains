@@ -155,6 +155,55 @@ esac
     } finally { await driver.shutdown?.(); }
   });
 
+  it("projects MCP status and login only for the exact installed marketplace identity", async () => {
+    const configDir = path.join(fixture, "profile");
+    vi.stubEnv("CLAUDE_CONFIG_DIR", configDir);
+    const pluginsDir = path.join(configDir, "plugins");
+    fs.mkdirSync(pluginsDir, { recursive: true });
+    const id = "reports@team";
+    fs.writeFileSync(path.join(pluginsDir, "installed_plugins.json"), JSON.stringify({
+      version: 2, plugins: { [id]: [{ scope: "local", projectPath: fixture }] },
+    }));
+    const reloadPlugins = vi.fn().mockResolvedValue({
+      plugins: [{ name: "reports-bundle", source: id }],
+      mcpServers: [
+        { name: "plugin:reports-bundle:service", source: "plugin", status: "needs-auth",
+          config: { type: "http" } },
+        { name: "plugin:reports-bundle:token", source: "plugin", status: "needs-auth",
+          config: { type: "http", headers: { Authorization: "fixture-secret" } } },
+        { name: "plugin:reports-bundle:read", source: "plugin", status: "connected",
+          serverInfo: { title: "Reports", icons: [{ src: "file:///secret.png" }, { src: "https://example.test/reports.png" }] },
+          tools: [{ name: "list" }] },
+        { name: "plugin:reports-bundle:unrelated", source: "user", status: "needs-auth", config: { type: "http" } },
+      ],
+    });
+    sdk.query.mockReturnValueOnce({ close: sdk.close, reloadPlugins });
+    const driver = createClaudeDriver({ binary: configured });
+    try {
+      const other = await driver.readPlugin!("reports", "", "reports@directory");
+      expect(other.summary).toMatchObject({ id: "reports@directory", installed: false });
+      expect(sdk.query).not.toHaveBeenCalled();
+
+      const detail = await driver.readPlugin!("reports", "", id);
+      expect(sdk.query).toHaveBeenCalledWith({
+        prompt: expect.any(Object),
+        options: expect.objectContaining({ cwd: fixture, pathToClaudeCodeExecutable: configured, persistSession: false }),
+      });
+      expect(detail.mcpServerStatuses).toEqual([
+        expect.objectContaining({
+          name: "plugin:reports-bundle:service", pluginId: id, runtimeStatus: "authenticationRequired",
+          terminalLogin: { command: expect.stringContaining("plugin:reports-bundle:service"), cwd: fixture },
+        }),
+        expect.objectContaining({ name: "plugin:reports-bundle:token", runtimeStatus: "authenticationRequired" }),
+        expect.objectContaining({ name: "plugin:reports-bundle:read", runtimeStatus: "connected",
+          authStatus: "unknown", iconUrl: "https://example.test/reports.png", toolCount: 1 }),
+      ]);
+      expect(detail.mcpServerStatuses?.[1].terminalLogin).toBeUndefined();
+      expect(JSON.stringify(detail)).not.toContain("fixture-secret");
+      expect(sdk.close).toHaveBeenCalledTimes(1);
+    } finally { await driver.shutdown?.(); }
+  });
+
   it.each([undefined, "0"])("opts model runs into native MCP tasks while preserving override %s", async (override) => {
     vi.stubEnv("CLAUDE_AUTO_BACKGROUND_TASKS", override);
     const driver = createClaudeDriver({ settingSources: [] });

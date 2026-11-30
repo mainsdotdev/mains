@@ -233,7 +233,8 @@ export function registerProvidersIpc(): void {
 
   ipcMain.handle(
     CHANNELS.providers.readPlugin,
-    handle((id: string, pluginName: string, marketplacePath: string) => providersService.readPlugin(id, pluginName, marketplacePath)),
+    handle((id: string, pluginName: string, marketplacePath: string, pluginId?: string) =>
+      providersService.readPlugin(id, pluginName, marketplacePath, pluginId)),
   );
 
   ipcMain.handle(

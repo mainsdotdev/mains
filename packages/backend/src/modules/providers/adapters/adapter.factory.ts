@@ -418,12 +418,12 @@ export async function listInstalledPluginsForProvider(
   };
 }
 
-export async function readPluginForProvider(provider: ProviderResponse, pluginName: string, marketplacePath: string): Promise<PluginDetail> {
+export async function readPluginForProvider(provider: ProviderResponse, pluginName: string, marketplacePath: string, pluginId?: string): Promise<PluginDetail> {
   const adapter = createWorkAdapter(provider);
   if (!adapter.readPlugin) {
     throw new Error(`Provider "${provider.displayName}" does not support reading plugin details.`);
   }
-  return adapter.readPlugin(pluginName, marketplacePath);
+  return pluginId ? adapter.readPlugin(pluginName, marketplacePath, pluginId) : adapter.readPlugin(pluginName, marketplacePath);
 }
 
 // This claim outlives a renderer, transport timeout or adapter cache refresh.

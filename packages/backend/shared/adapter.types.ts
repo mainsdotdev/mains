@@ -810,7 +810,7 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
   /**
    * Read detailed plugin info including skills, apps, and MCP servers.
    */
-  readPlugin?(pluginName: string, marketplacePath: string): Promise<PluginDetail>;
+  readPlugin?(pluginName: string, marketplacePath: string, pluginId?: string): Promise<PluginDetail>;
 
   /**
    * Install a plugin by ID.
@@ -1015,7 +1015,7 @@ export interface ProviderDriver extends RealtimeAdapterControls {
   updateCli?(): Promise<CliUpdateResult>;
   listPlugins?(signal?: AbortSignal): Promise<PluginListResponse>;
   listInstalledPlugins?(workspacePath?: string): Promise<PluginListResponse>;
-  readPlugin?(pluginName: string, marketplacePath: string): Promise<PluginDetail>;
+  readPlugin?(pluginName: string, marketplacePath: string, pluginId?: string): Promise<PluginDetail>;
   installPlugin?(pluginId: string, scope?: PluginScope): Promise<void>;
   uninstallPlugin?(pluginId: string): Promise<void>;
   setPluginEnabled?(pluginId: string, enabled: boolean): Promise<void>;
@@ -2198,13 +2198,16 @@ export interface ConnectorInfo {
   tools: ConnectorToolSummary[];
 }
 
-/** Live connection and authentication state for one Codex MCP server. */
+/** Live connection and authentication state for one MCP server. */
 export interface ConnectorMcpServerInfo {
   name: string;
   runtimeStatus: ConnectorRuntimeStatus | null;
   authStatus: ConnectorAuthStatus;
   pluginId?: string | null;
   title?: string | null;
+  iconUrl?: string;
+  /** A provider-generated command for a temporary login terminal on this backend. */
+  terminalLogin?: { command: string; cwd: string };
   description?: string | null;
   websiteUrl?: string | null;
   toolCount: number;

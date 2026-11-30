@@ -38,19 +38,31 @@ struct ConversationMenuActions: View {
                     .accessibilityIdentifier("moveConversationToProject")
             }
             Divider()
-            Button("Archive", systemImage: "archivebox") { perform(.archive) }
-                .disabled(!session.canManageConversation(run.id, action: .archive))
-                .accessibilityIdentifier("archiveConversation")
-            Button(role: .destructive) { present(.delete) } label: {
-                Label { Text("Delete") } icon: {
-                    Image(uiImage: (UIImage(systemName: "trash") ?? UIImage())
-                        .withTintColor(.systemRed, renderingMode: .alwaysOriginal))
-                        .renderingMode(.original)
+            let canArchive = session.canManageConversation(run.id, action: .archive)
+            Button { perform(.archive) } label: {
+                Label { Text("Archive") } icon: {
+                    menuIcon("archivebox", tint: canArchive ? nil : .tertiaryLabel)
                 }
             }
-            .disabled(!session.canManageConversation(run.id, action: .delete))
+            .disabled(!canArchive)
+            .accessibilityIdentifier("archiveConversation")
+            let canDelete = session.canManageConversation(run.id, action: .delete)
+            Button(role: .destructive) { present(.delete) } label: {
+                Label { Text("Delete") } icon: {
+                    menuIcon("trash", tint: canDelete ? .systemRed : .tertiaryLabel)
+                }
+            }
+            .disabled(!canDelete)
             .accessibilityIdentifier("deleteConversation")
         }
+    }
+
+    private func menuIcon(_ systemImage: String, tint: UIColor?) -> Image {
+        // The native menu can leave icons at full contrast even when the item is disabled.
+        if let tint, let image = UIImage(systemName: systemImage) {
+            return Image(uiImage: image.withTintColor(tint, renderingMode: .alwaysOriginal)).renderingMode(.original)
+        }
+        return Image(systemName: systemImage)
     }
 
     private func present(_ prompt: ConversationActionRequest.Prompt) {

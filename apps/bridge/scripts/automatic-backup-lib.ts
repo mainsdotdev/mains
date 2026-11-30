@@ -7,6 +7,7 @@ import type { HubSnapshot, HubPage } from "../src/hub-backup";
 
 const day = 86_400_000;
 const accountRetryDelays = [15_000, 45_000];
+const r2RetryDelays = [500, 1_500];
 export const RETENTION_DAYS = 35;
 export interface SealedFile extends BackupFile { key: string }
 export interface AutomaticManifest {
@@ -16,6 +17,46 @@ export interface AutomaticManifest {
 export interface ObjectReceipt { key: string; size: number; sha256: string; etag: string }
 export interface SnapshotIndex {
   version: 1; root: string; completedAt: string; manifest: ObjectReceipt; objects: ObjectReceipt[];
+}
+type BackupBinding = "BACKUPS" | NonNullable<BackupFile["object"]>["bucket"];
+interface ListedObject {
+  key: string; size: number; etag: string; uploaded: Date | string;
+  customMetadata?: Record<string, string>;
+}
+
+export function backupErrorDetails(error: unknown): { reason: string; retryable: boolean } {
+  const failure = error as { status?: unknown; statusCode?: unknown; code?: unknown; cause?: { code?: unknown };
+    message?: unknown; retryable?: unknown; overloaded?: unknown } | undefined;
+  if (failure?.overloaded === true) return { reason: "Cloudflare overload", retryable: false };
+  const message = typeof failure?.message === "string" ? failure.message : "";
+  const status = [failure?.statusCode, failure?.status].find((value) => typeof value === "number" && Number.isInteger(value) && value >= 400 && value <= 599)
+    ?? Number(message.match(/\b(?:response\.statusCode\s*=\s*|HTTP\s+|status code[: ]+)([45]\d{2})\b/i)?.[1]);
+  if (typeof status === "number" && Number.isFinite(status)) {
+    return { reason: `HTTP ${status}`, retryable: status >= 500 || status === 408 || status === 429 };
+  }
+  const code = failure?.code ?? failure?.cause?.code;
+  if (typeof code === "string" && /^(ECONNRESET|ETIMEDOUT|EPIPE|EAI_AGAIN|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT)$/.test(code)) {
+    return { reason: code, retryable: true };
+  }
+  if (/\b(?:timed? out|timeout)\b/i.test(message)) return { reason: "timeout", retryable: true };
+  if (/\binternal error; reference\s*=/i.test(message)) return { reason: "Cloudflare internal error", retryable: true };
+  if (failure?.retryable === true) return { reason: "transient Cloudflare error", retryable: true };
+  return { reason: "unexpected error", retryable: false };
+}
+
+// A failed mutation may already have reached R2. Repeat only reads.
+export async function r2Request<T>(operation: string, request: () => Promise<T>, readOnly = false): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await request(); }
+    catch (error) {
+      if (error instanceof OperationsError) throw error;
+      const { reason, retryable } = backupErrorDetails(error);
+      const delay = r2RetryDelays[attempt];
+      if (!readOnly || !retryable || delay === undefined) throw new OperationsError(`${operation} failed (${reason}, attempts=${attempt + 1})`);
+      console.warn(`${operation} failed (${reason}). Retrying in ${delay}ms.`);
+      await wait(delay);
+    }
+  }
 }
 
 export function backupKeyPair() {
@@ -56,56 +97,81 @@ export function unseal(bytes: Uint8Array, privateKey: string, key: string): Buff
   } catch { throw new OperationsError("Backup decryption/authentication failed"); }
 }
 async function body(bucket: any, key: string): Promise<Buffer> {
-  const object = await bucket.get(key);
-  // Remote binding proxies transfer .body on access; read that property once.
-  const stream = object?.body;
-  if (!stream) throw new OperationsError("Backup object is missing");
-  return Buffer.from(await new Response(stream).arrayBuffer());
+  return r2Request("BACKUPS GET", async () => {
+    const object = await bucket.get(key);
+    // Remote binding proxies transfer .body on access; read that property once.
+    const stream = object?.body;
+    if (!stream) throw new OperationsError("Backup object is missing");
+    return Buffer.from(await new Response(stream).arrayBuffer());
+  }, true);
 }
-export async function listObjects(bucket: any, prefix: string): Promise<any[]> {
-  const objects = []; let cursor: string | undefined;
+export async function listObjects(bucket: any, prefix: string, binding: BackupBinding = "BACKUPS", include?: "customMetadata"[]): Promise<ListedObject[]> {
+  const objects: ListedObject[] = [];
+  let cursor: string | undefined;
   do {
-    const page = await bucket.list({ prefix, cursor, limit: 1000 }); objects.push(...page.objects);
-    if (page.truncated && (!page.cursor || page.cursor === cursor)) throw new OperationsError("Invalid backup pagination");
+    const page = await r2Request(`${binding} LIST`, async () => bucket.list({ prefix, cursor, limit: 1000, include }), true);
+    objects.push(...page.objects);
+    if (page.truncated && (!page.cursor || page.cursor === cursor)) throw new OperationsError(`Invalid ${binding} pagination`);
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
   return objects;
 }
+
+// R2 LIST is strongly consistent, and the lease serializes writes to this pool.
+export async function backupPool(bucket: any, root: string, withMetadata = false) {
+  const objects = await listObjects(bucket, `${root}/objects/`, "BACKUPS", withMetadata ? ["customMetadata"] : undefined);
+  return new Map(objects.map((object) => [object.key, object]));
+}
+
 export async function backupLease(bucket: any, root: string, handle: (guard: () => void) => Promise<void>, now = Date.now()) {
   const key = `${root}/lease`, expiresAt = now + 2 * 3_600_000;
-  const previous = await bucket.get(key);
-  if (previous && JSON.parse((await new Response(previous.body).text())).expiresAt > now) throw new OperationsError("Another backup/retention job holds the environment lease");
-  const locked = await bucket.put(key, JSON.stringify({ expiresAt }), { onlyIf: previous ? { etagMatches: previous.etag } : { etagDoesNotMatch: "*" } });
+  const previous = await r2Request("BACKUPS lease GET", async () => {
+    const object = await bucket.get(key);
+    if (!object) return undefined;
+    const { expiresAt } = JSON.parse(await new Response(object.body).text());
+    return { expiresAt, etag: object.etag };
+  }, true);
+  if (previous && previous.expiresAt > now) throw new OperationsError("Another backup/retention job holds the environment lease");
+  const locked = await r2Request("BACKUPS lease acquire", async () =>
+    bucket.put(key, JSON.stringify({ expiresAt }), { onlyIf: previous ? { etagMatches: previous.etag } : { etagDoesNotMatch: "*" } }));
   if (!locked) throw new OperationsError("Another backup acquired the environment lease");
   const guard = () => { if (Date.now() >= expiresAt - 60_000) throw new OperationsError("Backup lease expired; no snapshot may be published"); };
+  // Conditional replacement protects a newer owner's lease.
+  const release = () => r2Request("BACKUPS lease release", async () =>
+    bucket.put(key, JSON.stringify({ expiresAt: 0 }), { onlyIf: { etagMatches: locked.etag } }));
   try { await handle(guard); }
-  finally {
-    // Conditional replacement, not a racy HEAD+DELETE of a newer owner's lock.
-    await bucket.put(key, JSON.stringify({ expiresAt: 0 }), { onlyIf: { etagMatches: locked.etag } });
+  catch (error) {
+    await release().catch((cleanup: unknown) => console.warn(cleanup instanceof OperationsError ? cleanup.message : "BACKUPS lease release failed"));
+    throw error;
   }
+  await release();
 }
-function receipt(key: string, object: any): ObjectReceipt {
+function describeSealedObject(key: string, object: ListedObject) {
   const meta = object.customMetadata;
   if (!meta || !/^[a-f0-9]{64}$/.test(meta.sealedSha ?? "") || !/^[a-f0-9]{64}$/.test(meta.plainSha ?? "") || !/^\d+$/.test(meta.plainSize ?? "") ||
     meta.sealedMd5 !== object.etag) throw new OperationsError("Backup object integrity metadata mismatch");
-  return { key, size: object.size, sha256: meta.sealedSha, etag: object.etag };
+  const receipt: ObjectReceipt = { key, size: object.size, sha256: meta.sealedSha, etag: object.etag };
+  return { receipt, plainSize: Number(meta.plainSize), plainSha: meta.plainSha };
 }
 
 /** One immutable object per source key+ETag (or file digest), per environment
- * and encryption key. Existing objects need HEAD only; new writes are read back
- * and checked before any completed snapshot can refer to them. */
-export async function storeSealed(bucket: any, root: string, id: string, publicKey: string, load: () => Promise<Uint8Array>, verified = new Map<string, ObjectReceipt>()) {
+ * and encryption key. The pool inventory covers existing objects. New writes
+ * are read back and checked before any completed snapshot can refer to them. */
+export async function storeSealed(bucket: any, root: string, id: string, publicKey: string, load: () => Promise<Uint8Array>,
+  verified = new Map<string, ObjectReceipt>(), pool?: Map<string, ListedObject>) {
   const key = `${root}/objects/${sha256(id)}`;
-  let stored = await bucket.head(key);
+  const head = () => r2Request<ListedObject | null>("BACKUPS HEAD", async () => bucket.head(key), true);
+  let stored = pool ? pool.get(key) : await head();
+  if (stored && !stored.customMetadata && pool) stored = await head();
   if (!stored) {
     const plain = await load(), bytes = seal(plain, publicKey, key);
-    await bucket.put(key, bytes, { onlyIf: { etagDoesNotMatch: "*" },
+    stored = await r2Request<ListedObject | null>("BACKUPS encrypted object PUT", async () => bucket.put(key, bytes, { onlyIf: { etagDoesNotMatch: "*" },
       customMetadata: { plainSize: String(plain.byteLength), plainSha: sha256(plain), sealedSha: sha256(bytes), sealedMd5: createHash("md5").update(bytes).digest("hex") },
-      httpMetadata: { contentType: "application/octet-stream" } });
-    stored = await bucket.head(key);
+      httpMetadata: { contentType: "application/octet-stream" } }));
+    stored ??= await head();
   }
   if (!stored) throw new OperationsError("Backup write was not committed");
-  const proof = receipt(key, stored), prior = verified.get(key);
+  const sealed = describeSealedObject(key, stored), proof = sealed.receipt, prior = verified.get(key);
   if (!prior || prior.etag !== proof.etag || prior.sha256 !== proof.sha256 || prior.size !== proof.size) {
     // A previous process can die between PUT and verification. Only references
     // from a completed snapshot (or this run's read-back) may skip this GET.
@@ -113,7 +179,8 @@ export async function storeSealed(bucket: any, root: string, id: string, publicK
     if (bytes.length !== proof.size || sha256(bytes) !== proof.sha256) throw new OperationsError("New backup object verification failed");
     verified.set(key, proof);
   }
-  return { receipt: proof, plainSize: Number(stored.customMetadata.plainSize), plainSha: stored.customMetadata.plainSha as string };
+  pool?.set(key, stored);
+  return sealed;
 }
 
 async function hubBookmark(ops: any, accountId: string): Promise<string> {
@@ -180,22 +247,27 @@ export async function captureAccount(ops: any, accountId: string, write: (path: 
 /** Caller serializes runs per environment (the workflow has a concurrency
  * group). No live bucket is ever passed to retention. A completion index is the
  * LAST write and contains opaque references only, not identities/auth SQL. */
-export async function publishSnapshot(bucket: any, root: string, publicKey: string, manifest: AutomaticManifest, refs: ObjectReceipt[]) {
+export async function publishSnapshot(bucket: any, root: string, publicKey: string, manifest: AutomaticManifest, refs: ObjectReceipt[], guard?: () => void) {
   const bytes = Buffer.from(JSON.stringify(manifest));
   const sealed = await storeSealed(bucket, root, `manifest:${sha256(bytes)}`, publicKey, async () => bytes);
   const index: SnapshotIndex = { version: 1, root, completedAt: manifest.completedAt, manifest: sealed.receipt, objects: [...new Map(refs.map((ref) => [ref.key, ref])).values()] };
+  const pool = await backupPool(bucket, root);
   for (const ref of [index.manifest, ...index.objects]) {
-    const head = await bucket.head(ref.key);
-    if (!head || head.size !== ref.size || head.etag !== ref.etag) throw new OperationsError("Backup changed before completion");
+    const object = pool.get(ref.key);
+    if (!object || object.size !== ref.size || object.etag !== ref.etag) throw new OperationsError("Backup changed before completion");
   }
   const key = `${root}/snapshots/${manifest.completedAt.replace(/[:.]/g, "-")}-${randomUUID()}.json`;
   const encoded = JSON.stringify(index);
-  if (!await bucket.put(key, encoded, { onlyIf: { etagDoesNotMatch: "*" }, httpMetadata: { contentType: "application/json" } })) throw new OperationsError("Snapshot completion write failed");
+  guard?.();
+  if (!await r2Request("BACKUPS snapshot index PUT", async () =>
+    bucket.put(key, encoded, { onlyIf: { etagDoesNotMatch: "*" }, httpMetadata: { contentType: "application/json" } }))) {
+    throw new OperationsError("Snapshot completion write failed");
+  }
   if ((await body(bucket, key)).toString() !== encoded) throw new OperationsError("Snapshot completion verification failed");
   return key;
 }
 function validateIndex(index: SnapshotIndex, root: string): void {
-  if (index.version !== 1 || index.root !== root || !Number.isFinite(Date.parse(index.completedAt)) || !Array.isArray(index.objects)) throw new OperationsError("Invalid backup completion index; retention stopped");
+  if (!index || index.version !== 1 || index.root !== root || !Number.isFinite(Date.parse(index.completedAt)) || !Array.isArray(index.objects)) throw new OperationsError("Invalid backup completion index; retention stopped");
   for (const ref of [index.manifest, ...index.objects]) {
     if (!ref || !new RegExp(`^${root}/objects/[a-f0-9]{64}$`).test(ref.key) || !Number.isSafeInteger(ref.size) || ref.size <= 0 || !/^[a-f0-9]{64}$/.test(ref.sha256) || !/^[a-f0-9]{32}$/.test(ref.etag)) throw new OperationsError("Invalid backup reference; retention stopped");
   }
@@ -204,16 +276,19 @@ export async function snapshotIndexes(bucket: any, root: string) {
   const indexes = [];
   for (const item of await listObjects(bucket, `${root}/snapshots/`)) {
     const index = JSON.parse((await body(bucket, item.key)).toString()) as SnapshotIndex;
-    validateIndex(index, root); indexes.push({ key: item.key as string, index });
+    validateIndex(index, root); indexes.push({ key: item.key, index });
   }
   return indexes;
 }
 export async function checkFreshness(bucket: any, root: string, now = Date.now(), maxAgeHours = 36) {
   const indexes = await snapshotIndexes(bucket, root), newest = Math.max(...indexes.map(({ index }) => Date.parse(index.completedAt)));
-  if (!Number.isFinite(newest) || newest > now + 300_000 || now - newest > maxAgeHours * 3_600_000) throw new OperationsError("Bridge backup is missing or stale; inspect the backup workflow");
-  return new Date(newest).toISOString();
+  if (!Number.isFinite(newest)) throw new OperationsError("Bridge backup is missing: no completed snapshot");
+  const completedAt = new Date(newest).toISOString(), ageHours = (now - newest) / 3_600_000;
+  if (newest > now + 300_000) throw new OperationsError(`Bridge backup timestamp is in the future (${completedAt})`);
+  if (ageHours > maxAgeHours) throw new OperationsError(`Bridge backup is stale: last completed ${completedAt}, ${ageHours.toFixed(2)}h old (limit ${maxAgeHours}h)`);
+  return completedAt;
 }
-export async function pruneSnapshots(bucket: any, root: string, now = Date.now()) {
+export async function pruneSnapshots(bucket: any, root: string, now = Date.now(), guard?: () => void) {
   const indexes = await snapshotIndexes(bucket, root);
   // Never discard the last known successful backup because a scheduler stopped.
   const newest = Math.max(...indexes.map(({ index }) => Date.parse(index.completedAt)));
@@ -228,19 +303,23 @@ export async function pruneSnapshots(bucket: any, root: string, now = Date.now()
     }
     referenced.set(ref.key, ref);
   }
-  // Incremental snapshots share immutable objects; verify each key once.
+  const pool = await backupPool(bucket, root);
   for (const ref of referenced.values()) {
-    const head = await bucket.head(ref.key);
-    if (!head || head.etag !== ref.etag || head.size !== ref.size) throw new OperationsError("Retained backup is incomplete; retention stopped");
+    const object = pool.get(ref.key);
+    if (!object || object.etag !== ref.etag || object.size !== ref.size) throw new OperationsError("Retained backup is incomplete; retention stopped");
   }
-  for (const item of indexes) if (!keep.includes(item)) await bucket.delete(item.key);
-  let deleted = 0;
+  const expired = indexes.filter((item) => !keep.includes(item)).map((item) => item.key);
   // Orphans from interrupted attempts have 48h grace. A workflow times out in
   // 90 minutes; concurrency serialization also covers the freshness job.
-  for (const item of await listObjects(bucket, `${root}/objects/`)) {
-    if (!referenced.has(item.key) && new Date(item.uploaded).getTime() < now - 2 * day) { await bucket.delete(item.key); deleted++; }
+  const orphans = [...pool.values()].filter((item) => !referenced.has(item.key) && new Date(item.uploaded).getTime() < now - 2 * day).map((item) => item.key);
+  // Remove expired indexes before deleting the objects they could reference.
+  for (const [operation, keys] of [["BACKUPS expired snapshot DELETE", expired], ["BACKUPS orphan DELETE", orphans]] as const) {
+    for (let start = 0; start < keys.length; start += 1000) {
+      guard?.();
+      await r2Request(operation, async () => bucket.delete(keys.slice(start, start + 1000)));
+    }
   }
-  return { retainedSnapshots: keep.length, deletedObjects: deleted };
+  return { retainedSnapshots: keep.length, deletedObjects: orphans.length };
 }
 
 export async function downloadSnapshot(bucket: any, indexKey: string, target: OperationsTarget, privateKey: string,

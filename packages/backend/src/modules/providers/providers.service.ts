@@ -402,9 +402,10 @@ export const providersService = {
     id: string,
     pluginName: string,
     marketplacePath: string,
+    pluginId?: string,
   ): Promise<PluginDetail> {
     const provider = await requireEnabledProvider(id);
-    return readPluginForProvider(provider, pluginName, marketplacePath);
+    return readPluginForProvider(provider, pluginName, marketplacePath, pluginId);
   },
 
   async installPlugin(

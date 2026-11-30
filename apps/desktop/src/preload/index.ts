@@ -590,7 +590,8 @@ const api = {
       return () =>
         ipcRenderer.removeListener(CHANNELS.providers.connectorsUpdated, listener);
     },
-    readPlugin: (id: string, pluginName: string, marketplacePath: string) => ipcRenderer.invoke(CHANNELS.providers.readPlugin, id, pluginName, marketplacePath),
+    readPlugin: (id: string, pluginName: string, marketplacePath: string, pluginId?: string) =>
+      ipcRenderer.invoke(CHANNELS.providers.readPlugin, id, pluginName, marketplacePath, pluginId),
     installPlugin: (id: string, pluginId: string, scope?: string) => ipcRenderer.invoke(CHANNELS.providers.installPlugin, id, pluginId, scope),
     uninstallPlugin: (id: string, pluginId: string) => ipcRenderer.invoke(CHANNELS.providers.uninstallPlugin, id, pluginId),
     setPluginEnabled: (id: string, pluginId: string, enabled: boolean) => ipcRenderer.invoke(CHANNELS.providers.setPluginEnabled, id, pluginId, enabled),

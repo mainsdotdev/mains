@@ -15,9 +15,11 @@ interface TerminalSectionProps {
   id: string;
   rootPath?: string;
   isOpen: boolean;
+  panel?: boolean;
   title?: string;
   pendingCommand?: string | null;
   onPendingCommandSent?: () => void;
+  onExit?: (exitCode: number) => void;
   onClose?: () => void;
 }
 
@@ -25,9 +27,11 @@ export function TerminalSection({
   id,
   rootPath,
   isOpen,
+  panel = false,
   title = "Terminal",
   pendingCommand,
   onPendingCommandSent,
+  onExit,
   onClose,
 }: TerminalSectionProps) {
   const terminalId = `terminal-${id}`;
@@ -40,8 +44,11 @@ export function TerminalSection({
         paddingTop: isOpen ? "0.3125rem" : "0px",
       }}
     >
-      <div className="flex flex-col overflow-hidden rounded-2xl bg-primary dark:bg-primary-950" style={{ height: BOTTOM_TERMINAL_CONTENT_HEIGHT }}>
-        <div className="flex items-center justify-between px-3 pt-3 pb-1">
+      <div
+        className={`flex flex-col overflow-hidden ${panel ? "rounded-3xl bg-(--glass-fill-surface)" : "rounded-2xl bg-primary dark:bg-primary-950"}`}
+        style={{ height: BOTTOM_TERMINAL_CONTENT_HEIGHT }}
+      >
+        <div className={`flex items-center justify-between pt-3 pb-1 ${panel ? "px-4" : "px-3"}`}>
           <div className="flex items-center gap-1">
             <Bash className="size-4.5 text-primary-500" />
             <Body size="s" tone="faint" weight="normal">
@@ -52,6 +59,7 @@ export function TerminalSection({
             <Button
               variant="icon"
               tooltip="Close terminal"
+              aria-label="Close terminal"
               tooltipPosition="top-left"
               onClick={onClose}
             >
@@ -60,13 +68,15 @@ export function TerminalSection({
           )}
         </div>
         {isOpen && (
-          <div className="min-h-0 flex-1 px-3">
+          <div className={`min-h-0 flex-1 ${panel ? "px-4 pb-2" : "px-3"}`}>
             <Suspense fallback={null}>
               <XtermTerminal
                 id={terminalId}
                 rootPath={rootPath}
+                panelBackground={panel}
                 pendingCommand={pendingCommand}
                 onPendingCommandSent={onPendingCommandSent}
+                onExit={onExit}
               />
             </Suspense>
           </div>

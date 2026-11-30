@@ -241,6 +241,19 @@ describe("terminal view lifecycle", () => {
     await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith(CHANNELS.terminal.destroy, ["t"]));
   });
 
+  it("reports the login terminal's native exit once and keeps its output visible", async () => {
+    const onExit = vi.fn();
+    render(<XtermTerminal id="t" onExit={onExit} />);
+    await waitFor(() => expect(mocks.terms[0].write).toHaveBeenCalledOnce());
+    act(() => {
+      emit(CHANNELS.terminal.exit, { id: "another-terminal", exitCode: 0 });
+      emit(CHANNELS.terminal.exit, { id: "t", exitCode: 1 });
+      emit(CHANNELS.terminal.exit, { id: "t", exitCode: 1 });
+    });
+    expect(onExit).toHaveBeenCalledExactlyOnceWith(1);
+    expect(screen.getByText("Process exited (1)")).toBeTruthy();
+  });
+
   it("does not duplicate output received before the attach reply", async () => {
     let resolve!: (value: unknown) => void;
     mocks.invoke.mockImplementation(() => new Promise((done) => { resolve = done; }));

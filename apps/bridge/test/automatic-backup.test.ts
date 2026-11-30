@@ -8,9 +8,9 @@ import { promisify } from "node:util";
 import { DatabaseSync } from "node:sqlite";
 import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { backupFile, loadOperationsTarget, sha256 } from "../scripts/operations-lib";
-import { backupKeyPair, backupLease, backupRoot, captureAccount, checkFreshness, downloadSnapshot, listObjects, pruneSnapshots, publishSnapshot,
+import { backupKeyPair, backupLease, backupRoot, captureAccount, checkFreshness, downloadSnapshot, listObjects, pruneSnapshots, publishSnapshot, r2Request,
   seal, storeSealed, unseal, type AutomaticManifest, type SnapshotIndex } from "../scripts/automatic-backup-lib";
 import { createHubBackup, type HubSnapshot } from "../src/hub-backup";
 import { runBackup, restoreLocal } from "../scripts/automatic-backup";
@@ -325,22 +325,21 @@ it("retains shared objects for newer backups, removes expired unreferenced data,
   expect(await bucket.head(obsolete.receipt.key)).not.toBeNull();
   await bucket.put(newerKey, newerIndex);
   await bucket.put("v1/production/unrelated", "untouched");
-  let sharedChecks = 0;
-  const measuredBucket = { list: bucket.list.bind(bucket), get: bucket.get.bind(bucket), delete: bucket.delete.bind(bucket),
-    head: (key: string) => {
-      if (key === shared.receipt.key) sharedChecks++;
-      return bucket.head(key);
-    } };
+  const measuredBucket = { list: vi.fn(bucket.list.bind(bucket)), get: bucket.get.bind(bucket),
+    delete: vi.fn(bucket.delete.bind(bucket)), head: vi.fn(bucket.head.bind(bucket)) };
   // Age the pool only for the retention simulation; the freshest snapshot is
   // always retained even when the scheduler has stopped for over 35 days.
   expect((await pruneSnapshots(measuredBucket, root, now + 3 * 86_400_000)).deletedObjects).toBeGreaterThan(0);
-  expect(sharedChecks).toBe(1);
+  expect(measuredBucket.list.mock.calls.filter(([options]) => options?.prefix === `${root}/objects/`)).toHaveLength(1);
+  expect(measuredBucket.head).not.toHaveBeenCalled();
+  expect(measuredBucket.delete.mock.calls[0][0]).toEqual([oldKey]);
+  expect(measuredBucket.delete.mock.calls[1][0]).toContain(obsolete.receipt.key);
   expect(await bucket.head(oldKey)).toBeNull(); expect(await bucket.head(freshKey)).not.toBeNull(); expect(await bucket.head(newerKey)).not.toBeNull();
   expect(await bucket.head(shared.receipt.key)).not.toBeNull(); expect(await bucket.head(obsolete.receipt.key)).toBeNull();
   expect(await bucket.head("v1/production/unrelated")).not.toBeNull();
   await pruneSnapshots(bucket, root, now + 100 * 86_400_000);
   expect(await bucket.head(freshKey)).toBeNull(); expect(await bucket.head(newerKey)).not.toBeNull(); expect(await bucket.head(shared.receipt.key)).not.toBeNull();
-  await expect(checkFreshness(bucket, root, now + 3 * 86_400_000)).rejects.toThrow(/stale/);
+  await expect(checkFreshness(bucket, root, now + 3 * 86_400_000)).rejects.toThrow(/last completed .*72\.00h old \(limit 36h\)/);
   await bucket.put(`${root}/snapshots/bad.json`, "{}");
   await expect(pruneSnapshots(bucket, root)).rejects.toThrow(/retention stopped/);
   expect(await bucket.head(shared.receipt.key)).not.toBeNull();
@@ -358,6 +357,18 @@ it("serializes manual and scheduled jobs and never publishes success for an inte
   await expect(checkFreshness(bucket, root)).rejects.toThrow(/missing/);
 });
 
+it("retries transient R2 reads and reports a safe diagnostic for failed mutations", async () => {
+  const providerError = new Error("response.statusCode = 500 with a sensitive diagnostic");
+  const list = vi.fn()
+    .mockRejectedValueOnce(providerError)
+    .mockResolvedValueOnce({ objects: [], truncated: false });
+  await expect(listObjects({ list }, "backup-prefix")).resolves.toEqual([]);
+  expect(list).toHaveBeenCalledTimes(2);
+  const put = vi.fn().mockRejectedValue(providerError);
+  await expect(r2Request("BACKUPS PUT", put)).rejects.toThrow(/^BACKUPS PUT failed \(HTTP 500, attempts=1\)$/);
+  expect(put).toHaveBeenCalledTimes(1);
+});
+
 it("runs two complete daily jobs locally, reads unchanged source objects once, and refuses a missing referenced file", async () => {
   const { mf, call, ops, bucket } = await runtime(), pair = backupKeyPair(), target = await loadOperationsTarget("staging"), root = backupRoot(target, pair.publicKey);
   const source = await mf.getR2Bucket("BLOBS", "hub"), archive = await mf.getR2Bucket("BLOB_ARCHIVE", "hub");
@@ -373,8 +384,18 @@ it("runs two complete daily jobs locally, reads unchanged source objects once, a
     } });
   };
   const backupReads = new Map<string, number>();
-  const backupsProxy = { list: (...args: any[]) => (bucket.list as any)(...args), head: (...args: any[]) => (bucket.head as any)(...args),
-    put: (...args: any[]) => (bucket.put as any)(...args), delete: (...args: any[]) => (bucket.delete as any)(...args),
+  let failRetention = false, retentionStarted = false;
+  const backupsProxy = {
+    list: async (options?: Parameters<typeof bucket.list>[0]) => {
+      if (failRetention && retentionStarted) throw Object.assign(new Error("sensitive provider details"), { status: 403 });
+      return bucket.list(options);
+    },
+    head: vi.fn(bucket.head.bind(bucket)),
+    put: (key: string, ...args: any[]) => {
+      if (failRetention && key.startsWith(`${root}/snapshots/`)) retentionStarted = true;
+      return (bucket.put as any)(key, ...args);
+    },
+    delete: (...args: any[]) => (bucket.delete as any)(...args),
     get: async (key: string) => { backupReads.set(key, (backupReads.get(key) ?? 0) + 1); return singleTransfer(await bucket.get(key)); } };
   const sourceProxy = { list: (...args: any[]) => (source.list as any)(...args), head: (...args: any[]) => (source.head as any)(...args),
     get: async (...args: any[]) => { gets++; return singleTransfer(await (source.get as any)(...args)); } };
@@ -394,7 +415,9 @@ it("runs two complete daily jobs locally, reads unchanged source objects once, a
   await runBackup(target, pair.publicKey, join(base, "first"), dependencies);
   await runBackup(target, pair.publicKey, join(base, "second"), dependencies);
   expect(gets).toBe(1);
-  expect(backupReads.get(`${root}/objects/${sha256(`r2:BLOBS:opaque/attachment/0:${original!.etag}`)}`)).toBe(1);
+  const backedUpChunk = `${root}/objects/${sha256(`r2:BLOBS:opaque/attachment/0:${original!.etag}`)}`;
+  expect(backupReads.get(backedUpChunk)).toBe(1);
+  expect(backupsProxy.head).not.toHaveBeenCalledWith(backedUpChunk);
   expect(await call("hub", { account: "fixture", method: "state" })).toEqual(before);
   expect(await listObjects(bucket, `${root}/snapshots/`)).toHaveLength(2);
   const receipt = JSON.parse(await readFile(join(base, "second", "receipt.json"), "utf8")), restored = await directory();
@@ -402,7 +425,7 @@ it("runs two complete daily jobs locally, reads unchanged source objects once, a
   expect(manifest.accounts).toHaveLength(1);
   expect(await readFile(join(restored, "r2/BLOBS/0.bin"))).toEqual(bytes);
   await source.delete("opaque/attachment/0");
-  await expect(runBackup(target, pair.publicKey, join(base, "missing"), dependencies)).rejects.toThrow(/missing ciphertext/);
+  await expect(runBackup(target, pair.publicKey, join(base, "missing"), dependencies)).rejects.toThrow(/snapshot=unconfirmed.*missing ciphertext/);
   expect(await listObjects(bucket, `${root}/snapshots/`)).toHaveLength(2);
   // A chunk collected after the account's point can be recovered from the
   // deletion archive into its original live key, before that hub is restored.
@@ -413,4 +436,8 @@ it("runs two complete daily jobs locally, reads unchanged source objects once, a
   await backupFile(download, "manifest.json", JSON.stringify(archivedManifest)); await backupFile(download, "public-key.pem", pair.publicKey);
   const drill = join(base, "archived-drill"); await restoreLocal(target, download, drill);
   expect(JSON.parse(await readFile(join(drill, "restore-verification.json"), "utf8"))).toMatchObject({ rehydratedObjects: 1, restoredObjects: 1, remoteWrites: false });
+  failRetention = true;
+  await expect(runBackup(target, pair.publicKey, join(base, "retention-error"), dependencies))
+    .rejects.toThrow(/retention failed .*snapshot=published.*BACKUPS LIST failed \(HTTP 403, attempts=1\)/);
+  expect(await listObjects(bucket, `${root}/snapshots/`)).toHaveLength(4);
 }, 45_000);

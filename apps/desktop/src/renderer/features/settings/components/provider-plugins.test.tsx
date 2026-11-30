@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import type { ComponentProps, ReactNode } from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProviderConnectorsUpdatedEvent } from "@mains/contracts/provider-connectors";
+import { proxiedImageSrc } from "@/lib/proxied-image-src";
 import { setTransport, resetTransport } from "@/lib/transport/registry";
 
 const mocks = vi.hoisted(() => ({
@@ -21,6 +22,15 @@ vi.mock("@/lib/redux/api", () => ({
   useStartProviderConnectorOAuthMutation: () => [mocks.startOAuth, {}],
 }));
 vi.mock("../hooks/use-plugin-catalog", () => ({ usePluginCatalog: mocks.getPlugins }));
+vi.mock("@/features/workspace/components/terminal-section", () => ({
+  TerminalSection: ({ title, rootPath, pendingCommand, onExit, onClose }: {
+    title: string; rootPath?: string; pendingCommand?: string; onExit?: (code: number) => void; onClose?: () => void;
+  }) => <section aria-label={title}>
+    <span>{rootPath} {pendingCommand}</span>
+    <button onClick={() => onExit?.(0)}>Finish sign-in</button>
+    <button onClick={onClose}>Close terminal</button>
+  </section>,
+}));
 vi.mock("@/components/ui", async (original) => ({
   ...await original<typeof import("@/components/ui")>(),
   Button: (props: ComponentProps<"button">) => <button {...props} />,
@@ -163,9 +173,101 @@ describe("plugin catalog rendering budget", () => {
     expect(screen.getByText("Plugin 1")).toBeTruthy();
     expect(screen.queryByText("Plugin 25")).toBeNull();
   });
+
+  it("shows Claude artwork outside Featured and falls back to the publisher favicon and initial", () => {
+    const marketplace = "claude-plugins-official";
+    const browserUse = { ...plugin, id: `browser-use@${marketplace}`, name: "browser-use",
+      installed: false, interface: null };
+    const publishedLogo = "https://publisher.example/plugin.png";
+    const published = { ...plugin, id: `published@${marketplace}`, name: "published", installed: false,
+      interface: { ...plugin.interface, displayName: "Published", logo: publishedLogo,
+        websiteUrl: "https://publisher.example/docs?ref=catalog" } };
+    const repository = { ...published, id: `repo-only@${marketplace}`, name: "repo-only",
+      interface: { ...plugin.interface, displayName: "Repo Only", websiteUrl: "https://github.com/publisher/plugin" } };
+    mocks.getPlugins.mockReturnValue({ data: { marketplaces: [
+      { name: marketplace, path: "/market/official", plugins: [browserUse, published, repository] },
+    ] } });
+    render(<MemoryRouter><ProviderPlugins providerId="claude_code" /></MemoryRouter>);
+
+    expect(screen.queryByText("Featured")).toBeNull();
+    expect(screen.getByRole("img", { name: "Browser Use" }).getAttribute("src"))
+      .toBe(proxiedImageSrc("https://browser-use.com/favicon-32x32.png"));
+    const logo = screen.getByRole("img", { name: "Published" });
+    expect(logo.getAttribute("src")).toBe(proxiedImageSrc(publishedLogo));
+    fireEvent.error(logo);
+    const favicon = screen.getByRole("img", { name: "Published" });
+    expect(favicon.getAttribute("src")).toBe(proxiedImageSrc("https://publisher.example/favicon.ico"));
+    fireEvent.error(favicon);
+    expect(screen.queryByRole("img", { name: "Published" })).toBeNull();
+    expect(screen.getByText("P")).toBeTruthy();
+    expect(screen.queryByRole("img", { name: "Repo Only" })).toBeNull();
+  });
 });
 
 describe("plugin detail navigation", () => {
+  it.each([false, true])("features one Slack card and preserves both sources (directory installed: %s)", (directoryInstalled) => {
+    const official = ["github", "slack", "notion", "linear", "figma"].map((name) => ({
+      ...plugin, name, id: `${name}@claude-plugins-official`, installs: 112000, installed: false, interface: null,
+    }));
+    const directory = official.slice(0, 3).map((item) => ({
+      ...item, id: `${item.name}@anthropic-plugin-directory`, installs: undefined,
+      installed: item.name === "slack" && directoryInstalled,
+    }));
+    mocks.getPlugins.mockReturnValue({ data: { marketplaces: [
+      { name: "anthropic-plugin-directory", path: "", plugins: directory },
+      { name: "claude-plugins-official", path: "/market/official", plugins: official },
+    ] } });
+    render(<MemoryRouter><ProviderPlugins providerId="claude_code" /></MemoryRouter>);
+
+    const featured = within(screen.getByRole("region", { name: "Featured" }));
+    expect(featured.getAllByText("Slack")).toHaveLength(1);
+    expect(featured.getByText("Linear")).toBeTruthy();
+    expect(featured.getByText("Figma")).toBeTruthy();
+    const featuredSlack = featured.getByText("Slack").closest<HTMLDivElement>('[role="button"]')!;
+    expect(featuredSlack.textContent).toContain(directoryInstalled ? "Anthropic Directory" : "Official Claude Code");
+    if (!directoryInstalled) {
+      expect(featuredSlack.getAttribute("title")).toBe("112k installs");
+      expect(within(featuredSlack).queryByText("112k installs")).toBeNull();
+    }
+
+    expect(screen.getAllByText("Slack")).toHaveLength(2);
+    const directoryCard = screen.getAllByText("Slack")
+      .map((name) => name.closest('[role="button"]')!)
+      .find((card) => card.textContent?.includes("Anthropic Directory"))!;
+    expect(directoryCard.querySelector('svg[viewBox="0 0 32 32"]')).toBeTruthy();
+    fireEvent.click(directoryCard);
+    expect(mocks.readPlugin).toHaveBeenCalledWith(
+      { providerId: "claude_code", pluginName: "slack", marketplacePath: "", pluginId: "slack@anthropic-plugin-directory" },
+      expect.anything(),
+    );
+  });
+
+  it("uses Claude's terminal for MCP sign-in and refreshes after the command exits", () => {
+    const cli = "'/path to/claude' mcp login 'plugin:gmail:service'; exit";
+    mocks.readPlugin.mockReturnValue({ refetch: mocks.refetch, data: {
+      summary: plugin, apps: [], skills: [{ name: "draft-email", enabled: true }], mcpServers: [],
+      mcpServerStatuses: [
+        { name: "plugin:gmail:service", title: "Mail", runtimeStatus: "authenticationRequired",
+          terminalLogin: { command: cli, cwd: "/workspace" } },
+        { name: "plugin:gmail:other", title: "Other", runtimeStatus: "failed", authStatus: "unknown" },
+      ],
+    } });
+    render(<MemoryRouter initialEntries={[`/plugins?plugin=${encodeURIComponent(plugin.id)}`]}>
+      <ProviderPlugins providerId="claude_code" />
+    </MemoryRouter>);
+
+    expect(screen.getAllByText(/^(MCP Server|Skill)$/).map((label) => label.textContent))
+      .toEqual(["MCP Server", "MCP Server", "Skill"]);
+    expect(screen.getByText("Authentication required")).toBeTruthy();
+    expect(screen.getByText("Connection failed")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    expect(screen.getByRole("region", { name: "Connect Mail" }).textContent).toContain("/workspace " + cli);
+    expect(mocks.startOAuth).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Finish sign-in" }));
+    expect(screen.queryByRole("region", { name: "Connect Mail" })).toBeNull();
+    expect(mocks.refetch).toHaveBeenCalled();
+  });
+
   it("renders one shelf entry and card per plugin identity when marketplaces repeat entries", () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.getPlugins.mockReturnValue({ data: { ...pluginData, marketplaces: [
@@ -232,7 +334,7 @@ describe("plugin detail navigation", () => {
         { name: "Calendar", runtimeStatus: "starting", authStatus: "unknown", toolCount: 0 },
         { name: "Files", runtimeStatus: "failed", authStatus: "unknown", toolCount: 0 },
       ],
-      summary: plugin, skills: [], mcpServers: [], apps: [{
+      summary: plugin, skills: [{ name: "draft-email", enabled: true }], mcpServers: [], apps: [{
         id: "app-gmail", name: "Gmail", installed: true, runtimeEnabled: true, callable: false,
         installUrl: "https://chatgpt.com/apps/gmail", description: "Gmail app",
       }],
@@ -243,6 +345,8 @@ describe("plugin detail navigation", () => {
     try {
       const route = `/plugins?provider=codex&plugin=${encodeURIComponent(plugin.id)}`;
       const view = render(<MemoryRouter initialEntries={[route]}><ProviderPlugins providerId="codex" /></MemoryRouter>);
+      expect(screen.getAllByText(/^(App|MCP Server|Skill)$/).map((label) => label.textContent))
+        .toEqual(["App", "MCP Server", "MCP Server", "Skill"]);
       fireEvent.click(screen.getByRole("button", { name: "Connect" }));
       expect(mocks.open).toHaveBeenCalledWith("https://chatgpt.com/apps/gmail");
       expect(screen.getByText("Needs setup")).toBeTruthy();

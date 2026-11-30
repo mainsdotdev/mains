@@ -1,5 +1,6 @@
 import { parseSimpleYaml } from "../../skill-frontmatter";
-import { createClaudeQueryLifecycle, createClaudeQueryPool, type ClaudeQueryScope } from "./claude-query-lifecycle";
+import { createClaudeQueryLifecycle, createClaudeQueryPool, idleClaudeInput, type ClaudeQueryScope } from "./claude-query-lifecycle";
+import { mapClaudePluginMcp, type ClaudePluginMcpSnapshot } from "./claude-plugin-mcp";
 import { pickRunSettingConfig } from "@mains/contracts/run-settings";
 // ─────────────────────────────────────────────────────────────
 // Claude ProviderDriver
@@ -29,6 +30,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { spawnProvider as spawn, killProviderProcess } from "../provider-process";
 import { createAsyncResourceLifecycle, type ResourceReadContext } from "../../../../runtime/async-resource-lifecycle";
 import type {
@@ -38,6 +40,7 @@ import type {
   ClaudeCodeAdapterConfig,
   AccountInfo,
   CommandInfo,
+  ConnectorMcpServerInfo,
   DriverOutcome,
   HookMatcher,
   HooksConfig,
@@ -201,6 +204,7 @@ interface SDKOptions {
   includePartialMessages?: boolean;
   extraArgs?: Record<string, string | null>;
   plugins?: Array<{ type: "local"; path: string; skipMcpDiscovery?: boolean }>;
+  persistSession?: boolean;
   canUseTool?: SDKCanUseTool;
   onElicitation?: SDKOnElicitation;
 }
@@ -840,6 +844,7 @@ interface SDKQuery extends AsyncGenerator<SDKMessage, void> {
   supportedCommands(): Promise<SDKSlashCommand[]>;
   supportedModels(): Promise<SDKModelInfo[]>;
   mcpServerStatus(): Promise<unknown[]>;
+  reloadPlugins?(): Promise<ClaudePluginMcpSnapshot>;
   /** Read an MCP Apps `ui://` resource from a server the CLI dialed (SDK alpha). */
   readMcpResource?(serverName: string, uri: string): Promise<{ contents: McpAppResourceContent[] }>;
   /**
@@ -2984,9 +2989,34 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
   function invalidatePluginCaches(): void {
     catalogRevision++;
     pluginCatalogRead.invalidate();
+    pluginMcpRead.invalidate();
     commandsCache.invalidate();
     skillsCache.invalidate();
   }
+
+  const pluginMcpRead = createAsyncResourceLifecycle<Map<string, ConnectorMcpServerInfo[]>>({
+    cacheIf: () => false, // Share concurrent reads. A browser callback can change the next result.
+    async load(cwd, context) {
+      const runtime = resolveClaudeRuntime(config.binary);
+      if (!runtime) return new Map();
+      const signal = AbortSignal.any([context.signal, AbortSignal.timeout(12_000)]);
+      return withControlQuery(async (query) => {
+        // The status names alone omit marketplace identity. Reload the native
+        // inventory on this idle query to learn which exact plugin was loaded.
+        const snapshot = await query.reloadPlugins?.();
+        if (!snapshot) return new Map();
+        const deadline = Date.now() + 2_000;
+        let statuses = snapshot.mcpServers;
+        while ((statuses as McpStatusServer[]).some((server) =>
+          server?.source === "plugin" && server.status === "pending") && Date.now() < deadline) {
+          await delay(200, undefined, { signal });
+          statuses = await query.mcpServerStatus();
+          signal.throwIfAborted();
+        }
+        return mapClaudePluginMcp({ ...snapshot, mcpServers: statuses }, runtime.path, cwd);
+      }, cwd, signal, true);
+    },
+  });
 
   async function loadModels(context: ResourceReadContext): Promise<ModelInfo[]> {
     const sdkModels = await withControlQuery((query) => query.supportedModels(), undefined, context.signal);
@@ -3102,13 +3132,6 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
       await owner.run(ensureSDK);
       const cwd = await owner.run(() => resolveRunCwd(runId));
       const policy = await owner.run(() => mcpPolicyFor(runId));
-      const idle = new Promise<void>((resolve) => {
-        if (owner.signal.aborted) resolve();
-        else owner.signal.addEventListener("abort", () => resolve(), { once: true });
-      });
-      const noPrompt: AsyncIterable<never> = {
-        [Symbol.asyncIterator]: () => ({ next: () => idle.then(() => ({ done: true as const, value: undefined })) }),
-      };
       const options: SDKOptions = { ...buildProcessOptions(), ...policy.options,
         cwd, permissionMode: policy.permissionMode.current };
       const canUseTool = options.canUseTool!;
@@ -3124,7 +3147,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
       });
       const mcpServers = readMcpServersFromSettings(options.settingSources!, cwd);
       if (Object.keys(mcpServers).length > 0) options.mcpServers = mcpServers;
-      return owner.acquire(() => queryFn!({ prompt: noPrompt, options }));
+      return owner.acquire(() => queryFn!({ prompt: idleClaudeInput(owner.signal), options }));
     },
   });
 
@@ -3381,6 +3404,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
     read: (query: SDKQuery) => Promise<T>,
     cwd?: string,
     signal?: AbortSignal,
+    keepInputOpen = false,
   ): Promise<T> {
     signal?.throwIfAborted();
     const controller = new AbortController();
@@ -3395,7 +3419,9 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
       const options = buildProcessOptions();
       options.abortController = controller;
       if (cwd) options.cwd = cwd;
-      const query = owner.acquire(() => queryFn!({ prompt: "", options }));
+      if (keepInputOpen) options.persistSession = false;
+      const prompt = keepInputOpen ? idleClaudeInput(owner.signal) : "";
+      const query = owner.acquire(() => queryFn!({ prompt, options }));
       return await owner.run(() => read(query));
     } finally {
       signal?.removeEventListener("abort", cancel);
@@ -4812,7 +4838,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
       return (await readCurrentDiscovery(() => pluginCatalogRead.read("", { signal }), signal)).value.response;
     },
 
-    async readPlugin(pluginName: string, marketplacePath: string): Promise<PluginDetail> {
+    async readPlugin(pluginName: string, marketplacePath: string, pluginId?: string): Promise<PluginDetail> {
       // Detail comes from the local catalog cache (written by `plugin list
       // --available`), which carries components + cost for installed AND
       // not-installed plugins — the `plugin details` CLI command has no JSON
@@ -4832,13 +4858,37 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
       }
       const manifestEntry =
         readMarketplaceManifestPlugins(marketplacePath)[pluginName] ?? null;
-      return mapClaudePluginDetail(
+      const detail = mapClaudePluginDetail(
         catalogPlugins,
         installedEnabled,
         pluginName,
         marketplacePath,
         manifestEntry,
+        pluginId,
       );
+      if (!detail.summary.enabled) return detail;
+
+      try {
+        const location = getInstalledPluginLocation(detail.summary.id);
+        const cwd = resolveScopeCwd(location) ?? os.homedir();
+        const inventory = await pluginMcpRead.read(cwd);
+        const live = inventory.value.get(detail.summary.id);
+        if (!live?.length) return detail;
+
+        const liveKeys = new Set(live.map(({ name }) => name.slice(name.indexOf(":", "plugin:".length) + 1)));
+        const unresolved = detail.mcpServers.filter((name) => !liveKeys.has(name) && !live.some((server) => server.name === name));
+        return {
+          ...detail,
+          mcpServerStatuses: [...live, ...unresolved.map((name): ConnectorMcpServerInfo => ({
+            name,
+            runtimeStatus: null,
+            authStatus: "unknown",
+            toolCount: 0,
+          }))],
+        };
+      } catch {
+        return detail;
+      }
     },
 
     async installPlugin(pluginId: string, scope?: "user" | "project" | "local"): Promise<void> {
@@ -5176,7 +5226,7 @@ function readJsonFileSafe(filePath: string): any | null {
 }
 
 function pluginsDir(): string {
-  return path.join(os.homedir(), ".claude", "plugins");
+  return path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "plugins");
 }
 
 /** `catalog.plugins` from plugin-catalog-cache.json ({} when unavailable). */
@@ -5553,11 +5603,13 @@ export function mapClaudePluginDetail(
   pluginName: string,
   marketplacePath: string,
   manifestEntry: Record<string, any> | null = null,
+  exactPluginId?: string,
 ): PluginDetail {
-  const marketplaceName = marketplacePath ? path.basename(marketplacePath) : "";
+  const qualifiedId = typeof exactPluginId === "string" && exactPluginId.startsWith(pluginName + "@") ? exactPluginId : undefined;
+  const marketplaceName = qualifiedId?.slice(pluginName.length + 1) || (marketplacePath ? path.basename(marketplacePath) : "");
   let pluginId = marketplaceName ? `${pluginName}@${marketplaceName}` : "";
   let entry = pluginId ? (catalogPlugins[pluginId] as Record<string, any> | undefined) : undefined;
-  if (!entry) {
+  if (!entry && !qualifiedId) {
     // Fallback: match by plugin name across marketplaces.
     const key = Object.keys(catalogPlugins).find((k) => k.split("@")[0] === pluginName);
     if (key) {
