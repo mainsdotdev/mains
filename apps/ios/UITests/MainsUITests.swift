@@ -5423,7 +5423,7 @@ final class MainsUITests: XCTestCase {
         forgetFixture(app)
     }
 
-    func testConversationReferenceLayoutSettingsAndOutputs() async throws {
+    func testConversationReferenceLayoutAndSettings() async throws {
         continueAfterFailure = false
         let app = makeApplication()
         app.launchArguments += ["-appearancePreference", "dark"]
@@ -5468,16 +5468,6 @@ final class MainsUITests: XCTestCase {
         XCTAssertFalse(app.buttons["runFastMode"].exists)
         closeRunOptions(in: app)
 
-        app.buttons["conversationOutputs"].tap()
-        let output = app.buttons["output-503"]
-        XCTAssertTrue(output.waitForExistence(timeout: 10)); output.tap()
-        XCTAssertTrue(app.buttons["fileOptions"].waitForExistence(timeout: 15))
-        XCTAssertTrue(app.staticTexts["Article summary"].waitForExistence(timeout: 10))
-        attachScreenshot(app, name: "Native conversation – output preview")
-        let closePreview = app.buttons["Close preview"]
-        closePreview.tap()
-        XCTAssertTrue(closePreview.waitForNonExistence(timeout: 5))
-        app.buttons["closeComposerSheet"].tap()
         input.tap(); input.typeText("Use the conversation’s saved settings")
         app.buttons["sendMessage"].tap()
         if app.buttons["allowDataSharing"].waitForExistence(timeout: 3) { app.buttons["allowDataSharing"].tap() }
@@ -5496,6 +5486,35 @@ final class MainsUITests: XCTestCase {
         openSidebar(app)
         XCTAssertTrue(app.buttons["sidebarMode-chat"].isSelected)
         app.buttons["closeSidebar"].tap()
+        forgetFixture(app)
+    }
+
+    func testConversationOutputsOpenFromOptions() {
+        continueAfterFailure = false
+        let app = makeApplication()
+        app.launchArguments += ["-appearancePreference", "dark"]
+        pairFixture(app, code: "ios-test").tap()
+        XCTAssertTrue(app.staticTexts["Hello from the computer."].waitForExistence(timeout: 10))
+
+        let options = app.buttons["conversationOptions"]
+        let outputs = app.buttons["conversationOutputs"]
+        XCTAssertFalse(outputs.exists)
+        options.tap()
+        XCTAssertTrue(outputs.waitForExistence(timeout: 5))
+        attachScreenshot(app, name: "Native conversation – Outputs in Options")
+        outputs.tap()
+        let output = app.buttons["output-503"]
+        XCTAssertTrue(output.waitForExistence(timeout: 10)); output.tap()
+        XCTAssertTrue(app.buttons["fileOptions"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Article summary"].waitForExistence(timeout: 10))
+        attachScreenshot(app, name: "Native conversation – output preview")
+
+        let closePreview = app.buttons["Close preview"]
+        closePreview.tap()
+        XCTAssertTrue(closePreview.waitForNonExistence(timeout: 5))
+        app.buttons["closeComposerSheet"].tap()
+        XCTAssertTrue(options.waitForExistence(timeout: 5))
+        XCTAssertFalse(outputs.exists)
         forgetFixture(app)
     }
 

@@ -93,11 +93,10 @@ struct ComputerView: View {
                 }
             }
             #if MAINS_GPT_LIVE
-            if AppFeatures.gptLiveEnabled && session.pairing != nil && !session.isDemo {
+            if session.pairing != nil && !session.isDemo {
                 SettingsSection("GPT Live") {
                     NavigationLink { VoiceSettingsView(session: session) } label: {
-                        SettingsRow(title: "Voice", symbol: "chevron.right", subtitle: "Choose a voice and listen to samples",
-                                    value: session.selectedRealtimeVoice?.capitalized)
+                        SettingsRow(title: "Voice", symbol: "chevron.right", value: session.selectedRealtimeVoice?.capitalized)
                     }
                     .accessibilityIdentifier("voiceSettings")
                     NavigationLink { VoiceOrbSettingsView(selection: $voiceOrbStyle) } label: {

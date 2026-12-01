@@ -3,9 +3,8 @@
 An independent SwiftUI client for the existing Mains backend. Requires iOS 26+
 and Xcode 26+ with Swift 6. Controls and the composer use native Liquid Glass;
 the system Reduce Transparency preference retains an opaque accessible surface.
-The default v1 project supports on-device microphone dictation. The opt-in v2
-development profile pins WebRTC 157.0.0 and keeps its resolved revision and
-bundled license.
+The native app supports on-device microphone dictation and GPT Live. The Xcode
+project pins WebRTC 157.0.0 and bundles its license.
 The portable MainsCore package remains dependency-free. Math messages use the bundled KaTeX
 0.18.7 assets already used by the Expo app, inside an offline WebKit surface.
 `apps/mobile` remains the separate Expo/React Native app for iOS and Android.
@@ -128,28 +127,10 @@ an ordinary update; their coordinators and current view state stay mounted.
 
 ## GPT Live
 
-GPT Live stays in the repository for v2 but is **compiled out** of the default
-v1 app, including the call controller, signaling/settings methods and voice UI.
-Historical voice-originated messages and delegated-chat links remain readable.
-The v1 target has no WebRTC package/product, Metal voice shader, voice samples,
-voice license resource or background-audio mode. It declares microphone access for on-device dictation.
+Debug and Release builds include GPT Live. Regenerate the Xcode project with
+`npm run project:generate` from `apps/ios` when the project structure changes.
 
-From `apps/ios`, select the project profile explicitly:
-
-```sh
-npm run project:generate                         # v1 submission profile (default)
-MAINS_IOS_GPT_LIVE=1 npm run project:generate     # v2 voice development only
-```
-
-The opt-in profile defines `MAINS_GPT_LIVE`, includes the preserved voice sources,
-links the pinned WebRTC package, adds the voice resources and selects
-`Info.Voice.plist` / `Info.Voice.Debug.plist`. `AppFeatures.gptLiveEnabled` follows
-that compile condition; changing a runtime constant cannot enable voice in v1.
-Portable Swift-package tests retain the v2 core through `SWIFT_PACKAGE`.
-Regenerate the default profile before archiving a v1 submission. Do not ship the
-bundled voice recordings until their redistribution rights have been verified.
-
-When enabled, the top-right toolbar offers the waveform button in eligible Codex chats. Start it to speak in the current
+The top-right toolbar offers the waveform button in eligible Codex chats. Start it to speak in the current
 conversation, or create an idle conversation from Home without a synthetic text
 prompt. The paired computer must run the updated backend and have working native
 Codex voice access through its existing account. Provider consent and the iPhone
@@ -170,12 +151,9 @@ preserves the call, mute state and chat history.
 The native sheet loads Codex's supported voices from the computer and saves the
 selection to that computer's existing Codex preference, shared with desktop.
 Changes apply to the next voice session without ending or muting the current one.
-Sample buttons play the same bundled English recordings as desktop, entirely
-locally; voices without a recording say so. Sample playback is available outside
-an active call so the microphone cannot feed a sample into the conversation, and
-stops when the voice settings page closes or the app becomes inactive. An unconfirmed save
-retains its original command identity for **Check saved voice** before another
-selection or a new voice call.
+The picker lists voices by name. An unconfirmed save retains its original
+command identity for **Check saved voice** before another selection or a new
+voice call.
 
 **Settings → GPT Live → Orb Style** lets you swipe between Water, Cloud, Sphere
 and Aurora, with the desktop color palettes below the preview. Water and Theme
@@ -188,7 +166,7 @@ static with Reduce Motion. Both light and dark appearances are supported.
 Xcode's optional Metal Toolchain component is required to compile the shader;
 install it with `xcodebuild -downloadComponent MetalToolchain` if missing.
 
-Debug builds of the opt-in v2 profile accept `--voice-preview` for an entirely in-memory visual fixture;
+Debug builds accept `--voice-preview` for an entirely in-memory visual fixture.
 `--voice-preview-conversation` and `--voice-preview-light` select its initial
 layout and appearance. `--voice-preview-empty` opens a chat without messages,
 and `--voice-preview-mate` opens the sample Mate chat.
@@ -320,10 +298,11 @@ underlying tooling.
   With regular width, existing outputs open beside the chat; taller windows put
   the output above the chat. On iOS 27.1+, active division regions keep the
   readers on separate sides of the hinge, including the tabletop layout.
-  Narrow windows and accessibility text show the last focused reader. **Outputs**
-  switches readers on a narrow screen and toggles the panel on a wide screen;
-  **Close outputs** releases the preview. Document/image cards and local file
-  links open the same panel. Its menu selects another output, and **Reload file**
+  Narrow windows and accessibility text show the last focused reader. The
+  conversation options menu offers **Outputs** to open or return to the output
+  pane and **Show conversation** to switch back on a narrow screen.
+  **Close outputs** releases the preview. Document/image cards and local file links
+  open the same panel. Its menu selects another output, and **Reload file**
   explicitly downloads the current version. Metadata refreshes preserve the
   displayed version and reading position. Share and Save to Atlas remain available.
   A stable layout keeps the conversation, draft, transcript viewport and selected
@@ -576,7 +555,7 @@ underlying tooling.
   Stop to add the live transcript to the current draft, or cancel to restore the
   original text. Send appears when the composer has text or an attachment.
 - Shared two-row glass composer for home and conversations, with provider-coloured
-  prompt bubbles, a native title/Outputs/More toolbar and a circular Latest control.
+  prompt bubbles, a native title and options menu, and a circular Latest control.
   Chats started in place from Home or a workspace also offer New in the toolbar.
 - Live model catalogues, model-specific effort and provider-specific permissions.
   All providers share model brand icons in the wheel and composer.

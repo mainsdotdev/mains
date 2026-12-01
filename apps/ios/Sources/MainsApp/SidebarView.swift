@@ -33,6 +33,7 @@ struct SidebarView: View {
     @State private var previewsProviderStrip = false
     @Namespace private var modeSelection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .subheadline) private var modeLabelWidth: CGFloat = 36
     @ScaledMetric(relativeTo: .title3) private var shortcutIconSize: CGFloat = 24
@@ -380,8 +381,18 @@ struct SidebarView: View {
                         .transition(.opacity)
                     }
                 }
-                .background(fill, in: .capsule)
                 .clipShape(.capsule)
+                .background(alignment: .center) {
+                    Group {
+                        if reduceTransparency {
+                            Capsule().fill(fill)
+                        } else {
+                            Color.clear.glassEffect(.regular.tint(fill), in: .capsule)
+                        }
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.14).delay(stripExpanded ? 0 : 0.16),
                            value: stripExpanded)
             }

@@ -147,7 +147,7 @@ struct VoiceStartButton: View {
 
     var body: some View {
         Group {
-            if AppFeatures.gptLiveEnabled, context.providerId == "codex", !session.isDemo, !session.voice.ownsCall {
+            if context.providerId == "codex", !session.isDemo, !session.voice.ownsCall {
                 Button(action: prepare) {
                     Self.icon
                 }
