@@ -235,7 +235,7 @@ class ReleaseTest < Minitest::Test
     end
   end
 
-  def test_privacy_manifest_is_a_shipped_resource_with_required_api_reasons
+  def test_privacy_manifest_ships_required_api_reasons_and_audio_data
     project = Xcodeproj::Project.open(File.join(MainsRelease::ROOT, 'Mains.xcodeproj'))
     app = project.targets.find { |target| target.name == 'Mains' }
     reference = app.resources_build_phase.files_references.find { |file| file.path == 'PrivacyInfo.xcprivacy' }
@@ -247,6 +247,14 @@ class ReleaseTest < Minitest::Test
     assert_includes reasons.fetch('NSPrivacyAccessedAPICategoryUserDefaults'), 'CA92.1'
     assert_includes reasons.fetch('NSPrivacyAccessedAPICategoryFileTimestamp'), 'C617.1'
     assert_includes reasons.fetch('NSPrivacyAccessedAPICategoryFileTimestamp'), '3B52.1'
+
+    audio = manifest.fetch('NSPrivacyCollectedDataTypes').find do |entry|
+      entry.fetch('NSPrivacyCollectedDataType') == 'NSPrivacyCollectedDataTypeAudioData'
+    end
+    refute_nil audio
+    assert_equal true, audio.fetch('NSPrivacyCollectedDataTypeLinked')
+    assert_equal false, audio.fetch('NSPrivacyCollectedDataTypeTracking')
+    assert_equal ['NSPrivacyCollectedDataTypePurposeAppFunctionality'], audio.fetch('NSPrivacyCollectedDataTypePurposes')
   end
 
   def test_gpt_live_ships_in_all_configurations_without_voice_previews
