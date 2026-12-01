@@ -170,7 +170,7 @@ struct VoiceStartButton: View {
         .sheet(item: $consent, onDismiss: resumeAfterConsent) { request in
             ConsentView(context: request.context) {
                 guard request.destination == destination, request.context.backendID == session.pairing?.descriptor.backendId else { return }
-                session.grantConsent(providerID: "codex", backendID: request.context.backendID)
+                session.grantConsent(providerID: request.context.providerID, backendID: request.context.backendID, scope: request.context.scope)
                 approved = request.destination
             }
         }
@@ -186,9 +186,9 @@ struct VoiceStartButton: View {
             session.actionError = "Update Mains on your computer to start a new voice chat in this mode."
         case .ready:
             guard let backendID = session.pairing?.descriptor.backendId else { return }
-            if session.hasConsent(providerID: "codex") { begin() }
+            if session.hasConsent(providerID: "codex", scope: .microphoneAudio) { begin() }
             else {
-                consent = ConsentRequest(context: ConsentContext(backendID: backendID, providerID: "codex", isVoice: true),
+                consent = ConsentRequest(context: ConsentContext(backendID: backendID, providerID: "codex", scope: .microphoneAudio),
                                          destination: destination)
             }
         }

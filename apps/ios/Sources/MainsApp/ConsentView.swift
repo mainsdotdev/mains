@@ -4,8 +4,9 @@ struct ConsentContext: Identifiable {
     let backendID: String
     let providerID: String
     var isDemo = false
-    var isVoice = false
-    var id: String { backendID + ":" + providerID }
+    var scope: AIDataConsentScope = .messages
+    var isVoice: Bool { scope == .microphoneAudio }
+    var id: String { backendID + ":" + providerID + ":" + scope.rawValue }
 }
 
 struct MateConsentRequest: Identifiable {

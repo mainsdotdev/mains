@@ -133,8 +133,12 @@ Debug and Release builds include GPT Live. Regenerate the Xcode project with
 The top-right toolbar offers the waveform button in eligible Codex chats. Start it to speak in the current
 conversation, or create an idle conversation from Home without a synthetic text
 prompt. The paired computer must run the updated backend and have working native
-Codex voice access through its existing account. Provider consent and the iPhone
-microphone permission still apply; no API key is stored on the phone.
+Codex voice access through its existing account. On the first call for a paired
+computer, **Allow & Start** grants permission to send microphone audio and call
+context to OpenAI. Codex message permission and system microphone access each
+have their own prompt. Codex credentials stay on the paired computer. Revoke GPT
+Live in **Settings → AI Data Sharing** to end an active call and show the audio
+disclosure before the next call.
 
 Every new call opens in **Focus**, with a large orb in the center and the
 transcript hidden. Starting a call dismisses the keyboard. Once the composer is
@@ -537,7 +541,8 @@ underlying tooling.
   manual sync and diagnostics, persistent System/Light/Dark appearance, phone/app
   information and legal/support links. Pairing and last successful sync timestamps
   are local metadata; existing pairings without a saved date show a dash.
-  AI Data Sharing lets you revoke one provider or reset permissions for this computer.
+  AI Data Sharing lets you revoke a provider or GPT Live microphone sharing and reset
+  all permissions for this computer.
 - Search conversation titles/goals and visible message text across the computer's
   account, including conversations outside the recent 100. Results arrive in pages
   of 25 with message excerpts; opening a message loads its bounded history window

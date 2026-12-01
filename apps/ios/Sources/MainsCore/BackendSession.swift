@@ -20,6 +20,11 @@ public enum CachedHistoryChange: Sendable {
     case remove(runID: String)
 }
 
+public enum AIDataConsentScope: String, Hashable, Sendable {
+    case messages
+    case microphoneAudio
+}
+
 @MainActor
 public protocol SessionStorage: AnyObject {
     var demoEnabled: Bool { get }
@@ -48,9 +53,9 @@ public protocol SessionStorage: AnyObject {
     func loadDraftText(_ key: TextDraftKey) throws -> String?
     func saveDraftText(_ text: String, for key: TextDraftKey) throws
     func removeDraftTexts(backendID: String, deviceID: String) throws
-    func hasConsent(backendID: String, providerID: String) -> Bool
-    func grantConsent(backendID: String, providerID: String)
-    func revokeConsent(backendID: String, providerID: String)
+    func hasConsent(backendID: String, providerID: String, scope: AIDataConsentScope) -> Bool
+    func grantConsent(backendID: String, providerID: String, scope: AIDataConsentScope)
+    func revokeConsent(backendID: String, providerID: String, scope: AIDataConsentScope)
     func revokeAllConsents(backendID: String)
 }
 
@@ -487,7 +492,10 @@ public final class BackendSession {
     public func startVoice(runID: String? = nil, spaceID: String? = nil, mode: String? = nil, mate: Mate? = nil, workspaceID: String? = nil) async {
         guard canStartVoice(runID: runID, spaceID: spaceID, mode: mode, mate: mate, workspaceID: workspaceID),
               let pairing, let accountID, let candidate = transport else { return }
-        guard hasConsent(providerID: "codex") else { actionError = "Allow data sharing with OpenAI before starting voice chat."; return }
+        guard hasConsent(providerID: "codex", scope: .microphoneAudio) else {
+            actionError = "Allow microphone audio sharing with OpenAI before starting GPT Live."
+            return
+        }
         let owner = pairingOwner, current = generation
         let newMate = runID == nil ? mate : nil
         let label = runID.flatMap { id in conversations.first { $0.id == id }?.displayTitle } ?? newMate?.name ?? "New conversation"
@@ -511,17 +519,20 @@ public final class BackendSession {
         var stopID = UUID().uuidString
         await voice.start(label: label) { [weak self] in
             guard let self, self.pairingOwner == owner, self.generation == current,
-                  self.transport === candidate, self.isConnected, self.hasConsent(providerID: "codex") else { throw MainsError.changedBackend }
+                  self.transport === candidate, self.isConnected,
+                  self.hasConsent(providerID: "codex", scope: .microphoneAudio) else { throw MainsError.changedBackend }
             var id = runID
             if id == nil, let pending = creation {
                 self.pendingVoiceConversation = pending
                 id = try await self.resolveVoiceConversation(pending)
             }
             guard let id, self.pairingOwner == owner, self.generation == current,
-                  self.transport === candidate, self.isConnected, self.hasConsent(providerID: "codex") else { throw MainsError.changedBackend }
+                  self.transport === candidate, self.isConnected,
+                  self.hasConsent(providerID: "codex", scope: .microphoneAudio) else { throw MainsError.changedBackend }
             return RealtimeVoiceSignaling(runID: id, start: { [weak self] sdp, connectionID in
                 guard let self, self.pairingOwner == owner, self.generation == current,
-                      self.transport === candidate, self.hasConsent(providerID: "codex") else { throw MainsError.changedBackend }
+                      self.transport === candidate,
+                      self.hasConsent(providerID: "codex", scope: .microphoneAudio) else { throw MainsError.changedBackend }
                 var payload: [String: JSONValue] = ["runId": .string(id), "accountId": .string(accountID),
                     "connectionId": .string(connectionID), "sdp": .string(sdp)]
                 // A newly created conversation already has these settings on the host.
@@ -545,7 +556,8 @@ public final class BackendSession {
     }
 
     func sendVoiceText(_ text: String, runID: String) throws -> String {
-        guard viewingRunID == runID, isConnected, hasConsent(providerID: "codex") else { throw MainsError.changedBackend }
+        guard viewingRunID == runID, isConnected,
+              hasConsent(providerID: "codex", scope: .microphoneAudio) else { throw MainsError.changedBackend }
         return try voice.sendText(text, runID: runID)
     }
 
@@ -2484,26 +2496,26 @@ public final class BackendSession {
         }
     }
 
-    public func hasConsent(providerID: String) -> Bool {
+    public func hasConsent(providerID: String, scope: AIDataConsentScope = .messages) -> Bool {
         _ = consentRevision
-        if isDemo { return demoConsents.contains(providerID) }
+        if isDemo { return scope == .messages && demoConsents.contains(providerID) }
         guard let id = pairing?.descriptor.backendId else { return false }
-        return storage.hasConsent(backendID: id, providerID: providerID)
+        return storage.hasConsent(backendID: id, providerID: providerID, scope: scope)
     }
-    public func grantConsent(providerID: String, backendID: String) {
-        guard pairing?.descriptor.backendId == backendID else { return }
+    public func grantConsent(providerID: String, backendID: String, scope: AIDataConsentScope = .messages) {
+        guard pairing?.descriptor.backendId == backendID, !isDemo || scope == .messages else { return }
         if isDemo { demoConsents.insert(providerID) }
-        else { storage.grantConsent(backendID: backendID, providerID: providerID) }
+        else { storage.grantConsent(backendID: backendID, providerID: providerID, scope: scope) }
         consentRevision += 1
     }
-    public func revokeConsent(providerID: String, backendID: String) {
-        guard pairing?.descriptor.backendId == backendID else { return }
+    public func revokeConsent(providerID: String, backendID: String, scope: AIDataConsentScope = .messages) {
+        guard pairing?.descriptor.backendId == backendID, !isDemo || scope == .messages else { return }
         if isDemo { demoConsents.remove(providerID) }
-        else { storage.revokeConsent(backendID: backendID, providerID: providerID) }
+        else { storage.revokeConsent(backendID: backendID, providerID: providerID, scope: scope) }
         consentRevision += 1
-        if providerID == "codex" { clearHomeCardModel() }
+        if providerID == "codex", scope == .messages { clearHomeCardModel() }
         #if MAINS_GPT_LIVE || SWIFT_PACKAGE
-        if providerID == "codex" { Task { await voice.stop() } }
+        if providerID == "codex", scope == .microphoneAudio, voice.ownsCall { Task { await voice.stop() } }
         #endif
     }
     public func revokeAllConsents(backendID: String) {
@@ -2513,7 +2525,7 @@ public final class BackendSession {
         consentRevision += 1
         clearHomeCardModel()
         #if MAINS_GPT_LIVE || SWIFT_PACKAGE
-        Task { await voice.stop() }
+        if voice.ownsCall { Task { await voice.stop() } }
         #endif
     }
 

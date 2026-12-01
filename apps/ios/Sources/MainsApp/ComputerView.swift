@@ -768,35 +768,58 @@ private struct AIDataSharingSettingsView: View {
     @ObserveHotReload private var hotReload
     #endif
     let session: BackendSession
-    @State private var revokeProvider: String?
+    @State private var revokePermission: Permission?
     @State private var revokeBackendID: String?
     @State private var reset = false
     private let providers = ["claude_code", "codex", "copilot_cli", "cursor", "opencode"]
-    private var allowedProviders: [String] { providers.filter { session.hasConsent(providerID: $0) } }
+
+    private struct Permission: Identifiable {
+        let providerID: String
+        var scope: AIDataConsentScope = .messages
+
+        var isVoice: Bool { scope == .microphoneAudio }
+        var title: String { isVoice ? "GPT Live" : Provider.name(providerID) }
+        var subtitle: String { isVoice ? "Microphone audio · OpenAI" : Provider.recipient(providerID) }
+        var promptStatus: String { isVoice ? "Ask before starting" : "Ask before sending" }
+        var id: String { isVoice ? "consent-gpt-live" : "consent-" + providerID }
+    }
+
+    private var permissions: [Permission] {
+        var list = providers.map { Permission(providerID: $0) }
+        #if MAINS_GPT_LIVE
+        if session.pairing != nil, !session.isDemo {
+            list.append(Permission(providerID: "codex", scope: .microphoneAudio))
+        }
+        #endif
+        return list
+    }
+
+    private func isAllowed(_ permission: Permission) -> Bool {
+        session.hasConsent(providerID: permission.providerID, scope: permission.scope)
+    }
 
     var body: some View {
         SettingsScrollView {
-            Text(session.isDemo ? "Demo Mode stays on this iPhone. These demo choices never grant permission to share data with a real AI service. Mains asks separately after pairing a computer." : "Before Mains on your computer sends a request to a third-party AI service, Mains asks for permission for that computer and provider. Switching providers asks again. These choices are stored only on this phone.")
+            Text(session.isDemo ? "Demo Mode stays on this iPhone. These demo choices never grant permission to share data with a real AI service. Mains asks separately after pairing a computer." : "Mains asks for permission for each computer and AI provider. GPT Live asks separately before sharing microphone audio with OpenAI. These choices are stored on this phone.")
                 .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 4)
             SettingsSection(session.isDemo ? "Demo providers" : "This computer") {
-                ForEach(providers, id: \.self) { id in
-                    let allowed = session.hasConsent(providerID: id)
-                    if allowed {
+                ForEach(permissions) { permission in
+                    if isAllowed(permission) {
                         Button {
                             revokeBackendID = session.pairing?.descriptor.backendId
-                            revokeProvider = id
+                            revokePermission = permission
                         } label: {
-                            SettingsRow(title: Provider.name(id), subtitle: session.isDemo ? "Demo only · Tap to reset" : Provider.recipient(id) + " · Tap to revoke", value: session.isDemo ? "Demo" : "Allowed")
+                            SettingsRow(title: permission.title, subtitle: session.isDemo ? "Demo only · Tap to reset" : permission.subtitle + " · Tap to revoke", value: session.isDemo ? "Demo" : "Allowed")
                         }
-                        .accessibilityIdentifier("consent-" + id)
+                        .accessibilityIdentifier(permission.id)
                     } else {
-                        SettingsRow(title: Provider.name(id), subtitle: session.isDemo ? "On-device sample data" : Provider.recipient(id), value: session.isDemo ? "Not tried yet" : "Ask before sending")
-                            .accessibilityIdentifier("consent-" + id)
+                        SettingsRow(title: permission.title, subtitle: session.isDemo ? "On-device sample data" : permission.subtitle, value: session.isDemo ? "Not tried yet" : permission.promptStatus)
+                            .accessibilityIdentifier(permission.id)
                     }
                 }
             }
-            if !allowedProviders.isEmpty {
+            if permissions.contains(where: isAllowed) {
                 SettingsSection {
                     Button(role: .destructive) {
                         revokeBackendID = session.pairing?.descriptor.backendId
@@ -808,21 +831,29 @@ private struct AIDataSharingSettingsView: View {
         }
         .expandedNavigationTitle("AI Data Sharing")
         .toolbar(.visible, for: .navigationBar)
-        .confirmationDialog(session.isDemo ? "Reset the \(revokeProvider.map(Provider.name) ?? "AI") demo disclosure?" : "Revoke \(revokeProvider.map(Provider.name) ?? "AI") permission?", isPresented: Binding(
-            get: { revokeProvider != nil }, set: { if !$0 { revokeProvider = nil } }), titleVisibility: .visible, presenting: revokeProvider) { provider in
+        .confirmationDialog(session.isDemo ? "Reset the \(revokePermission?.title ?? "AI") demo disclosure?" : "Revoke \(revokePermission?.title ?? "AI") permission?", isPresented: Binding(
+            get: { revokePermission != nil }, set: { if !$0 { revokePermission = nil } }), titleVisibility: .visible, presenting: revokePermission) { permission in
                 let backend = revokeBackendID
                 Button(session.isDemo ? "Reset" : "Revoke", role: .destructive) {
-                    if let backend { session.revokeConsent(providerID: provider, backendID: backend) }
-                    revokeProvider = nil
+                    if let backend { session.revokeConsent(providerID: permission.providerID, backendID: backend, scope: permission.scope) }
+                    revokePermission = nil
                 }
-                Button("Cancel", role: .cancel) { revokeProvider = nil }
-            } message: { provider in Text(session.isDemo ? "The demo disclosure will appear again. Real provider permissions stay separate." : "Mains will ask again before this computer sends data to \(Provider.name(provider)).") }
+                Button("Cancel", role: .cancel) { revokePermission = nil }
+            } message: { permission in
+                if session.isDemo {
+                    Text("The demo disclosure will appear again. Real provider permissions stay separate.")
+                } else if permission.isVoice {
+                    Text("Mains will ask again before sharing your microphone audio with OpenAI. Any active GPT Live call will end.")
+                } else {
+                    Text("Mains will ask again before sending requests to \(permission.title).")
+                }
+            }
         .confirmationDialog(session.isDemo ? "Reset all demo choices?" : "Reset all AI permissions?", isPresented: $reset, titleVisibility: .visible) {
             Button("Reset", role: .destructive) {
                 if let backend = revokeBackendID { session.revokeAllConsents(backendID: backend) }
             }
             Button("Cancel", role: .cancel) {}
-        } message: { Text(session.isDemo ? "Show the demo disclosures again. Real provider permissions stay separate." : "Mains will ask again before this computer sends data to any AI provider.") }
+        } message: { Text(session.isDemo ? "Show the demo disclosures again. Real provider permissions stay separate." : "Mains will ask again before sending messages to AI providers or starting GPT Live.") }
     }
 }
 

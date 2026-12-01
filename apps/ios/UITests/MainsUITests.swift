@@ -2970,7 +2970,7 @@ final class MainsUITests: XCTestCase {
         forgetFixture(app)
     }
 
-    func testCodexChatOffersVoiceInTheToolbarAndKeepsTheDraft() {
+    func testCodexChatAsksForVoiceConsentAfterTextConsentAndKeepsTheDraft() {
         continueAfterFailure = false
         let app = makeApplication()
         pairFixture(app, code: "ios-test").tap()
@@ -2981,24 +2981,38 @@ final class MainsUITests: XCTestCase {
         XCTAssertLessThan(voice.frame.midY, dictation.frame.midY)
         let input = app.textViews["messageInput"]
         input.tap()
+        input.typeText("Allow Codex to handle this message")
+        app.buttons["sendMessage"].tap()
+        let allow = app.buttons["allowDataSharing"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 5))
+        XCTAssertEqual(allow.label, "Allow & Send")
+        allow.tap()
+        XCTAssertTrue(app.staticTexts["Native reply delivered."].waitForExistence(timeout: 8))
+
+        input.tap()
         input.typeText("Keep this written draft")
         XCTAssertTrue(app.buttons["sendMessage"].exists)
         XCTAssertTrue(voice.isEnabled)
         voice.tap()
         XCTAssertTrue(app.staticTexts["Your microphone audio during the call"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["allowDataSharing"].label.contains("Allow & Start"))
+        XCTAssertEqual(allow.label, "Allow & Start")
         app.buttons["declineDataSharing"].tap()
         XCTAssertTrue(voice.waitForExistence(timeout: 5))
         XCTAssertEqual(input.value as? String, "Keep this written draft")
         XCTAssertFalse(app.buttons["endVoice"].exists)
+        voice.tap()
+        XCTAssertTrue(app.staticTexts["Your microphone audio during the call"].waitForExistence(timeout: 5))
+        app.buttons["declineDataSharing"].tap()
         forgetFixture(app)
     }
 
     func testMateChatsOffersVoiceConsentWithoutOpeningAnExistingChat() {
         continueAfterFailure = false
         let app = makeApplication()
-        _ = pairFixture(app, code: "ios-test-mate-voice")
-        app.buttons["openMates"].tap()
+        pairTestComputer(app, code: "ios-test-mate-voice")
+        openSidebar(app)
+        let mates = app.buttons["openMates"]
+        XCTAssertTrue(mates.waitForExistence(timeout: 10)); mates.tap()
         let mate = app.buttons["mate-fixture-mate"]
         XCTAssertTrue(mate.waitForExistence(timeout: 5)); mate.tap()
 

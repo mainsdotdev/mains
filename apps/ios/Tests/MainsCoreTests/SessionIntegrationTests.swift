@@ -61,12 +61,19 @@ final class MemoryStorage: SessionStorage {
         }
     }
     func removeSnapshot() { snapshot = nil; histories = [:]; sqliteCache?.removeAll() }
-    private func consentKey(_ backendID: String, _ providerID: String) -> String {
-        (try! JSONEncoder().encode([backendID, providerID])).base64EncodedString()
+    private func consentKey(_ backendID: String, _ providerID: String, _ scope: AIDataConsentScope) -> String {
+        let identity = scope == .messages ? [backendID, providerID] : [backendID, providerID, scope.rawValue]
+        return (try! JSONEncoder().encode(identity)).base64EncodedString()
     }
-    func hasConsent(backendID: String, providerID: String) -> Bool { consents.contains(consentKey(backendID, providerID)) }
-    func grantConsent(backendID: String, providerID: String) { consents.insert(consentKey(backendID, providerID)) }
-    func revokeConsent(backendID: String, providerID: String) { consents.remove(consentKey(backendID, providerID)) }
+    func hasConsent(backendID: String, providerID: String, scope: AIDataConsentScope = .messages) -> Bool {
+        consents.contains(consentKey(backendID, providerID, scope))
+    }
+    func grantConsent(backendID: String, providerID: String, scope: AIDataConsentScope = .messages) {
+        consents.insert(consentKey(backendID, providerID, scope))
+    }
+    func revokeConsent(backendID: String, providerID: String, scope: AIDataConsentScope) {
+        consents.remove(consentKey(backendID, providerID, scope))
+    }
     func revokeAllConsents(backendID: String) {
         consents = consents.filter { key in
             let tuple = try! JSONDecoder().decode([String].self, from: Data(base64Encoded: key)!)

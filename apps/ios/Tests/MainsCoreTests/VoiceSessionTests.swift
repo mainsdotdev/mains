@@ -101,7 +101,8 @@ import Testing
     @Test @MainActor func typedTextUsesTheOwnedCallAndRetainsOnlyUnsentChunks() async throws {
         let (session, backend, probe, media) = try await setup()
         defer { try? session.forget(); backend.shutdown() }
-        session.grantConsent(providerID: "codex", backendID: DemoBackend.backendID)
+        session.grantConsent(providerID: "codex", backendID: DemoBackend.backendID, scope: .microphoneAudio)
+        #expect(!session.hasConsent(providerID: "codex"))
         await session.selectConversation(probe.runID)
         await session.startVoice(runID: probe.runID)
         try await eventually { session.voice.phase == .connected }
@@ -132,7 +133,7 @@ import Testing
         #expect(session.voiceStartAvailability(mate: mate) == (supportsMateVoice ? .ready : .mateHostUpdateRequired))
         await session.startVoice(mate: mate)
         #expect(probe.creations == 0)
-        session.grantConsent(providerID: "codex", backendID: DemoBackend.backendID)
+        session.grantConsent(providerID: "codex", backendID: DemoBackend.backendID, scope: .microphoneAudio)
         await session.startVoice(mate: mate)
         if supportsMateVoice {
             try await eventually { session.voice.phase == .connected }
@@ -148,13 +149,15 @@ import Testing
         }
     }
 
-    @Test @MainActor func consentIsRequiredAndNavigationOrTemporaryInactivityKeepsTheSameCallAlive() async throws {
+    @Test @MainActor func microphoneConsentIsRequiredAndRevokingItEndsTheCall() async throws {
         let (session, backend, probe, media) = try await setup()
         defer { try? session.forget(); backend.shutdown() }
-        await session.startVoice(runID: probe.runID)
-        #expect(!probe.calls.contains { $0.channel == "runs:startRealtime" })
         session.grantConsent(providerID: "codex", backendID: DemoBackend.backendID)
         await session.selectConversation(probe.runID)
+        await session.startVoice(runID: probe.runID)
+        #expect(!session.voice.ownsCall)
+        #expect(!probe.calls.contains { $0.channel == "runs:startRealtime" })
+        session.grantConsent(providerID: "codex", backendID: DemoBackend.backendID, scope: .microphoneAudio)
         await session.startVoice(runID: probe.runID)
         try await eventually { session.voice.phase == .connected }
         let transports = probe.transports.count
@@ -162,15 +165,19 @@ import Testing
         #expect(session.isConnected && session.voice.ownsCall && !media.closed && probe.transports.count == transports)
         session.setActive(true)
         #expect(probe.transports.count == transports)
-        await session.voice.stop()
-        #expect(!session.voice.ownsCall && media.closed)
+        session.revokeConsent(providerID: "codex", backendID: DemoBackend.backendID, scope: .microphoneAudio)
+        try await eventually { !session.voice.ownsCall }
+        #expect(media.closed && session.hasConsent(providerID: "codex"))
+        #expect(probe.calls.filter { $0.channel == "runs:stopRealtime" }.count == 1)
+        await session.startVoice(runID: probe.runID)
+        #expect(probe.calls.filter { $0.channel == "runs:startRealtime" }.count == 1)
         #expect(!probe.calls.contains { $0.channel == "runs:execute" })
     }
 
     @Test @MainActor func unknownCreationRetainsItsReceiptBlocksFreshSendsAndNeverRestartsVoiceOnRecovery() async throws {
         let (session, backend, probe, media) = try await setup()
         defer { try? session.forget(); backend.shutdown() }
-        session.grantConsent(providerID: "codex", backendID: DemoBackend.backendID)
+        session.grantConsent(providerID: "codex", backendID: DemoBackend.backendID, scope: .microphoneAudio)
         let space = try #require(session.spaces.first { $0.providerId == "codex" })
         session.selectSpace(space.id)
         session.selectTarget(HomeTarget(workspaceID: backend.defaultWorkspaceID), spaceID: space.id)
@@ -189,7 +196,7 @@ import Testing
     @Test @MainActor func homeVoiceStartsWithSavedSettingsWithoutWaitingForConversationMetadata() async throws {
         let (session, backend, probe, _) = try await setup(supportsLocalMode: true)
         defer { try? session.forget(); backend.shutdown() }
-        session.grantConsent(providerID: "codex", backendID: DemoBackend.backendID)
+        session.grantConsent(providerID: "codex", backendID: DemoBackend.backendID, scope: .microphoneAudio)
         let space = try #require(session.spaces.first { $0.providerId == "codex" })
         session.selectSpace(space.id)
         session.selectTarget(HomeTarget(workspaceID: backend.defaultWorkspaceID), spaceID: space.id)
@@ -223,7 +230,7 @@ import Testing
     @Test @MainActor func stopRecoveryKeepsTheOriginalCommandAndPairingRetirementReleasesAllMedia() async throws {
         let (session, backend, probe, media) = try await setup()
         defer { backend.shutdown() }
-        session.grantConsent(providerID: "codex", backendID: DemoBackend.backendID)
+        session.grantConsent(providerID: "codex", backendID: DemoBackend.backendID, scope: .microphoneAudio)
         await session.startVoice(runID: probe.runID)
         try await eventually { session.voice.phase == .connected }
         probe.unknownStop = true
