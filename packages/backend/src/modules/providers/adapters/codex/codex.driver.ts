@@ -1284,7 +1284,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
               if (code === 0 && output) {
                 resolve(output);
               } else {
-                reject(new Error(stderr.trim() || `Exit code ${code}`, { cause: code }));
+                reject(Object.assign(new Error(stderr.trim() || `Exit code ${code}`), { cause: code }));
               }
             } catch (err) {
               cleanup();

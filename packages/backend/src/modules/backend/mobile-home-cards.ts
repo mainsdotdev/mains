@@ -32,9 +32,10 @@ function preparationFailure(stage: HomeCardPreparationFailure["stage"], error: u
   if (stage === "text_generation") {
     if (error.message === "Codex text generation timed out") return { reason: "timeout" };
     if ("code" in error && (error.code === "ENOENT" || error.code === "EACCES")) return { reason: "binary_unavailable" };
-    if (error.cause === 0) return { reason: "empty_output" };
-    if (error.cause === null) return { reason: "process_exit" };
-    if (typeof error.cause === "number") return { reason: "process_exit", exitCode: error.cause };
+    const cause = "cause" in error ? error.cause : undefined;
+    if (cause === 0) return { reason: "empty_output" };
+    if (cause === null) return { reason: "process_exit" };
+    if (typeof cause === "number") return { reason: "process_exit", exitCode: cause };
   }
   return { reason: "unexpected_error" };
 }

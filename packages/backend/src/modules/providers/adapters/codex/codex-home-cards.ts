@@ -58,7 +58,7 @@ function legacySource(server: McpServerStatus, tool: Tool, connector: unknown): 
 function toolAction(name: string) { return name.split(".").at(-1) ?? name; }
 
 function jiraAction(name: string): string {
-  return toolAction(name).replaceAll("_", "").toLowerCase();
+  return toolAction(name).replace(/_/g, "").toLowerCase();
 }
 
 function acceptsArguments(tool: Tool, keys: string[]): boolean {

@@ -214,7 +214,7 @@ it.each([undefined, "previews", "automatic"])("requires a model and clears the c
 
 it("records why Codex used previews without saving provider output and keeps the failure after recovery", async () => {
   const privateOutput = "Private source preview from provider stderr";
-  fixture.generate.mockRejectedValueOnce(new Error(privateOutput, { cause: 1 }));
+  fixture.generate.mockRejectedValueOnce(Object.assign(new Error(privateOutput), { cause: 1 }));
   mobileHomeCards.start();
   mobileHomeCards.setSettings({ ...settings, sources: ["linear"] });
   const stored = () => homeCardStore.load("default")!.state;
