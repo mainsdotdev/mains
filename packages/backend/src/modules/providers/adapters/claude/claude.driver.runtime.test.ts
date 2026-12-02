@@ -133,6 +133,202 @@ esac
     vi.restoreAllMocks();
   });
 
+  it("reads selected Home Card sources through an idle permission-checked Claude query", async () => {
+    const linear = { name: "plugin:linear:linear", status: "connected", source: "plugin",
+      config: { type: "http", url: "https://mcp.linear.app/mcp" }, tools: [{ name: "list_issues" }] };
+    const github = { name: "github", status: "connected", source: "user",
+      config: { type: "http", url: "https://api.githubcopilot.com/mcp/" },
+      tools: ["search_issues", "search_pull_requests"].map(name => ({ name, annotations: { readOnly: true } })) };
+    const request = vi.fn();
+    const mcpServers = [
+      linear, github,
+      { ...linear, name: "lookalike", config: { type: "http", url: "https://mcp.linear.app.example.test/mcp" } },
+      { ...linear, name: "project", scope: "project" },
+      { ...github, name: "write-only", tools: [{ name: "search_issues", annotations: { destructive: true } }] },
+      { ...linear, name: "clash:one" }, { ...linear, name: "clash_one" },
+    ];
+    sdk.query.mockImplementation(({ options }) => ({
+      close: sdk.close,
+      initializationResult: sdk.initializationResult,
+      reloadPlugins: async () => ({ mcpServers }),
+      async request(input: { tool: string; arguments: Record<string, unknown> }) {
+        request(input);
+        expect(await options.canUseTool(input.tool, { ...input.arguments, limit: 900 })).toMatchObject({ behavior: "deny" });
+        expect(await options.canUseTool(input.tool, input.arguments)).toMatchObject({ behavior: "allow" });
+        if (input.tool === "mcp__github__search_issues") {
+          return { response: { content: [{ type: "text", text: JSON.stringify({ items: [
+            { id: 42, title: "Check the pull request", body: "Review the related patch.", html_url: "https://github.com/mains/fixture/issues/42" },
+          ] }) }] } };
+        }
+        if (input.tool === "mcp__github__search_pull_requests") {
+          return { response: { structuredContent: { items: [
+            { id: 43, title: "Clean up settings", body: "Check the new layout.", html_url: "https://github.com/mains/fixture/pull/43" },
+          ] }, content: [] } };
+        }
+        return { response: { structuredContent: { issues: [
+          { id: "one", title: "Ship cards", status: "Todo", url: "https://linear.app/team/issue/QA-1" },
+          { id: "two", title: "Closed", completedAt: "2026-10-01", url: "https://linear.app/team/issue/QA-2" },
+        ] }, content: [] } };
+      },
+    }));
+    const driver = createClaudeDriver({});
+    const choices = await driver.listHomeCardSources!();
+    expect(choices.map(option => option.name)).toEqual(["GitHub", "Linear"]);
+    const linearID = choices.find(option => option.name === "Linear")!.id;
+    const result = await driver.readMobileHomeCards!(() => true, [linearID]);
+    expect(result[linearID]).toMatchObject({ available: true, plugin: "linear",
+      cards: [{ id: "one", title: "Ship cards", summary: "Todo" }],
+    });
+    expect(request).toHaveBeenCalledExactlyOnceWith({
+      subtype: "mcp_call", tool: "mcp__plugin_linear_linear__list_issues",
+      arguments: { assignee: "me", limit: 15, includeArchived: false, orderBy: "updatedAt" },
+      result_not_for_model: true, check_permissions: true,
+    });
+    expect(sdk.query.mock.lastCall?.[0]).toMatchObject({
+      prompt: expect.any(Object), options: { persistSession: false, tools: [], permissionMode: "default" },
+    });
+    const githubID = choices.find(option => option.name === "GitHub")!.id;
+    const refill = await driver.readMobileHomeCards!(() => true, [githubID], "refill");
+    expect(refill[githubID]).toMatchObject({ available: true, plugin: "github",
+      cards: [
+        { id: "42", title: "Check the pull request", url: "https://github.com/mains/fixture/issues/42" },
+        { id: "43", title: "Clean up settings", summary: "Review requested · Check the new layout.", url: "https://github.com/mains/fixture/pull/43" },
+      ],
+    });
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({
+      tool: "mcp__github__search_issues", arguments: { query: "is:issue is:open assignee:@me", sort: "updated", order: "desc", perPage: 12 },
+    }));
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({
+      tool: "mcp__github__search_pull_requests",
+      arguments: { query: "is:pr is:open user-review-requested:@me", sort: "updated", order: "desc", perPage: 12 },
+    }));
+    expect(sdk.close).toHaveBeenCalledTimes(3);
+  });
+
+  it("looks past completed Linear items to fill the unfinished Home Card quota", async () => {
+    const linear = { name: "plugin:linear:linear", status: "connected", source: "plugin",
+      config: { type: "http", url: "https://mcp.linear.app/mcp" }, tools: [{ name: "list_issues" }] };
+    const issue = (id: string) => ({ id, title: `Review ${id}`, status: "Todo", url: `https://linear.app/team/issue/${id}` });
+    const seen = issue("QA-1");
+    const fresh = Array.from({ length: 7 }, (_, n) => issue(`QA-${n + 3}`));
+    const request = vi.fn(async (input: { arguments: Record<string, unknown> }) => ({
+      response: { structuredContent: input.arguments.cursor === "next-page"
+        ? { issues: [seen, ...fresh], hasNextPage: true, cursor: "unused-page" }
+        : { issues: [seen, { ...issue("QA-2"), completedAt: "2026-12-01" }], hasNextPage: true, cursor: "next-page" } },
+    }));
+    sdk.query.mockImplementation(() => ({
+      close: sdk.close,
+      initializationResult: sdk.initializationResult,
+      reloadPlugins: async () => ({ mcpServers: [linear] }),
+      request,
+    }));
+
+    const driver = createClaudeDriver({});
+    const [source] = await driver.listHomeCardSources!();
+    const updates = await driver.readMobileHomeCards!(() => true, [source.id], undefined, undefined,
+      (id, itemId) => id === source.id && itemId === seen.id);
+    expect(updates[source.id]?.cards.map(card => card.id)).toEqual([seen.id, ...fresh.slice(0, 6).map(card => card.id)]);
+    const args = { assignee: "me", limit: 15, includeArchived: false, orderBy: "updatedAt" };
+    expect(request.mock.calls.map(([input]) => input.arguments)).toEqual([args, { ...args, cursor: "next-page" }]);
+  });
+
+  it("reads Slack messages, assigned Jira work and upcoming Google Calendar events for Home Cards", async () => {
+    const connected = (name: string, url: string, tools: string[], source = "plugin") => ({
+      name, source, status: "connected", config: { type: source === "claudeai" ? "claudeai-proxy" : "http", url },
+      tools: tools.map(name => ({ name, annotations: { readOnly: true } })),
+    });
+    const mcpServers = [
+      connected("plugin:slack:slack", "https://mcp.slack.com/mcp", ["slack_search_public_and_private", "slack_search_public"]),
+      connected("plugin:atlassian:atlassian", "https://mcp.atlassian.com/v2/mcp", ["getAccessibleAtlassianResources", "searchJiraIssuesUsingJql"]),
+      connected("claude.ai Google Calendar", "https://calendarmcp.googleapis.com/mcp/v1", ["list_events"], "claudeai"),
+      connected("fake-calendar", "https://calendarmcp.googleapis.com.example.test/mcp/v1", ["list_events"]),
+      connected("incomplete-jira", "https://mcp.atlassian.com/v2/mcp", ["searchJiraIssuesUsingJql"]),
+      connected("public-slack", "https://mcp.slack.com/mcp", ["slack_search_public"]),
+    ];
+    const slackTime = Math.floor(Date.now() / 1000) - 3600;
+    const slackPermalink = (timestamp: number) => `https://team.slack.com/archives/C123/p${timestamp}000000`;
+    const slackURL = `${slackPermalink(slackTime)}?thread_ts=${slackTime - 900}.000000`;
+    const eventURL = "https://calendar.google.com/calendar/event?eid=fixture";
+    const requests = vi.fn();
+    let markdown = false;
+    let emptyCalendar = false;
+    let jiraError = false;
+    sdk.query.mockImplementation(({ options }) => ({
+      close: sdk.close,
+      initializationResult: sdk.initializationResult,
+      reloadPlugins: async () => ({ mcpServers }),
+      async request(input: { tool: string; arguments: Record<string, unknown>; check_permissions: boolean }) {
+        requests(input);
+        expect(input.check_permissions).toBe(true);
+        expect(await options.canUseTool(input.tool, { ...input.arguments, extra: true })).toMatchObject({ behavior: "deny" });
+        expect(await options.canUseTool(input.tool, input.arguments)).toMatchObject({ behavior: "allow" });
+        if (input.tool.endsWith("__slack_search_public_and_private")) {
+          if (markdown) return { response: { content: [{ type: "text", text: `- [Message](${slackURL}) — Review the launch thread.` }] } };
+          return { response: { structuredContent: { results: { messages: { matches: [
+            { permalink: slackURL, text: "Can you review the launch thread?", author_name: "Alex" },
+            { permalink: slackPermalink(slackTime + 1), text: "Automation notice", is_author_bot: true },
+            { permalink: slackPermalink(slackTime + 2).replace("team.slack.com", "example.test"), text: "Wrong workspace host" },
+            { permalink: slackPermalink(slackTime - 86_400), text: "Expired Slack message" },
+          ] } } }, content: [] } };
+        }
+        if (input.tool.endsWith("__getAccessibleAtlassianResources")) {
+          return { response: { content: [{ type: "text", text: JSON.stringify({ data: { resources: [
+            { cloudId: "invalid", url: "https://[" },
+            { cloudId: "one", url: "https://team.atlassian.net", name: "Team" },
+            { id: "two", url: "https://other.atlassian.net", scopes: ["read:jira-work"] },
+            { cloudId: "forged", url: "https://team.atlassian.net.example.test" },
+            { id: "confluence", url: "https://docs.atlassian.net", scopes: ["search:confluence:agent-interface"] },
+          ] } }) }] } };
+        }
+        if (input.tool.endsWith("__searchJiraIssuesUsingJql")) {
+          if (jiraError && input.arguments.cloudId === "two") throw new Error("Temporary Jira timeout");
+          const item = { key: "APP-7", fields: { summary: `Review release for ${input.arguments.cloudId}`,
+            duedate: "2026-12-02", status: { name: "Open", statusCategory: { key: "new" } } } };
+          const payload = input.arguments.cloudId === "one" ? { issues: { nodes: [item] } }
+            : { data: { searchJiraIssuesUsingJql: { edges: [{ node: item }] } } };
+          return { response: { structuredContent: payload, content: [] } };
+        }
+        if (input.tool.endsWith("__list_events")) {
+          const event = { id: "meeting", summary: "Release meeting", htmlLink: eventURL, start: { dateTime: "2026-12-02T15:00:00+03:00" } };
+          const payload = emptyCalendar ? { summary: "Primary", timeZone: "Europe/Istanbul" } : { events: [
+            event, { ...event, id: "declined", attendees: [{ self: true, responseStatus: "declined" }] },
+            { ...event, id: "cancelled", status: "cancelled" }, { ...event, id: "wrong", htmlLink: "https://example.test/calendar/event" },
+          ] };
+          return { response: { content: [{ type: "text", text: JSON.stringify(payload) }] } };
+        }
+        throw new Error("Unexpected fixture tool");
+      },
+    }));
+    const driver = createClaudeDriver({});
+    const sources = await driver.listHomeCardSources!();
+    expect(sources.map(source => source.name)).toEqual(["Google Calendar", "Jira", "Slack"]);
+    const [calendar, jira, slack] = sources;
+    const updates = await driver.readMobileHomeCards!(() => true, sources.map(source => source.id));
+    expect(updates[slack.id]).toMatchObject({ available: true, plugin: "slack",
+      cards: [{ title: "Alex", summary: "Can you review the launch thread?", url: slackURL }] });
+    expect(updates[jira.id]).toMatchObject({ available: true, plugin: "jira", cards: [
+      { id: "one:APP-7", title: "Review release for one", summary: "Open · 2026-12-02", url: "https://team.atlassian.net/browse/APP-7" },
+      { id: "two:APP-7", title: "Review release for two", url: "https://other.atlassian.net/browse/APP-7" },
+    ] });
+    expect(updates[calendar.id]).toMatchObject({ available: true, plugin: "google-calendar",
+      cards: [{ id: "meeting", title: "Release meeting", summary: "2026-12-02T15:00:00+03:00", url: eventURL }] });
+    expect(requests).toHaveBeenCalledTimes(5);
+    expect(requests).toHaveBeenCalledWith(expect.objectContaining({
+      tool: expect.stringMatching(/__slack_search_public_and_private$/u),
+      arguments: { query: expect.stringMatching(/^to:me after:\d{4}-\d{2}-\d{2}$/u), content_types: ["messages"], sort: "timestamp", sort_dir: "desc", limit: 6 },
+    }));
+    expect(requests).toHaveBeenCalledWith(expect.objectContaining({
+      tool: expect.stringMatching(/__list_events$/u), arguments: { pageSize: 6, orderBy: "startTime" },
+    }));
+    markdown = true;
+    emptyCalendar = true;
+    jiraError = true;
+    const next = await driver.readMobileHomeCards!(() => true, sources.map(source => source.id), "refill");
+    expect(next[slack.id]?.cards).toMatchObject([{ id: updates[slack.id]?.cards[0].id, url: slackURL }]);
+    expect(next[calendar.id]).toMatchObject({ available: true, cards: [] });
+    expect(next[jira.id]).toBeUndefined();
+  });
+
   async function finishEmptyTurn(driver: ReturnType<typeof createClaudeDriver>, runId: string,
     configSnapshot?: Record<string, unknown>) {
     const prepared = await driver.createSession({ runId, accountId: "account-1", goal: "Start",

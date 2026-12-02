@@ -325,9 +325,11 @@ struct SidebarView: View {
     @ViewBuilder private func providerSwitcher(stripWidth: CGFloat, gap: CGFloat) -> some View {
         if let space {
             let fill = Provider.accent(space.providerId)
-            let stripExpanded = providersExpanded || (previewsProviderStrip && !reduceMotion)
+            let capsule = Capsule(style: .circular)
+            let canSwitchProviders = stripWidth > 0
+            let stripExpanded = canSwitchProviders && (providersExpanded || (previewsProviderStrip && !reduceMotion))
             ZStack(alignment: .leading) {
-                if stripWidth > 0 {
+                if canSwitchProviders {
                     ScrollView(.horizontal) {
                         HStack(spacing: gap) {
                             ForEach(otherSpaces) { item in
@@ -364,14 +366,14 @@ struct SidebarView: View {
                 }
                 HStack(spacing: 0) {
                     SpaceDisc(space: space, selected: true) { setProvidersExpanded(!providersExpanded) }
-                        .accessibilityHint(providersExpanded ? "Hide providers" : "Show providers")
-                        .accessibilityValue(providersExpanded ? "Expanded" : "Collapsed")
-                        .disabled(otherSpaces.isEmpty)
+                        .accessibilityHint(canSwitchProviders ? (providersExpanded ? "Hide providers" : "Show providers") : "")
+                        .accessibilityValue(canSwitchProviders ? (providersExpanded ? "Expanded" : "Collapsed") : "")
+                        .disabled(!canSwitchProviders)
                     if !stripExpanded {
                         Button { startConversation(space.id) } label: {
                             Text("New Chat").font(.subheadline.weight(.semibold))
                                 .lineLimit(1).minimumScaleFactor(0.75)
-                                .padding(.leading, 2).padding(.trailing, 14)
+                                .padding(.leading, canSwitchProviders ? 7 : 2).padding(.trailing, 14)
                                 .frame(minWidth: SpaceDisc.size, minHeight: SpaceDisc.size)
                                 .foregroundStyle(.white)
                                 .contentShape(.rect)
@@ -381,13 +383,36 @@ struct SidebarView: View {
                         .transition(.opacity)
                     }
                 }
-                .clipShape(.capsule)
+                .background(alignment: .leading) {
+                    if canSwitchProviders && !stripExpanded {
+                        let curveScale: CGFloat = 1.06
+                        Circle()
+                            .fill(.black.opacity(0.14))
+                            .overlay {
+                                Circle().strokeBorder(fill, lineWidth: 1 / curveScale)
+                                    .brightness(0.18)
+                                    .mask {
+                                        HStack(spacing: 0) {
+                                            Color.clear
+                                            Color.white
+                                        }
+                                    }
+                            }
+                            .aspectRatio(1, contentMode: .fit)
+                            // Extend the curve past the rim so the capsule clips its ends at an angle.
+                            .scaleEffect(curveScale, anchor: .trailing)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                            .transition(.opacity)
+                    }
+                }
+                .clipShape(capsule)
                 .background(alignment: .center) {
                     Group {
                         if reduceTransparency {
-                            Capsule().fill(fill)
+                            capsule.fill(fill)
                         } else {
-                            Color.clear.glassEffect(.regular.tint(fill), in: .capsule)
+                            Color.clear.glassEffect(.regular.tint(fill), in: capsule)
                         }
                     }
                     .allowsHitTesting(false)

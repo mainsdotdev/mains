@@ -285,6 +285,7 @@ export const CHANNELS = {
     describe: "backend:describe",
     mobileHomeCards: "backend:mobileHomeCards",
     homeCardsChanged: "backend:homeCardsChanged",
+    claudeHomeCardsChanged: "backend:claudeHomeCardsChanged",
     homeCardFeed: "backend:homeCardFeed",
     getHomeCardSettings: "backend:getHomeCardSettings",
     listHomeCardSources: "backend:listHomeCardSources",
@@ -375,6 +376,8 @@ export const CHANNELS = {
     cancelPluginCatalog: "providers:cancelPluginCatalog",
     getInstalledPlugins: "providers:getInstalledPlugins",
     getMobilePluginIcons: "providers:getMobilePluginIcons",
+    getMobileSettings: "providers:getMobileSettings",
+    setMobileClaudeOutputStyle: "providers:setMobileClaudeOutputStyle",
     getConnectors: "providers:getConnectors",
     startConnectorOAuth: "providers:startConnectorOAuth",
     /** Push: native connector catalog, runtime, or OAuth state changed. */

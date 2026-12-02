@@ -1,7 +1,9 @@
-import { eq, desc, sql } from "drizzle-orm";
+import { and, eq, desc, sql } from "drizzle-orm";
 import { getDb } from "../../db/client";
 import { safeJsonParse } from "../../db/utils";
 import { providers } from "../../db/schema";
+import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import type { ClaudeOutputStyle } from "@mains/contracts/mobile-provider-settings";
 import type {
   CreateProviderPayload,
   UpdateProviderPayload,
@@ -86,6 +88,16 @@ export const providersRepo = {
     await db.update(providers).set(updateData).where(eq(providers.id, id));
 
     return this.findById(id);
+  },
+
+  setClaudeOutputStyle(style: ClaudeOutputStyle | null): ProviderResponse | null {
+    const config = sql`case when json_valid(${providers.config}) then
+      case when json_type(${providers.config}) = 'object' then ${providers.config} else '{}' end else '{}' end`;
+    const row = getDb().update(providers).set({
+      config: style === null ? sql`json_remove(${config}, '$.outputStyle')` : sql`json_set(${config}, '$.outputStyle', ${style})`,
+      updatedAt: sql`(unixepoch())`,
+    }).where(and(eq(providers.id, PROVIDER_IDS.claude), eq(providers.isEnabled, true))).returning().get();
+    return row ? mapRowToResponse(row) : null;
   },
 
   async delete(id: string): Promise<void> {

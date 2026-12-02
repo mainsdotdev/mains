@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
-import { connectedHomeCardTargets, projectHomeCards, readCodexHomeCards } from "./codex-home-cards";
+import { projectHomeCards } from "../../../backend/mobile-home-card-source";
+import { connectedHomeCardTargets, readCodexHomeCards } from "./codex-home-cards";
 import type { CodexAppServer } from "./codex-app-server.client";
 import type { McpServerStatus } from "./codex-app-server-protocol/generated/v2/McpServerStatus";
 import type { McpAppPluginSource } from "./codex-mcp-apps";
@@ -149,6 +150,36 @@ it("uses Asana's standard task lookup and projects only open tasks", async () =>
     .toMatchObject([{ id: "1", title: "Review handoff", summary: "Check the draft · 2026-11-30" }]);
 });
 
+it("reads both assigned GitHub issues and open PRs requesting the user's review", async () => {
+  const github = owner("GitHub", "github-app");
+  const tool = readTool("github.search_issues", "github-app");
+  const targets = connectedHomeCardTargets(inventoryFor({ github: tool }), [github], new Set(["github-app"]));
+  const [target] = targets.values();
+  const reviewQuery = "is:pr is:open user-review-requested:@me";
+  const pr = { id: 2, title: "Mobile settings", html_url: "https://github.com/mains/fixture/pull/2" };
+  const issue = { id: 1, title: "Fix layout", html_url: "https://github.com/mains/fixture/issues/1" };
+  let reviewUnavailable = false;
+  const sendRequest = vi.fn(async (method: string, params: { arguments?: { query: string } }) => {
+    if (method === "thread/start") return { thread: { id: "temporary" } };
+    if (method === "thread/unsubscribe") return {};
+    const review = params.arguments?.query === reviewQuery;
+    if (review && reviewUnavailable) throw new Error("Temporary GitHub failure");
+    return { content: [], structuredContent: { issues: review ? [pr, issue] : [issue] } };
+  });
+  const read = () => readCodexHomeCards(async () => ({ sendRequest } as unknown as CodexAppServer),
+    async () => targets, () => true, [target.id]);
+  const cards = (await read())[target.id]?.cards;
+  expect(cards).toMatchObject([
+    { id: "1", url: issue.html_url },
+    { id: "2", url: pr.html_url, summary: "Review requested" },
+  ]);
+  expect(sendRequest.mock.calls.flatMap(([, params]) => params.arguments?.query ?? [])).toEqual([
+    "is:issue is:open assignee:@me", reviewQuery,
+  ]);
+  reviewUnavailable = true;
+  expect((await read())[target.id]).toMatchObject({ available: true, cards: [{ id: "1" }] });
+});
+
 it("reads Slack and Outlook Email through their installed, callable, read-only tools", async () => {
   const slack = owner("slack", "slack-app");
   const outlook = owner("outlook-email", "outlook-app");
@@ -171,19 +202,26 @@ it("reads Slack and Outlook Email through their installed, callable, read-only t
   expect(connectedHomeCardTargets(inventoryFor({ write: readTool("slack.search", "slack-app", false) }), [slack], both, now).size).toBe(0);
   const targets = connectedHomeCardTargets(inventory, [slack, outlook], both, now);
   const [slackTarget, outlookTarget] = targets.values();
-  expect(slackTarget).toMatchObject({ plugin: "slack", tool: slackTool.name, args: { query: "to:me after:2026-11-22",
+  expect(slackTarget).toMatchObject({ plugin: "slack", tool: slackTool.name, args: { query: "to:me after:2026-11-27",
     content_types: ["messages"], include_bots: false, include_context_messages: false } });
   expect(outlookTarget).toMatchObject({ plugin: "outlook-email", tool: inboxTool.name, args: { folder_id: "inbox", top: 12 } });
+  const numericSlackTool = { ...slackTool, inputSchema: { ...slackTool.inputSchema,
+    properties: { ...slackTool.inputSchema.properties, after: { type: "integer" } } } };
+  const [numericTarget] = connectedHomeCardTargets(inventoryFor({ numericSlackTool }), [slack], both, now).values();
+  const cutoff = now.getTime() / 1000 - 86_400;
+  expect(numericTarget?.args).toMatchObject({ query: "to:me", after: cutoff });
 
-  const slackMessage = { author_name: "Sam", content: "Could you check the handoff?", permalink: "https://team.slack.com/archives/D1/p123" };
+  const permalink = (timestamp: number) => `https://team.slack.com/archives/D1/p${timestamp}000000`;
+  const slackMessage = { author_name: "Sam", content: "Could you check the handoff?", permalink: permalink(cutoff), is_read: true };
   const mail = { subject: "Review launch timing", webLink: "https://outlook.office.com/mail/deeplink/read/1", bodyPreview: "Please confirm Friday." };
   const sendRequest = vi.fn(async (method: string, params: { tool?: string }) => {
     if (method === "thread/start") return { thread: { id: "temporary" } };
     if (method === "thread/unsubscribe") return {};
     if (params.tool === slackTool.name) return { content: [], structuredContent: { results: { messages: [
       slackMessage, { ...slackMessage, permalink: `${slackMessage.permalink}?thread_ts=123` },
-      { ...slackMessage, permalink: "https://slack.com.example.com/archives/D1/p2" },
-      { ...slackMessage, permalink: "https://team.slack.com/archives/D1/p3", is_author_bot: true },
+      { ...slackMessage, permalink: permalink(cutoff + 1).replace("team.slack.com", "slack.com.example.com") },
+      { ...slackMessage, permalink: permalink(cutoff + 2), is_author_bot: true },
+      { ...slackMessage, permalink: permalink(cutoff - 1), is_read: false },
     ] } } };
     return { content: [], structuredContent: { value: [
       { ...mail, id: "unread", isRead: false, webLink: "https://outlook.live.com/mail/deeplink/read/2" },
@@ -193,7 +231,7 @@ it("reads Slack and Outlook Email through their installed, callable, read-only t
     ] } };
   });
   const cards = await readCodexHomeCards(async () => ({ sendRequest } as unknown as CodexAppServer), async () => targets,
-    () => true, [slackTarget.id, outlookTarget.id]);
+    () => true, [slackTarget.id, outlookTarget.id], undefined, now);
   expect(cards[slackTarget.id]?.cards).toMatchObject([{ title: "Sam", summary: "Could you check the handoff?", url: slackMessage.permalink }]);
   expect(cards[outlookTarget.id]?.cards).toMatchObject([
     { id: "flagged", summary: "Please confirm Friday. · Flagged for follow-up" },

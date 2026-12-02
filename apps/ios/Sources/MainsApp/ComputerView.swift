@@ -22,9 +22,6 @@ struct ComputerView: View {
     @ObserveHotReload private var hotReload
     #endif
     let session: BackendSession
-    #if MAINS_GPT_LIVE
-    @AppStorage(VoiceOrbStyle.storageKey) private var voiceOrbStyle = VoiceOrbStyle.water
-    #endif
     @AppStorage("appearancePreference") private var appearance = AppAppearance.system
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -92,29 +89,16 @@ struct ComputerView: View {
                     .accessibilityIdentifier("forgetComputer")
                 }
             }
-            #if MAINS_GPT_LIVE
-            if session.pairing != nil && !session.isDemo {
-                SettingsSection("GPT Live") {
-                    NavigationLink { VoiceSettingsView(session: session) } label: {
-                        SettingsRow(title: "Voice", symbol: "chevron.right", value: session.selectedRealtimeVoice?.capitalized)
-                    }
-                    .accessibilityIdentifier("voiceSettings")
-                    NavigationLink { VoiceOrbSettingsView(selection: $voiceOrbStyle) } label: {
-                        SettingsRow(title: "Orb Style", value: voiceOrbStyle.title)
-                    }
-                    .accessibilityIdentifier("voiceOrbSettings")
-                }
-            }
-            #endif
             AppearanceSettings(selection: $appearance)
             AppIconSettings()
-            if (session.supportsHomeCardSettings || session.supportsManagedHomeCardFeed), !session.isDemo {
-                SettingsSection("Home Cards") {
-                    NavigationLink { HomeCardSettingsView(session: session) } label: {
-                        SettingsRow(title: "Codex", symbol: "chevron.right", subtitle: "Sources and generation model",
-                                    value: session.homeCardsEnabled.map { $0 ? "On" : "Off" })
+            if session.pairing != nil && !session.isDemo {
+                SettingsSection("Providers") {
+                    ForEach(MobileProvider.allCases) { provider in
+                        NavigationLink { ProviderSettingsView(session: session, provider: provider) } label: {
+                            SettingsRow(title: Provider.name(provider.id), symbol: "chevron.right")
+                        }
+                        .accessibilityIdentifier("providerSettings-\(provider.id)")
                     }
-                    .accessibilityIdentifier("homeCardSettings")
                 }
             }
             SettingsSection("This phone") {
@@ -307,11 +291,12 @@ private struct OfflineFilesSettingsView: View {
     }
 }
 
-private struct HomeCardSettingsView: View {
+struct HomeCardSettingsView: View {
     #if DEBUG && targetEnvironment(simulator)
     @ObserveHotReload private var hotReload
     #endif
     let session: BackendSession
+    let provider: HomeCardProvider
     @State private var proposedModel: String?
     @State private var confirmModel = false
 
@@ -320,10 +305,13 @@ private struct HomeCardSettingsView: View {
 
     var body: some View {
         Group {
-            if session.supportsManagedHomeCardSettings { ManagedHomeCardSettingsEditor(session: session) }
-            else { legacySettings }
+            if session.supportsManagedHomeCardSettings(for: provider) {
+                ManagedHomeCardSettingsEditor(session: session, provider: provider)
+            } else if provider == .codex {
+                legacySettings
+            }
         }
-        .expandedNavigationTitle("Codex Home Cards")
+        .expandedNavigationTitle(provider == .codex ? "Codex Home Cards" : "Claude Home Cards")
         .toolbar(.visible, for: .navigationBar)
     }
 
@@ -365,7 +353,7 @@ private struct HomeCardSettingsView: View {
                     Menu {
                         modelOption("Source previews", id: nil)
                         modelOption("Automatic", id: "automatic")
-                        ForEach(models) { model in modelOption(model.displayName, id: model.id) }
+                        ForEach(provider.generationModels(from: models)) { model in modelOption(model.displayName, id: model.id) }
                     } label: {
                         SettingsRow(title: modelName, symbol: "chevron.up.chevron.down",
                                     subtitle: preferences.model == nil
@@ -422,6 +410,7 @@ private struct ManagedHomeCardSettingsEditor: View {
     @ObserveHotReload private var hotReload
     #endif
     let session: BackendSession
+    let provider: HomeCardProvider
     @State private var saved: ManagedHomeCardSettings?
     @State private var draft: ManagedHomeCardSettings?
     @State private var sources: [HomeCardSourceOption] = []
@@ -438,7 +427,9 @@ private struct ManagedHomeCardSettingsEditor: View {
     }
 
     private var dirty: Bool { draft != saved }
-    private var busy: Bool { session.savingHomeCardSettings || session.homeCardSettingsNeedsCheck || !session.isConnected }
+    private var saving: Bool { session.savingHomeCardSettings(for: provider) }
+    private var needsCheck: Bool { session.homeCardSettingsNeedsCheck(for: provider) }
+    private var busy: Bool { saving || needsCheck || !session.isConnected }
 
     var body: some View {
         SettingsScrollView(horizontalInset: 14) {
@@ -450,20 +441,20 @@ private struct ManagedHomeCardSettingsEditor: View {
             } else if session.isConnected && settingsError == nil {
                 SettingsSection { ProgressView().frame(maxWidth: .infinity).groupedListRowLayout() }
             }
-            if session.homeCardSettingsNeedsCheck || settingsError != nil {
+            if needsCheck || settingsError != nil {
                 SettingsSection {
                     if let settingsError { SettingsRow(title: "Home Cards settings", subtitle: settingsError) }
-                    if session.homeCardSettingsNeedsCheck {
+                    if needsCheck {
                         Button("Check save") { Task { await save(nil) } }
-                            .groupedListRowLayout().disabled(!session.isConnected || session.savingHomeCardSettings)
+                            .groupedListRowLayout().disabled(!session.isConnected || saving)
                     }
-                    if !session.homeCardSettingsNeedsCheck, settingsError != nil {
+                    if !needsCheck, settingsError != nil {
                         Button("Reload settings") { Task { await loadSettings() } }
                             .groupedListRowLayout().disabled(busy)
                     }
                 }
             }
-            if !session.homeCardSettingsNeedsCheck, dirty, let draft {
+            if !needsCheck, dirty, let draft {
                 Button { Task { await save(draft) } } label: {
                     Text("Save settings").frame(maxWidth: .infinity)
                 }
@@ -486,12 +477,12 @@ private struct ManagedHomeCardSettingsEditor: View {
                 get: { draft?.sources ?? [] }, set: { draft?.sources = $0 }
             ), isEditable: !busy, sourceName: sourceName)
         }
-        .task(id: ReadKey(owner: session.ownership, connected: session.isConnected, revision: session.homeCardSettingsRevision)) {
-            if session.isConnected && !dirty && !session.savingHomeCardSettings { await loadSettings(preservingDraft: true) }
+        .task(id: ReadKey(owner: session.ownership, connected: session.isConnected, revision: session.homeCardSettingsRevision(for: provider))) {
+            if session.isConnected && !dirty && !saving { await loadSettings(preservingDraft: true) }
         }
         .task(id: ReadKey(owner: session.ownership, connected: session.isConnected, revision: nil)) {
             guard session.isConnected else { return }
-            async let modelLoad: Void = session.loadModels("codex", force: true)
+            async let modelLoad: Void = session.loadModels(provider.rawValue, force: true)
             await loadSources()
             await modelLoad
         }
@@ -499,8 +490,9 @@ private struct ManagedHomeCardSettingsEditor: View {
 
     private func editor(_ current: ManagedHomeCardSettings) -> some View {
         let hasModel = current.model != nil
-        let models = (session.models["codex"] ?? []).filter { $0.id != "automatic" && $0.id != "previews" }
-        let model = models.first { $0.id == current.model }?.displayName ?? current.model
+        let catalog = session.models[provider.rawValue] ?? []
+        let models = provider.generationModels(from: catalog)
+        let model = catalog.first { $0.id == current.model }.map(modelLabel) ?? current.model
         let language = current.language ?? "en"
         return Group {
             SettingsSection {
@@ -517,20 +509,21 @@ private struct ManagedHomeCardSettingsEditor: View {
             }
             pluginsSection(current.sources)
             SettingsSection {
-                pickerRow("Generation model", detail: "Codex uses short plugin previews.",
-                          value: model ?? String(localized: "Select a model"),
-                          identifier: "homeCardModel", disabled: busy || models.isEmpty) {
+                SettingsPickerRow(title: "Generation model",
+                                  detail: provider == .codex ? "Codex uses short plugin previews." : "Claude uses short plugin previews.",
+                                  value: model ?? String(localized: "Select a model"),
+                                  identifier: "homeCardModel", disabled: busy || models.isEmpty) {
                     ForEach(models) { model in
                         Button { draft?.model = model.id } label: {
-                            if model.id == current.model { Label(model.displayName, systemImage: "checkmark") }
-                            else { Text(model.displayName) }
+                            if model.id == current.model { Label(modelLabel(model), systemImage: "checkmark") }
+                            else { Text(modelLabel(model)) }
                         }
                     }
                 }
             }
             SettingsSection {
                 SettingsRow(title: "Time zone", subtitle: "From your computer.", value: current.timeZone)
-                pickerRow("Card language", value: languageName(language), identifier: "homeCardLanguage", disabled: busy) {
+                SettingsPickerRow(title: "Card language", value: languageName(language), identifier: "homeCardLanguage", disabled: busy) {
                     ForEach(languages, id: \.self) { option in
                         Button { draft?.language = option } label: {
                             if option == language { Label(languageName(option), systemImage: "checkmark") }
@@ -540,6 +533,10 @@ private struct ManagedHomeCardSettingsEditor: View {
                 }
             }
         }
+    }
+
+    private func modelLabel(_ model: ModelChoice) -> String {
+        provider == .claude ? model.label(for: provider.rawValue) : model.displayName
     }
 
     private func pluginsSection(_ selected: [HomeCard.Source]) -> some View {
@@ -592,28 +589,6 @@ private struct ManagedHomeCardSettingsEditor: View {
         }
     }
 
-    private func pickerRow<Options: View>(_ title: LocalizedStringKey, detail: LocalizedStringKey? = nil, value: String,
-                                          identifier: String, disabled: Bool, @ViewBuilder options: () -> Options) -> some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                if let detail { Text(detail).font(.footnote).foregroundStyle(.secondary) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
-            Menu(content: options) {
-                HStack(spacing: 6) {
-                    Text(value).multilineTextAlignment(.trailing).foregroundStyle(.secondary)
-                    GroupedListRowIcon(symbol: "chevron.up.chevron.down")
-                }
-                .frame(minHeight: 44).contentShape(.rect)
-            }
-            .menuIndicator(.hidden).disabled(disabled)
-            .accessibilityLabel(title).accessibilityValue(value).accessibilityIdentifier(identifier)
-        }
-        .groupedListRowLayout()
-    }
-
     private func sourceName(_ id: HomeCard.Source) -> String {
         if let known = sources.first(where: { $0.id == id }) { return known.name }
         if id == .linear { return "Linear" }
@@ -625,7 +600,7 @@ private struct ManagedHomeCardSettingsEditor: View {
 
     private func loadSettings(preservingDraft: Bool = false) async {
         do {
-            let current = try await session.readHomeCardSettings()
+            let current = try await session.readHomeCardSettings(for: provider)
             guard !Task.isCancelled, !preservingDraft || !dirty else { return }
             saved = current
             draft = current
@@ -639,7 +614,7 @@ private struct ManagedHomeCardSettingsEditor: View {
         guard !loadingSources else { return }
         loadingSources = true
         defer { loadingSources = false }
-        do { sources = try await session.listHomeCardSources(); sourcesError = false }
+        do { sources = try await session.listHomeCardSources(for: provider); sourcesError = false }
         catch { if !Task.isCancelled { sourcesError = true } }
     }
 
@@ -647,7 +622,7 @@ private struct ManagedHomeCardSettingsEditor: View {
         let owner = session.ownership
         settingsError = nil
         do {
-            try await session.saveHomeCardSettings(settings)
+            try await session.saveHomeCardSettings(settings, for: provider)
             guard owner == session.ownership else { return }
             // Re-read the current settings after a receipt, which can acknowledge an older save.
             saved = nil
@@ -987,7 +962,7 @@ private struct AppIconSettings: View {
     }
 }
 
-private struct SettingsRow: View {
+struct SettingsRow: View {
     #if DEBUG && targetEnvironment(simulator)
     @ObserveHotReload private var hotReload
     #endif
@@ -1019,7 +994,42 @@ private struct SettingsRow: View {
     }
 }
 
-private struct SettingsSection<Content: View>: View {
+struct SettingsPickerRow<Options: View>: View {
+    #if DEBUG && targetEnvironment(simulator)
+    @ObserveHotReload private var hotReload
+    #endif
+    let title: LocalizedStringKey
+    var detail: LocalizedStringKey? = nil
+    let value: String
+    let identifier: String
+    let disabled: Bool
+    @ViewBuilder let options: Options
+
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                if let detail { Text(detail).font(.footnote).foregroundStyle(.secondary) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            Menu {
+                options
+            } label: {
+                HStack(spacing: 6) {
+                    Text(value).multilineTextAlignment(.trailing).foregroundStyle(.secondary)
+                    GroupedListRowIcon(symbol: "chevron.up.chevron.down")
+                }
+                .frame(minHeight: 44).contentShape(.rect)
+            }
+            .menuIndicator(.hidden).disabled(disabled)
+            .accessibilityLabel(title).accessibilityValue(value).accessibilityIdentifier(identifier)
+        }
+        .groupedListRowLayout()
+    }
+}
+
+struct SettingsSection<Content: View>: View {
     #if DEBUG && targetEnvironment(simulator)
     @ObserveHotReload private var hotReload
     #endif
@@ -1042,7 +1052,7 @@ private struct SettingsSection<Content: View>: View {
     }
 }
 
-private struct SettingsScrollView<Content: View>: View {
+struct SettingsScrollView<Content: View>: View {
     #if DEBUG && targetEnvironment(simulator)
     @ObserveHotReload private var hotReload
     #endif

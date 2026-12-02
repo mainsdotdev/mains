@@ -1,6 +1,8 @@
 import { parseSimpleYaml } from "../../skill-frontmatter";
 import { createClaudeQueryLifecycle, createClaudeQueryPool, idleClaudeInput, type ClaudeQueryScope } from "./claude-query-lifecycle";
-import { mapClaudePluginMcp, type ClaudePluginMcpSnapshot } from "./claude-plugin-mcp";
+import { mapClaudePluginMcp, mcpToolWireName, type ClaudePluginMcpSnapshot } from "./claude-plugin-mcp";
+import { connectedClaudeHomeCardTargets, hasPendingClaudeHomeCardServer, readClaudeHomeCards,
+  type ClaudeHomeCardCall, type ClaudeHomeCardTarget } from "./claude-home-cards";
 import { pickRunSettingConfig } from "@mains/contracts/run-settings";
 // ─────────────────────────────────────────────────────────────
 // Claude ProviderDriver
@@ -30,6 +32,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { spawnProvider as spawn, killProviderProcess } from "../provider-process";
 import { createAsyncResourceLifecycle, type ResourceReadContext } from "../../../../runtime/async-resource-lifecycle";
@@ -1830,15 +1833,7 @@ export function supportsClaudeMcpApps(capabilities: string[] | undefined): boole
   return MCP_APPS_CAPABILITIES.every((capability) => capabilities?.includes(capability));
 }
 
-/** The CLI's own rule for names inside `mcp__<server>__<tool>`. */
-function normalizeMcpName(name: string): string {
-  return name.replace(/[^a-zA-Z0-9_-]/g, "_");
-}
-
-/** The name a tool_use block carries for an MCP tool. */
-export function mcpToolWireName(server: string, tool: string): string {
-  return `mcp__${normalizeMcpName(server)}__${normalizeMcpName(tool)}`;
-}
+export { mcpToolWireName } from "./claude-plugin-mcp";
 
 /** An MCP tool that declares a `ui://` resource, keyed by its wire name. */
 export interface ClaudeMcpAppTool {
@@ -3405,6 +3400,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
     cwd?: string,
     signal?: AbortSignal,
     keepInputOpen = false,
+    overrides?: Partial<SDKOptions>,
   ): Promise<T> {
     signal?.throwIfAborted();
     const controller = new AbortController();
@@ -3416,7 +3412,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
     signal?.addEventListener("abort", cancel, { once: true });
     try {
       await owner.run(ensureSDK);
-      const options = buildProcessOptions();
+      const options = { ...buildProcessOptions(), ...overrides };
       options.abortController = controller;
       if (cwd) options.cwd = cwd;
       if (keepInputOpen) options.persistSession = false;
@@ -3427,6 +3423,58 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
       signal?.removeEventListener("abort", cancel);
       await owner.close();
     }
+  }
+
+  function withHomeCardSources<T>(
+    use: (targets: ClaudeHomeCardTarget[], call: ClaudeHomeCardCall) => Promise<T>,
+    cancellation?: AbortSignal,
+  ): Promise<T> {
+    const timeout = AbortSignal.timeout(15_000);
+    const signal = cancellation ? AbortSignal.any([timeout, cancellation]) : timeout;
+    const pending = new Map<string, Set<Record<string, unknown>>>();
+    return withControlQuery(async query => {
+      const init = await query.initializationResult();
+      const request = query.request?.bind(query);
+      const supported = request && init.capabilities?.includes("mcp_call_check_permissions_v1");
+      const call: ClaudeHomeCardCall = async (target, tool, args) => {
+        if (!request || !supported) throw new Error("Claude Home Cards require permission-checked MCP calls");
+        if (tool !== target.tool && tool !== target.lookupTool && tool !== target.reviewTool) throw new Error("Unsupported Home Card tool");
+        signal.throwIfAborted();
+        const name = mcpToolWireName(target.server, tool);
+        const inputs = pending.get(name) ?? new Set<Record<string, unknown>>();
+        inputs.add(args);
+        pending.set(name, inputs);
+        try {
+          const raw = await request(buildMcpAppCallRequest(target.server, tool, args));
+          const result = toMcpCallToolResult((raw as { response?: unknown } | null)?.response ?? raw);
+          if (!result) throw new Error("Home Card source returned no result");
+          return result;
+        } finally {
+          inputs.delete(args);
+          if (!inputs.size) pending.delete(name);
+        }
+      };
+      if (!supported) return use([], call);
+      const snapshot = await query.reloadPlugins?.();
+      let statuses = snapshot?.mcpServers ?? await query.mcpServerStatus();
+      const deadline = Date.now() + 2_000;
+      while (hasPendingClaudeHomeCardServer(statuses) && Date.now() < deadline) {
+        await delay(200, undefined, { signal });
+        statuses = await query.mcpServerStatus();
+      }
+      return use(connectedClaudeHomeCardTargets(statuses), call);
+    }, os.homedir(), signal, true, {
+      settingSources: ["user"],
+      settings: { disableAllHooks: true },
+      tools: [],
+      permissionMode: "default",
+      canUseTool: async (name, input) => {
+        const expected = Array.from(pending.get(name) ?? []).find(args => isDeepStrictEqual(input, args));
+        return !signal.aborted && expected
+          ? { behavior: "allow", updatedInput: expected }
+          : { behavior: "deny", message: "Only selected Home Card reads are allowed" };
+      },
+    });
   }
 
   function buildOptions(args: {
@@ -4085,6 +4133,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
       }
       if (opts?.isolated) {
         options.tools = [];
+        options.persistSession = false;
         options.permissionMode = "dontAsk";
         options.allowDangerouslySkipPermissions = false;
         options.settings = { ultracode: false };
@@ -4141,6 +4190,11 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
   // ─────────────────────────────────────────────────────────────
 
   return {
+    listHomeCardSources: () => withHomeCardSources(async targets => targets.map(({ id, name }) => ({ id, name }))),
+
+    readMobileHomeCards: (current, sources = [], mode, signal, isCompleted) =>
+      withHomeCardSources((targets, call) => readClaudeHomeCards(targets, call, current, sources, mode, isCompleted), signal),
+
     async createSession(request: WorkRunRequest): Promise<AcquiredSession> {
       const assert = queryLifecycle.checkpoint();
       await mcpHosts.close(request.runId);

@@ -10,8 +10,10 @@ import type {
   DetectedClisResponse,
 } from "./providers.dto";
 import { isEffortLevel } from "@mains/contracts/effort-levels";
-import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import { isProviderId, PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import { CLAUDE_OUTPUT_STYLES, type ClaudeOutputStyle, type MobileProviderSettings } from "@mains/contracts/mobile-provider-settings";
 import type { MobileGoalChange, MobileGoalSummary } from "@mains/contracts/provider-goals";
+import { mobileClaudeOutputStyle, mobileProviderAccount, mobileProviderCli, mobileProviderUsage } from "./providers.mobile-settings";
 import { ACCOUNT_ID } from "../account";
 import { runsService, type RunResponse } from "../runs";
 import {
@@ -381,6 +383,30 @@ export const providersService = {
   async getAccountInfo(id: string): Promise<AccountInfo> {
     const provider = await requireEnabledProvider(id);
     return getAccountInfoForProvider(provider);
+  },
+
+  async getMobileSettings(id: unknown): Promise<MobileProviderSettings> {
+    if (!isProviderId(id)) throw new Error("Unknown provider");
+    const provider = await providersRepo.findById(id);
+    const kind = id === PROVIDER_IDS.claude ? "claude" : id === PROVIDER_IDS.copilot ? "copilot" : id;
+    const hasUsage = id === PROVIDER_IDS.claude || id === PROVIDER_IDS.codex || id === PROVIDER_IDS.copilot;
+    const [account, usage, installed] = await Promise.all([
+      provider?.isEnabled ? getAccountInfoForProvider(provider).catch(() => undefined) : undefined,
+      provider?.isEnabled && hasUsage ? getRateLimitsForProvider(provider).catch(() => null) : null,
+      providersService.detectInstalled().then(result => result[kind]).catch(() => undefined),
+    ]);
+    return { id, enabled: provider?.isEnabled === true,
+      ...(id !== PROVIDER_IDS.copilot && account && { account: mobileProviderAccount(account.account) }),
+      cli: mobileProviderCli(account?.cli, installed), ...(usage && { usage: mobileProviderUsage(id, usage) }),
+      ...(id === PROVIDER_IDS.claude && { outputStyle: mobileClaudeOutputStyle(provider?.config?.outputStyle) }) };
+  },
+
+  setMobileClaudeOutputStyle(style: unknown): { outputStyle: string | null } {
+    if (style !== null && !CLAUDE_OUTPUT_STYLES.some(value => value === style)) throw new Error("Invalid Claude output style");
+    const updated = providersRepo.setClaudeOutputStyle(style as ClaudeOutputStyle | null);
+    if (!updated) throw new Error("Claude is not enabled on this computer");
+    refreshWorkAdapterConfig(updated);
+    return { outputStyle: mobileClaudeOutputStyle(updated.config?.outputStyle) };
   },
 
   async updateCli(id: string): Promise<CliUpdateResult> {

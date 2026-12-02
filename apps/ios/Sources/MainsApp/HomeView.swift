@@ -130,6 +130,7 @@ struct HomeView: View {
             workspaceToast.dismiss()
         }
         .onChange(of: space?.mode) { _, _ in resetCardPresentation(); targetPicker = false; workspaceToast.dismiss() }
+        .onChange(of: space?.providerId) { _, _ in resetCardPresentation(); workspaceToast.dismiss() }
         .onChange(of: session.homeCardPreferences) { _, _ in resetCardPresentation() }
         .onChange(of: displayedCards.isEmpty) { _, empty in if empty { resetCardPresentation() } }
         .onChange(of: targetPicker) { _, presented in if presented { workspaceToast.dismiss() } }
@@ -192,7 +193,13 @@ struct HomeView: View {
             let draft = session.homeDraft(for: space.id)
             return draft.text.isEmpty && !draft.hasContent && !draft.isSending ? space.id : nil
         }
-        let markDone: ((HomeCard) -> Bool)? = session.supportsManagedHomeCardFeed ? { card in completeCard(card) } : nil
+        let markDone: ((HomeCard) -> Bool)?
+        if let provider = space.flatMap({ HomeCardProvider(rawValue: $0.providerId) }),
+           session.supportsManagedHomeCardFeed(for: provider) {
+            markDone = { card in completeCard(card, for: provider) }
+        } else {
+            markDone = nil
+        }
         return HomeCardsDeck(cards: displayedCards, cardsRevealed: cardsRevealed, departingCardID: activeDeparture?.cardID,
                              control: deckControl, composerFocused: composerFocused, canPrepareDraft: draftSpaceID != nil,
                              markDone: markDone, prepareDraft: { card in
@@ -213,7 +220,7 @@ struct HomeView: View {
         }
     }
 
-    private func completeCard(_ card: HomeCard) -> Bool {
+    private func completeCard(_ card: HomeCard, for provider: HomeCardProvider) -> Bool {
         let cards = session.visibleHomeCards
         guard activeDeparture == nil, let current = cards.first(where: {
             $0.id == card.id && $0.contentVersion == card.contentVersion
@@ -221,7 +228,7 @@ struct HomeView: View {
         let departure = CardDeparture(owner: session.ownership, spaceID: space?.id, cardID: current.id, cards: cards)
         do {
             try withAnimation(.easeOut(duration: reduceMotion ? 0.16 : 0.23), completionCriteria: .logicallyComplete) {
-                try session.setHomeCardDone(current, done: true)
+                try session.setHomeCardDone(current, done: true, for: provider)
                 // Keep the row in the deck until the swipe finishes animating.
                 cardDeparture = departure
             } completion: {
@@ -229,7 +236,7 @@ struct HomeView: View {
                 cardDeparture = nil
                 workspaceToast.show("Card completed · Undo") {
                     guard session.ownership == departure.owner else { return }
-                    do { try session.setHomeCardDone(current, done: false) }
+                    do { try session.setHomeCardDone(current, done: false, for: provider) }
                     catch { workspaceToast.show("Could not restore the card", warning: true) }
                 }
             }
@@ -247,9 +254,11 @@ struct HomeView: View {
         let title = card.presentation?.title ?? card.title
         let summary = card.presentation?.summary ?? card.summary
         let instruction = card.presentation?.action ?? {
-            switch card.source {
-            case .linear: String(localized: "Help me plan the next steps for this issue.")
-            case .gmail: String(localized: "Help me draft a reply to this email.")
+            switch card.plugin ?? card.source.rawValue {
+            case "linear", "jira": String(localized: "Help me plan the next steps for this issue.")
+            case "gmail": String(localized: "Help me draft a reply to this email.")
+            case "slack": String(localized: "Help me draft a reply to this message.")
+            case "google-calendar": String(localized: "Help me prepare for this event.")
             default: String(localized: "Help me review this item and decide what to do next.")
             }
         }()
@@ -673,11 +682,22 @@ private struct HomeCardArtwork: View {
     let card: HomeCard
     let size: CGFloat
 
+    private var bundledIcon: UIImage? {
+        switch card.plugin ?? card.source.rawValue {
+        case "linear": UIImage(named: "HomeCardPluginLinear")
+        case "github": UIImage(named: "HomeCardPluginGitHub")
+        case "slack": UIImage(named: "HomeCardPluginSlack")
+        case "jira": UIImage(named: "HomeCardPluginJira")
+        case "google-calendar": UIImage(named: "HomeCardPluginGoogleCalendar")
+        default: nil
+        }
+    }
+
     var body: some View {
         Group {
             if let data = card.presentation?.image?.bytes, let image = UIImage(data: data) {
                 Image(uiImage: image).resizable().scaledToFit()
-            } else if let data = card.pluginIcon, let icon = UIImage(data: data) {
+            } else if let icon = bundledIcon ?? card.pluginIcon.flatMap({ UIImage(data: $0) }) {
                 Image(uiImage: icon).resizable().scaledToFit().padding(size * 0.13)
             } else {
                 Image(systemName: "puzzlepiece.extension.fill")

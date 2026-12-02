@@ -74,6 +74,7 @@ final class MainsUITests: XCTestCase {
 
         openSidebar(app)
         app.buttons["openSettings"].tap()
+        openProviderSettings("codex", in: app)
         let settings = app.buttons["homeCardSettings"]
         scrollTo(settings, in: app)
         settings.tap()
@@ -85,6 +86,132 @@ final class MainsUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.textViews["homeMessageInput"].waitForExistence(timeout: 10))
         XCTAssertFalse(deck.exists)
+        forgetFixture(app)
+    }
+
+    func testClaudeHomeCardsShowBundledPluginArtworkAndOwnSettings() {
+        continueAfterFailure = false
+        let app = makeApplication()
+        pairTestComputer(app, code: "ios-test-claude-home-cards")
+        let deck = app.buttons["homeCardsExpand"]
+        XCTAssertTrue(deck.waitForExistence(timeout: 15))
+        openSidebar(app)
+        chooseSidebarSpace("fixture-claude", in: app)
+        XCTAssertTrue(deck.waitForExistence(timeout: 5))
+        deck.tap()
+        XCTAssertTrue(app.staticTexts["Follow up on the launch thread"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Review the assigned Jira ticket"].exists)
+        XCTAssertTrue(app.staticTexts["Prepare for the release meeting"].exists)
+        XCTAssertFalse(app.staticTexts["Release checklist needs review"].exists)
+        attachScreenshot(app, name: "Claude Home Cards with Slack, Jira, and Google Calendar icons")
+
+        openSidebar(app)
+        app.buttons["openSettings"].tap()
+        openProviderSettings("claude_code", in: app)
+        let settings = app.buttons["claudeHomeCardSettings"]
+        scrollTo(settings, in: app)
+        settings.tap()
+        let enabled = app.switches["Prepare Home Cards"]
+        XCTAssertTrue(enabled.waitForExistence(timeout: 5))
+        XCTAssertEqual(enabled.value as? String, "1")
+        enabled.tap()
+
+        let model = app.buttons["homeCardModel"]
+        scrollTo(model, in: app)
+        let modelReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: model)
+        XCTAssertEqual(XCTWaiter.wait(for: [modelReady], timeout: 5), .completed)
+        model.tap()
+        let versionedModel = app.buttons["Deep Thinker 5.2"]
+        XCTAssertTrue(versionedModel.waitForExistence(timeout: 5))
+        versionedModel.tap()
+        XCTAssertEqual(model.value as? String, "Deep Thinker 5.2")
+
+        let save = app.buttons["saveHomeCardSettings"]
+        scrollTo(save, in: app)
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(enabled.value as? String, "0")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.textViews["homeMessageInput"].waitForExistence(timeout: 10))
+        XCTAssertFalse(deck.exists)
+        forgetFixture(app)
+    }
+
+    func testProviderSettingsShowProviderDetailsAndSaveClaudeOutputStyle() {
+        continueAfterFailure = false
+        let app = makeApplication()
+        app.launchArguments += ["-appearancePreference", "dark"]
+        pairTestComputer(app, code: "ios-test-claude-home-cards")
+        openSidebar(app)
+        app.buttons["openSettings"].tap()
+        XCTAssertFalse(app.buttons["voiceSettings"].exists)
+        XCTAssertFalse(app.buttons["claudeHomeCardSettings"].exists)
+
+        func shows(_ text: String) -> Bool {
+            app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.waitForExistence(timeout: 5)
+        }
+        func back() { app.navigationBars.buttons["BackButton"].tap() }
+
+        openProviderSettings("claude_code", in: app)
+        XCTAssertTrue(shows("claude@example.test"))
+        XCTAssertTrue(shows("2.3.45"))
+        XCTAssertTrue(shows("5 hour usage limit"))
+        let claudeHomeCards = app.buttons["claudeHomeCardSettings"]
+        XCTAssertEqual(claudeHomeCards.label, "Sources and generation model")
+        let style = app.buttons["claudeOutputStyle"]
+        scrollTo(style, in: app)
+        let styleTitle = app.staticTexts["Output Style"]
+        let concise = app.buttons["Concise"]
+        XCTAssertTrue(styleTitle.isHittable)
+        XCTAssertLessThan(styleTitle.frame.midX, style.frame.minX)
+        styleTitle.tap()
+        XCTAssertFalse(concise.exists)
+        attachScreenshot(app, name: "Claude Code Home Cards and Output Style")
+        style.tap()
+        XCTAssertTrue(concise.waitForExistence(timeout: 5))
+        concise.tap()
+        let saved = NSPredicate { _, _ in style.label.contains("Concise") || (style.value as? String)?.contains("Concise") == true }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: saved, object: style)], timeout: 5), .completed)
+        back()
+
+        openProviderSettings("codex", in: app)
+        XCTAssertTrue(shows("codex@example.test"))
+        XCTAssertTrue(shows("0.188.0"))
+        XCTAssertTrue(shows("Weekly usage limit"))
+        XCTAssertTrue(shows("2 available"))
+        XCTAssertTrue(shows("Expires"))
+        XCTAssertFalse(app.staticTexts["Advanced usage"].exists)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS %@ OR label == %@", "Reset credits", "Use reset")).firstMatch.exists)
+        XCTAssertTrue(app.buttons["voiceSettings"].exists)
+        XCTAssertTrue(app.buttons["voiceOrbSettings"].exists)
+        XCTAssertFalse(app.buttons["claudeOutputStyle"].exists)
+        let codexHomeCards = app.buttons["homeCardSettings"]
+        scrollTo(codexHomeCards, in: app)
+        XCTAssertEqual(codexHomeCards.label, "Sources and generation model")
+        attachScreenshot(app, name: "Codex usage, reset credits and Home Cards")
+        codexHomeCards.tap()
+        XCTAssertTrue(app.switches["Show Home Cards in Codex"].waitForExistence(timeout: 5))
+        back()
+        back()
+
+        openProviderSettings("copilot_cli", in: app)
+        XCTAssertTrue(shows("1.0.90"))
+        XCTAssertTrue(shows("Premium requests"))
+        XCTAssertFalse(app.staticTexts["Account"].exists)
+        back()
+
+        openProviderSettings("cursor", in: app)
+        XCTAssertTrue(shows("cursor@example.test"))
+        XCTAssertTrue(shows("2026.11.30"))
+        XCTAssertFalse(app.staticTexts["Usage"].exists)
+        back()
+
+        openProviderSettings("opencode", in: app)
+        XCTAssertTrue(shows("OpenAI, Anthropic"))
+        XCTAssertTrue(shows("1.1.2"))
+        XCTAssertFalse(app.staticTexts["Usage"].exists)
+        back(); back()
         forgetFixture(app)
     }
 
@@ -2918,6 +3045,7 @@ final class MainsUITests: XCTestCase {
         func openPicker() {
             openSidebar(app)
             app.buttons["openSettings"].tap()
+            openProviderSettings("codex", in: app)
             let row = app.buttons["voiceOrbSettings"]
             scrollTo(row, in: app)
             XCTAssertTrue(row.isHittable)
@@ -2965,6 +3093,7 @@ final class MainsUITests: XCTestCase {
         carousel.swipeLeft()
         checkStyle(styles[originalStyle])
         originalPalette.tap()
+        back.tap()
         back.tap()
         back.tap()
         forgetFixture(app)
@@ -4462,6 +4591,12 @@ final class MainsUITests: XCTestCase {
             app.swipeUp()
         }
         XCTAssertTrue(element.isHittable)
+    }
+
+    private func openProviderSettings(_ id: String, in app: XCUIApplication) {
+        let row = app.buttons["providerSettings-\(id)"]
+        scrollTo(row, in: app)
+        row.tap()
     }
 
     func testEffortFollowsKeyboardVisibilityAndCatalogueReturn() throws {

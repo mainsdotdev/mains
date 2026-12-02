@@ -106,6 +106,29 @@ func mateChatProfileAcceptsUndefinedApprovalOverrides(provider: String) throws {
     }
 }
 
+@Test func homeCardModelsPreferTheAvailableFamiliesForEachProvider() throws {
+    func model(_ id: String, _ label: String) throws -> ModelChoice {
+        try JSONValue.object(["id": .string(id), "displayName": .string(label)]).decode(ModelChoice.self)
+    }
+    let opus = try model("opus[1m]", "Opus 5.5")
+    let fable = try model("claude-fable-5-2[1m]", "Fable 5.2")
+    let sonnet = try model("claude-sonnet-5-5[1m]", "Sonnet 5.5")
+    let haiku = try model("custom-small-model", "Claude Haiku 5.5")
+    let catalog = [opus, sonnet, fable, haiku]
+    #expect(HomeCardProvider.claude.generationModels(from: catalog) == [sonnet, haiku])
+    #expect(HomeCardProvider.claude.generationModels(from: [opus, haiku, fable]) == [haiku])
+    #expect(HomeCardProvider.claude.generationModels(from: [fable, opus]) == [fable, opus])
+    #expect(HomeCardProvider.codex.generationModels(from: catalog) == catalog)
+
+    let sol = try model("gpt-5.6-sol", "GPT-5.6-Sol")
+    let mini = try model("gpt-5.4-mini", "GPT-5.4-Mini")
+    let luna = try model("gpt-5.6-luna", "GPT-5.6-Luna")
+    let terra = try model("catalogue-model", "GPT 5.6 Terra")
+    #expect(HomeCardProvider.codex.generationModels(from: [sol, terra, mini, luna]) == [terra, luna])
+    #expect(HomeCardProvider.codex.generationModels(from: [sol, luna, mini]) == [luna])
+    #expect(HomeCardProvider.codex.generationModels(from: [sol, mini]) == [sol, mini])
+}
+
 @Test func pairingLinkPreservesEncodedEndpointsAndAcceptsVariants() throws {
     for scheme in ["mains", "mains-dev", "mains-preview", "mains-native"] {
         let link = try PairingLink("\(scheme)://pair#code=a%2Bb&name=Work+Mac&endpoint=http%3A%2F%2F192.168.1.2%3A8787&endpoint=https%3A%2F%2Fmac.example.com&endpoint=javascript%3Abad")

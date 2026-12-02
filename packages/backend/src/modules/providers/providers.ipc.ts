@@ -116,6 +116,9 @@ export function registerProvidersIpc(): void {
     handle((id: string) => providersService.getRateLimits(id)),
   );
 
+  ipcMain.handle(CHANNELS.providers.getMobileSettings, handle((id: unknown) => providersService.getMobileSettings(id)));
+  ipcMain.handle(CHANNELS.providers.setMobileClaudeOutputStyle, handle((style: unknown) => providersService.setMobileClaudeOutputStyle(style)));
+
   ipcMain.handle(
     CHANNELS.providers.getRealtimeVoices,
     handle((id: string) => providersService.getRealtimeVoices(id)),
@@ -281,6 +284,8 @@ export function unregisterProvidersIpc(): void {
     CHANNELS.providers.getCommands,
     CHANNELS.providers.getSkills,
     CHANNELS.providers.getRateLimits,
+  CHANNELS.providers.getMobileSettings,
+  CHANNELS.providers.setMobileClaudeOutputStyle,
     CHANNELS.providers.consumeRateLimitResetCredit,
     CHANNELS.providers.getRealtimeVoices,
     CHANNELS.providers.getCodexPermissions,

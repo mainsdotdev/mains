@@ -53,7 +53,7 @@ vi.mock("./provider-settings-shared", () => ({
 }));
 vi.mock("./structured-outputs-modal", () => ({ StructuredOutputsModal: () => null }));
 vi.mock("./codex-voice-settings", () => ({ CodexVoiceSettings: mocks.voiceSettings }));
-vi.mock("./codex-home-card-settings", () => ({ CodexHomeCardSettings: () => null }));
+vi.mock("./home-card-settings", () => ({ HomeCardSettings: () => null }));
 
 import CodexSettings from "./codex";
 

@@ -39,15 +39,21 @@ xcodebuild -project Mains.xcodeproj -scheme Mains \
 
 ## Home source cards
 
-Codex Home opens with a compact stack of up to three cards. Tap to expand it
+Codex and Claude Home open with a compact stack of up to three cards. Tap to expand it
 or drag up and down to open and close it. The last saved cards and artwork
 load from protected local storage, including offline.
 
 In **Mains Desktop → Settings → Codex → iPhone Home Cards** or iPhone
-**Settings → Home Cards → Codex**, choose a Codex model and up to five installed,
+**Settings → Providers → Codex → Home Cards**, choose a Codex model and up to five installed,
 connected plugins, then enable preparation. Both screens edit the computer's settings.
 The catalog supports Linear, Gmail, Google Calendar, Outlook Calendar, Asana,
 GitHub, Slack, and Outlook Email.
+In iPhone **Settings → Providers → Claude Code → Home Cards**, choose a Claude model and the
+Linear, GitHub, Slack, Jira, or Google Calendar connections available to Claude
+Code on the paired computer. Claude cards use the connector icons bundled with
+the iPhone app. Slack surfaces recent direct messages sent to you, Jira lists
+open work assigned to you across up to three sites, and Google Calendar shows
+upcoming primary-calendar events.
 You can also choose the card language. The computer checks the current window
 once, starting at 06:00, 12:00, 18:00, or 22:00 in its system time zone.
 When it starts or wakes, it checks the current window. The last
@@ -55,7 +61,7 @@ available deck stays visible while the next deck is prepared. When completion
 leaves two or fewer unfinished cards in the pool, one extra scan can run in
 that window after a brief Undo grace period. Completed source items stay hidden
 until undone.
-The selected Codex model ranks short previews and fills each plugin's quota
+The selected model ranks short previews and fills each plugin's quota
 when enough distinct items are available. Each plugin gets up to six cards with
 one or two plugins selected, four with three selected, and three with four or
 five selected. Source previews fill any remaining slots. Up to three cards
@@ -150,7 +156,7 @@ show the avatar, name and options in both displays. The composer stays on one
 line even while typing during a call, and an empty chat stays blank. Switching
 preserves the call, mute state and chat history.
 
-**Settings → GPT Live** is available when paired with a computer outside Demo Mode.
+**Settings → Providers → Codex → GPT Live** is available when paired with a computer outside Demo Mode.
 **Voice** opens the voice picker before or during a call.
 The native sheet loads Codex's supported voices from the computer and saves the
 selection to that computer's existing Codex preference, shared with desktop.
@@ -159,7 +165,7 @@ The picker lists voices by name. An unconfirmed save retains its original
 command identity for **Check saved voice** before another selection or a new
 voice call.
 
-**Settings → GPT Live → Orb Style** lets you swipe between Water, Cloud, Sphere
+**Settings → Providers → Codex → GPT Live → Orb Style** lets you swipe between Water, Cloud, Sphere
 and Aurora, with the desktop color palettes below the preview. Water and Theme
 are the defaults. The phone remembers the style and color and applies them to
 Focus, Conversation and the call dock.

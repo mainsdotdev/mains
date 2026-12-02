@@ -1,25 +1,39 @@
 import { useEffect, useState } from "react";
+import type { BackendDescriptor } from "@mains/contracts/backend";
 import { CHANNELS } from "@mains/contracts/channels";
-import { HOME_CARD_MAX_SELECTED_SOURCES, isHomeCardGenerationModel, type HomeCardFeedSettings, type HomeCardSourceOption } from "@mains/contracts/mobile-home-cards";
+import {
+  HOME_CARD_MAX_SELECTED_SOURCES, MANAGED_CLAUDE_HOME_CARDS_CAPABILITY, isHomeCardGenerationModel,
+  type HomeCardFeedSettings, type HomeCardProviderId, type HomeCardSourceOption,
+} from "@mains/contracts/mobile-home-cards";
+import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { Button, Select, Text, Toggle, toast } from "@/components/ui";
 import { extractErrorMessage } from "@/lib/extract-error-message";
+import { getModelPrettyName, homeCardGenerationModels } from "@/lib/model-display";
+import { getProviderVariantById } from "@/lib/provider-variants";
 import { baseApi } from "@/lib/redux/api/baseApi";
 import { useGetProviderModelsQuery } from "@/lib/redux/api/providersApi";
 import { subscribeEvent } from "@/lib/transport";
 import { SettingsDivider, SettingsRow, SettingsSection } from "./settings-layout";
 
+function homeCardProviderArgs(providerId: HomeCardProviderId) {
+  return providerId === PROVIDER_IDS.codex ? [] : [providerId];
+}
+
 const homeCardApi = baseApi.injectEndpoints({
   endpoints: builder => ({
-    getHomeCardSettings: builder.query<HomeCardFeedSettings, void>({
-      query: () => ({ handler: CHANNELS.backend.getHomeCardSettings }),
-      providesTags: ["HomeCardSettings"],
+    getHomeCardBackend: builder.query<BackendDescriptor, void>({
+      query: () => ({ handler: CHANNELS.backend.describe }),
     }),
-    listHomeCardSources: builder.query<HomeCardSourceOption[], void>({
-      query: () => ({ handler: CHANNELS.backend.listHomeCardSources }),
+    getHomeCardSettings: builder.query<HomeCardFeedSettings, HomeCardProviderId>({
+      query: providerId => ({ handler: CHANNELS.backend.getHomeCardSettings, args: homeCardProviderArgs(providerId) }),
+      providesTags: (_result, _error, id) => [{ type: "HomeCardSettings", id }],
     }),
-    setHomeCardSettings: builder.mutation<HomeCardFeedSettings, HomeCardFeedSettings>({
-      query: settings => ({ handler: CHANNELS.backend.setHomeCardSettings, args: [settings] }),
-      invalidatesTags: ["HomeCardSettings"],
+    listHomeCardSources: builder.query<HomeCardSourceOption[], HomeCardProviderId>({
+      query: providerId => ({ handler: CHANNELS.backend.listHomeCardSources, args: homeCardProviderArgs(providerId) }),
+    }),
+    setHomeCardSettings: builder.mutation<HomeCardFeedSettings, { providerId: HomeCardProviderId; settings: HomeCardFeedSettings }>({
+      query: ({ providerId, settings }) => ({ handler: CHANNELS.backend.setHomeCardSettings, args: [settings, ...homeCardProviderArgs(providerId)] }),
+      invalidatesTags: (_result, _error, { providerId }) => [{ type: "HomeCardSettings", id: providerId }],
     }),
   }),
 });
@@ -43,25 +57,40 @@ const cardLanguages = [
   { value: "zh-Hant", label: "Chinese (Traditional)" },
 ];
 
-export function CodexHomeCardSettings({ providerEnabled }: { providerEnabled: boolean }) {
-  const { data, isLoading, isError, refetch } = homeCardApi.useGetHomeCardSettingsQuery(undefined, { refetchOnFocus: true });
-  useEffect(() => subscribeEvent(CHANNELS.backend.homeCardsChanged, (value) => {
-    if ((value as { settingsRevision?: string } | undefined)?.settingsRevision) void refetch();
-  }), [refetch]);
+interface HomeCardSettingsProps {
+  providerId: HomeCardProviderId;
+  providerEnabled: boolean;
+}
+
+export function HomeCardSettings({ providerId, providerEnabled }: HomeCardSettingsProps) {
+  const isClaude = providerId === PROVIDER_IDS.claude;
+  const backend = homeCardApi.useGetHomeCardBackendQuery(undefined, { skip: !isClaude });
+  // Older backends ignore the provider argument and would return Codex settings.
+  const supported = !isClaude || backend.currentData?.capabilities.includes(MANAGED_CLAUDE_HOME_CARDS_CAPABILITY) === true;
+  const { currentData: data, isLoading, isError, refetch } = homeCardApi.useGetHomeCardSettingsQuery(providerId, { skip: !supported });
+  const changeChannel = isClaude ? CHANNELS.backend.claudeHomeCardsChanged : CHANNELS.backend.homeCardsChanged;
+  useEffect(() => {
+    if (!supported) return;
+    return subscribeEvent(changeChannel, (value) => {
+      if ((value as { settingsRevision?: string } | undefined)?.settingsRevision) void refetch();
+    });
+  }, [changeChannel, refetch, supported]);
+
   return (
     <SettingsSection title="iPhone Home Cards">
-      {data ? <HomeCardPreferences key={JSON.stringify(data)} initial={data} providerEnabled={providerEnabled} />
-        : <Text size="s">{isError ? "Home Cards settings are unavailable on this backend." : isLoading ? "Loading Home Cards…" : "Home Cards settings are unavailable."}</Text>}
+      {supported && data ? <HomeCardPreferences key={`${providerId}:${JSON.stringify(data)}`} initial={data} providerId={providerId} providerEnabled={providerEnabled} />
+        : <Text size="s">{backend.isLoading || isLoading ? "Loading Home Cards…"
+          : !supported || isError ? "Home Cards settings are unavailable on this backend." : "Home Cards settings are unavailable."}</Text>}
     </SettingsSection>
   );
 }
 
-function HomeCardPreferences({ initial, providerEnabled }: { initial: HomeCardFeedSettings; providerEnabled: boolean }) {
+function HomeCardPreferences({ initial, providerId, providerEnabled }: HomeCardSettingsProps & { initial: HomeCardFeedSettings }) {
   const [settings, setSettings] = useState(initial);
   const [save, { isLoading }] = homeCardApi.useSetHomeCardSettingsMutation();
-  const models = useGetProviderModelsQuery("codex", { skip: !providerEnabled });
+  const models = useGetProviderModelsQuery(providerId, { skip: !providerEnabled });
   const { data: sources, isFetching: checkingSources, isError: sourceError, refetch } = homeCardApi.useListHomeCardSourcesQuery(
-    undefined, { skip: !providerEnabled, refetchOnMountOrArgChange: true, refetchOnFocus: true },
+    providerId, { skip: !providerEnabled, refetchOnMountOrArgChange: true, refetchOnFocus: true },
   );
   const update = (change: Partial<HomeCardFeedSettings>) => setSettings(current => ({ ...current, ...change }));
   const dirty = JSON.stringify(settings) !== JSON.stringify(initial);
@@ -80,16 +109,18 @@ function HomeCardPreferences({ initial, providerEnabled }: { initial: HomeCardFe
   const { model: savedModel, ...preferences } = settings;
   const model = isHomeCardGenerationModel(savedModel) ? savedModel : "";
   const enabled = settings.enabled && !!model;
-  const modelChoices = (models.data ?? []).filter(item => isHomeCardGenerationModel(item.id))
-    .map(item => ({ value: item.id, label: item.displayName }));
-  if (model && !modelChoices.some(item => item.value === model)) {
-    modelChoices.push({ value: model, label: model });
-  }
+  const isClaude = providerId === PROVIDER_IDS.claude;
+  const variant = getProviderVariantById(providerId)?.variant;
+  const catalog = (models.data ?? []).filter(item => isHomeCardGenerationModel(item.id));
+  const selectedModel = catalog.find(item => item.id === model);
+  const selectedLabel = selectedModel ? getModelPrettyName(selectedModel, variant) : model;
+  const modelChoices = homeCardGenerationModels(catalog, providerId)
+    .map(item => ({ value: item.id, label: getModelPrettyName(item, variant) }));
 
   const submit = async () => {
     if (!dirty || isLoading) return;
     try {
-      const saved = await save({ ...preferences, enabled, ...(model && { model }) }).unwrap();
+      const saved = await save({ providerId, settings: { ...preferences, enabled, ...(model && { model }) } }).unwrap();
       setSettings(saved);
       toast.success("Home Cards settings saved");
     } catch (error) {
@@ -118,8 +149,10 @@ function HomeCardPreferences({ initial, providerEnabled }: { initial: HomeCardFe
         </div>
       </SettingsRow>
       <SettingsDivider />
-      <SettingsRow title="Generation model" description="Choosing a model shares short previews from the selected plugins with Codex for summaries and illustrations.">
-        <Select aria-label="Home Cards generation model" options={modelChoices} value={model} placeholder="Select a model" disabled={isLoading}
+      <SettingsRow title="Generation model" description={isClaude
+        ? "Choosing a model shares short previews from the selected plugins with Claude for summaries."
+        : "Choosing a model shares short previews from the selected plugins with Codex for summaries and illustrations."}>
+        <Select aria-label="Home Cards generation model" options={modelChoices} value={model} placeholder={selectedLabel || "Select a model"} disabled={isLoading}
           onChange={model => update({ model, enabled })} />
       </SettingsRow>
       <SettingsDivider />

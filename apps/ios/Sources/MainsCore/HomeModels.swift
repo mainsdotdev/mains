@@ -1,5 +1,40 @@
 import Foundation
 
+public enum HomeCardProvider: String, CaseIterable, Codable, Sendable {
+    case codex
+    case claude = "claude_code"
+
+    var cacheKey: String {
+        self == .codex ? HomeCardSnapshot.cacheKey : HomeCardSnapshot.cacheKey + ":" + rawValue
+    }
+
+    func arguments(_ values: [JSONValue] = []) -> [JSONValue] {
+        self == .codex ? values : values + [.string(rawValue)]
+    }
+
+    public func generationModels(from catalog: [ModelChoice]) -> [ModelChoice] {
+        let models = catalog.filter { $0.id != "automatic" && $0.id != "previews" }
+
+        // Match the catalogue family lookup in desktop's model-display.ts.
+        func tokens(_ value: String) -> [Substring] {
+            value.lowercased().split { $0.isWhitespace || "-_[]".contains($0) }
+        }
+        func family(_ value: String) -> String? {
+            let parts = tokens(value)
+            return ["fable", "sonnet", "opus", "haiku"].first { parts.contains(Substring($0)) }
+        }
+        let preferred = models.filter { model in
+            if self == .codex {
+                let parts = tokens(model.id + " " + model.displayName)
+                return parts.contains("luna") || parts.contains("terra")
+            }
+            let name = family(model.id) ?? family(model.displayName)
+            return name == "haiku" || name == "sonnet"
+        }
+        return preferred.isEmpty ? models : preferred
+    }
+}
+
 public struct HomeCard: Identifiable, Equatable, Sendable {
     public struct Source: RawRepresentable, Codable, Hashable, CaseIterable, Sendable {
         public static let linear = Source(legacy: "linear")
@@ -71,10 +106,13 @@ public struct HomeCardChange: Codable, Equatable, Sendable {
     var commandID = UUID().uuidString
     let key: HomeCardCompletionKey
     let done: Bool
+    var provider: HomeCardProvider?
+
+    var effectiveProvider: HomeCardProvider { provider ?? .codex }
 
     var args: [JSONValue] {
-        [.object(["source": .string(key.source.rawValue), "id": .string(key.id),
-                  "contentVersion": .string(key.contentVersion), "done": .bool(done)])]
+        effectiveProvider.arguments([.object(["source": .string(key.source.rawValue), "id": .string(key.id),
+                                              "contentVersion": .string(key.contentVersion), "done": .bool(done)])])
     }
 }
 

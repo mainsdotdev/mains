@@ -16,6 +16,20 @@ export interface ClaudePluginMcpSnapshot {
   mcpServers: unknown[];
 }
 
+/** The CLI's spelling for an MCP tool in a tool_use block or control call. */
+export function mcpToolWireName(server: string, tool: string): string {
+  const normalize = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g, "_");
+  return `mcp__${normalize(server)}__${normalize(tool)}`;
+}
+
+export function parseMcpUrl(value: string): URL | null {
+  try {
+    return new URL(value);
+  } catch {
+    return null;
+  }
+}
+
 function runtimeStatus(status: unknown): ConnectorRuntimeStatus | null {
   switch (status) {
     case "connected": return "connected";
@@ -34,7 +48,7 @@ function serverIcon(icons: unknown): string | undefined {
     if (typeof src !== "string") continue;
     if (src.startsWith("data:") && decodePluginLogoData(src)) return src;
     if (src.length > 2048) continue;
-    const url = URL.parse(src);
+    const url = parseMcpUrl(src);
     if (url?.protocol === "https:" && !url.username && !url.password) return url.href;
   }
   return undefined;

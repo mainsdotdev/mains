@@ -32,6 +32,13 @@ import type {
  */
 export type WorkRunToolPolicy = ModeToolPolicy;
 
+export type HomeCardCompletionCheck = (source: HomeCardSource, itemId: string) => boolean;
+
+type ReadMobileHomeCards = (
+  current: () => boolean, sources?: readonly HomeCardSource[], mode?: "refill", signal?: AbortSignal,
+  isCompleted?: HomeCardCompletionCheck,
+) => Promise<MobileHomeCards>;
+
 /**
  * Context item provided to a work run
  */
@@ -842,7 +849,7 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
   startConnectorOAuth?(serverName: string): Promise<ConnectorOAuthStartResult>;
 
   /** Fetch the fixed read-only connector projections for native Home. */
-  readMobileHomeCards?(current: () => boolean, sources?: readonly HomeCardSource[], mode?: "refill"): Promise<MobileHomeCards>;
+  readMobileHomeCards?: ReadMobileHomeCards;
   listHomeCardSources?(): Promise<HomeCardSourceOption[]>;
 
   /** Discover and host plugin entrypoints independently of an agent run. */
@@ -1022,7 +1029,7 @@ export interface ProviderDriver extends RealtimeAdapterControls {
   updatePlugin?(pluginId: string): Promise<void>;
   listConnectors?(forceRefresh?: boolean): Promise<ConnectorOverview>;
   startConnectorOAuth?(serverName: string): Promise<ConnectorOAuthStartResult>;
-  readMobileHomeCards?(current: () => boolean, sources?: readonly HomeCardSource[], mode?: "refill"): Promise<MobileHomeCards>;
+  readMobileHomeCards?: ReadMobileHomeCards;
   listHomeCardSources?(): Promise<HomeCardSourceOption[]>;
   listMcpAppEntrypoints?(): Promise<McpAppEntrypoint[]>;
   openMcpAppSession?(entrypointId: string): Promise<McpAppExtensionSession>;
