@@ -9,7 +9,7 @@ import {
   detectInstalledClis,
   resolveClaudeRuntime,
 } from "../../providers.utils";
-import { createClaudeDriver, mapSDKMessage } from "./claude.driver";
+import { claudeMcpServersDelivery, createClaudeDriver, mapSDKMessage } from "./claude.driver";
 import {
   createWorkAdapter,
   getAccountInfoForProvider,
@@ -567,6 +567,27 @@ esac
       await driver.shutdown?.();
     });
 
+  it.each([
+    ["sideload_flags_disabled", "managed settings block"],
+    ["resume_target_not_found", "could not find this conversation"],
+    ["consumer_terms_review_in_terminal", "Run claude in a terminal"],
+    ["consumer_terms_accept_on_web", "Accept them on claude.ai"],
+  ])("explains the %s startup failure", async (reason, explanation) => {
+    sdk.query.mockImplementation(({ options }) => ({ close: sdk.close, async *[Symbol.asyncIterator]() {
+      yield { type: "result", subtype: "error_during_execution", is_error: true,
+        startup_failure_reason: reason, errors: ["https://claude.ai/terms"], session_id: options.sessionId };
+    } }));
+    const driver = createClaudeDriver({ settingSources: [] });
+    const prepared = await driver.createSession({ runId: reason, accountId: "account-1", goal: "Start",
+      execution: { workspaceId: null, cwd: fixture } });
+    const result = await driver.executePrompt(prepared.session, prepared.prompt, () => {}, new AbortController().signal);
+    expect(result.status).toBe("failed");
+    expect(result.summary).toContain(explanation);
+    expect(result.summary).not.toContain(`(${reason})`);
+    expect(result.summary).toContain("https://claude.ai/terms");
+    await driver.shutdown?.();
+  });
+
   it.each(["ENOSPC", "EDQUOT"])("keeps the final answer and warns about %s after the last result", async (code) => {
     sdk.query.mockImplementation(({ options }) => ({ close: sdk.close, async *[Symbol.asyncIterator]() {
       yield { type: "result", subtype: "success", is_error: false, result: "Completed answer",
@@ -815,6 +836,7 @@ esac
     expect(await driver.generateText!("hello", { model: "sonnet" })).toBe("ok");
     for (const [{ options }] of sdk.query.mock.calls) {
       expect(options.pathToClaudeCodeExecutable).toBe(bundled);
+      expect(options.mcpServersDelivery).toBe("initialize");
       expect(options.env).toMatchObject({ DISABLE_TELEMETRY: "1", DISABLE_ERROR_REPORTING: "1" });
       expect(options.env).not.toHaveProperty("ANTHROPIC_API_KEY");
       expect(options.env).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
@@ -1482,6 +1504,22 @@ if (command === "plugin") {
     await Promise.all([first, resumed, second].map((acquired) => driver.cleanup?.(acquired.session)));
   });
 
+  it("turns Workflows on only for an ultracode chat", async () => {
+    const driver = createClaudeDriver({ settingSources: [] });
+    const request = { accountId: "account-1", model: "sonnet",
+      execution: { workspaceId: null, cwd: fixture }, goal: "hello" };
+    const ultracode = await driver.createSession({ ...request, runId: "ultracode-on",
+      configSnapshot: { thinkingMode: false, ultracode: true } });
+    const plain = await driver.createSession({ ...request, runId: "ultracode-off",
+      configSnapshot: { thinkingMode: true, ultracode: false } });
+    const settingsOf = (acquired: typeof plain) =>
+      JSON.parse(fs.readFileSync((acquired.session as { options: { settings: string } }).options.settings, "utf8"));
+    expect(settingsOf(ultracode)).toMatchObject({ ultracode: true, enableWorkflows: true });
+    expect(settingsOf(plain)).toMatchObject({ ultracode: false });
+    expect(settingsOf(plain)).not.toHaveProperty("enableWorkflows");
+    await Promise.all([ultracode, plain].map((acquired) => driver.cleanup?.(acquired.session)));
+  });
+
   it("refreshes Atlas system instructions on resume while keeping user prompts clean", async () => {
     const driver = createClaudeDriver({ settingSources: [] });
     const request = { runId: "atlas-chat", accountId: "account-1", execution: { workspaceId: null, cwd: fixture },
@@ -1558,6 +1596,37 @@ if (command === "plugin") {
     });
     expect(await driver.updateCli!()).toMatchObject({ success: true });
     expect(cliCalls()).toContain("update");
+  });
+
+  it("sends launch MCP servers over initialize only to a configured CLI that reads them", async () => {
+    const driver = createClaudeDriver({ binary: configured });
+    await driver.generateText!("hello");
+    expect(sdk.query.mock.calls.at(-1)![0].options).toMatchObject({
+      pathToClaudeCodeExecutable: configured, mcpServersDelivery: "argv",
+    });
+
+    // An in-place update replaces the file, so its version is read again.
+    fs.writeFileSync(configured, `#!/bin/sh
+printf '%s\\n' "$*" >> '${callsFile}'
+[ "$1" = --version ] && printf '2.1.334 (Claude Code)\\n'
+`, { mode: 0o755 });
+    fs.utimesSync(configured, new Date(), new Date(Date.now() + 60_000));
+    await driver.generateText!("hello");
+    expect(sdk.query.mock.calls.at(-1)![0].options.mcpServersDelivery).toBe("initialize");
+    await driver.generateText!("hello");
+    expect(cliCalls().split("\n").filter((line) => line === "--version")).toHaveLength(2);
+  });
+
+  it.each([
+    ["bundled", undefined, "initialize"],
+    ["configured", "2.1.326", "initialize"],
+    ["configured", "3.0.0", "initialize"],
+    ["configured", "2.1.325", "argv"],
+    ["configured", "1.9.999", "argv"],
+    ["configured", null, "argv"],
+    ["configured", "unknown", "argv"],
+  ] as const)("delivers launch MCP servers to a %s CLI at %s over %s", (source, version, delivery) => {
+    expect(claudeMcpServersDelivery(source, version)).toBe(delivery);
   });
 
   it("refreshes the catalogue when the selected executable changes", async () => {

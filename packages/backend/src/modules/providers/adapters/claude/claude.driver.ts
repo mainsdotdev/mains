@@ -71,6 +71,7 @@ import type {
 import {
   claudeAuthLoginCommand,
   resolveClaudeRuntime,
+  type ClaudeRuntime,
 } from "../../providers.utils";
 import { AGENT_ID_IN_RESULT } from "../../../../../shared/subagent";
 import type { ModeId } from "@mains/contracts/modes";
@@ -197,6 +198,8 @@ interface SDKOptions {
   settingSources?: Array<"user" | "project" | "local">;
   hooks?: SDKHooksConfig;
   mcpServers?: Record<string, McpServerConfig>;
+  /** How stdio, HTTP and SSE `mcpServers` reach the CLI: stdin or `--mcp-config`. */
+  mcpServersDelivery?: "initialize" | "argv";
   thinking?:
     | { type: "adaptive" }
     | { type: "enabled"; budgetTokens?: number }
@@ -527,10 +530,37 @@ function describeClaudeResultError(result: SDKResultError, fallback = "Claude co
     config_file_invalid: "Claude could not start because a configuration file contains invalid JSON. Fix the file named below and try again.",
     initialize_not_first: "Claude could not initialize its session. Restart the Claude runtime and try again.",
     sandbox_required_unavailable: "Claude could not start because its required sandbox is unavailable.",
+    sideload_flags_disabled: "Claude could not start because your organization's managed settings block the plugins, agents or MCP servers Mains passes at launch. Ask your administrator to allow them.",
+    resume_target_not_found: "Claude could not find this conversation to resume. It may have been deleted, or its folder may be unavailable right now. Start a new chat to continue.",
+    consumer_terms_review_in_terminal: "Claude needs you to review Anthropic's updated Consumer Terms before it can start. Run claude in a terminal to review them, then try again.",
+    consumer_terms_accept_on_web: "Claude needs you to accept Anthropic's updated Consumer Terms before it can start. Accept them on claude.ai at the link below, then try again.",
   };
   const reason = result.startup_failure_reason;
   return [reason ? reasons[reason] ?? `Claude could not start (${reason}).` : undefined,
     ...result.errors].filter(Boolean).join(" ") || fallback;
+}
+
+/** First Claude Code release that reads stdio, HTTP and SSE servers from the initialize request. */
+const INITIALIZE_MCP_SERVERS_MIN_VERSION = [2, 1, 326];
+
+/**
+ * How launch-time MCP servers reach the CLI. The initialize request keeps their
+ * env and headers off the command line, where other users of the machine can
+ * read them, but a CLI older than 2.1.326 exits at startup when sent it. The
+ * bundled CLI always matches the SDK; a configured one gets the command line
+ * unless its version is known to be new enough.
+ */
+export function claudeMcpServersDelivery(
+  source: ClaudeRuntime["source"],
+  configuredVersion: string | null | undefined,
+): "initialize" | "argv" {
+  if (source === "bundled") return "initialize";
+  const parts = configuredVersion?.match(/^(\d+)\.(\d+)\.(\d+)/)?.slice(1).map(Number);
+  if (!parts) return "argv";
+  for (const [index, minimum] of INITIALIZE_MCP_SERVERS_MIN_VERSION.entries()) {
+    if (parts[index] !== minimum) return parts[index] > minimum ? "initialize" : "argv";
+  }
+  return "initialize";
 }
 
 interface ClaudeTurnModelMessage {
@@ -3150,8 +3180,40 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
   // SDK loader
   // ─────────────────────────────────────────────────────────────
 
+  /**
+   * A configured CLI's version, read once per executable file. Replacing the
+   * file in place (an update) changes its mtime, so it is read again.
+   */
+  let configuredCliVersion: { key: string; version?: string | null; read: Promise<void> } | null = null;
+
+  function configuredCliKey(runtime: ClaudeRuntime): string | null {
+    if (runtime.source !== "configured") return null;
+    try {
+      const stat = fs.statSync(runtime.path);
+      return `${runtime.path}\0${stat.mtimeMs}\0${stat.size}`;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Learn a configured CLI's version before process options that depend on it are built. */
+  async function ensureConfiguredCliVersion(): Promise<void> {
+    const runtime = resolveClaudeRuntime(config.binary);
+    const key = runtime && configuredCliKey(runtime);
+    if (!key) return;
+    if (configuredCliVersion?.key !== key) {
+      const entry: NonNullable<typeof configuredCliVersion> = { key, read: Promise.resolve() };
+      entry.read = getClaudeVersion().then((version) => { entry.version = version; });
+      configuredCliVersion = entry;
+    }
+    await configuredCliVersion.read;
+  }
+
   async function ensureSDK(): Promise<void> {
     const assert = queryLifecycle.checkpoint();
+    // Every query path passes through here before it builds process options.
+    await ensureConfiguredCliVersion();
+    assert();
     if (sdkLoaded) return;
 
     try {
@@ -3376,8 +3438,12 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
     delete cleanEnv.ANTHROPIC_API_KEY;
     delete cleanEnv.ANTHROPIC_AUTH_TOKEN;
 
+    const versionKey = configuredCliKey(runtime);
+    const configuredVersion = versionKey && configuredCliVersion?.key === versionKey
+      ? configuredCliVersion.version : undefined;
     const options: SDKOptions = {
       pathToClaudeCodeExecutable: runtime.path,
+      mcpServersDelivery: claudeMcpServersDelivery(runtime.source, configuredVersion),
       env: cleanEnv,
       settingSources: config.settingSources ?? ["user", "project", "local"],
     };
@@ -3643,10 +3709,14 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
       // ultracode = xhigh effort + automatic dynamic-workflow orchestration.
       // The CLI applies xhigh itself, so we must NOT also send a conflicting
       // options.effort ("ultracode" is not a valid EffortLevel). Delivered via
-      // the same settings passthrough fastMode uses below.
+      // the same settings passthrough fastMode uses below. ultracode needs the
+      // Workflow tool, which some plans (Pro) leave off by default, so the run
+      // that asks for ultracode also turns Workflows on. Managed settings still
+      // outrank this flag layer.
       options.settings = {
         ...((options.settings as Record<string, unknown>) || {}),
         ultracode: true,
+        enableWorkflows: true,
       };
     } else if (thinkingEnabled && runConfig.effortLevel) {
       options.effort = runConfig.effortLevel;
