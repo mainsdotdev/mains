@@ -12,12 +12,32 @@ import { createWorkAdapter } from "../providers/adapters";
 import { homeCardArtworkStyleDigest } from "../providers/adapters/codex/codex-home-card-image";
 import { providersRepo } from "../providers/providers.repo";
 import { applyHomeCardPresentation, fillHomeCardQuotas, homeCardInput, homeCardInstructions } from "./mobile-home-card-presentation";
-import { isRecentSlackHomeCard } from "./mobile-home-card-source";
+import { gmailHomeCardWindowMs, isRecentSlackHomeCard } from "./mobile-home-card-source";
 import { homeCardWindow, HOME_CARD_REFILL_DELAY_MS } from "./home-card-schedule";
-import { createHomeCardStore, type HomeCardState } from "./home-card-store";
+import { createHomeCardStore, type HomeCardPreparationFailure, type HomeCardState } from "./home-card-store";
 
 const rankingPolicyVersion = 3;
 const maxArtworkJobs = 3;
+
+function preparationFailure(stage: HomeCardPreparationFailure["stage"], error: unknown): Pick<HomeCardPreparationFailure, "reason" | "exitCode"> {
+  if (!(error instanceof Error)) return { reason: "unexpected_error" };
+  // The provider error and JSON parser message can include source previews. Store only known categories.
+  if (stage === "model_catalog" && error.message === "Home Cards model unavailable") return { reason: "model_unavailable" };
+  if (stage === "presentation") {
+    if (error instanceof SyntaxError) return { reason: "invalid_json" };
+    if (error.message === "Invalid Home Cards response") return { reason: "invalid_response" };
+    if (error.message === "Home card output exceeds the limit") return { reason: "response_too_large" };
+    if (error.message === "The model returned no usable Home Cards") return { reason: "no_usable_cards" };
+  }
+  if (stage === "text_generation") {
+    if (error.message === "Codex text generation timed out") return { reason: "timeout" };
+    if ("code" in error && (error.code === "ENOENT" || error.code === "EACCES")) return { reason: "binary_unavailable" };
+    if (error.cause === 0) return { reason: "empty_output" };
+    if (error.cause === null) return { reason: "process_exit" };
+    if (typeof error.cause === "number") return { reason: "process_exit", exitCode: error.cause };
+  }
+  return { reason: "unexpected_error" };
+}
 
 function createMobileHomeCards(providerId: HomeCardProviderId) {
   const homeCardStore = createHomeCardStore(providerId);
@@ -338,6 +358,8 @@ function createMobileHomeCards(providerId: HomeCardProviderId) {
           const before = feed.state.raw[source];
           const fresh = updates[source];
           if (!before || !fresh?.available) continue;
+          // A newer sent message can retire a Gmail conversation even inside the 48-hour window.
+          if (fresh.plugin === "gmail" && source !== "gmail") continue;
           // A refill adds candidates without dropping unfinished items absent from the new page.
           const merged = new Map(before.cards.map(card => [card.id, card]));
           for (const card of fresh.cards) merged.set(card.id, card);
@@ -349,6 +371,8 @@ function createMobileHomeCards(providerId: HomeCardProviderId) {
         const snapshot = raw[source];
         if (snapshot?.plugin === "slack") {
           raw[source] = { ...snapshot, cards: snapshot.cards.filter(card => isRecentSlackHomeCard(card.url, preparedAt)) };
+        } else if (snapshot?.plugin === "gmail" && source !== "gmail") {
+          raw[source] = { ...snapshot, cards: snapshot.cards.filter(card => card.receivedAt != null && card.receivedAt >= preparedAt - gmailHomeCardWindowMs) };
         }
       }
       const items = homeCardInput(raw).filter(item => feed.settings.sources.includes(item.source));
@@ -368,21 +392,28 @@ function createMobileHomeCards(providerId: HomeCardProviderId) {
       let ranked: MobileHomeCards;
       let preparedFingerprint: string | undefined;
       let modelId = feed.state.modelId;
+      const startedAt = Date.now();
+      let stage: HomeCardPreparationFailure["stage"] = "model_catalog";
+      let failure: HomeCardPreparationFailure | undefined;
       try {
         const models = await adapter.listModels?.() ?? [];
         if (!current()) return;
         const model = models.find(item => item.id === feed.settings.model);
         if (!model) throw new Error("Home Cards model unavailable");
+        stage = "text_generation";
         const output = pending.length ? await adapter.generateText(
           JSON.stringify({ language: feed.settings.language, items: pending.map(({ input }, key) => ({ key, ...input })) }),
           { system: homeCardInstructions(perSourceLimit, artworkEnabled), model: model.id, isolated: true, signal: controller.signal },
         ) : '{"cards":[]}';
         if (!current()) return;
+        stage = "presentation";
         ranked = applyHomeCardPresentation(raw, pending, output, perSourceLimit, feed.settings.language);
         preparedFingerprint = fingerprint;
         modelId = model.id;
-      } catch {
+      } catch (error) {
         if (!current()) return;
+        failure = { startedAt, elapsedMs: Date.now() - startedAt, model: feed.settings.model,
+          candidateCount: pending.length, stage, ...preparationFailure(stage, error) };
         // Reuse copy for unchanged items and fill the remaining slots from current previews.
         const retained = homeCardInput(feed.state.ranked ?? {}).filter(({ source, card }) => pending.some(item =>
           item.source === source && item.card.id === card.id && item.card.url === card.url && version(item.card) === version(card)))
@@ -397,6 +428,12 @@ function createMobileHomeCards(providerId: HomeCardProviderId) {
         for (const key of latestDone) done.add(key);
         keepCompletedPresentations(ranked, latest.state.ranked, raw, done);
         Object.assign(latest.state, { raw, ranked, fingerprint: preparedFingerprint, modelId });
+        const visibleWithoutArtworkSubject = artworkEnabled
+          ? display(latest, latestDone).filter(({ card }) => !card.presentation?.artworkSubject).length
+          : undefined;
+        latest.state.lastPreparation = { startedAt, elapsedMs: failure?.elapsedMs ?? Date.now() - startedAt,
+          model: feed.settings.model, candidateCount: pending.length, stage: failure?.stage ?? "complete", visibleWithoutArtworkSubject };
+        if (failure) latest.state.lastPreparationFailure = failure;
       });
     }, () => {
       if (scanController === controller) scanController = undefined;

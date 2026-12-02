@@ -15,6 +15,7 @@ function record(value: unknown): Record<string, unknown> {
 
 const outlookMessageHosts = new Set(["outlook.office.com", "outlook.office365.com", "outlook.live.com", "outlook.cloud.microsoft"]);
 const dayMs = 86_400_000;
+export const gmailHomeCardWindowMs = 2 * dayMs;
 
 export const githubAssignedIssuesQuery = "is:issue is:open assignee:@me";
 export const githubReviewRequestsQuery = "is:pr is:open user-review-requested:@me";
@@ -45,7 +46,7 @@ function sourceURL(value: unknown, source: HomeCardSource, plugin?: HomeCardPlug
     const url = new URL(value);
     const host = url.hostname.replace(/\.$/u, "");
     const valid = source === "linear" || plugin === "linear" ? host === "linear.app" && url.pathname.includes("/issue/")
-      : source === "gmail" ? host === "mail.google.com" && url.pathname.startsWith("/mail/")
+      : source === "gmail" || plugin === "gmail" ? host === "mail.google.com" && url.pathname.startsWith("/mail/")
       : plugin === "slack" ? host === "slack.com" || host.endsWith(".slack.com")
         : plugin === "outlook-email" ? outlookMessageHosts.has(host)
           : host.includes(".") && !isIP(host) && !host.endsWith(".local") && !host.endsWith(".localhost");
@@ -77,7 +78,8 @@ export function projectHomeCards(source: HomeCardSource, result: HomeCardToolRes
     throw new Error("Home card source unavailable");
   }
   const linear = source === "linear" || plugin === "linear";
-  const rows = linear ? data.issues : source === "gmail" ? data.emails : homeCardResultRows(value);
+  const gmail = source === "gmail" || plugin === "gmail";
+  const rows = linear ? data.issues : gmail ? data.emails : homeCardResultRows(value);
   if (!Array.isArray(rows)) throw new Error("Invalid home card response");
   const outlook = plugin === "outlook-email";
   const slack = plugin === "slack";
@@ -89,19 +91,21 @@ export function projectHomeCards(source: HomeCardSource, result: HomeCardToolRes
     if (row.completed === true || row.isCancelled === true || row.status === "cancelled") continue;
     if (outlook && (row.isDraft === true || row.is_draft === true || (!isFlaggedMail(row) && (row.isRead ?? row.is_read) !== false))) continue;
     if (slack && (row.is_author_bot === true || row.bot_id || row.subtype === "bot_message")) continue;
-    const title = readable(linear ? row.title : source === "gmail" || outlook ? row.subject
+    const receivedAt = gmail && source !== "gmail" && typeof row.receivedAt === "number" ? row.receivedAt : undefined;
+    if (gmail && source !== "gmail" && (receivedAt == null || !Number.isFinite(receivedAt) || receivedAt < now - gmailHomeCardWindowMs || receivedAt > now)) continue;
+    const title = readable(linear ? row.title : gmail || outlook ? row.subject
       : row.title ?? row.subject ?? row.summary ?? row.name ?? (slack ? row.author_name ?? row.channel_name ?? "Slack message" : undefined), 180);
-    const url = sourceURL(linear ? row.url : source === "gmail" ? row.display_url : row.html_url ?? row.htmlLink ?? row.html_link ??
+    const url = sourceURL(linear ? row.url : gmail ? row.display_url : row.html_url ?? row.htmlLink ?? row.html_link ??
       row.webLink ?? row.web_link ?? row.web_url ?? row.permalink_url ?? row.permalink ?? row.display_url ?? row.url, source, plugin);
     if (slack && (!url || !isRecentSlackHomeCard(url, now))) continue;
-    const rawId = source === "gmail" ? row.thread_id ?? row.id : row.id ?? row.gid ?? (outlook ? row.message_id : undefined);
+    const rawId = gmail ? row.thread_id ?? row.id : row.id ?? row.gid ?? (outlook ? row.message_id : undefined);
     const stableURL = slack && url ? url.split(/[?#]/u, 1)[0] : url;
     const id = readable(typeof rawId === "number" ? String(rawId) : rawId, 160) ||
       (source.startsWith("plugin-") && stableURL ? createHash("sha256").update(stableURL).digest("hex") : "");
     const dueDate = typeof row.dueDate === "string" && /^\d{4}-\d{2}-\d{2}$/u.test(row.dueDate) ? `Due ${row.dueDate}` : "";
     const summary = linear
       ? readable([homeCardSummary(row.description, title, 180), readable(row.status, 80), dueDate].filter(Boolean).join(" · "), 240)
-      : source === "gmail" ? homeCardSummary(row.snippet, title, 240)
+      : gmail ? homeCardSummary(row.snippet, title, 240)
       : slack ? homeCardSummary(row.content ?? row.text ?? row.snippet, title, 240)
       : outlook ? [homeCardSummary(row.bodyPreview ?? row.body_preview ?? row.snippet, title, 190),
         isFlaggedMail(row) ? "Flagged for follow-up" : "Unread"].filter(Boolean).join(" · ")
@@ -109,7 +113,7 @@ export function projectHomeCards(source: HomeCardSource, result: HomeCardToolRes
         readable(row.due_on ?? record(row.start).dateTime ?? record(row.start).date ?? row.start, 64)].filter(Boolean).join(" · "), 240);
     if (id && title && url && (!slack || summary) && !cards.has(id)) {
       const contentVersion = createHash("sha256").update(JSON.stringify([title, summary, linear ? null : row.id ?? null])).digest("hex");
-      cards.set(id, { id, title, summary, url, contentVersion });
+      cards.set(id, { id, title, summary, url, contentVersion, ...(receivedAt != null && { receivedAt }) });
     }
     if (cards.size === limit) break;
   }

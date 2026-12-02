@@ -232,6 +232,57 @@ esac
     expect(request.mock.calls.map(([input]) => input.arguments)).toEqual([args, { ...args, cursor: "next-page" }]);
   });
 
+  it("reads bounded Gmail thread previews for Home Cards, skipping old and already answered messages", async () => {
+    const gmail = { name: "claude.ai Gmail", status: "connected", source: "claudeai",
+      config: { type: "claudeai-proxy", url: "https://gmailmcp.googleapis.com/mcp/v1" },
+      tools: [{ name: "search_threads", annotations: { readOnly: true } }, { name: "get_message", annotations: { readOnly: true } },
+        { name: "send_message" }] };
+    const now = Date.now();
+    const recent = new Date(now - 3_600_000).toISOString();
+    const message = { id: "new", subject: "Ship fixtures", snippet: "Can you approve the release today?",
+      date: recent, labelIds: ["INBOX"], plaintextBody: "Private message body" };
+    const thread = (id: string, fields: object = {}) => ({ id, viewUrl: `https://mail.google.com/mail/u/0/#inbox/${id}`,
+      messages: [{ ...message, ...fields }] });
+    const requests = vi.fn();
+    const details = vi.fn();
+    sdk.query.mockImplementation(({ options }) => ({
+      close: sdk.close, initializationResult: sdk.initializationResult,
+      reloadPlugins: async () => ({ mcpServers: [gmail, { ...gmail, name: "Untrusted Gmail",
+        config: { ...gmail.config, url: "https://gmailmcp.googleapis.com.example.test/mcp/v1" } }] }),
+      async request(input: { tool: string; arguments: Record<string, unknown>; check_permissions: boolean }) {
+        expect(input.check_permissions).toBe(true);
+        expect(await options.canUseTool(input.tool, input.arguments)).toMatchObject({ behavior: "allow" });
+        expect(await options.canUseTool("mcp__claude_ai_Gmail__send_message", input.arguments)).toMatchObject({ behavior: "deny" });
+        if (input.tool === "mcp__claude_ai_Gmail__get_message") {
+          details(input.arguments);
+          expect(await options.canUseTool(input.tool, { ...input.arguments, messageId: "unrelated" })).toMatchObject({ behavior: "deny" });
+          return { response: { content: [], structuredContent: { ...message, threadId: "recent", viewUrl: "https://mail.google.com/mail/u/0/#inbox/recent" } } };
+        }
+        requests(input.arguments);
+        expect(input.tool).toBe("mcp__claude_ai_Gmail__search_threads");
+        const reply = input.arguments.pageToken ? { threads: [{ id: "recent", messages: [{ id: "new", subject: "Ship fixtures" }] }] }
+          : { nextPageToken: "next", threads: [
+          thread("old", { date: new Date(now - 49 * 3_600_000).toISOString() }),
+          thread("sent", { labelIds: ["INBOX", "SENT"] }),
+          thread("promotion", { labelIds: ["INBOX", "CATEGORY_PROMOTIONS"] }),
+          { ...thread("bad-url"), viewUrl: "https://mail.google.com.example.test/mail/u/0/" },
+        ] };
+        return { response: { content: [], structuredContent: reply } };
+      },
+    }));
+    const driver = createClaudeDriver({});
+    const sources = await driver.listHomeCardSources!();
+    expect(sources.map(source => source.name)).toEqual(["Gmail"]);
+    const [source] = sources;
+    const snapshot = (await driver.readMobileHomeCards!(() => true, [source.id]))[source.id];
+    expect(snapshot).toMatchObject({ available: true, plugin: "gmail", cards: [{ id: "recent", title: "Ship fixtures",
+      summary: "Can you approve the release today?", receivedAt: Date.parse(recent), url: "https://mail.google.com/mail/u/0/#inbox/recent" }] });
+    expect(JSON.stringify(snapshot)).not.toContain("Private message body");
+    const args = { query: "in:inbox newer_than:2d -category:promotions -category:social", view: "THREAD_VIEW_SUMMARY", pageSize: 12 };
+    expect(requests.mock.calls.map(([input]) => input)).toEqual([args, { ...args, pageToken: "next" }]);
+    expect(details).toHaveBeenCalledExactlyOnceWith({ messageId: "new", messageFormat: "MINIMAL" });
+  });
+
   it("reads Slack messages, assigned Jira work and upcoming Google Calendar events for Home Cards", async () => {
     const connected = (name: string, url: string, tools: string[], source = "plugin") => ({
       name, source, status: "connected", config: { type: source === "claudeai" ? "claudeai-proxy" : "http", url },

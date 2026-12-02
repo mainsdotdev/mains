@@ -149,18 +149,21 @@ it("checks only the current window, keeps the deck through restart, and reads by
   await vi.waitFor(() => expect(fixture.generate).toHaveBeenCalledTimes(3));
 });
 
-it("excludes expired Slack cards when a scan falls back to saved source data", async () => {
-  const slack = "plugin-0123456789abcdef0123456789abcdef";
+it.each(["slack", "gmail"] as const)("excludes expired %s cards when a scan falls back to saved source data", async (plugin) => {
+  const id = "plugin-0123456789abcdef0123456789abcdef";
   const now = Math.floor(Date.now() / 1000);
-  const cards = [
-    { id: "expired", title: "Old message", summary: "Check the status", url: `https://team.slack.com/archives/D1/p${now - 86_401}000000` },
-    { id: "recent", title: "New message", summary: "Check the handoff", url: `https://team.slack.com/archives/D1/p${now - 3600}000000` },
-  ];
-  homeCardStore.save("default", { ...settings, sources: [slack] }, { revision: "saved", slot: "2026-11-28@19",
-    raw: { [slack]: { plugin: "slack", available: true, updatedAt: new Date().toISOString(), cards } } });
+  const expired = now - (plugin === "slack" ? 86_401 : 172_801);
+  const cards = [expired, now - 3600].map((sentAt, index) => {
+    const id = index === 0 ? "expired" : "recent";
+    return { id, title: "Message", summary: "Check the handoff", ...(plugin === "slack"
+      ? { url: `https://team.slack.com/archives/D1/p${sentAt}000000` }
+      : { url: `https://mail.google.com/mail/u/0/#inbox/${id}`, receivedAt: sentAt * 1000 }) };
+  });
+  homeCardStore.save("default", { ...settings, sources: [id] }, { revision: "saved", slot: "2026-11-28@19",
+    raw: { [id]: { plugin, available: true, updatedAt: new Date().toISOString(), cards } } });
   fixture.read.mockResolvedValue({});
   mobileHomeCards.start();
-  await vi.waitFor(() => expect(list(slack).map(card => card.id)).toEqual(["recent"]));
+  await vi.waitFor(() => expect(list(id).map(card => card.id)).toEqual(["recent"]));
   expect(fixture.read).toHaveBeenCalledTimes(1);
 });
 
@@ -207,6 +210,31 @@ it.each([undefined, "previews", "automatic"])("requires a model and clears the c
   expect(fixture.read).not.toHaveBeenCalled();
   expect(mobileHomeCards.setSettings({ ...legacy, model: settings.model }).enabled).toBe(true);
   await vi.waitFor(() => expect(fixture.generate).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ model: "test-model" })));
+});
+
+it("records why Codex used previews without saving provider output and keeps the failure after recovery", async () => {
+  const privateOutput = "Private source preview from provider stderr";
+  fixture.generate.mockRejectedValueOnce(new Error(privateOutput, { cause: 1 }));
+  mobileHomeCards.start();
+  mobileHomeCards.setSettings({ ...settings, sources: ["linear"] });
+  const stored = () => homeCardStore.load("default")!.state;
+
+  await vi.waitFor(() => expect(stored().lastPreparation).toMatchObject({ stage: "text_generation", visibleWithoutArtworkSubject: 1 }));
+  const failure = stored().lastPreparationFailure;
+  expect(failure).toMatchObject({ stage: "text_generation", reason: "process_exit", exitCode: 1,
+    startedAt: expect.any(Number), elapsedMs: expect.any(Number), model: "test-model", candidateCount: 1 });
+  expect(JSON.stringify(stored())).not.toContain(privateOutput);
+  expect(fixture.image).not.toHaveBeenCalled();
+
+  fixture.generate.mockResolvedValue(JSON.stringify({ cards: [
+    { key: 0, title: "Review the release", summary: "Check the next step.", action: "Review", artworkSubject: "a folder" },
+  ] }));
+  mobileHomeCards.setSettings({ ...settings, sources: ["linear"], enabled: false });
+  mobileHomeCards.setSettings({ ...settings, sources: ["linear"] });
+
+  await vi.waitFor(() => expect(stored().lastPreparation).toMatchObject({ stage: "complete", visibleWithoutArtworkSubject: 0 }));
+  expect(stored().lastPreparationFailure).toEqual(failure);
+  await vi.waitFor(() => expect(fixture.image).toHaveBeenCalledTimes(1));
 });
 
 it("shows the three highest ranked cards from one plugin and publishes each image as it completes", async () => {

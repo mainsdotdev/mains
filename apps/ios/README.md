@@ -47,13 +47,14 @@ In **Mains Desktop → Settings → Codex → iPhone Home Cards** or iPhone
 **Settings → Providers → Codex → Home Cards**, choose a Codex model and up to five installed,
 connected plugins, then enable preparation. Both screens edit the computer's settings.
 The catalog supports Linear, Gmail, Google Calendar, Outlook Calendar, Asana,
-GitHub, Slack, and Outlook Email.
+GitHub, Slack, Outlook Email, and Jira through the connected Atlassian plugin or MCP server.
 In iPhone **Settings → Providers → Claude Code → Home Cards**, choose a Claude model and the
-Linear, GitHub, Slack, Jira, or Google Calendar connections available to Claude
+Linear, GitHub, Slack, Jira, Gmail, or Google Calendar connections available to Claude
 Code on the paired computer. Claude cards use the connector icons bundled with
 the iPhone app. Slack surfaces recent direct messages sent to you, Jira lists
 open work assigned to you across up to three sites, and Google Calendar shows
-upcoming primary-calendar events.
+upcoming primary-calendar events. Claude Gmail uses inbox previews from the last
+48 hours and prioritizes messages that need a reply or decision.
 You can also choose the card language. The computer checks the current window
 once, starting at 06:00, 12:00, 18:00, or 22:00 in its system time zone.
 When it starts or wakes, it checks the current window. The last

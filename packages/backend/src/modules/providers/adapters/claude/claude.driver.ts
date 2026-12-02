@@ -3438,7 +3438,9 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
       const supported = request && init.capabilities?.includes("mcp_call_check_permissions_v1");
       const call: ClaudeHomeCardCall = async (target, tool, args) => {
         if (!request || !supported) throw new Error("Claude Home Cards require permission-checked MCP calls");
-        if (tool !== target.tool && tool !== target.lookupTool && tool !== target.reviewTool) throw new Error("Unsupported Home Card tool");
+        if (tool !== target.tool && tool !== target.lookupTool && tool !== target.reviewTool && tool !== target.messageTool) {
+          throw new Error("Unsupported Home Card tool");
+        }
         signal.throwIfAborted();
         const name = mcpToolWireName(target.server, tool);
         const inputs = pending.get(name) ?? new Set<Record<string, unknown>>();

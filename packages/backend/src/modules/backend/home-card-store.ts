@@ -3,6 +3,22 @@ import type { HomeCardCompletion, HomeCardFeedSettings, HomeCardImage, HomeCardP
 import { getDb } from "../../db/client";
 import { accounts, appSettings, homeCardArtwork, homeCardCompletions, homeCardFeeds } from "../../db/schema";
 
+export type HomeCardPreparationFailureStage = "model_catalog" | "text_generation" | "presentation";
+
+type HomeCardPreparationMetadata = {
+  startedAt: number;
+  elapsedMs: number;
+  model?: string;
+  candidateCount: number;
+};
+
+export type HomeCardPreparationFailure = HomeCardPreparationMetadata & {
+  stage: HomeCardPreparationFailureStage;
+  reason: "model_unavailable" | "timeout" | "binary_unavailable" | "process_exit" | "empty_output"
+    | "invalid_json" | "invalid_response" | "response_too_large" | "no_usable_cards" | "unexpected_error";
+  exitCode?: number;
+};
+
 export interface HomeCardState {
   revision: string;
   raw: MobileHomeCards;
@@ -18,6 +34,8 @@ export interface HomeCardState {
   rerank?: boolean;
   pendingSources?: HomeCardSource[];
   startupRetrySlot?: string;
+  lastPreparation?: HomeCardPreparationMetadata & { stage: "complete" | HomeCardPreparationFailureStage; visibleWithoutArtworkSubject?: number };
+  lastPreparationFailure?: HomeCardPreparationFailure;
 }
 
 export function createHomeCardStore(providerId: HomeCardProviderId) {

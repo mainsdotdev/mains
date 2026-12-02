@@ -180,6 +180,56 @@ it("reads both assigned GitHub issues and open PRs requesting the user's review"
   expect((await read())[target.id]).toMatchObject({ available: true, cards: [{ id: "1" }] });
 });
 
+it.each([false, true])("reads assigned Jira work through a direct or hosted connector (hosted=%s)", async (hosted) => {
+  const app = "atlassian-connector";
+  const lookup = hosted ? "atlassian.get_accessible_atlassian_resources" : "getAccessibleAtlassianResources";
+  const search = hosted ? "atlassian.search_jira_issues_using_jql" : "searchJiraIssuesUsingJql";
+  const cloudId = hosted ? "cloud_id" : "cloudId";
+  const maxResults = hosted ? "max_results" : "maxResults";
+  const tools = { sites: readTool(lookup, app), issues: { ...readTool(search, app), inputSchema: { type: "object",
+    properties: { [cloudId]: { type: "string" }, jql: { type: "string" }, [maxResults]: { type: "integer" }, fields: { type: "array" } },
+    required: [cloudId, "jql"],
+  } } };
+  const inventory = inventoryFor(tools);
+  const owners = hosted ? [owner("app-6a83901dde988191b3f3cefdcc19acfa", app)] : [];
+  if (!hosted) Object.assign(inventory[0], { name: "atlassian", httpOrigin: "https://mcp.atlassian.com", authStatus: "oAuth" });
+  const callable = new Set([app]);
+  const untrusted = [{ ...inventory[0], httpOrigin: `${inventory[0].httpOrigin}.example.test` }];
+  expect(connectedHomeCardTargets(untrusted, owners, callable).size).toBe(0);
+  const noLookup = [{ ...inventory[0], tools: { issues: tools.issues } }];
+  expect(connectedHomeCardTargets(noLookup, owners, callable).size).toBe(0);
+  const writeLookup = [{ ...inventory[0], tools: { ...tools, sites: readTool(lookup, app, false) } }];
+  expect(connectedHomeCardTargets(writeLookup, owners, callable).size).toBe(0);
+  const targets = connectedHomeCardTargets(inventory, owners, callable);
+  const [target] = targets.values();
+  expect(target).toMatchObject({ name: "Jira", plugin: "jira" });
+  const item = (key: string, duedate: string, category: string) => ({ key, fields: { summary: `Review ${key}`, duedate,
+    status: { name: "Open", statusCategory: { key: category } }, description: "Private issue description" } });
+  const sendRequest = vi.fn(async (method: string, input: { tool?: string; arguments?: Record<string, unknown> }) => {
+    if (method === "thread/start") return { thread: { id: "temporary" } };
+    if (method === "thread/unsubscribe") return {};
+    if (input.tool === lookup) return { content: [], structuredContent: { resources: [
+      { id: "site-a", url: "https://team.atlassian.net" }, { id: "site-b", url: "https://other.atlassian.net" },
+      { id: "untrusted", url: "https://team.atlassian.net.example.test" },
+    ] } };
+    expect(input.tool).toBe(search);
+    expect(input.arguments).toMatchObject({
+      jql: "assignee = currentUser() AND statusCategory != Done ORDER BY duedate ASC, updated DESC",
+      [maxResults]: 12, fields: ["summary", "status", "duedate"],
+    });
+    return { content: [], structuredContent: { issues: input.arguments?.[cloudId] === "site-a"
+      ? [item("APP-1", "2026-12-05", "new"), item("APP-3", "2026-12-01", "done")] : [item("APP-2", "2026-12-03", "new")] } };
+  });
+  const result = await readCodexHomeCards(async () => ({ sendRequest } as unknown as CodexAppServer),
+    async () => targets, () => true, [target.id], "refill");
+  expect(result[target.id]).toMatchObject({ available: true, plugin: "jira", cards: [
+    { id: "site-b:APP-2", summary: "Open · 2026-12-03", url: "https://other.atlassian.net/browse/APP-2" },
+    { id: "site-a:APP-1", summary: "Open · 2026-12-05", url: "https://team.atlassian.net/browse/APP-1" },
+  ] });
+  expect(sendRequest.mock.calls.filter(([method]) => method === "mcpServer/tool/call")).toHaveLength(3);
+  expect(JSON.stringify(result)).not.toContain("Private issue description");
+});
+
 it("reads Slack and Outlook Email through their installed, callable, read-only tools", async () => {
   const slack = owner("slack", "slack-app");
   const outlook = owner("outlook-email", "outlook-app");

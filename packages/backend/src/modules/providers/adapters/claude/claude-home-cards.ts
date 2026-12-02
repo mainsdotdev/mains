@@ -3,16 +3,18 @@ import type { HomeCardPlugin, HomeCardSource, HomeCardSourceOption, MobileHomeCa
 import type { HomeCardCompletionCheck } from "../../../../../shared/adapter.types";
 import { githubAssignedIssuesQuery, githubReviewRequestsQuery, homeCardPayload, homeCardResultRows,
   projectHomeCards, readGitHubHomeCards, slackHomeCardSearch, type HomeCardToolResult } from "../../../backend/mobile-home-card-source";
+import { jiraHomeCardOrigin, jiraIssueTool, jiraSiteTool, readJiraHomeCards } from "../../../backend/mobile-home-card-jira";
 import { mcpToolWireName, parseMcpUrl } from "./claude-plugin-mcp";
 
-const jiraSiteTool = "getAccessibleAtlassianResources";
 const githubReviewTool = "search_pull_requests";
-const linearPageLimit = 3;
+const gmailMessageTool = "get_message";
+const homeCardPageLimit = 3;
 const connectors = [
   { plugin: "linear", name: "Linear", origin: "https://mcp.linear.app", tool: "list_issues" },
   { plugin: "github", name: "GitHub", origin: "https://api.githubcopilot.com", tool: "search_issues" },
   { plugin: "slack", name: "Slack", origin: "https://mcp.slack.com", tool: "slack_search_public_and_private" },
-  { plugin: "jira", name: "Jira", origin: "https://mcp.atlassian.com", tool: "searchJiraIssuesUsingJql" },
+  { plugin: "jira", name: "Jira", origin: jiraHomeCardOrigin, tool: jiraIssueTool },
+  { plugin: "gmail", name: "Gmail", origin: "https://gmailmcp.googleapis.com", tool: "search_threads" },
   { plugin: "google-calendar", name: "Google Calendar", origin: "https://calendarmcp.googleapis.com", tool: "list_events" },
 ] as const satisfies ReadonlyArray<{ plugin: HomeCardPlugin; name: string; origin: string; tool: string }>;
 
@@ -38,6 +40,7 @@ export interface ClaudeHomeCardTarget extends HomeCardSourceOption {
   tool: string;
   lookupTool?: typeof jiraSiteTool;
   reviewTool?: typeof githubReviewTool;
+  messageTool?: typeof gmailMessageTool;
 }
 
 export type ClaudeHomeCardCall = (
@@ -88,6 +91,7 @@ export function connectedClaudeHomeCardTargets(statuses: readonly unknown[]): Cl
         names.get(mcpToolWireName(serverName, name)) === 1;
     };
     const reviewTool = connector.plugin === "github" && callable(githubReviewTool) ? githubReviewTool : undefined;
+    const messageTool = connector.plugin === "gmail" && callable(gmailMessageTool) ? gmailMessageTool : undefined;
     const tool = callable(connector.tool) ? connector.tool : reviewTool;
     if (!tool || (connector.plugin === "jira" && !callable(jiraSiteTool))) continue;
     const key = createHash("sha256").update(JSON.stringify([
@@ -100,6 +104,7 @@ export function connectedClaudeHomeCardTargets(statuses: readonly unknown[]): Cl
       server: server.name,
       tool,
       ...(reviewTool && { reviewTool }),
+      ...(messageTool && { messageTool }),
       ...(connector.plugin === "jira" && { lookupTool: jiraSiteTool }),
     });
   }
@@ -108,12 +113,6 @@ export function connectedClaudeHomeCardTargets(statuses: readonly unknown[]): Cl
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
-}
-
-function connectorResult(result: HomeCardToolResult) {
-  const payload = homeCardPayload(result);
-  if (result.isError || record(payload).error) throw new Error("Home Card source unavailable");
-  return payload;
 }
 
 async function readLinearHomeCards(
@@ -125,7 +124,7 @@ async function readLinearHomeCards(
   const cursors = new Set<string>();
   let cursor: string | undefined;
   let unfinished = 0;
-  for (let page = 0; page < linearPageLimit; page++) {
+  for (let page = 0; page < homeCardPageLimit; page++) {
     if (!current()) return;
     const result = await call(target, target.tool, {
       assignee: "me", limit: pageSize, includeArchived: false, orderBy: "updatedAt", ...(cursor && { cursor }),
@@ -154,74 +153,80 @@ async function readLinearHomeCards(
   return { available: true, cards: [...cards.values()] };
 }
 
-function jiraSites(payload: unknown) {
-  const outer = record(payload);
-  const data = record(outer.data);
-  const entries = Array.isArray(payload) ? payload : outer.resources ?? outer.sites ?? data.resources ?? data.sites ?? outer.data;
-  if (!Array.isArray(entries)) throw new Error("Invalid Jira site list");
-  const sites = new Map<string, URL>();
-  for (const entry of entries.slice(0, 50)) {
-    const { cloudId, id, url, scopes } = record(entry);
-    const siteId = cloudId ?? id;
-    if (typeof siteId !== "string" || !siteId || siteId.length > 100 || typeof url !== "string" || url.length > 2048) continue;
-    if (Array.isArray(scopes) && scopes.length && !scopes.some(scope => typeof scope === "string" && /jira/iu.test(scope))) continue;
-    const site = parseMcpUrl(url);
-    if (!site || site.protocol !== "https:" || site.username || site.password || site.port ||
-        (!site.hostname.endsWith(".atlassian.net") && !site.hostname.endsWith(".jira.atlassian.cloud"))) continue;
-    sites.set(siteId, site);
-    if (sites.size === 3) break;
-  }
-  return sites;
-}
-
-function jiraRows(value: unknown, depth = 0): unknown[] | undefined {
-  if (Array.isArray(value)) return value;
-  if (depth === 4) return;
-  const reply = record(value);
-  if (reply.totalCount === 0 || reply.total === 0) return [];
-  if (Array.isArray(reply.edges)) return reply.edges.slice(0, 24).map(edge => record(edge).node);
-  for (const key of ["issues", "nodes", "items", "results", "data", "searchJiraIssuesUsingJql"]) {
-    const rows = jiraRows(reply[key], depth + 1);
-    if (rows) return rows;
-  }
-  return undefined;
-}
-
-async function readJiraHomeCards(
-  target: ClaudeHomeCardTarget, call: ClaudeHomeCardCall, isCurrent: () => boolean, limit: number,
+async function readGmailHomeCards(
+  target: ClaudeHomeCardTarget, call: ClaudeHomeCardCall, current: () => boolean,
+  limit: number, now: Date, isCompleted?: HomeCardCompletionCheck,
 ) {
-  if (!target.lookupTool) throw new Error("Jira site lookup unavailable");
-  const sites = jiraSites(connectorResult(await call(target, target.lookupTool, {})));
-  if (!isCurrent()) return [];
-  const pages = await Promise.allSettled([...sites].map(async ([cloudId, site]) => {
+  const cards = new Map<string, MobileHomeCard>();
+  const cursors = new Set<string>();
+  let pageToken: string | undefined;
+  let unfinished = 0;
+  let detailBudget = limit * 2;
+  const messageTool = target.messageTool;
+  for (let page = 0; page < homeCardPageLimit; page++) {
+    if (!current()) return;
     const result = await call(target, target.tool, {
-      cloudId,
-      jql: "assignee = currentUser() AND statusCategory != Done ORDER BY duedate ASC, updated DESC",
-      maxResults: limit,
-      fields: ["summary", "status", "duedate"],
+      query: "in:inbox newer_than:2d -category:promotions -category:social",
+      view: "THREAD_VIEW_SUMMARY", pageSize: limit * 2, ...(pageToken && { pageToken }),
     });
-    const rows = jiraRows(connectorResult(result));
-    if (!rows) throw new Error("Invalid Jira work items");
-    return rows.slice(0, limit).flatMap(item => {
-      const issue = record(item);
-      if (typeof issue.key !== "string" || !/^[A-Z][A-Z0-9_]{0,39}-\d{1,16}$/iu.test(issue.key)) return [];
-      const fields = record(issue.fields);
-      const status = record(fields.status ?? issue.status);
-      if (record(status.statusCategory).key === "done" || record(status.category).key === "done") return [];
-      const due = fields.duedate ?? issue.duedate;
-      return [{
-        id: `${cloudId}:${issue.key}`,
-        title: fields.summary ?? issue.summary,
-        description: status.name,
-        due_on: typeof due === "string" && /^\d{4}-\d{2}-\d{2}$/u.test(due) ? due : undefined,
-        url: new URL("/browse/" + issue.key, site).href,
-      }];
-    });
-  }));
-  // A temporary error for one site must not clear its cards from the saved feed.
-  if (pages.some(page => page.status === "rejected")) throw new Error("Could not check Jira work items");
-  return pages.flatMap(page => page.status === "fulfilled" ? page.value : [])
-    .sort((a, b) => (a.due_on ?? "9999").localeCompare(b.due_on ?? "9999"));
+    if (!current()) return;
+    const value = homeCardPayload(result);
+    const payload = record(value);
+    if (result.isError || payload.error) {
+      if (page > 0) throw new Error("Could not read more Gmail threads");
+      projectHomeCards(target.id, { ...result, structuredContent: value }, limit, "gmail", now.getTime());
+      return { available: false, cards: [] };
+    }
+    if (!value || typeof value !== "object" || Array.isArray(value) ||
+        (payload.threads !== undefined && !Array.isArray(payload.threads))) throw new Error("Invalid Gmail search response");
+    const threads = Array.isArray(payload.threads) ? payload.threads : [];
+    const emails = [];
+    for (let offset = 0; offset < Math.min(threads.length, limit * 2); offset += 4) {
+      if (!current()) return;
+      const batch = await Promise.all(threads.slice(offset, Math.min(offset + 4, limit * 2)).map(async entry => {
+        const thread = record(entry);
+        if (typeof thread.id !== "string" || !thread.id || !Array.isArray(thread.messages)) return;
+        let message = record(thread.messages.at(-1));
+        const messageId = message.id;
+        // Some Gmail search responses omit the date, labels, snippet and link.
+        if (messageTool && detailBudget > 0 && typeof messageId === "string" && /^[A-Za-z0-9_-]{1,160}$/u.test(messageId) &&
+            (!Number.isFinite(gmailMessageTime(message)) || (!thread.viewUrl && !message.viewUrl))) {
+          detailBudget--;
+          const detail = await call(target, messageTool, { messageId, messageFormat: "MINIMAL" });
+          const payload = record(homeCardPayload(detail));
+          if (detail.isError || payload.error) throw new Error("Could not read Gmail message metadata");
+          const preview = record(payload.message ?? payload);
+          if (preview.id !== messageId || (preview.threadId != null && preview.threadId !== thread.id)) return;
+          message = { ...message, ...preview };
+        }
+        const labels = message.labelIds;
+        if (Array.isArray(labels) && (!labels.includes("INBOX") ||
+            ["SENT", "DRAFT", "TRASH", "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL"].some(label => labels.includes(label)))) return;
+        return { thread_id: thread.id, id: messageId, subject: message.subject, snippet: message.snippet,
+          display_url: thread.viewUrl ?? message.viewUrl, receivedAt: gmailMessageTime(message) };
+      }));
+      emails.push(...batch.filter(email => !!email));
+    }
+    const candidates = projectHomeCards(target.id, { content: [], structuredContent: { emails } }, limit * 2, "gmail", now.getTime());
+    for (const card of candidates) {
+      if (cards.has(card.id)) continue;
+      const done = isCompleted?.(target.id, card.id);
+      if (!done && unfinished >= limit) continue;
+      cards.set(card.id, card);
+      if (!done) unfinished++;
+    }
+    const next = payload.nextPageToken;
+    if (unfinished >= limit || typeof next !== "string" || !next || next.length > 2048 || cursors.has(next)) break;
+    cursors.add(next);
+    pageToken = next;
+  }
+  return { available: true, cards: [...cards.values()] };
+}
+
+function gmailMessageTime(message: Record<string, unknown>): number {
+  const date = message.internalDate;
+  return typeof date === "string" && /^\d{11,15}$/u.test(date) ? Number(date)
+    : typeof message.date === "string" ? Date.parse(message.date) : NaN;
 }
 
 const slackPermalink = /https:\/\/(?:[A-Za-z0-9-]+\.)*slack\.com\/archives\/[A-Za-z0-9]+\/p\d{10,24}(?:\?[^\s<>\])|]+)?(?=[\s>\])?,|]|$)/gu;
@@ -325,6 +330,11 @@ export async function readClaudeHomeCards(
         if (snapshot && current()) updates[source] = { ...snapshot, updatedAt, plugin };
         return;
       }
+      case "gmail": {
+        const snapshot = await readGmailHomeCards(target, call, current, limit, now, isCompleted);
+        if (snapshot && current()) updates[source] = { ...snapshot, updatedAt, plugin };
+        return;
+      }
       case "github": {
         const args = { sort: "updated", order: "desc", perPage: limit };
         const issues = tool === githubReviewTool ? undefined : call(target, tool, { ...args, query: githubAssignedIssuesQuery });
@@ -339,9 +349,12 @@ export async function readClaudeHomeCards(
         }));
         break;
       }
-      case "jira":
-        result = { content: [], structuredContent: { issues: await readJiraHomeCards(target, call, current, limit) } };
+      case "jira": {
+        const lookup = target.lookupTool;
+        if (!lookup) throw new Error("Jira site lookup unavailable");
+        result = await readJiraHomeCards(() => call(target, lookup, {}), args => call(target, tool, { ...args }), current, limit);
         break;
+      }
       case "google-calendar":
         result = normalizeCalendar(await call(target, tool, { pageSize: limit, orderBy: "startTime" }));
         break;

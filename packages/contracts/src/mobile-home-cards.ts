@@ -14,9 +14,9 @@ export const HOME_CARD_DISPLAY_LIMIT = 3;
 export const HOME_CARD_REFRESH_HOURS = [6, 12, 18, 22] as const;
 /** Plugin names used during Codex source discovery. */
 export const HOME_CARD_SUPPORTED_PLUGINS = [
-  "linear", "gmail", "google-calendar", "outlook-calendar", "asana", "github", "slack", "outlook-email",
+  "linear", "gmail", "google-calendar", "outlook-calendar", "asana", "github", "slack", "outlook-email", "jira",
 ] as const;
-export type HomeCardPlugin = typeof HOME_CARD_SUPPORTED_PLUGINS[number] | "jira";
+export type HomeCardPlugin = typeof HOME_CARD_SUPPORTED_PLUGINS[number];
 export const HOME_CARD_IMAGE_MAX_BYTES = 128 * 1024;
 export const HOME_CARD_IMAGE_MAX_SIDE = 256;
 
@@ -99,6 +99,8 @@ export interface MobileHomeCard {
   summary: string;
   url: string;
   contentVersion?: string;
+  /** Timestamp in Unix milliseconds for sources with short-lived candidates. */
+  receivedAt?: number;
   presentation?: HomeCardPresentation;
 }
 

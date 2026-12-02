@@ -139,7 +139,7 @@ describe("developer project chat sidebar", () => {
     setup();
     const row = screen.getByRole("button", { name: /^Fix login/ });
     fireEvent.click(within(row).getByRole("button", { name: "Chat options" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Continue with another agent" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Handoff" }));
     const target = await screen.findByRole("button", { name: "Target agent" });
     expect(screen.queryByRole("textbox", { name: "Context to send" })).toBeNull();
     expect(invoke).toHaveBeenCalledExactlyOnceWith(CHANNELS.runs.previewHandoff, ["fix"]);

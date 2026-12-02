@@ -54,7 +54,7 @@ export function RunTab({ run, isActive, isFirst, onClick, onClose, onArchive, on
   const [isHandoffOpen, setIsHandoffOpen] = useState(false);
   const closeHandoff = useCallback(() => setIsHandoffOpen(false), []);
   const canHandoff = run.mode === "developer" && !!run.workspaceId && !run.isReplica;
-  const menuWidth = canHandoff ? 220 : 140;
+  const menuWidth = 140;
   const [isRenaming, setIsRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const [dropdownPosition, setDropdownPosition] = useState({ x: 0, y: 0 });
@@ -162,7 +162,7 @@ export function RunTab({ run, isActive, isFirst, onClick, onClose, onArchive, on
           setIsHandoffOpen(true);
         }}>
           <OpenWith className="size-3.5" />
-          <span>Continue with another agent</span>
+          <span>Handoff</span>
         </DropdownMenuItem>}
         <DropdownMenuItem onClick={handleArchive}>
           <Archive className="size-3.5" />

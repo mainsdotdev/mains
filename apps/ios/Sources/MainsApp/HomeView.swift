@@ -688,6 +688,7 @@ private struct HomeCardArtwork: View {
         case "github": UIImage(named: "HomeCardPluginGitHub")
         case "slack": UIImage(named: "HomeCardPluginSlack")
         case "jira": UIImage(named: "HomeCardPluginJira")
+        case "gmail": UIImage(named: "HomeCardPluginGmail")
         case "google-calendar": UIImage(named: "HomeCardPluginGoogleCalendar")
         default: nil
         }

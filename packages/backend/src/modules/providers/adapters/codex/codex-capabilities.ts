@@ -33,7 +33,7 @@ import type { RealtimeVoiceCatalog } from "@mains/contracts/realtime";
 import { awaitResourceResult, createAsyncResourceLifecycle, type ResourceReadContext } from "../../../../runtime/async-resource-lifecycle";
 import type { McpServerStatus } from "./codex-app-server-protocol/generated/v2/McpServerStatus";
 import { discoverMcpAppEntrypoints, installedMcpAppEntrypoints, type McpAppPluginSource } from "./codex-mcp-apps";
-import { connectedHomeCardTargets } from "./codex-home-cards";
+import { connectedHomeCardTargets, isAtlassianHomeCardPlugin } from "./codex-home-cards";
 import { HOME_CARD_SUPPORTED_PLUGINS } from "@mains/contracts/mobile-home-cards";
 
 interface CodexCapabilitiesOptions {
@@ -1653,7 +1653,8 @@ export function createCodexCapabilities(
       if (installed.remoteSyncError) throw new Error(installed.remoteSyncError);
       const callable = new Set(apps.apps.filter(app => app.enabled && app.callable).map(app => app.id));
       const plugins = installed.marketplaces.flatMap(marketplace => marketplace.plugins
-        .filter(plugin => plugin.installed && plugin.enabled && HOME_CARD_SUPPORTED_PLUGINS.some(name => name === plugin.name))
+        .filter(plugin => plugin.installed && plugin.enabled &&
+          (HOME_CARD_SUPPORTED_PLUGINS.some(name => name === plugin.name) || isAtlassianHomeCardPlugin(plugin.name)))
         .map(plugin => ({ plugin, path: marketplace.path })));
       const owners: McpAppPluginSource[] = [];
       for (let offset = 0; offset < plugins.length; offset += 6) {

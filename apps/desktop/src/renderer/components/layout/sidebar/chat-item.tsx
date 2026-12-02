@@ -328,7 +328,7 @@ export function ChatItem({
           onHandoff();
         }}>
           <OpenWith className="size-3.5" />
-          <span>Continue with another agent</span>
+          <span>Handoff</span>
         </DropdownMenuItem>}
         {run.mode !== "developer" && <DropdownMenuSub
           label={
