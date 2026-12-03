@@ -52,14 +52,7 @@ export interface UpdateRunPayload {
   sessionId?: string | null;
 }
 
-export type { RunExperienceOptions } from "@mains/contracts/runs";
-
-/** Optional narrowing for callers that load a workspace's run history. */
-export interface WorkspaceRunListOptions {
-  providerId?: string;
-  mode?: ModeId;
-  limit?: number;
-}
+export type { RunExperienceOptions, WorkspaceRunListOptions } from "@mains/contracts/runs";
 
 export interface RunResponse extends BackendOwnership {
   assistantId?: string | null;
@@ -83,7 +76,7 @@ export interface RunResponse extends BackendOwnership {
   stopReason: string | null;
   sessionId: string | null;
   isArchived: boolean;
-  /** When the chat was pinned to the top of the sidebar; null when it is not. */
+  /** When the chat was pinned, or null. */
   pinnedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -476,7 +469,7 @@ export interface MoveRunToCollectionPayload {
   collectionId: string | null;
 }
 
-/** Payload for pinning a chat to the top of the sidebar, or releasing it. */
+/** Payload for pinning or unpinning a chat. */
 export interface SetRunPinnedPayload {
   runId: string;
   accountId: string;

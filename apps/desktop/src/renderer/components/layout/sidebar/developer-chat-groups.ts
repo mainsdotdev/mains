@@ -19,6 +19,7 @@ export function groupDeveloperChats(
     .flatMap((project) => { const origin = repoIdentity(project); return origin ? [[origin, project] as const] : []; }));
   const workspaceMap = new Map(workspaces.map((workspace) => [workspace.id, workspace]));
   const groups = new Map<string, DeveloperChatGroup>();
+  const pinned: RecentRun[] = [];
   const recents: RecentRun[] = [];
   const projectFor = (workspace: Workspace | undefined) => {
     const project = workspace?.projectId ? projectsById.get(workspace.projectId) : undefined;
@@ -41,11 +42,12 @@ export function groupDeveloperChats(
     const branch = workspace?.isReplica ? workspace.metadata?.lastBranch : gitStates.get(run.workspaceId ?? "")?.branch;
     if (query && ![run.title, run.goal, project?.name, workspace?.name, workspace?.rootPath, branch]
       .some((value) => value?.toLocaleLowerCase().includes(query))) continue;
+    if (run.pinnedAt != null && !run.isReplica) { pinned.push(run); continue; }
     if (!project) { recents.push(run); continue; }
     const group = groups.get(project.id) ?? { project, workspaces: workspace ? [workspace] : [], chats: [] };
     group.chats.push(run); groups.set(project.id, group);
   }
-  return { recents, groups: [...groups.values()]
+  return { pinned, recents, groups: [...groups.values()]
     .filter((group) => !query || group.chats.length || group.project.name.toLocaleLowerCase().includes(query))
     .sort((a, b) => a.project.sortOrder - b.project.sortOrder || a.project.name.localeCompare(b.project.name)) };
 }

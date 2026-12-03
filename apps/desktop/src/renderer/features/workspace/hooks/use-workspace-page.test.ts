@@ -262,6 +262,18 @@ describe("project chat sidebar", () => {
     view.unmount();
   });
 
+  it("puts pinned chats first in Workspaces without selecting them or adding them to the single-tab view", async () => {
+    const [recent, older] = conversations();
+    mocks.getByWorkspace.mockResolvedValue({ success: true, data: [recent, { ...older, pinnedAt: new Date() }] });
+    const view = workspacePage();
+    await waitFor(() => expect(view.result.current.tabRuns.map((chat) => chat.id)).toEqual([older.id, recent.id]));
+    expect(view.result.current.activeTab).toBe(recent.id);
+    expect(mocks.getByWorkspace).toHaveBeenCalledWith("ws-1", expect.objectContaining({ includePinned: true }));
+    act(() => view.store.dispatch(setDeveloperSidebarView("chats")));
+    expect(view.result.current.tabRuns.map((chat) => chat.id)).toEqual([recent.id]);
+    view.unmount();
+  });
+
   it("shows all chats in the original view and only the selected chat in the project view", async () => {
     conversations();
     const view = workspacePage("claude_code", "chats");

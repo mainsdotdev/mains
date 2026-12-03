@@ -1793,11 +1793,7 @@ export const runsService = {
     return updated;
   },
 
-  /**
-   * Pinning is a chat-sidebar affordance, so it carries the same account and
-   * mode guards as filing a chat under a collection — a developer run lives in
-   * the workspace list, which has no pinned group to be hoisted into.
-   */
+  /** Desktop Code chats share sidebar and workspace-tab pins. Paired clients pin Work and Chat. */
   async setRunPinned(payload: SetRunPinnedPayload, pairedDevice = false): Promise<RunResponse> {
     if (typeof payload?.runId !== "string" || typeof payload.pinned !== "boolean" ||
         typeof payload.accountId !== "string" || (pairedDevice && payload.accountId !== ACCOUNT_ID)) {
@@ -1809,8 +1805,8 @@ export const runsService = {
     if (run.accountId !== payload.accountId) {
       throw new Error("Run does not belong to this account");
     }
-    if (run.mode === "developer") {
-      throw new Error("Developer runs cannot be pinned");
+    if (run.mode === "developer" && (!run.workspaceId || run.isArchived || run.assistantId)) {
+      throw new Error("Only active workspace chats can be pinned in Code");
     }
     if (pairedDevice && (run.isArchived || run.assistantId || (run.mode !== "work" && run.mode !== "chat"))) {
       throw new Error("This chat cannot be pinned");

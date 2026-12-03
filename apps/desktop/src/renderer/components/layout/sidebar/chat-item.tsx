@@ -61,7 +61,6 @@ interface ChatItemProps {
   onRename: (title: string) => void;
   collections: Collection[];
   onMove: (collectionId: string | null) => void;
-  /** Pinning is available only for Work and Chat conversations. */
   isPinned?: boolean;
   onTogglePin?: () => void;
 }
@@ -85,7 +84,7 @@ export function ChatItem({
   inProject = false,
 }: ChatItemProps) {
   const isLive = (run.status === "running" || run.status === "queued") && (!run.isReplica || device?.online === true);
-  const canPin = run.mode !== "developer" && !!onTogglePin;
+  const canPin = !!onTogglePin;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [menuPosition, setMenuPosition] = useState({
     x: 0,

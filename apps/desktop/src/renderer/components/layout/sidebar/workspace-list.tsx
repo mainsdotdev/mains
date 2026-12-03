@@ -595,7 +595,7 @@ export default function WorkspacesList({
             groupKey="workspace-pinned"
             label="Pinned"
             labelWeight="medium"
-            labelTint="text-primary-700 dark:text-primary-300"
+            labelTint="text-primary-500"
             count={pinnedWorkspaces.length}
           >
             {renderSortableWorkspaces(
@@ -613,7 +613,7 @@ export default function WorkspacesList({
         // onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setIsExpanded(!isExpanded); } }}
         className={SIDEBAR_LIST_HEADER_CLASS}
       >
-        <Text as="span" size="s" tone="muted" weight="medium">
+        <Text as="span" size="s" tone="faint" weight="medium">
           Workspaces
         </Text>
         <div className="flex items-center ">

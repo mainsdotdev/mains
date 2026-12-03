@@ -61,9 +61,8 @@ export interface Run extends Partial<BackendOwnership> {
   sessionId: string | null;
   isArchived: boolean;
   /**
-   * When the chat was pinned to the top of the sidebar; null when it is not.
-   * Typed as the rest of the run's timestamps are — see `toEpochMs` in
-   * chat-item.tsx for what actually arrives over each transport.
+   * When the chat was pinned, or null. Uses the same wire timestamp as the
+   * other run dates.
    */
   pinnedAt: number | null;
   createdAt: number;

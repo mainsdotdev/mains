@@ -198,8 +198,11 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
   );
 
   const tabRuns = useMemo(() => {
-    if (!singleChatTab) return runs;
-    return runs.filter((run) => run.id === chatTabRunId);
+    if (singleChatTab) return runs.filter((run) => run.id === chatTabRunId);
+    const pinned = runs.filter((run) => run.pinnedAt != null);
+    if (!pinned.length) return runs;
+    pinned.sort((a, b) => new Date(b.pinnedAt ?? 0).getTime() - new Date(a.pinnedAt ?? 0).getTime());
+    return [...pinned, ...runs.filter((run) => run.pinnedAt == null)];
   }, [singleChatTab, runs, chatTabRunId]);
 
   // The tab is authoritative. The run hook can still retain the previous

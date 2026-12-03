@@ -10,7 +10,7 @@ import type { DashboardQuery, ProviderFilter } from "@mains/contracts/stats";
 import type { LocalImagePreviewSize } from "@mains/contracts/image-preview";
 import type { WindowAppearance } from "@mains/contracts/window-appearance";
 import { contextBridge, ipcRenderer } from "electron";
-import type { RunExperienceOptions, RunSteerPayload, RunInputStatusPayload } from "@mains/contracts/runs";
+import type { RunExperienceOptions, RunSteerPayload, RunInputStatusPayload, WorkspaceRunListOptions } from "@mains/contracts/runs";
 import type { AnswerAsyncQuestionsPayload, AnswerAsyncQuestionsResponse, DismissAsyncQuestionsPayload } from "@mains/contracts/async-questions";
 import type { CreateRealtimeConversationPayload, CreateRealtimeConversationResponse, RunRealtimeStartPayload, RunRealtimeStopPayload, RunRealtimeEvent } from "@mains/contracts/realtime";
 import type { RunPullRequestCreatedEvent } from "@mains/contracts/runs";
@@ -772,7 +772,7 @@ const api = {
       ipcRenderer.invoke(CHANNELS.runs.getByAccount, accountId, limit),
     getByWorkspace: (
       workspaceId: string,
-      options?: { providerId?: string; mode?: ModeId; limit?: number },
+      options?: WorkspaceRunListOptions,
     ) => ipcRenderer.invoke(CHANNELS.runs.getByWorkspace, workspaceId, options),
     getByStatus: (
       accountId: string,

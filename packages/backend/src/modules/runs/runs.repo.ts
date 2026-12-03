@@ -1,7 +1,7 @@
 import { getLocalBackendId } from "../../db/backend-identity";
 import { ownedHere, ownershipOf } from "../bridge";
 import { randomUUID } from "crypto";
-import { eq, desc, and, sql, asc, gt, gte, inArray, isNull, isNotNull, getTableColumns } from "drizzle-orm";
+import { eq, desc, and, or, sql, asc, gt, gte, inArray, isNull, isNotNull, getTableColumns } from "drizzle-orm";
 import { getDb } from "../../db/client";
 import { safeJsonParse } from "../../db/utils";
 import type { ReadRunHistoryContentPayload, ReadRunHistoryPayload, RunHistoryContentPage, RunHistoryCursor } from "@mains/contracts/runs";
@@ -375,12 +375,16 @@ export const runsRepo = {
     if (!options.includeArchived) conditions.push(eq(runs.isArchived, false));
     if (options.providerId) conditions.push(eq(runs.providerId, options.providerId));
     if (options.mode) conditions.push(eq(runs.mode, options.mode));
-    const rows = await db
-      .select()
-      .from(runs)
-      .where(and(...conditions))
-      .orderBy(desc(runs.createdAt))
-      .limit(options.limit ?? 100);
+    const scope = and(...conditions);
+    const limit = options.limit ?? 100;
+    const newestFirst = desc(runs.createdAt);
+    const query = db.select().from(runs);
+    const rows = options.includePinned
+      ? await query.where(and(scope, or(
+        and(ownedHere(runs.ownerBackendId), isNotNull(runs.pinnedAt)),
+        inArray(runs.id, db.select({ id: runs.id }).from(runs).where(scope).orderBy(newestFirst).limit(limit)),
+      ))).orderBy(newestFirst)
+      : await query.where(scope).orderBy(newestFirst).limit(limit);
     return rows.map(mapRunRowToResponse);
   },
 

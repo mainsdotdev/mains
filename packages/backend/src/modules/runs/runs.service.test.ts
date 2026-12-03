@@ -2259,16 +2259,26 @@ describe("runsService", () => {
       expect(pinned.collectionId).toBe("shared-project");
     });
 
-    it("rejects Developer runs", async () => {
-      createRun(db, { id: "dev-run", mode: "developer" });
+    it("pins and unpins a desktop Code chat in its workspace", async () => {
+      const workspace = createWorkspace(db);
+      createRun(db, { id: "dev-run", mode: "developer", workspaceId: workspace.id });
+      const payload = { runId: "dev-run", accountId: "default" };
 
-      await expect(
-        runsService.setRunPinned({
-          runId: "dev-run",
-          accountId: "default",
-          pinned: true,
-        }),
-      ).rejects.toThrow("Developer runs");
+      const pinned = await runsService.setRunPinned({ ...payload, pinned: true });
+      expect(pinned).toMatchObject({ workspaceId: workspace.id, pinnedAt: expect.any(Date) });
+      const unpinned = await runsService.setRunPinned({ ...payload, pinned: false });
+      expect(unpinned).toMatchObject({ workspaceId: workspace.id, pinnedAt: null });
+    });
+
+    it("keeps Code pinning unavailable for paired clients and detached chats", async () => {
+      const workspace = createWorkspace(db);
+      createRun(db, { id: "dev-run", mode: "developer", workspaceId: workspace.id });
+      createRun(db, { id: "detached", mode: "developer" });
+
+      await expect(runsService.setRunPinned({ runId: "dev-run", accountId: "default", pinned: true }, true))
+        .rejects.toThrow("This chat cannot be pinned");
+      await expect(runsService.setRunPinned({ runId: "detached", accountId: "default", pinned: true }))
+        .rejects.toThrow("Only active workspace chats can be pinned in Code");
     });
 
     it("rejects a run belonging to another account", async () => {

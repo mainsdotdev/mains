@@ -50,6 +50,7 @@ import { useBottomTerminal } from "@/hooks/use-bottom-terminal";
 import { useBrowserPanel } from "@/hooks/use-browser-panel";
 import { useMcpAppPanel } from "@/hooks/use-mcp-app-panel";
 import { useMcpAppConversation } from "../hooks/use-mcp-app-conversation";
+import { useChatActions } from "../hooks/use-chat-actions";
 import { useVoiceChatPresence } from "../hooks/use-voice-chat-presence";
 import { useActiveSpace } from "@/hooks/use-active-space";
 import { useModeConfig } from "@/hooks/use-mode-config";
@@ -165,6 +166,7 @@ function InteractiveWorkspaceProviderPage({
     selectedCollection,
   );
   const ws = useWorkspacePage(providerId, browserChatOnly);
+  const { toggleChatPin } = useChatActions();
   const changeConversationSettings = ws.setConversationSettings;
   const mcpPanel = useMcpAppPanel();
   const openMcpAppTool = mcpPanel?.openTool;
@@ -473,6 +475,7 @@ function InteractiveWorkspaceProviderPage({
           onSelectEditorTab={ws.handleSelectEditorTab}
           onSelectRunTab={ws.handleSelectRunTab}
           onCloseTab={ws.handleCloseTab}
+          onToggleRunPin={toggleChatPin}
           onRenameRun={ws.handleRenameRun}
           onNewRun={ws.handleNewRun}
           onSelectIssueTab={ws.handleSelectIssueTab}
@@ -506,6 +509,7 @@ function InteractiveWorkspaceProviderPage({
       ws.handleSelectEditorTab,
       ws.handleSelectRunTab,
       ws.handleCloseTab,
+      toggleChatPin,
       ws.handleRenameRun,
       ws.handleNewRun,
       ws.handleSelectIssueTab,
@@ -529,6 +533,7 @@ function InteractiveWorkspaceProviderPage({
     openNoteTabs: ws.openNoteTabs,
     reviewTabOpen: ws.reviewTabOpen,
     runs: ws.tabRuns,
+    pinnedRunsFirst: !ws.useProjectChats,
     showNewRunTab: ws.showNewRunTab,
   });
 

@@ -61,7 +61,7 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
   const [shownByProject, setShownByProject] = useState<Record<string, number>>({});
   const { data: chats, isLoading, isFetching, error, refetch } = useRecentChats({ limit });
   const { data: bridgeStatus } = useBridgeStatus();
-  const { renameChat, archiveChat, deleteChat } = useChatActions();
+  const { renameChat, archiveChat, deleteChat, toggleChatPin } = useChatActions();
   const [handoffRunId, setHandoffRunId] = useState<string | null>(null);
   const closeHandoff = useCallback(() => setHandoffRunId(null), []);
   const [deleteTarget, setDeleteTarget] = useState<RecentRun | null>(null);
@@ -108,12 +108,21 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
       onSelect={() => void jumpToRun(run)} onRename={(title) => void renameChat(run, title)}
       onHandoff={run.workspaceId && !run.isReplica ? () => setHandoffRunId(run.id) : undefined}
       onArchive={() => void archiveChat(run)} onDelete={() => setDeleteTarget(run)}
+      isPinned={run.pinnedAt != null} onTogglePin={() => void toggleChatPin(run)}
       collections={[]} onMove={() => {}} />;
   };
 
   return <div className={SIDEBAR_LIST_CLASS}>
+    {!loading && placement.pinned.length > 0 && (
+      <div className="mb-2">
+        <SidebarGroupSection groupKey="code-chats-pinned" label="Pinned" labelWeight="medium"
+          labelTint="text-primary-500" count={placement.pinned.length}>
+          <div className={SIDEBAR_PROJECT_ITEMS_CLASS}>{placement.pinned.map((run) => renderChat(run))}</div>
+        </SidebarGroupSection>
+      </div>
+    )}
     <div className={SIDEBAR_LIST_HEADER_CLASS}>
-      <Text as="span" size="s" tone="muted" weight="medium">Projects</Text>
+      <Text as="span" size="s" tone="faint" weight="medium" className="text-primary-500">Projects</Text>
       <div className="-mr-1"><WorkspaceGroupDropdown grouping="project" onGroupingChange={() => {}}
         sources={sources} onSourceVisibleChange={(source, visible) => dispatch(setWorkspaceListSourceVisible({ source, visible }))} /></div>
     </div>
@@ -145,7 +154,7 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
         } : undefined}>
         <div className={SIDEBAR_PROJECT_ITEMS_CLASS}>
           {projectChats.slice(0, shown).map((run) => renderChat(run, true))}
-          {!projectChats.length && <div className={`flex items-center ${SIDEBAR_PROJECT_CHILD_ROW_CLASS}`}><Text as="span" size="xxs" tone="muted">No chats</Text></div>}
+          {!projectChats.length && <div className={`flex items-center ${SIDEBAR_PROJECT_CHILD_ROW_CLASS}`}><Text as="span" size="xs" tone="muted">No chats</Text></div>}
           {projectChats.length > shown && <Button onClick={() => setShownByProject((previous) => ({ ...previous,
             [project.id]: shown + PROJECT_ROWS }))} className={`${SIDEBAR_PROJECT_CHILD_ROW_CLASS} block w-full text-left text-s dark:text-primary-400 text-primary-500`}>Show more</Button>}
         </div>
@@ -154,7 +163,7 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
     {placement.recents.length > 0 && <SidebarGroupSection groupKey="code-chats-recents" label="Recents" labelWeight="medium" labelTint="text-primary-700 dark:text-primary-300" count={placement.recents.length}>
       <div className={`${SIDEBAR_PROJECT_ITEMS_CLASS} mt-2`}>{placement.recents.map((run) => renderChat(run))}</div>
     </SidebarGroupSection>}
-    {!error && !projectsError && !placement.groups.length && !placement.recents.length &&
+    {!error && !projectsError && !placement.groups.length && !placement.recents.length && !placement.pinned.length &&
       <Text size="xs" tone="subtle" className="px-2 py-3">{searchQuery.trim() ? "No matching chats" : "No projects yet"}</Text>}
     </>}
     {chats && chats.length >= limit && <Button disabled={isFetching} onClick={() => setLimit((value) => value + PAGE_SIZE)}

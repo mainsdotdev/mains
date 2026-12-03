@@ -36,6 +36,14 @@ export interface RunExperienceOptions {
   limit?: number;
 }
 
+export interface WorkspaceRunListOptions {
+  providerId?: string;
+  mode?: ModeId;
+  limit?: number;
+  /** Include owned pins beyond the recent history covered by the limit. */
+  includePinned?: boolean;
+}
+
 /** Chronological position; artifacts precede tools when timestamps tie. */
 export interface RunHistoryCursor {
   timestamp: number;

@@ -12,7 +12,7 @@ import { baseApi } from "@/lib/redux/api/baseApi";
 import workspaceReducer from "@/lib/redux/slices/workspaceSlice";
 import appSettingsReducer from "@/lib/redux/slices/appSettingsSlice";
 
-const state = vi.hoisted(() => ({ projects: [] as Project[], chats: [] as RecentRun[], jump: vi.fn(), refetch: vi.fn(), createWorkspace: vi.fn() }));
+const state = vi.hoisted(() => ({ projects: [] as Project[], chats: [] as RecentRun[], jump: vi.fn(), refetch: vi.fn(), createWorkspace: vi.fn(), toggleChatPin: vi.fn() }));
 vi.mock("@/lib/redux/api", () => ({
   useListProjectsQuery: () => ({ data: state.projects }),
   useGetAccountQuery: () => ({ data: { id: "account" } }),
@@ -22,7 +22,7 @@ vi.mock("./use-recent-chats", () => ({ useRecentChats: () => ({ data: state.chat
 vi.mock("@/hooks/use-active-space", () => ({ useActiveSpace: () => ({ activeSpaceId: "codex-space", activeSpace: { id: "codex-space", providerId: "codex" } }) }));
 vi.mock("@/features/workspace/hooks/use-jump-to-run", () => ({ useJumpToRun: () => state.jump }));
 vi.mock("@/features/workspace/hooks/use-chat-actions", () => ({ useChatActions: () => ({
-  renameChat: vi.fn(), toggleChatPin: vi.fn(), archiveChat: vi.fn(), deleteChat: vi.fn(),
+  renameChat: vi.fn(), toggleChatPin: state.toggleChatPin, archiveChat: vi.fn(), deleteChat: vi.fn(),
 }) }));
 vi.mock("@/features/bridge/hooks/use-bridge", () => ({ useBridgeStatus: () => ({}) }));
 import { DeveloperChatList } from "./developer-chat-list";
@@ -40,6 +40,7 @@ beforeEach(() => {
   state.projects = [{ id: "mains", name: "mains", rootPath: "/repo", icon: null, sortOrder: 0, isArchived: false } as Project];
   state.chats = [makeChat("review", "Review changes", "local"), makeChat("fix", "Fix login", "tree")];
   state.jump.mockReset();
+  state.toggleChatPin.mockReset();
   state.createWorkspace.mockReset().mockReturnValue({ unwrap: async () => ({ ...worktree, id: "created-tree" }) });
   Element.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal("requestAnimationFrame", () => 1);
@@ -70,13 +71,23 @@ function setup(searchQuery = "") {
 }
 
 describe("developer project chat sidebar", () => {
-  it("keeps legacy pinned chats under their project without pin controls or a Pinned group", () => {
+  it("shows a pinned chat once above the projects and returns it to its project when unpinned", () => {
     state.chats[0].pinnedAt = Date.now();
-    setup();
+    const { updateWorkspaces } = setup();
+    const header = screen.getByRole("button", { name: "Pinned" });
+    const pinned = document.getElementById(header.getAttribute("aria-controls")!)!;
+    const row = within(pinned).getByRole("button", { name: /^Review changes/ });
     const group = screen.getByText("mains").parentElement!.parentElement!;
+    expect(within(group).queryByRole("button", { name: /^Review changes/ })).toBeNull();
+    fireEvent.click(row);
+    expect(state.jump).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "review", workspaceId: "local" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Unpin chat" }));
+    expect(state.toggleChatPin).toHaveBeenCalledExactlyOnceWith(state.chats[0]);
+
+    state.chats = [{ ...state.chats[0], pinnedAt: null }, state.chats[1]];
+    updateWorkspaces([local, worktree]);
     expect(within(group).getByRole("button", { name: /^Review changes/ })).toBeTruthy();
-    expect(screen.queryByText("Pinned")).toBeNull();
-    expect(screen.queryByRole("button", { name: /^(Unpin|Pin) chat$/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pinned" })).toBeNull();
   });
 
   it("renders chat titles directly under the project, marks worktrees, and opens the owning chat", () => {
