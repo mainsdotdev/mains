@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { MAX_MATE_SKILLS, type Assistant, type AssistantSkill, type AssistantSkillDraft } from "@mains/contracts/assistants";
 import { Button, Input, Modal, ModalHeader, Select, Textarea } from "@/components/ui";
-import { ChevronLeft, Import, Maximize, Minimize, Plus, Skill, Sparkles, Warning } from "@/components/ui/icons";
+import { ChevronLeft, Import, Maximize, Minimize, Plus, Sparkles, Warning } from "@/components/ui/icons";
 import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion";
 import { useAssistantSkillCatalogQuery, useGenerateAssistantSkillMutation, useSaveAssistantSkillMutation, useUpdateAssistantProfileMutation } from "@/lib/redux/api/assistantsApi";
 import { errorText } from "../lib/assistant-ui";
@@ -197,7 +197,7 @@ export function AssistantSkillsFields({ assistant, selectedIds, editingProfile, 
                   disabled={busy || full} onChange={id => { if (id) changeSelection([...localSelection, id]); }}
                   options={choices.map(skill => ({
                     value: skill.id, label: skill.name, description: skill.description,
-                    icon: <Skill aria-hidden="true" className="mr-1 size-4 shrink-0 text-primary-500" />,
+                    icon: <Sparkles aria-hidden="true" className="mr-1 size-4 shrink-0 text-primary-500" />,
                   }))}
                   emptyMessage={catalog.isFetching ? "Loading skills…" : "No additional skills"} />
               </div>
@@ -245,7 +245,7 @@ export function AssistantSkillsFields({ assistant, selectedIds, editingProfile, 
             {activeSkills.length > 0 ? <AssistantSkillList skills={activeSkills} disabled={busy} onRemove={canManage ? removeSkill : undefined} />
               : (!draft || !canManage) && <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-primary-950/10 px-4 py-4 text-center dark:border-primary/12">
                 <div className="grid size-9 place-items-center rounded-full bg-primary-950/6 text-primary-600 dark:bg-primary/8 dark:text-primary-300">
-                  <Skill aria-hidden="true" className="size-5" />
+                  <Sparkles aria-hidden="true" className="size-5" />
                 </div>
                 <p className="font-medium">{hasUnavailable ? "No active skills" : "No skills assigned"}</p>
                 {canManage && !showNewSkill && <Button variant="secondary" disabled={busy || full} leftIcon={<Sparkles aria-hidden="true" className="size-3.5" />}

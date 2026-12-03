@@ -76,10 +76,10 @@ export function AssistantRuntimeFields({ assistant, draft, canManageSkills, disa
           <Select size="sm" aria-label="Mate approval policy" value={settings.codexApprovalMode ?? ""}
             placeholder={approvalLabel} disabled={disabled || !permissions.currentData || !!permissions.error}
             options={[
-              ...(!allowedApprovals || allowedApprovals.includes(providerApproval) ? [{ value: "", label: `Use provider setting (${approvalLabelFor(providerApproval)})` }] : []),
+              ...(!allowedApprovals || allowedApprovals.includes(providerApproval) ? [{ value: "", label: `Use provider settings (${approvalLabelFor(providerApproval)})` }] : []),
               ...approvalOptions.filter(option => !allowedApprovals || allowedApprovals.includes(option.value)),
             ]} onChange={value => onChange({ codexApprovalMode: approvalOptions.find(option => option.value === value)?.value ?? null })} />
-        </div> : <span>{approvalLabel}{settings.codexApprovalMode === null ? " · Provider setting" : ""}</span>}
+        </div> : <span>{approvalLabel}{settings.codexApprovalMode === null ? " · Provider settings" : ""}</span>}
       </div>}
       {draft && !!permissions.error && <div className="flex items-center justify-between gap-2 text-xs">
         <span role="status">Couldn’t load Codex permissions.</span>

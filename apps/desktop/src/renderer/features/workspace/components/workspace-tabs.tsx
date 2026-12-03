@@ -182,6 +182,7 @@ export function WorkspaceTabs({
 
   return (
     <TabStrip activeKey={activeTab}
+      className={showConversationTabs ? "mr-6" : undefined}
       role={showConversationTabs ? undefined : "tablist"}
       aria-label={showConversationTabs ? undefined : "Workspace tabs"}
       createAction={showConversationTabs &&

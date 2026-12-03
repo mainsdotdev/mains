@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { AssistantSkill } from "@mains/contracts/assistants";
 import { Button } from "@/components/ui";
-import { Close, Skill } from "@/components/ui/icons";
+import { Close, Sparkles } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 
 type SkillListProps = {
@@ -41,7 +41,7 @@ export function AssistantSkillList({ skills, disabled, onRemove, unavailable = f
       unavailable ? "bg-primary-950/3 dark:bg-primary/4" : "bg-primary-950/5 dark:bg-primary/7",
     )}>
       <span className="grid size-8 shrink-0 place-items-center rounded-[10px] bg-primary-950/6 text-primary-600 dark:bg-primary/9 dark:text-primary-300">
-        <Skill aria-hidden="true" className="size-4" />
+        <Sparkles aria-hidden="true" className="size-4" />
       </span>
       <div className="min-w-0 flex-1">
         <p title={skill.name} className="truncate font-medium leading-5">{skill.name}</p>

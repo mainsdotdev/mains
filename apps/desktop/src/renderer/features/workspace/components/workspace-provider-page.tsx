@@ -1,5 +1,5 @@
 import { getTransport } from "@/lib/transport";
-import { GLASS_EFFECTS_OFF_CLASS } from "@/lib/app-themes";
+import { useBrowserChatPublisher } from "@/hooks/use-browser-chat-publisher";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "@/components/ui";
@@ -73,7 +73,6 @@ import { serializeAttachments } from "@/features/workspace/lib/run-helpers";
 import { addComposerUploads } from "@/features/workspace/lib/composer-uploads";
 import { deserializeBrowserChatUploads } from "@/features/workspace/lib/upload-bridge";
 import type { UploadedFile } from "@/components/ui";
-import type { BrowserChatUpload } from "../../../../shared/browser-chat-window";
 import { getTransientUploadsForOwner } from "@/features/workspace/hooks/use-transient-uploads";
 import { runOwnerKey } from "../../../../shared/ui-state-keys";
 import type { ConversationQueue } from "@/lib/redux/slices/runQueueSlice";
@@ -229,11 +228,6 @@ function InteractiveWorkspaceProviderPage({
   const uploadRevisionRef = useRef(0);
   const browserQueueSubmitRef = useRef(false);
   const [browserQueueSubmitting, setBrowserQueueSubmitting] = useState(false);
-  const [uploadSnapshot, setUploadSnapshot] = useState<{
-    ownerKey: string;
-    version: number;
-    uploads: BrowserChatUpload[];
-  }>({ ownerKey: "", version: 0, uploads: [] });
   const composerQueue = ws.runQueue?.queue;
   const [queueSnapshot, setQueueSnapshot] = useState<{ source: ConversationQueue; display: ConversationQueue } | null>(null);
 
@@ -246,62 +240,35 @@ function InteractiveWorkspaceProviderPage({
     return () => { active = false; };
   }, [browserChatOnly, nativeOverlay, browserExpanded, composerQueue]);
 
-  useEffect(() => {
-    if (browserChatOnly) return;
-    let active = true;
-    void serializeAttachments(ws.uploadedFiles).then((uploads) => {
-      if (active) {
-        setUploadSnapshot((previous) => ({
-          ownerKey: browserOwnerKey,
-          version: previous.version + 1,
-          uploads,
-        }));
-      }
-    }).catch(() => { /* Keep the current attachments when a file cannot be read. */ });
-    return () => { active = false; };
-  }, [browserChatOnly, browserOwnerKey, ws.uploadedFiles]);
-
   // The primary renderer owns the selected run, draft, and presentation mode.
   // The child window runs the same workspace UI against the same backend, with
   // these small UI-only values kept in step through local Electron IPC.
-  useEffect(() => {
+  const browserChatContext = useMemo(() => {
     if (browserChatOnly || !nativeOverlay || !browserExpanded ||
-      !activeSpace || activeSpace.providerId !== providerId) return;
-    const publish = () => {
-      void window.api.browserChat.publishContext({
-        route: location.pathname,
-        activeTab: chatActiveTab,
-        activeSpace,
-        providerId,
-        ownerKey: browserOwnerKey,
-        mode: browserChatMode,
-        draft: chatDraft,
-        selectedModel: chatSelectedModel,
-        conversationSettings: ws.conversationSettingsReady ? ws.conversationSettings : undefined,
-        additionalDirectories: ws.additionalDirectories,
-        selectedCollectionId,
-        contextItems: chatContextItems,
-        uploadsVersion: uploadSnapshot.version,
-        uploads: uploadSnapshot.ownerKey === browserOwnerKey ? uploadSnapshot.uploads : [],
-        runQueue: queueSnapshot && queueSnapshot.source === composerQueue ? queueSnapshot.display : composerQueue,
-        draftRevision: composerQueue?.draftRevision,
-        dark: document.documentElement.classList.contains("dark"),
-        glassEffects: !document.documentElement.classList.contains(GLASS_EFFECTS_OFF_CLASS),
-        themeCss: document.getElementById("mains-app-theme")?.textContent ?? "",
-        rootStyle: document.documentElement.style.cssText,
-      });
+      !activeSpace || activeSpace.providerId !== providerId) return null;
+    return {
+      route: location.pathname,
+      activeTab: chatActiveTab,
+      activeSpace,
+      providerId,
+      ownerKey: browserOwnerKey,
+      mode: browserChatMode,
+      draft: chatDraft,
+      selectedModel: chatSelectedModel,
+      conversationSettings: ws.conversationSettingsReady ? ws.conversationSettings : undefined,
+      additionalDirectories: ws.additionalDirectories,
+      selectedCollectionId,
+      contextItems: chatContextItems,
+      runQueue: queueSnapshot && queueSnapshot.source === composerQueue ? queueSnapshot.display : composerQueue,
+      draftRevision: composerQueue?.draftRevision,
     };
-    publish();
-    const observer = new MutationObserver(publish);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style"] });
-    observer.observe(document.head, { childList: true, subtree: true, characterData: true });
-    return () => observer.disconnect();
   }, [
     browserChatOnly, nativeOverlay, browserExpanded,
     browserOwnerKey, browserChatMode, location.pathname,
     chatActiveTab, chatDraft, chatSelectedModel, chatContextItems,
-    activeSpace, providerId, selectedCollectionId, uploadSnapshot, composerQueue, queueSnapshot, ws.additionalDirectories, ws.conversationSettings, ws.conversationSettingsReady,
+    activeSpace, providerId, selectedCollectionId, composerQueue, queueSnapshot, ws.additionalDirectories, ws.conversationSettings, ws.conversationSettingsReady,
   ]);
+  useBrowserChatPublisher(browserChatContext, ws.uploadedFiles);
 
   useEffect(() => {
     if (browserChatOnly || !nativeOverlay) return;

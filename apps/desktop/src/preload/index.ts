@@ -1276,7 +1276,7 @@ const api = {
   browserChat: {
     updateWindow: (state: BrowserChatWindowState) =>
       ipcRenderer.invoke(CHANNELS.browser.chatUpdateWindow, state),
-    publishContext: (context: BrowserChatContext) =>
+    publishContext: (context: BrowserChatContext | null) =>
       ipcRenderer.invoke(CHANNELS.browser.chatPublishContext, context),
     getContext: () => ipcRenderer.invoke(CHANNELS.browser.chatGetContext),
     postAction: (action: BrowserChatAction) =>
@@ -1285,8 +1285,8 @@ const api = {
       ipcRenderer.invoke(CHANNELS.browser.chatSetInteractive, interactive),
     setOverlayInteractive: (interactive: boolean) =>
       ipcRenderer.invoke(CHANNELS.browser.chatSetOverlayInteractive, interactive),
-    onContext: (callback: (context: BrowserChatContext) => void) => {
-      const listener = (_event: unknown, context: BrowserChatContext) => callback(context);
+    onContext: (callback: (context: BrowserChatContext | null) => void) => {
+      const listener = (_event: unknown, context: BrowserChatContext | null) => callback(context);
       ipcRenderer.on(CHANNELS.browser.chatContext, listener);
       return () => { ipcRenderer.removeListener(CHANNELS.browser.chatContext, listener); };
     },

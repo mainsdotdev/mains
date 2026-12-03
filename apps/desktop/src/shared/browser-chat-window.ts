@@ -3,6 +3,7 @@ import type { FloatingChatMode } from "./floating-chat";
 import type { McpAppToolOpen } from "@mains/contracts/mcp-apps";
 import type { PreviewHtmlAppPayload } from "@mains/contracts/html-apps";
 import type { ConversationSettings, SettingsChangeSource } from "@mains/contracts/run-settings";
+import type { Assistant, AssistantWelcome } from "@mains/contracts/assistants";
 
 export interface BrowserChatUpload {
   name: string;
@@ -19,19 +20,12 @@ export interface BrowserChatWindowState {
   card: { x: number; y: number; width: number; height: number };
 }
 
-export interface BrowserChatContext {
+interface BrowserChatSurface {
   route: string;
-  activeTab: string;
-  /** Authoritative Space from the main renderer; the child has a separate query cache. */
-  activeSpace: Space;
-  providerId: string;
   ownerKey: string;
   mode: FloatingChatMode;
   draft: string;
-  selectedModel: string;
-  conversationSettings?: ConversationSettings;
-  additionalDirectories?: string[];
-  selectedCollectionId: string | null;
+  draftRevision?: number;
   /** Matches the parent renderer's theme without a second persistent writer. */
   dark: boolean;
   glassEffects?: boolean;
@@ -40,12 +34,42 @@ export interface BrowserChatContext {
   contextItems: unknown[];
   uploadsVersion: number;
   uploads: BrowserChatUpload[];
+}
+
+export interface WorkspaceBrowserChatContext extends BrowserChatSurface {
+  assistant?: never;
+  activeTab: string;
+  /** Authoritative Space from the main renderer; the child has a separate query cache. */
+  activeSpace: Space;
+  providerId: string;
+  selectedModel: string;
+  conversationSettings?: ConversationSettings;
+  additionalDirectories?: string[];
+  selectedCollectionId: string | null;
   /** Mirrored display state; the parent alone owns queue execution and files. */
   runQueue?: unknown;
-  draftRevision?: number;
+}
+
+export interface AssistantBrowserChatContext extends BrowserChatSurface {
+  route: "/assistants";
+  assistant: Assistant;
+  selectedRunId: string | null;
+  welcome?: AssistantWelcome;
+  submitting: boolean;
+  pendingMessage: string | null;
+  failure: string;
+}
+
+export type BrowserChatContext = WorkspaceBrowserChatContext | AssistantBrowserChatContext;
+
+export interface AssistantBrowserChatInput {
+  draft: string;
+  items: unknown[];
 }
 
 export type BrowserChatAction =
+  | ({ type: "assistantSubmit"; ownerKey: string } & AssistantBrowserChatInput)
+  | { type: "assistantPanel"; ownerKey: string; tab: "profile" | "chats" }
   | { type: "queueReorder"; ownerKey: string; orderedIds: string[] }
   | { type: "queueSubmit"; ownerKey: string; draft: string; items: unknown[]; uploads: BrowserChatUpload[]; model?: string; conversationSettings?: ConversationSettings; additionalDirectories?: string[]; editingId?: string }
   | { type: "queueAction"; ownerKey: string; action: "steer" | "edit" | "remove" | "cancelEdit" | "resume" | "queueMode" | "steerMode" | "stop"; id?: string }

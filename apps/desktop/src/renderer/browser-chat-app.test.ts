@@ -3,7 +3,8 @@
 import { createElement } from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { BrowserChatContext } from "../shared/browser-chat-window";
+import type { AssistantBrowserChatContext, BrowserChatContext, WorkspaceBrowserChatContext } from "../shared/browser-chat-window";
+import type { Assistant } from "@mains/contracts/assistants";
 import type { Space } from "../shared/space";
 import { useActiveSpace } from "@/hooks/use-active-space";
 import { useMcpAppToolOpener } from "@/hooks/use-mcp-app-tool-opener";
@@ -44,6 +45,10 @@ vi.mock("@/features/workspace/components/workspace-provider-page", () => ({
       createElement("button", { onClick: () => openTool?.(appResult, true) }, "New app result"));
   },
 }));
+vi.mock("@/features/assistants/components/assistant-chat", () => ({
+  AssistantChat: ({ assistant, selectedRunId, onOpenChats }: { assistant: Assistant; selectedRunId: string | null; onOpenChats(): void }) =>
+    createElement("button", { onClick: onOpenChats }, `${assistant.name} / ${selectedRunId ?? "new"}`),
+}));
 
 import BrowserChatApp from "./browser-chat-app";
 
@@ -67,7 +72,7 @@ function space(id: string, providerId: Space["providerId"]): Space {
   };
 }
 
-function context(activeSpace: Space): BrowserChatContext {
+function context(activeSpace: Space): WorkspaceBrowserChatContext {
   return {
     route: "/code",
     activeTab: "new-run",
@@ -88,6 +93,28 @@ function context(activeSpace: Space): BrowserChatContext {
 }
 
 describe("browser chat Space sync", () => {
+  it("switches from Code to the selected Mate conversation, then releases the closed Mate chat", () => {
+    let onContext!: (next: BrowserChatContext | null) => void;
+    const postAction = vi.fn();
+    vi.stubGlobal("api", { browserChat: {
+      onContext: (callback: typeof onContext) => { onContext = callback; return vi.fn(); },
+      getContext: async () => ({ success: true, data: null }), setInteractive: vi.fn(), postAction,
+    } });
+    try {
+      render(createElement(BrowserChatApp));
+      act(() => onContext(context(space("space-codex", "codex"))));
+      expect(screen.getByTestId("child-space")).toBeTruthy();
+      const mate: AssistantBrowserChatContext = { route: "/assistants", assistant: { id: "mate", name: "Release", providerId: "claude_code" } as Assistant,
+        selectedRunId: "release-run", ownerKey: "release-owner", draft: "", mode: "details", dark: false, rootStyle: "", themeCss: "",
+        contextItems: [], uploads: [], uploadsVersion: 0, submitting: false, pendingMessage: null, failure: "" };
+      act(() => onContext(mate));
+      expect(screen.queryByTestId("child-space")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Release / release-run" }));
+      expect(postAction).toHaveBeenCalledWith({ type: "assistantPanel", ownerKey: "release-owner", tab: "chats" });
+      act(() => onContext(null));
+      expect(screen.queryByRole("button")).toBeNull();
+    } finally { cleanup(); vi.unstubAllGlobals(); }
+  });
   it("routes both transcript clicks and newly completed apps to the main renderer", () => {
     let onContext: ((next: BrowserChatContext) => void) | undefined;
     const postAction = vi.fn();

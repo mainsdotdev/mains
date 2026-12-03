@@ -28,22 +28,34 @@ function validWindowState(value: unknown): value is BrowserChatWindowState {
 function validContext(value: unknown): value is BrowserChatContext {
   if (!value || typeof value !== "object") return false;
   const context = value as Record<string, unknown>;
-  const space = context.activeSpace as Record<string, unknown> | null;
-  return (
-    ["route", "activeTab", "providerId", "ownerKey", "draft", "selectedModel", "themeCss", "rootStyle"].every(
+  const surfaceValid =
+    ["route", "ownerKey", "draft", "themeCss", "rootStyle"].every(
       (key) => typeof context[key] === "string",
     ) &&
     Array.isArray(context.contextItems) &&
     Array.isArray(context.uploads) &&
     typeof context.uploadsVersion === "number" && Number.isFinite(context.uploadsVersion) &&
     (context.mode === "details" || context.mode === "input" || context.mode === "icon") &&
+    typeof context.dark === "boolean" &&
+    (context.glassEffects === undefined || typeof context.glassEffects === "boolean");
+  if (!surfaceValid) return false;
+  if (context.assistant !== undefined) {
+    const assistant = context.assistant as Record<string, unknown> | null;
+    return context.route === "/assistants" && !!assistant &&
+      ["id", "accountId", "name", "providerId", "model"].every(key => typeof assistant[key] === "string") &&
+      conversationSettingsFrom({ conversationSettings: assistant.conversationSettings }) !== null &&
+      (context.selectedRunId === null || typeof context.selectedRunId === "string") &&
+      (context.pendingMessage === null || typeof context.pendingMessage === "string") &&
+      typeof context.submitting === "boolean" && typeof context.failure === "string";
+  }
+  const space = context.activeSpace as Record<string, unknown> | null;
+  return (
+    ["activeTab", "providerId", "selectedModel"].every(key => typeof context[key] === "string") &&
     (context.selectedCollectionId === null || typeof context.selectedCollectionId === "string") &&
     !!space && typeof space === "object" &&
     typeof space.id === "string" && space.id.length > 0 &&
     space.providerId === context.providerId &&
-    isModeId(space.mode) &&
-    typeof context.dark === "boolean" &&
-    (context.glassEffects === undefined || typeof context.glassEffects === "boolean")
+    isModeId(space.mode)
   );
 }
 
@@ -52,6 +64,8 @@ function validAction(value: unknown): value is BrowserChatAction {
   const action = value as Record<string, unknown>;
   const validSource = action.source === undefined || action.source === "user" || action.source === "automatic";
   switch (action.type) {
+    case "assistantSubmit": return typeof action.ownerKey === "string" && typeof action.draft === "string" && Array.isArray(action.items);
+    case "assistantPanel": return typeof action.ownerKey === "string" && (action.tab === "profile" || action.tab === "chats");
     case "queueReorder": return typeof action.ownerKey === "string" && Array.isArray(action.orderedIds) &&
       action.orderedIds.every((id) => typeof id === "string" && id.length > 0) && new Set(action.orderedIds).size === action.orderedIds.length;
     case "queueSubmit": return typeof action.ownerKey === "string" && typeof action.draft === "string" &&
@@ -299,7 +313,7 @@ export const browserChatWindow = {
     this._syncVisibility();
   },
 
-  publish(context: BrowserChatContext) {
+  publish(context: BrowserChatContext | null) {
     this.context = context;
     const child = this.window;
     if (child && !child.isDestroyed() && !child.webContents.isLoading()) {
@@ -358,7 +372,7 @@ export function registerBrowserChatWindowIpc() {
     return ok(null);
   });
   ipcMain.handle(CHANNELS.browser.chatPublishContext, (event, context: unknown) => {
-    if (event.sender !== getMainWindow()?.webContents || !validContext(context)) return fail("Invalid browser chat context");
+    if (event.sender !== getMainWindow()?.webContents || (context !== null && !validContext(context))) return fail("Invalid browser chat context");
     browserChatWindow.publish(context);
     return ok(null);
   });

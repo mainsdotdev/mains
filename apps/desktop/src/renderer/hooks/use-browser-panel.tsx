@@ -161,7 +161,7 @@ export function useBrowserPanel(): BrowserPanelContextValue {
   return ctx;
 }
 
-/** The floating native window reuses the regular workspace chat in its own renderer. */
+/** The floating native window reuses the selected conversation in its own renderer. */
 export function BrowserChatWindowProvider({
   context,
   children,
@@ -177,6 +177,7 @@ export function BrowserChatWindowProvider({
     const result = await window.api.browserChat.postAction({ type: "openHtmlApp", ownerKey: context.ownerKey, app });
     if (!result.success) throw new Error(result.error);
   }, [context.ownerKey]);
+  const directories = context.assistant ? undefined : context.additionalDirectories;
   const value = useMemo<BrowserPanelContextValue>(() => ({
     isOpen: true,
     isExpanded: true,
@@ -187,7 +188,7 @@ export function BrowserChatWindowProvider({
     nativeOverlay: true,
     ownerKey: context.ownerKey,
     tabOwnerKey: context.ownerKey,
-    composerDirectories: context.additionalDirectories,
+    composerDirectories: directories,
     open: () => {},
     newTab: async () => {},
     openUrl: async () => {},
@@ -199,6 +200,6 @@ export function BrowserChatWindowProvider({
     setChatMode,
     setChatVisible: () => {},
     setChatHost,
-  }), [chatHost, context.ownerKey, context.mode, context.additionalDirectories, setChatMode, openHtmlAppPreview]);
+  }), [chatHost, context.ownerKey, context.mode, directories, setChatMode, openHtmlAppPreview]);
   return <BrowserPanelContext.Provider value={value}>{children}</BrowserPanelContext.Provider>;
 }
