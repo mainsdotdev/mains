@@ -1,16 +1,19 @@
 import { useId, useRef, useState } from "react";
 import type { InstalledHtmlApp } from "../../../../shared/html-apps";
-import { Button, Input, Modal, ModalHeader, Text } from "@/components/ui";
+import { Button, Input, Modal, ModalHeader, Text, Toggle } from "@/components/ui";
 
 export function InstalledAppAppearance({ app, onClose }: { app: InstalledHtmlApp; onClose: () => void }) {
   const nameId = useId();
   const nameInput = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(app.name);
   const [icon, setIcon] = useState(app.icon ?? null);
+  const [alwaysOnTop, setAlwaysOnTop] = useState(app.alwaysOnTop === true);
+  const [notifications, setNotifications] = useState(app.notifications === true);
   const [busy, setBusy] = useState<"choose" | "save" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const trimmedName = name.trim();
-  const dirty = trimmedName !== app.name || icon !== (app.icon ?? null);
+  const dirty = trimmedName !== app.name || icon !== (app.icon ?? null) ||
+    alwaysOnTop !== (app.alwaysOnTop === true) || notifications !== (app.notifications === true);
 
   async function chooseIcon() {
     if (busy) return;
@@ -32,11 +35,11 @@ export function InstalledAppAppearance({ app, onClose }: { app: InstalledHtmlApp
     setBusy("save");
     setError(null);
     try {
-      const result = await window.api.htmlApps.saveAppearance(app.id, { name: trimmedName, icon });
+      const result = await window.api.htmlApps.saveAppearance(app.id, { name: trimmedName, icon, alwaysOnTop, notifications });
       if (result.success) onClose();
       else setError(result.error);
     } catch {
-      setError("Could not save app appearance.");
+      setError("Could not save app settings.");
     } finally {
       setBusy(null);
     }
@@ -47,7 +50,7 @@ export function InstalledAppAppearance({ app, onClose }: { app: InstalledHtmlApp
     <Modal isOpen onClose={close} initialFocusRef={nameInput} closeOnEscape={!busy} closeOnBackdrop={!busy}
       className="w-full max-w-sm text-primary-900 dark:text-primary-100">
       <ModalHeader onClose={close}>
-        <Text as="h2" size="sm" weight="semibold">App appearance</Text>
+        <Text as="h2" size="sm" weight="semibold">App settings</Text>
       </ModalHeader>
       <form className="space-y-5 px-6 pb-6" onSubmit={(event) => { event.preventDefault(); void save(); }}>
         <div className="flex items-center gap-4">
@@ -63,6 +66,10 @@ export function InstalledAppAppearance({ app, onClose }: { app: InstalledHtmlApp
           <label htmlFor={nameId} className="text-sm font-medium">Name</label>
           <Input id={nameId} ref={nameInput} value={name} onChange={(event) => setName(event.target.value)}
             maxLength={120} required disabled={busy === "save"} />
+        </div>
+        <div>
+          <Toggle label="Always on top" enabled={alwaysOnTop} onChange={setAlwaysOnTop} disabled={!!busy} />
+          <Toggle label="Allow notifications" enabled={notifications} onChange={setNotifications} disabled={!!busy} />
         </div>
         {error && <p role="alert" className="text-sm text-danger">{error}</p>}
         <div className="flex justify-end gap-2">

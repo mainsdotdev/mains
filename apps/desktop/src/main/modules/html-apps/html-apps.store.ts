@@ -1,17 +1,19 @@
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { Rectangle } from "electron";
 import { HTML_APP_MAX_BYTES, isHtmlAppRevision, type HtmlAppUpdateTarget } from "@mains/contracts/html-apps";
 import { installedHtmlAppId, isHtmlAppIcon, type HtmlAppAppearance, type InstalledHtmlApp } from "../../../shared/html-apps";
 import { localHtmlRevision, readLocalHtml } from "../browser/browser-preview";
 
-export interface AppRecord extends Pick<InstalledHtmlApp, "id" | "name" | "icon"> {
+export interface AppRecord extends Pick<InstalledHtmlApp, "id" | "name" | "icon" | "alwaysOnTop" | "notifications"> {
   fileName: string;
   revision: string;
   installedAt: number;
   originalName?: string;
   originalRevision?: string;
   versioned?: true;
+  windowBounds?: Rectangle;
 }
 
 export interface HtmlAppSourceIdentity {
@@ -48,6 +50,13 @@ function contentPath(dir: string, record: AppRecord): string {
   return record.versioned ? path.join(dir, "revisions", `${record.revision}.html`) : path.join(dir, "index.html");
 }
 
+function readWindowBounds(bounds: Rectangle | undefined): Rectangle | undefined {
+  if (!bounds) return undefined;
+  const { x, y, width, height } = bounds;
+  if (![x, y, width, height].every(Number.isSafeInteger) || width <= 0 || height <= 0) return undefined;
+  return { x, y, width, height };
+}
+
 function readRecord(root: string, id: string): AppRecord | null {
   if (!installedHtmlAppId(id)) return null;
   try {
@@ -71,14 +80,30 @@ function readRecord(root: string, id: string): AppRecord | null {
         ...(typeof record.originalName === "string" ? { originalName: record.originalName } : {}),
         ...(isHtmlAppRevision(record.originalRevision) ? { originalRevision: record.originalRevision } : {}),
         ...(isHtmlAppIcon(record.icon) ? { icon: record.icon } : {}),
+        ...(typeof record.alwaysOnTop === "boolean" ? { alwaysOnTop: record.alwaysOnTop } : {}),
+        ...(typeof record.notifications === "boolean" ? { notifications: record.notifications } : {}),
         ...(record.versioned ? { versioned: true } : {}),
       };
+      const bounds = readWindowBounds(record.windowBounds);
+      if (bounds) current.windowBounds = bounds;
       if (fs.lstatSync(contentPath(dir, current)).isFile()) return current;
     }
   } catch (error) {
     if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
   return null;
+}
+
+function writeRecord(root: string, record: AppRecord): void {
+  const dir = path.join(root, record.id);
+  const staging = fs.mkdtempSync(path.join(dir, ".settings-"));
+  try {
+    const manifest = path.join(staging, "app.json");
+    fs.writeFileSync(manifest, JSON.stringify(record), { mode: 0o600 });
+    fs.renameSync(manifest, path.join(dir, "app.json"));
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
 }
 
 export const htmlAppStore = {
@@ -154,17 +179,20 @@ export const htmlAppStore = {
     const record: AppRecord = {
       ...current, name, icon: appearance.icon ?? undefined,
       originalName: current.originalName ?? (name !== current.name ? current.name : undefined),
+      ...(appearance.alwaysOnTop !== undefined ? { alwaysOnTop: appearance.alwaysOnTop } : {}),
+      ...(appearance.notifications !== undefined ? { notifications: appearance.notifications } : {}),
     };
-    const dir = path.join(root, id);
-    const staging = fs.mkdtempSync(path.join(dir, ".appearance-"));
-    try {
-      const manifest = path.join(staging, "app.json");
-      fs.writeFileSync(manifest, JSON.stringify(record), { mode: 0o600 });
-      fs.renameSync(manifest, path.join(dir, "app.json"));
-    } finally {
-      fs.rmSync(staging, { recursive: true, force: true });
-    }
+    writeRecord(root, record);
     return record;
+  },
+
+  saveWindowBounds(root: string, id: string, bounds: Rectangle): void {
+    const record = readRecord(root, id);
+    const windowBounds = readWindowBounds(bounds);
+    if (!record || !windowBounds) return;
+    const saved = record.windowBounds;
+    if (saved && saved.x === bounds.x && saved.y === bounds.y && saved.width === bounds.width && saved.height === bounds.height) return;
+    writeRecord(root, { ...record, windowBounds });
   },
 
   checkUpdate(root: string, target: HtmlAppUpdateTarget, revision: string): AppRecord {

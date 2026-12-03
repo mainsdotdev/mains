@@ -9,12 +9,13 @@ import { htmlAppsService } from "./html-apps.service";
 import { htmlAppStore } from "./html-apps.store";
 
 const electron = vi.hoisted(() => ({
-  getPath: vi.fn(), fromPartition: vi.fn(), trashItem: vi.fn(), send: vi.fn(), window: vi.fn(),
+  getPath: vi.fn(), getDisplayMatching: vi.fn(), fromPartition: vi.fn(), trashItem: vi.fn(), send: vi.fn(), window: vi.fn(),
 }));
 const launchers = vi.hoisted(() => ({ create: vi.fn(), remove: vi.fn() }));
 vi.mock("electron", () => ({
   app: { getPath: electron.getPath },
   BrowserWindow: electron.window,
+  screen: { getDisplayMatching: electron.getDisplayMatching },
   session: { fromPartition: electron.fromPartition },
   shell: { trashItem: electron.trashItem },
 }));
@@ -40,6 +41,14 @@ function appWindow() {
     destroy: vi.fn(() => { destroyed = true; window.emit("closed"); }),
     webContents: Object.assign(new EventEmitter(), { setWindowOpenHandler: vi.fn() }),
     loadURL: vi.fn(), removeMenu: vi.fn(), isMinimized: () => false, show: vi.fn(), focus: vi.fn(),
+    getNormalBounds: vi.fn(() => ({ x: 50, y: 50, width: 700, height: 500 })), setAlwaysOnTop: vi.fn(),
+  });
+}
+
+function appSession() {
+  return Object.assign(new EventEmitter(), {
+    setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn(), flushStorageData: vi.fn(),
+    webRequest: { onBeforeRequest: vi.fn() }, protocol: { handle: vi.fn(), unhandle: vi.fn() },
   });
 }
 
@@ -57,6 +66,68 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
+it("restores the normal window bounds within the current display and keeps Always on top across opens", async () => {
+  const installed = htmlAppStore.install(root, source);
+  const window = appWindow();
+  const reopenedWindow = appWindow();
+  const saved = { x: -2000, y: 900, width: 1000, height: 740 };
+  const workArea = { x: 0, y: 25, width: 800, height: 600 };
+  htmlAppStore.saveWindowBounds(root, installed.id, saved);
+  electron.getDisplayMatching.mockReturnValue({ workArea });
+  electron.fromPartition.mockReturnValue(appSession());
+  electron.window.mockImplementationOnce(function () { return window; });
+  electron.window.mockImplementationOnce(function () { return reopenedWindow; });
+
+  await htmlAppsService.open(installed.id);
+  expect(electron.getDisplayMatching).toHaveBeenCalledExactlyOnceWith(saved);
+  expect(electron.window).toHaveBeenNthCalledWith(1, expect.objectContaining({ ...workArea, alwaysOnTop: false }));
+  htmlAppsService.saveAppearance(installed.id, { name: installed.name, icon: null, alwaysOnTop: true });
+  expect(window.setAlwaysOnTop).toHaveBeenCalledExactlyOnceWith(true);
+  expect(launchers.create).not.toHaveBeenCalled();
+
+  window.emit("resize");
+  window.destroy();
+  const normalBounds = window.getNormalBounds();
+  expect(htmlAppStore.get(root, installed.id).windowBounds).toEqual(normalBounds);
+  await htmlAppsService.open(installed.id);
+  expect(electron.window).toHaveBeenNthCalledWith(2, expect.objectContaining({ ...normalBounds, alwaysOnTop: true }));
+});
+
+it("grants notifications only to the open, opted-in app and applies revocation immediately", async () => {
+  const installed = htmlAppStore.install(root, source);
+  const window = appWindow();
+  const session = appSession();
+  electron.fromPartition.mockReturnValue(session);
+  electron.window.mockImplementationOnce(function () { return window; });
+  await htmlAppsService.open(installed.id);
+  const [[url]] = window.loadURL.mock.calls;
+  const origin = url.slice(0, -1);
+  const [[check]] = session.setPermissionCheckHandler.mock.calls;
+  const [[request]] = session.setPermissionRequestHandler.mock.calls;
+  const respond = vi.fn();
+  const details = { isMainFrame: true, requestingUrl: url };
+
+  expect(check(window.webContents, "notifications", origin, details)).toBe(false);
+  request(window.webContents, "notifications", respond, details);
+  expect(respond).toHaveBeenLastCalledWith(false);
+  htmlAppsService.saveAppearance(installed.id, { name: installed.name, icon: null, notifications: true });
+  expect(check(window.webContents, "notifications", origin, details)).toBe(true);
+  expect(check(null, "notifications", origin, { isMainFrame: false })).toBe(true);
+  expect(check(null, "notifications", `${origin}0`, details)).toBe(false);
+  expect(check(window.webContents, "notifications", origin, { ...details, isMainFrame: false })).toBe(false);
+  expect(check(window.webContents, "media", origin, details)).toBe(false);
+  request(window.webContents, "notifications", respond, details);
+  expect(respond).toHaveBeenLastCalledWith(true);
+  request({}, "notifications", respond, details);
+  expect(respond).toHaveBeenLastCalledWith(false);
+
+  htmlAppsService.saveAppearance(installed.id, { name: installed.name, icon: null, notifications: false });
+  expect(check(null, "notifications", origin, details)).toBe(false);
+  htmlAppsService.saveAppearance(installed.id, { name: installed.name, icon: null, notifications: true });
+  window.destroy();
+  expect(check(null, "notifications", origin, details)).toBe(false);
+});
+
 it("clears only the selected app's storage before removing its installed files", async () => {
   const target = htmlAppStore.install(root, source);
   const other = htmlAppStore.install(root, { ...source, fileName: "plants.html" });
@@ -67,10 +138,7 @@ it("clears only the selected app's storage before removing its installed files",
   let finishStorage!: () => void;
   const storage = new Promise<void>((resolve) => { finishStorage = resolve; });
   const clearData = vi.fn(() => storage);
-  electron.fromPartition.mockImplementation(() => Object.assign(new EventEmitter(), {
-    setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn(), flushStorageData: vi.fn(),
-    webRequest: { onBeforeRequest: vi.fn() }, protocol: { handle: vi.fn(), unhandle: vi.fn() },
-  }));
+  electron.fromPartition.mockImplementation(appSession);
   await htmlAppsService.open(target.id);
   await htmlAppsService.open(other.id);
   electron.fromPartition.mockClear().mockReturnValue({ clearData });

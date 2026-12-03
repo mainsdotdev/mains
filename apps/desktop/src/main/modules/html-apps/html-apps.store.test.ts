@@ -75,23 +75,27 @@ describe("installed HTML app storage", () => {
     expect(htmlAppStore.read(root, installed.id)).toEqual({ record: installed, html });
   });
 
-  it("persists display changes across a source update with the same app ID", () => {
+  it("preserves appearance and desktop settings across a source update with the same app ID", () => {
     const html = Buffer.from("<h1>Original</h1>");
     const source = { fileName: "timer.html", html, revision: localHtmlRevision(html) };
     const installed = htmlAppStore.install(root, source);
     const icon = "data:image/png;base64,aWNvbg==";
-    htmlAppStore.saveAppearance(root, installed.id, { name: "  My Timer  ", icon });
+    const windowBounds = { x: -400, y: 50, width: 500, height: 600 };
+    htmlAppStore.saveAppearance(root, installed.id, { name: "  My Timer  ", icon, alwaysOnTop: true, notifications: true });
+    htmlAppStore.saveWindowBounds(root, installed.id, windowBounds);
     expect(htmlAppStore.install(root, source).id).toBe(installed.id);
     const next = Buffer.from("<h1>Updated</h1>");
     const update = { appId: installed.id, baseRevision: installed.revision };
     const updatedSource = { fileName: "app.html", name: "Updated Timer", html: next, revision: localHtmlRevision(next) };
     htmlAppStore.update(root, update, updatedSource);
-    expect(htmlAppStore.read(root, installed.id)).toMatchObject({ record: { id: installed.id, name: "My Timer", icon }, html: next });
+    const settings = { name: "My Timer", alwaysOnTop: true, notifications: true, windowBounds };
+    expect(htmlAppStore.read(root, installed.id)).toMatchObject({ record: { id: installed.id, icon, ...settings }, html: next });
     expect(htmlAppStore.findForSource(root, source)).toMatchObject({ id: installed.id, icon, originalRevision: source.revision });
     expect(htmlAppStore.findForSource(root, { ...updatedSource, update })).toMatchObject({ id: installed.id, icon });
     expect(htmlAppStore.findForSource(root, updatedSource)).toBeNull();
     htmlAppStore.saveAppearance(root, installed.id, { name: "My Timer", icon: null });
     expect(htmlAppStore.get(root, installed.id)).not.toHaveProperty("icon");
+    expect(htmlAppStore.get(root, installed.id)).toMatchObject(settings);
   });
 
   it("finds the original source of an earlier install that was already updated", () => {

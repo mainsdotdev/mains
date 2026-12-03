@@ -70,10 +70,14 @@ export function registerHtmlAppsIpc(): void {
   const saveAppearance = handle((id: unknown, input: unknown, sender: WebContents) => {
     requireMainRenderer(sender);
     if (typeof id !== "string" || !input || typeof input !== "object") throw new Error("Select an installed app.");
-    const { name, icon } = input as Partial<HtmlAppAppearance>;
+    const { name, icon, alwaysOnTop, notifications } = input as Partial<HtmlAppAppearance>;
     if (typeof name !== "string") throw new Error("Enter an app name.");
     if (icon !== null && !isNormalizedHtmlAppIcon(icon)) throw new Error("Choose a PNG or JPEG app icon.");
-    return htmlAppsService.saveAppearance(id, { name, icon });
+    if ((alwaysOnTop !== undefined && typeof alwaysOnTop !== "boolean") ||
+        (notifications !== undefined && typeof notifications !== "boolean")) {
+      throw new Error("Invalid desktop app settings.");
+    }
+    return htmlAppsService.saveAppearance(id, { name, icon, alwaysOnTop, notifications });
   });
   ipcMain.handle(CHANNELS.htmlApps.list, (event) => list(event, event.sender));
   ipcMain.handle(CHANNELS.htmlApps.getIcon, (event, target: unknown) => getIcon(event, target, event.sender));

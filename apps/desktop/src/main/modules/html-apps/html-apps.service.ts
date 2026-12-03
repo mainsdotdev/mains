@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, session, shell, type AppShimHost, type Event } from "electron";
+import { app, BrowserWindow, dialog, screen, session, shell, type AppShimHost, type Event, type Rectangle } from "electron";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { join } from "node:path";
@@ -17,8 +17,12 @@ interface OpenHtmlApp {
   html: Buffer;
   revision: string;
   loaded: Promise<void>;
+  notifications: boolean;
 }
 
+const MIN_APP_WINDOW_WIDTH = 320;
+const MIN_APP_WINDOW_HEIGHT = 240;
+const SAVE_WINDOW_BOUNDS_DELAY_MS = 250;
 const windows = new Map<string, OpenHtmlApp>();
 const shims = new Map<string, AppShimHost>();
 const openingShims = new Map<string, { promise: Promise<void>; finish: (error?: Error) => void }>();
@@ -41,8 +45,45 @@ function requireAppAvailable(id: string): void {
   if (uninstalling.has(id)) throw new Error("This app is being uninstalled.");
 }
 
-function installedApp({ id, name, icon, originalRevision }: AppRecord): InstalledHtmlApp {
-  return { id, name, icon, defaultIcon: defaultHtmlAppIcon(originalRevision ?? id) };
+function installedApp({ id, name, icon, originalRevision, alwaysOnTop, notifications }: AppRecord): InstalledHtmlApp {
+  return { id, name, icon, alwaysOnTop, notifications, defaultIcon: defaultHtmlAppIcon(originalRevision ?? id) };
+}
+
+function restoreAppWindowBounds(saved: Rectangle): Rectangle {
+  const area = screen.getDisplayMatching(saved).workArea;
+  const width = Math.min(area.width, Math.max(MIN_APP_WINDOW_WIDTH, saved.width));
+  const height = Math.min(area.height, Math.max(MIN_APP_WINDOW_HEIGHT, saved.height));
+  return {
+    x: Math.max(area.x, Math.min(saved.x, area.x + area.width - width)),
+    y: Math.max(area.y, Math.min(saved.y, area.y + area.height - height)),
+    width,
+    height,
+  };
+}
+
+function rememberAppWindowBounds(root: string, id: string, window: BrowserWindow): void {
+  let pending: Rectangle | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function save() {
+    clearTimeout(timer);
+    const bounds = pending;
+    pending = undefined;
+    if (!bounds || uninstalling.has(id)) return;
+    try { htmlAppStore.saveWindowBounds(root, id, bounds); }
+    catch (error) { console.warn("[html-apps] Could not save app window bounds:", error); }
+  }
+  function track() {
+    pending = window.getNormalBounds();
+    clearTimeout(timer);
+    timer = setTimeout(save, SAVE_WINDOW_BOUNDS_DELAY_MS);
+  }
+  window.on("move", track);
+  window.on("resize", track);
+  window.on("close", () => {
+    pending = window.getNormalBounds();
+    save();
+  });
+  window.once("closed", save);
 }
 
 function notifyIconsChanged(): void {
@@ -163,16 +204,27 @@ export const htmlAppsService = {
     const root = appStorePath();
     const previous = htmlAppStore.get(root, id);
     const record = htmlAppStore.saveAppearance(root, id, appearance);
-    try {
-      refreshLaunchers(record);
-    } catch (error) {
-      htmlAppStore.saveAppearance(root, id, { name: previous.name, icon: previous.icon ?? null });
-      try { refreshLaunchers(previous); }
-      catch (recoveryError) { console.warn("[html-apps] Could not restore app launchers:", recoveryError); }
-      throw error;
+    if (record.name !== previous.name || record.icon !== previous.icon) {
+      try {
+        refreshLaunchers(record);
+      } catch (error) {
+        htmlAppStore.saveAppearance(root, id, {
+          name: previous.name, icon: previous.icon ?? null,
+          alwaysOnTop: previous.alwaysOnTop ?? false, notifications: previous.notifications ?? false,
+        });
+        try { refreshLaunchers(previous); }
+        catch (recoveryError) { console.warn("[html-apps] Could not restore app launchers:", recoveryError); }
+        throw error;
+      }
     }
-    const window = windows.get(id)?.window;
-    if (window && !window.isDestroyed()) window.setTitle(record.name);
+    const instance = windows.get(id);
+    if (instance && !instance.window.isDestroyed()) {
+      if (record.name !== previous.name) instance.window.setTitle(record.name);
+      if ((record.alwaysOnTop ?? false) !== (previous.alwaysOnTop ?? false)) {
+        instance.window.setAlwaysOnTop(record.alwaysOnTop === true);
+      }
+      instance.notifications = record.notifications === true;
+    }
     notifyIconsChanged();
     return installedApp(record);
   },
@@ -303,12 +355,12 @@ export const htmlAppsService = {
       instance = windows.get(id);
     }
     if (!instance || instance.window.isDestroyed()) {
-      const { record, html } = htmlAppStore.read(appStorePath(), id);
+      const root = appStorePath();
+      const { record, html } = htmlAppStore.read(root, id);
       const appUrl = htmlAppUrl(record.id);
+      const appOrigin = appUrl.slice(0, -1);
       const isAppUrl = (url: string) => url === appUrl || url.startsWith(`${appUrl}#`);
       const appSession = htmlAppSession(record.id);
-      appSession.setPermissionRequestHandler((_contents, _permission, respond) => respond(false));
-      appSession.setPermissionCheckHandler(() => false);
       appSession.webRequest.onBeforeRequest(({ url }, respond) => respond({
         cancel: !isAppUrl(url) && !url.startsWith("data:") && !url.startsWith("blob:"),
       }));
@@ -316,10 +368,10 @@ export const htmlAppsService = {
       const appWindow = new BrowserWindow({
         ...(shim ? { appShim: shim } : {}),
         title: record.name,
-        width: 1000,
-        height: 740,
-        minWidth: 320,
-        minHeight: 240,
+        ...(record.windowBounds ? restoreAppWindowBounds(record.windowBounds) : { width: 1000, height: 740 }),
+        minWidth: MIN_APP_WINDOW_WIDTH,
+        minHeight: MIN_APP_WINDOW_HEIGHT,
+        alwaysOnTop: record.alwaysOnTop === true,
         show: false,
         webPreferences: {
           session: appSession,
@@ -329,6 +381,21 @@ export const htmlAppsService = {
           devTools: false,
         },
       });
+      rememberAppWindowBounds(root, record.id, appWindow);
+      const mayNotify = () => {
+        const current = windows.get(id);
+        return current?.window === appWindow && current.notifications && !uninstalling.has(id) && !appWindow.isDestroyed();
+      };
+      appSession.setPermissionRequestHandler((contents, permission, respond, details) => respond(
+        permission === "notifications" && mayNotify() && contents === appWindow.webContents &&
+        details.isMainFrame && isAppUrl(details.requestingUrl),
+      ));
+      // Chromium can check notifications by origin without providing a WebContents.
+      appSession.setPermissionCheckHandler((contents, permission, origin, details) =>
+        permission === "notifications" && mayNotify() && (origin === appOrigin || origin === appUrl) &&
+        (contents === null || (contents === appWindow.webContents && details.isMainFrame &&
+          (!details.requestingUrl || isAppUrl(details.requestingUrl)))),
+      );
       if (process.platform !== "darwin") appWindow.removeMenu();
       appWindow.on("page-title-updated", (event) => event.preventDefault());
       appWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -339,7 +406,11 @@ export const htmlAppsService = {
       appSession.on("will-download", blockDownload);
       let handlesProtocol = false;
       appWindow.once("closed", () => {
-        if (windows.get(id)?.window === appWindow) windows.delete(id);
+        if (windows.get(id)?.window === appWindow) {
+          windows.delete(id);
+          appSession.setPermissionRequestHandler((_contents, _permission, respond) => respond(false));
+          appSession.setPermissionCheckHandler(() => false);
+        }
         if (handlesProtocol) appSession.protocol.unhandle(HTML_APP_SCHEME);
         appSession.removeListener("will-download", blockDownload);
         appSession.flushStorageData();
@@ -350,6 +421,7 @@ export const htmlAppsService = {
         shim,
         html,
         revision: record.revision,
+        notifications: record.notifications === true,
         loaded: Promise.resolve().then(() => {
           if (appWindow.isDestroyed()) throw new Error("The app window closed.");
           appSession.protocol.handle(HTML_APP_SCHEME, (request) =>

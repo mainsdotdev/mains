@@ -135,12 +135,12 @@ it.each([["Codex", "codex"], ["Claude", "claude_code"]])("opens an app edit in %
   expect(screen.queryByRole("menu")).toBeNull();
 });
 
-it("edits an existing app's name and icon in one dialog", async () => {
+it("edits an existing app's appearance and desktop settings in one dialog", async () => {
   const icon = "data:image/png;base64,aWNvbg==";
   const catalog = mockCatalog([app]);
   const chooseIcon = vi.fn().mockResolvedValue({ success: true, data: icon });
   const saveAppearance = vi.fn(async () => {
-    const renamed = { ...app, name: "Focus Timer", icon };
+    const renamed = { ...app, name: "Focus Timer", icon, alwaysOnTop: true, notifications: true };
     catalog.publish([renamed]);
     return { success: true, data: renamed };
   });
@@ -153,7 +153,13 @@ it("edits an existing app's name and icon in one dialog", async () => {
   const flyout = await screen.findByRole("menu", { name: "Options for Pomodoro" });
   expect(document.activeElement).toBe(within(flyout).getByRole("menuitem", { name: "Edit in Codex" }));
   await user.keyboard("{End}{ArrowUp}{Enter}");
-  await screen.findByRole("dialog", { name: "App appearance" });
+  await screen.findByRole("dialog", { name: "App settings" });
+  const alwaysOnTop = screen.getByRole("switch", { name: "Always on top" });
+  const notifications = screen.getByRole("switch", { name: "Allow notifications" });
+  expect(alwaysOnTop.getAttribute("aria-checked")).toBe("false");
+  expect(notifications.getAttribute("aria-checked")).toBe("false");
+  await user.click(alwaysOnTop);
+  await user.click(notifications);
   expect(screen.getByRole("img", { name: "App icon preview" }).getAttribute("src")).toBe(defaultIcon);
   const name = screen.getByRole("textbox", { name: "Name" });
   await user.clear(name);
@@ -164,7 +170,7 @@ it("edits an existing app's name and icon in one dialog", async () => {
   expect(screen.getByRole("img", { name: "App icon preview" }).getAttribute("src")).toBe(defaultIcon);
   await user.click(screen.getByRole("button", { name: "Choose image" }));
   await user.click(screen.getByRole("button", { name: "Save" }));
-  expect(saveAppearance).toHaveBeenCalledExactlyOnceWith(app.id, { name: "Focus Timer", icon });
+  expect(saveAppearance).toHaveBeenCalledExactlyOnceWith(app.id, { name: "Focus Timer", icon, alwaysOnTop: true, notifications: true });
   expect(screen.queryByRole("dialog")).toBeNull();
   await user.click(screen.getByRole("button", { name: "Installed apps" }));
   const row = await screen.findByRole("menuitem", { name: "Focus Timer" });
@@ -189,7 +195,7 @@ it("confirms uninstall from the options flyout and hides the menu when the last 
   expect(uninstallItem.querySelector("svg")?.getAttribute("stroke")).toBe("currentColor");
   await user.click(uninstallItem);
   const confirmation = screen.getByRole("alertdialog", { name: "Uninstall Pomodoro?" });
-  expect(screen.queryByRole("dialog", { name: "App appearance" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "App settings" })).toBeNull();
   expect(uninstall).not.toHaveBeenCalled();
   await user.click(within(confirmation).getByRole("button", { name: /^Cancel/ }));
   expect(screen.queryByRole("alertdialog")).toBeNull();

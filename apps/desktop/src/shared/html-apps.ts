@@ -15,7 +15,12 @@ export function isHtmlAppIcon(value: unknown): value is string {
 
 export { installedHtmlAppId } from "@mains/contracts/html-apps";
 
-export interface InstalledHtmlApp {
+interface HtmlAppDesktopSettings {
+  alwaysOnTop?: boolean;
+  notifications?: boolean;
+}
+
+export interface InstalledHtmlApp extends HtmlAppDesktopSettings {
   id: string;
   name: string;
   icon?: string;
@@ -24,7 +29,7 @@ export interface InstalledHtmlApp {
 
 export type HtmlAppIconTarget = PreviewHtmlAppPayload | { tabId: string };
 
-export interface HtmlAppAppearance {
+export interface HtmlAppAppearance extends HtmlAppDesktopSettings {
   name: string;
   icon: string | null;
 }
