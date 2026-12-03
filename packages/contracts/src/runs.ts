@@ -309,10 +309,12 @@ export interface AttachmentFile extends StoredAttachment {
   base64: string;
 }
 
+/** Antigravity's artifact directory relative to the backend user's home. */
+export const ANTIGRAVITY_ARTIFACT_DIRECTORY = ".gemini/antigravity-cli/brain";
+
 /**
- * `runs:readTextFile` — one Markdown link resolved inside a Work/Chat run's
- * managed directory. The paired device never receives general filesystem
- * access; the Mac validates the run, extension, containment, size and bytes.
+ * `runs:readTextFile` — one Markdown link from a Work/Chat run directory
+ * or a Gemini Code session's visible Antigravity artifacts.
  */
 export interface ReadRunTextFilePayload {
   runId: string;
@@ -321,7 +323,7 @@ export interface ReadRunTextFilePayload {
 
 export interface RunTextFile {
   fileName: string;
-  /** Path relative to the run directory, useful for resolving another local link. */
+  /** Path relative to the run or provider artifact directory. */
   relativePath: string;
   content: string;
 }

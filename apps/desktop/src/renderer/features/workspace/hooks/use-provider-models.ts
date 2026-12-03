@@ -63,7 +63,7 @@ export function useProviderModels(
 
   const permissionMode: string = activeProviderId === "codex" ? codexPermissionValue(config) : config[caps.permissionKey] ?? caps.permissionDefault;
   const thinkingMode = caps.thinkingCoupledToEffort
-    ? !!config.modelReasoningEffort
+    ? !!config[caps.effortKey]
     : !!config.thinkingMode;
   // Codex maps "fast mode" to its "fast" service tier (canonical id from
   // model/list; Codex's request_value forwards it to OpenAI as "priority").
@@ -113,7 +113,7 @@ export function useProviderModels(
   const handleEffortLevelChange = useCallback(async (level: string, source: SettingsChangeSource = "user") => {
     let patch: RunSettingConfig;
     if (caps.thinkingCoupledToEffort) {
-      // Codex/Copilot store the effort directly; thinking is inferred from it.
+      // These providers store the effort directly; thinking is inferred from it.
       // `thinkingMode` still rides along as the record of intent — without it,
       // clearing the level is indistinguishable from never having chosen one
       // and the clamp effect seeds the default straight back.

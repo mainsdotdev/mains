@@ -1,7 +1,7 @@
 import Foundation
 
 public enum MobileProvider: String, CaseIterable, Codable, Identifiable, Sendable {
-    case claude = "claude_code", codex, copilot = "copilot_cli", cursor, opencode
+    case claude = "claude_code", codex, copilot = "copilot_cli", cursor, opencode, antigravity
     public var id: String { rawValue }
     public var showsAccount: Bool { self != .copilot }
     public var showsUsage: Bool { self == .claude || self == .codex || self == .copilot }
@@ -49,18 +49,20 @@ public struct MobileProviderSettings: Decodable, Sendable {
 
     public let id: MobileProvider
     public let enabled: Bool
+    public let antigravityPermissionModes: [String]?
     public let accountReported: Bool
     public let account: Account?
     public let cli: CLI
     public let usage: Usage?
     public let outputStyle: String?
 
-    private enum CodingKeys: String, CodingKey { case id, enabled, account, cli, usage, outputStyle }
+    private enum CodingKeys: String, CodingKey { case id, enabled, antigravityPermissionModes, account, cli, usage, outputStyle }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         id = try values.decode(MobileProvider.self, forKey: .id)
         enabled = try values.decode(Bool.self, forKey: .enabled)
+        antigravityPermissionModes = try values.decodeIfPresent([String].self, forKey: .antigravityPermissionModes)
         accountReported = values.contains(.account)
         account = try values.decodeIfPresent(Account.self, forKey: .account)
         cli = try values.decode(CLI.self, forKey: .cli)

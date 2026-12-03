@@ -57,7 +57,7 @@ function DocumentPreview({ currentDoc, active }: { currentDoc: DocumentViewerDoc
       annotating={annotating && active} onToggleAnnotating={["pptx", "pdf", "docx"].includes(currentDoc.docType) && !currentDoc.path.startsWith("blob:") &&
         (currentDoc.byteSize === undefined || currentDoc.byteSize <= documentPreviewLimit(currentDoc.docType))
         ? () => setAnnotating((value) => !value) : undefined}
-      isSaving={isSaving} onSaveCopy={() => void saveCopy()} />
+      isSaving={isSaving} onSaveCopy={currentDoc.runTextFile ? undefined : () => void saveCopy()} />
     {currentDoc.byteSize !== undefined && currentDoc.byteSize > documentPreviewLimit(currentDoc.docType) ? (
       <div className="relative flex-1">
         <DocumentFallback doc={currentDoc} message={`This file exceeds the ${documentPreviewLimit(currentDoc.docType) / (1024 * 1024)} MiB inline preview limit. Save a copy or open it in another app.`} />
@@ -65,7 +65,7 @@ function DocumentPreview({ currentDoc, active }: { currentDoc: DocumentViewerDoc
     ) : isOutputMediaType(currentDoc.docType) ? (
       <MediaDocument doc={currentDoc} active={active} />
     ) : isTextDocType(currentDoc.docType) ? (
-      <MarkdownDocument path={currentDoc.path} docType={currentDoc.docType} />
+      <MarkdownDocument path={currentDoc.path} docType={currentDoc.docType} runTextFile={currentDoc.runTextFile} />
     ) : currentDoc.docType === "pdf" ? (
       <PdfDocument doc={currentDoc} zoom={zoom} annotating={annotating && active} onExitAnnotation={() => setAnnotating(false)} />
     ) : (

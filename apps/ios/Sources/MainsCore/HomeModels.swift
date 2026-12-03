@@ -351,7 +351,7 @@ public enum Experience {
     }
     // packages/contracts/src/modes.ts — provider and experience are independent.
     public static func modes(for provider: String) -> [String] {
-        ["copilot_cli", "cursor", "opencode"].contains(provider) ? ["developer"] : ["developer", "work", "chat"]
+        ["copilot_cli", "cursor", "opencode", "antigravity"].contains(provider) ? ["developer"] : ["developer", "work", "chat"]
     }
 
     // Mirrors the backend's assistant mention modes and Code workspace requirement.
@@ -396,11 +396,11 @@ public struct ComposerSettings: Codable, Equatable, Sendable {
 
     public static let allowedKeys = Set(["effortLevel", "modelReasoningEffort", "thinkingMode", "ultracode", "permissionMode", "sandboxMode", "permissionProfile", "mode", "fastMode", "serviceTier", "goalMode", "planMode", "agent"])
     public static func permissionKey(_ provider: String) -> String {
-        switch provider { case "codex": "sandboxMode"; case "cursor": "mode"; case "opencode": "agent"; default: "permissionMode" }
+        switch provider { case "codex": "sandboxMode"; case "cursor", "antigravity": "mode"; case "opencode": "agent"; default: "permissionMode" }
     }
     public static func defaults(provider: String, model: String, config: [String: JSONValue]) -> Self {
         let permission: String = switch provider {
-        case "claude_code": "auto"; case "codex": "workspace-write"; case "cursor": "agent"; case "opencode": "build"; default: "default"
+        case "claude_code", "antigravity": "auto"; case "codex": "workspace-write"; case "cursor": "agent"; case "opencode": "build"; default: "default"
         }
         var result = Self(model: model, config: [
             "effortLevel": .string(""), "modelReasoningEffort": .string(""),
@@ -622,6 +622,12 @@ public struct PermissionChoice: Identifiable, Equatable, Sendable {
             Self(id: "ask", title: "Ask", detail: "Ask before changes"),
             Self(id: "agent", title: "Agent", detail: "Autonomous agent mode"),
             Self(id: "plan", title: "Plan", detail: "Plan before executing"),
+        ]
+        case "antigravity": [
+            Self(id: "default", title: "Ask permissions", detail: "Use Antigravity’s approval prompts", shortTitle: "Ask"),
+            Self(id: "accept-edits", title: "Accept edits", detail: "Approve file edits in this workspace"),
+            Self(id: "auto", title: "Auto", detail: "Approve edits and safe commands"),
+            Self(id: "plan", title: "Plan", detail: "Plan before changing files"),
         ]
         case "opencode": [
             Self(id: "build", title: "Build", detail: "Default coding agent"),

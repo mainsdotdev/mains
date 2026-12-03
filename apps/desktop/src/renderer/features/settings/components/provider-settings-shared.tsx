@@ -274,17 +274,21 @@ export function ProviderCliSection({
 export function ProviderAccountSection({
   providerId,
   isLoading,
+  isUnavailable = false,
   signedIn,
   isApiKey = false,
   notSignedInDescription,
+  action,
 }: {
   providerId: string;
   isLoading: boolean;
+  isUnavailable?: boolean;
   /** Resolved row content when the provider-specific account type matched. */
-  signedIn: { title: string; description: string; plan: string } | null;
+  signedIn: { title: string; description: string; plan?: string } | null;
   /** Providers that support API-key auth (Claude, Codex) pass this branch. */
   isApiKey?: boolean;
   notSignedInDescription: string;
+  action?: ReactNode;
 }) {
   const { installed, installCommand, label } = useProviderCliInstallation(providerId);
   return (
@@ -310,11 +314,18 @@ export function ProviderAccountSection({
           </div>
           <div className="h-4 w-12 rounded bg-primary-200/50 dark:bg-primary-700/30 animate-pulse" />
         </div>
+      ) : isUnavailable ? (
+        <SettingsRow title="Account unavailable" description="Could not check the account on this computer.">
+          {action}
+        </SettingsRow>
       ) : signedIn ? (
         <SettingsRow title={signedIn.title} description={signedIn.description}>
-          <Text as="span" weight="medium">
-            {signedIn.plan}
-          </Text>
+          {(signedIn.plan || action) && (
+            <div className="flex items-center gap-3">
+              {signedIn.plan && <Text as="span" weight="medium">{signedIn.plan}</Text>}
+              {action}
+            </div>
+          )}
         </SettingsRow>
       ) : isApiKey ? (
         <SettingsRow title="Authentication" description="Connected via API key">
@@ -324,9 +335,9 @@ export function ProviderAccountSection({
         </SettingsRow>
       ) : (
         <SettingsRow title="Not signed in" description={notSignedInDescription}>
-          <Text as="span" size="xs" tone="subtle">
+          {action ?? <Text as="span" size="xs" tone="subtle">
             No account
-          </Text>
+          </Text>}
         </SettingsRow>
       )}
     </SettingsSection>

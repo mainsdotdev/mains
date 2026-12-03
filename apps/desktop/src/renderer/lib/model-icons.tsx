@@ -4,7 +4,7 @@ import {
   CopilotStatic,
   Cursor,
   DeepSeek,
-  Gemini,
+  GeminiColor,
   Gpt,
   Grok,
   Kimi,
@@ -51,7 +51,7 @@ export function getModelIcon(modelName: string, variant?: ProviderVariant) {
     return modelIcon(Claude, "text-claude");
   }
   if (name.includes("gemini")) {
-    return modelIcon(Gemini);
+    return modelIcon(GeminiColor);
   }
   if (name.includes("composer")) {
     return modelIcon(Cursor, "size-3.25 dark:text-primary text-primary-950");

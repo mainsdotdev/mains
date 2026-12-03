@@ -74,8 +74,8 @@ export const PAIRED_DEVICE_CHANNELS: ReadonlySet<string> = new Set([
   CHANNELS.runs.getHistory,
   CHANNELS.runs.readHistoryContent,
   CHANNELS.runs.getByWorkspace,
-  // A single Markdown link, resolved and contained inside that Work/Chat run's
-  // managed directory. This deliberately does not expose fileExplorer:*.
+  // A single Markdown link contained inside its run's managed directory or
+  // provider artifact directory. This does not expose fileExplorer:*.
   CHANNELS.runs.readTextFile,
   CHANNELS.runs.listOutputs,
   CHANNELS.runs.getQueue,

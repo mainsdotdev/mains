@@ -20,7 +20,8 @@ export function ChatHeader({ runId, variant, fallbackRun }: {
   const run = currentData ?? (fallbackRun?.id === runId ? fallbackRun : undefined);
   const title = run ? chatLabel({ title: run.title ?? null, goal: run.goal }) : "";
   const { isOpen: browserOpen, isExpanded, toggleExpanded } = useBrowserPanel();
-  const { icon: Icon, accentClassName } = getProviderVariant(variant);
+  const { icon, accentIcon, accentClassName } = getProviderVariant(variant);
+  const Icon = accentIcon ?? icon;
 
   return (
     <TabStrip

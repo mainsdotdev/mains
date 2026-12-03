@@ -8,10 +8,10 @@ import { runGitOperation } from "../../runtime/git-operation-lifecycle";
 import { runTurnUndo } from "./run-turn-changes-lifecycle";
 import { assertOwnedRecord, bridgeService } from "../bridge";
 import { ACCOUNT_ID } from "../account/account.constants";
-import type { ResolveArtifactPathPayload } from "@mains/contracts/runs";
+import { ANTIGRAVITY_ARTIFACT_DIRECTORY, type ResolveArtifactPathPayload } from "@mains/contracts/runs";
 import { CHANNELS } from "@mains/contracts/channels";
 import { HTML_APP_ARTIFACT_SOURCE, HTML_APP_MAX_BYTES, htmlAppUpdateTarget, isHtmlAppRevision, type HtmlAppEditorId, type HtmlAppUpdateTarget, type PreviewHtmlAppPayload } from "@mains/contracts/html-apps";
-import { RUN_INPUT_ERRORS } from "@mains/contracts/run-input";
+import { RUN_INPUT_ERRORS, supportsProviderSteering } from "@mains/contracts/run-input";
 import { conversationSettingsFrom, type ConversationSettings } from "@mains/contracts/run-settings";
 import type {
   CreateRealtimeConversationPayload,
@@ -35,6 +35,7 @@ import { createHash, randomUUID } from "crypto";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "node:os";
+import { fileURLToPath } from "node:url";
 import { getBackendRuntime } from "../../runtime/backend-runtime";
 
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
@@ -466,6 +467,27 @@ function readMarkdownWithinRoot(
     relativePath: path.relative(root, realCandidate).split(path.sep).join("/"),
     content: bytes.toString("utf8"),
   };
+}
+
+/** Antigravity keeps its visible Markdown artifacts beside its private session data. */
+function readAntigravityMarkdown(sessionId: string | null, reference: string): RunTextFile | null {
+  if (!sessionId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sessionId)) return null;
+  const brain = path.join(os.homedir(), ANTIGRAVITY_ARTIFACT_DIRECTORY);
+  const directory = path.join(brain, sessionId);
+  const candidate = path.resolve(directory, reference);
+  const name = path.basename(candidate);
+  if (path.dirname(candidate) !== directory || name.startsWith(".")) return null;
+
+  let root: string;
+  try {
+    root = path.join(fs.realpathSync(brain), sessionId);
+    // Refuse linked sessions and artifacts, including links into private
+    // subdirectories of the same session.
+    if (!fs.lstatSync(root).isDirectory() || !fs.lstatSync(path.join(root, name)).isFile()) return null;
+  } catch {
+    return null;
+  }
+  return readMarkdownWithinRoot(root, path.join(root, name));
 }
 // ─────────────────────────────────────────────────────────────
 // Helpers
@@ -1597,9 +1619,8 @@ export const runsService = {
   },
 
   /**
-   * Resolve one Markdown file named in agent prose. Paired devices get this
-   * narrow read instead of fileExplorer access: only Work/Chat, only the
-   * selected run's managed directory, and only bounded text files.
+   * Resolve one bounded Markdown file from a Work/Chat run directory or the
+   * current Gemini Code session's visible Antigravity artifacts.
    */
   async readTextFile(payload: ReadRunTextFilePayload): Promise<RunTextFile> {
     const runId = payload.runId?.trim();
@@ -1612,15 +1633,24 @@ export const runsService = {
 
     const run = await runsRepo.findRunById(runId);
     if (!run) throw new Error("Run not found");
-    if (run.mode === "developer") {
+    const antigravityArtifact = run.mode === "developer" && run.providerId === PROVIDER_IDS.antigravity;
+    if (run.mode === "developer" && !antigravityArtifact) {
       throw new Error(
         "Markdown preview is only available for Work and Chat runs",
       );
     }
 
-    const reference = stripTextFileLocator(decodeFileReference(rawReference));
+    const reference = stripTextFileLocator(/^file:/i.test(rawReference)
+      ? fileURLToPath(rawReference) : decodeFileReference(rawReference));
     if (!isMarkdownPath(reference))
       throw new Error("Only Markdown files can be previewed");
+
+    if (antigravityArtifact) {
+      assertOwnedRecord("runs", run.id);
+      const artifact = readAntigravityMarkdown(run.sessionId, reference);
+      if (artifact) return artifact;
+      throw new Error(`File not found: ${path.basename(reference)}`);
+    }
 
     const runRoot = managedRunDir(run.id, run.mode);
     let realRoot: string;
@@ -2955,7 +2985,7 @@ export const runsService = {
         });
         const waitForInput =
           !startAppEdit && !!payload.clientUserMessageId &&
-          (run.providerId === PROVIDER_IDS.codex || run.providerId === PROVIDER_IDS.claude);
+          supportsProviderSteering(run.providerId);
         const onEvent = (event: WorkRunEvent) => waitForInput
           ? session.project(event)
           : session.project(event).catch((err) => console.error(`[RunsService] project failed for ${runId}:`, err));
@@ -3002,7 +3032,7 @@ export const runsService = {
       throw new Error("Run does not belong to this account");
     if (run.isArchived)
       throw new Error(RUN_INPUT_ERRORS.archived);
-    if (run.providerId !== PROVIDER_IDS.codex && run.providerId !== PROVIDER_IDS.claude)
+    if (!supportsProviderSteering(run.providerId))
       throw new Error("This provider does not support steering.");
     const activeSession = runSessionRegistry.get(run.id);
     if (!canSteerRun(run.status, activeSession?.phase)) {

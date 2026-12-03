@@ -1,6 +1,6 @@
 import { ComponentType, SVGProps } from "react";
 import * as Icons from "@/components/ui/icons/space";
-import { Codex, Cursor, MainsStroke, OpenCode, Palm, Slash, Sparkles } from "@/components/ui/icons";
+import { Codex, Cursor, Gemini, MainsStroke, OpenCode, Palm, Slash, Sparkles } from "@/components/ui/icons";
 
 export type IconComponent = ComponentType<SVGProps<SVGSVGElement>>;
 
@@ -82,6 +82,7 @@ export const iconRegistry: Record<string, IconComponent> = {
   codex: Codex,
   cursor: Cursor,
   opencode: OpenCode,
+  gemini: Gemini,
 };
 
 /**
@@ -90,7 +91,7 @@ export const iconRegistry: Record<string, IconComponent> = {
  * offered as manual choices — a provider mark on a project or space would read
  * as a runtime badge rather than a user-picked icon.
  */
-const providerIconNames = new Set(["claude", "copilot", "codex", "cursor", "opencode"]);
+const providerIconNames = new Set(["claude", "copilot", "codex", "cursor", "opencode", "gemini"]);
 
 /** Retired from the picker; kept in `iconRegistry` so saved values still resolve. */
 const retiredIconNames = new Set(["slash", "sparkles"]);

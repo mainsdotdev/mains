@@ -51,6 +51,13 @@ const DISCLOSURES: Record<ProviderId, AiProviderDisclosure> = {
       "Anysphere processes the data through Cursor and may route it to the model provider selected by Cursor.",
     privacyPolicyUrl: "https://cursor.com/privacy",
   },
+  [PROVIDER_IDS.antigravity]: {
+    providerId: PROVIDER_IDS.antigravity,
+    serviceName: "Antigravity",
+    recipientName: "Google Antigravity",
+    recipientDetail: "Antigravity sends prompts to Google and may route them to the selected partner model.",
+    privacyPolicyUrl: "https://antigravity.google/terms",
+  },
   [PROVIDER_IDS.opencode]: {
     providerId: PROVIDER_IDS.opencode,
     serviceName: "OpenCode",

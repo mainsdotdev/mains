@@ -105,6 +105,7 @@ html:not(.app-ready) *::after {
   --color-codex: #0169CC;
   --color-cursor: #727272;
   --color-opencode: #5B6CFF;
+  --color-gemini: #4285F4;
 
   /* Z-index layers */
   --z-base: 10;

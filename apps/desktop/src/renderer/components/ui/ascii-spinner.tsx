@@ -1,14 +1,11 @@
+import type { ProviderVariant } from "@/lib/provider-variants";
 import { SquareSpinner } from "./square-spinner";
 import { DownloadSpinner } from "./download-spinner";
 import { GenerateSpinner } from "./generate-spinner";
 import { CircleSpinner } from "./circle-spinner";
 
 export type AsciiSpinnerVariant =
-  | "claude"
-  | "copilot"
-  | "codex"
-  | "cursor"
-  | "opencode"
+  | ProviderVariant
   | "null"
   /** No tint of its own — takes the surrounding text color via `currentColor`
    *  (e.g. a spinner inside a warning-tinted button). */
@@ -27,6 +24,7 @@ const VARIANT_COLOR: Record<AsciiSpinnerVariant, string> = {
   codex: "text-codex",
   cursor: "text-cursor",
   opencode: "text-opencode",
+  antigravity: "text-gemini",
   null: "text-primary-900 dark:text-primary-100",
   inherit: "",
 };

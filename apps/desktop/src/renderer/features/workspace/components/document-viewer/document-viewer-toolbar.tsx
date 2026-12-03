@@ -15,7 +15,7 @@ interface DocumentViewerToolbarProps {
   zoom: number;
   onZoomChange: (zoom: number) => void;
   isSaving: boolean;
-  onSaveCopy: () => void;
+  onSaveCopy?: () => void;
   annotating?: boolean;
   onToggleAnnotating?: () => void;
 }
@@ -56,7 +56,7 @@ export function DocumentViewerToolbar({ doc, zoom, onZoomChange, isSaving, onSav
           </Text>
         )}
         {/* Composer drafts have a blob URL rather than a file to copy. */}
-        {!doc?.path.startsWith("blob:") && (
+        {onSaveCopy && !doc?.path.startsWith("blob:") && (
           <Button variant="icon" tooltip="Save a copy…" tooltipPosition="bottom-left"
             onClick={onSaveCopy} disabled={!doc || isSaving} aria-label="Save a copy of this document"
             className="button-neutral border-0 rounded-full size-8">

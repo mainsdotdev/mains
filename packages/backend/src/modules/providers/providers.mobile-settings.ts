@@ -14,6 +14,7 @@ export function mobileProviderAccount(account: AccountInfo["account"]): MobilePr
     case "claude":
     case "cursor":
       return { title: label(account.email) ?? "Signed in", plan: label(account.planType) ?? null };
+    case "antigravity": return { title: "Signed in", plan: "Antigravity" };
     case "opencode": {
       const integrations = label(account.providers.slice(0, 12).map(name => label(name, 60)).filter(Boolean).join(", "), 360);
       return integrations ? { title: "Signed in", detail: integrations } : null;

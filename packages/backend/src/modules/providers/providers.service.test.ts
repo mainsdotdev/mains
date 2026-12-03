@@ -192,6 +192,21 @@ describe("providersService", () => {
   });
 
   describe("mobile provider settings", () => {
+    it("projects Gemini's advertised permission modes to paired clients", async () => {
+      createProvider(db, { id: "antigravity", isEnabled: true });
+      vi.spyOn(providersService, "detectInstalled").mockResolvedValue({
+        claude: false, codex: false, copilot: false, cursor: false, opencode: false, antigravity: true,
+      });
+      const { getAccountInfoForProvider } = await import("./adapters");
+      vi.mocked(getAccountInfoForProvider).mockResolvedValueOnce({
+        account: { type: "antigravity" }, requiresOpenaiAuth: false,
+        antigravityPermissionModes: ["default", "plan"],
+      });
+      const result = await providersService.getMobileSettings("antigravity");
+      expect(result.antigravityPermissionModes).toEqual(["default", "plan"]);
+      expect(result).not.toHaveProperty("config");
+    });
+
     it("projects only display data for Claude and leaves usage out of the Cursor page", async () => {
       createProvider(db, { id: "claude_code", isEnabled: true, config: JSON.stringify({ outputStyle: "Custom style", apiKey: "secret" }) });
       createProvider(db, { id: "cursor", isEnabled: true });

@@ -81,7 +81,7 @@ export function BackgroundRunCard({
   );
   const SubtitleIcon = request
     ? request.kind === "tool_approval" ? Lock : Question
-    : descriptor?.icon;
+    : descriptor?.accentIcon ?? descriptor?.icon;
   const subtitle = approvalLabel ?? [
     descriptor?.label,
     run.workspace?.name,

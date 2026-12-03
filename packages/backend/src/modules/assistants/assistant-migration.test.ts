@@ -4,9 +4,30 @@ import { drizzle } from "drizzle-orm/better-sqlite3";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import * as schema from "../../db/schema";
-import { createAccount, createProvider, createWorkspace, createRun } from "../../../test/factories";
+import { createAccount, createProvider, createWorkspace } from "../../../test/factories";
 import type { DatabaseInstance } from "../../db/types";
 import { migrateDatabase } from "../../db/migrate";
+
+// These fixtures run against schemas from before 0056. List the historical
+// columns explicitly so additions to the current Drizzle schema stay out.
+function insertLegacyRun(sqlite: Database.Database, run: {
+    id: string;
+    assistantId?: string;
+    workspaceId?: string;
+    mode?: "developer" | "work";
+    status?: "queued" | "succeeded";
+}): void {
+    sqlite.prepare(`
+        INSERT INTO runs (id, account_id, provider_id, owner_backend_id, assistant_id, workspace_id, mode, status)
+        VALUES (@id, 'default', 'codex', 'local-backend', @assistantId, @workspaceId, @mode, @status)
+    `).run({
+        id: run.id,
+        assistantId: run.assistantId ?? null,
+        workspaceId: run.workspaceId ?? null,
+        mode: run.mode ?? "developer",
+        status: run.status ?? "queued",
+    });
+}
 
 describe("assistant execution migration", () => {
     it("allows independent assistants while preserving existing memberships and dependent records", () => {
@@ -41,7 +62,7 @@ describe("assistant execution migration", () => {
                     VALUES ('routine', 'default', 'local-backend', 'work', 'codex', 'model', 'Check', 'Check', 'daily', 9, 0, 'Europe/Istanbul', 'assistant', 'task');
                 CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY, hash TEXT NOT NULL, created_at numeric);
             `);
-            createRun(db, { id: "legacy-run", assistantId: "assistant", mode: "work" });
+            insertLegacyRun(sqlite, { id: "legacy-run", assistantId: "assistant", mode: "work" });
             sqlite.prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('previous', ?)").run(previous.at(-1)!.when);
 
             migrateDatabase(db, sqlite, dir);
@@ -51,7 +72,8 @@ describe("assistant execution migration", () => {
             expect(sqlite.prepare("SELECT team_id, result FROM assistant_assignments WHERE id = 'task'").get()).toEqual({ team_id: "team", result: "Signed" });
             expect(sqlite.prepare("SELECT status FROM assistant_messages WHERE id = 'message'").get()).toEqual({ status: "delivered" });
             expect(sqlite.prepare("SELECT run_id FROM assistant_welcomes WHERE assistant_id = 'assistant'").get()).toEqual({ run_id: "welcome-run" });
-            expect(sqlite.prepare("SELECT assistant_id FROM runs WHERE id = 'legacy-run'").get()).toEqual({ assistant_id: "assistant" });
+            expect(sqlite.prepare("SELECT assistant_id, chat_section_id FROM runs WHERE id = 'legacy-run'").get())
+                .toEqual({ assistant_id: "assistant", chat_section_id: null });
             expect(sqlite.prepare("SELECT assistant_id, last_assignment_id FROM pulses WHERE id = 'routine'").get()).toEqual({ assistant_id: "assistant", last_assignment_id: "task" });
             sqlite.exec(`
                 UPDATE assistants SET team_id = NULL WHERE id = 'assistant';
@@ -72,8 +94,18 @@ describe("assistant execution migration", () => {
         try {
             for (const entry of journal.entries) { if (entry.tag === "0047_assistant_routines") break; apply(entry.tag); }
             const db = drizzle(sqlite, { schema }) as DatabaseInstance;
-            createAccount(db); createProvider(db, { id: "codex" }); createRun(db, { id: "existing-pulse-run" });
-            sqlite.prepare("INSERT INTO pulses (id, account_id, mode, provider_id, model, title, prompt, frequency, hour, minute, timezone, last_run_id) VALUES ('existing-pulse', 'default', 'work', 'codex', 'model', 'Daily digest', 'Summarize', 'daily', 9, 30, 'Europe/Istanbul', 'existing-pulse-run')").run();
+            createAccount(db);
+            createProvider(db, { id: "codex" });
+            insertLegacyRun(sqlite, { id: "existing-pulse-run" });
+            sqlite.prepare(`
+                INSERT INTO pulses (
+                    id, account_id, owner_backend_id, mode, provider_id, model, title, prompt,
+                    frequency, hour, minute, timezone, last_run_id
+                ) VALUES (
+                    'existing-pulse', 'default', 'local-backend', 'work', 'codex', 'model',
+                    'Daily digest', 'Summarize', 'daily', 9, 30, 'Europe/Istanbul', 'existing-pulse-run'
+                )
+            `).run();
             apply("0047_assistant_routines");
             expect(sqlite.prepare("SELECT title, hour, minute, timezone, last_run_id, assistant_id, last_assignment_id FROM pulses").get()).toEqual({ title: "Daily digest", hour: 9, minute: 30, timezone: "Europe/Istanbul", last_run_id: "existing-pulse-run", assistant_id: null, last_assignment_id: null });
             expect(sqlite.prepare("SELECT count(*) as n FROM runs WHERE id = 'existing-pulse-run'").get()).toEqual({ n: 1 });
@@ -89,9 +121,10 @@ describe("assistant execution migration", () => {
             for (const entry of journal.entries) { if (entry.tag === "0046_assistant_welcome_execution") break; apply(entry.tag); }
             const db = drizzle(sqlite, { schema }) as DatabaseInstance;
             createAccount(db);
+            createProvider(db, { id: "codex" });
             sqlite.prepare("INSERT INTO assistant_teams (id, account_id, name) VALUES ('team', 'default', 'Mains')").run();
             sqlite.prepare("INSERT INTO assistants (id, account_id, team_id, name, instructions, space_id, provider_id, mode, model, effort, settings, space_snapshot) VALUES ('assistant', 'default', 'team', 'Release', 'Check builds', 'codex', 'codex', 'work', 'model', 'high', '{}', '{}')").run();
-            createRun(db, { id: "welcome-run", assistantId: "assistant", mode: "work", status: "succeeded" });
+            insertLegacyRun(sqlite, { id: "welcome-run", assistantId: "assistant", mode: "work", status: "succeeded" });
             sqlite.prepare("INSERT INTO assistant_welcomes (assistant_id, run_id, state, question, answer) VALUES ('assistant', 'welcome-run', 'starting', '{}', 'Check the release')").run();
             apply("0046_assistant_welcome_execution");
             expect(sqlite.prepare("SELECT state, answer, execution, run_id FROM assistant_welcomes").get()).toEqual({ state: "starting", answer: "Check the release", execution: '{"mode":"work"}', run_id: "welcome-run" });
@@ -107,10 +140,12 @@ describe("assistant execution migration", () => {
         try {
             for (const entry of journal.entries) { if (entry.tag === "0045_assistant_execution_avatar") break; apply(entry.tag); }
             const db = drizzle(sqlite, { schema }) as DatabaseInstance;
-            createAccount(db); const workspace = createWorkspace(db, { id: "legacy-workspace" });
+            createAccount(db);
+            createProvider(db, { id: "codex" });
+            const workspace = createWorkspace(db, { id: "legacy-workspace" });
             sqlite.prepare("INSERT INTO assistant_teams (id, account_id, name) VALUES ('team', 'default', 'Mains')").run();
             sqlite.prepare("INSERT INTO assistants (id, account_id, team_id, name, instructions, space_id, provider_id, mode, model, effort, settings, space_snapshot, workspace_id) VALUES ('assistant', 'default', 'team', 'TestFlight', 'Check builds', 'codex', 'codex', 'developer', 'model', 'high', '{}', '{}', ?)").run(workspace.id);
-            createRun(db, { id: "legacy-worker", assistantId: "assistant", workspaceId: workspace.id, mode: "developer" });
+            insertLegacyRun(sqlite, { id: "legacy-worker", assistantId: "assistant", workspaceId: workspace.id, mode: "developer" });
             for (const [id, worker] of [["queued", null], ["running", "legacy-worker"]]) sqlite.prepare("INSERT INTO assistant_assignments (id, account_id, team_id, to_assistant_id, task_key, dedupe_key, title, prompt, worker_run_id) VALUES (?, 'default', 'team', 'assistant', ?, ?, 'Check', 'Check build', ?)").run(id, id, id, worker);
             sqlite.prepare("INSERT INTO assistant_memories (id, account_id, team_id, title, content) VALUES ('memory', 'default', 'team', 'Release', 'Build 42')").run();
             apply("0045_assistant_execution_avatar");

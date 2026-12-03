@@ -60,7 +60,7 @@ export { default as Layers } from "./layers";
 export { default as CopilotStatic } from "./copilot";
 export { default as Success } from "./success";
 export { default as Error } from "./error";
-export { default as Gemini } from "./gemini";
+export { default as Gemini, GeminiColor } from "./gemini";
 export { default as Chart } from "./chart";
 export { default as Connect } from "./connect";
 export { default as Github } from "./github";

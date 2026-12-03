@@ -32,7 +32,7 @@ function VariantIcon({ variant }: { variant: string; isActive: boolean }) {
 
   const descriptor = PROVIDER_VARIANTS[variant as ProviderVariant];
   if (!descriptor) return null;
-  const Icon = descriptor.icon;
+  const Icon = descriptor.accentIcon ?? descriptor.icon;
   return <Icon className={cn("size-4", descriptor.accentClassName)} />;
 }
 

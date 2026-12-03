@@ -1,4 +1,4 @@
-import { createOpenCodeLifecycle, OpenCodeCanceledError, type OpenCodeConnection, type OpenCodeRuntimeScope, type OpenCodePromptOwner } from "./opencode-lifecycle";
+import { createAcpLifecycle, AcpCanceledError, type AcpConnection, type AcpRuntimeScope, type AcpPromptOwner } from "../acp/acp-lifecycle";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -28,16 +28,14 @@ import type { MainsToolContext } from "../mains-tools.core";
 import { MainsMcpStdioServer } from "../mains-mcp-server";
 import {
   adoptConfig,
-  appendPromptSections,
-  attachmentPromptParts,
   createLogger,
-  formatContextSection,
   resolveCatalogDefaultId,
 } from "../adapter.shared";
 import { findOpenCodeBinaryPath, providerProcessPath } from "../../providers.utils";
 import { spawnProvider as spawn, killProviderProcess } from "../provider-process";
+import { buildAcpPrompt } from "../acp/acp-prompt";
 import { OpenCodeAcpServer } from "./opencode-acp";
-import { decideOpenCodeForm, openCodeFormRequest } from "./opencode-elicitation";
+import { ACP_FORM_CLIENT_CAPABILITIES, respondToAcpForm } from "../acp/acp-elicitation";
 import {
   MINIMUM_OPENCODE_VERSION,
   commandsFromUpdate,
@@ -64,8 +62,8 @@ interface OpenCodeSession {
   runId: string;
   sessionId: string;
   cwd: string;
-  acp: OpenCodeConnection;
-  owner: OpenCodeRuntimeScope;
+  acp: AcpConnection;
+  owner: AcpRuntimeScope;
   mcp: MainsMcpStdioServer;
   /** Assistant-only ACP context keeps slash commands in the user text intact. */
   promptContext?: string;
@@ -100,7 +98,7 @@ async function adoptOpenCodeTitle(runId: string, title: string): Promise<void> {
   emit("runs:updated", { runId, ts: Date.now() });
 }
 
-async function readOpenCodeTitle(acp: OpenCodeConnection, session: { runId: string; sessionId: string; cwd: string }, signal?: AbortSignal): Promise<void> {
+async function readOpenCodeTitle(acp: AcpConnection, session: { runId: string; sessionId: string; cwd: string }, signal?: AbortSignal): Promise<void> {
   if (!acp.isRunning) return;
   try {
     const listed = await acp.sendRequest("session/list", { cwd: session.cwd }, 15_000, signal);
@@ -116,44 +114,10 @@ function sessionUpdateOf(params: unknown): Record<string, unknown> | null {
   return update && typeof update === "object" ? update as Record<string, unknown> : null;
 }
 
-function promptText(
-  base: string,
-  extra: {
-    extraInstructions?: string | null;
-    cwd?: string;
-    context?: WorkRunRequest["context"];
-    contextIssues?: WorkRunRequest["contextIssues"];
-    contextSignals?: WorkRunRequest["contextSignals"];
-    contextFiles?: WorkRunRequest["contextFiles"];
-    attachments?: WorkRunRequest["attachments"];
-    runId: string;
-  },
-): string {
-  const prefix = extra.extraInstructions
-    ? `<mode_instructions>\n${extra.extraInstructions}\n</mode_instructions>\n\n`
-    : "";
-  const directory = extra.cwd ? `Working directory: ${extra.cwd}\n\n` : "";
-  const context = extra.context && extra.context.length > 0
-    ? `Context:\n${formatContextSection(extra.context)}\n\n---\n\n`
-    : "";
-  let prompt = `${prefix}${directory}${context}${base}`;
-  prompt = appendPromptSections(prompt, {
-    contextIssues: extra.contextIssues,
-    contextSignals: extra.contextSignals,
-    contextFiles: extra.contextFiles,
-    runId: extra.runId,
-  });
-  if (extra.attachments && extra.attachments.length > 0) {
-    const { savedPaths, inlineTexts } = attachmentPromptParts(extra.attachments);
-    if (inlineTexts.length > 0) prompt = `${prompt}\n\n---\n\nAttached documents:\n${inlineTexts.join("\n\n")}`;
-    if (savedPaths.length > 0) prompt = `${prompt}\n\n---\n\nAttached files:\n${savedPaths.map((file) => `- ${file}`).join("\n")}`;
-  }
-  return prompt;
-}
-
 export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): ProviderDriver {
   const config = { ...initial };
-  const lifecycle = createOpenCodeLifecycle({
+  const lifecycle = createAcpLifecycle({
+    label: "OpenCode",
     create: () => new OpenCodeAcpServer(), initialize: initializeServer,
     retired: () => { models = null; commandsByCwd.clear(); catalogGeneration++; },
   });
@@ -237,7 +201,7 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
     return versionText;
   }
 
-  async function initializeServer(scope: OpenCodeRuntimeScope): Promise<void> {
+  async function initializeServer(scope: AcpRuntimeScope): Promise<void> {
     await assertSupportedCli(); scope.check();
     const binaryPath = requireBinary();
     await scope.native.start(binaryPath, { HOME: os.homedir(), PATH: providerProcessPath(binaryPath) }, scope.signal);
@@ -246,7 +210,7 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
     const initialized = await next.sendRequest("initialize", {
       protocolVersion: 1,
       clientInfo: { name: "mains", title: "Mains", version: "1.0.0" },
-      clientCapabilities: { elicitation: { form: {} } },
+      clientCapabilities: ACP_FORM_CLIENT_CAPABILITIES,
     }) as { authMethods?: Array<{ id?: string; type?: string }> };
     scope.check(); next.sendNotification("initialized");
     const method = initialized.authMethods?.find((entry) => entry.type !== "terminal" && entry.id);
@@ -260,7 +224,7 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
 
   async function withMcp(
     request: { runId: string; execution: { workspaceId: string | null; cwd: string | null }; mode?: ModeId },
-    acquire: (mcp: MainsMcpStdioServer, acp: OpenCodeConnection, owner: OpenCodeRuntimeScope) => Promise<AcquiredSession>,
+    acquire: (mcp: MainsMcpStdioServer, acp: AcpConnection, owner: AcpRuntimeScope) => Promise<AcquiredSession>,
   ): Promise<AcquiredSession> {
     const ctx: MainsToolContext = { workspaceId: request.execution.workspaceId, rootPath: request.execution.cwd, runId: request.runId };
     return lifecycle.acquire(request.runId,
@@ -281,7 +245,7 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
   }
 
   async function applySelection(
-    acp: OpenCodeConnection,
+    acp: AcpConnection,
     sessionId: string,
     model: string | undefined,
     agent: string,
@@ -301,7 +265,7 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
   }
 
   async function openNativeSession(
-    scope: OpenCodeRuntimeScope,
+    scope: AcpRuntimeScope,
     method: "session/new" | "session/resume" | "session/fork",
     cwd: string,
     mcpServers: unknown[],
@@ -359,8 +323,8 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
     };
   }
 
-  function bindPrompt(acp: OpenCodeConnection, session: OpenCodeSession, onEvent: WorkRunEventHandler): OpenCodePromptOwner {
-    const delivery: OpenCodePromptOwner = session.owner.begin(session.sessionId, {
+  function bindPrompt(acp: AcpConnection, session: OpenCodeSession, onEvent: WorkRunEventHandler): AcpPromptOwner {
+    const delivery: AcpPromptOwner = session.owner.begin(session.sessionId, {
       onNotification(method, params) {
         if (method !== "session/update") return;
         const update = sessionUpdateOf(params);
@@ -378,40 +342,19 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
   }
 
   async function answerRequest(
-    acp: OpenCodeConnection,
+    acp: AcpConnection,
     session: OpenCodeSession,
     id: number | string,
     method: string,
     params: unknown,
-    owner: OpenCodePromptOwner,
+    owner: AcpPromptOwner,
   ): Promise<void> {
     const isCurrent = () => owner.running;
     if (!isCurrent()) return;
     // JSON-RPC request ids are local to each run's ACP process.
     const requestId = `opencode-${session.runId}-${owner.id}-${id}`;
     if (method === "elicitation/create") {
-      const form = openCodeFormRequest(params);
-      if (!form) {
-        acp.respond(id, { action: "cancel" });
-        return;
-      }
-      try {
-        const result = await requestToolApproval({
-          requestId,
-          runId: session.runId,
-          toolName: form.message,
-          kind: "elicitation",
-          header: "OpenCode",
-          question: form.message,
-          serverName: "OpenCode",
-          elicitationMode: "form",
-          requestedSchema: form.schema,
-          timestamp: Date.now(),
-        });
-        if (isCurrent() && acp.isRunning) acp.respond(id, decideOpenCodeForm(form.schema, result));
-      } catch {
-        if (isCurrent() && acp.isRunning) acp.respond(id, { action: "cancel" });
-      }
+      await respondToAcpForm(acp, owner, { id, requestId, runId: session.runId, providerName: "OpenCode", params });
       return;
     }
     if (method !== "session/request_permission") {
@@ -548,7 +491,7 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
     });
   }
 
-  async function openedAndDiscard(scope: OpenCodeRuntimeScope, sessionId: string, cwd: string): Promise<void> {
+  async function openedAndDiscard(scope: AcpRuntimeScope, sessionId: string, cwd: string): Promise<void> {
     const acp = scope.native;
     if (!acp.isRunning) return;
     await acp.sendRequest("session/delete", { sessionId, cwd }, 3000).catch(() =>
@@ -628,7 +571,7 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
           session,
           sessionId: opened.sessionId,
           model,
-          prompt: promptText(request.goal, {
+          prompt: buildAcpPrompt(request.goal, {
             extraInstructions: request.extraInstructions,
             cwd,
             context: request.context,
@@ -670,7 +613,7 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
           cwd,
           acp, owner,
           mcp,
-          promptContext: promptText("", {
+          promptContext: buildAcpPrompt("", {
             extraInstructions: request.extraInstructions,
             cwd,
             context: request.context,
@@ -713,7 +656,7 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
           session,
           sessionId: opened.sessionId,
           model,
-          prompt: promptText(request.message, {
+          prompt: buildAcpPrompt(request.message, {
             extraInstructions: request.extraInstructions,
             cwd,
             context: request.context,
@@ -729,7 +672,7 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
       if (signal.aborted) return { status: "canceled" };
       const acp = current.acp;
       if (!acp.isRunning) return { status: "failed", summary: "OpenCode ACP is not running" };
-      let delivery: OpenCodePromptOwner;
+      let delivery: AcpPromptOwner;
       try { delivery = bindPrompt(acp, current, onEvent); }
       catch (error) { return { status: "failed", summary: error instanceof Error ? error.message : String(error) }; }
       const sendCancel = () => {
@@ -770,7 +713,7 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
         const finalReport = finishOpenCodeTurn(current.projection, outcome.status === "succeeded");
         if (finalReport) await onEvent(finalReport);
       } catch (error) {
-        if (signal.aborted || delivery.signal.reason instanceof OpenCodeCanceledError) outcome = { status: "canceled" };
+        if (signal.aborted || delivery.signal.reason instanceof AcpCanceledError) outcome = { status: "canceled" };
         else {
           if (!delivery.signal.aborted) delivery.cancel(error instanceof Error ? error : new Error(String(error)));
           sendCancel();
@@ -797,7 +740,7 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
           }
         } finally { signal.removeEventListener("abort", cancel); await delivery.finish(); }
       }
-      if (delivery.signal.reason instanceof OpenCodeCanceledError) return { status: "canceled" };
+      if (delivery.signal.reason instanceof AcpCanceledError) return { status: "canceled" };
       if (delivery.signal.aborted && outcome.status === "succeeded") {
         const reason: unknown = delivery.signal.reason;
         return { status: "failed", summary: reason instanceof Error ? reason.message : String(reason) };

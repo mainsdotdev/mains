@@ -10,6 +10,7 @@ import { useIsMobile } from "@/lib/platform";
 import {
   CURSOR_MODES as CURSOR_MODE_DEFS,
   OPENCODE_AGENTS as OPENCODE_AGENT_DEFS,
+  ANTIGRAVITY_MODES,
   CODEX_SANDBOX_MODES as CODEX_SANDBOX_MODE_DEFS,
   CLAUDE_PERMISSION_MODES as CLAUDE_PERMISSION_MODE_DEFS,
   shortLabelMap,
@@ -82,6 +83,7 @@ const MODES_BY_VARIANT: Record<
 > = {
   cursor: CURSOR_MODES,
   opencode: OPENCODE_AGENTS,
+  antigravity: [],
   codex: CODEX_SANDBOX_MODES,
   claude: CLAUDE_PERMISSION_MODES,
 };
@@ -89,6 +91,7 @@ const MODES_BY_VARIANT: Record<
 const LABELS_BY_VARIANT: Record<string, Record<string, string>> = {
   cursor: CURSOR_MODE_LABELS,
   opencode: OPENCODE_AGENT_LABELS,
+  antigravity: shortLabelMap(ANTIGRAVITY_MODES),
   codex: CODEX_SANDBOX_LABELS,
   claude: CLAUDE_PERMISSION_LABELS,
 };
@@ -102,6 +105,7 @@ function PermissionModeIcon({
 }) {
   switch (codexBuiltinSandboxMode(mode) ?? mode) {
     case "acceptEdits":
+    case "accept-edits":
       return <Edit className={className} />;
     case "plan":
       return <Plan className={className} />;
@@ -153,6 +157,7 @@ interface PermissionModeDropdownProps {
   variant?: string;
   modes?: readonly { value: string; label: string; description?: string; disabledReason?: string }[];
   modeLabels?: Record<string, string>;
+  statusMessage?: string;
   /** Codex-only: plan mode runs alongside the sandbox mode. */
   planMode?: boolean;
   onPlanModeToggle?: () => void;
@@ -170,6 +175,7 @@ export function PermissionModeDropdown({
   variant,
   modes: modesProp,
   modeLabels: modeLabelsProp,
+  statusMessage,
   planMode = false,
   onPlanModeToggle,
   goalMode = false,
@@ -226,6 +232,7 @@ export function PermissionModeDropdown({
         minWidth={!isMobile ? "min-w-64" : "min-w-52"}
       >
         <div className="p-1.5 space-y-0.5">
+        {statusMessage && <div role="status" className="px-2 py-1.5"><Caption>{statusMessage}</Caption></div>}
         {modes.map((mode) => (
           <Button
             key={mode.value}

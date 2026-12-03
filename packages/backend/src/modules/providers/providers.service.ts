@@ -196,7 +196,7 @@ export const providersService = {
       }
       // App-server effort identifiers are opaque; preserve them on this path
       // just as the conversation settings and model catalog do.
-      const opaqueEffort = id === PROVIDER_IDS.codex || id === PROVIDER_IDS.opencode;
+      const opaqueEffort = id === PROVIDER_IDS.codex || id === PROVIDER_IDS.opencode || id === PROVIDER_IDS.antigravity;
       const level = opaqueEffort
         ? patch.effortLevel
         : patch.effortLevel.trim().toLowerCase();
@@ -397,6 +397,7 @@ export const providersService = {
     ]);
     return { id, enabled: provider?.isEnabled === true,
       ...(id !== PROVIDER_IDS.copilot && account && { account: mobileProviderAccount(account.account) }),
+      ...(id === PROVIDER_IDS.antigravity && account?.antigravityPermissionModes && { antigravityPermissionModes: account.antigravityPermissionModes }),
       cli: mobileProviderCli(account?.cli, installed), ...(usage && { usage: mobileProviderUsage(id, usage) }),
       ...(id === PROVIDER_IDS.claude && { outputStyle: mobileClaudeOutputStyle(provider?.config?.outputStyle) }) };
   },
@@ -504,12 +505,13 @@ export const providersService = {
   },
 
   async detectInstalled(): Promise<DetectedClisResponse> {
-    const [claude, copilot, codex, cursor, opencode] = await Promise.all([
+    const [claude, copilot, codex, cursor, opencode, antigravity] = await Promise.all([
       providersRepo.findById(PROVIDER_IDS.claude),
       providersRepo.findById(PROVIDER_IDS.copilot),
       providersRepo.findById(PROVIDER_IDS.codex),
       providersRepo.findById(PROVIDER_IDS.cursor),
       providersRepo.findById(PROVIDER_IDS.opencode),
+      providersRepo.findById(PROVIDER_IDS.antigravity),
     ]);
     const binary = (provider: typeof claude) =>
       typeof provider?.config?.binary === "string" && provider.config.binary
@@ -521,6 +523,7 @@ export const providersService = {
       codex: binary(codex),
       cursor: binary(cursor),
       opencode: binary(opencode),
+      antigravity: binary(antigravity),
     });
   },
 };

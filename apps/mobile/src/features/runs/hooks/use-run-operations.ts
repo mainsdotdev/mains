@@ -7,16 +7,13 @@ import {
 } from "@/lib/composer-attachments";
 import { attachedSkills, composeGoal } from "@/lib/context-picker";
 import type { PromptSkill } from "@/lib/prompt-chips";
-import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import { supportsProviderSteering } from "@mains/contracts/run-input";
 import type { ConversationSettings } from "@mains/contracts/run-settings";
 import { beginSettingsIntent, rememberAcceptedSettings, waitForComposerSettings } from "@/backend/composer-settings";
 import { useAiDataConsent } from "@/features/ai-data-consent";
 
 /** The desktop's opening line for a fork, kept word for word. */
 const FORK_MESSAGE = "Continue from where this session left off.";
-
-/** Agents whose running turn takes another message — the Mac's own `steerRun` check. */
-const STEERABLE_PROVIDERS: ReadonlySet<string> = new Set([PROVIDER_IDS.codex, PROVIDER_IDS.claude]);
 
 /** The Mac's refusals when the turn ended before the message reached it. */
 const TURN_ENDED = /no active (?:codex |claude )?turn to steer|active turn changed/i;
@@ -83,7 +80,7 @@ export function useRunOperations({
   const providerId = run?.providerId ?? "";
   const runIsLive = run?.status === "running" || run?.status === "queued";
   /** A turn is running that can take another message now, rather than after it ends. */
-  const canSteer = run?.status === "running" && STEERABLE_PROVIDERS.has(providerId);
+  const canSteer = run?.status === "running" && supportsProviderSteering(providerId);
 
   const continueRun = useCallback(
     async (input: RunContinuationInput, lifecycle: RunContinuationLifecycle): Promise<void> => {

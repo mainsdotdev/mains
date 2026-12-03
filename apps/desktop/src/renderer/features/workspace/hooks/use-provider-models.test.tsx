@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { useRef, useState } from "react";
+import type { RunSettingConfig } from "@mains/contracts/run-settings";
+import { ModelSelectDropdown } from "@/components/ui";
 import { useProviderModels } from "./use-provider-models";
 
 const catalog = vi.hoisted(() => ({ models: [] as any[], fetching: false, error: undefined as unknown }));
@@ -19,6 +22,42 @@ beforeEach(() => {
     { id: "a", displayName: "Model A", supportedEffortLevels: [], serviceTiers: [{ id: "fast", name: "Fast" }, { id: "ultrafast", name: "Ultrafast" }] },
     { id: "b", displayName: "Model B", supportedEffortLevels: [], serviceTiers: [] },
   ];
+});
+
+it("shows the Gemini effort selected in the model menu using the conversation's effortLevel", () => {
+  catalog.models = [{
+    id: "gemini-4-hydrogen", displayName: "Gemini 4 Hydrogen",
+    supportedEffortLevels: ["low", "medium", "high", "xhigh"],
+  }];
+  const change = vi.fn();
+  function Picker() {
+    const [config, setConfig] = useState<RunSettingConfig>({ effortLevel: "", thinkingMode: false });
+    const [open, setOpen] = useState(false);
+    const ref = useRef<HTMLDivElement>(null);
+    const models = useProviderModels("antigravity", "antigravity", "gemini-4-hydrogen", undefined, undefined, config, (patch, source) => {
+      change(patch, source);
+      setConfig((current) => ({ ...current, ...patch }));
+    });
+    return <ModelSelectDropdown model={models.selectedModelDisplayName} models={models.modelDisplayNames}
+      modelEffortLevelsByModel={models.modelEffortLevelsByDisplayName} onModelChange={models.handleModelChange}
+      thinkingMode={models.thinkingMode} effortLevel={models.effortLevel}
+      onEffortLevelChange={models.handleEffortLevelChange} onThinkingModeToggle={models.handleThinkingModeToggle}
+      isOpen={open} onToggle={() => setOpen(!open)} onClose={() => setOpen(false)} dropdownRef={ref} variant="antigravity" />;
+  }
+
+  render(<Picker />);
+  const trigger = screen.getByRole("button", { name: /Gemini 4 Hydrogen/ });
+  const openEffortMenu = () => {
+    fireEvent.click(trigger);
+    fireEvent.mouseEnter(screen.getByRole("menuitemradio", { name: /Gemini 4 Hydrogen/ }));
+    return screen.getByRole("menuitemradio", { name: "Extra High" });
+  };
+  const effort = openEffortMenu();
+  fireEvent.mouseDown(effort);
+  fireEvent.click(effort);
+  expect(change).toHaveBeenCalledExactlyOnceWith({ effortLevel: "xhigh", thinkingMode: true }, "user");
+  expect(trigger.textContent).toContain("Extra High");
+  expect(openEffortMenu().getAttribute("aria-checked")).toBe("true");
 });
 
 describe("Codex speed preferences", () => {

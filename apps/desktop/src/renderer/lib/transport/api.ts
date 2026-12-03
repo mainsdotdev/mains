@@ -76,6 +76,7 @@ export const appApi = {
     getExecutionRoot: method<typeof window.api.runs.getExecutionRoot>(
       CHANNELS.runs.getExecutionRoot,
     ),
+    readTextFile: method<typeof window.api.runs.readTextFile>(CHANNELS.runs.readTextFile),
     execute: method<typeof window.api.runs.execute>(CHANNELS.runs.execute),
     continue: method<typeof window.api.runs.continue>(CHANNELS.runs.continue),
     steer: method<typeof window.api.runs.steer>(CHANNELS.runs.steer),

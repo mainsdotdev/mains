@@ -746,7 +746,7 @@ private struct AIDataSharingSettingsView: View {
     @State private var revokePermission: Permission?
     @State private var revokeBackendID: String?
     @State private var reset = false
-    private let providers = ["claude_code", "codex", "copilot_cli", "cursor", "opencode"]
+    private let providers = ["claude_code", "codex", "copilot_cli", "cursor", "opencode", "antigravity"]
 
     private struct Permission: Identifiable {
         let providerID: String

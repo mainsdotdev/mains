@@ -5,13 +5,17 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MODE_CONFIGS } from "@/lib/mode-config";
 
-const mocks = vi.hoisted(() => ({ mode: "developer" as "developer" | "work" | "chat", requiresNamedProfile: false }));
+const mocks = vi.hoisted(() => ({
+  mode: "developer" as "developer" | "work" | "chat", requiresNamedProfile: false,
+  geminiModes: ["default", "accept-edits", "auto", "plan"],
+}));
 
 vi.mock("@/hooks/use-mode-config", () => ({
   useModeConfig: () => MODE_CONFIGS[mocks.mode],
 }));
 
 vi.mock("@/lib/redux/api/providersApi", () => ({
+  useGetProviderAccountInfoQuery: () => ({ currentData: { antigravityPermissionModes: mocks.geminiModes }, refetch: vi.fn() }),
   useGetCodexPermissionsQuery: () => ({ currentData: { profilesSupported: true,
     profiles: [":read-only", ":workspace", ":danger-full-access"].map((id) => ({ id, description: null, allowed: true })),
     allowedSandboxModes: null, allowedApprovalPolicies: null, requiresNamedProfile: mocks.requiresNamedProfile }, refetch: vi.fn() }),
@@ -33,7 +37,10 @@ function nativeToolbarProps(): Parameters<typeof InputToolbar>[0] {
   };
 }
 
-beforeEach(() => { mocks.mode = "developer"; mocks.requiresNamedProfile = false; });
+beforeEach(() => {
+  mocks.mode = "developer"; mocks.requiresNamedProfile = false;
+  mocks.geminiModes = ["default", "accept-edits", "auto", "plan"];
+});
 
 describe("floating composer controls", () => {
   it("distinguishes Claude Auto from Accept edits in the composer", () => {
@@ -48,6 +55,32 @@ describe("floating composer controls", () => {
 
     rerender(createElement(InputToolbar, { ...props, permissionMode: "acceptEdits" }));
     expect(permission.textContent).toBe("Accept edits");
+  });
+
+  it.each([
+    ["Accept edits", "accept-edits"],
+    ["Auto", "auto"],
+  ])("selects Gemini's %s permission mode from the composer", (label, mode) => {
+    const props = { ...nativeToolbarProps(), variant: "antigravity" as const, permissionMode: "default" };
+    const { rerender } = render(createElement(InputToolbar, props));
+    const permission = screen.getByRole("button", { name: "Permission mode" });
+
+    fireEvent.click(permission);
+    expect(screen.getAllByRole("menuitemradio")).toHaveLength(4);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: new RegExp(`^${label}`) }));
+    expect(props.onPermissionModeChange).toHaveBeenCalledExactlyOnceWith(mode);
+
+    rerender(createElement(InputToolbar, { ...props, permissionMode: mode }));
+    expect(permission.textContent).toBe(label);
+  });
+
+  it("offers only the permission modes advertised by Antigravity", () => {
+    mocks.geminiModes = ["default", "plan"];
+    render(createElement(InputToolbar, { ...nativeToolbarProps(), variant: "antigravity", permissionMode: "auto" }));
+    fireEvent.click(screen.getByRole("button", { name: "Permission mode" }));
+    expect(screen.getAllByRole("menuitemradio")).toHaveLength(2);
+    expect(screen.queryByRole("menuitemradio", { name: /^Auto/ })).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("Auto is unavailable. Antigravity will use Ask.");
   });
 
   it("does not duplicate built-in permissions returned as native profiles", () => {

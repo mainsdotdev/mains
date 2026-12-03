@@ -15,6 +15,8 @@ import {
 } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
+import { homedir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import { createTestDb } from "../../../test/setup-db";
 import {
@@ -49,6 +51,11 @@ let cleanup: () => void;
 vi.mock("../../db/client", () => ({
   getDb: () => db,
 }));
+
+vi.mock("node:os", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:os")>();
+  return { ...actual, homedir: vi.fn(actual.homedir) };
+});
 
 vi.mock("electron", () => ({
   powerSaveBlocker: {
@@ -3059,6 +3066,40 @@ describe("runsService", () => {
   });
 
   describe("readTextFile", () => {
+    it("opens Gemini's linked plan from its own Antigravity session", async () => {
+      const home = mkdtempSync(join(tmpdir(), "mains-gemini-plan-"));
+      vi.mocked(homedir).mockReturnValue(home);
+      const sessionId = randomUUID();
+      const brain = join(home, ".gemini", "antigravity-cli", "brain");
+      const folder = join(brain, sessionId);
+      const privateFolder = join(folder, ".system_generated");
+      const otherFolder = join(brain, randomUUID());
+      const name = "implementation_plan.md";
+      const plan = join(folder, name);
+      const otherPlan = join(otherFolder, name);
+      const privatePlan = join(privateFolder, name);
+      const content = "# Implementation plan\n\nReview this proposal.";
+      try {
+        for (const directory of [privateFolder, otherFolder]) mkdirSync(directory, { recursive: true });
+        writeFileSync(plan, content);
+        writeFileSync(otherPlan, "# Another conversation");
+        writeFileSync(privatePlan, "# Internal note");
+        symlinkSync(privatePlan, join(folder, "linked.md"));
+        const run = createRun(db, { providerId: "antigravity", mode: "developer", sessionId });
+        const read = (filePath: string) => runsService.readTextFile({ runId: run.id, filePath });
+
+        await expect(read(pathToFileURL(plan).href)).resolves.toEqual({ fileName: name, relativePath: name, content });
+        await expect(read(plan)).resolves.toMatchObject({ content });
+        await expect(read(name)).resolves.toMatchObject({ content });
+        await expect(read(pathToFileURL(otherPlan).href)).rejects.toThrow("File not found");
+        await expect(read(pathToFileURL(privatePlan).href)).rejects.toThrow("File not found");
+        await expect(read("linked.md")).rejects.toThrow("File not found");
+      } finally {
+        vi.mocked(homedir).mockReset();
+        rmSync(home, { recursive: true, force: true });
+      }
+    });
+
     it("finds a Markdown file by basename inside its Work run", async () => {
       createRun(db, {
         id: "run-markdown",

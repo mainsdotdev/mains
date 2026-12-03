@@ -89,6 +89,7 @@ struct ProviderSettingsView: View {
         case .copilot: "Copilot CLI"
         case .cursor: "Cursor Agent CLI"
         case .opencode: "OpenCode CLI"
+        case .antigravity: "Antigravity CLI"
         }
     }
 

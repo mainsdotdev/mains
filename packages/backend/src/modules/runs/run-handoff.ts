@@ -26,6 +26,7 @@ const CONTEXT_LIMIT = 32_000;
 const INSTALLED_CLI_KEYS = {
   [PROVIDER_IDS.claude]: "claude", [PROVIDER_IDS.copilot]: "copilot", [PROVIDER_IDS.codex]: "codex",
   [PROVIDER_IDS.cursor]: "cursor", [PROVIDER_IDS.opencode]: "opencode",
+  [PROVIDER_IDS.antigravity]: "antigravity",
 } as const satisfies Record<ProviderId, keyof DetectedClis>;
 type ExecuteRun = (input: StartRunPayload) => Promise<StartRunResponse>;
 type HandoffHistory = ReturnType<typeof runsRepo.readHandoffContext>;

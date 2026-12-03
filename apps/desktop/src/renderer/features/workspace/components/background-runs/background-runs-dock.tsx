@@ -142,7 +142,7 @@ export function BackgroundRunsDock() {
             <div
               key={run.id}
               inert={!isVisible}
-              className="relative grid transition-[grid-template-rows,opacity] duration-200 ease-out"
+              className="relative grid grid-cols-1 transition-[grid-template-rows,opacity] duration-200 ease-out"
               style={{
                 gridTemplateRows: isVisible ? "1fr" : "0fr",
                 opacity: isVisible ? 1 : 0,

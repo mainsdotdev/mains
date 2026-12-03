@@ -88,6 +88,8 @@ function createHarness(
     signedOut?: boolean;
     copilot?: boolean;
     copilotSignedOut?: boolean;
+    antigravity?: boolean;
+    antigravitySignedOut?: boolean;
     gitHubCli?: GitHubCliStatus;
   } = {},
 ) {
@@ -104,9 +106,11 @@ function createHarness(
     copilotSource: options.copilot ? "bundled" : undefined,
     cursor: false,
     opencode: false,
+    antigravity: options.antigravity ?? false,
   };
   let signedOut = options.signedOut ?? false;
   let copilotSignedOut = options.copilotSignedOut ?? false;
+  let antigravitySignedOut = options.antigravitySignedOut ?? false;
   let gitHubCli = options.gitHubCli ?? { status: "ready", login: "mains-user" };
   const spaces = [
     {
@@ -126,6 +130,10 @@ function createHarness(
     ...(options.copilot ? [{
       id: "copilot-space", providerId: "copilot_cli", mode: "developer",
       sortOrder: 2, isArchived: false,
+    }] : []),
+    ...(options.antigravity ? [{
+      id: "antigravity", providerId: "antigravity", mode: "developer",
+      sortOrder: 5, isArchived: false,
     }] : []),
   ];
   const invoke = vi.fn(async (channel: string, args: unknown[] = []) => {
@@ -151,6 +159,15 @@ function createHarness(
           version: "1.0.79", channel: null, outdated: false,
           source: "bundled", updateMethod: "app",
           authLoginCommand: "'/Applications/Mains.app/bundled/copilot' --no-auto-update login",
+        },
+      });
+    if (channel === CHANNELS.providers.getAccountInfo && args[0] === "antigravity")
+      return ok({
+        account: antigravitySignedOut ? null : { type: "antigravity" },
+        requiresOpenaiAuth: false,
+        cli: {
+          version: "1.5.23", channel: null, outdated: false, source: "configured",
+          authLoginCommand: "'/test/bin/agy' acp --login",
         },
       });
     if (channel === CHANNELS.providers.getAccountInfo)
@@ -198,6 +215,9 @@ function createHarness(
     },
     setCopilotSignedOut: (next: boolean) => {
       copilotSignedOut = next;
+    },
+    setAntigravitySignedOut: (next: boolean) => {
+      antigravitySignedOut = next;
     },
     setGitHubCli: (next: GitHubCliStatus) => {
       gitHubCli = next;
@@ -331,6 +351,36 @@ describe("onboarding flow", () => {
     expect(view.getByTestId("auth-terminal").textContent).toContain("bundled/claude");
     view.unmount();
     expect(harness.store.getState().workspace.providerAuthTerminal).toBeNull();
+  });
+
+  it("detects Antigravity, signs in with the reported executable and selects its Code space", async () => {
+    const harness = createHarness({ antigravity: true, antigravitySignedOut: true });
+    const flow = renderHook(() => useOnboarding(), { wrapper: harness.wrapper });
+    await waitFor(() => expect(flow.result.current.options.find((option) => option.variant === "antigravity")?.available).toBe(true));
+    const view = render(createElement(AgentsStep, {
+      options: flow.result.current.options,
+      value: flow.result.current.selectedProvider,
+      onChange: flow.result.current.chooseProvider,
+      isDetecting: false, hasError: false, onRecheck: vi.fn(),
+    }), { wrapper: harness.wrapper });
+    fireEvent.click(await view.findByRole("button", { name: "Sign in to Antigravity" }));
+    expect(view.queryByRole("button", { name: "Copy install command" })).toBeNull();
+    expect(view.getByText("'/test/bin/agy' acp --login")).toBeTruthy();
+    fireEvent.click(view.getByRole("button", { name: "Sign in" }));
+    expect(harness.store.getState().workspace.providerAuthTerminal).toMatchObject({
+      providerId: "antigravity",
+      pendingCommand: "'/test/bin/agy' acp --login",
+    });
+    harness.setAntigravitySignedOut(false);
+    fireEvent.click(view.getByRole("button", { name: "Recheck" }));
+    fireEvent.click(await view.findByRole("button", { name: "Use Antigravity" }));
+    expect(flow.result.current.selectedProvider).toBe("antigravity");
+    expect(harness.store.getState().workspace.providerAuthTerminal).toBeNull();
+    moveToLastStep(flow.result);
+    act(() => flow.result.current.goNext());
+    await waitFor(() => expect(harness.invoke).toHaveBeenCalledWith(CHANNELS.appSettings.update, [
+      expect.objectContaining({ activeSpaceId: "antigravity" }),
+    ]));
   });
 
   it("confirms a completed login in the open setup panel after recheck", async () => {

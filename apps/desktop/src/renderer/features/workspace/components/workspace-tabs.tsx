@@ -99,7 +99,8 @@ export function WorkspaceTabs({
 
   if (isMobile && (showConversationTabs || hasWorkspaceTabs)) {
     // Mirrors the previous ternary's final fallback (undefined → Codex).
-    const { icon: MobileProviderIcon, accentClassName } = getProviderVariant(variant ?? "codex");
+    const { icon, accentIcon, accentClassName } = getProviderVariant(variant ?? "codex");
+    const MobileProviderIcon = accentIcon ?? icon;
     const providerIcon = (
       <MobileProviderIcon className={cn("size-4", accentClassName)} />
     );
@@ -298,7 +299,8 @@ function NewRunTab({
   onClick: () => void;
   onClose: (e: React.MouseEvent) => void;
 }) {
-  const { icon: ProviderIcon, accentClassName } = getProviderVariant(variant);
+  const { icon, accentIcon, accentClassName } = getProviderVariant(variant);
+  const ProviderIcon = accentIcon ?? icon;
 
   return (
     <BaseTab

@@ -8,7 +8,7 @@ import { useJumpToRun } from "../hooks/use-jump-to-run";
 export function RunHandoffSource({ runId }: { runId: string }) {
   const { currentData: sourceRun, refetch } = useGetRunByIdQuery(runId);
   const provider = sourceRun && getProviderVariantById(sourceRun.providerId);
-  const ProviderIcon = provider?.icon;
+  const ProviderIcon = provider?.accentIcon ?? provider?.icon;
   const jumpToRun = useJumpToRun();
   const open = async () => {
     const transport = getTransport();

@@ -1,3 +1,11 @@
+import { PROVIDER_IDS } from "./provider-ids";
+
+const STEERABLE_PROVIDERS: ReadonlySet<string> = new Set([PROVIDER_IDS.codex, PROVIDER_IDS.claude, PROVIDER_IDS.antigravity]);
+
+export function supportsProviderSteering(providerId: string): boolean {
+  return STEERABLE_PROVIDERS.has(providerId);
+}
+
 /** Stable refusal messages shared by the backend guard and queued-input clients. */
 export const RUN_INPUT_ERRORS = {
   responseStarting: "This conversation is already starting a response.",

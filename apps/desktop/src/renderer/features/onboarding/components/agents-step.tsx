@@ -30,8 +30,10 @@ export function AgentsStep({
   const [setup, setSetup] = useState<ProviderVariant | null>(null);
   const claude = getProviderVariant("claude");
   const copilot = getProviderVariant("copilot");
+  const antigravity = getProviderVariant("antigravity");
   const claudeOption = options.find((option) => option.variant === claude.variant);
   const copilotOption = options.find((option) => option.variant === copilot.variant);
+  const antigravityOption = options.find((option) => option.variant === antigravity.variant);
   const claudeAccountQuery = useGetProviderAccountInfoQuery(claude.providerId, {
     skip: !claudeOption?.available,
     refetchOnFocus: true,
@@ -42,9 +44,15 @@ export function AgentsStep({
     refetchOnFocus: true,
     refetchOnMountOrArgChange: true,
   });
+  const antigravityAccountQuery = useGetProviderAccountInfoQuery(antigravity.providerId, {
+    skip: !antigravityOption?.available,
+    refetchOnFocus: true,
+    refetchOnMountOrArgChange: true,
+  });
   const accountQueries: Partial<Record<ProviderVariant, typeof claudeAccountQuery>> = {
     claude: claudeAccountQuery,
     copilot: copilotAccountQuery,
+    antigravity: antigravityAccountQuery,
   };
   const setupProvider = setup ? getProviderVariant(setup) : null;
   const setupOption = options.find((option) => option.variant === setup);
@@ -100,12 +108,11 @@ export function AgentsStep({
 
   if (setup) {
     const provider = getProviderVariant(setup);
-    const Icon = provider.icon;
+    const Icon = provider.accentIcon ?? provider.icon;
     const option = options.find((option) => option.variant === setup);
-    const loginCommand =
-      provider.installCommand === null
-        ? setupQuery?.data?.cli?.authLoginCommand
-        : provider.authLoginCommand;
+    const installCommand = !option?.installed ? provider.installCommand : null;
+    const loginCommand = setupQuery?.data?.cli?.authLoginCommand ??
+      (provider.installCommand === null ? undefined : provider.authLoginCommand);
     const activeTerminal = authTerminal.session?.providerId === provider.providerId
       ? authTerminal.session
       : null;
@@ -140,24 +147,26 @@ export function AgentsStep({
               : connectedAccount?.type === "copilot" && connectedAccount.login
                 ? `Signed in as ${connectedAccount.login}.`
                 : `${provider.label} is ready to use.`
-            : provider.installCommand
+            : installCommand
               ? "Install the CLI in your terminal, then sign in to your account."
               : option?.installed
-                ? `Sign in to connect your ${provider.label} account. No separate installation is needed.`
+                ? provider.installCommand
+                  ? `Sign in to connect your ${provider.label} account.`
+                  : `Sign in to connect your ${provider.label} account. No separate installation is needed.`
                 : `${provider.label} is included with Mains. Reinstall Mains to restore it, then recheck.`}
         </p>
-        {provider.installCommand && (
+        {installCommand && (
           <div className="onboarding-command glass-outline">
-            <code>{provider.installCommand}</code>
+            <code>{installCommand}</code>
             <CopyButton
               variant="icon"
               tooltip="Copy install command"
-              text={provider.installCommand}
+              text={installCommand}
             />
           </div>
         )}
-        {provider.installCommand && <span className="onboarding-command-label">Sign in</span>}
-        {provider.installCommand && (
+        {installCommand && <span className="onboarding-command-label">Sign in</span>}
+        {provider.installCommand && !isSignedIn && (
           <div className="onboarding-command glass-outline">
             <code>{loginCommand ?? provider.authLoginCommand}</code>
             <CopyButton
@@ -254,7 +263,7 @@ export function AgentsStep({
         <legend className="sr-only">Starting provider</legend>
         {options.map((option) => {
           const provider = getProviderVariant(option.variant);
-          const Icon = provider.icon;
+          const Icon = provider.accentIcon ?? provider.icon;
           const needsSignIn = option.available &&
             accountQueries[option.variant]?.data?.account === null;
           return (

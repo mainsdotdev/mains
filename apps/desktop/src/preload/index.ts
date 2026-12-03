@@ -766,6 +766,8 @@ const api = {
     getById: (id: string) => ipcRenderer.invoke(CHANNELS.runs.getById, id),
     getExecutionRoot: (runId: string) =>
       ipcRenderer.invoke(CHANNELS.runs.getExecutionRoot, runId),
+    readTextFile: (payload: import("@mains/contracts/runs").ReadRunTextFilePayload): Promise<ServiceResponse<import("@mains/contracts/runs").RunTextFile>> =>
+      ipcRenderer.invoke(CHANNELS.runs.readTextFile, payload),
     listOutputFiles: (runId: string) =>
       ipcRenderer.invoke(CHANNELS.runs.listOutputFiles, runId),
     getByAccount: (accountId: string, limit?: number) =>

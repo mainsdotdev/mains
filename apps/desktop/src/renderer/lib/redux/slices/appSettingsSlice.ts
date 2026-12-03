@@ -26,6 +26,7 @@ import { openNewRunTab, setActiveTab } from "./workspaceSlice";
 import { isWorkspaceDraftOwnerKey, runOwnerKey, workspaceBrowserExpansionKey } from "../../../../shared/ui-state-keys";
 import type { McpAppEntrypoint } from "@mains/contracts/mcp-apps";
 import type { ModeId } from "@mains/contracts/modes";
+import type { ReadRunTextFilePayload } from "@mains/contracts/runs";
 import { normalizeMcpAppPins, MAX_PINNED_MCP_APPS } from "@/lib/mcp-app-extensions";
 
 /** The document currently shown in the document viewer panel. */
@@ -34,6 +35,7 @@ export interface DocumentViewerDoc {
   fileName: string;
   docType: DocType;
   byteSize?: number;
+  runTextFile?: ReadRunTextFilePayload;
 }
 
 export type ThemePreference = "light" | "dark" | "system";

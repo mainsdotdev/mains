@@ -3,8 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TEXT_PREVIEW_MAX_BYTES } from "@mains/contracts/output-files";
 
-const mocks = vi.hoisted(() => ({ readFileText: vi.fn(), signImage: vi.fn() }));
-vi.mock("@/lib/transport", () => ({ appApi: { fileExplorer: { readFileText: mocks.readFileText } } }));
+const mocks = vi.hoisted(() => ({ readFileText: vi.fn(), readRunText: vi.fn(), signImage: vi.fn() }));
+vi.mock("@/lib/transport", () => ({ appApi: { fileExplorer: { readFileText: mocks.readFileText }, runs: { readTextFile: mocks.readRunText } } }));
 vi.mock("@/features/workspace/hooks/use-open-file-in-editor", () => ({ useOpenFileInEditor: () => vi.fn() }));
 vi.mock("@/hooks/use-open-link", () => ({ useOpenLink: () => vi.fn() }));
 vi.mock("@/hooks/use-browser-panel", () => ({ useBrowserPanel: () => ({ openHtmlFile: vi.fn() }) }));
@@ -26,6 +26,16 @@ function show(content: string, { path = "/skills/apple-design/SKILL.md", docType
 }
 
 describe("draft text document reads", () => {
+  it("renders a provider artifact through its conversation reader", async () => {
+    const path = "/native/implementation_plan.md";
+    const runTextFile = { runId: "gemini-run", filePath: `file://${path}` };
+    mocks.readRunText.mockResolvedValueOnce({ success: true, data: { content: "# Implementation plan" } });
+    render(<MarkdownDocument path={path} runTextFile={runTextFile} />);
+    await screen.findByRole("heading", { name: "Implementation plan" });
+    expect(mocks.readRunText).toHaveBeenCalledExactlyOnceWith(runTextFile);
+    expect(mocks.readFileText).not.toHaveBeenCalled();
+  });
+
   it("hides old content immediately when its source changes and fences the replacement read", async () => {
     const view = show("Old document body");
     await screen.findByText("Old document body");

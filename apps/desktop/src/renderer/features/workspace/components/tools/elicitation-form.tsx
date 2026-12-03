@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { Body, Caption, Checkbox, Input, NativeSelect, Text } from "@/components/ui";
+import { Caption, Checkbox, ErrorText, Input, Label, Select, Text } from "@/components/ui";
 import {
   parseElicitationSchema,
   type ElicitationField,
@@ -13,14 +13,12 @@ export function parseElicitationFields(schema?: Record<string, unknown>): Elicit
   return parseElicitationSchema(schema).fields;
 }
 
-const inputClass =
-  "w-full rounded-lg bg-primary-100/50 px-3 py-2 text-xs text-primary-900 transition-colors placeholder:text-primary-500 focus:outline-none dark:bg-primary-800/50 dark:text-primary-100 dark:placeholder:text-primary-500";
-
-export function ElicitationForm({ fields, values, onChange, errors = {} }: {
+export function ElicitationForm({ fields, values, onChange, errors = {}, disabled }: {
   fields: ElicitationField[];
   values: ElicitationValues;
   onChange: (name: string, value: string | boolean | string[]) => void;
   errors?: Record<string, string>;
+  disabled?: boolean;
 }) {
   const formId = useId();
   if (fields.length === 0) return null;
@@ -29,53 +27,65 @@ export function ElicitationForm({ fields, values, onChange, errors = {} }: {
       {fields.map((field, index) => {
         const id = `${formId}-${index}`;
         const error = Object.prototype.hasOwnProperty.call(errors, field.name) ? errors[field.name] : undefined;
+        const descriptionId = field.description ? `${id}-description` : undefined;
+        const errorId = error ? `${id}-error` : undefined;
+        const feedback = {
+          "aria-invalid": !!error,
+          "aria-describedby": [descriptionId, errorId].filter(Boolean).join(" ") || undefined,
+        };
+        const value = values[field.name];
+        const textValue = typeof value === "string" ? value : "";
+        const selected = Array.isArray(value) ? value : [];
         const optionValues = field.enumValues ?? [];
+        const FieldLabel = field.type === "multiEnum" ? "div" : "label";
         return (
           <div key={field.name} className="min-w-0">
-            <label htmlFor={field.type === "multiEnum" ? undefined : id} className="mb-1 flex items-baseline gap-1.5">
-              <Body size="xs" weight="medium">{field.label}</Body>
+            <FieldLabel id={`${id}-label`} htmlFor={field.type === "multiEnum" ? undefined : id} className="mb-1 flex items-baseline gap-1.5">
+              <Label as="span" size="xs" tone="default">{field.label}</Label>
               {field.required && <Text as="span" size="xxs" tone="danger" aria-hidden>*</Text>}
-            </label>
-            {field.description && <Caption tone="faint" className="mb-1 block">{field.description}</Caption>}
+            </FieldLabel>
+            {field.description && <Caption id={descriptionId} tone="faint" className="mb-1 block">{field.description}</Caption>}
             {field.type === "boolean" ? (
-              <Checkbox id={id} checked={values[field.name] === true} aria-invalid={!!error} aria-describedby={error ? `${id}-error` : undefined}
+              <Checkbox id={id} checked={value === true} {...feedback}
                 onChange={(checked) => onChange(field.name, checked)} />
             ) : field.type === "multiEnum" ? (
-              <div role="group" aria-label={field.label} aria-describedby={error ? `${id}-error` : undefined} className="flex flex-wrap gap-x-4 gap-y-2">
-                {optionValues.map((option, i) => {
-                  const selected = Array.isArray(values[field.name]) ? values[field.name] as string[] : [];
-                  return <label key={option} className="flex cursor-pointer items-center gap-2 text-xs text-primary-800 dark:text-primary-200">
+              <div role="group" aria-labelledby={`${id}-label`} {...feedback} className="flex flex-wrap gap-x-4 gap-y-2">
+                {optionValues.map((option, i) => (
+                  <label key={option} className="flex cursor-pointer items-center gap-2">
                     <Checkbox checked={selected.includes(option)} onChange={(checked) => onChange(field.name,
                       checked ? [...selected, option] : selected.filter((value) => value !== option))} />
-                    {field.enumLabels?.[i] ?? option}
-                  </label>;
-                })}
+                    <Text as="span" size="xs" tone="secondary">{field.enumLabels?.[i] ?? option}</Text>
+                  </label>
+                ))}
               </div>
             ) : field.type === "enum" ? (
-              <NativeSelect id={id} variant="bare" value={typeof values[field.name] === "string" ? values[field.name] as string : ""}
-                onChange={(event) => onChange(field.name, event.target.value)} className={inputClass}
-                aria-invalid={!!error} aria-describedby={error ? `${id}-error` : undefined}>
-                <option value="">Select…</option>
-                {optionValues.map((option, i) => <option key={option} value={option}>{field.enumLabels?.[i] ?? option}</option>)}
-              </NativeSelect>
+              <Select
+                id={id}
+                size="sm"
+                disabled={disabled}
+                aria-labelledby={`${id}-label`}
+                {...feedback}
+                placeholder="Select…"
+                value={textValue}
+                options={[
+                  ...optionValues.map((option, i) => ({ value: option, label: field.enumLabels?.[i] ?? option })),
+                  ...(textValue && !optionValues.includes("") ? [{ value: "", label: "Clear selection" }] : []),
+                ]}
+                onChange={(option) => onChange(field.name, option)}
+              />
             ) : (
-              <Input id={id} variant="bare" type={field.isSecret ? "password" : field.type === "number" ? "number" : "text"}
+              <Input id={id} type={field.isSecret ? "password" : field.type === "number" ? "number" : "text"}
                 autoComplete={field.isSecret ? "new-password" : undefined}
                 min={field.minimum} max={field.maximum} step={field.type === "number" ? field.integer ? 1 : "any" : undefined}
                 minLength={field.minLength} maxLength={field.maxLength}
-                value={typeof values[field.name] === "string" ? values[field.name] as string : ""}
-                onChange={(event) => onChange(field.name, event.target.value)} className={inputClass}
-                aria-invalid={!!error} aria-describedby={error ? `${id}-error` : undefined} />
+                value={textValue}
+                onChange={(event) => onChange(field.name, event.target.value)} {...feedback} />
             )}
-            <Caption
-              id={`${id}-error`}
-              role={error ? "alert" : undefined}
-              aria-hidden={!error}
-              tone="danger"
-              className="mt-1 block h-[2lh] overflow-y-auto wrap-break-word"
-            >
-              {error ?? ""}
-            </Caption>
+            {error && (
+              <ErrorText id={errorId} size="xs" role="alert" className="mt-1 wrap-break-word">
+                {error}
+              </ErrorText>
+            )}
           </div>
         );
       })}

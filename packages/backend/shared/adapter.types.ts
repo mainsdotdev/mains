@@ -7,7 +7,7 @@ import type { CodexPermissionCatalog } from "@mains/contracts/codex-permissions"
 import type { ClaudePermissionMode } from "@mains/contracts/claude-permission-modes";
 import type { EffortLevel } from "@mains/contracts/effort-levels";
 import type { ModeId } from "@mains/contracts/modes";
-import type { ModelServiceTier } from "@mains/contracts/run-settings";
+import type { AntigravityPermissionMode, ModelServiceTier } from "@mains/contracts/run-settings";
 import type { StoredAttachment } from "@mains/contracts/runs";
 import type { ProviderCliInfo } from "@mains/contracts/provider-cli";
 import type { ConnectorOAuthStartResult } from "@mains/contracts/provider-connectors";
@@ -1408,6 +1408,15 @@ export interface OpenCodeAdapterConfig {
   effortLevel?: string;
 }
 
+/** Configuration for the Google Antigravity CLI (`agy acp`). */
+export interface AntigravityAdapterConfig {
+  binary?: string;
+  defaultModel?: string;
+  timeout?: number;
+  mode?: AntigravityPermissionMode;
+  effortLevel?: string;
+}
+
 /**
  * Any provider's adapter config, as stored in `providers.config`.
  * The factory narrows it per provider id; drivers cast to their own shape.
@@ -1417,7 +1426,8 @@ export type AdapterConfig =
   | CopilotAdapterConfig
   | ClaudeCodeAdapterConfig
   | CursorAdapterConfig
-  | OpenCodeAdapterConfig;
+  | OpenCodeAdapterConfig
+  | AntigravityAdapterConfig;
 
 /**
  * A persisted JSON Schema entry for structured output
@@ -2037,8 +2047,12 @@ export interface AccountInfo {
     type: "opencode";
     /** Integration names with a stored credential, such as "OpenAI". */
     providers: string[];
+  } | {
+    type: "antigravity";
   } | null;
   requiresOpenaiAuth: boolean;
+  /** Permission mode IDs advertised by the signed-in Antigravity CLI. */
+  antigravityPermissionModes?: AntigravityPermissionMode[];
   /**
    * Metadata for the executable actually used by the provider. Bundled Claude
    * updates with Mains and supplies its own login command. `outdated` is true when

@@ -85,6 +85,13 @@ func mateChatProfileAcceptsUndefinedApprovalOverrides(provider: String) throws {
     #expect(Set(groups.flatMap(\.models).map(\.id)) == Set(models.map(\.id)))
 }
 
+@Test func geminiComposerDefaultsToAutoAndPreservesAsk() {
+    let provider = "antigravity"
+    #expect(ComposerSettings.defaults(provider: provider, model: "", config: [:]).permission(provider: provider) == "auto")
+    let ask = ComposerSettings.defaults(provider: provider, model: "", config: ["mode": .string("default")])
+    #expect(ask.permission(provider: provider) == "default")
+}
+
 @Test func claudeModelLabelsMatchDesktopCatalogueFormats() throws {
     let cases: [(String, String, String?, String)] = [
         ("fable", "Fable", "Fable 5.2 · Best for complex work", "Fable 5.2"),

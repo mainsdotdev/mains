@@ -7,6 +7,7 @@ import { Text } from "@/components/ui";
 import { appApi } from "@/lib/transport";
 import { fetchLocalDocument, localDocumentUrlRevision, subscribeLocalDocumentUrls } from "@/lib/local-document-url";
 import { TEXT_PREVIEW_MAX_BYTES } from "@mains/contracts/output-files";
+import type { ReadRunTextFilePayload } from "@mains/contracts/runs";
 import { markdownComponents } from "@/components/markdown-components";
 import { markdownSanitizeSchema } from "@/lib/markdown-sanitize";
 import { isAbsoluteFilePath, markdownFileUrlTransform, resolveDocumentImagePath } from "@/lib/file-path";
@@ -58,11 +59,15 @@ const documentSanitizeSchema = {
  * Source and transport revisions retire the previous read and immediately
  * hide its body, including when a preview tab keeps the same component.
  */
-export function MarkdownDocument({ path, docType = "md" }: { path: string; docType?: "md" | "txt" }) {
+export function MarkdownDocument({ path, docType = "md", runTextFile }: {
+  path: string; docType?: "md" | "txt"; runTextFile?: ReadRunTextFilePayload;
+}) {
   const revision = useSyncExternalStore(subscribeLocalDocumentUrls, localDocumentUrlRevision);
   const [content, setContent] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const identity = documentIdentity({ path, docType }, revision);
+  const runId = runTextFile?.runId;
+  const reference = runTextFile?.filePath;
+  const identity = JSON.stringify([documentIdentity({ path, docType }, revision), runId, reference]);
   const [loadedIdentity, setLoadedIdentity] = useState(identity);
   if (identity !== loadedIdentity) { setLoadedIdentity(identity); setContent(null); setError(null); }
   const document = useMemo(() => content === null ? null : splitMarkdownFrontmatter(content), [content]);
@@ -72,6 +77,12 @@ export function MarkdownDocument({ path, docType = "md" }: { path: string; docTy
 
     void (async () => {
       try {
+        if (runId && reference) {
+          const result = await appApi.runs.readTextFile({ runId, filePath: reference });
+          if (result.success) task.ready(() => setContent(result.data.content));
+          else task.fail(() => setError(result.error));
+          return;
+        }
         if (path.startsWith("blob:")) {
           const response = await fetchLocalDocument(path, { signal: task.signal });
           const blob = await response.blob();
@@ -108,7 +119,7 @@ export function MarkdownDocument({ path, docType = "md" }: { path: string; docTy
     return () => {
       task.close();
     };
-  }, [path, docType, revision]);
+  }, [path, docType, revision, runId, reference]);
 
   if (error) {
     return (

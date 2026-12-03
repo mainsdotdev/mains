@@ -116,6 +116,7 @@ const REVIEW_FLOW: ProviderId[] = [
   PROVIDER_IDS.copilot,
   PROVIDER_IDS.cursor,
   PROVIDER_IDS.opencode,
+  PROVIDER_IDS.antigravity,
 ];
 
 // Review tools belong to Developer. File delivery also belongs to Work.
@@ -164,7 +165,7 @@ export const MAINS_TOOLS: MainsToolDef[] = [
   defineTool({
     name: "RegisterDeliverable", description: TOOL_DESCRIPTIONS.RegisterDeliverable,
     schema: RegisterDeliverableSchema, handler: handleRegisterDeliverable,
-    providers: [PROVIDER_IDS.codex, PROVIDER_IDS.claude, PROVIDER_IDS.copilot, PROVIDER_IDS.cursor, PROVIDER_IDS.opencode],
+    providers: [PROVIDER_IDS.codex, PROVIDER_IDS.claude, PROVIDER_IDS.copilot, PROVIDER_IDS.cursor, PROVIDER_IDS.opencode, PROVIDER_IDS.antigravity],
     modes: ["developer", "work"],
   }),
   defineTool({
