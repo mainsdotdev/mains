@@ -25,7 +25,7 @@ export interface RunOpenTarget {
  * It never travels over WebSocket.
  */
 export type WindowRequest =
-  | { kind: "openRun"; run: RunOpenTarget; localBackend?: true }
+  | { kind: "openRun"; run: RunOpenTarget; localBackend?: true; animateAppEditWelcome?: true }
   | { kind: "openWorkspace"; workspaceId: string }
   | { kind: "newChat" }
   | { kind: "navigate"; path: string };

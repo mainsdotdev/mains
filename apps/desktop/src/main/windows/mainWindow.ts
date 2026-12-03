@@ -14,6 +14,13 @@ let onboardingStartup: ReturnType<typeof createOnboardingStartupState> | null = 
 let resolveWindowPresentation: (() => void) | null = null;
 /** Whether this process has ever shown a main window (false under `--serve`). */
 let hasOpenedMainWindow = false;
+let hostingInstalledAppsOnly = false;
+
+/** The shims provide the Dock entries while Mains hosts just installed apps. */
+export function enterInstalledAppHostMode(): void {
+  app.setActivationPolicy("accessory");
+  hostingInstalledAppsOnly = true;
+}
 
 // ── Window state persistence ──────────────────────────────────
 
@@ -82,6 +89,11 @@ export function createMainWindow(options: MainWindowOptions = {}): BrowserWindow
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.focus();
     return mainWindow;
+  }
+
+  if (hostingInstalledAppsOnly) {
+    app.setActivationPolicy("regular");
+    hostingInstalledAppsOnly = false;
   }
 
   const defaults = screen.getPrimaryDisplay().workAreaSize;
@@ -281,13 +293,12 @@ export async function setMainWindowOnboarding(onboarding: boolean, contentReady 
 
 /**
  * Bring the main window to the front, re-creating it if the user closed it
- * (macOS keeps the app running with no window). Returns null in a process that
- * never opened one — a headless `--serve` backend must not grow a window
- * because someone clicked a notification.
+ * (macOS keeps the app running with no window). An installed-app host can
+ * open its first main window here, while a headless `--serve` backend cannot.
  */
 export function reopenMainWindow(): BrowserWindow | null {
   if (!mainWindow || mainWindow.isDestroyed()) {
-    return hasOpenedMainWindow ? createMainWindow({ show: true }) : null;
+    return hasOpenedMainWindow || hostingInstalledAppsOnly ? createMainWindow({ show: true }) : null;
   }
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();

@@ -32,6 +32,9 @@ import type { CancelWorkspaceClonePayload } from "@mains/contracts/workspace-int
 import type { TerminalCreateOptions, TerminalDataEvent, TerminalExitEvent, TerminalSession, TerminalSnapshot, TerminalWriteOptions } from "@mains/contracts/terminal";
 import type { CreatePrPayload, CreatePrResult, PrAttachmentChunk } from "@mains/contracts/pr-attachments";
 import type { BrowserAnnotationTheme } from "../shared/browser-annotation";
+import type { BrowserOverlayFrame } from "../shared/browser-overlay-frame";
+import type { HtmlAppAppearance, HtmlAppIconTarget, InstalledHtmlApp } from "../shared/html-apps";
+import type { HtmlAppEditorId, HtmlAppSetupReview, PreviewHtmlAppPayload } from "@mains/contracts/html-apps";
 import type {
   BrowserChatAction,
   BrowserChatContext,
@@ -1293,11 +1296,38 @@ const api = {
       return () => { ipcRenderer.removeListener(CHANNELS.browser.chatAction, listener); };
     },
   },
+  htmlApps: {
+    list: (): Promise<ServiceResponse<InstalledHtmlApp[]>> =>
+      ipcRenderer.invoke(CHANNELS.htmlApps.list),
+    getIcon: (target: HtmlAppIconTarget): Promise<ServiceResponse<string | null>> =>
+      ipcRenderer.invoke(CHANNELS.htmlApps.getIcon, target),
+    onIconsChanged: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on(CHANNELS.htmlApps.iconsChanged, listener);
+      return () => ipcRenderer.removeListener(CHANNELS.htmlApps.iconsChanged, listener);
+    },
+    open: (id: string): Promise<ServiceResponse<null>> =>
+      ipcRenderer.invoke(CHANNELS.htmlApps.open, id),
+    edit: (id: string, provider: HtmlAppEditorId): Promise<ServiceResponse<null>> =>
+      ipcRenderer.invoke(CHANNELS.htmlApps.edit, id, provider),
+    uninstall: (id: string): Promise<ServiceResponse<null>> =>
+      ipcRenderer.invoke(CHANNELS.htmlApps.uninstall, id),
+    chooseIcon: (): Promise<ServiceResponse<string | null>> =>
+      ipcRenderer.invoke(CHANNELS.htmlApps.chooseIcon),
+    saveAppearance: (id: string, appearance: HtmlAppAppearance): Promise<ServiceResponse<InstalledHtmlApp>> =>
+      ipcRenderer.invoke(CHANNELS.htmlApps.saveAppearance, id, appearance),
+  },
   browser: {
     createTab: (url?: string, ownerKey?: string) =>
       ipcRenderer.invoke(CHANNELS.browser.createTab, url, ownerKey),
     createHtmlPreviewTab: (filePath: string, ownerKey?: string) =>
       ipcRenderer.invoke(CHANNELS.browser.createHtmlPreviewTab, filePath, ownerKey),
+    createHtmlAppPreviewTab: (app: PreviewHtmlAppPayload, ownerKey: string) =>
+      ipcRenderer.invoke(CHANNELS.browser.createHtmlAppPreviewTab, app, ownerKey),
+    prepareHtmlAppSetup: (tabId: string): Promise<ServiceResponse<HtmlAppSetupReview>> =>
+      ipcRenderer.invoke(CHANNELS.browser.prepareHtmlAppSetup, tabId),
+    confirmHtmlAppSetup: (tabId: string, revision: string): Promise<ServiceResponse<null>> =>
+      ipcRenderer.invoke(CHANNELS.browser.confirmHtmlAppSetup, tabId, revision),
     setContext: (ownerKey: string, showBlankTab = false) =>
       ipcRenderer.invoke(CHANNELS.browser.setContext, ownerKey, showBlankTab),
     reassignTabs: (fromOwnerKey: string, toOwnerKey: string) =>
@@ -1319,6 +1349,12 @@ const api = {
       ipcRenderer.invoke(CHANNELS.browser.setVisible, visible),
     setSuppressed: (lease: string, suppressed: boolean) =>
       ipcRenderer.invoke(CHANNELS.browser.setSuppressed, lease, suppressed),
+    overlayFrameReady: (id: string) => ipcRenderer.invoke(CHANNELS.browser.overlayFrameReady, id),
+    onOverlayFrame: (callback: (frame: BrowserOverlayFrame | null) => void) => {
+      const listener = (_: unknown, frame: BrowserOverlayFrame | null) => callback(frame);
+      ipcRenderer.on(CHANNELS.browser.overlayFrame, listener);
+      return () => { ipcRenderer.removeListener(CHANNELS.browser.overlayFrame, listener); };
+    },
     navigate: (url: string) => ipcRenderer.invoke(CHANNELS.browser.navigate, url),
     back: () => ipcRenderer.invoke(CHANNELS.browser.back),
     forward: () => ipcRenderer.invoke(CHANNELS.browser.forward),

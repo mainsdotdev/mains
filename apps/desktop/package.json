@@ -105,7 +105,7 @@
     "autoprefixer": "^10.5.5",
     "dotenv": "^17.4.2",
     "drizzle-kit": "^0.31.10",
-    "electron": "^41.10.6",
+    "electron": "^45.6.0",
     "eslint": "^9.39.5",
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^7.1.1",

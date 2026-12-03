@@ -145,6 +145,7 @@ export interface AppSettingsState {
   pinnedMcpAppKeysByProvider: Record<string, string[]>;
   /** Onboarding ran its one-time "disable agents whose CLI is missing" pass. */
   onboardingCliAutoSelectApplied: boolean;
+  installedAppsHintSeen: boolean;
 }
 
 const initialState: AppSettingsState = {
@@ -184,6 +185,7 @@ const initialState: AppSettingsState = {
   workspaceGroupExpanded: {},
   pinnedMcpAppKeysByProvider: {},
   onboardingCliAutoSelectApplied: false,
+  installedAppsHintSeen: false,
 };
 
 const appSettingsSlice = createSlice({
@@ -444,6 +446,9 @@ const appSettingsSlice = createSlice({
     ) => {
       state.onboardingCliAutoSelectApplied = action.payload;
     },
+    setInstalledAppsHintSeen: (state, action: PayloadAction<boolean>) => {
+      state.installedAppsHintSeen = action.payload;
+    },
   },
   // A new-run tab has no session yet: no run, no subagents, and whatever the
   // panel was showing belonged to the tab the user just left. Closing it here
@@ -497,5 +502,6 @@ export const {
   setMcpAppPinned,
   reconcileMcpAppPins,
   setOnboardingCliAutoSelectApplied,
+  setInstalledAppsHintSeen,
 } = appSettingsSlice.actions;
 export default appSettingsSlice.reducer;

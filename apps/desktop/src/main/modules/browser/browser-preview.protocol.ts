@@ -11,7 +11,8 @@ export function registerBrowserPreviewHandler(): void {
     BROWSER_PREVIEW_SCHEME,
     (request) => serveBrowserPreview(
       new URL(request.url),
-      (tabId) => browserService.getHtmlPreviewPath(tabId),
+      (tabId) => browserService.getHtmlPreviewFile(tabId),
+      (tabId, revision) => browserService.recordHtmlPreviewRevision(tabId, revision),
     ),
   );
 }

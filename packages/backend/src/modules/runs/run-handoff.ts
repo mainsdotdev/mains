@@ -85,7 +85,8 @@ async function listTargets(run: RunResponse, targetSpaceId?: string): Promise<Ru
   const checked = await Promise.all(candidates.map(async ({ target, cursorKey }) => {
     try {
       const status = await providersService.getAccountInfo(target.providerId);
-      if (status.requiresOpenaiAuth || status.cli?.compatibility === "unsupported") return null;
+      // Codex reports the model provider's auth requirement even for signed-in accounts.
+      if (status.cli?.compatibility === "unsupported" || (status.requiresOpenaiAuth && !status.account)) return null;
       if (status.account || target.providerId === PROVIDER_IDS.codex) return target;
       // OpenCode has local/free models. Cursor's account reader can lack a user
       // email on API-key installs. In either case require a live model catalog.

@@ -10,11 +10,13 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MainHeaderProvider, useSetMainHeader } from "@/hooks/use-main-header";
 import { MainContent } from "@/components/layout/main/main-content";
+import { toastStore } from "@/components/ui";
 import { ChatHeader } from "./chat-header";
 
 const mocks = vi.hoisted(() => ({
@@ -64,6 +66,7 @@ vi.mock("./chat-actions-menu", () => ({
 }));
 
 import { BrowserPanel } from "./browser-panel";
+import type { BrowserOverlayFrame } from "../../../../shared/browser-overlay-frame";
 
 function ConversationBrowser({ title, enabled }: { title: string | null; enabled: boolean }) {
   const header = useMemo(() => enabled
@@ -110,6 +113,16 @@ const blankTab = {
   },
 };
 
+const appIcon = 'svg path[d^="M20.5001 12V17"]';
+const paletteReview = { action: "install", name: "Palette", fileName: "palette.html", revision: "a".repeat(64) };
+const paletteTab = {
+  ...blankTab,
+  tabId: "local-preview",
+  url: "mains-preview://local-preview/",
+  title: paletteReview.name,
+  isHtmlPreview: true as const,
+};
+
 function createBrowserApi() {
   const unsubscribe = () => undefined;
   return {
@@ -120,7 +133,12 @@ function createBrowserApi() {
     detach: vi.fn().mockResolvedValue({ success: true, data: null }),
     setBounds: vi.fn().mockResolvedValue({ success: true, data: null }),
     setVisible: vi.fn().mockResolvedValue({ success: true, data: null }),
+    setSuppressed: vi.fn().mockResolvedValue({ success: true, data: null }),
+    onOverlayFrame: vi.fn((_listener: (frame: BrowserOverlayFrame | null) => void) => unsubscribe),
+    overlayFrameReady: vi.fn().mockResolvedValue({ success: true, data: null }),
     createTab: vi.fn().mockResolvedValue({ success: true, data: null }),
+    prepareHtmlAppSetup: vi.fn().mockResolvedValue({ success: true, data: paletteReview }),
+    confirmHtmlAppSetup: vi.fn().mockResolvedValue({ success: true, data: null }),
     closeTab: vi.fn().mockResolvedValue({ success: true, data: { activeTabId: "", tabs: [] } }),
     activateTab: vi.fn().mockResolvedValue({ success: true, data: null }),
     navigate: vi.fn().mockResolvedValue({ success: true, data: null }),
@@ -136,7 +154,7 @@ function createBrowserApi() {
     }),
     deleteCapture: vi.fn().mockResolvedValue({ success: true, data: null }),
     setSelectMode: vi.fn().mockResolvedValue({ success: true, data: { enabled: false } }),
-    onStateChanged: vi.fn((_listener: (state: { activeTabId: string; tabs: typeof blankTab[] }) => void) => unsubscribe),
+    onStateChanged: vi.fn((_listener: (state: { activeTabId: string; tabs: (typeof blankTab & { isHtmlPreview?: true; isHtmlAppUpdate?: true })[] }) => void) => unsubscribe),
     onSelectModeChanged: vi.fn((_listener: (state: { enabled: boolean }) => void) => unsubscribe),
     onSelection: vi.fn(() => unsubscribe),
     onFindResult: vi.fn(() => unsubscribe),
@@ -159,6 +177,7 @@ describe("BrowserPanel browser menu", () => {
 
   afterEach(() => {
     cleanup();
+    toastStore.dismissAll();
     vi.clearAllMocks();
     vi.unstubAllGlobals();
     delete (window as unknown as { api?: unknown }).api;
@@ -199,6 +218,110 @@ describe("BrowserPanel browser menu", () => {
     await screen.findByRole("tab", { name: "Mains" });
     await new Promise((resolve) => requestAnimationFrame(resolve));
     expect(document.activeElement).not.toBe(screen.getByRole("combobox", { name: "Search or enter address" }));
+  });
+
+  it("labels installation and confirms only the reviewed HTML preview", async () => {
+    const api = createBrowserApi();
+    let finishSuppression!: (result: { success: true; data: null }) => void;
+    api.setSuppressed.mockImplementationOnce(() => new Promise((resolve) => { finishSuppression = resolve; }));
+    const user = userEvent.setup();
+    Object.defineProperty(window, "api", { configurable: true, value: { browser: api } });
+    render(createElement(BrowserPanel));
+    await screen.findByRole("tab", { name: "New tab" });
+    expect(screen.queryByRole("button", { name: "Install as app" })).toBeNull();
+
+    const stateChanged = api.onStateChanged.mock.calls[0][0];
+    act(() => stateChanged({ activeTabId: paletteTab.tabId, tabs: [blankTab, paletteTab] }));
+    const installButton = screen.getByRole("button", { name: "Install as app" });
+    expect(installButton.textContent).toBe("Install as app");
+    expect(installButton.querySelector(appIcon)).not.toBeNull();
+    await user.click(installButton);
+    expect(api.prepareHtmlAppSetup).toHaveBeenCalledExactlyOnceWith(paletteTab.tabId);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await act(async () => finishSuppression({ success: true, data: null }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Install Palette?" });
+    expect(within(dialog).getByText(paletteReview.fileName)).toBeTruthy();
+    expect(api.confirmHtmlAppSetup).not.toHaveBeenCalled();
+    const [[lease]] = api.setSuppressed.mock.calls;
+    expect(api.setSuppressed).toHaveBeenCalledExactlyOnceWith(lease, true);
+
+    await user.click(within(dialog).getByRole("button", { name: /^Cancel/ }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(api.confirmHtmlAppSetup).not.toHaveBeenCalled();
+    expect(api.setSuppressed).toHaveBeenLastCalledWith(lease, false);
+
+    await user.click(installButton);
+    const reopened = await screen.findByRole("alertdialog", { name: "Install Palette?" });
+    await user.click(within(reopened).getByRole("button", { name: "Install" }));
+    expect(api.confirmHtmlAppSetup).toHaveBeenCalledExactlyOnceWith(paletteTab.tabId, paletteReview.revision);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+
+    act(() => stateChanged({ activeTabId: blankTab.tabId, tabs: [blankTab, paletteTab] }));
+    expect(screen.queryByRole("button", { name: "Install as app" })).toBeNull();
+  });
+
+  it("paints only the current tab's frozen frame behind a dialog", async () => {
+    const api = createBrowserApi();
+    api.getState.mockResolvedValue({ success: true, data: { activeTabId: paletteTab.tabId, tabs: [paletteTab] } });
+    Object.defineProperty(window, "api", { configurable: true, value: { browser: api } });
+    const { container } = render(createElement(BrowserPanel));
+    await screen.findByRole("tab", { name: paletteTab.title });
+    await waitFor(() => expect(api.attach).toHaveBeenCalled());
+
+    const deliverFrame = api.onOverlayFrame.mock.calls[0][0];
+    const frame = { id: "frame-1", tabId: paletteTab.tabId, url: paletteTab.url, src: "data:image/png;base64,Y2FwdHVyZQ==" };
+    act(() => deliverFrame({ ...frame, tabId: "other-tab" }));
+    expect(container.querySelector("[data-browser-overlay-frame]")).toBeNull();
+    act(() => deliverFrame(frame));
+    const image = container.querySelector("[data-browser-overlay-frame]");
+    expect(image?.getAttribute("src")).toBe(frame.src);
+    expect(api.overlayFrameReady).not.toHaveBeenCalled();
+    fireEvent.load(image!);
+    await waitFor(() => expect(api.overlayFrameReady).toHaveBeenCalledExactlyOnceWith(frame.id));
+
+    act(() => deliverFrame(null));
+    expect(container.querySelector("[data-browser-overlay-frame]")).toBeNull();
+  });
+
+  it.each(["preload", "main process"])("suggests one restart when the %s lacks the new installer", async (staleProcess) => {
+    const api = createBrowserApi();
+    api.getState.mockResolvedValue({ success: true, data: { activeTabId: paletteTab.tabId, tabs: [paletteTab] } });
+    api.prepareHtmlAppSetup.mockRejectedValue(new Error(
+      "Error invoking remote method 'browser:prepareHtmlAppSetup': Error: No handler registered for 'browser:prepareHtmlAppSetup'",
+    ));
+    const browser = staleProcess === "preload" ? { ...api, prepareHtmlAppSetup: undefined } : api;
+    Object.defineProperty(window, "api", { configurable: true, value: { browser } });
+    render(createElement(BrowserPanel));
+
+    const install = await screen.findByRole("button", { name: "Install as app" });
+    const user = userEvent.setup();
+    await user.click(install);
+    await user.click(install);
+    expect(toastStore.toasts).toEqual([
+      expect.objectContaining({ message: "Restart Mains to load the app installer.", type: "error" }),
+    ]);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(api.confirmHtmlAppSetup).not.toHaveBeenCalled();
+  });
+
+  it("confirms an update using the installed app name", async () => {
+    const api = createBrowserApi();
+    const review = { action: "update", name: "Focus Timer", fileName: "app.html", revision: "b".repeat(64) };
+    api.prepareHtmlAppSetup.mockResolvedValue({ success: true, data: review });
+    Object.defineProperty(window, "api", { configurable: true, value: { browser: api } });
+    render(createElement(BrowserPanel));
+    await screen.findByRole("tab", { name: "New tab" });
+    const tab = { ...blankTab, tabId: "app-edit", url: "mains-preview://app-edit/", title: "Timer", isHtmlPreview: true, isHtmlAppUpdate: true } as const;
+    act(() => api.onStateChanged.mock.calls[0][0]({ activeTabId: tab.tabId, tabs: [blankTab, tab] }));
+    const updateButton = screen.getByRole("button", { name: "Update app" });
+    expect(screen.getByRole("tab", { name: "Timer" }).querySelector(appIcon)).not.toBeNull();
+    expect(screen.getByRole("tab", { name: "New tab" }).querySelector(appIcon)).toBeNull();
+    expect(updateButton.querySelector(appIcon)).not.toBeNull();
+    await userEvent.click(updateButton);
+    const dialog = await screen.findByRole("alertdialog", { name: "Update Focus Timer?" });
+    expect(api.prepareHtmlAppSetup).toHaveBeenCalledExactlyOnceWith(tab.tabId);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Update" }));
+    expect(api.confirmHtmlAppSetup).toHaveBeenCalledExactlyOnceWith(tab.tabId, review.revision);
   });
 
   it("exits annotation mode with Escape while the toolbar is focused and no items are selected", async () => {

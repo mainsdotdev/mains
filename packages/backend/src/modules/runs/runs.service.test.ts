@@ -15,6 +15,7 @@ import {
 } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
+import { createHash, randomUUID } from "node:crypto";
 import { createTestDb } from "../../../test/setup-db";
 import {
   createAccount,
@@ -33,7 +34,7 @@ import { eq } from "drizzle-orm";
 import { collections, providers } from "../../db/schema";
 import type { DatabaseInstance } from "../../db/types";
 import type Database from "better-sqlite3";
-import type { RealtimeWorkHandlers, WorkRunRealtimeRequest } from "../../../shared/adapter.types";
+import type { RealtimeWorkHandlers, WorkRunAdapter, WorkRunRealtimeRequest } from "../../../shared/adapter.types";
 import type { RunRealtimeEvent, RunRealtimeUpdate } from "@mains/contracts/realtime";
 import { CHANNELS } from "@mains/contracts/channels";
 import { asyncQuestionMessageId } from "@mains/contracts/async-questions";
@@ -121,7 +122,7 @@ vi.mock("../workspace", async () => {
 import { runsService } from "./runs.service";
 import { runsRepo } from "./runs.repo";
 import { insertRunInputArtifact } from "./run-input-artifact";
-import { managedRunDir, managedRunImageDir } from "./run-execution";
+import { managedRunDir, managedRunImageDir, removeManagedRunDir } from "./run-execution";
 import { runSessionRegistry } from "./run-session-registry";
 import { createRunSession } from "./run-session";
 import { prepareRunAttachments } from "./run-attachment-storage";
@@ -2736,6 +2737,58 @@ describe("runsService", () => {
         expect((await atlasService.generated({ accountId: "default" })).items.some((row) => row.path === output.path)).toBe(true);
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
+    it.each([
+      ["claude_code", "developer"],
+      ["codex", "work"],
+    ] as const)("registers a persistent app card through %s in %s", async (providerId, mode) => {
+      const runId = `registered-app-${providerId}`;
+      const workspaceId = mode === "developer" ? "app-test-workspace" : null;
+      const root = workspaceId ? mkdtempSync(join(tmpdir(), "mains-app-workspace-")) : managedRunDir(runId, mode);
+      const outside = mkdtempSync(join(tmpdir(), "mains-foreign-app-"));
+      mkdirSync(root, { recursive: true });
+      if (workspaceId) createWorkspace(db, { id: workspaceId, rootPath: root });
+      createRun(db, { id: runId, providerId, workspaceId, mode, status: "running" });
+      const turn = createRunTurn(db, { runId, status: "active" });
+      const entry = join(root, "timer.html");
+      const foreign = join(outside, "foreign.html");
+      writeFileSync(entry, "<h1>Pomodoro</h1>");
+      writeFileSync(foreign, "<h1>Another conversation</h1>");
+      try {
+        const { dispatchMainsTool, toClaudeTools, toCodexDynamicTools } = await import("../providers/adapters/mains-tools.registry");
+        const ctx = { runId, rootPath: root, workspaceId };
+        const claude = toClaudeTools(ctx, mode).find((tool) => tool.name === "RegisterApp");
+        expect(claude).toBeDefined();
+        expect(toCodexDynamicTools(mode).some((tool) => tool.name === "RegisterApp")).toBe(true);
+        expect(toClaudeTools(ctx, "chat").some((tool) => tool.name === "RegisterApp")).toBe(false);
+        expect(toCodexDynamicTools("chat").some((tool) => tool.name === "RegisterApp")).toBe(false);
+        const register = (file: string) => {
+          const args = { name: "Focus Timer", entry: file };
+          return providerId === "claude_code" ? claude!.handler(args) : dispatchMainsTool("RegisterApp", args, ctx);
+        };
+        await expect(register(foreign)).rejects.toThrow("outside this conversation");
+        const args = { runId, artifactId: JSON.parse((await register("timer.html")).content[0].text).artifactId as number };
+        expect(JSON.parse((await register(entry)).content[0].text).artifactId).toBe(args.artifactId);
+        expect((await runsService.getArtifactsByRun(runId)).find((row) => row.id === args.artifactId)).toMatchObject({
+          kind: "file", content: "Focus Timer", metadata: { source: "mains_app", appName: "Focus Timer" },
+        });
+        await runsRepo.updateTurn(turn.id, { status: "completed" });
+        await runsRepo.updateRun(runId, { status: "succeeded" });
+        const history = await runsService.getHistoryPage({ runId });
+        expect(history.artifacts.map((row) => row.id)).toContain(args.artifactId);
+        expect(await runsService.resolveRegisteredApp(args)).toMatchObject({
+          name: "Focus Timer", entry: realpathSync(entry), revision: expect.stringMatching(/^[a-f0-9]{64}$/),
+        });
+        createRun(db, { id: "unrelated-app-chat", mode: "work" });
+        await expect(runsService.resolveRegisteredApp({ ...args, runId: "unrelated-app-chat" })).rejects.toThrow("not found in this conversation");
+        const registered = await runsService.describeRegisteredApp(args);
+        rmSync(entry);
+        await expect(runsService.describeRegisteredApp(args)).resolves.toEqual(registered);
+        await expect(runsService.resolveRegisteredApp(args)).rejects.toThrow("ENOENT");
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+        rmSync(outside, { recursive: true, force: true });
+      }
+    });
     it("rejects foreign, missing and symlinked registration paths and does not expose working files", async () => {
       const runId = "registration-guards";
       createRun(db, { id: runId, mode: "work", status: "running" });
@@ -3971,6 +4024,60 @@ describe("runsService", () => {
       vi.mocked(createWorkAdapter).mockReturnValue(mockAdapter as any);
       return mockAdapter;
     }
+
+    it.each(["claude_code", "codex"] as const)("stages an idle app edit, then starts %s on the first prompt", async (providerId) => {
+      createProvider(db, { id: providerId });
+      const space = createSpace(db, { providerId, mode: "developer" });
+      const html = Buffer.from("<h1>Break · 5 min</h1>");
+      const update = { appId: randomUUID(), baseRevision: createHash("sha256").update(html).digest("hex") };
+      let candidateId = 0;
+      let unrelatedId = 0;
+      const startRun = vi.fn<WorkRunAdapter["startRun"]>(async (request, onEvent) => {
+        const cwd = request.execution.cwd;
+        await emitUserPromptArtifact(onEvent, request.goal);
+        await runsRepo.updateRun(request.runId, { sessionId: "editor-session" });
+        writeFileSync(join(cwd, "app.html"), "<h1>Break · 7 min</h1>");
+        writeFileSync(join(cwd, "other.html"), "<h1>New app</h1>");
+        candidateId = (await runsService.registerApp(request.runId, "Timer", "app.html")).artifactId;
+        unrelatedId = (await runsService.registerApp(request.runId, "Other", "other.html")).artifactId;
+        return { status: "succeeded" };
+      });
+      const adapter = setupContinueAdapter({ startRun });
+      const { runId } = await runsService.createHtmlAppEdit(providerId, { name: "Timer", html, ...update });
+      const cwd = managedRunDir(runId, "work");
+      try {
+        expect((await runsService.getRunById(runId))).toMatchObject({
+          mode: "work", providerId, title: "Edit Timer", spaceId: space.id,
+          configSnapshot: { htmlAppEditRunId: runId },
+        });
+        expect(readFileSync(join(cwd, "app.html"))).toEqual(html);
+        const history = await runsService.getHistoryPage({ runId });
+        expect(history.artifacts).toMatchObject([{
+          kind: "report", content: "What would you like to change in Timer?",
+          metadata: { source: "html_app_edit_welcome" },
+        }]);
+        expect(runsRepo.readHandoffContext(runId).messages).toEqual([]);
+        expect(await runsService.getTurnsByRun(runId)).toEqual([]);
+        expect(await runsService.canResumeRun(runId)).toBe(true);
+        expect(startRun).not.toHaveBeenCalled();
+
+        const message = "Set the short break to 7 minutes.";
+        await runsService.continueRun({ runId, accountId: "default", message });
+        await vi.waitFor(async () => expect((await runsService.getRunById(runId))?.status).toBe("succeeded"));
+        expect(adapter.canResumeSession).not.toHaveBeenCalled();
+        expect(startRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+          goal: message, execution: { cwd, workspaceId: null }, extraInstructions: expect.stringContaining("call RegisterApp with entry app.html"),
+        }), expect.any(Function));
+        expect(await runsService.resolveRegisteredApp({ runId, artifactId: candidateId })).toMatchObject({ update });
+        expect(await runsService.resolveRegisteredApp({ runId, artifactId: unrelatedId })).not.toHaveProperty("update");
+
+        await runsService.continueRun({ runId, accountId: "default", message: "Show me what changed." });
+        expect(adapter.continueRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ runId, message: "Show me what changed." }), expect.any(Function));
+        await flushBackground();
+      } finally {
+        removeManagedRunDir(runId, "work");
+      }
+    });
 
     it("returns error when run not found", async () => {
       await expect(runsService.continueRun({ runId: "nonexistent", accountId: "default", message: "keep going", })).rejects.toThrow("Run not found");

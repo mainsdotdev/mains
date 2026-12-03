@@ -67,11 +67,12 @@ export function Modal({
   closeOnEscape = true,
   closeOnBackdrop = true,
 }: ModalProps) {
-  useSuppressBrowserView(isOpen);
+  const browserReady = useSuppressBrowserView(isOpen, true);
+  const visible = isOpen && browserReady !== false;
   const dialogRef = useRef<HTMLDivElement>(null);
   const generatedTitleId = useId();
   const handleKeyDown = useDialogFocus({
-    isOpen,
+    isOpen: visible,
     dialogRef,
     onClose,
     initialFocusRef,
@@ -79,7 +80,7 @@ export function Modal({
     closeOnEscape,
   });
 
-  if (!isOpen) return null;
+  if (!visible) return null;
 
   return createPortal(
     <div

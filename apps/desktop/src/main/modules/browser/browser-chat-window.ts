@@ -73,6 +73,12 @@ function validAction(value: unknown): value is BrowserChatAction {
     case "selectRun": return typeof action.ownerKey === "string" && typeof action.runId === "string" && action.runId.length > 0;
     case "openAtlasPage": return typeof action.ownerKey === "string" &&
       typeof action.pageId === "string" && /^[\w-]{1,100}$/.test(action.pageId);
+    case "openHtmlApp": {
+      const app = action.app as Record<string, unknown> | null;
+      return typeof action.ownerKey === "string" && !!app &&
+        typeof app.runId === "string" && app.runId.length > 0 &&
+        typeof app.artifactId === "number" && Number.isSafeInteger(app.artifactId) && app.artifactId > 0;
+    }
     case "openMcpApp": {
       const result = action.result as Record<string, unknown> | null;
       const app = result?.app as Record<string, unknown> | null;

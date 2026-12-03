@@ -1,6 +1,7 @@
 import type { Space } from "./space";
 import type { FloatingChatMode } from "./floating-chat";
 import type { McpAppToolOpen } from "@mains/contracts/mcp-apps";
+import type { PreviewHtmlAppPayload } from "@mains/contracts/html-apps";
 import type { ConversationSettings, SettingsChangeSource } from "@mains/contracts/run-settings";
 
 export interface BrowserChatUpload {
@@ -58,6 +59,7 @@ export type BrowserChatAction =
   | { type: "selectRun"; ownerKey: string; runId: string }
   | { type: "openAtlasPage"; ownerKey: string; pageId: string }
   | { type: "openMcpApp"; ownerKey: string; result: McpAppToolOpen; automatic: boolean }
+  | { type: "openHtmlApp"; ownerKey: string; app: PreviewHtmlAppPayload }
   | { type: "providerChanged"; providerId: string }
   | { type: "uploads"; ownerKey: string; uploads: BrowserChatUpload[] }
   | { type: "contextSubmitted"; ownerKey: string; items: unknown[] }

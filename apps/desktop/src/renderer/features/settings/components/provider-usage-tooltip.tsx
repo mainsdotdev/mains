@@ -42,7 +42,7 @@ function ProviderUsageContent({
   const validRows = rows.filter((row) => Number.isFinite(row.usedPercent));
 
   return (
-    <div className="w-64 max-w-[calc(100vw-3rem)] space-y-3 whitespace-normal p-3 dark:bg-primary-950 bg-primary-50 rounded-2xl">
+    <div className="w-64 max-w-[calc(100vw-3rem)] space-y-3 whitespace-normal p-3">
       <div className="flex items-center justify-between gap-3">
         <Text as="span" size="xs" weight="medium">
           {name}
@@ -142,7 +142,8 @@ export function ProviderUsageTooltip({
       hideOnClick
       constrainToViewport
       interactive
-      className="rounded-2xl max-h-[calc(100vh-1rem)] overflow-y-auto"
+      surface="bare"
+      className="max-h-[calc(100vh-1rem)] overflow-y-auto rounded-2xl bg-primary-50 dark:bg-primary-950"
     >
       {children}
     </Tooltip>

@@ -91,6 +91,7 @@ const appSettingsPersistConfig = {
     "workspaceGroupExpanded",
     "pinnedMcpAppKeysByProvider",
     "onboardingCliAutoSelectApplied",
+    "installedAppsHintSeen",
   ],
 };
 

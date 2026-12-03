@@ -19,6 +19,7 @@
 // re-export — going through the component would pull the whole React/UI tree
 // (and its browser-global-touching deps) into this React-free module.
 import { isPlanToolCallGroup, type EventGroup } from "./group-events";
+import { HTML_APP_ARTIFACT_SOURCE } from "@mains/contracts/html-apps";
 import { documentDeliverableKey } from "./deliverable-identity";
 import type { RunTurn } from "@/lib/redux/api";
 import { voiceWorkTurnIdentity } from "./voice-transcript-view";
@@ -448,7 +449,8 @@ function groupHasMediaArtifact(
     return (
       event.metadata?.kind === "image" ||
       event.metadata?.kind === "image_generation" ||
-      event.metadata?.kind === "visualization"
+      event.metadata?.kind === "visualization" ||
+      event.metadata?.source === HTML_APP_ARTIFACT_SOURCE
     );
   });
 }

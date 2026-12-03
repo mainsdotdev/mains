@@ -10,9 +10,11 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import type { HtmlAppSetupReview } from "@mains/contracts/html-apps";
 import { addContextItemForKey } from "@/lib/redux/slices/workspaceSlice";
 import type { ContextBrowserSelection } from "@/features/workspace/lib/composer-context";
 import {
+  Alert,
   Button,
   DropdownMenu,
   DropdownMenuItem,
@@ -21,6 +23,7 @@ import {
   toast,
 } from "@/components/ui";
 import {
+  AppWindow,
   ChevronLeft,
   Clock,
   Close,
@@ -80,6 +83,7 @@ import {
   type BrowserClearDataOptionsViewModel,
 } from "./browser-clear-data-panel";
 import { browserPanelBounds } from "../lib/browser-panel-bounds";
+import type { BrowserOverlayFrame } from "../../../../shared/browser-overlay-frame";
 import { browserAnnotationTheme } from "../lib/browser-annotation";
 import { useKeyboardShortcutBinding } from "@/providers/keyboard-shortcuts-provider";
 import {
@@ -91,6 +95,8 @@ const BLANK_URL = "about:blank";
 const ZOOM_STEP = 0.1;
 const ZOOM_MIN = 0.25;
 const ZOOM_MAX = 5;
+const APP_SETUP_RESTART_MESSAGE = "Restart Mains to load the app installer.";
+const APP_SETUP_ERROR_TOAST = { id: "html-app-setup", duration: 5000 };
 
 interface BrowserState {
   ownerKey?: string;
@@ -111,6 +117,12 @@ const EMPTY_FIND_STATE: FindState = { activeMatchOrdinal: 0, matches: 0 };
 
 function getBrowserApi(): Window["api"]["browser"] | null {
   return (window as any).api?.browser ?? null;
+}
+
+function reportAppSetupRequestError(error: unknown, fallback: string): void {
+  const missingHandler = String(error).includes("No handler registered");
+  if (!missingHandler) console.error("[browser] App setup request failed:", error);
+  toast.error(missingHandler ? APP_SETUP_RESTART_MESSAGE : fallback, APP_SETUP_ERROR_TOAST);
 }
 
 function clampZoom(value: number): number {
@@ -175,6 +187,7 @@ export function BrowserPanel({
   const chatStageRef = useRef<HTMLDivElement>(null);
   const locationInputRef = useRef<HTMLInputElement>(null);
   const browserMenuButtonRef = useRef<HTMLButtonElement>(null);
+  const appSetupButtonRef = useRef<HTMLButtonElement>(null);
   const activeTabIdRef = useRef("");
   const browserStateOwnerRef = useRef(ownerKey);
   const browserMenuOperationRef = useRef(0);
@@ -214,6 +227,8 @@ export function BrowserPanel({
   const [findQuery, setFindQuery] = useState("");
   const [findState, setFindState] = useState<FindState>(EMPTY_FIND_STATE);
   const [browserMenuOpen, setBrowserMenuOpen] = useState(false);
+  const [appSetup, setAppSetup] = useState<(HtmlAppSetupReview & { tabId: string }) | null>(null);
+  const [appSetupBusy, setAppSetupBusy] = useState(false);
   const [downloadsOpen, setDownloadsOpen] = useState(false);
   const [downloads, setDownloads] = useState<BrowserDownloadViewModel[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -225,6 +240,7 @@ export function BrowserPanel({
     string | null
   >(null);
   const [chatPreviewName, setChatPreviewName] = useState<string | null>(null);
+  const [overlayFrame, setOverlayFrame] = useState<BrowserOverlayFrame | null>(null);
   const [chatViewportRevision, setChatViewportRevision] = useState(0);
   const [browserMenuPosition, setBrowserMenuPosition] = useState({
     x: 0,
@@ -261,6 +277,47 @@ export function BrowserPanel({
     browserState.tabs.find((tab) => tab.tabId === browserState.activeTabId) ??
     null;
   const isBlank = !activeTab?.url || activeTab.url === BLANK_URL;
+  const visibleOverlayFrame = isOpen && attached && overlayFrame && overlayFrame.tabId === activeTab?.tabId &&
+    overlayFrame.url === activeTab.url ? overlayFrame : null;
+  const appSetupLabel = activeTab?.isHtmlAppUpdate ? "Update app" : "Install as app";
+  const appSetupOpen = !!(isOpen && appSetup && activeTab?.isHtmlPreview && appSetup.tabId === activeTab.tabId);
+  const appSetupAction = appSetup?.action === "update" ? "Update" : "Install";
+
+  async function prepareHtmlAppSetup(tabId: string) {
+    const button = appSetupButtonRef.current;
+    if (!api || !button || appSetupOpen || appSetupBusy) return;
+    if (typeof api.prepareHtmlAppSetup !== "function" || typeof api.confirmHtmlAppSetup !== "function") {
+      toast.error(APP_SETUP_RESTART_MESSAGE, APP_SETUP_ERROR_TOAST);
+      return;
+    }
+    setAppSetupBusy(true);
+    try {
+      const response = await api.prepareHtmlAppSetup(tabId);
+      if (!response.success) toast.error(response.error, APP_SETUP_ERROR_TOAST);
+      else if (appSetupButtonRef.current === button && activeTabIdRef.current === tabId) {
+        setAppSetup({ ...response.data, tabId });
+      }
+    } catch (error) {
+      reportAppSetupRequestError(error, "Could not review the app.");
+    } finally {
+      setAppSetupBusy(false);
+    }
+  }
+
+  async function confirmHtmlAppSetup() {
+    if (!api || !appSetup || !appSetupOpen || appSetupBusy) return;
+    setAppSetupBusy(true);
+    try {
+      const response = await api.confirmHtmlAppSetup(appSetup.tabId, appSetup.revision);
+      if (!response.success) toast.error(response.error, APP_SETUP_ERROR_TOAST);
+    } catch (error) {
+      reportAppSetupRequestError(error, appSetup.action === "update" ? "Could not update the app." : "Could not install the app.");
+    } finally {
+      setAppSetup(null);
+      setAppSetupBusy(false);
+    }
+  }
+
   // New tabs can come from either the browser toolbar or the shared preview strip.
   useEffect(() => {
     if (!isOpen || !isVisible || !isBlank || !activeTab?.tabId ||
@@ -305,6 +362,7 @@ export function BrowserPanel({
     if (!embedded && lastTabClosed) close();
 
     const active = state.tabs.find((tab) => tab.tabId === state.activeTabId);
+    if (activeChanged || !active?.isHtmlPreview) setAppSetup(null);
     if (
       active &&
       (activeChanged || document.activeElement !== locationInputRef.current)
@@ -410,7 +468,9 @@ export function BrowserPanel({
   // A native child window draws the chat above the live WebContentsView. The
   // old screenshot path remains only for the standalone web renderer.
   const chatOverlayActive = isOpen && isExpanded && chatVisible && !isElectron;
-  const nativeChatActive = isOpen && isExpanded && chatVisible && isElectron;
+  const nativeChatActive = isOpen && isExpanded && chatVisible && isElectron && !appSetupOpen;
+
+  useEffect(() => api?.onOverlayFrame?.(setOverlayFrame), [api]);
 
   useEffect(() => {
     if (!isElectron) return;
@@ -472,7 +532,10 @@ export function BrowserPanel({
     if (!api) return;
     if (!isOpen) {
       void api.detach();
-      queueMicrotask(() => setAttached(false));
+      queueMicrotask(() => {
+        setAttached(false);
+        setAppSetup(null);
+      });
       return;
     }
 
@@ -1260,7 +1323,7 @@ export function BrowserPanel({
   );
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || appSetupOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       if (embedded && (matchesKeyboardShortcut(event, closeTabShortcut) || matchesKeyboardShortcut(event, nextTabShortcut) ||
@@ -1324,6 +1387,7 @@ export function BrowserPanel({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
     activeTab,
+    appSetupOpen,
     embedded,
     activateTab,
     browserState.activeTabId,
@@ -1489,11 +1553,25 @@ export function BrowserPanel({
       role="complementary"
       aria-label="Embedded browser"
       onPointerDownCapture={(event) => {
-        if (!isExpanded || chatMode !== "details") return;
+        if (appSetupOpen || !isExpanded || chatMode !== "details") return;
         if ((event.target as Element).closest("[data-floating-chat-surface]")) return;
         setChatMode("input");
       }}
     >
+      {appSetup && (
+        <Alert
+          isOpen={appSetupOpen}
+          title={`${appSetupAction} ${appSetup.name}?`}
+          description={appSetup.fileName}
+          primaryButtonText={appSetupAction}
+          secondaryButtonText="Cancel"
+          onPrimary={() => void confirmHtmlAppSetup()}
+          onSecondary={() => setAppSetup(null)}
+          isPrimaryLoading={appSetupBusy}
+          returnFocusRef={appSetupButtonRef}
+        />
+      )}
+
       {!embedded && !isExpanded && (
         <ResizeHandle
           edge="left"
@@ -1692,6 +1770,19 @@ export function BrowserPanel({
           </div>
 
           <div className="flex shrink-0 items-center gap-1 rounded-full p-0.5 ">
+            {isOpen && activeTab?.isHtmlPreview && (
+              <Button
+                key={activeTab.tabId}
+                ref={appSetupButtonRef}
+                variant="secondary"
+                disabled={activeTab.isLoading || activeTab.isCrashed || appSetupOpen || appSetupBusy}
+                onClick={() => void prepareHtmlAppSetup(activeTab.tabId)}
+                className="min-h-7 gap-1.5 whitespace-nowrap px-2 text-xs"
+              >
+                <AppWindow aria-hidden className="size-4 shrink-0" />
+                {appSetupLabel}
+              </Button>
+            )}
             <Button
               variant="icon"
               tooltip={selectMode ? "Exit annotation mode" : "Annotate browser"}
@@ -1941,6 +2032,18 @@ export function BrowserPanel({
             alt=""
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 z-1 size-full select-none object-fill"
+          />
+        )}
+        {visibleOverlayFrame && (
+          <img
+            key={visibleOverlayFrame.id}
+            src={visibleOverlayFrame.src}
+            alt=""
+            aria-hidden="true"
+            data-browser-overlay-frame=""
+            className="pointer-events-none absolute inset-0 z-1 size-full select-none object-fill"
+            onLoad={() => { void waitForPaint().then(() => api?.overlayFrameReady?.(visibleOverlayFrame.id)); }}
+            onError={() => { void api?.overlayFrameReady?.(visibleOverlayFrame.id); }}
           />
         )}
         {activeTab?.isCrashed && (

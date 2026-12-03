@@ -179,6 +179,7 @@ function InteractiveWorkspaceProviderPage({
     }
   }, [browserChatOnly, providerData, providerId]);
   const browserPanel = useBrowserPanel();
+  const openHtmlAppPreview = browserPanel.openHtmlAppPreview;
   const reviewActive = ws.activeTab === "review" && !!ws.currentWorkspace && modeConfig.showChangesTab;
   const reviewVisible = reviewActive && !browserPanel.isExpanded && !mcpPanel?.isExpanded;
   const [expandedReviewWorkspace, setExpandedReviewWorkspace] = useState<string | null>(null);
@@ -369,6 +370,12 @@ function InteractiveWorkspaceProviderPage({
             openMcpAppTool?.(action.result, action.automatic);
           }
           break;
+        case "openHtmlApp":
+          if (action.ownerKey === browserOwnerKey && action.app.runId === chatComposerRunId) {
+            void openHtmlAppPreview?.(action.app).catch((error) =>
+              toast.error(error instanceof Error ? error.message : "Could not preview the app."));
+          }
+          break;
         case "contextItems":
           if (action.ownerKey === browserOwnerKey) {
             dispatch(setContextItemsForKey({ key: action.ownerKey, items: action.items as ContextItem[] }));
@@ -400,7 +407,7 @@ function InteractiveWorkspaceProviderPage({
     browserChatOnly, nativeOverlay, browserExpanded, browserChatMode,
     browserOwnerKey, setBrowserChatMode, modeConfig.showTabs,
     navigate, providerId, setChatDraft, changeChatModel, selectChatRunTab,
-    setChatUploads, dispatch, openMcpAppTool, chatComposerRunId, chatRunQueue, submitChatSnapshot, setChatDirectories, abortRun, changeConversationSettings,
+    setChatUploads, dispatch, openMcpAppTool, openHtmlAppPreview, chatComposerRunId, chatRunQueue, submitChatSnapshot, setChatDirectories, abortRun, changeConversationSettings,
   ]);
   useLayoutEffect(() => {
     const enteringExpandedBrowser = browserExpanded && !wasBrowserExpandedRef.current;

@@ -5,7 +5,7 @@ import { transferRightPaneContext, forgetRunRightPane, forgetWorkspaceRightPanes
 import { runOwnerKey, workspaceBrowserExpansionKey } from "../../../../shared/ui-state-keys";
 
 export type PreviewTab =
-  | { kind: "browser"; id: string; title: string; faviconUrl: string | null; isLoading: boolean; isCrashed: boolean }
+  | { kind: "browser"; id: string; title: string; faviconUrl: string | null; isLoading: boolean; isCrashed: boolean; isHtmlPreview?: true }
   | { kind: "document"; id: string; doc: DocumentViewerDoc }
   | { kind: "app"; id: string; title: string }
   | { kind: "pull-request"; id: string; title: string; prRef: PrRefInput; url: string };

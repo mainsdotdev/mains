@@ -1,6 +1,11 @@
+import { ipcMain as electronIpcMain, type WebContents } from "electron";
 import { ipcMain } from "@mains/backend/ipc-kit/ipc-main";
 import { handle } from "@mains/backend/ipc-kit";
+import { runsService } from "@mains/backend/modules/runs";
+import { isHtmlAppRevision, type PreviewHtmlAppPayload } from "@mains/contracts/html-apps";
+import { getMainWindow } from "../../windows/mainWindow";
 import { browserService } from "./browser.service";
+import { htmlAppsService } from "../html-apps/html-apps.service";
 import type {
   BrowserBounds,
   BrowserClearDataOptions,
@@ -221,7 +226,50 @@ function requireFindInput(input: unknown): {
   };
 }
 
+function getHtmlAppSetupSource(tabId: unknown, sender: WebContents, approvedRevision?: string) {
+  const host = browserService.host;
+  if (!host || host.isDestroyed() || sender !== host.webContents) {
+    throw new Error("Open the HTML preview in the desktop window to install or update the app.");
+  }
+  return browserService.getHtmlAppSource(requireTabId(tabId), approvedRevision);
+}
+
 export function registerBrowserIpc(): void {
+  const prepareHtmlAppSetup = handle((tabId: unknown, sender: WebContents) =>
+    htmlAppsService.reviewSetup(getHtmlAppSetupSource(tabId, sender)),
+  );
+  electronIpcMain.handle(CHANNELS.browser.prepareHtmlAppSetup, (event, tabId: unknown) =>
+    prepareHtmlAppSetup(event, tabId, event.sender),
+  );
+
+  let appSetupInProgress = false;
+  const confirmHtmlAppSetup = handle(async (tabId: unknown, revision: unknown, sender: WebContents) => {
+    if (!isHtmlAppRevision(revision)) throw new Error("Review the app before continuing.");
+    const source = getHtmlAppSetupSource(tabId, sender, revision);
+    if (appSetupInProgress) throw new Error("An app is already being installed or updated.");
+    appSetupInProgress = true;
+    try {
+      if (source.update) await htmlAppsService.update(source.update, source);
+      else await htmlAppsService.install(source);
+    } finally {
+      appSetupInProgress = false;
+    }
+    return null;
+  });
+  electronIpcMain.handle(CHANNELS.browser.confirmHtmlAppSetup, (event, tabId: unknown, revision: unknown) =>
+    confirmHtmlAppSetup(event, tabId, revision, event.sender),
+  );
+  const openHtmlAppPreview = handle(async (payload: unknown, ownerKey: unknown, sender: WebContents) => {
+    if (sender !== getMainWindow()?.webContents) throw new Error("Open the app preview from the Mains window.");
+    if (!payload || typeof payload !== "object") throw new Error("Invalid app preview reference");
+    const owner = requireOwnerKey(ownerKey);
+    const { entry, ...registered } = await runsService.resolveRegisteredApp(payload as PreviewHtmlAppPayload);
+    return browserService.createHtmlPreviewTab(entry, owner, registered);
+  });
+  electronIpcMain.handle(CHANNELS.browser.createHtmlAppPreviewTab, (event, payload: unknown, ownerKey: unknown) =>
+    openHtmlAppPreview(event, payload, ownerKey, event.sender),
+  );
+
   ipcMain.handle(
     CHANNELS.browser.createTab,
     handle((url: unknown, ownerKey: unknown) => {
@@ -305,6 +353,11 @@ export function registerBrowserIpc(): void {
       return browserService.setSuppressed(lease, suppressed);
     }),
   );
+  const overlayFrameReady = handle((id: unknown, sender: WebContents) => {
+    if (typeof id === "string") browserService.overlayFrame.ready(sender, id);
+    return null;
+  });
+  electronIpcMain.handle(CHANNELS.browser.overlayFrameReady, (event, id: unknown) => overlayFrameReady(event, id, event.sender));
   ipcMain.handle(
     CHANNELS.browser.navigate,
     handle((url: unknown) => {
@@ -446,6 +499,10 @@ export function registerBrowserIpc(): void {
 }
 
 export function unregisterBrowserIpc(): void {
+  electronIpcMain.removeHandler(CHANNELS.browser.overlayFrameReady);
+  electronIpcMain.removeHandler(CHANNELS.browser.prepareHtmlAppSetup);
+  electronIpcMain.removeHandler(CHANNELS.browser.confirmHtmlAppSetup);
+  electronIpcMain.removeHandler(CHANNELS.browser.createHtmlAppPreviewTab);
   [
     CHANNELS.browser.createTab,
     CHANNELS.browser.createHtmlPreviewTab,

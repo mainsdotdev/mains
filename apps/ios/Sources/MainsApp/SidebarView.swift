@@ -387,7 +387,7 @@ struct SidebarView: View {
                     if canSwitchProviders && !stripExpanded {
                         let curveScale: CGFloat = 1.06
                         Circle()
-                            .fill(.black.opacity(0.14))
+                            .fill(.black.opacity(0.09))
                             .overlay {
                                 Circle().strokeBorder(fill, lineWidth: 1 / curveScale)
                                     .brightness(0.18)

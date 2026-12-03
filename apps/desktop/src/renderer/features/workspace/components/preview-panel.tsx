@@ -106,7 +106,7 @@ export function PreviewPanel({ reserveLayoutControls = false, skipCloseAnimation
           {preview.group.tabs.map((tab, index) => {
             const label = tab.kind === "document" ? tab.doc.fileName : tab.title;
             let icon;
-            if (tab.kind === "browser") icon = <BrowserTabIcon {...tab} />;
+            if (tab.kind === "browser") icon = <BrowserTabIcon {...tab} tabId={tab.id} />;
             else if (tab.kind === "document") { const Icon = DOC_TYPE_ICONS[tab.doc.docType]; icon = <Icon className="size-3.5" />; }
             else if (tab.kind === "pull-request") icon = <PullRequest className="size-3.5" />;
             else { const instance = instances.find((instance) => instance.document?.id === tab.id);

@@ -4,6 +4,7 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ok } from "@mains/contracts/service-response";
+import { setPendingAppEditWelcome } from "@/lib/redux/slices/workspaceSlice";
 import { useWindowRequests } from "./use-window-requests";
 
 const native = vi.hoisted(() => ({
@@ -13,14 +14,14 @@ const native = vi.hoisted(() => ({
   backendId: null as string | null,
   transport: "ipc",
   disconnect: vi.fn(),
-  jump: vi.fn(), newChat: vi.fn(), openWorkspace: vi.fn(), off: vi.fn(),
+  jump: vi.fn(), newChat: vi.fn(), openWorkspace: vi.fn(), off: vi.fn(), dispatch: vi.fn(),
 }));
 vi.mock("@/hooks/use-active-space", () => ({ useActiveSpace: () => ({ isLoaded: native.loaded, allSpaces: native.spaces }) }));
 vi.mock("@/lib/platform", () => ({ useCapabilities: () => ({ windowChrome: native.windowChrome }) }));
 vi.mock("@/features/workspace/hooks/use-jump-to-run", () => ({ useJumpToRun: () => native.jump }));
 vi.mock("@/features/command-menu/use-command-navigation", () => ({ useCommandNavigation: () => ({ newChat: native.newChat, openWorkspace: native.openWorkspace }) }));
 vi.mock("@/lib/redux/hooks", () => ({
-  useAppDispatch: () => vi.fn(),
+  useAppDispatch: () => native.dispatch,
   useAppSelector: (selector: (state: unknown) => unknown) => selector({ backends: { activeBackendId: native.backendId } }),
 }));
 vi.mock("@/lib/transport", () => ({
@@ -30,6 +31,7 @@ vi.mock("@/lib/transport", () => ({
 
 beforeEach(() => {
   native.newChat.mockReset(); native.jump.mockReset(); native.openWorkspace.mockReset();
+  native.dispatch.mockReset();
   native.consume.mockReset().mockResolvedValue(ok(null));
   native.off.mockReset(); native.loaded = true; native.windowChrome = true;
   native.spaces = []; native.backendId = null; native.transport = "ipc";
@@ -126,4 +128,13 @@ it("opens a local notification's chat only after switching back from a remote ba
     id: "watched-chat", workspaceId: "workspace", collectionId: null,
     spaceId: "space", providerId: "codex", mode: "developer",
   }));
+});
+
+it("marks a newly opened app edit for its one-time welcome animation", async () => {
+  const run = { runId: "app-edit", workspaceId: null, collectionId: null, spaceId: "space", providerId: "codex", mode: "work" };
+  native.consume.mockResolvedValueOnce(ok({ kind: "openRun", localBackend: true, run, animateAppEditWelcome: true }));
+  view();
+  await waitFor(() => expect(native.jump).toHaveBeenCalledOnce());
+  expect(native.dispatch).toHaveBeenCalledExactlyOnceWith(setPendingAppEditWelcome(run.runId));
+  expect(native.dispatch.mock.invocationCallOrder[0]).toBeLessThan(native.jump.mock.invocationCallOrder[0]);
 });

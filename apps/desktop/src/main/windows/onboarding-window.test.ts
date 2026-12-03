@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   deferResize: false,
   createSplashWindow: vi.fn(),
   closeSplashWindow: vi.fn(),
+  setActivationPolicy: vi.fn(),
 }));
 
 function fakeWindow(options: BrowserWindowConstructorOptions) {
@@ -72,7 +73,7 @@ function fakeWindow(options: BrowserWindowConstructorOptions) {
 }
 
 vi.mock("electron", () => ({
-  app: { getPath: () => mocks.userData, isPackaged: false },
+  app: { getPath: () => mocks.userData, isPackaged: false, setActivationPolicy: mocks.setActivationPolicy },
   BrowserWindow: vi.fn(function (options: BrowserWindowConstructorOptions) { return fakeWindow(options); }),
   screen: {
     getPrimaryDisplay: () => ({ workAreaSize: mocks.workArea }),
@@ -91,7 +92,7 @@ vi.mock("./window-appearance", () => ({ attachWindowAppearance: vi.fn(), windows
 vi.mock("./dock-icon", () => ({ getAppIconPath: () => "icon.png", getSavedDockIcon: () => "default" }));
 vi.mock("./splashWindow", () => ({ createSplashWindow: mocks.createSplashWindow, closeSplashWindow: mocks.closeSplashWindow }));
 
-import { createMainWindow, getMainWindow, setMainWindowOnboarding } from "./mainWindow";
+import { createMainWindow, enterInstalledAppHostMode, getMainWindow, reopenMainWindow, setMainWindowOnboarding } from "./mainWindow";
 import { registerOnboardingWindowIpc, unregisterOnboardingWindowIpc } from "./onboarding-window.ipc";
 
 const workspaceBounds = { x: 100, y: 80, width: 1280, height: 880 };
@@ -111,6 +112,7 @@ beforeEach(() => {
   mocks.deferResize = false;
   mocks.createSplashWindow.mockClear();
   mocks.closeSplashWindow.mockReset();
+  mocks.setActivationPolicy.mockClear();
   fs.writeFileSync(statePath(), JSON.stringify(savedState));
 });
 afterEach(() => {
@@ -123,6 +125,17 @@ afterEach(() => {
 });
 
 describe("native onboarding window", () => {
+  it("reveals the main Dock entry when the user opens Mains from an installed-app session", () => {
+    enterInstalledAppHostMode();
+    expect(getMainWindow()).toBeNull();
+    expect(mocks.setActivationPolicy.mock.calls).toEqual([["accessory"]]);
+
+    const window = reopenMainWindow();
+    expect(window).not.toBeNull();
+    expect(window).toBe(getMainWindow());
+    expect(mocks.setActivationPolicy.mock.calls).toEqual([["accessory"], ["regular"]]);
+  });
+
   it.each(["fullscreen", "resize"])("releases native %s waiters when the OS operation throws", async (operation) => {
     const window = createWindow();
     if (operation === "fullscreen") {

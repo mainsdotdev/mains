@@ -8,7 +8,7 @@ export function previewOwnerKey(scope: UiContextParts, conversationKey: string):
     ? workspaceBrowserExpansionKey(scope.backendId, scope.workspaceId) : conversationKey;
 }
 
-export function browserPreviewTab(tab: Pick<BrowserTabViewModel, "tabId" | "title" | "faviconUrl" | "isLoading" | "isCrashed">): Extract<PreviewTab, { kind: "browser" }> {
+export function browserPreviewTab(tab: Pick<BrowserTabViewModel, "tabId" | "title" | "faviconUrl" | "isLoading" | "isCrashed" | "isHtmlPreview">): Extract<PreviewTab, { kind: "browser" }> {
   return { kind: "browser", id: tab.tabId, title: tab.title || "New tab", faviconUrl: tab.faviconUrl,
-    isLoading: tab.isLoading, isCrashed: tab.isCrashed };
+    isLoading: tab.isLoading, isCrashed: tab.isCrashed, ...(tab.isHtmlPreview ? { isHtmlPreview: true } : {}) };
 }

@@ -533,6 +533,7 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
     const targetRunId = options.target === "new" ? null : composeTargetRunId;
     const targetRun = targetRunId ? composeTargetRun : undefined;
     if (targetRunId && !targetRun) return null;
+    const appEdit = targetRun && !targetRun.isReplica && targetRun.configSnapshot?.htmlAppEditRunId === targetRunId;
     if (message === undefined && runQueue.controls?.editing) {
       runQueue.saveEdit(text, [...items]);
       return targetRunId;
@@ -554,7 +555,7 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
       if (message !== undefined) throw new Error("Wait for the current response or stop it before sending another message");
       return null;
     }
-    if (message !== undefined && targetRunId && !canResume) {
+    if (message !== undefined && targetRunId && !canResume && !appEdit) {
       throw new Error("This conversation cannot be resumed. Start a new chat.");
     }
     sendingRef.current = true;
@@ -565,7 +566,7 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
     try {
       const revision = beginSettingsIntent();
       const runContext = [...submitted, ...(appContext?.(ownerKey) ?? [])];
-      const continuing = !!targetRunId && canResume && !!targetRun;
+      const continuing = !!targetRunId && !!targetRun && (canResume || appEdit);
       clientPromptId = beginPrompt(text, runContext, files, continuing ? targetRunId : null);
       if (continuing && (history.historical || !history.following)) void history.loadLatest();
       const attachments = uploadSubmission.files.length > 0 ? await serializeAttachments(uploadSubmission.files) : undefined;

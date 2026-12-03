@@ -57,7 +57,7 @@ export const runsRepo = {
         sql`coalesce(json_extract(${runArtifacts.metadata}, '$.isFromSubagent'), 0) = 0`,
         sql`coalesce(length(trim(${runArtifacts.content})), 0) > 0`,
         sql`coalesce(json_extract(${runArtifacts.metadata}, '$.source'), '') NOT IN
-          ('codex_async_questions', 'assistant_assignment', 'assistant_welcome')`,
+          ('codex_async_questions', 'assistant_assignment', 'assistant_welcome', 'html_app_edit_welcome')`,
       );
       const firstPrompt = db.select({ text: sql<string>`substr(${runArtifacts.content}, 1, 3601)` }).from(runArtifacts)
         .where(and(foreground, sql`${runArtifacts.kind} = 'user-prompt'`))
@@ -424,9 +424,9 @@ export const runsRepo = {
     return rows.map(mapRunRowToResponse);
   },
 
-  async insertRun(payload: CreateRunPayload): Promise<string> {
+  async insertRun(payload: CreateRunPayload, initialReport?: { content: string; source: string }): Promise<string> {
     const db = getDb();
-    await db.insert(runs).values({
+    const row = {
       ownerBackendId: getLocalBackendId(db),
       id: payload.id,
       assistantId: payload.assistantId,
@@ -445,7 +445,20 @@ export const runsRepo = {
       toolPolicySnapshot: payload.toolPolicySnapshot
         ? JSON.stringify(payload.toolPolicySnapshot)
         : null,
-    });
+    };
+    if (initialReport) {
+      db.transaction((tx) => {
+        tx.insert(runs).values(row).run();
+        tx.insert(runArtifacts).values({
+          runId: payload.id,
+          kind: "report",
+          content: initialReport.content,
+          metadata: JSON.stringify({ source: initialReport.source }),
+        }).run();
+      });
+    } else {
+      await db.insert(runs).values(row);
+    }
     return payload.id;
   },
 

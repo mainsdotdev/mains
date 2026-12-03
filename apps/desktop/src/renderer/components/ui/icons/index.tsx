@@ -1,6 +1,7 @@
 export { default as About } from "./about";
 export { default as Agent } from "./agent";
 export { default as Apps } from "./apps";
+export { default as AppWindow } from "./app-window";
 export { default as Archive } from "./archive";
 export { default as ArrowUp } from "./arrow-up";
 export { default as BookOpen } from "./book-open";

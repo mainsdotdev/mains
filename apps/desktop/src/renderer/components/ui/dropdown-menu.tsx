@@ -29,6 +29,12 @@ const VIEWPORT_PADDING = 8;
 const SUBMENU_GAP = 4;
 const SUBMENU_WIDTH_ESTIMATE = 180;
 const SUBMENU_HEIGHT_ESTIMATE = 160;
+const MENU_SURFACE_CLASSES = {
+  glass: "glass-menu shadow-lg",
+  solid: "bg-primary-50 dark:bg-primary-950",
+} as const;
+
+type DropdownMenuSurface = keyof typeof MENU_SURFACE_CLASSES;
 
 function clampToViewport(value: number, size: number, viewportSize: number) {
   return Math.max(
@@ -109,9 +115,11 @@ function moveMenuFocus(
 // Parent menus register portaled submenus so clicks inside either surface do
 // not count as outside clicks.
 const DropdownContext = createContext<{
+  surface: DropdownMenuSurface;
   registerSubmenu: (element: HTMLElement) => void;
   unregisterSubmenu: (element: HTMLElement) => void;
 }>({
+  surface: "glass",
   registerSubmenu: () => undefined,
   unregisterSubmenu: () => undefined,
 });
@@ -130,6 +138,7 @@ interface DropdownMenuBaseProps {
   children?: ReactNode;
   minWidth?: number;
   className?: string;
+  surface?: DropdownMenuSurface;
   /** `right` keeps the horizontal animation anchor while allowing upward placement. */
   origin?: "top-left" | "top-right" | "bottom-left" | "bottom-right" | "right" | "auto";
   /** `none` lets hover previews preserve the user's current input focus. */
@@ -158,6 +167,7 @@ export function DropdownMenu({
   children,
   minWidth = 144,
   className = "",
+  surface = "glass",
   origin = "auto",
   initialFocus = "first",
   initialFocusRef,
@@ -407,7 +417,7 @@ export function DropdownMenu({
   }, ${scrollOverflow && scrollEdges.down ? "black calc(100% - 1.5rem), transparent" : "black"})`;
 
   return createPortal(
-    <DropdownContext.Provider value={{ registerSubmenu, unregisterSubmenu }}>
+    <DropdownContext.Provider value={{ surface, registerSubmenu, unregisterSubmenu }}>
       <div
         ref={menuRef}
         role="menu"
@@ -417,7 +427,8 @@ export function DropdownMenu({
         onMouseEnter={onMouseEnter}
         onMouseLeave={onMouseLeave}
         className={cn(
-          "fixed z-(--z-dropdown) overflow-hidden rounded-2xl glass-menu shadow-lg animate-dropdown-in",
+          "fixed z-(--z-dropdown) overflow-hidden rounded-2xl animate-dropdown-in",
+          MENU_SURFACE_CLASSES[surface],
           scrollable ? "dropdown-scroll-menu" : "p-1.25 space-y-0.5",
           className,
         )}
@@ -454,14 +465,16 @@ export interface DropdownMenuSubProps {
   label: ReactNode;
   children?: ReactNode;
   className?: string;
+  showChevron?: boolean;
 }
 
 export function DropdownMenuSub({
   label,
   children,
   className = "",
+  showChevron = true,
 }: DropdownMenuSubProps) {
-  const { registerSubmenu, unregisterSubmenu } = useContext(DropdownContext);
+  const { surface, registerSubmenu, unregisterSubmenu } = useContext(DropdownContext);
   const generatedId = useId();
   const triggerId = `${generatedId}-trigger`;
   const submenuId = `${generatedId}-menu`;
@@ -580,7 +593,7 @@ export function DropdownMenuSub({
         )}
       >
         {label}
-        <ArrowUp aria-hidden="true" className="ml-auto size-3 rotate-90" />
+        {showChevron && <ArrowUp aria-hidden="true" className="ml-auto size-3 rotate-90" />}
       </Button>
       {isOpen &&
         createPortal(
@@ -592,7 +605,11 @@ export function DropdownMenuSub({
             onKeyDown={handleSubmenuKeyDown}
             onMouseEnter={() => overlay.open({ immediate: true })}
             onMouseLeave={startCloseTimer}
-            className="fixed z-(--z-dropdown-sub) overflow-x-hidden overflow-y-auto p-1.5 rounded-2xl glass-menu shadow-lg animate-dropdown-sub-in space-y-0.5"
+            className={cn(
+              "fixed z-(--z-dropdown-sub) overflow-x-hidden overflow-y-auto p-1.5 rounded-2xl animate-dropdown-sub-in space-y-0.5",
+              MENU_SURFACE_CLASSES[surface],
+              surface === "solid" && "border border-primary-200/50 dark:border-primary-800/50",
+            )}
             style={{
               top: submenuPosition.top,
               left: submenuPosition.left,
