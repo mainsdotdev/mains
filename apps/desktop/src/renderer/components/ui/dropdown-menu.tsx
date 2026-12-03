@@ -45,7 +45,7 @@ function clampToViewport(value: number, size: number, viewportSize: number) {
 
 function placeSubmenu(
   anchor: Pick<DOMRect, "top" | "right" | "left">,
-  size: { width: number; height: number },
+  size: { width: number; height: number; insetTop: number },
   viewport: { width: number; height: number },
 ) {
   const spaceRight =
@@ -59,7 +59,7 @@ function placeSubmenu(
     : anchor.left - size.width - SUBMENU_GAP;
 
   return {
-    top: clampToViewport(anchor.top, size.height, viewport.height),
+    top: clampToViewport(anchor.top - size.insetTop, size.height, viewport.height),
     left: clampToViewport(desiredLeft, size.width, viewport.width),
     transformOrigin: opensRight ? "top left" : "top right",
   };
@@ -492,9 +492,12 @@ export function DropdownMenuSub({
     const submenu = submenuElementRef.current;
     const width = submenu?.offsetWidth || SUBMENU_WIDTH_ESTIMATE;
     const height = submenu?.offsetHeight || SUBMENU_HEIGHT_ESTIMATE;
+    // Align the first row with the trigger by accounting for the menu frame.
+    const style = submenu ? getComputedStyle(submenu) : undefined;
+    const insetTop = style ? (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.borderTopWidth) || 0) : 0;
     const next = placeSubmenu(
       trigger.getBoundingClientRect(),
-      { width, height },
+      { width, height, insetTop },
       { width: window.innerWidth, height: window.innerHeight },
     );
     setSubmenuPosition((current) =>

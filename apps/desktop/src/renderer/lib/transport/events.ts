@@ -50,6 +50,9 @@ export const appEvents = {
     onUpdated: bind<typeof window.api.runs.onUpdated>(
       CHANNELS.runs.updated,
     ),
+    onChatSectionsChanged: bind<typeof window.api.runs.onChatSectionsChanged>(
+      CHANNELS.runs.chatSectionsChanged,
+    ),
     onDiffUpdated: bind<typeof window.api.runs.onDiffUpdated>(
       CHANNELS.runs.diffUpdated,
     ),

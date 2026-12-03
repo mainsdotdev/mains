@@ -60,6 +60,7 @@ export interface RunResponse extends BackendOwnership {
   accountId: string;
   workspaceId: string | null;
   collectionId: string | null;
+  chatSectionId?: string | null;
   spaceId: string | null;
   providerId: string;
   mode: ModeId;

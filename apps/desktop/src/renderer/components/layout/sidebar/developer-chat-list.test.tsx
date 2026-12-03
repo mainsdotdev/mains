@@ -6,17 +6,30 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHANNELS } from "@mains/contracts/channels";
+import type { ChatSection } from "@mains/contracts/chat-sections";
 import { setTransport, resetTransport } from "@/lib/transport";
 import type { Project, RecentRun, Workspace } from "@/lib/redux/api";
 import { baseApi } from "@/lib/redux/api/baseApi";
 import workspaceReducer from "@/lib/redux/slices/workspaceSlice";
 import appSettingsReducer from "@/lib/redux/slices/appSettingsSlice";
 
-const state = vi.hoisted(() => ({ projects: [] as Project[], chats: [] as RecentRun[], jump: vi.fn(), refetch: vi.fn(), createWorkspace: vi.fn(), toggleChatPin: vi.fn() }));
+const state = vi.hoisted(() => ({
+  projects: [] as Project[], chats: [] as RecentRun[], sections: [] as ChatSection[], sectionChats: [] as RecentRun[],
+  jump: vi.fn(), refetch: vi.fn(), createWorkspace: vi.fn(), toggleChatPin: vi.fn(),
+  createSection: vi.fn(), renameSection: vi.fn(), deleteSection: vi.fn(), setChatSection: vi.fn(), fetchNextPage: vi.fn(),
+}));
 vi.mock("@/lib/redux/api", () => ({
   useListProjectsQuery: () => ({ data: state.projects }),
   useGetAccountQuery: () => ({ data: { id: "account" } }),
   useCreateWorkspaceFromSourceMutation: () => [state.createWorkspace, { isLoading: false }],
+  useListChatSectionsQuery: () => ({ currentData: state.sections }),
+  useListChatSectionChatsInfiniteQuery: ({ sectionId }: { sectionId: string }) => ({
+    currentData: { pages: [{ chats: state.sectionChats.filter((chat) => chat.chatSectionId === sectionId) }] },
+    isFetching: false, hasNextPage: true, fetchNextPage: state.fetchNextPage }),
+  useCreateChatSectionMutation: () => [state.createSection],
+  useRenameChatSectionMutation: () => [state.renameSection],
+  useDeleteChatSectionMutation: () => [state.deleteSection, { isLoading: false }],
+  useSetChatSectionMutation: () => [state.setChatSection],
 }));
 vi.mock("./use-recent-chats", () => ({ useRecentChats: () => ({ data: state.chats, isLoading: false, isFetching: false, refetch: state.refetch }) }));
 vi.mock("@/hooks/use-active-space", () => ({ useActiveSpace: () => ({ activeSpaceId: "codex-space", activeSpace: { id: "codex-space", providerId: "codex" } }) }));
@@ -37,8 +50,15 @@ const gitStates = new Map([["local", { workspaceId: "local", branch: "main", pat
   ["tree", { workspaceId: "tree", branch: "codex/login", pathExists: true }]]);
 const scrollIntoView = Element.prototype.scrollIntoView;
 beforeEach(() => {
+  setTransport({ kind: "test", invoke: vi.fn(), status: () => "connected", onStatusChange: () => () => {}, subscribe: () => () => {} });
   state.projects = [{ id: "mains", name: "mains", rootPath: "/repo", icon: null, sortOrder: 0, isArchived: false } as Project];
   state.chats = [makeChat("review", "Review changes", "local"), makeChat("fix", "Fix login", "tree")];
+  state.sections = [];
+  state.sectionChats = [];
+  state.fetchNextPage.mockReset();
+  for (const mutation of [state.createSection, state.renameSection, state.deleteSection, state.setChatSection]) {
+    mutation.mockReset().mockReturnValue({ unwrap: async () => undefined });
+  }
   state.jump.mockReset();
   state.toggleChatPin.mockReset();
   state.createWorkspace.mockReset().mockReturnValue({ unwrap: async () => ({ ...worktree, id: "created-tree" }) });
@@ -71,6 +91,67 @@ function setup(searchQuery = "") {
 }
 
 describe("developer project chat sidebar", () => {
+  it("shows section members once and opens an older chat in its own workspace", () => {
+    const section = { id: "fixes", name: "Fixes" };
+    state.sections = [section];
+    const pinned = { ...state.chats[0], chatSectionId: section.id, pinnedAt: Date.now() };
+    const grouped = { ...state.chats[1], chatSectionId: section.id };
+    const older = { ...makeChat("older", "Older fix", "local"), chatSectionId: section.id };
+    state.chats = [pinned, grouped];
+    state.sectionChats = [pinned, grouped, older];
+    const { updateWorkspaces } = setup();
+    const heading = screen.getByRole("button", { name: "Fixes" });
+    const contents = within(document.getElementById(heading.getAttribute("aria-controls")!)!);
+    expect(contents.queryByRole("button", { name: /^Review changes/ })).toBeNull();
+    expect(screen.getAllByRole("button", { name: /^Fix login/ })).toHaveLength(1);
+    fireEvent.click(contents.getByRole("button", { name: /^Older fix/ }));
+    expect(state.jump).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "older", workspaceId: "local" }));
+    fireEvent.click(contents.getByRole("button", { name: "Show more" }));
+    expect(state.fetchNextPage).toHaveBeenCalledOnce();
+
+    state.chats = [{ ...pinned, pinnedAt: null }, grouped];
+    updateWorkspaces([local, worktree]);
+    expect(contents.getByRole("button", { name: /^Review changes/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Pinned" })).toBeNull();
+  });
+
+  it("creates and assigns a section from the chat submenu", async () => {
+    setup();
+    const row = screen.getByRole("button", { name: /^Review changes/ });
+    fireEvent.click(within(row).getByRole("button", { name: "Chat options" }));
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Section" }), { key: "ArrowRight" });
+    expect(within(screen.getByRole("menu", { name: "Section" })).queryByRole("separator")).toBeNull();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "New section…" }));
+    const dialog = screen.getByRole("dialog", { name: "New section" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Section name" }), { target: { value: "Features" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create section" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "New section" })).toBeNull());
+    expect(state.createSection).toHaveBeenCalledExactlyOnceWith({ accountId: "account", runId: "review", name: "Features" });
+  });
+
+  it("places removal after the section choices and separates creation below it", () => {
+    state.sections = [{ id: "features", name: "Features" }, { id: "fixes", name: "Fixes" }];
+    state.chats[0].chatSectionId = "fixes";
+    state.sectionChats = [state.chats[0]];
+    setup();
+    const row = screen.getByRole("button", { name: /^Review changes/ });
+    fireEvent.click(within(row).getByRole("button", { name: "Chat options" }));
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Section" }), { key: "ArrowRight" });
+
+    const menu = screen.getByRole("menu", { name: "Section" });
+    const items = within(menu);
+    const remove = items.getByRole("menuitem", { name: "Remove from Fixes" });
+    expect([...menu.children]).toEqual([
+      items.getByRole("menuitemradio", { name: "Features", checked: false }),
+      items.getByRole("menuitemradio", { name: "Fixes", checked: true }),
+      remove,
+      items.getByRole("separator"),
+      items.getByRole("menuitem", { name: "New section…" }),
+    ]);
+    fireEvent.click(remove);
+    expect(state.setChatSection).toHaveBeenCalledExactlyOnceWith({ accountId: "account", runId: "review", sectionId: null });
+  });
+
   it("shows a pinned chat once above the projects and returns it to its project when unpinned", () => {
     state.chats[0].pinnedAt = Date.now();
     const { updateWorkspaces } = setup();

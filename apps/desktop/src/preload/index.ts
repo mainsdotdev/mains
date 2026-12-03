@@ -991,6 +991,11 @@ const api = {
       ipcRenderer.on(CHANNELS.runs.updated, listener);
       return () => ipcRenderer.removeListener(CHANNELS.runs.updated, listener);
     },
+    onChatSectionsChanged: (callback: (data: { accountId: string }) => void) => {
+      const listener = (_: unknown, data: { accountId: string }) => callback(data);
+      ipcRenderer.on(CHANNELS.runs.chatSectionsChanged, listener);
+      return () => ipcRenderer.removeListener(CHANNELS.runs.chatSectionsChanged, listener);
+    },
     // Fired after the workspace diff is recomputed (incrementally during a run
     // and once finally at completion). Renderer refetches the diff.
     onDiffUpdated: (callback: (data: { runId: string; workspaceId: string; ts: number }) => void) => {

@@ -99,7 +99,7 @@ export interface ActiveRun extends Run {
   workspace: ActiveRunWorkspace | null;
 }
 
-export type RecentRun = Run;
+export type RecentRun = Run & { chatSectionId?: string | null };
 
 export interface CreateRunPayload {
   id: string;

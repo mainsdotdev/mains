@@ -13,12 +13,16 @@ import {
 } from "@/components/ui";
 import {
   Archive,
+  Close,
   Edit,
+  List,
   OpenWith,
   Option,
   Page,
   Pin,
   PinFilled,
+  Plus,
+  Selected,
   Trash,
   Worktree,
 } from "@/components/ui/icons";
@@ -28,6 +32,7 @@ import { getModeConfig } from "@/lib/mode-config";
 import { ProjectIcon } from "./project-icon";
 import { SidebarItemHoverCard } from "./sidebar-item-hover-card";
 import type { BridgeBackendInfo } from "@mains/contracts/bridge";
+import type { ChatSection } from "@mains/contracts/chat-sections";
 import { DeviceBadge } from "@/features/bridge/components/device-badge";
 import { SIDEBAR_PROJECT_CHILD_ROW_CLASS } from "@/lib/sidebar-layout";
 
@@ -61,6 +66,11 @@ interface ChatItemProps {
   onRename: (title: string) => void;
   collections: Collection[];
   onMove: (collectionId: string | null) => void;
+  sectionActions?: {
+    sections: readonly ChatSection[];
+    onCreate: () => void;
+    onMove: (sectionId: string | null) => void;
+  };
   isPinned?: boolean;
   onTogglePin?: () => void;
 }
@@ -78,6 +88,7 @@ export function ChatItem({
   onRename,
   collections,
   onMove,
+  sectionActions,
   isPinned = false,
   onTogglePin,
   workspaceContext,
@@ -85,6 +96,7 @@ export function ChatItem({
 }: ChatItemProps) {
   const isLive = (run.status === "running" || run.status === "queued") && (!run.isReplica || device?.online === true);
   const canPin = !!onTogglePin;
+  const currentSection = sectionActions?.sections.find((section) => section.id === run.chatSectionId);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [menuPosition, setMenuPosition] = useState({
     x: 0,
@@ -294,7 +306,7 @@ export function ChatItem({
             ref={triggerRef}
             tooltip="Chat options"
             onClick={openMenu}
-            className="hidden group-hover/chat:flex"
+            className="hidden group-hover/chat:flex group-focus-within/chat:flex [@media(hover:none)]:flex"
             aria-label="Chat options"
             aria-haspopup="menu"
             aria-expanded={isMenuOpen}
@@ -329,6 +341,31 @@ export function ChatItem({
           <OpenWith className="size-3.5" />
           <span>Handoff</span>
         </DropdownMenuItem>}
+        {sectionActions && <DropdownMenuSub label={<><List className="size-3.5" /><span>Section</span></>}>
+          {sectionActions.sections.map((section) => {
+            const isCurrent = section.id === run.chatSectionId;
+            return <DropdownMenuItem key={section.id} selected={isCurrent} indicator="none" onClick={() => {
+              setIsMenuOpen(false);
+              if (!isCurrent) sectionActions.onMove(section.id);
+            }}>
+              <List className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="flex min-w-0 items-center gap-1.5">
+                {isCurrent && <Selected className="size-3.5 shrink-0" aria-hidden="true" />}
+                <span className="truncate">{section.name}</span>
+              </span>
+            </DropdownMenuItem>;
+          })}
+          {run.chatSectionId && <DropdownMenuItem onClick={() => { setIsMenuOpen(false); sectionActions.onMove(null); }}>
+            <Close className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">Remove from {currentSection?.name ?? "section"}</span>
+          </DropdownMenuItem>}
+          {(sectionActions.sections.length > 0 || run.chatSectionId) && (
+            <div role="separator" aria-orientation="horizontal" className="mx-1.5 my-1 h-px bg-primary-200/70 dark:bg-primary-700/40" />
+          )}
+          <DropdownMenuItem onClick={() => { setIsMenuOpen(false); sectionActions.onCreate(); }}>
+            <Plus className="size-3.5 shrink-0" aria-hidden="true" /><span>New section…</span>
+          </DropdownMenuItem>
+        </DropdownMenuSub>}
         {run.mode !== "developer" && <DropdownMenuSub
           label={
             <>

@@ -5,6 +5,7 @@ import { handle } from "../../ipc-kit/handle";
 import { ok } from "@mains/contracts/service-response";
 import type { IpcInvokeContext } from "../../ipc-kit/handler-registry";
 import { runsService } from "./runs.service";
+import { chatSectionsService } from "./chat-sections.service";
 import { runForPairedDevice } from "./runs.device-projection";
 import { runQueueProjections } from "./run-queue-projection";
 import type { PublishRunQueuePayload } from "@mains/contracts/run-queue-projection";
@@ -118,6 +119,12 @@ export function registerRunsIpc(): void {
   );
   ipcMain.handle(CHANNELS.runs.listPinned,
     handle(async () => (await runsService.listPinnedChats()).map(runForPairedDevice)));
+  ipcMain.handle(CHANNELS.runs.listChatSections, handle(chatSectionsService.list));
+  ipcMain.handle(CHANNELS.runs.listChatSectionChats, handle(chatSectionsService.listChats));
+  ipcMain.handle(CHANNELS.runs.createChatSection, handle(chatSectionsService.create));
+  ipcMain.handle(CHANNELS.runs.renameChatSection, handle(chatSectionsService.rename));
+  ipcMain.handle(CHANNELS.runs.deleteChatSection, handle(chatSectionsService.delete));
+  ipcMain.handle(CHANNELS.runs.setChatSection, handle(chatSectionsService.set));
 
   const getById = handle((id: string) => runsService.getRunById(id));
   ipcMain.handle(CHANNELS.runs.getById, async (ctx: IpcInvokeContext, id: string) => {
@@ -374,6 +381,12 @@ export function unregisterRunsIpc(): void {
     CHANNELS.runs.readTextFile,
     CHANNELS.runs.listRecent,
     CHANNELS.runs.listPinned,
+    CHANNELS.runs.listChatSections,
+    CHANNELS.runs.listChatSectionChats,
+    CHANNELS.runs.createChatSection,
+    CHANNELS.runs.renameChatSection,
+    CHANNELS.runs.deleteChatSection,
+    CHANNELS.runs.setChatSection,
     CHANNELS.runs.getById,
     CHANNELS.runs.getByAccount,
     CHANNELS.runs.getByWorkspace,

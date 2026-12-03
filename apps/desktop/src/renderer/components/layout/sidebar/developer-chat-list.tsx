@@ -1,9 +1,15 @@
-import { lazy, Suspense, useCallback, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import type { ChatSection } from "@mains/contracts/chat-sections";
 import { Button, DropdownMenu, DropdownMenuItem, Text, toast } from "@/components/ui";
 import { Option, Plus, Settings } from "@/components/ui/icons";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
-import { useCreateWorkspaceFromSourceMutation, useGetAccountQuery, useListProjectsQuery, type Project, type RecentRun, type Workspace, type WorkspaceGitState } from "@/lib/redux/api";
+import {
+  chatSectionsApi, useCreateChatSectionMutation, useCreateWorkspaceFromSourceMutation, useDeleteChatSectionMutation,
+  useGetAccountQuery, useListChatSectionsQuery, useListProjectsQuery, useRenameChatSectionMutation,
+  useSetChatSectionMutation, type Project, type RecentRun, type Workspace, type WorkspaceGitState,
+} from "@/lib/redux/api";
+import { appEvents } from "@/lib/transport";
 import { normalizeWorkspaceListSources, setWorkspaceListSourceVisible } from "@/lib/redux/slices/appSettingsSlice";
 import { activateWorkspaceView, openNewRunTab } from "@/lib/redux/slices/workspaceSlice";
 import { useActiveSpace } from "@/hooks/use-active-space";
@@ -22,7 +28,9 @@ import {
 import { useBridgeStatus } from "@/features/bridge/hooks/use-bridge";
 import { bridgeBackend } from "@/features/bridge/lib/backends";
 import { useRecentChats } from "./use-recent-chats";
-import { groupDeveloperChats } from "./developer-chat-groups";
+import { groupDeveloperChats, matchesDeveloperWorkspace } from "./developer-chat-groups";
+import { DeveloperChatSection } from "./developer-chat-section";
+import { ChatSectionNameDialog } from "./chat-section-name-dialog";
 import { ChatItem, chatLabel } from "./chat-item";
 import { ProjectIcon } from "./project-icon";
 import { SIDEBAR_ACTION_ICON, SidebarGroupSection } from "./sidebar-group-section";
@@ -33,6 +41,7 @@ import DeleteConfirmationModal from "./delete-confirmation-modal";
 
 const PAGE_SIZE = 50;
 const PROJECT_ROWS = 5;
+type SectionAction = { kind: "create"; runId: string } | { kind: "rename" | "delete"; section: ChatSection };
 const RunHandoffDialog = lazy(() => import("@/features/workspace/components/run-handoff-dialog")
   .then((module) => ({ default: module.RunHandoffDialog })));
 
@@ -70,10 +79,45 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
   const activeWorkspaceId = useAppSelector((state) => state.workspace.activeWorkspaceId);
   const backendId = useAppSelector((state) => state.backends.activeBackendId);
   const sources = normalizeWorkspaceListSources(useAppSelector((state) => state.appSettings.workspaceListSources));
+  const accountId = account?.id ?? "";
+  const providerId = activeSpace?.providerId ?? "";
+  const sectionScope = JSON.stringify([backendId, accountId]);
+  const [sectionDialog, setSectionDialog] = useState<{ scope: string; action: SectionAction } | null>(null);
+  const sectionAction = sectionDialog?.scope === sectionScope ? sectionDialog.action : null;
+  const { currentData: sections, error: sectionsError, refetch: refetchSections } = useListChatSectionsQuery(accountId,
+    { skip: !accountId || !sources.local, refetchOnMountOrArgChange: true });
+  const [createSection] = useCreateChatSectionMutation();
+  const [renameSection] = useRenameChatSectionMutation();
+  const [deleteSection, { isLoading: isDeletingSection }] = useDeleteChatSectionMutation();
+  const [setChatSection] = useSetChatSectionMutation();
+  const sectionIds = useMemo(() => new Set(sections?.map((section) => section.id)), [sections]);
   const placement = useMemo(() => groupDeveloperChats(chats ?? [], projects, workspaces,
-    gitStateByWorkspaceId, sources, searchQuery), [chats, projects, workspaces, gitStateByWorkspaceId, sources, searchQuery]);
+    gitStateByWorkspaceId, sources, searchQuery, sectionIds), [chats, projects, workspaces, gitStateByWorkspaceId, sources, searchQuery, sectionIds]);
   const workspaceMap = useMemo(() => new Map(workspaces.map((workspace) => [workspace.id, workspace])), [workspaces]);
+  const recentById = useMemo(() => new Map(chats?.map((chat) => [chat.id, chat])), [chats]);
+  const ownedWorkspaceIds = useMemo(() => new Set(workspaces.filter((workspace) => !workspace.isReplica && !workspace.isArchived)
+    .map((workspace) => workspace.id)), [workspaces]);
+  const query = searchQuery.trim().toLocaleLowerCase();
+  const matchingWorkspaceIds = useMemo(() => {
+    if (!query) return undefined;
+    const projectNames = new Map(projects.filter((project) => !project.isArchived).map((project) => [project.id, project.name]));
+    return workspaces.filter((workspace) => ownedWorkspaceIds.has(workspace.id) && matchesDeveloperWorkspace(
+      query, workspace, projectNames.get(workspace.projectId ?? ""), gitStateByWorkspaceId,
+    )).map((workspace) => workspace.id);
+  }, [query, projects, workspaces, gitStateByWorkspaceId, ownedWorkspaceIds]);
   const loading = isLoading || isLoadingProjects || isLoadingWorkspaces;
+
+  useEffect(() => appEvents.runs.onChatSectionsChanged(({ accountId: changedAccountId }) => {
+    if (changedAccountId === accountId) dispatch(chatSectionsApi.util.invalidateTags(["ChatSections", "RunsRecent"]));
+  }), [accountId, dispatch]);
+
+  const openSectionAction = (action: SectionAction) => setSectionDialog({ scope: sectionScope, action });
+  const closeSectionAction = () => setSectionDialog((current) => current === sectionDialog ? null : current);
+  const moveChatToSection = (runId: string, sectionId: string | null) => {
+    void setChatSection({ accountId, runId, sectionId }).unwrap().catch((error) => {
+      toast.error(extractErrorMessage(error, "Could not update chat section"));
+    });
+  };
 
   const createWorktree = async (project: Project) => {
     try {
@@ -109,6 +153,11 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
       onHandoff={run.workspaceId && !run.isReplica ? () => setHandoffRunId(run.id) : undefined}
       onArchive={() => void archiveChat(run)} onDelete={() => setDeleteTarget(run)}
       isPinned={run.pinnedAt != null} onTogglePin={() => void toggleChatPin(run)}
+      sectionActions={sections && workspace && ownedWorkspaceIds.has(workspace.id) && !run.isReplica ? {
+        sections,
+        onCreate: () => openSectionAction({ kind: "create", runId: run.id }),
+        onMove: (sectionId) => moveChatToSection(run.id, sectionId),
+      } : undefined}
       collections={[]} onMove={() => {}} />;
   };
 
@@ -121,6 +170,15 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
         </SidebarGroupSection>
       </div>
     )}
+    {!loading && sources.local && providerId && !!sections?.length && (
+      <div className="mb-2 flex flex-col gap-2 empty:hidden">
+        {sections.map((section) => <DeveloperChatSection key={section.id} section={section}
+          query={{ accountId, providerId, search: query || undefined, matchingWorkspaceIds }}
+          recentById={recentById} workspaceIds={ownedWorkspaceIds} renderChat={(run) => renderChat(run)}
+          onRename={() => openSectionAction({ kind: "rename", section })}
+          onDelete={() => openSectionAction({ kind: "delete", section })} />)}
+      </div>
+    )}
     <div className={SIDEBAR_LIST_HEADER_CLASS}>
       <Text as="span" size="s" tone="faint" weight="medium" className="text-primary-500">Projects</Text>
       <div className="-mr-1"><WorkspaceGroupDropdown grouping="project" onGroupingChange={() => {}}
@@ -130,6 +188,9 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
       onCancel={() => onCancelClone(clone.id)} onRetry={() => onRetryClone(clone.id)} onDismiss={() => onDismissClone(clone.id)} />)}
     {!!(error || projectsError) && <div role="alert" className="px-2 text-xs text-primary-500">
       Could not load chats. <Button onClick={() => { void refetch(); void refetchProjects(); }} className="underline">Retry</Button>
+    </div>}
+    {!!sectionsError && !extractErrorMessage(sectionsError).includes("No handler registered") && <div role="alert" className="px-2 text-xs text-primary-500">
+      Could not load sections. <Button onClick={() => void refetchSections()} className="underline">Retry</Button>
     </div>}
     {loading && <Text size="xs" tone="subtle" className="px-2 py-3">Loading chats…</Text>}
     {!loading && <>
@@ -154,16 +215,16 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
         } : undefined}>
         <div className={SIDEBAR_PROJECT_ITEMS_CLASS}>
           {projectChats.slice(0, shown).map((run) => renderChat(run, true))}
-          {!projectChats.length && <div className={`flex items-center ${SIDEBAR_PROJECT_CHILD_ROW_CLASS}`}><Text as="span" size="xs" tone="muted">No chats</Text></div>}
+          {!projectChats.length && <div className={`flex items-center ${SIDEBAR_PROJECT_CHILD_ROW_CLASS}`}><Text as="span" size="xs" tone="faint">No chats</Text></div>}
           {projectChats.length > shown && <Button onClick={() => setShownByProject((previous) => ({ ...previous,
-            [project.id]: shown + PROJECT_ROWS }))} className={`${SIDEBAR_PROJECT_CHILD_ROW_CLASS} block w-full text-left text-s dark:text-primary-400 text-primary-500`}>Show more</Button>}
+            [project.id]: shown + PROJECT_ROWS }))} className={`${SIDEBAR_PROJECT_CHILD_ROW_CLASS} block w-full text-left text-s  text-primary-500`}>Show more</Button>}
         </div>
       </SidebarGroupSection>;
     })}</div>
     {placement.recents.length > 0 && <SidebarGroupSection groupKey="code-chats-recents" label="Recents" labelWeight="medium" labelTint="text-primary-700 dark:text-primary-300" count={placement.recents.length}>
       <div className={`${SIDEBAR_PROJECT_ITEMS_CLASS} mt-2`}>{placement.recents.map((run) => renderChat(run))}</div>
     </SidebarGroupSection>}
-    {!error && !projectsError && !placement.groups.length && !placement.recents.length && !placement.pinned.length &&
+    {!error && !projectsError && !placement.groups.length && !placement.recents.length && !placement.pinned.length && !sections?.length &&
       <Text size="xs" tone="subtle" className="px-2 py-3">{searchQuery.trim() ? "No matching chats" : "No projects yet"}</Text>}
     </>}
     {chats && chats.length >= limit && <Button disabled={isFetching} onClick={() => setLimit((value) => value + PAGE_SIZE)}
@@ -189,6 +250,18 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
     {handoffRunId && <Suspense fallback={null}>
       <RunHandoffDialog key={handoffRunId} sourceRunId={handoffRunId} onClose={closeHandoff} />
     </Suspense>}
+    {sectionAction?.kind === "create" && <ChatSectionNameDialog key={sectionAction.runId}
+      onClose={closeSectionAction} onSave={(name) => createSection({ accountId, runId: sectionAction.runId, name }).unwrap()} />}
+    {sectionAction?.kind === "rename" && <ChatSectionNameDialog key={sectionAction.section.id}
+      initialName={sectionAction.section.name} onClose={closeSectionAction}
+      onSave={(name) => renameSection({ accountId, sectionId: sectionAction.section.id, name }).unwrap()} />}
+    {sectionAction?.kind === "delete" && <DeleteConfirmationModal isOpen isDeleting={isDeletingSection}
+      title={"Delete " + sectionAction.section.name + "?"} description="Chats in this section return to their usual sidebar groups."
+      onCancel={() => { if (!isDeletingSection) closeSectionAction(); }} onConfirm={() => {
+        void deleteSection({ accountId, sectionId: sectionAction.section.id }).unwrap().then(closeSectionAction).catch((error) => {
+          toast.error(extractErrorMessage(error, "Could not delete section"));
+        });
+      }} />}
     <DeleteConfirmationModal isOpen={!!deleteTarget} isDeleting={deleting}
       title={`Delete ${deleteTarget ? chatLabel(deleteTarget) : "chat"}?`}
       description="This permanently deletes the chat and its messages. Archive keeps it recoverable."
