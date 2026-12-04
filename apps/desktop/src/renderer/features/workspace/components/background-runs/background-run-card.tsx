@@ -24,6 +24,7 @@ interface BackgroundRunCardProps {
   /** Ticks once a second so the elapsed label advances. */
   nowMs: number;
   isStopping: boolean;
+  outlineClassName?: string;
   onOpen: () => void;
   onStop: () => void;
 }
@@ -39,6 +40,7 @@ export function BackgroundRunCard({
   activity,
   nowMs,
   isStopping,
+  outlineClassName = "glass-outline",
   onOpen,
   onStop,
 }: BackgroundRunCardProps) {
@@ -98,7 +100,10 @@ export function BackgroundRunCard({
         onClick={onOpen}
         title={label}
         aria-label={approvalLabel ? `Open ${label}, ${approvalLabel}` : `Open ${label}`}
-        className="w-full text-left rounded-2xl glass-outline bg-primary dark:bg-primary-950 hover:bg-primary-50 dark:hover:bg-primary-950 px-2.5 py-2 pr-8 cursor-pointer transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        className={cn(
+          "w-full text-left rounded-2xl bg-primary dark:bg-primary-950 hover:bg-primary-50 dark:hover:bg-primary-950 px-2.5 py-2 pr-8 cursor-pointer transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+          outlineClassName,
+        )}
       >
         {/* Every label is a <span>: a button's content model is phrasing only. */}
         <span className="flex items-center gap-1.5 min-w-0">

@@ -12,6 +12,7 @@ const STACK_PEEK_PX = 5;
 const STACK_INSET_PX = 5;
 /** Edges drawn behind the front card, however many runs there are. */
 const MAX_STACK_LAYERS = 2;
+const STACK_OUTLINE = "inset-ring-[0.5px] inset-ring-primary-950/12 dark:inset-ring-primary/15";
 
 /**
  * Runs still working somewhere the user isn't looking, above the sidebar
@@ -117,7 +118,7 @@ export function BackgroundRunsDock() {
             <div
               key={`edge-${depth}`}
               aria-hidden
-              className="absolute h-10 rounded-2xl glass-outline bg-primary-100 dark:bg-primary-900 transition-opacity duration-200 ease-out"
+              className={`absolute h-10 rounded-2xl ${STACK_OUTLINE} bg-primary-100 dark:bg-primary-900 transition-opacity duration-200 ease-out`}
               style={{
                 top: (layers - depth) * STACK_PEEK_PX,
                 left: depth * STACK_INSET_PX,
@@ -157,6 +158,7 @@ export function BackgroundRunsDock() {
                     activity={activityByRunId[run.id]}
                     nowMs={nowMs}
                     isStopping={stoppingRunIds.includes(run.id)}
+                    outlineClassName={isStackable ? STACK_OUTLINE : undefined}
                     onOpen={() => void jumpToRun(run)}
                     onStop={() => void stopRun(run)}
                   />
