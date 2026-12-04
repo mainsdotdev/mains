@@ -4,7 +4,7 @@ import { useBrowserPanel } from "@/hooks/use-browser-panel";
 import { useCapabilities } from "@/lib/platform";
 import { usePreviewPanel } from "@/hooks/use-preview-panel";
 
-/** The tab action creates pages; the fixed toggle switches between open and hide. */
+/** The fixed toggle opens the browser or hides the preview. The inline action creates a tab. */
 export function PreviewNewTabButton({ togglePanel = false }: { togglePanel?: boolean }) {
   const browser = useBrowserPanel();
   const preview = usePreviewPanel();
@@ -19,6 +19,10 @@ export function PreviewNewTabButton({ togglePanel = false }: { togglePanel?: boo
       onClick={() => {
         if (closing) {
           preview.hide();
+          return;
+        }
+        if (togglePanel) {
+          browser.open();
           return;
         }
         void browser.newTab().catch((error) => {

@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode, t
 import type { Assistant, AssistantAvatar as Avatar } from "@mains/contracts/assistants";
 import { Button } from "@/components/ui";
 import { ChevronLeft, Close } from "@/components/ui/icons";
-import { InvertedCorner } from "@/features/workspace/components/base-tab";
+import { TabBackground } from "@/features/workspace/components/base-tab";
 import { useSetMainHeader } from "@/hooks/use-main-header";
 import { cn } from "@/lib/cn";
 import { AssistantAvatar } from "./assistant-avatar";
@@ -35,11 +35,8 @@ function AssistantHeaderTab({ children, chatColumnRef, className = "max-w-[50%]"
     };
   }, [chatColumnRef]);
   return <div ref={trackRef} data-assistant-header-track="" className="pointer-events-none absolute inset-y-0 left-0 flex w-full min-w-0 items-end justify-center">
-    <div className={cn("relative flex h-full min-w-0 rounded-t-2xl bg-primary dark:bg-primary-950", className)}>
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 hidden rounded-t-2xl dark:block"
-        style={{ boxShadow: "inset 0 1px 0 color-mix(in srgb, var(--color-primary) 15%, transparent)" }} />
-      <InvertedCorner side="left" visible />
-      <InvertedCorner side="right" visible />
+    <div className={cn("relative flex h-full min-w-0", className)}>
+      <TabBackground isActive />
       {children}
     </div>
   </div>;
@@ -55,7 +52,7 @@ export function AssistantProfileHeader({ assistant, chatColumnRef, isPanelOpen, 
       <Button id="assistant-profile-trigger" variant="bare" aria-label={`${assistant.name} profile`} aria-expanded={isPanelOpen} aria-controls="assistant-info-panel" onClick={onOpenDetails}
         aria-description={assistant.isArchived ? "Archived Mate" : avatarState === "waiting" ? "Waiting for your input" : undefined}
         onKeyDown={event => { if (event.key === "Escape" && isPanelOpen) { event.preventDefault(); onOpenDetails(); } }}
-        className="group/profile pointer-events-auto relative flex h-full min-w-0 items-center rounded-t-2xl py-2 pl-5.5 pr-6.5 text-primary-900 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent dark:text-primary-100"
+        className="group/profile pointer-events-auto relative flex h-full min-w-0 items-center rounded-t-2xl rectangular-tabs:rounded-xl py-2 pl-5.5 pr-6.5 text-primary-900 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent dark:text-primary-100"
         style={noDrag}>
         <span className="flex min-w-0 items-center gap-2 transition-transform duration-200 ease-out motion-safe:group-hover/profile:-translate-x-1.5 motion-safe:group-focus-visible/profile:-translate-x-1.5 motion-safe:group-aria-expanded/profile:-translate-x-1.5 motion-reduce:transition-none">
           <AssistantAvatar avatar={assistant.avatar} working={working && !assistant.isArchived} robotState={avatarState}

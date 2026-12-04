@@ -26,6 +26,7 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 @custom-variant glass-effects (&:not(:where(.glass-effects-off, .glass-effects-off *)));
+@custom-variant rectangular-tabs (&:where([data-tab-style="rectangular"] *));
 
 /* Suppress all animations/transitions until the app signals readiness, so
    opens/closes during the launch churn are instant instead of stuttery.
@@ -127,7 +128,7 @@ html:not(.app-ready) *::after {
   /* Match the 1.25-spacing frame inset used by main and preview headers. */
   --shell-header-top: calc(var(--spacing) * 1.25);
   --shell-tab-width: 11rem;
-  --shell-tab-min-width: 7rem;
+  --shell-tab-min-width: 8rem;
   --panel-width: 22rem;
   --browser-panel-width: 38rem;
   --mcp-app-panel-width: 38rem;
@@ -149,11 +150,26 @@ html:not(.app-ready) *::after {
   z-index: var(--z-modal);
 }
 
+/* The session panel shares the main surface's inset below rectangular tabs. */
+[data-tab-style="rectangular"]:has(main > [data-shell-header] :is([data-tab-strip], [data-assistant-header-track])) {
+  --main-content-header-gap: var(--shell-header-top);
+}
+
+[data-main-content-surface] {
+  margin-block-start: var(--main-content-header-gap, 0px);
+}
+
+/* Repeat the frame inset below the preview header to center its tabs. */
+[data-tab-style="rectangular"] [data-shell-header]:has([data-tab-strip], [data-assistant-header-track])
+  + :is(#preview-content, [data-browser-content]) {
+  margin-block-start: var(--shell-header-top);
+}
+
 /* A first active browser tab at the panel edge joins the content surface.
    Portaled Work/Chat tabs also square the underlying clipping layers in the
    same frame, before the browser panel finishes expanding over them. */
-[data-browser-flush-tab-active="true"] + [data-browser-content],
-.app-root:has([data-browser-tabs-host] [data-browser-flush-tab-active="true"])
+.app-root:not([data-tab-style="rectangular"]) [data-browser-flush-tab-active="true"] + [data-browser-content],
+.app-root:not([data-tab-style="rectangular"]):has([data-browser-tabs-host] [data-browser-flush-tab-active="true"])
   :is([data-browser-content], [data-main-content-surface], [data-workspace-route]) {
   border-top-left-radius: 0;
 }

@@ -4,6 +4,7 @@ import { Button, Text, toast } from "@/components/ui";
 import { AppWindow } from "@/components/ui/icons";
 import { useBrowserPanel } from "@/hooks/use-browser-panel";
 import { useHtmlAppIcon } from "@/hooks/use-html-app-icon";
+import { isElectron } from "@/lib/platform";
 import { useAppSelector } from "@/lib/redux/hooks";
 
 export function HtmlAppArtifact({ name, app, replica }: {
@@ -14,8 +15,12 @@ export function HtmlAppArtifact({ name, app, replica }: {
   const { nativeOverlay, openHtmlAppPreview } = useBrowserPanel();
   const remote = useAppSelector((state) => state.backends.activeBackendId !== null);
   const [opening, setOpening] = useState(false);
-  const preview = !replica && !remote && nativeOverlay ? openHtmlAppPreview : undefined;
+  const sourceDesktop = isElectron && !replica && !remote;
+  const preview = sourceDesktop && nativeOverlay ? openHtmlAppPreview : undefined;
   const icon = useHtmlAppIcon(preview ? app : null);
+  const subtitle = sourceDesktop
+    ? preview && app ? "App" : "Preview unavailable"
+    : "Preview from the source desktop";
 
   async function openPreview() {
     if (!app || !preview || opening) return;
@@ -38,7 +43,7 @@ export function HtmlAppArtifact({ name, app, replica }: {
       </span>
       <div className="min-w-0 flex-1">
         <Text as="div" size="sm" tone="contrast" weight="medium" className="truncate">{name}</Text>
-        <Text as="div" size="xs" tone="subtle">{preview && app ? "App" : "Preview from the source desktop"}</Text>
+        <Text as="div" size="xs" tone="subtle">{subtitle}</Text>
       </div>
       {preview && app && (
         <Button type="button" variant="secondary" className="shrink-0" onClick={() => void openPreview()} isLoading={opening}

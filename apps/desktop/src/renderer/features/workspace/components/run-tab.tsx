@@ -124,11 +124,11 @@ export function RunTab({ run, isActive, isFirst, onClick, onClose, onTogglePin, 
       onKeyDown={handleRenameKeyDown}
       onClick={(e) => e.stopPropagation()}
       aria-label="Run title"
-      className="text-xs font-medium text-primary-900 dark:text-primary-100 bg-transparent outline-none border-b border-primary-400 dark:border-primary-600 w-full"
+      className="font-medium text-primary-900 dark:text-primary-100 bg-transparent outline-none border-b border-primary-400 dark:border-primary-600 w-full"
       maxLength={50}
     />
   ) : (
-    <AnimatedTitle title={title} className="text-xs font-medium tracking-tight text-primary-900 dark:text-primary-100 hover:text-primary-900 dark:hover:text-primary-100 truncate flex-1" />
+    <AnimatedTitle title={title} className="font-medium tracking-tight text-primary-900 dark:text-primary-100 hover:text-primary-900 dark:hover:text-primary-100 truncate flex-1" />
   );
 
   return (

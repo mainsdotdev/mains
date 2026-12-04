@@ -122,7 +122,7 @@ export function PreviewPanel({ reserveLayoutControls = false, skipCloseAnimation
         </TabStrip>
       </ShellHeader>
       <div id="preview-content" role="tabpanel" aria-labelledby={preview.activeTab ? `preview-tab-${preview.activeTab.id}` : undefined}
-        className={`relative min-h-0 flex-1 overflow-hidden overscroll-none rounded-2xl ${firstTabFlush ? "rounded-tl-none" : ""} bg-primary dark:bg-primary-950`}>
+        className={`relative min-h-0 flex-1 overflow-hidden overscroll-none rounded-2xl ${firstTabFlush ? "rounded-tl-none rectangular-tabs:rounded-tl-2xl" : ""} bg-primary dark:bg-primary-950`}>
         <BrowserPanel embedded previewAnimatedIn={isAnimatedIn} />
         <DocumentViewerPanel />
         <McpAppPanel />

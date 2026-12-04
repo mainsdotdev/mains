@@ -95,7 +95,7 @@ const previewSlice = createSlice({
         group.activeTabId = payload.activeTabId;
         group.open = true;
       } else if (!group.activeTabId) {
-        group.activeTabId = group.tabs[0]?.id ?? null;
+        group.activeTabId = ids.has(payload.activeTabId) ? payload.activeTabId : group.tabs[0]?.id ?? null;
       }
     },
   },

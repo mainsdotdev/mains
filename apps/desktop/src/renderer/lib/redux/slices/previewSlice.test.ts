@@ -34,8 +34,11 @@ describe("preview tabs", () => {
     expect(state.byOwner.ws.open).toBe(false);
     expect(state.byOwner.ws.tabs).toEqual([]);
   });
-  it("keeps background browser updates from selecting over an open document", () => {
-    let state = reducer(undefined, openPreviewTab({ ownerKey: "ws", tab: browser("page") }));
+  it("restores the native selection while closed and preserves an open document selection", () => {
+    let state = reducer(undefined, syncBrowserPreviewTabs({
+      ownerKey: "ws", tabs: [browser("first"), browser("page")], activeTabId: "page",
+    }));
+    expect(state.byOwner.ws).toMatchObject({ open: false, activeTabId: "page" });
     state = reducer(state, openPreviewTab({ ownerKey: "ws", tab: doc("pdf") }));
     state = reducer(state, syncBrowserPreviewTabs({ ownerKey: "ws", tabs: [{ ...browser("page"), title: "Loaded" }], activeTabId: "page" }));
     expect(state.byOwner.ws.activeTabId).toBe("pdf");

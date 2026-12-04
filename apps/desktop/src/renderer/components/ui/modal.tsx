@@ -29,6 +29,8 @@ export interface ModalProps {
   motion?: "default" | "command" | "none";
   /** Pairs this dialog with another surface during a same-document view transition. */
   viewTransitionName?: string;
+  /** Set false when the caller holds the native browser suppression lease. */
+  suppressBrowserView?: boolean;
   /** Name the dialog when its content does not use ModalHeader. */
   "aria-label"?: string;
   /** Link the dialog to a visible title when its content does not use ModalHeader. */
@@ -59,6 +61,7 @@ export function Modal({
   placement = "center",
   motion = "default",
   viewTransitionName,
+  suppressBrowserView = true,
   "aria-label": ariaLabel,
   "aria-labelledby": ariaLabelledBy,
   "aria-describedby": ariaDescribedBy,
@@ -67,7 +70,7 @@ export function Modal({
   closeOnEscape = true,
   closeOnBackdrop = true,
 }: ModalProps) {
-  const browserReady = useSuppressBrowserView(isOpen, true);
+  const browserReady = useSuppressBrowserView(isOpen && suppressBrowserView, suppressBrowserView);
   const visible = isOpen && browserReady !== false;
   const dialogRef = useRef<HTMLDivElement>(null);
   const generatedTitleId = useId();

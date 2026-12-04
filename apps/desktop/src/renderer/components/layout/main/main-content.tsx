@@ -44,11 +44,9 @@ export function MainContent({
   const { header, firstTabActive, pending, setBrowserTabsHost } = useMainHeader();
   const { headerInsetLeft: headerPaddingLeft } = useShellHeaderChrome(sidebarCollapsed);
 
-  // When header exists and the first tab is active, the content's top-left corner
-  // must be sharp so it connects seamlessly with the active tab above it.
-  // Exception: when sidebar is collapsed, always round top-left since there's no sidebar edge.
+  // A leading rounded tab joins the surface when it sits at the sidebar edge.
   const contentRounding = header && firstTabActive && !sidebarCollapsed
-    ? "rounded-2xl rounded-tl-none"
+    ? "rounded-2xl rounded-tl-none rectangular-tabs:rounded-tl-2xl"
     : "rounded-2xl";
 
   return (

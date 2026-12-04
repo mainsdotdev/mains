@@ -7,9 +7,15 @@ import { HtmlAppArtifact } from "./html-app-artifact";
 const mocks = vi.hoisted(() => ({
   preview: vi.fn(async () => {}),
   backendId: null as string | null,
+  nativeOverlay: true,
+  isElectron: true,
 }));
 vi.mock("@/hooks/use-browser-panel", () => ({
-  useBrowserPanel: () => ({ nativeOverlay: true, openHtmlAppPreview: mocks.preview }),
+  useBrowserPanel: () => ({ nativeOverlay: mocks.nativeOverlay, openHtmlAppPreview: mocks.preview }),
+}));
+vi.mock("@/lib/platform", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/platform")>(),
+  get isElectron() { return mocks.isElectron; },
 }));
 vi.mock("@/lib/redux/hooks", () => ({
   useAppSelector: (selector: (state: { backends: { activeBackendId: string | null } }) => unknown) =>
@@ -21,6 +27,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
   mocks.preview.mockClear();
   mocks.backendId = null;
+  mocks.nativeOverlay = true;
+  mocks.isElectron = true;
 });
 
 it("refreshes the registered app icon when its appearance changes", async () => {
@@ -59,7 +67,33 @@ it("does not open source artifacts from another desktop", () => {
   const app = { runId: "conversation-1", artifactId: 42 };
   const view = render(<HtmlAppArtifact name="Focus Timer" app={app} replica />);
   expect(screen.queryByRole("button", { name: "Preview Focus Timer" })).toBeNull();
+  expect(screen.getByText("Preview from the source desktop")).toBeTruthy();
   mocks.backendId = "remote";
   view.rerender(<HtmlAppArtifact name="Focus Timer" app={app} replica={false} />);
   expect(screen.queryByRole("button", { name: "Preview Focus Timer" })).toBeNull();
+  expect(screen.getByText("Preview from the source desktop")).toBeTruthy();
+});
+
+it("updates a local card when the preview panel becomes available", () => {
+  const app = { runId: "conversation-1", artifactId: 42 };
+  mocks.nativeOverlay = false;
+  const view = render(<HtmlAppArtifact name="Focus Timer" app={app} replica={false} />);
+  expect(screen.getByText("Preview unavailable")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Preview Focus Timer" })).toBeNull();
+
+  mocks.nativeOverlay = true;
+  view.rerender(<HtmlAppArtifact name="Focus Timer" app={app} replica={false} />);
+  expect(screen.getByRole("button", { name: "Preview Focus Timer" })).toBeTruthy();
+});
+
+it("shows a local card without an app reference as unavailable", () => {
+  render(<HtmlAppArtifact name="Focus Timer" app={null} replica={false} />);
+  expect(screen.getByText("Preview unavailable")).toBeTruthy();
+});
+
+it("directs web viewers to the source desktop", () => {
+  mocks.isElectron = false;
+  mocks.nativeOverlay = false;
+  render(<HtmlAppArtifact name="Focus Timer" app={{ runId: "conversation-1", artifactId: 42 }} replica={false} />);
+  expect(screen.getByText("Preview from the source desktop")).toBeTruthy();
 });

@@ -1,7 +1,5 @@
 import {
-  createContext,
   useCallback,
-  useContext,
   useMemo,
   useEffect,
   useLayoutEffect,
@@ -14,36 +12,13 @@ import type { PreviewHtmlAppPayload } from "@mains/contracts/html-apps";
 import type { BrowserChatContext } from "../../shared/browser-chat-window";
 import type { FloatingChatMode } from "../../shared/floating-chat";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
+import { BrowserPanelContext, type BrowserPanelContextValue } from "./browser-panel-context";
 import { usePreviewPanel } from "./use-preview-panel";
 import { syncBrowserPreviewTabs } from "@/lib/redux/slices/previewSlice";
 import { browserPreviewTab } from "@/features/workspace/lib/preview-tabs";
 import { toast } from "@/components/ui";
 
-interface BrowserPanelContextValue {
-  isOpen: boolean;
-  isExpanded: boolean;
-  canExpand: boolean;
-  chatMode: FloatingChatMode;
-  chatVisible: boolean;
-  chatHost: HTMLDivElement | null;
-  nativeOverlay: boolean;
-  ownerKey: string;
-  tabOwnerKey: string;
-  composerDirectories?: string[];
-  open: () => void;
-  newTab: () => Promise<void>;
-  openUrl: (url: string) => Promise<void>;
-  openHtmlFile: (filePath: string) => Promise<void>;
-  openHtmlAppPreview?: (app: PreviewHtmlAppPayload) => Promise<void>;
-  close: () => void;
-  toggle: () => void;
-  toggleExpanded: () => void;
-  setChatMode: (mode: FloatingChatMode) => void;
-  setChatVisible: (visible: boolean) => void;
-  setChatHost: (node: HTMLDivElement | null) => void;
-}
-
-const BrowserPanelContext = createContext<BrowserPanelContextValue | null>(null);
+export { useBrowserPanel } from "./browser-panel-context";
 
 export function BrowserPanelProvider({ children }: { children: ReactNode }) {
   const dispatch = useAppDispatch();
@@ -55,9 +30,9 @@ export function BrowserPanelProvider({ children }: { children: ReactNode }) {
   const [chatMode, setChatMode] = useState<FloatingChatMode>("input");
   const [chatVisible, setChatVisible] = useState(true);
   const [chatHost, setChatHost] = useState<HTMLDivElement | null>(null);
-  const browserTabs = preview.group.tabs.filter((tab) => tab.kind === "browser");
-  const rememberedId = browserTabs[0]?.id;
+  const selectedBrowserId = preview.activeTab?.kind === "browser" ? preview.activeTab.id : null;
   const visibleOwner = useRef(ownerKey);
+  const openingOwners = useRef(new Set<string>());
   useLayoutEffect(() => { visibleOwner.current = ownerKey; }, [ownerKey]);
 
   useEffect(() => {
@@ -73,8 +48,8 @@ export function BrowserPanelProvider({ children }: { children: ReactNode }) {
     }).catch((error) => console.error("Failed to migrate browser tabs:", error));
   }, [conversationOwnerKey, ownerKey, workspaceScoped, dispatch]);
 
-  const create = useCallback(async (
-    createTab: (api: Window["api"]["browser"], owner: string) => ReturnType<Window["api"]["browser"]["createTab"]>,
+  const showTab = useCallback(async (
+    createTab?: (api: Window["api"]["browser"], owner: string) => ReturnType<Window["api"]["browser"]["createTab"]>,
   ) => {
     const api = window.api?.browser;
     if (!api?.createTab) throw new Error("In-app browser is unavailable");
@@ -82,21 +57,30 @@ export function BrowserPanelProvider({ children }: { children: ReactNode }) {
     const context = await api.setContext(ownerKey);
     if (!context.success) throw new Error(context.error);
     if (visibleOwner.current !== ownerKey) return;
-    const response = await createTab(api, ownerKey);
+    let response = context;
+    if (createTab) response = await createTab(api, ownerKey);
+    else if (!context.data.activeTabId) response = await api.createTab(undefined, ownerKey);
     if (!response.success) throw new Error(response.error);
     const state = response.data;
     dispatch(syncBrowserPreviewTabs({ ownerKey, tabs: state.tabs.map(browserPreviewTab), activeTabId: state.activeTabId, activate: true }));
     if (visibleOwner.current !== ownerKey) await api.setContext(visibleOwner.current);
   }, [dispatch, ownerKey, reveal]);
-  const newTab = useCallback(() => create((api, owner) => api.createTab(undefined, owner)), [create]);
+  const newTab = useCallback(() => showTab((api, owner) => api.createTab(undefined, owner)), [showTab]);
   const open = useCallback(() => {
-    if (rememberedId) select(rememberedId);
-    else void newTab().catch((error) => toast.error(error.message));
-  }, [rememberedId, select, newTab]);
-  const openUrl = useCallback((url: string) => create((api, owner) => api.createTab(url, owner)), [create]);
-  const openHtmlFile = useCallback((filePath: string) => create((api, owner) => api.createHtmlPreviewTab(filePath, owner)), [create]);
+    if (selectedBrowserId) {
+      select(selectedBrowserId);
+      return;
+    }
+    if (openingOwners.current.has(ownerKey)) return;
+    openingOwners.current.add(ownerKey);
+    void showTab()
+      .catch((error) => toast.error(error instanceof Error ? error.message : String(error)))
+      .finally(() => openingOwners.current.delete(ownerKey));
+  }, [selectedBrowserId, select, ownerKey, showTab]);
+  const openUrl = useCallback((url: string) => showTab((api, owner) => api.createTab(url, owner)), [showTab]);
+  const openHtmlFile = useCallback((filePath: string) => showTab((api, owner) => api.createHtmlPreviewTab(filePath, owner)), [showTab]);
   const openHtmlAppPreview = useCallback((app: PreviewHtmlAppPayload) =>
-    create((api, owner) => api.createHtmlAppPreviewTab(app, owner)), [create]);
+    showTab((api, owner) => api.createHtmlAppPreviewTab(app, owner)), [showTab]);
   const close = hide;
   const toggle = useCallback(() => { if (isOpen) hide(); else open(); }, [isOpen, hide, open]);
 
@@ -131,34 +115,6 @@ export function BrowserPanelProvider({ children }: { children: ReactNode }) {
       {children}
     </BrowserPanelContext.Provider>
   );
-}
-
-export function useBrowserPanel(): BrowserPanelContextValue {
-  const ctx = useContext(BrowserPanelContext);
-  if (!ctx) {
-    return {
-      isOpen: false,
-      isExpanded: false,
-      canExpand: false,
-      chatMode: "input",
-      chatVisible: false,
-      chatHost: null,
-      nativeOverlay: false,
-      ownerKey: "default",
-      tabOwnerKey: "default",
-      open: () => {},
-      newTab: async () => {},
-      openUrl: async () => {},
-      openHtmlFile: async () => {},
-      close: () => {},
-      toggle: () => {},
-      toggleExpanded: () => {},
-      setChatMode: () => {},
-      setChatVisible: () => {},
-      setChatHost: () => {},
-    };
-  }
-  return ctx;
 }
 
 /** The floating native window reuses the selected conversation in its own renderer. */

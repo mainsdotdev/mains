@@ -39,6 +39,7 @@ export interface DocumentViewerDoc {
 }
 
 export type ThemePreference = "light" | "dark" | "system";
+export type TabStyle = "rounded" | "rectangular";
 
 export type WorkspaceGrouping = "none" | "status" | "project";
 export type DeveloperSidebarView = "workspaces" | "chats";
@@ -122,6 +123,7 @@ export interface AppSettingsState {
   appTheme: AppThemeSettings;
   /** App-wide surface highlights and backdrop blur. */
   glassEffects: boolean;
+  tabStyle: TabStyle;
   /** Root font size in pixels. Rescales every rem-based dimension. */
   interfaceFontSize: number;
   /** Code / diff font size in pixels. Absolute so it never scales twice. */
@@ -174,6 +176,7 @@ const initialState: AppSettingsState = {
   theme: "system",
   appTheme: DEFAULT_APP_THEME_SETTINGS,
   glassEffects: false,
+  tabStyle: "rectangular",
   interfaceFontSize: DEFAULT_INTERFACE_FONT_SIZE,
   codeFontSize: DEFAULT_CODE_FONT_SIZE,
   uiFontFamily: "",
@@ -359,6 +362,9 @@ const appSettingsSlice = createSlice({
     setGlassEffects: (state, action: PayloadAction<boolean>) => {
       state.glassEffects = action.payload;
     },
+    setTabStyle: (state, action: PayloadAction<TabStyle>) => {
+      state.tabStyle = action.payload;
+    },
     setInterfaceFontSize: (state, action: PayloadAction<number>) => {
       state.interfaceFontSize = clampInterfaceFontSize(action.payload);
     },
@@ -493,6 +499,7 @@ export const {
   setTheme,
   setThemeChoice,
   setGlassEffects,
+  setTabStyle,
   setInterfaceFontSize,
   setCodeFontSize,
   setFontFamily,

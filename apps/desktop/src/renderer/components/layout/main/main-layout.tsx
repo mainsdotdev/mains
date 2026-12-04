@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { useCapabilities } from "@/lib/platform";
 import { cn } from "@/lib/cn";
+import { useAppSelector } from "@/lib/redux/hooks";
 
 interface MainLayoutProps {
   children: ReactNode;
@@ -9,9 +10,11 @@ interface MainLayoutProps {
 
 export function MainLayout({ children, className }: MainLayoutProps) {
   const { windowsWindowChrome } = useCapabilities();
+  const tabStyle = useAppSelector((state) => state.appSettings.tabStyle);
   return (
     // `--app-frame` comes from index.css, or from the app theme in force.
     <div className={cn("app-root flex flex-col h-screen overflow-hidden overscroll-none bg-(--app-frame) transition-colors duration-300 ease-in-out", className)}
+      data-tab-style={tabStyle}
       style={windowsWindowChrome ? { paddingTop: "env(titlebar-area-height, 38px)" } : undefined}>
       <DragRegion nativeTitleBar={windowsWindowChrome} />
       {/* Fixed panels use the client viewport below Windows' native buttons. */}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Branch, Maximize, Minimize, PullRequest } from "@/components/ui/icons";
 import {
@@ -17,6 +17,7 @@ import {
   useGetWorkspaceQuery,
   useListProjectBranchesQuery,
 } from "@/lib/redux/api";
+import { useSuppressBrowserView } from "@/hooks/use-suppress-browser-view";
 import { extractErrorMessage } from "@/lib/extract-error-message";
 import { PanelItem, PanelCollapse, PANEL_ROW_X } from "../panel-item";
 import { CheckboxOption, ShinePlaceholder } from "./controls";
@@ -73,7 +74,8 @@ export function PrSection({
   const [prTitle, setPrTitle] = useState("");
   const [prBody, setPrBody] = useState("");
   const [prDraft, setPrDraft] = useState(false);
-  const [editorOpen, setEditorOpen] = useState(false);
+  const [editorPhase, setEditorPhase] = useState<"closed" | "preparing" | "open" | "closing">("closed");
+  const browserReady = useSuppressBrowserView(editorPhase !== "closed", true);
   const [descriptionMode, setDescriptionMode] = useState<"write" | "preview">("write");
   const discardMediaReferences = useCallback((ids: string[]) => {
     setPrBody((body) => ids.reduce((next, id) => removePrMedia(next, id), body));
@@ -84,7 +86,12 @@ export function PrSection({
   const titleInputRef = useRef<HTMLInputElement>(null);
   const expandButtonRef = useRef<HTMLButtonElement>(null);
   const viewTransitionRef = useRef<PrViewTransition | null>(null);
-  const editorRestoredRef = useRef(true);
+  const cancelEditorTransition = useCallback(() => {
+    const transition = viewTransitionRef.current;
+    viewTransitionRef.current = null;
+    transition?.skipTransition();
+  }, []);
+  useLayoutEffect(() => cancelEditorTransition, [cancelEditorTransition]);
   /**
    * The base picked in this form. Empty means "whatever the workspace resolves
    * to" — the form doesn't pin a branch the user never touched, so a workspace
@@ -189,9 +196,8 @@ export function PrSection({
       if (result.warning) toast(`Pull request created. ${result.warning}`, { id: toastId, duration: 12_000 });
       else toast.success("Pull request created", { id: toastId });
       media.clear();
-      viewTransitionRef.current?.skipTransition();
-      editorRestoredRef.current = true;
-      setEditorOpen(false);
+      cancelEditorTransition();
+      setEditorPhase("closed");
       onClose();
       if (result.url && !openPullRequest(result.url)) void window.api.shell.openExternal(result.url);
     } catch (err) {
@@ -216,52 +222,65 @@ export function PrSection({
     prDraft,
     base,
     providerId,
+    cancelEditorTransition,
     onClose,
     openPullRequest,
   ]);
 
   const moveEditor = useCallback(
     (open: boolean) => {
-      viewTransitionRef.current?.skipTransition();
-      editorRestoredRef.current = !open;
+      cancelEditorTransition();
+      const update = (transitioning: boolean) => {
+        setEditorPhase(open ? "open" : transitioning ? "closing" : "closed");
+        onEditorOpenChange(open, transitioning);
+      };
       const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
       const transitionDocument = document as TransitionDocument;
       if (typeof transitionDocument.startViewTransition !== "function" || reducedMotion) {
-        setEditorOpen(open);
-        onEditorOpenChange(open, false);
+        update(false);
         return;
       }
 
       const transition = transitionDocument.startViewTransition(() => {
-        flushSync(() => {
-          setEditorOpen(open);
-          onEditorOpenChange(open, true);
-        });
+        if (viewTransitionRef.current === transition) flushSync(() => update(true));
       });
       viewTransitionRef.current = transition;
       const finish = () => {
         if (viewTransitionRef.current !== transition) return;
         viewTransitionRef.current = null;
+        if (!open) setEditorPhase("closed");
         onEditorTransitionEnd();
       };
       void transition.finished.then(finish, finish);
     },
-    [onEditorOpenChange, onEditorTransitionEnd],
+    [cancelEditorTransition, onEditorOpenChange, onEditorTransitionEnd],
   );
 
-  // A refreshed git status can revoke the PR row while the dialog is open.
-  // Restore the panel once; the stale dialog must not reopen if status changes
-  // again before the user explicitly expands the form.
-  useEffect(() => {
-    if (!editorOpen || editorRestoredRef.current || (isOpen && !isDefaultBranch)) return;
-    viewTransitionRef.current?.skipTransition();
-    editorRestoredRef.current = true;
-    onEditorOpenChange(false, false);
-    if (isOpen) toggleSection("pr");
-  }, [editorOpen, isOpen, isDefaultBranch, onEditorOpenChange, toggleSection]);
+  const resetEditor = useCallback(() => {
+    if (editorPhase === "closed") return;
+    cancelEditorTransition();
+    setEditorPhase("closed");
+    if (editorPhase !== "preparing") onEditorOpenChange(false, false);
+  }, [editorPhase, cancelEditorTransition, onEditorOpenChange]);
 
+  useLayoutEffect(() => {
+    if (editorPhase === "closed") return;
+    if (!isOpen || isDefaultBranch) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Retire the editor before another view transition can capture it.
+      resetEditor();
+      if (isOpen) toggleSection("pr");
+    } else if (editorPhase === "preparing" && browserReady && !viewTransitionRef.current) {
+      // The native browser frame must be ready before the transition captures either surface.
+      moveEditor(true);
+    }
+  }, [editorPhase, isOpen, isDefaultBranch, browserReady, resetEditor, moveEditor, toggleSection]);
+
+  const expandEditor = () => {
+    if (editorPhase === "closed") setEditorPhase("preparing");
+    else if (editorPhase === "closing") moveEditor(true);
+  };
   const closeEditor = () => moveEditor(false);
-  const isModalOpen = editorOpen && isOpen && !isDefaultBranch;
+  const isModalOpen = editorPhase === "open" && isOpen && !isDefaultBranch;
 
   // The same controlled fields move between the compact panel and the dialog.
   // Their values stay in PrSection, so closing the dialog keeps the draft.
@@ -274,29 +293,15 @@ export function PrSection({
       }
     >
       <div className="space-y-1.5">
-        <div className="flex items-center justify-between gap-2">
-          <Text
-            as="span"
-            size={expanded ? "sm" : "xs"}
-            tone={expanded ? "muted" : "subtle"}
-            weight={expanded ? "medium" : undefined}
-            className="block truncate"
-          >
-            Open the pull request into
-          </Text>
-          {!expanded && (
-            <Button
-              variant="icon" iconSize="sm"
-              ref={expandButtonRef}
-              onClick={() => moveEditor(true)}
-              aria-label="Expand PR view"
-              tooltip="Expand PR view"
-              tooltipPosition="top-left"
-            >
-              <Maximize aria-hidden="true" className="size-4" />
-            </Button>
-          )}
-        </div>
+        <Text
+          as="span"
+          size={expanded ? "sm" : "xs"}
+          tone={expanded ? "muted" : "subtle"}
+          weight={expanded ? "medium" : undefined}
+          className="block truncate"
+        >
+          Open the pull request into
+        </Text>
         <Select
           value={base}
           animationDirection="down"
@@ -342,7 +347,21 @@ export function PrSection({
           disabled={busy || generatingPr} generating={generatingPr} onGenerate={handleGeneratePr}
           assets={media.assets} onAddFiles={media.add} selectionRef={descriptionSelection}
           onRemoveFile={media.remove}
-          mode={descriptionMode} onModeChange={setDescriptionMode} />
+          mode={descriptionMode} onModeChange={setDescriptionMode}
+          tabAction={!expanded && (
+            <Button
+              variant="icon" iconSize="sm"
+              ref={expandButtonRef}
+              onClick={expandEditor}
+              disabled={!isOpen || isDefaultBranch}
+              aria-label="Expand PR view"
+              aria-haspopup="dialog"
+              tooltip="Expand PR view"
+              tooltipPosition="top-left"
+            >
+              <Maximize aria-hidden="true" className="size-4" />
+            </Button>
+          )} />
       </div>
     </div>
   );
@@ -355,9 +374,7 @@ export function PrSection({
         expandable
         expanded={isOpen}
         onClick={() => {
-          if (!editorRestoredRef.current) onEditorOpenChange(false, false);
-          editorRestoredRef.current = true;
-          setEditorOpen(false);
+          resetEditor();
           toggleSection("pr");
         }}
         disabled={isDefaultBranch}
@@ -402,6 +419,7 @@ export function PrSection({
             : "command"
         }
         viewTransitionName={PR_VIEW_TRANSITION_NAME}
+        suppressBrowserView={false}
         className="h-176 w-full max-w-3xl text-primary-900 dark:text-primary-100 rounded-3xl"
       >
         <ModalHeader

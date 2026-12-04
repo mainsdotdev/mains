@@ -74,6 +74,7 @@ const appSettingsPersistConfig = {
     "theme",
     "appTheme",
     "glassEffects",
+    "tabStyle",
     "interfaceFontSize",
     "codeFontSize",
     "uiFontFamily",

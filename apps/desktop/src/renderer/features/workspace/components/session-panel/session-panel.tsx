@@ -112,9 +112,8 @@ export function SessionPanel({
         floating ? "shadow-sm" : ""
       }`}
       style={{
-        // Tucked under the top-right toolbar, aligned to the same edge — inside
-        // whatever panel already owns it.
-        top: "calc(3.225rem + env(safe-area-inset-top))",
+        // Inset the panel from the content's top and right edges by the same gutter.
+        top: `calc(var(--shell-header-top) + var(--shell-header-height) + var(--main-content-header-gap, 0px) + ${SESSION_PANEL_GUTTER} + env(safe-area-inset-top))`,
         right: isMobile
           ? "0.8125rem"
           : `calc(${laneOffset} + ${SESSION_PANEL_GUTTER})`,

@@ -142,7 +142,7 @@ export function SegmentedTabs<T extends string>({
 
   const containerClass =
     variant === "pill"
-      ? "relative flex rounded-full glass-outline p-0.5 bg-primary-200/60 dark:bg-primary/6"
+      ? "relative flex rounded-xl glass-outline px-0.5 py-0.75 bg-primary-200/60 dark:bg-primary/6"
       : "relative flex gap-1";
 
   const tabClass = (isActive: boolean) => {
@@ -182,7 +182,7 @@ export function SegmentedTabs<T extends string>({
         className={cn(
           "absolute transition-all duration-300 ease-in-out",
           variant === "pill"
-            ? "top-0.75 glass-outline-soft bg-primary-300/50 dark:bg-primary/10 rounded-full"
+            ? "top-0.75 glass-outline-soft bg-primary-300/40 dark:bg-primary/10 rounded-[10px]"
             : "inset-y-0 bg-primary-200/80 dark:bg-primary-800/60 glass-card rounded-xl",
           indicatorClassName,
         )}
