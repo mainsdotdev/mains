@@ -83,10 +83,16 @@ private struct VoiceOrbCarousel: View {
     let width: CGFloat
     let frame: VoiceOrbFrame
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var index: Int
     @State private var dragOffset: CGFloat = 0
+    @State private var inViewport = false
+    @State private var previewStartedAt: Date?
 
     private static let styles = VoiceOrbStyle.allCases
+    private static let previewDuration: TimeInterval = 3
+
+    private var allowsPreviewMotion: Bool { inViewport && !reduceMotion && scenePhase == .active }
 
     init(selection: Binding<VoiceOrbStyle>, color: VoiceOrbColor, width: CGFloat, frame: VoiceOrbFrame) {
         _selection = selection
@@ -102,13 +108,14 @@ private struct VoiceOrbCarousel: View {
         ZStack {
             ForEach((index - 2)...(index + 2), id: \.self) { slot in
                 let x = CGFloat(slot - index) * spacing + dragOffset
-                VoiceOrbArtwork(style: style(at: slot), size: size, color: color, frame: frame)
+                artwork(at: slot, size: size)
                     .modifier(PickerCarouselArc(x: x, radius: max(1, width * 0.58), reduceMotion: reduceMotion))
                     .transition(.identity)
             }
         }
         .frame(width: width, height: size + 32)
         .clipped()
+        .onScrollVisibilityChange(threshold: 0.05) { inViewport = $0 }
         .overlay {
             PickerCarouselGestures(
                 onDrag: { dragOffset = min(spacing, max(-spacing, $0)) },
@@ -132,6 +139,39 @@ private struct VoiceOrbCarousel: View {
             }
         }
         .sensoryFeedback(.selection, trigger: selection)
+        .onChange(of: selection) { startPreview() }
+        .onChange(of: color) { startPreview() }
+        .onChange(of: allowsPreviewMotion) {
+            if !allowsPreviewMotion { previewStartedAt = nil }
+        }
+        .onDisappear { previewStartedAt = nil }
+        .task(id: previewStartedAt) { [previewStartedAt] in
+            guard let previewStartedAt else { return }
+            do { try await Task.sleep(for: .seconds(Self.previewDuration)) } catch { return }
+            if self.previewStartedAt == previewStartedAt { self.previewStartedAt = nil }
+        }
+    }
+
+    @ViewBuilder private func artwork(at slot: Int, size: CGFloat) -> some View {
+        let style = style(at: slot)
+        if slot == index, allowsPreviewMotion, let previewStartedAt {
+            let frameInterval = ProcessInfo.processInfo.isLowPowerModeEnabled ? 1.0 / 15 : 1.0 / 30
+            TimelineView(.animation(minimumInterval: frameInterval)) { timeline in
+                let elapsed = timeline.date.timeIntervalSince(previewStartedAt)
+                let progress = Float(min(1, max(0, elapsed / Self.previewDuration)))
+                // The pulse starts and ends at the still preview frame.
+                let pulse = (1 - cos(2 * .pi * progress)) / 2
+                let animatedFrame = VoiceOrbFrame(levels: frame.levels + SIMD2(0.08, 0.18) * pulse,
+                                                  flow: frame.flow + 6 * pulse)
+                VoiceOrbArtwork(style: style, size: size, color: color, frame: animatedFrame)
+            }
+        } else {
+            VoiceOrbArtwork(style: style, size: size, color: color, frame: frame)
+        }
+    }
+
+    private func startPreview() {
+        if allowsPreviewMotion { previewStartedAt = .now }
     }
 
     private func style(at slot: Int) -> VoiceOrbStyle {
