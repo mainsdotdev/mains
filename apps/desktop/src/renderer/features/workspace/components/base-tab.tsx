@@ -89,7 +89,7 @@ export function BaseTab({
       />
 
       {/* Content */}
-      <span className={`relative me-px flex items-center justify-center size-4 shrink-0 transition-colors duration-150 ${
+      <span className={`relative me-[3px] flex items-center justify-center size-4 shrink-0 transition-colors duration-150 ${
         isActive ? "text-primary-900 dark:text-primary-100" : "text-primary-900 dark:text-primary-100 hover:text-primary-900 dark:hover:text-primary-100"
       }`}>
         {icon}

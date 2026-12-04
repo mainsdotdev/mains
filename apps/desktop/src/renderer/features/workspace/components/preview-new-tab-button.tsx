@@ -13,6 +13,7 @@ export function PreviewNewTabButton({ togglePanel = false }: { togglePanel?: boo
   const label = closing ? "Close preview" : "New browser tab";
   return (
     <Button variant="icon" tooltip={label} tooltipPosition="bottom"
+      className={togglePanel ? undefined : "p-1! rounded-lg hover:bg-primary/5!"}
       aria-label={label} disabled={!closing && !embeddedBrowser}
       aria-expanded={togglePanel ? preview.isOpen : undefined}
       aria-controls={togglePanel ? "preview-panel" : undefined}

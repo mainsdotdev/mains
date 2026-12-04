@@ -80,7 +80,7 @@ export function BrowserTabIcon({
         aria-hidden="true"
         draggable={false}
         onError={() => setFailedSrc(src)}
-        className={`size-3.5 shrink-0 rounded-[3px] object-contain ${
+        className={`size-4 shrink-0 rounded-[3px] object-contain ${
           isLoading ? "animate-pulse opacity-60" : ""
         }`}
       />
@@ -91,11 +91,7 @@ export function BrowserTabIcon({
   return (
     <Icon
       aria-hidden="true"
-      className={`size-3.5 shrink-0 ${
-        isCrashed
-          ? "text-danger"
-          : "text-primary-400 dark:text-primary-500"
-      } ${isLoading ? "animate-pulse" : ""}`}
+      className={`size-4 shrink-0 ${isCrashed ? "text-danger" : ""} ${isLoading ? "animate-pulse" : ""}`}
     />
   );
 }
@@ -137,7 +133,7 @@ export function BrowserTabStrip({
         role="tablist"
         aria-label="Browser tabs"
         createAction={<Button variant="icon" onClick={onCreate} tooltip="New tab" tooltipShortcut={newTabShortcutLabel}
-          tooltipPosition="bottom-left" aria-label="New browser tab"><Plus className="size-4" /></Button>}
+          tooltipPosition="bottom-left" aria-label="New browser tab" className="p-1! rounded-lg hover:bg-primary/5!"><Plus className="size-4" /></Button>}
       >
         {tabs.map((tab, index) => {
           const active = tab.tabId === activeTabId;

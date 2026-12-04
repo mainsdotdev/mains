@@ -107,17 +107,17 @@ export function PreviewPanel({ reserveLayoutControls = false, skipCloseAnimation
             const label = tab.kind === "document" ? tab.doc.fileName : tab.title;
             let icon;
             if (tab.kind === "browser") icon = <BrowserTabIcon {...tab} tabId={tab.id} />;
-            else if (tab.kind === "document") { const Icon = DOC_TYPE_ICONS[tab.doc.docType]; icon = <Icon className="size-3.5" />; }
-            else if (tab.kind === "pull-request") icon = <PullRequest className="size-3.5" />;
+            else if (tab.kind === "document") { const Icon = DOC_TYPE_ICONS[tab.doc.docType]; icon = <Icon className="size-4" />; }
+            else if (tab.kind === "pull-request") icon = <PullRequest className="size-4" />;
             else { const instance = instances.find((instance) => instance.document?.id === tab.id);
               icon = instance?.document && instance.scope
                 ? <McpAppTabIcon app={instance.document.app} providerId={instance.scope.providerId} />
-                : <Plugin className="size-3.5" />; }
+                : <Plugin className="size-4" />; }
             return <BaseTab key={tab.id} id={`preview-tab-${tab.id}`} ariaControls="preview-content" role="tab"
               ariaLabel={label} label={label} tooltip={label} icon={icon} isFirst={index === 0} showLeadingCorner={index > 0 || reserveHeaderInset}
               isActive={tab.id === preview.group.activeTabId} tabIndex={tab.id === preview.group.activeTabId ? 0 : -1}
               onClick={() => preview.select(tab.id)} onClose={() => { void closeTab(tab); }} closeLabel={`Close ${label}`}
-              closeIcon={closing.has(tab.id) ? <Refresh className="size-3 animate-spin" /> : undefined} />;
+              closeIcon={closing.has(tab.id) ? <Refresh className="size-3.25 animate-spin" /> : undefined} />;
           })}
         </TabStrip>
       </ShellHeader>

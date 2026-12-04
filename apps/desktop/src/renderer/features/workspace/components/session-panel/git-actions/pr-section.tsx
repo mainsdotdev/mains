@@ -1,5 +1,4 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import { Branch, Maximize, Minimize, PullRequest } from "@/components/ui/icons";
 import {
   Input,
@@ -17,7 +16,7 @@ import {
   useGetWorkspaceQuery,
   useListProjectBranchesQuery,
 } from "@/lib/redux/api";
-import { useSuppressBrowserView } from "@/hooks/use-suppress-browser-view";
+import { useModalViewTransition } from "@/hooks/use-modal-view-transition";
 import { extractErrorMessage } from "@/lib/extract-error-message";
 import { PanelItem, PanelCollapse, PANEL_ROW_X } from "../panel-item";
 import { CheckboxOption, ShinePlaceholder } from "./controls";
@@ -29,16 +28,6 @@ import type { GitActionsPanel } from "./use-git-actions-panel";
 import { useOpenPullRequest } from "@/features/pull-requests/hooks/use-open-pull-request";
 
 const PR_VIEW_TRANSITION_NAME = "pr-editor";
-
-interface PrViewTransition {
-  finished: Promise<void>;
-  skipTransition(): void;
-}
-
-// Declare the optional browser API for editors with older DOM typings.
-type TransitionDocument = Document & {
-  startViewTransition?: (update: () => void) => PrViewTransition;
-};
 
 /**
  * Open a pull request from the checked-out branch. Offered only when the repo
@@ -70,12 +59,23 @@ export function PrSection({
     toggleSection,
   } = panel;
   const isOpen = isSectionOpen("pr");
+  const canExpand = isOpen && !isDefaultBranch;
+  const {
+    phase: editorPhase,
+    expand: expandEditor,
+    collapse: collapseEditor,
+    dismiss: dismissEditor,
+    modalProps,
+  } = useModalViewTransition({
+    canOpen: canExpand,
+    onOpenChange: onEditorOpenChange,
+    onTransitionEnd: onEditorTransitionEnd,
+  });
+  const isModalOpen = modalProps.isOpen;
 
   const [prTitle, setPrTitle] = useState("");
   const [prBody, setPrBody] = useState("");
   const [prDraft, setPrDraft] = useState(false);
-  const [editorPhase, setEditorPhase] = useState<"closed" | "preparing" | "open" | "closing">("closed");
-  const browserReady = useSuppressBrowserView(editorPhase !== "closed", true);
   const [descriptionMode, setDescriptionMode] = useState<"write" | "preview">("write");
   const discardMediaReferences = useCallback((ids: string[]) => {
     setPrBody((body) => ids.reduce((next, id) => removePrMedia(next, id), body));
@@ -85,13 +85,6 @@ export function PrSection({
   const sendingRef = useRef(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const expandButtonRef = useRef<HTMLButtonElement>(null);
-  const viewTransitionRef = useRef<PrViewTransition | null>(null);
-  const cancelEditorTransition = useCallback(() => {
-    const transition = viewTransitionRef.current;
-    viewTransitionRef.current = null;
-    transition?.skipTransition();
-  }, []);
-  useLayoutEffect(() => cancelEditorTransition, [cancelEditorTransition]);
   /**
    * The base picked in this form. Empty means "whatever the workspace resolves
    * to" — the form doesn't pin a branch the user never touched, so a workspace
@@ -196,8 +189,7 @@ export function PrSection({
       if (result.warning) toast(`Pull request created. ${result.warning}`, { id: toastId, duration: 12_000 });
       else toast.success("Pull request created", { id: toastId });
       media.clear();
-      cancelEditorTransition();
-      setEditorPhase("closed");
+      dismissEditor();
       onClose();
       if (result.url && !openPullRequest(result.url)) void window.api.shell.openExternal(result.url);
     } catch (err) {
@@ -222,65 +214,25 @@ export function PrSection({
     prDraft,
     base,
     providerId,
-    cancelEditorTransition,
+    dismissEditor,
     onClose,
     openPullRequest,
   ]);
 
-  const moveEditor = useCallback(
-    (open: boolean) => {
-      cancelEditorTransition();
-      const update = (transitioning: boolean) => {
-        setEditorPhase(open ? "open" : transitioning ? "closing" : "closed");
-        onEditorOpenChange(open, transitioning);
-      };
-      const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-      const transitionDocument = document as TransitionDocument;
-      if (typeof transitionDocument.startViewTransition !== "function" || reducedMotion) {
-        update(false);
-        return;
-      }
-
-      const transition = transitionDocument.startViewTransition(() => {
-        if (viewTransitionRef.current === transition) flushSync(() => update(true));
-      });
-      viewTransitionRef.current = transition;
-      const finish = () => {
-        if (viewTransitionRef.current !== transition) return;
-        viewTransitionRef.current = null;
-        if (!open) setEditorPhase("closed");
-        onEditorTransitionEnd();
-      };
-      void transition.finished.then(finish, finish);
-    },
-    [cancelEditorTransition, onEditorOpenChange, onEditorTransitionEnd],
-  );
-
   const resetEditor = useCallback(() => {
     if (editorPhase === "closed") return;
-    cancelEditorTransition();
-    setEditorPhase("closed");
+    dismissEditor();
     if (editorPhase !== "preparing") onEditorOpenChange(false, false);
-  }, [editorPhase, cancelEditorTransition, onEditorOpenChange]);
+  }, [editorPhase, dismissEditor, onEditorOpenChange]);
 
   useLayoutEffect(() => {
-    if (editorPhase === "closed") return;
-    if (!isOpen || isDefaultBranch) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- Retire the editor before another view transition can capture it.
+    if (editorPhase !== "closed" && !canExpand) {
       resetEditor();
       if (isOpen) toggleSection("pr");
-    } else if (editorPhase === "preparing" && browserReady && !viewTransitionRef.current) {
-      // The native browser frame must be ready before the transition captures either surface.
-      moveEditor(true);
     }
-  }, [editorPhase, isOpen, isDefaultBranch, browserReady, resetEditor, moveEditor, toggleSection]);
+  }, [editorPhase, canExpand, isOpen, resetEditor, toggleSection]);
 
-  const expandEditor = () => {
-    if (editorPhase === "closed") setEditorPhase("preparing");
-    else if (editorPhase === "closing") moveEditor(true);
-  };
-  const closeEditor = () => moveEditor(false);
-  const isModalOpen = editorPhase === "open" && isOpen && !isDefaultBranch;
+  const closeEditor = () => collapseEditor();
 
   // The same controlled fields move between the compact panel and the dialog.
   // Their values stay in PrSection, so closing the dialog keeps the draft.
@@ -353,7 +305,7 @@ export function PrSection({
               variant="icon" iconSize="sm"
               ref={expandButtonRef}
               onClick={expandEditor}
-              disabled={!isOpen || isDefaultBranch}
+              disabled={!canExpand}
               aria-label="Expand PR view"
               aria-haspopup="dialog"
               tooltip="Expand PR view"
@@ -408,18 +360,11 @@ export function PrSection({
         />
       </PanelCollapse>
       <Modal
-        isOpen={isModalOpen}
+        {...modalProps}
         onClose={closeEditor}
         initialFocusRef={titleInputRef}
         returnFocusRef={expandButtonRef}
-        motion={
-          typeof (document as TransitionDocument).startViewTransition === "function" ||
-          window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-            ? "none"
-            : "command"
-        }
         viewTransitionName={PR_VIEW_TRANSITION_NAME}
-        suppressBrowserView={false}
         className="h-176 w-full max-w-3xl text-primary-900 dark:text-primary-100 rounded-3xl"
       >
         <ModalHeader

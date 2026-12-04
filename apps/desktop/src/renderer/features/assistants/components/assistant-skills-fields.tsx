@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { MAX_MATE_SKILLS, type Assistant, type AssistantSkill, type AssistantSkillDraft } from "@mains/contracts/assistants";
 import { Button, Input, Modal, ModalHeader, Select, Textarea } from "@/components/ui";
 import { ChevronLeft, Import, Maximize, Minimize, Plus, Sparkles, Warning } from "@/components/ui/icons";
-import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion";
+import { useModalViewTransition } from "@/hooks/use-modal-view-transition";
 import { useAssistantSkillCatalogQuery, useGenerateAssistantSkillMutation, useSaveAssistantSkillMutation, useUpdateAssistantProfileMutation } from "@/lib/redux/api/assistantsApi";
 import { errorText } from "../lib/assistant-ui";
 import { AssistantSkillList } from "./assistant-skill-list";
@@ -11,11 +11,6 @@ import { AssistantSkillList } from "./assistant-skill-list";
 const SKILLS_VIEW_TRANSITION_NAME = "mate-skills";
 const skillSectionMotion = "motion-safe:transition-[opacity,translate] motion-safe:duration-200 motion-safe:ease-out motion-safe:starting:translate-y-1 motion-safe:starting:opacity-0";
 const emptyDraft: AssistantSkillDraft = { name: "", title: "", description: "", markdown: "" };
-
-interface SkillsViewTransition {
-  finished: Promise<void>;
-  skipTransition(): void;
-}
 
 export function AssistantSkillsFields({ assistant, selectedIds, editingProfile, canManage, disabled, onChange }: {
   assistant: Assistant;
@@ -30,7 +25,8 @@ export function AssistantSkillsFields({ assistant, selectedIds, editingProfile, 
   const [generate, { isLoading: generating }] = useGenerateAssistantSkillMutation();
   const [save, { isLoading: saving }] = useSaveAssistantSkillMutation();
   const [updateProfile, { isLoading: savingSelection }] = useUpdateAssistantProfileMutation();
-  const [expanded, setExpanded] = useState(false);
+  const { expand, collapse, modalProps } = useModalViewTransition();
+  const expanded = modalProps.isOpen;
   const [showingUnavailable, setShowingUnavailable] = useState(false);
   const [selection, setSelection] = useState<{ ids: string[]; expectedIds: string[] } | null>(null);
   const [created, setCreated] = useState<AssistantSkill[]>([]);
@@ -41,18 +37,7 @@ export function AssistantSkillsFields({ assistant, selectedIds, editingProfile, 
   const expandButton = useRef<HTMLButtonElement>(null);
   const unavailableButton = useRef<HTMLButtonElement>(null);
   const skillHeading = useRef<HTMLHeadingElement>(null);
-  const viewTransition = useRef<SkillsViewTransition | null>(null);
-  const reducedMotion = usePrefersReducedMotion();
-  // Declare the optional browser API for editors with older DOM typings.
-  const transitionDocument = document as Document & {
-    startViewTransition?: (update: () => void) => SkillsViewTransition;
-  };
-  const startViewTransition = !reducedMotion && typeof transitionDocument.startViewTransition === "function"
-    ? transitionDocument.startViewTransition
-    : undefined;
   const busy = disabled || generating || saving || savingSelection;
-
-  useEffect(() => () => viewTransition.current?.skipTransition(), []);
 
   const available = new Map([...(catalog.currentData?.skills ?? []), ...created].map(skill => [skill.id, skill]));
   const saved = new Map((assistant.skills ?? []).map(skill => [skill.id, skill]));
@@ -74,23 +59,11 @@ export function AssistantSkillsFields({ assistant, selectedIds, editingProfile, 
   const section = showingUnavailable ? "unavailable" : "assigned";
   const warningLabel = showingUnavailable ? "Back to Skills" : `Unavailable skills, ${unavailableSkills.length}`;
 
-  function moveSkills(open: boolean, clearSelection = false) {
-    viewTransition.current?.skipTransition();
-    const update = () => {
+  function closeSkills(clearSelection = false) {
+    collapse(() => {
       if (clearSelection) setSelection(null);
-      if (!open) setShowingUnavailable(false);
-      setExpanded(open);
-    };
-    if (!startViewTransition) {
-      update();
-      return;
-    }
-    const transition = startViewTransition.call(document, () => flushSync(update));
-    viewTransition.current = transition;
-    const finish = () => {
-      if (viewTransition.current === transition) viewTransition.current = null;
-    };
-    void transition.finished.then(finish, finish);
+      setShowingUnavailable(false);
+    });
   }
 
   function changeSelection(ids: string[]) {
@@ -109,7 +82,7 @@ export function AssistantSkillsFields({ assistant, selectedIds, editingProfile, 
     const profile = { name, description, instructions, avatar };
     try {
       await updateProfile({ ...identity, profile, expectedProfile: profile, skillChange: selection }).unwrap();
-      moveSkills(false, true);
+      closeSkills(true);
     } catch (error) {
       setFailure(errorText(error));
     }
@@ -151,7 +124,7 @@ export function AssistantSkillsFields({ assistant, selectedIds, editingProfile, 
     unavailableButton.current?.focus({ preventScroll: true });
   }
 
-  const minimize = () => { if (!savingSelection) moveSkills(false); };
+  const minimize = () => { if (!savingSelection) closeSkills(); };
 
   return <>
     <section aria-label="Skills" className={`flex items-center gap-2 rounded-2xl glass-card p-3.5 text-sm ${expanded ? "invisible" : ""}`}
@@ -159,12 +132,12 @@ export function AssistantSkillsFields({ assistant, selectedIds, editingProfile, 
       <h3 className="mr-auto font-semibold text-primary-950 dark:text-primary-50">Skills</h3>
       <span className="tabular-nums text-primary-600 dark:text-primary-300">{count}<span className="sr-only"> assigned</span></span>
       <Button type="button" ref={expandButton} variant="icon" iconSize="sm" aria-label="Expand Skills"
-        aria-haspopup="dialog" disabled={disabled} tooltip="Expand Skills" tooltipPosition="top-left" onClick={() => moveSkills(true)}>
+        aria-haspopup="dialog" disabled={disabled} tooltip="Expand Skills" tooltipPosition="top-left" onClick={expand}>
         <Maximize aria-hidden="true" className="size-4" />
       </Button>
     </section>
-    <Modal isOpen={expanded} onClose={minimize} returnFocusRef={expandButton} aria-label="Skills"
-      motion={startViewTransition || reducedMotion ? "none" : "command"} viewTransitionName={SKILLS_VIEW_TRANSITION_NAME}
+    <Modal {...modalProps} onClose={minimize} returnFocusRef={expandButton} aria-label="Skills"
+      viewTransitionName={SKILLS_VIEW_TRANSITION_NAME}
       className="h-[min(27rem,calc(100dvh-3rem))] w-full max-w-2xl text-primary-900 dark:text-primary-100">
       <ModalHeader onClose={minimize} closeIcon={<Minimize aria-hidden="true" className="size-4.5 text-primary-500" />} closeLabel="Minimize Skills">
         <h3 className="font-medium text-primary-950 dark:text-primary-50">Skills</h3>
@@ -256,7 +229,7 @@ export function AssistantSkillsFields({ assistant, selectedIds, editingProfile, 
         {!!failure && <p role="alert" className="shrink-0 text-xs text-danger">{failure}</p>}
       </div>
       {canManage && selection && <div className="flex shrink-0 justify-end gap-2 border-t border-primary-200/70 px-6 py-3 dark:border-primary-800/60">
-        <Button variant="ghost" disabled={busy} onClick={() => { setFailure(""); moveSkills(false, true); }}>Discard changes</Button>
+        <Button variant="ghost" disabled={busy} onClick={() => { setFailure(""); closeSkills(true); }}>Discard changes</Button>
         <Button variant="primary" disabled={busy} isLoading={savingSelection} onClick={() => void saveSelection()}>Save changes</Button>
       </div>}
     </Modal>
