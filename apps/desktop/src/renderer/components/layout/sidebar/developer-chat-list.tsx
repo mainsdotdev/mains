@@ -46,11 +46,12 @@ const RunHandoffDialog = lazy(() => import("@/features/workspace/components/run-
   .then((module) => ({ default: module.RunHandoffDialog })));
 
 export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQuery, pendingClones, isLoadingWorkspaces = false,
-  onCancelClone, onRetryClone, onDismissClone }: {
+  onAddProject, onCancelClone, onRetryClone, onDismissClone }: {
   workspaces: Workspace[];
   isLoadingWorkspaces?: boolean;
   gitStateByWorkspaceId: ReadonlyMap<string, WorkspaceGitState>;
   searchQuery: string;
+  onAddProject: () => void;
   pendingClones: PendingWorkspaceClone[];
   onCancelClone: (id: string) => void;
   onRetryClone: (id: string) => void;
@@ -181,8 +182,15 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
     )}
     <div className={SIDEBAR_LIST_HEADER_CLASS}>
       <Text as="span" size="s" tone="faint" weight="medium" className="text-primary-500">Projects</Text>
-      <div className="-mr-1"><WorkspaceGroupDropdown grouping="project" onGroupingChange={() => {}}
-        sources={sources} onSourceVisibleChange={(source, visible) => dispatch(setWorkspaceListSourceVisible({ source, visible }))} /></div>
+      <div className="flex items-center gap-1">
+        <Button variant="icon" tooltip="Add project" aria-label="Add project" aria-haspopup="dialog" onClick={onAddProject}>
+          <Plus className="size-3" aria-hidden="true" />
+        </Button>
+        <div className="-mr-1">
+          <WorkspaceGroupDropdown grouping="project" onGroupingChange={() => {}}
+            sources={sources} onSourceVisibleChange={(source, visible) => dispatch(setWorkspaceListSourceVisible({ source, visible }))} />
+        </div>
+      </div>
     </div>
     {sources.local && pendingClones.map((clone) => <PendingWorkspaceItem key={clone.id} clone={clone}
       onCancel={() => onCancelClone(clone.id)} onRetry={() => onRetryClone(clone.id)} onDismiss={() => onDismissClone(clone.id)} />)}

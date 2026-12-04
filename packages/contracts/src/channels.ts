@@ -40,6 +40,7 @@ export const CHANNELS = {
   },
   appSettings: {
     changed: "appSettings:changed",
+    completeOnboarding: "appSettings:completeOnboarding",
     get: "appSettings:get",
     update: "appSettings:update",
   },

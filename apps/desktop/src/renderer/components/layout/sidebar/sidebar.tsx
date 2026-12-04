@@ -549,6 +549,7 @@ export default function Sidebar({ collapsed }: SidebarProps) {
               onDeleteWorkspace={deleteWorkspace.handleDeleteClick}
               onArchiveWorkspace={archiveWorkspace.handleArchiveClick}
               searchQuery={searchQuery}
+              onAddProject={handleOpenAddProjectModal}
               onNewChatInCollection={handleNewChat}
               onCreateCollection={handleOpenCreateCollectionModal}
               onCloneRepository={handleOpenCloneFor}

@@ -3,25 +3,34 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const vault = vi.hoisted(() => ({ available: true, passthrough: false, dir: "" }));
+const vault = vi.hoisted(() => ({ available: true, hasKey: true, passthrough: false, dir: "" }));
 vi.mock("electron", () => ({
   app: { getPath: () => vault.dir },
   safeStorage: {
-    isEncryptionAvailable: () => vault.available,
+    isAsyncEncryptionAvailable: async () => vault.available,
     getSelectedStorageBackend: () => "gnome_libsecret",
-    encryptString: (s: string) => Buffer.concat([Buffer.from([255]), Buffer.from(s)]),
-    decryptString: (bytes: Buffer) => {
+    encryptStringAsync: async (s: string) => {
+      if (!vault.hasKey) throw new Error("Encryption key unavailable");
+      return Buffer.concat([Buffer.from([255]), Buffer.from(s)]);
+    },
+    decryptStringAsync: async (bytes: Buffer) => {
       if (bytes[0] !== 255) {
-        if (vault.passthrough) return bytes.toString("utf8");
+        if (vault.passthrough) return { result: bytes.toString("utf8"), shouldReEncrypt: true };
         throw new Error("Invalid ciphertext");
       }
-      return bytes.subarray(1).toString();
+      return { result: bytes.subarray(1).toString(), shouldReEncrypt: false };
     },
   },
 }));
 const store = async () => (await import("./remoteBackends.service")).remoteBackendsService;
 const file = () => join(vault.dir, "backend-tokens.json");
-beforeEach(async () => { vi.resetModules(); vault.available = true; vault.passthrough = false; vault.dir = await mkdtemp(join(tmpdir(), "mains-owner-test-")); });
+beforeEach(async () => {
+  vi.resetModules();
+  vault.available = true;
+  vault.hasKey = true;
+  vault.passthrough = false;
+  vault.dir = await mkdtemp(join(tmpdir(), "mains-owner-test-"));
+});
 afterEach(() => rm(vault.dir, { recursive: true, force: true }));
 
 it.each([false, true])("migrates legacy plaintext across a restart (native passthrough = %s)", async passthrough => {
@@ -38,11 +47,12 @@ it.each([false, true])("migrates legacy plaintext across a restart (native passt
   expect(await reopened.getToken("b")).toBe("B");
 });
 
-it("clears legacy and replaced plaintext from disk while retaining session access", async () => {
+it.each([false, true])("keeps tokens in memory without a key (native availability = %s)", async available => {
   const old = Buffer.from("session-key").toString("base64");
   await writeFile(file(), JSON.stringify({ old }));
   const tokens = await store();
-  vault.available = false;
+  vault.available = available;
+  vault.hasKey = false;
   await tokens.migrateLegacyTokens();
   await tokens.setToken("another", "new-key");
   expect(JSON.parse(await readFile(file(), "utf8"))).toEqual({});

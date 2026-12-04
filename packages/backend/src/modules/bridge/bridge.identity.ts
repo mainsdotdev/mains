@@ -458,7 +458,7 @@ export function createBridgeIdentity(options: BridgeIdentityOptions) {
     async signIn(input: BridgeSignInInput) { return exclusive(async () => {
       if (saved) throw new Error("Bridge sign-in is already active");
       if (typeof input.includeExisting !== "boolean") throw new Error("Choose whether to sync existing history");
-      if (!options.storage.isEncryptionAvailable()) throw new Error("Secure key storage is unavailable");
+      if (!await lifecycle.checked(() => options.storage.isEncryptionAvailable())) throw new Error("Secure key storage is unavailable");
       const nextHub = bridgeHubUrl(input.hubUrl), nextLabel = input.label?.trim() || hostname();
       if (nextLabel.length > 128 || [...nextLabel].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)) throw new Error("Backend name is too long or invalid");
       lifecycle.beginLogin(); cancelLogin(); hub = nextHub; label = nextLabel;

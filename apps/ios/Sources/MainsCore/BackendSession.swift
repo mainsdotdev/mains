@@ -1001,6 +1001,7 @@ public final class BackendSession {
         guard let reference = RunFileReference(href, relativeTo: base), isConnected,
               let transport, let run = conversations.first(where: { $0.id == runID }) else { throw MainsError.server("This file link is not available.") }
         let owner = pairingOwner, current = generation
+        let canReadLinkedMarkdown = run.mode != "developer" || (run.providerId == MobileProvider.antigravity.rawValue && run.isReplica != true)
         var offset = 0, matches: [RunOutput] = []
         for _ in 0..<128 {
             let page = try await listOutputs(runID, offset: offset)
@@ -1011,7 +1012,7 @@ public final class BackendSession {
             guard matches.count <= 1 else { throw MainsError.server("More than one output has this name. Choose the file in Outputs.") }
             guard let next = page.nextOffset else {
                 if let output = matches.first { return .output(output) }
-                guard run.mode != "developer", reference.isMarkdown else { throw MainsError.server("This file is not a downloadable output of this conversation.") }
+                guard canReadLinkedMarkdown, reference.isMarkdown else { throw MainsError.server("This file is not a downloadable output of this conversation.") }
                 let value = try await transport.invoke("runs:readTextFile", args: [.object(["runId": .string(runID), "filePath": .string(reference.path)])])
                 let document = try await value.decodeOffMain(RunLinkedMarkdown.self)
                 guard owner == pairingOwner, current == generation, self.transport === transport else { throw MainsError.changedBackend }

@@ -19,9 +19,9 @@ configureBackendRuntime({
   openExternal: async () => {},
   secretStorage: {
     format: "mns1-aes-gcm-v1",
-    isEncryptionAvailable: () => true,
-    encryptString: (value) => Buffer.from(value, "utf8"),
-    decryptString: (value) => value.toString("utf8"),
+    isEncryptionAvailable: async () => true,
+    encryptString: async (value) => Buffer.from(value, "utf8"),
+    decryptString: async (value) => value.toString("utf8"),
   },
   powerInhibitor: {
     start: () => {
@@ -47,8 +47,8 @@ vi.mock("electron", () => ({
     isPackaged: false,
   },
   safeStorage: {
-    isEncryptionAvailable: () => false,
-    encryptString: (s: string) => Buffer.from(s, "utf-8"),
-    decryptString: (b: Buffer) => b.toString("utf-8"),
+    isAsyncEncryptionAvailable: async () => false,
+    encryptStringAsync: async (s: string) => Buffer.from(s, "utf-8"),
+    decryptStringAsync: async (b: Buffer) => ({ result: b.toString("utf-8"), shouldReEncrypt: false }),
   },
 }));

@@ -24,6 +24,7 @@ interface SidebarContentProps {
   onArchiveWorkspace?: (workspaceId: string) => void;
   /** The chat list filters itself; the workspace list arrives pre-filtered. */
   searchQuery: string;
+  onAddProject: () => void;
   onNewChatInCollection: (collectionId: string) => void;
   onCreateCollection: () => void;
   /** Opens the clone dialog for a repository that exists only on another device. */
@@ -41,6 +42,7 @@ export function SidebarContent({
   onDeleteWorkspace,
   onArchiveWorkspace,
   searchQuery,
+  onAddProject,
   onNewChatInCollection,
   onCreateCollection,
   onCloneRepository,
@@ -64,7 +66,7 @@ export function SidebarContent({
           />
         ) : showProjectChats ? (
           <DeveloperChatList workspaces={workspaces} isLoadingWorkspaces={isLoadingWorkspaces} gitStateByWorkspaceId={gitStateByWorkspaceId}
-            searchQuery={searchQuery} pendingClones={pendingClones} onCancelClone={onCancelClone}
+            searchQuery={searchQuery} onAddProject={onAddProject} pendingClones={pendingClones} onCancelClone={onCancelClone}
             onRetryClone={onRetryClone} onDismissClone={onDismissClone} />
         ) : (
           <WorkspacesList

@@ -174,7 +174,8 @@ describe("Bridge identity from before the membership log", () => {
     const dir = await mkdtemp(join(tmpdir(), "mains-superseded-")); dirs.push(dir);
     const storage = createNodeBackendRuntime({ dataDir: dir, appVersion: "test" }).secretStorage;
     await mkdir(join(dir, "bridge"), { recursive: true });
-    await writeFile(join(dir, "bridge", "identity.json"), JSON.stringify({ v: version, format: storage.format, sealed: storage.encryptString("{}").toString("base64") }));
+    const sealed = await storage.encryptString("{}");
+    await writeFile(join(dir, "bridge", "identity.json"), JSON.stringify({ v: version, format: storage.format, sealed: sealed.toString("base64") }));
     const client = createBridgeIdentity({ backendId: "local", dataDir: dir, storage, kind: "node", openExternal: vi.fn(), ready: vi.fn(), changed: vi.fn(), approval: vi.fn(), revoked: vi.fn(), accountFence });
     clients.push(client); await client.start();
     expect(client.status()).toMatchObject({ state: "signed-out", accountId: null, error: expect.stringMatching(/reset/) });

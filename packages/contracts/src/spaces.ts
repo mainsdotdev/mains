@@ -4,3 +4,9 @@ export type SeededSpaceId = (typeof SEEDED_SPACE_IDS)[number];
 export function isSeededSpaceId(id: string): id is SeededSpaceId {
   return (SEEDED_SPACE_IDS as readonly string[]).includes(id);
 }
+
+export interface OnboardingSpaceSelection {
+  providerSpaces: Partial<Record<SeededSpaceId, string>>;
+  enableWorktrees: boolean;
+  notifyOnRunComplete: boolean;
+}

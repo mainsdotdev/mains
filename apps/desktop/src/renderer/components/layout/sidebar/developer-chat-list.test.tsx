@@ -81,16 +81,27 @@ function setup(searchQuery = "") {
     const location = useLocation();
     return <output aria-label="Location">{location.pathname}{location.search}</output>;
   }
+  const onAddProject = vi.fn();
   const view = (workspaces: Workspace[]) => <Provider store={store}><MemoryRouter initialEntries={["/code/local"]}>
     <DeveloperChatList workspaces={workspaces} gitStateByWorkspaceId={gitStates} searchQuery={searchQuery}
-      pendingClones={[]} onCancelClone={vi.fn()} onRetryClone={vi.fn()} onDismissClone={vi.fn()} />
+      onAddProject={onAddProject} pendingClones={[]} onCancelClone={vi.fn()} onRetryClone={vi.fn()} onDismissClone={vi.fn()} />
     <Location />
   </MemoryRouter></Provider>;
   const { rerender } = render(view([local, worktree]));
-  return { store, updateWorkspaces: (workspaces: Workspace[]) => rerender(view(workspaces)) };
+  return { store, onAddProject, updateWorkspaces: (workspaces: Workspace[]) => rerender(view(workspaces)) };
 }
 
 describe("developer project chat sidebar", () => {
+  it("offers Add project before the sidebar view control", () => {
+    const { onAddProject } = setup();
+    const addProject = screen.getByRole("button", { name: "Add project" });
+    const sidebarView = screen.getByRole("button", { name: "Sidebar view" });
+    expect(addProject.compareDocumentPosition(sidebarView) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(addProject);
+    expect(onAddProject).toHaveBeenCalledOnce();
+  });
+
   it("shows section members once and opens an older chat in its own workspace", () => {
     const section = { id: "fixes", name: "Fixes" };
     state.sections = [section];

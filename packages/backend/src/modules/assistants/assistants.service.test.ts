@@ -457,7 +457,7 @@ describe("scheduled assistant routines", () => {
         });
         vi.spyOn(globalThis, "fetch").mockImplementation(request);
         assistantWork.start();
-        expect(pulseWebhookService.settings(pulse.id)).toMatchObject({ available: true, webhook: null });
+        expect(await pulseWebhookService.settings(pulse.id)).toMatchObject({ available: true, webhook: null });
         await expect(pulseWebhookService.sendTestEvent(pulse.id)).rejects.toThrow("Register the webhook");
         const [normalSettings, mateSettings] = await Promise.all([pulseWebhookService.configure(pulse.id, true), pulseWebhookService.configure(mateRoutine.id, true)]);
         expect(normalSettings.webhook).toMatchObject({ url: expect.stringMatching(/^https:\/\/hooks\.example\.test\/hooks\/pulse\//), secret: expect.stringMatching(/^[\w-]{43}$/), registered: true });
@@ -469,12 +469,12 @@ describe("scheduled assistant routines", () => {
         expect(new Set(deviceHeaders).size).toBe(1);
         expect(deviceHeaders).not.toContain(`Bearer ${normalSettings.webhook?.secret}`);
         expect(deviceHeaders).not.toContain(`Bearer ${mateSettings.webhook?.secret}`);
-        await vi.waitFor(() => {
-            expect(pulseWebhookService.settings(pulse.id).lastDelivery?.status).toBe("started");
-            expect(pulseWebhookService.settings(mateRoutine.id).lastDelivery?.status).toBe("started");
+        await vi.waitFor(async () => {
+            expect((await pulseWebhookService.settings(pulse.id)).lastDelivery?.status).toBe("started");
+            expect((await pulseWebhookService.settings(mateRoutine.id)).lastDelivery?.status).toBe("started");
         }, { timeout: 5_000 });
-        const pulseRun = pulseWebhookService.settings(pulse.id).lastDelivery!.runId!;
-        const mateRun = pulseWebhookService.settings(mateRoutine.id).lastDelivery!.runId!;
+        const pulseRun = (await pulseWebhookService.settings(pulse.id)).lastDelivery!.runId!;
+        const mateRun = (await pulseWebhookService.settings(mateRoutine.id)).lastDelivery!.runId!;
         await Promise.all([settled(pulseRun), settled(mateRun)]);
         expect(pulseService.getById(pulse.id)?.nextRunAt).toEqual(pulse.nextRunAt);
         expect(pulseService.getById(mateRoutine.id)?.nextRunAt).toBeNull();
@@ -492,18 +492,18 @@ describe("scheduled assistant routines", () => {
         expect(driver.calls.createSession.filter((call) => [pulseRun, mateRun].includes(call.runId))).toHaveLength(2);
         expect(assistantsRepo.assignments("default").filter((item) => item.toAssistantId === mate.id)).toHaveLength(1);
 
-        const external = pulseWebhookService.settings(pulse.id).recentDeliveries![0];
+        const external = (await pulseWebhookService.settings(pulse.id)).recentDeliveries![0];
         const hookId = new URL(normalSettings.webhook!.url).pathname.split("/").at(-1)!;
         db.insert(pulseWebhookReceipts).values(Array.from({ length: 10 }, (_, offset) => ({
             id: `older-${offset}`, hookId, status: "skipped" as const, receivedAt: external.receivedAt - offset - 1,
         }))).run();
         const { deliveryId } = await pulseWebhookService.sendTestEvent(pulse.id);
-        await vi.waitFor(() => expect(pulseWebhookService.settings(pulse.id).recentDeliveries?.[0])
+        await vi.waitFor(async () => expect((await pulseWebhookService.settings(pulse.id)).recentDeliveries?.[0])
             .toMatchObject({ id: deliveryId, status: "started", runId: expect.any(String) }), { timeout: 5_000 });
-        const history = pulseWebhookService.settings(pulse.id).recentDeliveries!;
+        const history = (await pulseWebhookService.settings(pulse.id)).recentDeliveries!;
         expect(history).toHaveLength(10);
         expect(history.slice(1).map(({ id }) => id)).toEqual([external.id, ...Array.from({ length: 8 }, (_, offset) => `older-${offset}`)]);
-        expect(pulseWebhookService.settings(mateRoutine.id).recentDeliveries).toHaveLength(1);
+        expect((await pulseWebhookService.settings(mateRoutine.id)).recentDeliveries).toHaveLength(1);
         const testRun = history[0].runId!;
         await settled(testRun);
         expect(driver.calls.createSession.find((call) => call.runId === testRun)?.context).toEqual(expect.arrayContaining([
@@ -511,7 +511,7 @@ describe("scheduled assistant routines", () => {
         ]));
         expect(pulseService.getById(pulse.id)?.nextRunAt).toEqual(pulse.nextRunAt);
         pulseService.toggle(pulse.id, false);
-        expect(pulseWebhookService.settings(pulse.id).canSendTest).toBe(false);
+        expect((await pulseWebhookService.settings(pulse.id)).canSendTest).toBe(false);
         await expect(pulseWebhookService.sendTestEvent(pulse.id)).rejects.toThrow("Resume the automation");
         expect(request.mock.calls.filter(([url]) => new URL(String(url)).pathname.startsWith("/hooks/pulse/"))).toHaveLength(1);
     }, 15_000);
@@ -530,7 +530,7 @@ describe("scheduled assistant routines", () => {
         });
         vi.spyOn(globalThis, "fetch").mockImplementation(request);
         vi.stubEnv("MAINS_WEBHOOK_RELAY_URL", "https://hooks.example.test");
-        expect(pulseWebhookService.settings(pulse.id).webhook?.registered).toBe(false);
+        expect((await pulseWebhookService.settings(pulse.id)).webhook?.registered).toBe(false);
         const first = await pulseWebhookService.configure(pulse.id, true);
         expect(first.webhook).toEqual({ url: `https://hooks.example.test/hooks/pulse/${hookId}`, secret, registered: true });
         vi.stubEnv("MAINS_WEBHOOK_RELAY_URL", "https://self-hosted.example.test");

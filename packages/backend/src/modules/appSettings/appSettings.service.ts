@@ -1,6 +1,6 @@
 import { ACCOUNT_ID, SETTINGS_ID } from "./appSettings.constants";
 import { appSettingsRepo } from "./appSettings.repo";
-import { sanitizeAppSettingsPatch } from "./appSettings.validation";
+import { sanitizeAppSettingsPatch, validateOnboardingSelection } from "./appSettings.validation";
 import type { AppSettingsRecord } from "./appSettings.dto";
 import type { AtlasAutoTagging } from "@mains/contracts/atlas";
 
@@ -28,6 +28,12 @@ export const appSettingsService = {
 
   async getSettings(): Promise<AppSettingsRecord> {
     return this.ensureSettings();
+  },
+
+  async completeOnboarding(input: unknown) {
+    const selection = validateOnboardingSelection(input);
+    await this.ensureSettings();
+    return appSettingsRepo.completeOnboarding(SETTINGS_ID, selection);
   },
 
   /**

@@ -72,6 +72,7 @@ let mateArchived = false;
 let contextDelayMs = 0, contextInvalidRows = false;
 let forkBehavior = null;
 let fileDeliveryFixture = false;
+const fixtureAntigravityPlan = 'C:/Users/test/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-000000000001/implementation_plan.md';
 let pagedHistory = false;
 let disjointHistory = false;
 let artifacts, runs, nextID, spaces, tools;
@@ -410,7 +411,9 @@ const server = http.createServer(async (request, response) => {
   if (request.method === 'POST' && request.url === '/test/files') {
     const body = JSON.parse(Buffer.concat(parts).toString() || '{}');
     fileDeliveryFixture = true;
-    runs.find(run => run.id === 'fixture-run').mode = body.mode === 'developer' ? 'developer' : 'chat';
+    const run = runs.find(run => run.id === 'fixture-run');
+    run.mode = body.mode === 'developer' ? 'developer' : 'chat';
+    run.providerId = body.providerId === 'antigravity' ? 'antigravity' : 'codex';
     response.end('{}'); return;
   }
   if (request.method === 'POST' && request.url === '/test/fork') {
@@ -649,7 +652,12 @@ wss.on('connection', socket => {
         }
         case CHANNELS.runs.readTextFile: {
           const input = args[0], run = runs.find(run => run.id === input.runId);
-          if (!fileDeliveryFixture || !run || run.mode === 'developer' || input.filePath !== 'docs/notes.md') throw new Error('Markdown file unavailable');
+          if (!fileDeliveryFixture || !run) throw new Error('Markdown file unavailable');
+          if (run.mode === 'developer' && run.providerId === 'antigravity' && input.filePath === fixtureAntigravityPlan) {
+            result = { fileName: 'implementation_plan.md', relativePath: 'implementation_plan.md', content: '# Implementation plan' };
+            break;
+          }
+          if (run.mode === 'developer' || input.filePath !== 'docs/notes.md') throw new Error('Markdown file unavailable');
           result = { fileName: 'notes.md', relativePath: 'docs/notes.md', content: '# Notes\n\nA run-local file with $x^2$ and [a PDF](report.pdf).' }; break;
         }
         case CHANNELS.backend.describe:

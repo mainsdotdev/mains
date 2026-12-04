@@ -43,7 +43,7 @@ describe("Bridge identity vault", () => {
   });
   it.each([1, 2])("sets aside a vault %i identity from before the membership log, whose account the hub reset, instead of failing to start", async (version) => {
     const f = await fixture();
-    const sealed = f.storage.encryptString(JSON.stringify({ ...f.identity, v: version, membership: undefined }));
+    const sealed = await f.storage.encryptString(JSON.stringify({ ...f.identity, v: version, membership: undefined }));
     await mkdir(join(f.dir, "bridge"), { recursive: true });
     await writeFile(f.file, JSON.stringify({ v: version, format: f.storage.format, sealed: sealed.toString("base64") }));
     const vault = createBridgeIdentityStorage(f.dir, f.storage);
@@ -95,7 +95,7 @@ describe("Bridge identity vault", () => {
   it("fails closed for unavailable secure storage, wrong storage keys, corruption and format mismatches", async () => {
     const f = await fixture(), other = await fixture(); await f.vault.write(f.identity);
     await expect(createBridgeIdentityStorage(f.dir, other.storage).read()).rejects.toThrow();
-    const unavailable = { ...f.storage, isEncryptionAvailable: () => false };
+    const unavailable = { ...f.storage, isEncryptionAvailable: async () => false };
     await expect(createBridgeIdentityStorage(f.dir, unavailable).write(f.identity)).rejects.toThrow("Secure key storage");
     const raw = JSON.parse(await readFile(f.file, "utf8")); raw.format = "plaintext";
     await writeFile(f.file, JSON.stringify(raw)); await expect(f.vault.read()).rejects.toThrow("unsupported storage format");

@@ -16,9 +16,9 @@ export type SecretStorageFormat =
 export interface SecretStorageAdapter {
   /** Stable identifier persisted beside each encrypted credential blob. */
   readonly format: SecretStorageFormat;
-  isEncryptionAvailable(): boolean;
-  encryptString(value: string): Buffer;
-  decryptString(value: Buffer): string;
+  isEncryptionAvailable(): Promise<boolean>;
+  encryptString(value: string): Promise<Buffer>;
+  decryptString(value: Buffer): Promise<string>;
 }
 
 export interface PowerInhibitorAdapter {

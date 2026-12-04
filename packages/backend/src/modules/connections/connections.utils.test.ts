@@ -7,9 +7,9 @@ const { safeStorageMock } = vi.hoisted(() => ({
     format: "electron-safe-storage-v1" as const,
     // Default to available (matches a healthy macOS / Keychain install).
     // Individual tests flip this to false to exercise the fail-closed path (B3).
-    isEncryptionAvailable: vi.fn(() => true),
-    encryptString: (s: string) => Buffer.from(s),
-    decryptString: (b: Buffer) => b.toString(),
+    isEncryptionAvailable: vi.fn(async () => true),
+    encryptString: async (s: string) => Buffer.from(s),
+    decryptString: async (b: Buffer) => b.toString(),
   },
 }));
 
@@ -85,30 +85,30 @@ describe("parseResourceMetadata", () => {
 // Crypto / provider-secret helpers (moved from connectionCredentials.utils)
 // ─────────────────────────────────────────────────────────────
 describe("encryptSecrets / decryptSecrets", () => {
-  it("round-trips a secrets map", () => {
+  it("round-trips a secrets map", async () => {
     const secrets = { token: "gh_abc123", apiKey: "key-xyz" };
-    const encrypted = encryptSecrets(secrets);
+    const encrypted = await encryptSecrets(secrets);
     expect(encrypted).toBeInstanceOf(Buffer);
 
-    const decrypted = decryptSecrets(encrypted);
+    const decrypted = await decryptSecrets(encrypted);
     expect(decrypted).toEqual(secrets);
   });
 
-  it("handles single-field secrets", () => {
+  it("handles single-field secrets", async () => {
     const secrets = { token: "test-token" };
-    const result = decryptSecrets(encryptSecrets(secrets));
+    const result = await decryptSecrets(await encryptSecrets(secrets));
     expect(result).toEqual(secrets);
   });
 
-  it("handles empty secrets", () => {
+  it("handles empty secrets", async () => {
     const secrets = {};
-    const result = decryptSecrets(encryptSecrets(secrets));
+    const result = await decryptSecrets(await encryptSecrets(secrets));
     expect(result).toEqual(secrets);
   });
 
-  it("fails closed when secure storage is unavailable (B3)", () => {
-    safeStorageMock.isEncryptionAvailable.mockReturnValueOnce(false);
-    expect(() => encryptSecrets({ token: "x" })).toThrow(/unavailable/i);
+  it("fails closed when secure storage is unavailable (B3)", async () => {
+    safeStorageMock.isEncryptionAvailable.mockResolvedValueOnce(false);
+    await expect(encryptSecrets({ token: "x" })).rejects.toThrow(/unavailable/i);
   });
 });
 

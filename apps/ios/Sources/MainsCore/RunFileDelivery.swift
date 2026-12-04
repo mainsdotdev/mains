@@ -62,6 +62,7 @@ public struct RunFileReference: Equatable, Sendable {
         if value.lowercased().hasPrefix("file:") {
             guard let url = URL(string: href), url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost" else { return nil }
             value = url.path
+            if value.range(of: #"^/[a-zA-Z]:/"#, options: .regularExpression) != nil { value.removeFirst() }
         } else if value.range(of: #"^[a-zA-Z][a-zA-Z0-9+.-]*:"#, options: .regularExpression) != nil,
                   value.range(of: #"^[a-zA-Z]:[\\/]"#, options: .regularExpression) == nil { return nil }
         value = value.components(separatedBy: CharacterSet(charactersIn: "?#")).first ?? ""

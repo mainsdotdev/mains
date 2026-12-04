@@ -1,5 +1,7 @@
 import { baseApi } from "./baseApi";
 import { CHANNELS } from "../../../../shared/ipc-kit/channels";
+import type { OnboardingSpaceSelection } from "@mains/contracts/spaces";
+import type { Space } from "./spaceApi";
 
 export interface AppSettings {
   id: string;
@@ -48,12 +50,27 @@ export const appSettingsApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: ["AppSettings"],
     }),
+
+    completeOnboarding: builder.mutation<
+      { settings: AppSettings; spaceVisibility: Pick<Space, "id" | "isArchived">[] },
+      OnboardingSpaceSelection
+    >({
+      query: (selection) => ({
+        handler: CHANNELS.appSettings.completeOnboarding,
+        args: [selection],
+      }),
+      invalidatesTags: ["AppSettings", "Spaces"],
+    }),
   }),
   overrideExisting: false,
 });
 
-export const { useGetAppSettingsQuery, useLazyGetAppSettingsQuery, useUpdateAppSettingsMutation } =
-  appSettingsApi;
+export const {
+  useGetAppSettingsQuery,
+  useLazyGetAppSettingsQuery,
+  useUpdateAppSettingsMutation,
+  useCompleteOnboardingMutation,
+} = appSettingsApi;
 
 // ─────────────────────────────────────────────────────────────
 // Typed wrappers — preserve the per-field hook surface so

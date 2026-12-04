@@ -33,16 +33,18 @@ export interface BridgeSavedIdentity {
   activationPending: boolean;
 }
 function protectedStorage<T>(file: string, storage: SecretStorageAdapter, version: number) {
-  function available() { if (!storage.isEncryptionAvailable()) throw new Error("Secure key storage is unavailable; Bridge cannot save its keys"); }
+  async function requireAvailable() {
+    if (!await storage.isEncryptionAvailable()) throw new Error("Secure key storage is unavailable; Bridge cannot save its keys");
+  }
   return {
     async read(): Promise<T | null> {
       let content: string;
       try { content = await fs.readFile(file, "utf8"); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
-      available();
+      await requireAvailable();
       try {
         const envelope = JSON.parse(content);
         if (envelope.v !== version || envelope.format !== storage.format || typeof envelope.sealed !== "string") throw new Error("Bridge keys use an unsupported storage format");
-        const value = JSON.parse(storage.decryptString(Buffer.from(envelope.sealed, "base64")));
+        const value = JSON.parse(await storage.decryptString(Buffer.from(envelope.sealed, "base64")));
         if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid protected Bridge key storage");
         return value;
       } catch (error) { throw new Error(error instanceof Error ? error.message : "Invalid protected Bridge key storage"); }
@@ -55,10 +57,10 @@ function protectedStorage<T>(file: string, storage: SecretStorageAdapter, versio
     /** Kept beside the original name, never deleted, so its contents can still be inspected. */
     async setAside(reason: string) { await fs.rename(file, `${file}.${reason}-${Date.now()}-${randomUUID()}`); },
     async write(value: T): Promise<void> {
-      available();
+      await requireAvailable();
       await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
       const temp = `${file}.${randomUUID()}.tmp`;
-      const sealed = storage.encryptString(JSON.stringify(value));
+      const sealed = await storage.encryptString(JSON.stringify(value));
       try {
         const handle = await fs.open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
         try { await handle.writeFile(JSON.stringify({ v: version, format: storage.format, sealed: sealed.toString("base64") })); await handle.sync(); }
