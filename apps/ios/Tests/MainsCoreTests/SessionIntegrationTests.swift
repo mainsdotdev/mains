@@ -92,6 +92,19 @@ func eventually(_ condition: () -> Bool, seconds: Int = 10) async throws {
 
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["MAINS_TEST_BACKEND"] != nil))
 struct SessionIntegrationTests {
+    @Test @MainActor func pairedClientAdvertisesAntigravitySupport() async throws {
+        let session = BackendSession(storage: MemoryStorage())
+        await session.restore()
+        session.setActive(true)
+        defer { session.setActive(false) }
+        let endpoint = ProcessInfo.processInfo.environment["MAINS_TEST_BACKEND"]!
+        let encoded = endpoint.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+        try await session.pair(PairingLink("mains://pair#code=ios-test-antigravity&endpoint=\(encoded)"), deviceName: "Test iPhone")
+        try await eventually { session.isConnected }
+        let space = try #require(session.spaces.first { $0.providerId == "antigravity" })
+        #expect(space.name == "Antigravity" && space.mode == "developer" && space.icon == "icon:gemini")
+    }
+
     @Test @MainActor func largeSyncLoadsFullWindowOverWebSocket() async throws {
         let session = BackendSession(storage: MemoryStorage())
         await session.restore()

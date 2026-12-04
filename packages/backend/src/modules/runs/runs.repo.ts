@@ -1,7 +1,7 @@
 import { getLocalBackendId } from "../../db/backend-identity";
 import { ownedHere, ownershipOf } from "../bridge";
 import { randomUUID } from "crypto";
-import { eq, desc, and, or, sql, asc, gt, gte, lt, inArray, isNull, isNotNull, getTableColumns } from "drizzle-orm";
+import { eq, ne, desc, and, or, sql, asc, gt, gte, lt, inArray, isNull, isNotNull, getTableColumns } from "drizzle-orm";
 import { getDb } from "../../db/client";
 import { safeJsonParse } from "../../db/utils";
 import type { ReadRunHistoryContentPayload, ReadRunHistoryPayload, RunHistoryContentPage, RunHistoryCursor } from "@mains/contracts/runs";
@@ -283,12 +283,11 @@ export const runsRepo = {
   // ─────────────────────────────────────────────────────────────
   // Run Operations
   // ─────────────────────────────────────────────────────────────
-  async findAllRuns(limit = 100, includeArchived = false): Promise<RunResponse[]> {
-    const db = getDb();
-    const query = db.select().from(runs);
-    const rows = includeArchived
-      ? await query.orderBy(desc(runs.createdAt)).limit(limit)
-      : await query.where(eq(runs.isArchived, false)).orderBy(desc(runs.createdAt)).limit(limit);
+  async findAllRuns(limit = 100, includeArchived = false, hiddenProviderId?: string): Promise<RunResponse[]> {
+    const rows = await getDb().select().from(runs).where(and(
+      includeArchived ? undefined : eq(runs.isArchived, false),
+      hiddenProviderId ? ne(runs.providerId, hiddenProviderId) : undefined,
+    )).orderBy(desc(runs.createdAt)).limit(limit);
     return rows.map(mapRunRowToResponse);
   },
 
@@ -472,12 +471,14 @@ export const runsRepo = {
   async findRunsByWorkspace(
     workspaceId: string,
     options: WorkspaceRunListOptions & { includeArchived?: boolean } = {},
+    hiddenProviderId?: string,
   ): Promise<RunResponse[]> {
     const db = getDb();
     // Assistant execution may use this repo, while its conversation stays in the assistant surface.
     const conditions = [eq(runs.workspaceId, workspaceId), isNull(runs.assistantId)];
     if (!options.includeArchived) conditions.push(eq(runs.isArchived, false));
     if (options.providerId) conditions.push(eq(runs.providerId, options.providerId));
+    if (hiddenProviderId) conditions.push(ne(runs.providerId, hiddenProviderId));
     if (options.mode) conditions.push(eq(runs.mode, options.mode));
     const scope = and(...conditions);
     const limit = options.limit ?? 100;

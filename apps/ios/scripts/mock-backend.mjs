@@ -4,7 +4,7 @@ import http from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { createRequire, stripTypeScriptTypes } from 'node:module';
 import { readFile } from 'node:fs/promises';
-import { encodeWsMessage, decodeWsMessage, WS_PROTOCOL_VERSION } from '../../../packages/contracts/src/ws-protocol.ts';
+import { encodeWsMessage, decodeWsMessage, parseProtocolHeader, WS_ANTIGRAVITY_SUBPROTOCOL, WS_PROTOCOL_VERSION } from '../../../packages/contracts/src/ws-protocol.ts';
 import { CHANNELS } from '../../../packages/contracts/src/channels.ts';
 import { atlasFixture, resetAtlasFixture } from './mock-atlas.mjs';
 import { historyWindow, compareHistoryCursors } from '../../../packages/contracts/src/run-history.ts';
@@ -523,12 +523,15 @@ const server = http.createServer(async (request, response) => {
   }
   if (request.method === 'POST' && request.url === '/pair') {
     const body = JSON.parse(Buffer.concat(parts).toString());
-    if (!['ios-test', 'ios-test-chat', 'ios-test-home', 'ios-test-home-cards', 'ios-test-claude-home-cards', 'ios-test-design', 'ios-test-workspace', 'ios-test-media', 'ios-test-paging', 'ios-test-paging-disjoint', 'ios-test-archived-mate', 'ios-test-restore-mate', 'ios-test-mate-info', 'ios-test-mate-consent', 'ios-test-mate-team', 'ios-test-mate-request', 'ios-test-mate-scroll', 'ios-test-mate-voice', 'ios-test-mate-pinning', 'ios-test-mate-skills', 'ios-test-reply-interrupted', 'ios-test-goal-controls', 'ios-test-live-spacing', 'ios-test-empty-conversation', 'ios-test-large-sync'].includes(body.code) || body.platform !== 'ios' || !body.deviceName) {
+    if (!['ios-test', 'ios-test-antigravity', 'ios-test-chat', 'ios-test-home', 'ios-test-home-cards', 'ios-test-claude-home-cards', 'ios-test-design', 'ios-test-workspace', 'ios-test-media', 'ios-test-paging', 'ios-test-paging-disjoint', 'ios-test-archived-mate', 'ios-test-restore-mate', 'ios-test-mate-info', 'ios-test-mate-consent', 'ios-test-mate-team', 'ios-test-mate-request', 'ios-test-mate-scroll', 'ios-test-mate-voice', 'ios-test-mate-pinning', 'ios-test-mate-skills', 'ios-test-reply-interrupted', 'ios-test-goal-controls', 'ios-test-live-spacing', 'ios-test-empty-conversation', 'ios-test-large-sync'].includes(body.code) || body.platform !== 'ios' || !body.deviceName) {
       response.writeHead(403); response.end(JSON.stringify({ error: 'Invalid pairing code' })); return;
     }
     const paging = body.code.startsWith('ios-test-paging');
     reset(body.code === 'ios-test-chat' || paging, ['ios-test-home', 'ios-test-home-cards', 'ios-test-claude-home-cards'].includes(body.code), body.code === 'ios-test-design', body.code === 'ios-test-workspace', body.code === 'ios-test-media', paging, body.code === 'ios-test-paging-disjoint');
     goalControlsFixture = body.code === 'ios-test-goal-controls';
+    if (body.code === 'ios-test-antigravity') {
+      spaces.push({ id: 'antigravity', name: 'Antigravity', providerId: 'antigravity', mode: 'developer', icon: 'icon:gemini', sortOrder: 5 });
+    }
     if (body.code === 'ios-test-home-cards') descriptor.capabilities.push('mobileHomeCards', 'managedHomeCardFeed');
     if (body.code === 'ios-test-claude-home-cards') {
       descriptor.capabilities.push('mobileHomeCards', 'managedHomeCardFeed', 'managedClaudeHomeCards');
@@ -622,7 +625,8 @@ server.on('upgrade', (request, socket, head) => {
   }
   wss.handleUpgrade(request, socket, head, ws => wss.emit('connection', ws, request));
 });
-wss.on('connection', socket => {
+wss.on('connection', (socket, request) => {
+  const supportsAntigravity = parseProtocolHeader(request.headers['sec-websocket-protocol']).includes(WS_ANTIGRAVITY_SUBPROTOCOL);
   connections.add(socket);
   socket.on('close', () => connections.delete(socket));
   socket.on('message', data => {
@@ -1010,7 +1014,9 @@ wss.on('connection', socket => {
             later(delay, () => { if (socket.readyState === WebSocket.OPEN) socket.send(captured); }); return;
           }
           result = [...runs].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, args[0] ?? 100); break;
-        case CHANNELS.space.getAll: result = { spaces }; break;
+        case CHANNELS.space.getAll:
+          result = { spaces: supportsAntigravity ? spaces : spaces.filter(space => space.providerId !== 'antigravity') };
+          break;
         case CHANNELS.space.update: {
           if (!commandId) throw new Error('Missing command identity');
           const space = spaces.find(s => s.id === args[0]);

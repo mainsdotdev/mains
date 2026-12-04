@@ -49,7 +49,9 @@ export function registerProvidersIpc(): void {
   ipcMain.handle(CHANNELS.providers.getEnabled, async (ctx: IpcInvokeContext) => {
     try {
       const list = await providersService.getEnabled();
-      return ok(ctx?.deviceId ? list.map(providerForPairedDevice) : list);
+      return ok(ctx?.deviceId
+        ? list.filter((provider) => provider.id !== ctx.hiddenProviderId).map(providerForPairedDevice)
+        : list);
     } catch (error) {
       return fail(error instanceof Error ? error.message : "Failed to list providers");
     }

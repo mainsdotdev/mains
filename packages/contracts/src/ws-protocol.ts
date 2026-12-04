@@ -62,6 +62,8 @@ export type WsMessage = WsClientMessage | WsServerMessage;
 
 /** Base subprotocol both sides advertise (also the one the server echoes back). */
 export const WS_SUBPROTOCOL = "mains.v1";
+/** Offered by iOS clients with Antigravity support. The server still echoes mains.v1. */
+export const WS_ANTIGRAVITY_SUBPROTOCOL = "mains.provider.antigravity";
 /**
  * Version of the invoke/response/event framing plus the channel payload shapes a
  * client may rely on. Reported by `backend:describe`; bump on a breaking change

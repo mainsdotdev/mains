@@ -65,9 +65,9 @@ export function registerRunsIpc(): void {
     return { queues: runQueueProjections.read(runId) };
   }));
   openUserDecisions();
-  const getHistory = handle((payload: ReadRunHistoryPayload) => runsService.getHistoryPage(payload));
+  const getHistory = handle((payload: ReadRunHistoryPayload, hiddenProviderId?: string) => runsService.getHistoryPage(payload, hiddenProviderId));
   ipcMain.handle(CHANNELS.runs.getHistory, (ctx: IpcInvokeContext, payload: ReadRunHistoryPayload) =>
-    getHistory(ctx, ctx?.deviceId ? { ...payload, profile: "mobile" } : payload));
+    getHistory(ctx, ctx?.deviceId ? { ...payload, profile: "mobile" } : payload, ctx?.hiddenProviderId));
   ipcMain.handle(CHANNELS.runs.readHistoryContent, handle((payload: ReadRunHistoryContentPayload) => runsService.readHistoryContent(payload)));
   ipcMain.handle(CHANNELS.runs.listOutputs, handle((payload: ListRunOutputsPayload) => runsService.listOutputs(payload)));
   ipcMain.handle(CHANNELS.runs.readOutputFile, handle((payload: ReadRunOutputPayload) => runsService.readOutputFile(payload)));
@@ -79,20 +79,20 @@ export function registerRunsIpc(): void {
   ipcMain.handle(CHANNELS.runs.stopRealtime, (ctx: IpcInvokeContext, payload: RunRealtimeStopPayload) =>
     handle(() => runsService.stopRealtime(payload, ctx?.deviceId))(ctx));
   // Runs
-  const getAll = handle((limit?: number) => runsService.getAllRuns(limit));
+  const getAll = handle((limit?: number, hiddenProviderId?: string) => runsService.getAllRuns(limit, hiddenProviderId));
   ipcMain.handle(CHANNELS.runs.getAll, async (ctx: IpcInvokeContext, limit?: number) => {
-    const result = await getAll(ctx, ctx?.deviceId ? Math.min(Math.max(limit ?? 100, 1), 100) : limit);
+    const result = await getAll(ctx, ctx?.deviceId ? Math.min(Math.max(limit ?? 100, 1), 100) : limit, ctx?.hiddenProviderId);
     return ctx?.deviceId && result.success ? ok(result.data.map(runForPairedDevice)) : result;
   });
 
   ipcMain.handle(
     CHANNELS.runs.listArchived,
-    handle(() => runsService.listArchivedRuns()),
+    (ctx: IpcInvokeContext) => handle(() => runsService.listArchivedRuns(ctx?.hiddenProviderId))(ctx),
   );
 
-  const listActive = handle(() => runsService.listActiveRuns());
+  const listActive = handle((hiddenProviderId?: string) => runsService.listActiveRuns(hiddenProviderId));
   ipcMain.handle(CHANNELS.runs.listActive, async (ctx: IpcInvokeContext) => {
-    const result = await listActive(ctx);
+    const result = await listActive(ctx, ctx?.hiddenProviderId);
     return ctx?.deviceId && result.success ? ok(result.data.map(runForPairedDevice)) : result;
   });
 
@@ -113,9 +113,9 @@ export function registerRunsIpc(): void {
 
   ipcMain.handle(
     CHANNELS.runs.listRecent,
-    handle((options: RunExperienceOptions) =>
-      runsService.listRecentRuns(options),
-    ),
+    (ctx: IpcInvokeContext, options: RunExperienceOptions) => handle(() =>
+      ctx?.hiddenProviderId && options?.providerId === ctx.hiddenProviderId ? [] : runsService.listRecentRuns(options),
+    )(ctx),
   );
   ipcMain.handle(CHANNELS.runs.listPinned,
     handle(async () => (await runsService.listPinnedChats()).map(runForPairedDevice)));
@@ -126,9 +126,9 @@ export function registerRunsIpc(): void {
   ipcMain.handle(CHANNELS.runs.deleteChatSection, handle(chatSectionsService.delete));
   ipcMain.handle(CHANNELS.runs.setChatSection, handle(chatSectionsService.set));
 
-  const getById = handle((id: string) => runsService.getRunById(id));
+  const getById = handle((id: string, hiddenProviderId?: string) => runsService.getRunById(id, hiddenProviderId));
   ipcMain.handle(CHANNELS.runs.getById, async (ctx: IpcInvokeContext, id: string) => {
-    const result = await getById(ctx, id);
+    const result = await getById(ctx, id, ctx?.hiddenProviderId);
     return ctx?.deviceId && result.success && result.data ? ok(runForPairedDevice(result.data)) : result;
   });
 
@@ -139,9 +139,9 @@ export function registerRunsIpc(): void {
 
   ipcMain.handle(
     CHANNELS.runs.getByWorkspace,
-    handle((workspaceId: string, options?: WorkspaceRunListOptions) =>
-      runsService.getRunsByWorkspace(workspaceId, options),
-    ),
+    (ctx: IpcInvokeContext, workspaceId: string, options?: WorkspaceRunListOptions) => handle(() =>
+      runsService.getRunsByWorkspace(workspaceId, options, ctx?.hiddenProviderId),
+    )(ctx),
   );
 
   ipcMain.handle(
@@ -223,12 +223,12 @@ export function registerRunsIpc(): void {
 
   ipcMain.handle(
     CHANNELS.runs.getDetails,
-    handle((runId: string) => runsService.getRunDetails(runId)),
+    (ctx: IpcInvokeContext, runId: string) => handle(() => runsService.getRunDetails(runId, ctx?.hiddenProviderId))(ctx),
   );
 
   ipcMain.handle(
     CHANNELS.runs.execute,
-    handle((payload: StartRunPayload) => runsService.executeRun(payload)),
+    (ctx: IpcInvokeContext, payload: StartRunPayload) => handle(() => runsService.executeRun(payload, ctx?.hiddenProviderId))(ctx),
   );
 
   ipcMain.handle(
@@ -238,17 +238,18 @@ export function registerRunsIpc(): void {
 
   ipcMain.handle(
     CHANNELS.runs.continue,
-    handle((payload: ContinueRunPayload) => runsService.continueRun(payload)),
+    (ctx: IpcInvokeContext, payload: ContinueRunPayload) => handle(() => runsService.continueRun(payload, ctx?.hiddenProviderId))(ctx),
   );
 
   ipcMain.handle(
     CHANNELS.runs.fork,
-    handle((payload: ForkRunPayload) => runsService.forkRun(payload)),
+    (ctx: IpcInvokeContext, payload: ForkRunPayload) => handle(() => runsService.forkRun(payload, ctx?.hiddenProviderId))(ctx),
   );
   ipcMain.handle(CHANNELS.runs.previewHandoff, handle((runId: string) => runsService.previewHandoff(runId)));
   ipcMain.handle(CHANNELS.runs.startHandoff, handle((payload: StartRunHandoffPayload) => runsService.startHandoff(payload)));
 
-  ipcMain.handle(CHANNELS.runs.steer, handle((payload: RunSteerPayload) => runsService.steerRun(payload)));
+  ipcMain.handle(CHANNELS.runs.steer, (ctx: IpcInvokeContext, payload: RunSteerPayload) =>
+    handle(() => runsService.steerRun(payload, ctx?.hiddenProviderId))(ctx));
   ipcMain.handle(CHANNELS.runs.inputStatus, handle((payload: RunInputStatusPayload) => runsService.getInputStatus(payload)));
   ipcMain.handle(CHANNELS.runs.decidePlan, handle((payload: PlanDecisionPayload) => runsService.decidePlan(payload)));
   ipcMain.handle(CHANNELS.runs.answerAsyncQuestions, handle((payload: AnswerAsyncQuestionsPayload) => runsService.answerAsyncQuestions(payload)));

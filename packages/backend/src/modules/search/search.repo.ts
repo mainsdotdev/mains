@@ -88,7 +88,7 @@ function bindings({ accountId, query, limit }: SearchRepoOptions) {
  * return only the fields the command menu needs to rank and navigate.
  */
 export const searchRepo = {
-  findConversations(options: SearchRepoOptions & { cursor?: ConversationSearchCursor }): ConversationMatchRow[] {
+  findConversations(options: SearchRepoOptions & { cursor?: ConversationSearchCursor; hiddenProviderId?: string }): ConversationMatchRow[] {
     const cursor = options.cursor;
     const ftsQuery = buildFtsQuery(options.query);
     const metadata = "CASE WHEN json_valid(a.metadata) THEN a.metadata ELSE '{}' END";
@@ -101,6 +101,7 @@ export const searchRepo = {
         FROM run_artifacts_fts JOIN run_artifacts a ON a.id = run_artifacts_fts.rowid
         JOIN runs r ON r.id = a.run_id
         WHERE run_artifacts_fts MATCH @ftsQuery AND @hasFts = 1 AND r.account_id = @accountId AND r.is_archived = 0
+          AND (@hiddenProviderId IS NULL OR r.provider_id <> @hiddenProviderId)
           AND a.kind IN ('user-prompt', 'report', 'result')
           AND coalesce(json_extract(${metadata}, '$.kind'), '') <> 'thinking'
           AND coalesce(json_extract(${metadata}, '$.source'), '') NOT IN ('agent_thinking_streaming', 'assistant.reasoning_delta')
@@ -123,12 +124,14 @@ export const searchRepo = {
         FROM runs r LEFT JOIN ranked_messages m ON m.runId = r.id AND m.messageRank = 1
         LEFT JOIN workspaces w ON w.id = r.workspace_id LEFT JOIN collections c ON c.id = r.collection_id
         WHERE r.account_id = @accountId AND r.is_archived = 0
+          AND (@hiddenProviderId IS NULL OR r.provider_id <> @hiddenProviderId)
           AND (r.title LIKE @contains ESCAPE '!' OR r.goal LIKE @contains ESCAPE '!' OR m.artifactId IS NOT NULL)
       ) SELECT * FROM candidates
       WHERE @hasCursor = 0 OR rank > @rank
         OR (rank = @rank AND (createdAt < @createdAt OR (createdAt = @createdAt AND id > @runId)))
       ORDER BY rank, createdAt DESC, id LIMIT @limit
-    `).all({ ...bindings(options), ftsQuery: ftsQuery ?? '"__mains_empty_query__"', hasFts: Number(!!ftsQuery),
+    `).all({ ...bindings(options), hiddenProviderId: options.hiddenProviderId ?? null,
+      ftsQuery: ftsQuery ?? '"__mains_empty_query__"', hasFts: Number(!!ftsQuery),
       hasCursor: Number(!!cursor), rank: cursor?.rank ?? 0, createdAt: cursor?.createdAt ?? 0, runId: cursor?.runId ?? "" }) as ConversationMatchRow[];
   },
   findWorkspaces(options: SearchRepoOptions): WorkspaceSearchRow[] {

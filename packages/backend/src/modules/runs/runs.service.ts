@@ -741,6 +741,12 @@ function assertRunCanRetire(runId: string): void {
   }
 }
 
+function assertProviderVisible(providerId: string, hiddenProviderId?: string): void {
+  if (hiddenProviderId && providerId === hiddenProviderId) {
+    throw new Error("Update Mains on your iPhone to use this provider.");
+  }
+}
+
 export const runsService = {
   previewHandoff: previewRunHandoff,
 
@@ -1400,12 +1406,12 @@ export const runsService = {
     await adapter.stopRealtime(run.id, payload.connectionId);
   },
   // ─── Run Operations ───
-  async getAllRuns(limit?: number): Promise<RunResponse[]> {
-    return runsRepo.findAllRuns(limit);
+  async getAllRuns(limit?: number, hiddenProviderId?: string): Promise<RunResponse[]> {
+    return runsRepo.findAllRuns(limit, false, hiddenProviderId);
   },
 
-  async listArchivedRuns(): Promise<ArchivedRunResponse[]> {
-    const archived = await runsRepo.findArchivedRuns();
+  async listArchivedRuns(hiddenProviderId?: string): Promise<ArchivedRunResponse[]> {
+    const archived = (await runsRepo.findArchivedRuns()).filter((run) => run.providerId !== hiddenProviderId);
     if (archived.length === 0) return [];
 
     const workspaceIds = [
@@ -1493,11 +1499,11 @@ export const runsService = {
    * offer the user a session that no longer exists. Queued runs have no session
    * yet by definition, so they pass on the row alone.
    */
-  async listActiveRuns(): Promise<ActiveRunResponse[]> {
+  async listActiveRuns(hiddenProviderId?: string): Promise<ActiveRunResponse[]> {
     const pending = await runsRepo.findPendingRuns();
     const live = pending.filter(
       (run) =>
-        run.status === "queued" || runSessionRegistry.get(run.id) !== undefined,
+        run.providerId !== hiddenProviderId && (run.status === "queued" || runSessionRegistry.get(run.id) !== undefined),
     );
     if (live.length === 0) return [];
 
@@ -1539,8 +1545,9 @@ export const runsService = {
     return runsRepo.findPinnedChats(ACCOUNT_ID, 100);
   },
 
-  async getRunById(id: string): Promise<RunResponse | null> {
-    return runsRepo.findRunById(id);
+  async getRunById(id: string, hiddenProviderId?: string): Promise<RunResponse | null> {
+    const run = await runsRepo.findRunById(id);
+    return run?.providerId === hiddenProviderId ? null : run;
   },
 
   /**
@@ -1684,8 +1691,9 @@ export const runsService = {
   async getRunsByWorkspace(
     workspaceId: string,
     options?: WorkspaceRunListOptions,
+    hiddenProviderId?: string,
   ): Promise<RunResponse[]> {
-    return runsRepo.findRunsByWorkspace(workspaceId, options);
+    return runsRepo.findRunsByWorkspace(workspaceId, options, hiddenProviderId);
   },
 
   async getRunsByStatus(
@@ -2130,10 +2138,11 @@ export const runsService = {
     return { ...registered, entry };
   },
 
-  async getHistoryPage(payload: ReadRunHistoryPayload) {
+  async getHistoryPage(payload: ReadRunHistoryPayload, hiddenProviderId?: string) {
     validateHistoryRequest(payload);
     const run = await runsRepo.findRunById(payload.runId);
     if (!run) throw new Error("Conversation not found");
+    assertProviderVisible(run.providerId, hiddenProviderId);
     const page = runsRepo.findHistoryPage(payload);
     const result = {
       ...page,
@@ -2327,8 +2336,8 @@ export const runsService = {
   },
 
   // ─── Composite Read ───
-  async getRunDetails(runId: string): Promise<RunDetailsResponse | null> {
-    const run = await runsRepo.findRunById(runId);
+  async getRunDetails(runId: string, hiddenProviderId?: string): Promise<RunDetailsResponse | null> {
+    const run = await this.getRunById(runId, hiddenProviderId);
     if (!run) return null;
     const [context, artifacts, toolCalls, turns] = await Promise.all([
       runsRepo.findContextByRun(runId),
@@ -2352,9 +2361,10 @@ export const runsService = {
    * persists initial context, then spawns a RunSession wired to the adapter.
    * The session owns the lifecycle from here on; this method returns immediately.
    */
-  async executeRun(payload: StartRunPayload): Promise<StartRunResponse> {
+  async executeRun(payload: StartRunPayload, hiddenProviderId?: string): Promise<StartRunResponse> {
     const assistant = payload.assistantId ? assistantsService.requireForWork(payload.assistantId, payload.accountId) : null;
     if (assistant) payload = { ...payload, providerId: assistant.providerId, spaceId: assistant.spaceId, mode: payload.mode ?? "work", model: assistant.model, collectionId: undefined, conversationSettings: assistant.conversationSettings, systemPrompt: undefined, configSnapshot: { ...assistant.conversationSettings.config, conversationSettings: assistant.conversationSettings }, toolPolicySnapshot: undefined };
+    assertProviderVisible(payload.providerId, hiddenProviderId);
     // Before anything is written: a refused attachment must leave no run behind.
     const uploads = sanitizeRunAttachments(
       payload.attachments,
@@ -2756,7 +2766,7 @@ export const runsService = {
    * Un-finalizes the run row, recovers the turn counter from existing turns,
    * spawns a new RunSession (with seedTurnIndex so turns continue from the right index).
    */
-  async continueRun(payload: ContinueRunPayload): Promise<ContinueRunResponse> {
+  async continueRun(payload: ContinueRunPayload, hiddenProviderId?: string): Promise<ContinueRunResponse> {
     assertOwnedRecord("runs", payload.runId);
     assertRecordAvailable(recordKey("run", payload.runId));
     const { runId, accountId, message } = payload;
@@ -2768,6 +2778,7 @@ export const runsService = {
       if (!existing) throw new Error("Run not found");
       if (existing.accountId !== accountId)
         throw new Error("Run does not belong to this account");
+      assertProviderVisible(existing.providerId, hiddenProviderId);
       const mentions = prepareAssistantMentions({ accountId, mode: existing.mode, assistantId: existing.assistantId ?? null, prompt: message, promptId: payload.clientPromptId, fallbackPromptId: payload.clientUserMessageId,
         context: { initialContext: additionalContext, contextFiles: payload.contextFiles, contextIssues: payload.contextIssues, contextSignals: payload.contextSignals, contextSkills: payload.contextSkills } });
       additionalContext = mentions.items;
@@ -3024,12 +3035,13 @@ export const runsService = {
     }
   },
 
-  async steerRun(payload: RunSteerPayload): Promise<RunSteerResponse> {
+  async steerRun(payload: RunSteerPayload, hiddenProviderId?: string): Promise<RunSteerResponse> {
     assertOwnedRecord("runs", payload.runId);
     const run = await runsRepo.findRunById(payload.runId);
     if (!run) throw new Error("Run not found");
     if (run.accountId !== payload.accountId)
       throw new Error("Run does not belong to this account");
+    assertProviderVisible(run.providerId, hiddenProviderId);
     if (run.isArchived)
       throw new Error(RUN_INPUT_ERRORS.archived);
     if (!supportsProviderSteering(run.providerId))
@@ -3160,7 +3172,7 @@ export const runsService = {
    * Fork a completed run's session into a new run that branches from the source.
    * Creates a new run row, then spawns a RunSession wired to adapter.forkRun.
    */
-  async forkRun(payload: ForkRunPayload): Promise<ForkRunResponse> {
+  async forkRun(payload: ForkRunPayload, hiddenProviderId?: string): Promise<ForkRunResponse> {
     assertOwnedRecord("runs", payload.sourceRunId);
     const { sourceRunId, accountId, message } = payload;
     const uploads = sanitizeRunAttachments(
@@ -3175,6 +3187,7 @@ export const runsService = {
       if (sourceRun.accountId !== accountId) {
         throw new Error("Source run does not belong to this account");
       }
+      assertProviderVisible(sourceRun.providerId, hiddenProviderId);
 
       const provider = await providersService.getById(sourceRun.providerId);
       if (!provider) {

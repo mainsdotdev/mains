@@ -441,6 +441,7 @@ export const backendService = {
     if (!current(device.id)) return null;
     return {
       deviceId: device.id,
+      platform: device.platform,
       channels: PAIRED_DEVICE_CHANNELS,
       commandChannels: PAIRED_DEVICE_COMMANDS,
       eventChannels: PAIRED_DEVICE_EVENTS,
