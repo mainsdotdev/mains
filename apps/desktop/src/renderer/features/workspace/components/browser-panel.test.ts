@@ -183,6 +183,59 @@ describe("BrowserPanel browser menu", () => {
     delete (window as unknown as { api?: unknown }).api;
   });
 
+  it.each([
+    { outcome: "completed opening", updates: 2 },
+    { outcome: "close during opening", updates: 1 },
+    { outcome: "reduced motion", updates: 0 },
+  ])("syncs Preview bounds on $outcome", async ({ outcome, updates }) => {
+    const api = createBrowserApi();
+    Object.defineProperty(window, "api", { configurable: true, value: { browser: api } });
+    const animated = outcome !== "reduced motion";
+    let x = animated ? 900 : 520;
+    const transition = { transitionProperty: "transform", playState: "running" };
+    const measure = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.closest("[data-preview-panel]") ? new DOMRect(x, 100, 370, 490) : new DOMRect();
+    });
+    const preview = (animatedIn: boolean) => createElement("div", {
+      "data-preview-panel": "",
+      ref: (node: HTMLDivElement | null) => {
+        if (node) node.getAnimations = () => animated ? [transition as unknown as Animation] : [];
+      },
+    }, createElement(BrowserPanel, { embedded: true, previewAnimatedIn: animatedIn }));
+    const nextFrame = () => act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+    const bounds = (left: number) => ({ x: left, y: 100, width: 370, height: 490 });
+    try {
+      const { rerender, unmount } = render(preview(false));
+      await screen.findByRole("toolbar", { name: "Browser navigation" });
+      expect(api.attach).not.toHaveBeenCalled();
+
+      rerender(preview(true));
+      expect(api.attach).toHaveBeenCalledExactlyOnceWith(bounds(x));
+      await nextFrame();
+      if (animated) {
+        x = 640;
+        await nextFrame();
+        expect(api.setBounds).toHaveBeenCalledExactlyOnceWith(bounds(640));
+
+        if (outcome === "close during opening") {
+          unmount();
+          expect(api.detach).toHaveBeenCalledOnce();
+        } else {
+          transition.playState = "finished";
+          x = 520;
+          await nextFrame();
+          expect(api.setBounds).toHaveBeenLastCalledWith(bounds(520));
+        }
+      }
+
+      x = 500;
+      await nextFrame();
+      expect(api.setBounds).toHaveBeenCalledTimes(updates);
+    } finally {
+      measure.mockRestore();
+    }
+  });
+
   it("focuses the address when a blank tab becomes active through a native state update", async () => {
     const api = createBrowserApi();
     Object.defineProperty(window, "api", { configurable: true, value: { browser: api } });

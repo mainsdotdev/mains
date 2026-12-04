@@ -123,7 +123,7 @@ export function PreviewPanel({ reserveLayoutControls = false, skipCloseAnimation
       </ShellHeader>
       <div id="preview-content" role="tabpanel" aria-labelledby={preview.activeTab ? `preview-tab-${preview.activeTab.id}` : undefined}
         className={`relative min-h-0 flex-1 overflow-hidden overscroll-none rounded-2xl ${firstTabFlush ? "rounded-tl-none" : ""} bg-primary dark:bg-primary-950`}>
-        <BrowserPanel embedded />
+        <BrowserPanel embedded previewAnimatedIn={isAnimatedIn} />
         <DocumentViewerPanel />
         <McpAppPanel />
         <PullRequestPreviewPanel />

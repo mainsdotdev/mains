@@ -13,3 +13,18 @@ export function browserPanelBounds(rect: BrowserViewportRect) {
     height: Math.max(1, Math.round(rect.height)),
   };
 }
+
+export function followBrowserPanelOpening(viewport: HTMLElement, syncBounds: () => void) {
+  const panel = viewport.closest("[data-preview-panel]") ?? viewport.closest("[data-browser-panel]");
+  const transition = panel?.getAnimations?.().find((animation) =>
+    "transitionProperty" in animation && animation.transitionProperty === "transform");
+  if (!transition) return undefined;
+
+  // A CSS transform moves the DOM without notifying the viewport's ResizeObserver.
+  const syncFrame = () => {
+    syncBounds();
+    if (transition.pending || transition.playState === "running") frame = requestAnimationFrame(syncFrame);
+  };
+  let frame = requestAnimationFrame(syncFrame);
+  return () => cancelAnimationFrame(frame);
+}

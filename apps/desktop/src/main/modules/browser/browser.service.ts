@@ -2344,6 +2344,7 @@ export const browserService = {
       width: Math.max(1, Math.floor(bounds.width)),
       height: Math.max(1, Math.floor(bounds.height)),
     };
+    const sizeChanged = this.bounds?.width !== rect.width || this.bounds?.height !== rect.height;
     this.bounds = rect;
     // Bounds may arrive during the panel's closing transition. Updating its
     // geometry must not recreate the final tab that was just closed.
@@ -2351,7 +2352,7 @@ export const browserService = {
     const view = record?.view;
     if (record && view && !view.webContents.isDestroyed()) {
       view.setBounds(rect);
-      this._scheduleDeviceEmulation(record);
+      if (sizeChanged) this._scheduleDeviceEmulation(record);
     }
     return null;
   },

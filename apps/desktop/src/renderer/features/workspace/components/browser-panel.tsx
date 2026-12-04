@@ -82,7 +82,7 @@ import {
   BrowserClearDataPanel,
   type BrowserClearDataOptionsViewModel,
 } from "./browser-clear-data-panel";
-import { browserPanelBounds } from "../lib/browser-panel-bounds";
+import { browserPanelBounds, followBrowserPanelOpening } from "../lib/browser-panel-bounds";
 import type { BrowserOverlayFrame } from "../../../../shared/browser-overlay-frame";
 import { browserAnnotationTheme } from "../lib/browser-annotation";
 import { useKeyboardShortcutBinding } from "@/providers/keyboard-shortcuts-provider";
@@ -158,10 +158,12 @@ function waitForPaint(): Promise<void> {
 
 export function BrowserPanel({
   embedded = false,
+  previewAnimatedIn,
   tabsInMainHeader = false,
   reserveLayoutControls = false,
 }: {
   embedded?: boolean;
+  previewAnimatedIn?: boolean;
   tabsInMainHeader?: boolean;
   reserveLayoutControls?: boolean;
 }) {
@@ -184,6 +186,7 @@ export function BrowserPanel({
   const selectedPreviewId = preview.activeTab?.kind === "browser" ? preview.activeTab.id : null;
   const conversationOwnerKey = useAppSelector((state) => state.workspace.composerContextKey);
   const viewportRef = useRef<HTMLDivElement>(null);
+  const lastBoundsRef = useRef<ReturnType<typeof browserPanelBounds> | null>(null);
   const chatStageRef = useRef<HTMLDivElement>(null);
   const locationInputRef = useRef<HTMLInputElement>(null);
   const browserMenuButtonRef = useRef<HTMLButtonElement>(null);
@@ -264,6 +267,7 @@ export function BrowserPanel({
   );
 
   const { isVisible, isAnimatedIn } = usePanelAnimation(isOpen);
+  const readyToAttach = isOpen && (previewAnimatedIn ?? isAnimatedIn);
 
   const api = getBrowserApi();
   const browserPanelWidth = useAppSelector(
@@ -524,9 +528,14 @@ export function BrowserPanel({
 
   const syncBounds = useCallback(() => {
     const node = viewportRef.current;
-    if (!node || !api) return;
-    void api.setBounds(browserPanelBounds(node.getBoundingClientRect()));
-  }, [api]);
+    const previous = lastBoundsRef.current;
+    if (!node || !api || !previous || !readyToAttach) return;
+    const bounds = browserPanelBounds(node.getBoundingClientRect());
+    if (bounds.x === previous.x && bounds.y === previous.y &&
+        bounds.width === previous.width && bounds.height === previous.height) return;
+    lastBoundsRef.current = bounds;
+    void api.setBounds(bounds);
+  }, [api, readyToAttach]);
 
   useEffect(() => {
     if (!api) return;
@@ -539,37 +548,38 @@ export function BrowserPanel({
       return;
     }
 
+    const node = viewportRef.current;
+    if (!readyToAttach || !node) return;
+    const bounds = browserPanelBounds(node.getBoundingClientRect());
+    lastBoundsRef.current = bounds;
+
     let cancelled = false;
-    const timer = setTimeout(() => {
+    void api.attach(bounds).then((response: any) => {
       if (cancelled) return;
-      const node = viewportRef.current;
-      if (!node) return;
-      void api
-        .attach(browserPanelBounds(node.getBoundingClientRect()))
-        .then((response: any) => {
-          if (cancelled) return;
-          if (response?.success === false) {
-            toast.error(response.error || "Failed to open browser");
-            return;
-          }
-          setAttached(true);
-        });
-    }, 360);
+      if (response?.success === false) {
+        toast.error(response.error || "Failed to open browser");
+        return;
+      }
+      setAttached(true);
+    }).catch((error: unknown) => {
+      if (!cancelled) toast.error(error instanceof Error ? error.message : "Failed to open browser");
+    });
+    const stopOpeningFrames = followBrowserPanelOpening(node, syncBounds);
 
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      stopOpeningFrames?.();
+      lastBoundsRef.current = null;
       void api.detach();
       queueMicrotask(() => setAttached(false));
     };
-  }, [api, isOpen]);
+  }, [api, isOpen, readyToAttach, syncBounds]);
 
   useLayoutEffect(() => {
     if (!isOpen || !attached) return;
     syncBounds();
-    const postAnimation = setTimeout(syncBounds, 360);
     const node = viewportRef.current;
-    if (!node) return () => clearTimeout(postAnimation);
+    if (!node) return;
     const onResize = () => {
       syncBounds();
       if (chatOverlayActive) setChatViewportRevision((revision) => revision + 1);
@@ -578,7 +588,6 @@ export function BrowserPanel({
     observer.observe(node);
     window.addEventListener("resize", onResize);
     return () => {
-      clearTimeout(postAnimation);
       observer.disconnect();
       window.removeEventListener("resize", onResize);
     };
@@ -1542,7 +1551,7 @@ export function BrowserPanel({
   return (
     <div
       data-browser-panel=""
-      className={embedded ? "absolute inset-0 flex min-h-0 flex-col overflow-hidden" : "fixed inset-y-0 right-0 z-(--z-overlay) overflow-hidden transition-[width,transform,opacity] duration-150 ease-out"}
+      className={embedded ? "absolute inset-0 flex min-h-0 flex-col overflow-hidden" : "fixed inset-y-0 right-0 z-(--z-overlay) overflow-hidden transition-[width,transform,opacity] duration-150 ease-out motion-reduce:transition-none"}
       style={{
         width: embedded ? undefined : panelWidth,
         top: tabsInMainHeader ? "var(--shell-header-height)" : undefined,
