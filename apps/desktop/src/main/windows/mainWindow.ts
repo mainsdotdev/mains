@@ -1,12 +1,12 @@
-import { app, BrowserWindow, screen, shell } from "electron";
+import { app, BrowserWindow, shell, type BrowserWindowConstructorOptions } from "electron";
 import path from "path";
-import fs from "fs";
 import { CHANNELS } from "@mains/contracts/channels";
 import { attachCrashRecovery } from "./crash-recovery";
 import { getAppIconPath, getSavedDockIcon } from "./dock-icon";
 import { createOnboardingWindowState } from "./onboarding-window";
 import { createOnboardingStartupState } from "./onboarding-startup";
 import { attachWindowAppearance, windowsWindowAppearanceOptions } from "./window-appearance";
+import { createWindowPlacement, MAIN_WINDOW_MIN_SIZE } from "./window-placement";
 
 let mainWindow: BrowserWindow | null = null;
 let onboardingWindow: ReturnType<typeof createOnboardingWindowState> | null = null;
@@ -20,61 +20,6 @@ let hostingInstalledAppsOnly = false;
 export function enterInstalledAppHostMode(): void {
   app.setActivationPolicy("accessory");
   hostingInstalledAppsOnly = true;
-}
-
-// ── Window state persistence ──────────────────────────────────
-
-interface WindowState {
-  x?: number;
-  y?: number;
-  width: number;
-  height: number;
-  isMaximized?: boolean;
-}
-
-function getStatePath(): string {
-  return path.join(app.getPath("userData"), "window-state.json");
-}
-
-function loadWindowState(): WindowState | null {
-  try {
-    const data = fs.readFileSync(getStatePath(), "utf-8");
-    return JSON.parse(data) as WindowState;
-  } catch {
-    return null;
-  }
-}
-
-function saveWindowState(win: BrowserWindow): void {
-  const isMaximized = win.isMaximized();
-  const bounds = isMaximized ? win.getNormalBounds() : win.getBounds();
-
-  const state: WindowState = {
-    x: bounds.x,
-    y: bounds.y,
-    width: bounds.width,
-    height: bounds.height,
-    isMaximized,
-  };
-
-  try {
-    fs.writeFileSync(getStatePath(), JSON.stringify(state));
-  } catch {
-    // Ignore write errors
-  }
-}
-
-function isStateVisible(state: WindowState): boolean {
-  const displays = screen.getAllDisplays();
-  return displays.some((display) => {
-    const { x, y, width, height } = display.bounds;
-    return (
-      (state.x ?? 0) >= x - 100 &&
-      (state.y ?? 0) >= y - 100 &&
-      (state.x ?? 0) < x + width + 100 &&
-      (state.y ?? 0) < y + height + 100
-    );
-  });
 }
 
 export interface MainWindowOptions {
@@ -96,22 +41,14 @@ export function createMainWindow(options: MainWindowOptions = {}): BrowserWindow
     hostingInstalledAppsOnly = false;
   }
 
-  const defaults = screen.getPrimaryDisplay().workAreaSize;
-  const saved = loadWindowState();
-  const useSaved = saved && isStateVisible(saved);
-
   const iconPath = getAppIconPath(getSavedDockIcon());
+  const placement = createWindowPlacement();
 
   hasOpenedMainWindow = true;
-  mainWindow = new BrowserWindow({
-    width: useSaved ? saved.width : defaults.width,
-    height: useSaved ? saved.height : defaults.height,
-    ...(useSaved && saved.x !== undefined && saved.y !== undefined
-      ? { x: saved.x, y: saved.y }
-      : {}),
-    minWidth: 800,
+  const windowOptions: BrowserWindowConstructorOptions = {
+    ...placement.bounds,
+    ...MAIN_WINDOW_MIN_SIZE,
     title: "Mains",
-    minHeight: 600,
     icon: iconPath,
     show: false, // Always create hidden, control visibility via ready-to-show
     ...windowsWindowAppearanceOptions(),
@@ -141,11 +78,17 @@ export function createMainWindow(options: MainWindowOptions = {}): BrowserWindow
       vibrancy: "fullscreen-ui" as const,
       visualEffectState: "active" as const,
     } : {}),
-  });
+  };
+  try {
+    mainWindow = new BrowserWindow(windowOptions);
+  } catch (error) {
+    placement.close();
+    throw error;
+  }
 
   const window = mainWindow;
   attachWindowAppearance(window);
-  const presentation = createOnboardingWindowState(window, Boolean(useSaved && saved.isMaximized));
+  const presentation = createOnboardingWindowState(window, placement.maximized);
   onboardingWindow = presentation;
   const startup = createOnboardingStartupState(showStartupSplash);
   onboardingStartup = startup;
@@ -153,16 +96,17 @@ export function createMainWindow(options: MainWindowOptions = {}): BrowserWindow
   const presentationReady = new Promise<void>((resolve) => { resolvePresentation = resolve; });
   resolveWindowPresentation = resolvePresentation;
 
-  // Save state on resize/move
+  // Only mirror the workspace's normal bounds to Electron's persistence window.
   const persistState = () => {
     if (!window.isDestroyed() && !presentation.isTemporary()) {
-      saveWindowState(window);
+      placement.save(window);
     }
   };
   mainWindow.on("resize", persistState);
   mainWindow.on("move", persistState);
   mainWindow.on("maximize", persistState);
   mainWindow.on("unmaximize", persistState);
+  mainWindow.on("close", persistState);
 
   // Handle ready-to-show event
   mainWindow.once("ready-to-show", async () => {
@@ -266,6 +210,7 @@ export function createMainWindow(options: MainWindowOptions = {}): BrowserWindow
     onboardingStartup = null;
     resolveWindowPresentation = null;
     mainWindow = null;
+    placement.close();
   });
 
   return mainWindow;
