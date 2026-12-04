@@ -77,7 +77,7 @@ export function HomeCardSettings({ providerId, providerEnabled }: HomeCardSettin
   }, [changeChannel, refetch, supported]);
 
   return (
-    <SettingsSection title="iPhone Home Cards">
+    <SettingsSection title="iOS Home Cards">
       {supported && data ? <HomeCardPreferences key={`${providerId}:${JSON.stringify(data)}`} initial={data} providerId={providerId} providerEnabled={providerEnabled} />
         : <Text size="s">{backend.isLoading || isLoading ? "Loading Home Cards…"
           : !supported || isError ? "Home Cards settings are unavailable on this backend." : "Home Cards settings are unavailable."}</Text>}

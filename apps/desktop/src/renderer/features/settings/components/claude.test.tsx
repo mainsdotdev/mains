@@ -47,7 +47,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("opens the iPhone Home Cards panel for Claude", () => {
+it("opens the iOS Home Cards panel for Claude", () => {
   render(<ClaudeSettings />);
   expect(mocks.homeCards.mock.calls.at(-1)?.[0]).toEqual({ providerId: PROVIDER_IDS.claude, providerEnabled: true });
 });
