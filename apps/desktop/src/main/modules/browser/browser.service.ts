@@ -846,7 +846,11 @@ export const browserService = {
           download: (url) => {
             if (!contents.isDestroyed()) contents.downloadURL(url);
           },
-          copyText: (value) => clipboard.writeText(value),
+          copyText: (value) => {
+            void clipboard.writeText(value).catch((error) => {
+              console.warn("[browser] Failed to copy address to the clipboard:", error);
+            });
+          },
           copyImage: (x, y) => {
             if (!contents.isDestroyed()) contents.copyImageAt(x, y);
           },

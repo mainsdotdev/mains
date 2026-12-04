@@ -3,14 +3,15 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "f
 import { tmpdir } from "os";
 import { join } from "path";
 import { EventEmitter } from "node:events";
+import { clipboard, Menu } from "electron";
 
 const harness = vi.hoisted(() => ({ userData: "" }));
 
 vi.mock("electron", () => ({
   app: { getPath: () => harness.userData, isPackaged: false },
   BrowserWindow: { getFocusedWindow: () => null, getAllWindows: () => [] },
-  clipboard: {},
-  Menu: {},
+  clipboard: { writeText: vi.fn() },
+  Menu: { buildFromTemplate: vi.fn(() => ({ popup: vi.fn() })) },
   shell: {},
   WebContentsView: class {},
 }));
@@ -497,6 +498,47 @@ describe("browserService — tabs by chat", () => {
     expect(send).toHaveBeenCalledWith(CHANNELS.browser.chatAction, { type: "pagePointerDown" });
     expect(preventDefault).not.toHaveBeenCalled();
     send.mockRestore();
+  });
+
+  const linkAddress = "https://example.com/destination";
+  const imageAddress = "https://example.com/image.png";
+  it.each([
+    ["Copy Link Address", linkAddress],
+    ["Copy Image Address", imageAddress],
+  ])("handles failed clipboard writes and permits a retry from %s", async (label, address) => {
+    await browserService.createTab("https://example.com/page");
+    const record = browserService.tabs.get(browserService.activeTabId!)!;
+    const contents = liveView(record);
+    Object.assign(contents, { setWindowOpenHandler: vi.fn() });
+    browserService._wireView(record, record.view!);
+    browserService.host = { isDestroyed: () => false } as NonNullable<typeof browserService.host>;
+    browserService.visible = true;
+
+    const error = new Error("Clipboard is unavailable");
+    const writeText = vi.mocked(clipboard.writeText).mockRejectedValueOnce(error).mockResolvedValueOnce(undefined);
+    const buildMenu = vi.mocked(Menu.buildFromTemplate);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      contents.emit("context-menu", {}, { linkURL: linkAddress, srcURL: imageAddress, mediaType: "image" });
+      const item = buildMenu.mock.lastCall?.[0].find((entry) => entry.label === label);
+      expect(item?.click).toBeTypeOf("function");
+      const click = item!.click as () => void;
+
+      click();
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(address);
+      await vi.waitFor(() => {
+        expect(warn).toHaveBeenCalledExactlyOnceWith("[browser] Failed to copy address to the clipboard:", error);
+      });
+
+      click();
+      await Promise.resolve();
+      expect(writeText).toHaveBeenNthCalledWith(2, address);
+      expect(warn).toHaveBeenCalledOnce();
+    } finally {
+      writeText.mockReset();
+      buildMenu.mockClear();
+      warn.mockRestore();
+    }
   });
 
   it("captures an annotation from its originating tab and keeps selection mode active", async () => {
