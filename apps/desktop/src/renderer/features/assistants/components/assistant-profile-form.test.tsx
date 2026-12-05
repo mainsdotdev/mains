@@ -3,9 +3,12 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantTeam } from "@mains/contracts/assistants";
+import { MAX_MATE_PACKAGE_BYTES, PR_REVIEWER_PROFILE, makeMatePackage } from "@mains/contracts/mate-packages";
+import { downloadText } from "@/lib/download-text";
 import { AssistantProfileForm } from "./assistant-profile-form";
-const mocks = vi.hoisted(() => ({ create: vi.fn(), createTeam: vi.fn(), teams: [] as AssistantTeam[] }));
+const mocks = vi.hoisted(() => ({ create: vi.fn(), importPackage: vi.fn(), createTeam: vi.fn(), teams: [] as AssistantTeam[] }));
 const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+vi.mock("@/lib/download-text", () => ({ downloadText: vi.fn() }));
 vi.mock("@/lib/redux/api", () => ({
   useGetProvidersQuery: () => ({ data: [{ id: "codex", isEnabled: true }, { id: "claude_code", isEnabled: true }] }),
   useGetSpacesQuery: () => ({ data: [
@@ -22,6 +25,7 @@ vi.mock("@/lib/redux/api", () => ({
 }));
 vi.mock("@/lib/redux/api/assistantsApi", () => ({
   useCreateAssistantMutation: () => [mocks.create, { isLoading: false }],
+  useImportAssistantPackageMutation: () => [mocks.importPackage, { isLoading: false }],
   useCreateAssistantTeamMutation: () => [mocks.createTeam, { isLoading: false }],
   useAssistantOverviewQuery: () => ({ currentData: { teams: mocks.teams }, isFetching: false, refetch: vi.fn() }),
 }));
@@ -34,6 +38,9 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   mocks.create.mockReset().mockImplementation(({ teamId }: { teamId: string | null }) =>
     ({ unwrap: () => Promise.resolve({ id: "created-assistant", teamId }) }));
+  mocks.importPackage.mockReset().mockImplementation(({ teamId }: { teamId: string | null }) =>
+    ({ unwrap: () => Promise.resolve({ id: "imported-assistant", teamId }) }));
+  vi.mocked(downloadText).mockClear();
   mocks.createTeam.mockReset().mockImplementation((input: { accountId: string; name: string }) => ({ unwrap: () => Promise.resolve({ ...input, id: "new-team", createdAt: new Date(0) }) }));
   mocks.teams = [
     { id: "mains", accountId: "account", name: "Mains", createdAt: new Date(0) },
@@ -52,7 +59,54 @@ async function fillProfile(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText("Name"), "Trip planner");
 }
 
+function packageFile(text: string) {
+  const file = new File([text], "pr-reviewer.mate.json", { type: "application/json" });
+  return Object.defineProperty(file, "text", { value: async () => text });
+}
+
 describe("assistant creation", () => {
+  it("downloads the PR Reviewer package and previews it before importing with a local model and team", async () => {
+    const user = userEvent.setup(), onCreated = vi.fn();
+    render(<AssistantProfileForm accountId="account" onCreated={onCreated} onClose={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Download PR Reviewer package" }));
+    const [filename, contents, mimeType] = vi.mocked(downloadText).mock.calls[0];
+    expect(filename).toBe("pr-reviewer.mate.json");
+    expect(mimeType).toBe("application/json");
+    expect(JSON.parse(contents)).toEqual(makeMatePackage(PR_REVIEWER_PROFILE, ["github"]));
+    await user.upload(screen.getByLabelText("Mate package file"), packageFile(contents));
+    const preview = await screen.findByRole("region", { name: "Package preview" });
+    expect(within(preview).getByText("Assign GitHub in Mate Details → Tools after importing.")).toBeTruthy();
+    expect(within(preview).getByRole<HTMLTextAreaElement>("textbox", { name: "Package instructions" }).value).toBe(PR_REVIEWER_PROFILE.instructions);
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Name" }).value).toBe("PR Reviewer");
+    expect(mocks.importPackage).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("radio", { name: "Claude" }));
+    expect(within(preview).getByText("Choose Codex to use the package’s GitHub integration.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Team" }));
+    await user.click(await screen.findByRole("option", { name: "Website" }));
+    await user.click(screen.getByRole("button", { name: "Import mate" }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith("imported-assistant", "website"));
+    expect(mocks.importPackage).toHaveBeenCalledExactlyOnceWith({
+      accountId: "account", teamId: "website", spaceId: "claude", model: "opus", effort: "medium",
+      requestId: expect.any(String), package: makeMatePackage(PR_REVIEWER_PROFILE, ["github"]),
+    });
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["{", "Invalid JSON in this file."],
+    [JSON.stringify({ ...makeMatePackage(PR_REVIEWER_PROFILE), version: 2 }), "This Mate package version is unsupported."],
+    [" ".repeat(MAX_MATE_PACKAGE_BYTES + 1), "Mate packages must be 128 KB or smaller."],
+  ])("leaves the current draft intact when a package is rejected (%#)", async (contents, message) => {
+    const user = userEvent.setup();
+    render(<AssistantProfileForm accountId="account" onCreated={vi.fn()} onClose={vi.fn()} />);
+    await fillProfile(user);
+    await user.upload(screen.getByLabelText("Mate package file"), packageFile(contents));
+    expect((await screen.findByRole("alert")).textContent).toBe(message);
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Name" }).value).toBe("Trip planner");
+    expect(screen.queryByRole("region", { name: "Package preview" })).toBeNull();
+    expect(mocks.importPackage).not.toHaveBeenCalled();
+  });
+
   it("requires a non-blank name before creating a mate", async () => {
     const user = userEvent.setup();
     render(<AssistantProfileForm accountId="account" onCreated={vi.fn()} onClose={vi.fn()} />);

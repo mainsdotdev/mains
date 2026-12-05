@@ -278,6 +278,12 @@ export function createWorkRunAdapter(driver: ProviderDriver): WorkRunAdapter {
     adapter.updatePlugin = driver.updatePlugin.bind(driver);
   if (driver.listConnectors)
     adapter.listConnectors = driver.listConnectors.bind(driver);
+  if (driver.listMateMcpServers)
+    adapter.listMateMcpServers = driver.listMateMcpServers.bind(driver);
+  if (driver.listMateIntegrations)
+    adapter.listMateIntegrations = driver.listMateIntegrations.bind(driver);
+  if (driver.listMatePluginSkills)
+    adapter.listMatePluginSkills = driver.listMatePluginSkills.bind(driver);
   if (driver.startConnectorOAuth)
     adapter.startConnectorOAuth = driver.startConnectorOAuth.bind(driver);
   if (driver.readMobileHomeCards)

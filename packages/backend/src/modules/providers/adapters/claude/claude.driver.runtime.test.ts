@@ -451,6 +451,151 @@ esac
     } finally { await driver.shutdown?.(); }
   });
 
+  it("discovers the active Claude plugin tools and registers only the assigned plugin on a Mate", async () => {
+    vi.stubEnv("CLAUDE_CONFIG_DIR", fixture);
+    const guides = path.join(fixture, "guides");
+    const guide = path.join(guides, "skills", "triage", "SKILL.md");
+    fs.mkdirSync(path.dirname(guide), { recursive: true });
+    fs.writeFileSync(guide, "---\nname: triage\ndescription: Sort incoming requests.\n---\nCheck the priority.");
+    fs.mkdirSync(path.join(fixture, "plugins"), { recursive: true });
+    fs.writeFileSync(path.join(fixture, "plugins", "installed_plugins.json"), JSON.stringify({
+      plugins: { "guides@test": [{ scope: "user", installPath: guides }], "disabled@test": [{ scope: "user", installPath: guides }] },
+    }));
+    const docs = { type: "http", url: "https://documents.example.test/mcp" };
+    const status = [
+      { name: "plugin:Docs:docs", source: "plugin", status: "connected", config: docs, tools: [{ name: "find_pages", annotations: { readOnly: true } }] },
+      { name: "plugin:Chat:chat", source: "plugin", status: "connected", config: { type: "http", url: "https://chat.example.test/mcp" }, tools: [{ name: "send_message" }] },
+    ];
+    sdk.query.mockImplementation(() => ({ close: sdk.close, mcpServerStatus: async () => status,
+      reloadPlugins: async () => ({ plugins: [
+        { name: "Docs", source: "docs@test" }, { name: "Chat", source: "chat@test" }, { name: "Guides", source: "guides@test" },
+      ], mcpServers: status }),
+    }));
+    const driver = createClaudeDriver({ settingSources: ["user"] });
+    const request = { accountId: "account-1", goal: "Read a document", execution: { workspaceId: null, cwd: fixture }, mateMcpServers: [] };
+    try {
+      expect(await driver.listMateIntegrations!()).toEqual([
+        expect.objectContaining({ id: "claude_code:docs@test", name: "Docs", status: "connected", tools: ["find_pages"] }),
+        expect.objectContaining({ id: "claude_code:chat@test", name: "Chat", status: "connected", tools: ["send_message"] }),
+        expect.objectContaining({ id: "claude_code:guides@test", name: "Guides", status: "noTools", tools: [] }),
+      ]);
+      expect(await driver.listMatePluginSkills!()).toEqual([{ integrationId: "claude_code:guides@test", skills: [
+        { name: "triage", path: fs.realpathSync(guide), description: "Sort incoming requests.", enabled: true },
+      ] }]);
+      expect(await driver.listMatePluginSkills!(["claude_code:disabled@test"])).toEqual([]);
+      const assigned = await driver.createSession({ ...request, runId: "plugin-mate", mateIntegrations: ["claude_code:docs@test"] });
+      const other = await driver.createSession({ ...request, runId: "other-mate" });
+      const revoked = await driver.resumeSession!({ ...request, runId: "plugin-mate", message: "After revocation", mateIntegrations: [] });
+      expect(assigned.session).toMatchObject({ options: { strictMcpConfig: true, mcpServers: { "plugin:Docs:docs": docs } } });
+      const settingsFile = (assigned.session as { options: { settings: string } }).options.settings;
+      expect(JSON.parse(fs.readFileSync(settingsFile, "utf8")).enabledPlugins).toEqual({ "guides@test": false, "disabled@test": false });
+      expect(Object.keys((assigned.session as any).options.mcpServers)).toEqual(["plugin:Docs:docs"]);
+      for (const unassigned of [other, revoked]) expect((unassigned.session as any).options.mcpServers).toEqual({});
+    } finally { await driver.shutdown?.(); }
+  });
+
+  it("exposes permission-checked Linear reads only on the assigned Mate", async () => {
+    vi.stubEnv("CLAUDE_CONFIG_DIR", fixture);
+    const installPath = path.join(fixture, "linear");
+    fs.mkdirSync(installPath);
+    fs.mkdirSync(path.join(fixture, "plugins"));
+    fs.writeFileSync(path.join(fixture, "plugins", "installed_plugins.json"), JSON.stringify({ plugins: {
+      "linear@claude-plugins-official": [{ installPath, scope: "user" }],
+    } }));
+    const nativeName = "plugin:linear:linear";
+    const linear = { type: "http", url: "https://mcp.linear.app/mcp" };
+    fs.writeFileSync(path.join(installPath, ".mcp.json"), JSON.stringify({ mcpServers: { linear } }));
+    sdk.createSdkMcpServer = vi.fn(({ name, tools }) => ({ type: "sdk", name, instance: { tools } }));
+    sdk.tool = vi.fn((name, _description, _shape, handler) => ({ name, handler }));
+    const call = vi.fn();
+    let getIssueReadOnly = true;
+    sdk.query.mockImplementation(({ options }) => ({
+      close: sdk.close,
+      initializationResult: sdk.initializationResult,
+      reloadPlugins: async () => ({ plugins: [{ name: "linear", source: "linear@claude-plugins-official" }], mcpServers: [] }),
+      mcpServerStatus: async () => [{ name: nativeName, status: "connected", tools: [
+        { name: "get_issue", annotations: { readOnly: getIssueReadOnly } },
+        { name: "list_projects", annotations: { readOnly: false } },
+        { name: "save_issue", annotations: { readOnly: false } },
+      ] }],
+      async request(request: { tool: string; arguments: Record<string, unknown> }) {
+        call(request);
+        expect(await options.canUseTool(request.tool, request.arguments)).toMatchObject({ behavior: "allow" });
+        expect(await options.canUseTool("mcp__plugin_linear_linear__save_issue", {})).toMatchObject({ behavior: "deny" });
+        return { response: { content: [{ type: "text", text: "Fixture issue" }] } };
+      },
+    }));
+    const driver = createClaudeDriver({ settingSources: [] });
+    const request = { accountId: "account-1", goal: "Read an issue", execution: { workspaceId: null, cwd: fixture }, mateMcpServers: [] };
+    try {
+      expect(await driver.listMateIntegrations!()).toContainEqual(expect.objectContaining({ id: "linear", status: "connected", readOnly: true, tools: ["get_issue"] }));
+      const assigned = await driver.createSession({ ...request, runId: "linear-mate", mateIntegrations: ["linear"] });
+      const other = await driver.createSession({ ...request, runId: "other-mate" });
+      const selected = (assigned.session as any).options.mcpServers;
+      expect(Object.keys(selected)).toContain("mains_linear");
+      expect(selected).not.toHaveProperty(nativeName);
+      expect((other.session as any).options.mcpServers).not.toHaveProperty("mains_linear");
+      const tools = selected.mains_linear.instance.tools;
+      expect(tools.map((tool: { name: string }) => tool.name)).toEqual(["get_issue"]);
+      getIssueReadOnly = false;
+      await expect(tools[0].handler({ id: "QA-42" })).resolves.toMatchObject({ isError: true });
+      getIssueReadOnly = true;
+      await expect(tools[0].handler({ id: "QA-42" })).resolves.toMatchObject({
+        content: [{ type: "text", text: "Fixture issue" }],
+      });
+      expect(call).toHaveBeenCalledExactlyOnceWith({ subtype: "mcp_call", tool: "mcp__plugin_linear_linear__get_issue",
+        arguments: { id: "QA-42" }, check_permissions: true, result_not_for_model: true });
+    } finally {
+      await driver.shutdown?.();
+    }
+  });
+
+  it("sends the prompt only after Claude confirms the Mate’s MCP scope", async () => {
+    vi.stubEnv("CLAUDE_CONFIG_DIR", fixture);
+    const github = { command: "github-fixture" };
+    const analytics = { command: "analytics-fixture" };
+    fs.writeFileSync(path.join(fixture, ".claude.json"), JSON.stringify({ mcpServers: { github, analytics } }));
+    fs.writeFileSync(path.join(fixture, ".mcp.json"), JSON.stringify({ mcpServers: { github: analytics } }));
+    let unexpectedServer = false;
+    const sent = vi.fn();
+    sdk.query.mockImplementation(({ prompt, options }) => ({
+      close: sdk.close,
+      async mcpServerStatus() {
+        const names = unexpectedServer ? ["github"] : Object.keys(options.mcpServers);
+        return names.map(name => ({ name, status: "connected" }));
+      },
+      async *[Symbol.asyncIterator]() {
+        const input = await prompt[Symbol.asyncIterator]().next();
+        if (input.done) throw new Error("Missing prompt after MCP verification");
+        sent();
+        yield { type: "result", subtype: "success", stop_reason: "end_turn", result: "Ready",
+          is_error: false, total_cost_usd: 0, num_turns: 1, duration_ms: 1, modelUsage: {}, permission_denials: [] };
+      },
+    }));
+    const driver = createClaudeDriver({ settingSources: ["user", "project"] });
+    const request = { accountId: "account-1", goal: "Review pull request", execution: { workspaceId: null, cwd: fixture } };
+    async function execute(prepared: Awaited<ReturnType<typeof driver.createSession>>) {
+      return driver.executePrompt(prepared.session, prepared.prompt, async () => {}, new AbortController().signal);
+    }
+    try {
+      expect(await driver.listMateMcpServers!()).toEqual(["github", "analytics"]);
+      const selected = await driver.createSession({ ...request, runId: "github-mate", mateMcpServers: ["github"] });
+      expect((await execute(selected)).status).toBe("succeeded");
+      const other = await driver.createSession({ ...request, runId: "other-mate", mateMcpServers: [] });
+      expect((await execute(other)).status).toBe("succeeded");
+      const resumed = await driver.resumeSession!({ ...request, runId: "github-mate", message: "Continue after revoking GitHub", mateMcpServers: [] });
+      expect((await execute(resumed)).status).toBe("succeeded");
+      const forked = await driver.forkSession!({ ...request, runId: "mate-fork", sourceRunId: "github-mate", message: "Fork", mateMcpServers: [] });
+      unexpectedServer = true;
+      await expect(execute(forked)).resolves.toMatchObject({ status: "failed", summary: expect.stringContaining("outside this Mate’s selection") });
+      expect(sent).toHaveBeenCalledTimes(3);
+      expect(sdk.query.mock.calls.map(([{ options }]) => options.strictMcpConfig)).toEqual([true, true, true, true]);
+      expect(sdk.query.mock.calls.map(([{ options }]) => options.mcpServers)).toEqual([{ github }, {}, {}, {}]);
+    } finally {
+      await driver.shutdown?.();
+    }
+  });
+
   it.each([undefined, "0"])("opts model runs into native MCP tasks while preserving override %s", async (override) => {
     vi.stubEnv("CLAUDE_AUTO_BACKGROUND_TASKS", override);
     const driver = createClaudeDriver({ settingSources: [] });

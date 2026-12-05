@@ -30,6 +30,7 @@ import { createFakeDriver } from "../providers/adapters/fake.driver";
 import { createWorkRunAdapter } from "../providers/adapters/work-run-core";
 import { auditBridgeSchema } from "../bridge/bridge.records";
 import { ASSISTANT_ROBOT_AVATARS, type Assistant, type AssistantAssignment } from "@mains/contracts/assistants";
+import { PR_REVIEWER_PROFILE, makeMatePackage } from "@mains/contracts/mate-packages";
 import { createCodexRequestBroker } from "../providers/adapters/codex/codex-request-broker";
 import { pulseService } from "../pulse";
 import { pulseWebhookService } from "../pulse/pulse-webhooks";
@@ -149,6 +150,87 @@ describe("Mate voice conversations", () => {
 });
 
 describe("Mate runtime settings", () => {
+    it.each(["codex", "claude_code"] as const)("saves and revokes integration and MCP access for only the selected %s Mate", async providerId => {
+        assistantWork.start();
+        const mate = await makeAssistant("GitHub reviewer", providerId);
+        const other = await makeAssistant("Other reviewer", providerId);
+        driver.driver.listMateMcpServers = async () => ["github", "analytics"];
+        const integration = { id: providerId === "codex" ? "codex:fixture@catalog" : "claude_code:fixture@catalog", status: "connected", tools: ["read_fixture"] } as const;
+        driver.driver.listMateIntegrations = async () => [{ ...integration, tools: [...integration.tools] }];
+        vi.mocked(createWorkAdapter).mockReturnValue(createWorkRunAdapter(driver.driver));
+        const { id, accountId, name, description, instructions, avatar } = mate;
+        const selection = { id, accountId, servers: ["github"], expectedServers: [], integrationChange: { ids: [integration.id], expectedIds: [] } };
+        const guard = assistantWork.guard();
+        await expect(assistantsService.setMcpServers({ ...selection, servers: ["missing"] }, guard)).rejects.toThrow("unavailable");
+        await expect(assistantsService.setMcpServers({ ...selection,
+            integrationChange: { ids: [`${providerId}:missing@catalog`], expectedIds: [] } }, guard)).rejects.toThrow("Connect the selected integration");
+        await expect(assistantsService.setMcpServers(selection, guard)).resolves.toEqual(["github"]);
+        await expect(assistantsService.setMcpServers(selection, guard)).resolves.toEqual(["github"]);
+        await expect(assistantsService.mcpCatalog(id, accountId)).resolves.toEqual({ available: ["analytics", "github"], selected: ["github"], integrations: [integration], assignedIntegrations: [integration.id], assignedSkillPlugins: [] });
+        await expect(assistantsService.mcpCatalog(other.id, accountId)).resolves.toEqual({ available: ["analytics", "github"], selected: [], integrations: [integration], assignedIntegrations: [], assignedSkillPlugins: [] });
+        const profile = { name, description, instructions, avatar };
+        await assistantsService.updateProfile({ id, accountId, profile, expectedProfile: profile,
+            modelChange: { model: mate.model, effort: "low", expectedModel: mate.model, expectedEffort: mate.effort } });
+        const first = await assistantWork.sendChat(accountId, id, "Review the PR", "github-allowed");
+        await settled(first.runId);
+        const second = await assistantWork.sendChat(accountId, other.id, "Review the PR", "github-unassigned");
+        await settled(second.runId);
+        expect(driver.calls.createSession.map(call => call.mateMcpServers)).toEqual([["github"], []]);
+        expect(driver.calls.createSession.map(call => call.mateIntegrations)).toEqual([[integration.id], []]);
+        await expect(assistantsService.setMcpServers({ ...selection, servers: [], expectedServers: ["github"],
+            integrationChange: { ids: [], expectedIds: [integration.id] } }, guard)).resolves.toEqual([]);
+        await assistantWork.sendChat(accountId, id, "Check again", "github-revoked", first.runId);
+        await settled(first.runId);
+        expect(driver.calls.resumeSession[0]).toMatchObject({ runId: first.runId, mateMcpServers: [], mateIntegrations: [] });
+    });
+
+    it.each(["codex", "claude_code"] as const)("assigns a skill-only plugin independently to one %s Mate", async providerId => {
+        assistantWork.start();
+        const mate = await makeAssistant("Computer helper", providerId);
+        const other = await makeAssistant("Unassigned helper", providerId);
+        const document = join(root, "SKILL.md");
+        const body = "Verify the result with the user’s assigned tools.\n" + "Check the selected scope.\n".repeat(2700);
+        writeFileSync(document, body);
+        const integrationId = `${providerId}:computer-use@fixture` as const;
+        const option = { id: integrationId, status: "noTools" as const, tools: [] };
+        driver.driver.listMateMcpServers = async () => [];
+        driver.driver.listMateIntegrations = async () => [option];
+        driver.driver.listMatePluginSkills = async () => [{ integrationId, skills: [
+            { name: "computer-use", displayName: "Computer Use", path: document, enabled: true },
+            { name: "disabled-skill", path: document, enabled: false },
+        ] }];
+        vi.mocked(createWorkAdapter).mockReturnValue(createWorkRunAdapter(driver.driver));
+        const { id, accountId, name, description, instructions, avatar } = mate;
+        const catalog = await assistantsService.mcpCatalog(id, accountId);
+        const [skill] = catalog.integrations[0].skills!;
+        expect(catalog.integrations[0].skills).toEqual([{ id: skill.id, name: "Computer Use", description: "" }]);
+        expect(JSON.stringify(catalog)).not.toContain(document);
+        const data = { id, accountId, servers: [], expectedServers: [] };
+        const guard = assistantWork.guard();
+        await expect(assistantsService.setMcpServers({ ...data,
+            integrationChange: { ids: [integrationId], expectedIds: [] } }, guard)).rejects.toThrow("Connect the selected integration");
+        await expect(assistantsService.setMcpServers({ ...data,
+            skillPluginChange: { ids: [`${providerId}:missing@fixture`], expectedIds: [] } }, guard)).rejects.toThrow("no available skills");
+        await assistantsService.setMcpServers({ ...data, skillPluginChange: { ids: [integrationId], expectedIds: [] } }, guard);
+        const profile = { name, description, instructions, avatar };
+        await assistantsService.updateProfile({ id, accountId, profile, expectedProfile: profile,
+            modelChange: { model: mate.model, effort: "low", expectedModel: mate.model, expectedEffort: mate.effort } });
+        expect(assistantsService.require(id, accountId)).toMatchObject({ integrationIds: [], skillPluginIds: [integrationId] });
+        expect((await assistantsService.mcpCatalog(id, accountId)).assignedSkillPlugins).toEqual([integrationId]);
+        await expect(assistantsService.readSkill(other.id, accountId, skill.id)).rejects.toThrow("not assigned");
+        const skillDocument = await assistantsService.readSkill(id, accountId, skill.id);
+        expect(skillDocument.instructions).toHaveLength(body.length);
+        expect(skillDocument.instructions.startsWith("Verify the result")).toBe(true);
+        const first = await assistantWork.sendChat(accountId, id, "Check the result", "plugin-skill-assigned");
+        await settled(first.runId);
+        expect(driver.calls.createSession[0]).toMatchObject({ mateIntegrations: [], mateMcpServers: [], extraInstructions: expect.stringContaining(skill.id) });
+        await assistantsService.setMcpServers({ ...data, skillPluginChange: { ids: [], expectedIds: [integrationId] } }, guard);
+        await assistantWork.sendChat(accountId, id, "Check again", "plugin-skill-revoked", first.runId);
+        await settled(first.runId);
+        expect(driver.calls.resumeSession[0].extraInstructions).not.toContain(skill.id);
+        await expect(assistantsService.readSkill(id, accountId, skill.id)).rejects.toThrow("not assigned");
+    });
+
     it("applies saved instructions, assigned skills and Codex permissions when resuming a chat", async () => {
         assistantWork.start();
         const mate = await makeAssistant("Travel");
@@ -260,8 +342,17 @@ describe("Mate pull request reviews", () => {
     const revision = { baseOid: "a".repeat(40), headOid: "b".repeat(40) };
     const diffText = "diff --git a/index.ts b/index.ts\n+export const answer = 42;\n";
 
-    it("runs one Work assignment per revision and retains the report and exact review files", async () => {
-        const mate = await makeIndependentAssistant("Reviewer");
+    it("imports a ready PR Reviewer once and runs one Work assignment per revision", async () => {
+        const imported = { accountId: "default", spaceId: "codex", teamId, model: "test-model", effort: "high",
+            requestId: randomUUID(), package: makeMatePackage(PR_REVIEWER_PROFILE, ["github"]) };
+        const [mate, repeatedImport] = await Promise.all([
+            assistantsService.importPackage(imported), assistantsService.importPackage(imported),
+        ]);
+        expect(repeatedImport.id).toBe(mate.id);
+        expect(assistantsService.overview("default").assistants).toHaveLength(1);
+        expect(assistantsService.welcome(mate.id, mate.accountId)).toBeNull();
+        expect(assistantsService.requireForWork(mate.id, "default")).toMatchObject({ ...PR_REVIEWER_PROFILE, teamId, model: "test-model", requiredIntegrations: ["github"] });
+        expect(mate.integrationIds).toBeUndefined();
         const readSnapshot = vi.spyOn(pullRequestsService, "getReviewSnapshot").mockImplementation(async (_pr, requested) =>
             ({ title: "Check changes", body: "Context about the change", state: "open", revision: requested, diffText, truncated: true }));
         assistantWork.start();
@@ -279,6 +370,7 @@ describe("Mate pull request reviews", () => {
         expect(assistantsService.pullRequestReviews("other-account", pr)).toEqual([]);
         expect(assistantsService.pullRequestReviews("default", { ...pr, number: 13 })).toEqual([]);
         await settled(assignment.workerRunId!);
+        expect(driver.calls.createSession[0].extraInstructions).toContain(PR_REVIEWER_PROFILE.instructions);
         const attachments = driver.calls.createSession[0].attachments!;
         expect(attachments.map(attachment => attachment.name)).toEqual(["pr-12.diff", "pr-12-description.md"]);
         expect(readFileSync(attachments[0].sourcePath!, "utf8")).toBe(diffText);
@@ -299,6 +391,18 @@ describe("Mate pull request reviews", () => {
         await settled(next.workerRunId!);
         expect(assistantsService.pullRequestReviews("default", pr).map(review => review.revision)).toEqual([nextRevision, revision]);
         expect(assistantsService.pullRequestReviews("default", pr, assignment.id)[0].assignment.id).toBe(assignment.id);
+    });
+
+    it("rejects package runtime settings and another account's space before creating a Mate", async () => {
+        const input = { accountId: "default", spaceId: "codex", model: "test-model", effort: "high", requestId: randomUUID() };
+        const matePackage = makeMatePackage(PR_REVIEWER_PROFILE);
+        await expect(assistantsService.importPackage({ ...input, package: {
+            ...matePackage, profile: { ...matePackage.profile, conversationSettings: { config: { sandboxMode: "danger-full-access" } } },
+        } })).rejects.toThrow("invalid profile");
+        createAccount(db, { id: "other-account" });
+        await expect(assistantsService.importPackage({ ...input, accountId: "other-account", package: matePackage })).rejects.toThrow("Space is unavailable");
+        expect(assistantsService.overview("default").assistants).toEqual([]);
+        expect(assistantsService.overview("other-account").assistants).toEqual([]);
     });
 
     it("leaves the queue unchanged when PR preparation fails or the Mate belongs to another account", async () => {

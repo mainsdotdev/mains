@@ -142,7 +142,7 @@ export function createClaudeQueryLifecycle<SDK>() {
  * pin the query against both idle expiry and capacity eviction. */
 export function createClaudeQueryPool<Q extends ClaudeQueryHandle>(options: {
   open: (hooks: { retire: () => void; release: () => void }) => ClaudeQueryScope;
-  acquire: (key: string, owner: ClaudeQueryScope) => Promise<Q>;
+  acquire: (key: string, owner: ClaudeQueryScope, mateMcpServers?: readonly string[]) => Promise<Q>;
   capacity: number;
   idleMs: number;
 }) {
@@ -150,14 +150,16 @@ export function createClaudeQueryPool<Q extends ClaudeQueryHandle>(options: {
     owner: ClaudeQueryScope;
     query: Promise<Q>;
     busy: number;
+    mcpScope: string | undefined;
     timer?: ReturnType<typeof setTimeout>;
   }
   const entries = new Map<string, Entry>();
   const occupied = new Set<Entry>();
   let opening: Promise<unknown> = Promise.resolve();
-  function get(key: string): Entry {
+  function get(key: string, mateMcpServers?: readonly string[]): Entry {
     const existing = entries.get(key);
-    if (existing) return existing;
+    const mcpScope = mateMcpServers && JSON.stringify(mateMcpServers);
+    if (existing && existing.mcpScope === mcpScope) return existing;
     const owner = options.open({
       retire: () => clearTimeout(entry.timer),
       release: () => {
@@ -166,6 +168,7 @@ export function createClaudeQueryPool<Q extends ClaudeQueryHandle>(options: {
       },
     });
     const query = opening.then(async () => {
+      await existing?.owner.close();
       owner.assertActive();
       while (occupied.size >= options.capacity) {
         const idle = [...occupied].find((candidate) => candidate.busy === 0);
@@ -174,12 +177,12 @@ export function createClaudeQueryPool<Q extends ClaudeQueryHandle>(options: {
         owner.assertActive();
       }
       occupied.add(entry);
-      const query = await options.acquire(key, owner);
+      const query = await options.acquire(key, owner, mateMcpServers);
       owner.assertActive();
       return query;
     }).catch(async (error: unknown) => { await owner.close(); throw error; });
     opening = query.then(() => {}, () => {});
-    const entry: Entry = { owner, query, busy: 0 };
+    const entry: Entry = { owner, query, busy: 0, mcpScope };
     entries.set(key, entry);
     return entry;
   }
@@ -187,8 +190,8 @@ export function createClaudeQueryPool<Q extends ClaudeQueryHandle>(options: {
     async close(key: string): Promise<void> {
       await entries.get(key)?.owner.close();
     },
-    async use<T>(key: string, work: (query: Q, owner: ClaudeQueryScope) => Promise<T>): Promise<T> {
-      const entry = get(key);
+    async use<T>(key: string, work: (query: Q, owner: ClaudeQueryScope) => Promise<T>, mateMcpServers?: readonly string[]): Promise<T> {
+      const entry = get(key, mateMcpServers);
       clearTimeout(entry.timer);
       entry.busy++;
       // Reinsert for LRU eviction, but never evict a pinned reader.

@@ -9,7 +9,7 @@ import { Bot, Plus } from "@/components/ui/icons";
 import { AssistantProfileHeader } from "@/features/assistants/components/assistant-profile-header";
 import { assistantConversationOwner, visitAssistantConversation, replaceAssistantConversationDraft } from "@/lib/redux/slices/assistantsSlice";
 import { AssistantProfileForm } from "@/features/assistants/components/assistant-profile-form";
-import { AssistantInfoPanel } from "@/features/assistants/components/assistant-info-panel";
+import { ASSISTANT_INFO_TABS, AssistantInfoPanel } from "@/features/assistants/components/assistant-info-panel";
 import { AssistantChat } from "@/features/assistants/components/assistant-chat";
 import { AssistantTeamWork } from "@/features/assistants/components/assistant-team-work";
 import { AssistantRobotAvatar } from "@/features/assistants/components/assistant-robot-avatar";
@@ -215,7 +215,7 @@ function AssistantConversations({ accountId, backendId }: { accountId: string; b
     </div>
     {selected && overview && !previewOpen && <AssistantInfoPanel key={selected.id} assistant={selected} overview={overview} avatarState={avatarState} isOpen={panelOpen}
       chats={chats} selectedRunId={runId} chatsError={chatsError} onSelectChat={openChat} onRetryChats={() => void refetchChats()}
-      tab={tab === "routines" || tab === "chats" || tab === "memory" || tab === "tasks" ? tab : "profile"} onTabChange={changeTab} onClose={closeInfoPanel}
+      tab={ASSISTANT_INFO_TABS.find(option => option.value === tab)?.value ?? "profile"} onTabChange={changeTab} onClose={closeInfoPanel}
       onToggleArchive={() => void toggleArchive()} archiving={archiveLoading || archivingSelected} error={failure}
       openAssistant={(id, chatId) => navigate(assistantHref(id, chatId))} />}
   </div>;

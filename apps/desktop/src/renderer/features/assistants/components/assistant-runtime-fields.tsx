@@ -6,7 +6,6 @@ import { Button, FullAccessConfirmationModal, Select } from "@/components/ui";
 import { codexPermissionLabels, codexPermissionOptions } from "@/lib/codex-permission-options";
 import { CLAUDE_PERMISSION_MODES } from "@/lib/provider-modes";
 import { useGetCodexPermissionsQuery, useGetProviderByIdQuery } from "@/lib/redux/api/providersApi";
-import { AssistantSkillsFields } from "./assistant-skills-fields";
 
 const approvalOptions = [
   { value: "on-request", label: "On request", description: "Ask when escalation is requested" },
@@ -17,7 +16,6 @@ const approvalOptions = [
 const permissionSelectClassName = "ml-auto min-w-[min(100%,15rem)] max-w-full";
 
 export interface AssistantRuntimeDraft {
-  skillIds: string[];
   permissionMode: string;
   codexApprovalMode: MateCodexApprovalMode | null;
 }
@@ -25,16 +23,14 @@ export interface AssistantRuntimeDraft {
 export function assistantRuntimeDraft(assistant: Assistant): AssistantRuntimeDraft {
   const config = assistant.conversationSettings.config;
   return {
-    skillIds: assistant.skills?.map(skill => skill.id) ?? [],
     permissionMode: assistant.providerId === "codex" ? codexPermissionValue(config) : config.permissionMode ?? DEFAULT_CLAUDE_PERMISSION_MODE,
     codexApprovalMode: assistant.codexApprovalMode ?? null,
   };
 }
 
-export function AssistantRuntimeFields({ assistant, draft, canManageSkills, disabled, onChange }: {
+export function AssistantRuntimeFields({ assistant, draft, disabled, onChange }: {
   assistant: Assistant;
   draft?: AssistantRuntimeDraft;
-  canManageSkills: boolean;
   disabled: boolean;
   onChange(changes: Partial<AssistantRuntimeDraft>): void;
 }) {
@@ -58,8 +54,6 @@ export function AssistantRuntimeFields({ assistant, draft, canManageSkills, disa
   }
 
   return <>
-    <AssistantSkillsFields key={draft ? "editing" : "viewing"} assistant={assistant} selectedIds={settings.skillIds}
-      editingProfile={!!draft} canManage={canManageSkills} disabled={disabled} onChange={skillIds => onChange({ skillIds })} />
     <div className="space-y-3 rounded-2xl glass-card p-3.5 text-sm">
       <h3 className="font-semibold text-primary-950 dark:text-primary-50">Permissions</h3>
       <div className="flex flex-wrap items-center justify-between gap-2">

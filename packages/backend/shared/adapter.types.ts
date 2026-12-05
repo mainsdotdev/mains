@@ -15,7 +15,7 @@ import type { GoalMutationOrigin, GoalSetParams } from "@mains/contracts/provide
 export type { ConnectorOAuthStartResult } from "@mains/contracts/provider-connectors";
 export type { GoalMutationOrigin, GoalSetParams } from "@mains/contracts/provider-goals";
 import type { ProviderTurnLineage, RealtimeVoiceCatalog, VoiceOrbColor, VoiceOrbStyle } from "@mains/contracts/realtime";
-import type { MateCodexApprovalMode } from "@mains/contracts/assistants";
+import type { AssistantIntegrationId, AssistantIntegrationOption, MateCodexApprovalMode } from "@mains/contracts/assistants";
 import type { McpAppEntrypoint } from "@mains/contracts/mcp-apps";
 import type { HomeCardSource, HomeCardSourceOption, MobileHomeCards } from "@mains/contracts/mobile-home-cards";
 import type { AsyncQuestionReply } from "@mains/contracts/async-questions";
@@ -72,6 +72,9 @@ export interface RunExecutionContext {
 export interface WorkRunRequest {
   /** Resolved by the backend from the owning Mate profile. */
   mateApprovalMode?: MateCodexApprovalMode;
+  /** Undefined for ordinary chats. A Mate always carries an explicit MCP selection. */
+  mateMcpServers?: readonly string[];
+  mateIntegrations?: readonly AssistantIntegrationId[];
   providerTurnLineage?: ProviderTurnLineage;
   /** Display correlation only; does not alter provider input acceptance. */
   clientPromptId?: string;
@@ -456,6 +459,8 @@ export type WorkRunEventHandler = (event: WorkRunEvent) => void | Promise<void>;
  */
 export interface WorkRunContinueRequest {
   mateApprovalMode?: MateCodexApprovalMode;
+  mateMcpServers?: readonly string[];
+  mateIntegrations?: readonly AssistantIntegrationId[];
   asyncQuestionReply?: AsyncQuestionReply;
   providerTurnLineage?: ProviderTurnLineage;
   clientPromptId?: string;
@@ -528,6 +533,8 @@ export type WorkRunSteerRequest = Pick<WorkRunContinueRequest,
  */
 export interface WorkRunForkRequest {
   mateApprovalMode?: MateCodexApprovalMode;
+  mateMcpServers?: readonly string[];
+  mateIntegrations?: readonly AssistantIntegrationId[];
   /** The new run ID for the forked session */
   runId: string;
   /** The source run whose session will be forked */
@@ -586,6 +593,7 @@ export interface WorkRunReviewRequest {
 export interface McpAppReadResourceRequest {
   runId: string;
   server: string;
+  mateMcpServers?: readonly string[];
   uri: string;
   originCallId?: string;
   connectorId?: string;
@@ -608,6 +616,7 @@ export interface McpAppReadResourceResult {
 export interface McpAppCallToolRequest {
   runId: string;
   server: string;
+  mateMcpServers?: readonly string[];
   tool: string;
   arguments?: Record<string, unknown>;
   meta?: Record<string, unknown>;
@@ -844,6 +853,9 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
 
   /** List native Codex apps plus their MCP runtime/authentication state. */
   listConnectors?(forceRefresh?: boolean): Promise<ConnectorOverview>;
+  listMateMcpServers?(): Promise<string[]>;
+  listMateIntegrations?(): Promise<AssistantIntegrationOption[]>;
+  listMatePluginSkills?(plugins?: readonly AssistantIntegrationId[]): Promise<MatePluginSkillSource[]>;
 
   /** Start or repeat OAuth for a configured connector MCP server. */
   startConnectorOAuth?(serverName: string): Promise<ConnectorOAuthStartResult>;
@@ -1028,6 +1040,9 @@ export interface ProviderDriver extends RealtimeAdapterControls {
   setPluginEnabled?(pluginId: string, enabled: boolean): Promise<void>;
   updatePlugin?(pluginId: string): Promise<void>;
   listConnectors?(forceRefresh?: boolean): Promise<ConnectorOverview>;
+  listMateMcpServers?(): Promise<string[]>;
+  listMateIntegrations?(): Promise<AssistantIntegrationOption[]>;
+  listMatePluginSkills?(plugins?: readonly AssistantIntegrationId[]): Promise<MatePluginSkillSource[]>;
   startConnectorOAuth?(serverName: string): Promise<ConnectorOAuthStartResult>;
   readMobileHomeCards?: ReadMobileHomeCards;
   listHomeCardSources?(): Promise<HomeCardSourceOption[]>;
@@ -2099,6 +2114,7 @@ export interface PluginInfo {
   source: { type: string; path: string };
   installed: boolean;
   enabled: boolean;
+  localVersion?: string;
   installPolicy: "NOT_AVAILABLE" | "AVAILABLE" | "INSTALLED_BY_DEFAULT";
   /** App-server availability after account and organization policy checks. */
   availability?: PluginAvailability;
@@ -2137,6 +2153,11 @@ export interface PluginSkillSummary {
   description?: string;
   shortDescription?: string;
   enabled: boolean;
+}
+
+export interface MatePluginSkillSource {
+  integrationId: AssistantIntegrationId;
+  skills: PluginSkillSummary[];
 }
 
 export interface PluginAppSummary {

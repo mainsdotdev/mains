@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { MAX_MATE_SKILLS, type Assistant, type AssistantSkill, type AssistantSkillDraft } from "@mains/contracts/assistants";
-import { Button, Input, Modal, ModalHeader, Select, Textarea } from "@/components/ui";
+import { Button, Input, Modal, ModalHeader, Select, Text, Textarea } from "@/components/ui";
 import { ChevronLeft, Import, Maximize, Minimize, Plus, Sparkles, Warning } from "@/components/ui/icons";
 import { useModalViewTransition } from "@/hooks/use-modal-view-transition";
 import { useAssistantSkillCatalogQuery, useGenerateAssistantSkillMutation, useSaveAssistantSkillMutation, useUpdateAssistantProfileMutation } from "@/lib/redux/api/assistantsApi";
@@ -12,16 +12,13 @@ const SKILLS_VIEW_TRANSITION_NAME = "mate-skills";
 const skillSectionMotion = "motion-safe:transition-[opacity,translate] motion-safe:duration-200 motion-safe:ease-out motion-safe:starting:translate-y-1 motion-safe:starting:opacity-0";
 const emptyDraft: AssistantSkillDraft = { name: "", title: "", description: "", markdown: "" };
 
-export function AssistantSkillsFields({ assistant, selectedIds, editingProfile, canManage, disabled, onChange }: {
+export function AssistantSkillsFields({ assistant, canManage, disabled = false }: {
   assistant: Assistant;
-  selectedIds: string[];
-  editingProfile: boolean;
   canManage: boolean;
-  disabled: boolean;
-  onChange(ids: string[]): void;
+  disabled?: boolean;
 }) {
   const identity = { accountId: assistant.accountId, id: assistant.id };
-  const catalog = useAssistantSkillCatalogQuery({ ...identity, providerId: assistant.providerId }, { skip: assistant.isArchived, refetchOnMountOrArgChange: true });
+  const catalog = useAssistantSkillCatalogQuery({ ...identity, providerId: assistant.providerId }, { skip: !canManage, refetchOnMountOrArgChange: true });
   const [generate, { isLoading: generating }] = useGenerateAssistantSkillMutation();
   const [save, { isLoading: saving }] = useSaveAssistantSkillMutation();
   const [updateProfile, { isLoading: savingSelection }] = useUpdateAssistantProfileMutation();
@@ -41,8 +38,12 @@ export function AssistantSkillsFields({ assistant, selectedIds, editingProfile, 
 
   const available = new Map([...(catalog.currentData?.skills ?? []), ...created].map(skill => [skill.id, skill]));
   const saved = new Map((assistant.skills ?? []).map(skill => [skill.id, skill]));
+  const selectedIds = [...saved.keys()];
   const pluginSkillIds = new Set(catalog.currentData?.pluginSkillIds ?? []);
-  const count = selectedIds.filter(id => !pluginSkillIds.has(id)).length;
+  const assignedSkills = [...saved.values()].filter(skill => !pluginSkillIds.has(skill.id));
+  const summaryNames = assignedSkills.slice(0, 2).map(skill => available.get(skill.id)?.name ?? skill.name);
+  const summaryLabel = summaryNames.join(", ");
+  const remaining = assignedSkills.length - summaryNames.length;
   const localSelection = (selection?.ids ?? selectedIds).filter(id => !pluginSkillIds.has(id));
   const selected = localSelection.flatMap(id => {
     const skill = available.get(id) ?? saved.get(id);
@@ -67,8 +68,7 @@ export function AssistantSkillsFields({ assistant, selectedIds, editingProfile, 
   }
 
   function changeSelection(ids: string[]) {
-    if (editingProfile) onChange(ids);
-    else setSelection(current => {
+    setSelection(current => {
       const expectedIds = current?.expectedIds ?? selectedIds;
       return JSON.stringify(ids) === JSON.stringify(expectedIds) ? null : { ids, expectedIds };
     });
@@ -127,10 +127,15 @@ export function AssistantSkillsFields({ assistant, selectedIds, editingProfile, 
   const minimize = () => { if (!savingSelection) closeSkills(); };
 
   return <>
+    <Text as="h3" weight="medium">Skills</Text>
     <section aria-label="Skills" className={`flex items-center gap-2 rounded-2xl glass-card p-3.5 text-sm ${expanded ? "invisible" : ""}`}
       style={{ viewTransitionName: expanded ? undefined : SKILLS_VIEW_TRANSITION_NAME }}>
-      <h3 className="mr-auto font-semibold text-primary-950 dark:text-primary-50">Skills</h3>
-      <span className="tabular-nums text-primary-600 dark:text-primary-300">{count}<span className="sr-only"> assigned</span></span>
+      <div className="flex min-w-0 flex-1 items-baseline gap-1">
+        <Text as="span" tone={summaryLabel ? "default" : "subtle"} className="min-w-0 truncate" title={summaryLabel || undefined}>
+          {summaryLabel || "No skills assigned"}
+        </Text>
+        {remaining > 0 && <Text as="span" tone="subtle" className="shrink-0 whitespace-nowrap">{" "}and {remaining} more</Text>}
+      </div>
       <Button type="button" ref={expandButton} variant="icon" iconSize="sm" aria-label="Expand Skills"
         aria-haspopup="dialog" disabled={disabled} tooltip="Expand Skills" tooltipPosition="top-left" onClick={expand}>
         <Maximize aria-hidden="true" className="size-4" />

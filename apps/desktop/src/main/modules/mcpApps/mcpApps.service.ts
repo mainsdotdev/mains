@@ -1,4 +1,5 @@
 import { assertOwnedRecord } from "@mains/backend/modules/bridge";
+import { assistantsService } from "@mains/backend/modules/assistants";
 import { runsService } from "@mains/backend/modules/runs";
 import {
   providersService,
@@ -148,6 +149,13 @@ async function adapterForRun(runId: string) {
   return { run, adapter: createWorkAdapter(provider) };
 }
 
+function mateMcpScope(run: { assistantId?: string | null; accountId: string }, server: string): string[] | undefined {
+  if (!run.assistantId) return undefined;
+  const selection = assistantsService.require(run.assistantId, run.accountId).mcpServers ?? [];
+  if (!selection.includes(server)) throw new Error("This MCP server is unavailable to this Mate. Check Mate Details → Tools.");
+  return selection;
+}
+
 async function enabledProvider(providerId: string) {
   const provider = await providersService.getById(providerId);
   if (!provider?.isEnabled) throw new Error("This provider is not enabled");
@@ -256,14 +264,16 @@ export const mcpAppsService = {
       throw new Error("Only ui:// MCP App resources are supported");
     }
 
-    const { adapter } = await adapterForRun(runId);
+    const { run, adapter } = await adapterForRun(runId);
     if (!adapter.readMcpAppResource) {
       throw new Error("This provider does not support MCP App resources");
     }
+    const mateMcpServers = mateMcpScope(run, server);
     const result = await adapter.readMcpAppResource({
       runId,
       server,
       uri: resourceUri,
+      ...(mateMcpServers && { mateMcpServers }),
       originCallId: optionalString(raw.originCallId, "originCallId"),
       connectorId: optionalString(raw.connectorId, "connectorId"),
       ...(raw.linkId !== undefined
@@ -289,14 +299,16 @@ export const mcpAppsService = {
     const runId = requiredString(raw?.runId, "runId");
     const server = requiredString(raw?.server, "server");
     const tool = requiredString(raw?.tool, "tool");
-    const { adapter } = await adapterForRun(runId);
+    const { run, adapter } = await adapterForRun(runId);
     if (!adapter.callMcpAppTool) {
       throw new Error("This provider does not support MCP App tool calls");
     }
+    const mateMcpServers = mateMcpScope(run, server);
     return adapter.callMcpAppTool({
       runId,
       server,
       tool,
+      ...(mateMcpServers && { mateMcpServers }),
       arguments: boundedJsonObject(raw.arguments, "arguments"),
       meta: boundedJsonObject(raw.meta, "meta"),
     });

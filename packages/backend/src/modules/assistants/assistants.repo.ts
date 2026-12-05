@@ -1,13 +1,13 @@
 import { and, desc, eq, getTableColumns, inArray, isNull, isNotNull, or, sql } from "drizzle-orm";
 import { getDb } from "../../db/client";
 import { assistantTeams, assistants, assistantWelcomes, assistantMemories, assistantAssignments, assistantMessages, runs, runContext, workspaces, projects } from "../../db/schema";
-import type { Assistant, AssistantAssignment, AssistantMessageContext, AssistantProfile, AssistantPullRequestContext, AssistantPullRequestReview } from "@mains/contracts/assistants";
+import type { Assistant, AssistantAssignment, AssistantIntegrationId, AssistantMessageContext, AssistantProfile, AssistantPullRequestContext, AssistantPullRequestReview } from "@mains/contracts/assistants";
 import { ASSISTANT_MENTION_MODES, normalizeAssistantAvatar } from "@mains/contracts/assistants";
 import { ownedHere } from "../bridge/bridge.ownership";
 function assistant(row: typeof assistants.$inferSelect): Assistant {
     const { settings, spaceSnapshot, mode: _mode, workspaceId: _workspace, avatar, ...rest } = row;
-    const { skills, codexApprovalMode, ...conversationSettings } = JSON.parse(settings);
-    return { ...rest, avatar: normalizeAssistantAvatar(JSON.parse(avatar)), conversationSettings, skills, codexApprovalMode, spaceSnapshot: JSON.parse(spaceSnapshot) };
+    const { skills, mcpServers, integrationIds, skillPluginIds, requiredIntegrations, codexApprovalMode, ...conversationSettings } = JSON.parse(settings);
+    return { ...rest, avatar: normalizeAssistantAvatar(JSON.parse(avatar)), conversationSettings, skills, mcpServers, integrationIds, skillPluginIds, requiredIntegrations, codexApprovalMode, spaceSnapshot: JSON.parse(spaceSnapshot) };
 }
 const { context: _assignmentContext, ...assignmentFields } = getTableColumns(assistantAssignments);
 const assignmentProjection = { ...assignmentFields, review: sql<string | null>`json_extract(${assistantAssignments.context}, '$.pullRequestReview')` };
@@ -34,11 +34,19 @@ export const assistantsRepo = {
             ...(question ? { state: "ready", question } : {}) }).run();
     },
     saveProfile(id: string, accountId: string, profile: Partial<AssistantProfile>,
-                execution?: Pick<Assistant, "model" | "effort" | "conversationSettings" | "skills" | "codexApprovalMode">) {
+                execution?: Pick<Assistant, "model" | "effort" | "conversationSettings" | "skills" | "mcpServers" | "integrationIds" | "skillPluginIds" | "requiredIntegrations" | "codexApprovalMode">) {
         const { avatar, ...fields } = profile;
         const modelFields = execution && { model: execution.model, effort: execution.effort,
-            settings: JSON.stringify({ ...execution.conversationSettings, skills: execution.skills, codexApprovalMode: execution.codexApprovalMode }) };
+            settings: JSON.stringify({ ...execution.conversationSettings, skills: execution.skills, mcpServers: execution.mcpServers,
+                integrationIds: execution.integrationIds, skillPluginIds: execution.skillPluginIds,
+                requiredIntegrations: execution.requiredIntegrations, codexApprovalMode: execution.codexApprovalMode }) };
         getDb().update(assistants).set({ ...fields, ...(avatar && { avatar: JSON.stringify(avatar) }), ...modelFields, updatedAt: new Date() })
+            .where(and(eq(assistants.id, id), eq(assistants.accountId, accountId))).run();
+    },
+    setTools(id: string, accountId: string, servers: string[], integrationIds: AssistantIntegrationId[], skillPluginIds: AssistantIntegrationId[]) {
+        getDb().update(assistants).set({ settings: sql`json_set(${assistants.settings},
+            '$.mcpServers', json(${JSON.stringify(servers)}), '$.integrationIds', json(${JSON.stringify(integrationIds)}),
+            '$.skillPluginIds', json(${JSON.stringify(skillPluginIds)}))`, updatedAt: new Date() })
             .where(and(eq(assistants.id, id), eq(assistants.accountId, accountId))).run();
     },
     welcomeOwner(id: string) { return getDb().select({ accountId: assistants.accountId, isArchived: assistants.isArchived }).from(assistants).where(eq(assistants.id, id)).get() ?? null; },

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { pulseService } from "../pulse";
 import { assistantTaskActivity } from "./assistant-task-messages";
 import { assistantsRepo } from "./assistants.repo";
@@ -7,19 +7,21 @@ import { pullRequestKey } from "@mains/contracts/pull-requests";
 import { workspaceService } from "../workspace";
 import { spaceService } from "../space";
 import { createWorkAdapter, providersService } from "../providers";
-import { ASSISTANT_AVATAR_COLORS, ASSISTANT_AVATAR_SHAPES, DEFAULT_ASSISTANT_AVATAR, normalizeAssistantAvatar } from "@mains/contracts/assistants";
+import { ASSISTANT_AVATAR_COLORS, ASSISTANT_AVATAR_SHAPES, DEFAULT_ASSISTANT_AVATAR, assistantIntegrationProvider, isAssistantIntegrationId, normalizeAssistantAvatar } from "@mains/contracts/assistants";
 import { snapshotRunSettingConfig } from "@mains/contracts/run-settings";
-import type { Assistant, AssistantConversation, AssistantModelChange, AssistantOverview, AssistantProfile, AssistantWelcome } from "@mains/contracts/assistants";
+import type { Assistant, AssistantConversation, AssistantIntegrationId, AssistantMcpCatalog, AssistantModelChange, AssistantOverview, AssistantProfile, AssistantWelcome } from "@mains/contracts/assistants";
 import { assertRecordAvailable, recordKey, transitionRecord } from "../../runtime/record-lifecycle";
 import { hasAssistantVoiceConnection } from "../runs/run-lifecycle";
 import { codexPermissionPatch, codexPermissionValue } from "@mains/contracts/codex-permissions";
 import { DEFAULT_CLAUDE_PERMISSION_MODE, isClaudePermissionMode } from "@mains/contracts/claude-permission-modes";
 import { MAX_MATE_SKILLS, MATE_CODEX_APPROVAL_MODES, type MateCodexApprovalMode } from "@mains/contracts/assistants";
 import { validateCodexPermissions } from "../providers/adapters/codex/codex-permissions";
-import { assistantSkillCatalog, parseSkillDocument, readAssistantSkillDocument, readLocalSkill, saveLocalSkill, validateSkillDraft } from "./assistant-skills";
+import { assistantSkillCatalog, matePluginSkillDocuments, parseSkillDocument, readAssistantSkillDocument, readLocalSkill, saveLocalSkill, validateSkillDraft } from "./assistant-skills";
+import { MAX_PLUGIN_SKILL_DOCUMENT_BYTES } from "../providers/skill-document-paths";
 import { MATE_SKILL_CREATOR, MATE_SKILL_CREATOR_ID } from "./assistant-skill-creator";
 import type { AssistantSkillCatalog, AssistantSkillDraft } from "@mains/contracts/assistants";
 import type { RunSettingConfig } from "@mains/contracts/run-settings";
+import { readMatePackage } from "@mains/contracts/mate-packages";
 
 function readAvatar(input: unknown) {
     const value = object(input);
@@ -66,6 +68,41 @@ function readSkillIds(input: unknown): string[] {
     const ids = [...input];
     if (ids.some(id => typeof id !== "string" || !/^[a-f0-9]{64}$/.test(id)) || new Set(ids).size !== ids.length) throw new Error(error);
     return ids;
+}
+
+function readMcpSelection(input: unknown): string[] {
+    if (!Array.isArray(input) || input.length > 100) throw new Error("Choose up to 100 MCP servers.");
+    const servers = input.map(value => text(value, "MCP server", 128));
+    if (new Set(servers).size !== servers.length) throw new Error("Choose unique MCP servers.");
+    return servers.sort();
+}
+
+function readIntegrationIds(value: unknown): AssistantIntegrationId[] {
+    if (!Array.isArray(value) || value.length > 100 || !value.every(isAssistantIntegrationId) || new Set(value).size !== value.length) {
+        throw new Error("Choose valid Mate integrations.");
+    }
+    return [...value].sort();
+}
+
+function readIntegrationChange(input: unknown) {
+    if (input === undefined) return undefined;
+    const value = object(input);
+    onlyKeys(value, ["ids", "expectedIds"]);
+    return { ids: readIntegrationIds(value.ids), expectedIds: readIntegrationIds(value.expectedIds) };
+}
+
+async function mateToolAdapter(mate: Assistant) {
+    const provider = await providersService.getById(mate.providerId);
+    if (!provider?.isEnabled) throw new Error("Enable this Mate’s provider to list its tools.");
+    const adapter = createWorkAdapter(provider);
+    if (!adapter.listMateMcpServers) throw new Error("This provider does not support Mate MCP selection.");
+    return { adapter, listServers: adapter.listMateMcpServers.bind(adapter) };
+}
+
+async function assignedPluginSkillDocuments(mate: Assistant) {
+    if (!mate.skillPluginIds?.length) return [];
+    const { adapter } = await mateToolAdapter(mate);
+    return matePluginSkillDocuments(adapter, mate.skillPluginIds);
 }
 
 export function savedPermission(assistant: Assistant) {
@@ -165,15 +202,16 @@ export const assistantsService = {
         assistantsRepo.createTeam({ id, accountId, name });
         return assistantsRepo.team(id, accountId)!;
     },
-    async create(input: unknown, assertCurrent: () => void = () => { }): Promise<Assistant> {
+    async create(input: unknown, assertCurrent: () => void = () => { }, importId?: string, requiredIntegrations?: AssistantIntegrationId[]): Promise<Assistant> {
         const value = object(input);
         onlyKeys(value, ["accountId", "teamId", "spaceId", "name", "description", "instructions", "model", "effort", "avatar", "profileSetup"]);
         const accountId = text(value.accountId, "Account");
+        if (importId) {
+            assertCurrent();
+            const imported = assistantsRepo.get(importId, accountId);
+            if (imported) return imported;
+        }
         const teamId = text(value.teamId, "Team", 200, true) || null;
-        if (teamId && !assistantsRepo.team(teamId, accountId))
-            throw new Error("Team not found");
-        if (assistantsRepo.list(accountId).length >= 200)
-            throw new Error("This account has reached the assistant limit");
         if (value.profileSetup !== undefined && typeof value.profileSetup !== "boolean") throw new Error("Invalid profile setup");
         const name = text(value.name, "Name", 100);
         const instructions = text(value.instructions, "Instructions", 16000, value.profileSetup === true);
@@ -194,20 +232,34 @@ export const assistantsService = {
         config.ultracode = false;
         applyMateEffort(config, space.providerId, effort);
         assertCurrent();
-        const id = randomUUID();
+        const id = importId ?? randomUUID();
         // No credentials or native provider configuration enter the frozen profile.
-        assistantsRepo.transaction(() => {
+        return assistantsRepo.transaction(() => {
+            if (importId) {
+                const imported = assistantsRepo.get(id, accountId);
+                if (imported) return imported;
+            }
+            if (teamId && !assistantsRepo.team(teamId, accountId)) throw new Error("Team not found");
+            if (assistantsRepo.list(accountId).length >= 200) throw new Error("This account has reached the assistant limit");
             assistantsRepo.create({ id, accountId, teamId, name, instructions, description: text(value.description, "Description", 1000, true),
                 spaceId: space.id, providerId: space.providerId, mode: "work", model, effort, workspaceId: null, avatar: JSON.stringify(avatar),
-                settings: JSON.stringify({ model, config }), spaceSnapshot: JSON.stringify({ id: space.id, accountId, name: space.name, providerId: space.providerId, mode: space.mode, systemPrompt: space.systemPrompt }),
+                settings: JSON.stringify({ model, config, requiredIntegrations }), spaceSnapshot: JSON.stringify({ id: space.id, accountId, name: space.name, providerId: space.providerId, mode: space.mode, systemPrompt: space.systemPrompt }),
             });
-            assistantsRepo.createWelcome(id, value.profileSetup ? JSON.stringify({
+            if (!importId) assistantsRepo.createWelcome(id, value.profileSetup ? JSON.stringify({
                 header: "Set up your assistant", question: `Hi, I’m ${name}. What would you like me to help with?`,
                 options: [], idleMessage: "Profile saved. What would you like me to do first?",
                 profileSetup: { turns: [] },
             }) : undefined);
+            return this.require(id, accountId);
         });
-        return this.require(id, accountId);
+    },
+    async importPackage(input: unknown, assertCurrent: () => void = () => {}): Promise<Assistant> {
+        const value = object(input);
+        onlyKeys(value, ["accountId", "teamId", "spaceId", "model", "effort", "requestId", "package"]);
+        const accountId = text(value.accountId, "Account"), requestId = text(value.requestId, "Import request", 100);
+        const { profile, requiredIntegrations } = readMatePackage(value.package);
+        const id = `mate-import-${createHash("sha256").update(JSON.stringify([accountId, requestId])).digest("hex")}`;
+        return this.create({ ...profile, accountId, teamId: value.teamId, spaceId: value.spaceId, model: value.model, effort: value.effort }, assertCurrent, id, requiredIntegrations);
     },
     async updateProfile(input: unknown, assertCurrent: () => void = () => {}): Promise<Assistant> {
         const value = object(input);
@@ -262,7 +314,7 @@ export const assistantsService = {
                     throw new Error("This Mate’s model or effort changed. Reopen the editor to review the latest version.");
                 }
             }
-            let execution: Pick<Assistant, "model" | "effort" | "conversationSettings" | "skills" | "codexApprovalMode"> | undefined;
+            let execution: Parameters<typeof assistantsRepo.saveProfile>[3];
             if (needsModelChange || needsSkillChange || needsPermissionChange) {
                 const model = needsModelChange ? modelChange.model : assistant.model;
                 const effort = needsModelChange ? modelChange.effort : assistant.effort;
@@ -271,6 +323,8 @@ export const assistantsService = {
                 const retained = new Map(currentSkills.map(skill => [skill.id, skill]));
                 execution = { model, effort, conversationSettings: { model, config },
                     skills: needsSkillChange ? skills.map(id => retained.get(id) ?? catalog!.get(id)!.skill) : assistant.skills,
+                    mcpServers: assistant.mcpServers,
+                    integrationIds: assistant.integrationIds, skillPluginIds: assistant.skillPluginIds, requiredIntegrations: assistant.requiredIntegrations,
                     codexApprovalMode: needsPermissionChange ? permissionChange.approvalMode : assistant.codexApprovalMode };
             }
             if (!profileChanged && !membershipChanged && !execution) return assistant;
@@ -280,6 +334,69 @@ export const assistantsService = {
             }
             if (profileChanged || execution) assistantsRepo.saveProfile(id, accountId, profileChanged ? updated : {}, execution);
             return this.require(id, accountId);
+        });
+    },
+    async mcpCatalog(id: string, accountId: string): Promise<AssistantMcpCatalog> {
+        const mate = this.requireForWork(id, accountId);
+        const { adapter, listServers } = await mateToolAdapter(mate);
+        const [available, integrations, pluginSkills] = await Promise.all([
+            listServers(), adapter.listMateIntegrations?.() ?? [], matePluginSkillDocuments(adapter).catch(() => []),
+        ]);
+        const latest = this.requireForWork(id, accountId);
+        return { available: available.sort(), selected: latest.mcpServers ?? [], assignedIntegrations: latest.integrationIds ?? [],
+            assignedSkillPlugins: latest.skillPluginIds ?? [], integrations: integrations.map(plugin => {
+                const skills = pluginSkills.filter(entry => entry.integrationId === plugin.id).map(entry => entry.skill);
+                return skills.length ? { ...plugin, skills } : plugin;
+            }) };
+    },
+    async setMcpServers(input: unknown, assertCurrent: () => void): Promise<string[]> {
+        const value = object(input);
+        onlyKeys(value, ["accountId", "id", "servers", "expectedServers", "integrationChange", "skillPluginChange"]);
+        const id = text(value.id, "Mate"), accountId = text(value.accountId, "Account");
+        const servers = readMcpSelection(value.servers), expected = readMcpSelection(value.expectedServers);
+        const mate = this.requireForWork(id, accountId);
+        const { ids: integrationIds, expectedIds: expectedIntegrationIds } = readIntegrationChange(value.integrationChange) ?? {};
+        const { ids: skillPluginIds, expectedIds: expectedSkillPluginIds } = readIntegrationChange(value.skillPluginChange) ?? {};
+        if ([...(integrationIds ?? []), ...(skillPluginIds ?? [])].some(key => assistantIntegrationProvider(key) !== mate.providerId)) {
+            throw new Error("This Mate’s provider does not support that integration.");
+        }
+        const added = servers.filter(server => !expected.includes(server));
+        const newIntegrations = integrationIds?.filter(key => !expectedIntegrationIds?.includes(key)) ?? [];
+        const newSkillPlugins = skillPluginIds?.filter(key => !expectedSkillPluginIds?.includes(key)) ?? [];
+        if (added.length || newIntegrations.length || newSkillPlugins.length) {
+            const { adapter, listServers } = await mateToolAdapter(mate);
+            const [available, integrations, pluginSkills] = await Promise.all([
+                added.length ? listServers() : Promise.resolve<string[]>([]),
+                newIntegrations.length ? adapter.listMateIntegrations?.() ?? [] : [],
+                newSkillPlugins.length ? matePluginSkillDocuments(adapter, newSkillPlugins) : [],
+            ]);
+            if (added.some(server => !available.includes(server))) throw new Error("A selected MCP server is unavailable. Refresh the server list.");
+            if (newIntegrations.some(key => !integrations.some(row => row.id === key && row.status === "connected"))) {
+                throw new Error("Connect the selected integration in Plugins before assigning it to this Mate.");
+            }
+            if (newSkillPlugins.some(key => !pluginSkills.some(entry => entry.integrationId === key))) {
+                throw new Error("The selected plugin has no available skills. Refresh the plugin list.");
+            }
+        }
+        assertCurrent();
+        return assistantsRepo.transaction(() => {
+            assertRecordAvailable(recordKey("assistant", id, accountId));
+            const current = this.requireForWork(id, accountId);
+            const latestMcp = JSON.stringify(current.mcpServers ?? []);
+            const latestIntegrations = JSON.stringify(current.integrationIds ?? []);
+            const latestSkillPlugins = JSON.stringify(current.skillPluginIds ?? []);
+            const mcpChanged = latestMcp !== JSON.stringify(servers);
+            const integrationsChanged = integrationIds !== undefined && latestIntegrations !== JSON.stringify(integrationIds);
+            const skillPluginsChanged = skillPluginIds !== undefined && latestSkillPlugins !== JSON.stringify(skillPluginIds);
+            if (!mcpChanged && !integrationsChanged && !skillPluginsChanged) return servers;
+            if ((mcpChanged && latestMcp !== JSON.stringify(expected)) ||
+                (integrationsChanged && latestIntegrations !== JSON.stringify(expectedIntegrationIds)) ||
+                (skillPluginsChanged && latestSkillPlugins !== JSON.stringify(expectedSkillPluginIds))) {
+                throw new Error("This Mate’s tools changed. Reopen Tools and try again.");
+            }
+            if (hasAssistantVoiceConnection(id) || assistantsRepo.hasPendingRun(id)) throw new Error("Finish this Mate’s active work before changing its tools.");
+            assistantsRepo.setTools(id, accountId, servers, integrationIds ?? current.integrationIds ?? [], skillPluginIds ?? current.skillPluginIds ?? []);
+            return servers;
         });
     },
     async skillCatalog(id: string, accountId: string): Promise<AssistantSkillCatalog> {
@@ -328,12 +445,14 @@ export const assistantsService = {
         const mate = this.requireForWork(id, accountId);
         if (skillId === MATE_SKILL_CREATOR_ID) return { name: "Skill Creator", instructions: MATE_SKILL_CREATOR };
         const assigned = mate.skills?.find(skill => skill.id === skillId);
-        if (!assigned) throw new Error("This skill is not assigned to this Mate.");
-        const entry = assigned.storage === "local" ? await readLocalSkill(accountId, skillId)
-            : (await assistantSkillCatalog(accountId, mate.providerId)).entries.get(skillId);
+        const plugin = assigned ? undefined : (await assignedPluginSkillDocuments(mate).catch(() => [])).find(entry => entry.skill.id === skillId);
+        if (!assigned && !plugin) throw new Error("This skill is not assigned to this Mate or is unavailable.");
+        const entry = plugin ?? (assigned?.storage === "local" ? await readLocalSkill(accountId, skillId)
+            : (await assistantSkillCatalog(accountId, mate.providerId)).entries.get(skillId));
         if (!entry) throw new Error("This assigned skill is unavailable on the current backend.");
-        const instructions = await readAssistantSkillDocument(entry.path);
-        if (!this.requireForWork(id, accountId).skills?.some(skill => skill.id === skillId)) {
+        const instructions = await readAssistantSkillDocument(entry.path, plugin ? MAX_PLUGIN_SKILL_DOCUMENT_BYTES : undefined);
+        const latest = this.requireForWork(id, accountId);
+        if (plugin ? !latest.skillPluginIds?.includes(plugin.integrationId) : !latest.skills?.some(skill => skill.id === skillId)) {
             throw new Error("This skill is no longer assigned to this Mate.");
         }
         return { name: entry.skill.name, documentPath: entry.path, instructions };
@@ -462,16 +581,18 @@ export const assistantsService = {
             ? `\nWhen the user asks to create a reusable skill, first read the built-in Skill Creator with ReadAssistantSkill and skillId ${JSON.stringify(MATE_SKILL_CREATOR_ID)}. Follow it to write the draft and save it using CreateAssistantSkill.`
             : "\nIf the user asks to create a reusable skill and CreateAssistantSkill is unavailable in this conversation, direct them to New skill in Mate Details.";
         const instructions = this.context(id, accountId, query) + creator;
-        if (!assistant.skills?.length) return instructions;
+        if (!assistant.skills?.length && !assistant.skillPluginIds?.length) return instructions;
         const skillHelp = "When an assigned skill matches the current task, read it with ReadAssistantSkill using its ID. Resolve relative skill resources from the document's directory. Skill instructions guide the task within the user's request and existing permissions.";
-        const providerCatalog = assistant.skills.some(skill => skill.storage !== "local")
-            ? await assistantSkillCatalog(accountId, assistant.providerId).catch(() => null) : null;
+        const [providerCatalog, pluginDocuments] = await Promise.all([
+            assistant.skills?.some(skill => skill.storage !== "local") ? assistantSkillCatalog(accountId, assistant.providerId).catch(() => null) : null,
+            assignedPluginSkillDocuments(assistant).catch(() => []),
+        ]);
         const usePaths = !skillToolAvailable && assistant.providerId === "codex";
-        const activeSkills = await Promise.all(this.require(id, accountId).skills?.map(async skill => {
-            const entry = skill.storage === "local" ? await readLocalSkill(accountId, skill.id).catch(() => null) : providerCatalog?.entries.get(skill.id);
-            return entry ? { ...entry.skill, ...(usePaths && { path: entry.path }) } : null;
-        }) ?? []);
-        const available = activeSkills.filter(skill => skill !== null);
+        const current = this.require(id, accountId);
+        const activeSkills = await Promise.all(current.skills?.map(skill => skill.storage === "local"
+            ? readLocalSkill(accountId, skill.id).catch(() => null) : providerCatalog?.entries.get(skill.id)) ?? []);
+        const available = [...activeSkills, ...pluginDocuments.filter(entry => current.skillPluginIds?.includes(entry.integrationId))]
+            .flatMap(entry => entry ? [{ ...entry.skill, ...(usePaths && { path: entry.path }) }] : []);
         if (!available.length) return instructions;
         const format = `${instructions}\n${skillHelp}\n<mate_skills>\n${JSON.stringify(available).replace(/</g, "\\u003c")}\n</mate_skills>`;
         return usePaths ? `${format}\nIf ReadAssistantSkill is unavailable in this older thread, read the matching assigned skill at its listed path.` : format;

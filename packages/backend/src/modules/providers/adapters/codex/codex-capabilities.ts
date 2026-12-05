@@ -437,6 +437,7 @@ export function mapCodexPluginList(
               } | undefined) ?? { type: "local", path: "" },
             installed: (plugin.installed as boolean) ?? false,
             enabled: (plugin.enabled as boolean) ?? false,
+            ...(typeof plugin.localVersion === "string" && { localVersion: plugin.localVersion }),
             installPolicy:
               (plugin.installPolicy as PluginInfo["installPolicy"]) ??
               "AVAILABLE",
@@ -728,12 +729,12 @@ export function createCodexCapabilities(
     ttlMs: INSTALLED_PLUGINS_TTL_MS,
     load: (workspacePath, context) => fetchPluginList("plugin/installed", workspacePath || undefined, context),
   });
-  const mcpAppPluginSources = createAsyncResourceLifecycle<Pick<McpAppPluginSource, "connectorIds" | "mcpServers">>({
+  const mcpAppPluginSources = createAsyncResourceLifecycle<Pick<McpAppPluginSource, "connectorIds" | "mcpServers"> & { skills: PluginDetail["skills"] }>({
     ttlMs: Infinity,
     async load(key, context) {
       const [name, marketplacePath] = JSON.parse(key) as [string, string];
       const detail = await readPluginMetadata(name, marketplacePath, context); context.assertCurrent();
-      return { connectorIds: detail.apps.map((app) => app.id), mcpServers: detail.mcpServers };
+      return { connectorIds: detail.apps.map((app) => app.id), mcpServers: detail.mcpServers, skills: detail.skills };
     },
   });
   const mcpInventory = createAsyncResourceLifecycle<McpServerStatus[]>({ load: loadMcpInventory });
@@ -1623,6 +1624,26 @@ export function createCodexCapabilities(
     return readCurrentDiscovery(() => mcpInventory.read()).then((snapshot) => snapshot.value);
   }
 
+  async function listMatePluginSources(ids?: ReadonlySet<string>) {
+    return readCurrentDiscovery(async () => {
+      const installed = await listInstalledPlugins(!ids);
+      if (installed.remoteSyncError) throw new Error(installed.remoteSyncError);
+      const plugins = new Map(installed.marketplaces.flatMap(marketplace => marketplace.plugins
+        .filter(plugin => plugin.installed && plugin.enabled && (!ids || ids.has(plugin.id)))
+        .map(plugin => [plugin.id, { plugin, marketplacePath: marketplace.path }] as const)));
+      const sources: Array<McpAppPluginSource & { inspected: boolean; skills: PluginDetail["skills"] }> = [];
+      const entries = [...plugins.values()];
+      for (let i = 0; i < entries.length; i += 8) {
+        sources.push(...await Promise.all(entries.slice(i, i + 8).map(async ({ plugin, marketplacePath }) => {
+          const key = JSON.stringify([marketplacePath ? plugin.name : plugin.id, marketplacePath, plugin.localVersion]);
+          try { return { plugin, ...(await mcpAppPluginSources.read(key)).value, inspected: true }; }
+          catch { return { plugin, connectorIds: [], mcpServers: [], skills: [], inspected: false }; }
+        })));
+      }
+      return sources;
+    });
+  }
+
   async function loadMcpInventory(_key: string, context: ResourceReadContext): Promise<McpServerStatus[]> {
     const server = await options.ensureServer(); context.assertCurrent();
     const inventory: McpServerStatus[] = [];
@@ -1723,6 +1744,7 @@ export function createCodexCapabilities(
     listConnectors,
     startConnectorOAuth,
     readMcpInventory,
+    listMatePluginSources,
     listMcpAppEntrypoints,
     readHomeCardTargets,
     onServerClosed(): void {

@@ -84,6 +84,37 @@ export interface AssistantSkillCatalog {
     skills: AssistantSkill[];
     pluginSkillIds: string[];
 }
+export const ASSISTANT_INTEGRATIONS = {
+    github: { name: "GitHub", providerId: "codex", description: "Read pull requests, diffs and review comments" },
+    linear: { name: "Linear", providerId: "claude_code", description: "Read issues, projects and comments" },
+} as const;
+type AssistantIntegrationProvider = "codex" | "claude_code";
+type BuiltInAssistantIntegrationId = keyof typeof ASSISTANT_INTEGRATIONS;
+export type AssistantIntegrationId = BuiltInAssistantIntegrationId | `${AssistantIntegrationProvider}:${string}`;
+
+export function isAssistantIntegrationId(value: unknown): value is AssistantIntegrationId {
+    return value === "github" || value === "linear" ||
+        (typeof value === "string" && /^(?:codex|claude_code):[^:\s\p{Cc}]{1,240}$/u.test(value));
+}
+
+export function assistantIntegrationProvider(id: AssistantIntegrationId): AssistantIntegrationProvider {
+    return id === "github" || id.startsWith("codex:") ? "codex" : "claude_code";
+}
+
+export function assistantIntegrationName(id: AssistantIntegrationId): string {
+    if (id === "github" || id === "linear") return ASSISTANT_INTEGRATIONS[id].name;
+    return id.slice(id.indexOf(":") + 1).split("@")[0];
+}
+export interface AssistantIntegrationOption {
+    id: AssistantIntegrationId;
+    name?: string;
+    description?: string;
+    iconUrl?: string;
+    status: "connected" | "signInRequired" | "unavailable" | "noTools";
+    readOnly?: boolean;
+    tools: string[];
+    skills?: AssistantSkill[];
+}
 export interface Assistant {
     id: string;
     accountId: string;
@@ -100,6 +131,10 @@ export interface Assistant {
     pinnedAt?: Date | null;
     conversationSettings: ConversationSettings;
     skills?: AssistantSkill[];
+    mcpServers?: string[];
+    integrationIds?: AssistantIntegrationId[];
+    skillPluginIds?: AssistantIntegrationId[];
+    requiredIntegrations?: AssistantIntegrationId[];
     codexApprovalMode?: MateCodexApprovalMode;
     spaceSnapshot: {
         id: string;
@@ -113,6 +148,21 @@ export interface Assistant {
     updatedAt: Date;
 }
 export interface SetAssistantPinned { accountId: string; id: string; pinned: boolean }
+export interface AssistantMcpCatalog {
+    available: string[];
+    selected: string[];
+    integrations: AssistantIntegrationOption[];
+    assignedIntegrations: AssistantIntegrationId[];
+    assignedSkillPlugins?: AssistantIntegrationId[];
+}
+export interface UpdateAssistantMcpServers {
+    accountId: string;
+    id: string;
+    servers: string[];
+    expectedServers: string[];
+    integrationChange?: { ids: AssistantIntegrationId[]; expectedIds: AssistantIntegrationId[] };
+    skillPluginChange?: { ids: AssistantIntegrationId[]; expectedIds: AssistantIntegrationId[] };
+}
 export interface CreateAssistant {
     accountId: string;
     name: string;

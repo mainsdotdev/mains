@@ -10,11 +10,12 @@ interface AssistantPanelAction {
   icon?: ComponentType<SVGProps<SVGSVGElement>>;
 }
 
-export function AssistantPanelSection({ label, action, actionRef, viewportRef, children }: {
+export function AssistantPanelSection({ label, action, actionRef, viewportRef, footer, children }: {
   label?: string;
   action?: AssistantPanelAction;
   actionRef?: Ref<HTMLButtonElement>;
   viewportRef?: Ref<HTMLDivElement>;
+  footer?: ReactNode;
   children: ReactNode;
 }) {
   const Icon = action?.icon ?? Plus;
@@ -26,6 +27,7 @@ export function AssistantPanelSection({ label, action, actionRef, viewportRef, c
     <div ref={viewportRef} className="scroll-bounce min-h-0 flex-1 space-y-3 overflow-y-auto scroll-pt-4 px-5 pt-4 pb-[calc(25dvh_+_1.5rem)] [mask-image:linear-gradient(to_bottom,transparent,black_0.75rem)]">
       {children}
     </div>
+    {footer && <div className="shrink-0 border-t border-primary-200/70 px-5 py-3 dark:border-primary-800/60">{footer}</div>}
   </section>;
 }
 

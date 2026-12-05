@@ -1,4 +1,4 @@
-export function downloadAtlasText(fileName: string, text: string, mimeType = "text/markdown") {
+export function downloadText(fileName: string, text: string, mimeType: string) {
   const url = URL.createObjectURL(new Blob([text], { type: mimeType }));
   const anchor = document.createElement("a");
   anchor.href = url;

@@ -5,13 +5,15 @@ import { Provider } from "react-redux";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Assistant, AssistantAssignment, AssistantConversation, AssistantSkill, AssistantTeam, AssistantTeamWork, AssistantWelcome, SetAssistantPinned, UpdateAssistantProfile } from "@mains/contracts/assistants";
+import type { Assistant, AssistantAssignment, AssistantConversation, AssistantSkill, AssistantTeam, AssistantTeamWork, AssistantWelcome, SetAssistantPinned, UpdateAssistantMcpServers, UpdateAssistantProfile } from "@mains/contracts/assistants";
 import type { ToolApprovalRequest } from "@mains/contracts/runs";
+import { readMatePackage } from "@mains/contracts/mate-packages";
 import type { Pulse } from "@/lib/redux/api/pulseApi";
 import type { ModelInfo } from "@/lib/redux/api/providersApi";
 import { MainHeaderProvider, useMainHeader } from "@/hooks/use-main-header";
 import { installOverlayFrameClock } from "@/lib/overlay-test-fixtures";
 import { useAppDispatch } from "@/lib/redux/hooks";
+import { downloadText } from "@/lib/download-text";
 import appSettingsReducer from "@/lib/redux/slices/appSettingsSlice";
 import assistantsReducer from "@/lib/redux/slices/assistantsSlice";
 import workspaceReducer, { setComposerContextKey } from "@/lib/redux/slices/workspaceSlice";
@@ -38,6 +40,7 @@ const archiveResult = vi.hoisted(() => ({
 const setPinned = vi.hoisted(() => vi.fn());
 const removeMate = vi.hoisted(() => vi.fn());
 const updateProfile = vi.hoisted(() => vi.fn());
+const setMcpServers = vi.hoisted(() => vi.fn());
 const generateSkill = vi.hoisted(() => vi.fn());
 const saveSkill = vi.hoisted(() => vi.fn());
 const catalogSkills = vi.hoisted(() => [] as AssistantSkill[]);
@@ -47,6 +50,7 @@ const assignTask = vi.hoisted(() => vi.fn());
 const pendingApprovals = vi.hoisted(() => [] as ToolApprovalRequest[]);
 const welcomes = vi.hoisted(() => [] as AssistantWelcome[]);
 const assignments = vi.hoisted(() => [] as AssistantAssignment[]);
+vi.mock("@/lib/download-text", () => ({ downloadText: vi.fn() }));
 vi.mock("@/lib/redux/api", () => ({
   useGetAccountQuery: () => ({ data: { id: "account" } }),
   useGetProvidersQuery: () => ({ data: [{ id: "codex", isEnabled: true }] }),
@@ -71,7 +75,23 @@ vi.mock("@/lib/redux/api/assistantsApi", () => ({
   useSetAssistantPinnedMutation: () => [setPinned, {}],
   useRemoveAssistantMutation: () => [removeMate, {}],
   useUpdateAssistantProfileMutation: () => [updateProfile, { isLoading: mocks.savingProfile }],
+  useAssistantMcpCatalogQuery: ({ id }: { id: string }) => ({ currentData: {
+    available: ["analytics", "github"], selected: mocks.assistants.find(mate => mate.id === id)?.mcpServers ?? [],
+    integrations: [{ id: "github", status: "connected", readOnly: true, tools: ["get_pr_diff"] },
+      { id: "codex:notion@fixture", name: "Notion", iconUrl: "/notion.svg", status: "connected", tools: ["search_pages"] },
+      { id: "codex:computer-use@fixture", name: "Computer Use", status: "noTools", tools: [],
+        skills: [{ id: "desktop-skill", name: "Use desktop apps", description: "Control a desktop app." }] },
+      { id: "codex:workshop@fixture", name: "Workshop", status: "connected", tools: ["list_projects"],
+        skills: [{ id: "workshop-skill", name: "Triage projects", description: "Organize the project queue." }] },
+      { id: "codex:writing@fixture", name: "Writing", status: "noTools", tools: [] },
+      { id: "codex:calendar@fixture", name: "Outlook Calendar", status: "unavailable", tools: [] },
+      { id: "codex:mail@fixture", name: "Mail", status: "signInRequired", tools: [] }],
+    assignedIntegrations: mocks.assistants.find(mate => mate.id === id)?.integrationIds ?? [],
+    assignedSkillPlugins: mocks.assistants.find(mate => mate.id === id)?.skillPluginIds ?? [],
+  } }),
+  useSetAssistantMcpServersMutation: () => [setMcpServers, {}],
   useCreateAssistantMutation: () => [createMate, {}],
+  useImportAssistantPackageMutation: () => [vi.fn(), {}],
   useCreateAssistantTeamMutation: () => [createTeam, {}],
 }));
 vi.mock("@/lib/redux/api/providersApi", () => ({
@@ -107,7 +127,7 @@ vi.mock("@/features/assistants/components/assistant-chat", () => ({
   },
 }));
 vi.mock("@/features/assistants/components/assistant-memory", () => ({ AssistantMemoryPanel: () => null }));
-vi.mock("@/hooks/use-suppress-browser-view", () => ({ useSuppressBrowserView() {} }));
+vi.mock("@/hooks/use-suppress-browser-view", () => ({ useSuppressBrowserView: () => true }));
 vi.mock("@/lib/platform", () => ({ useIsMobile: () => false, useCapabilities: () => ({ windowChrome: false }) }));
 
 function HeaderOutlet() { return <header aria-label="Assistant header">{useMainHeader().header}</header>; }
@@ -128,6 +148,7 @@ function setup(initial = "/assistants?assistant=release&run=first", openPreview?
 beforeEach(() => {
   HTMLElement.prototype.scrollIntoView = vi.fn();
   createMate.mockReset();
+  vi.mocked(downloadText).mockClear();
   readTeamWork.mockReset().mockReturnValue({});
   readAssignment.mockReset().mockReturnValue({});
   assignTask.mockReset();
@@ -141,6 +162,13 @@ beforeEach(() => {
   createTeam.mockReset().mockImplementation((input: Pick<AssistantTeam, "accountId" | "name">) =>
     ({ unwrap: () => Promise.resolve({ ...input, id: "new-team", createdAt: new Date(0) }) }));
   catalogSkills.splice(0, catalogSkills.length, { id: "travel-skill", name: "Travel research", description: "Compare transport" });
+  setMcpServers.mockReset().mockImplementation(({ id, servers, integrationChange, skillPluginChange }: UpdateAssistantMcpServers) => ({ unwrap: async () => {
+    const mate = mocks.assistants.find(mate => mate.id === id)!;
+    mate.mcpServers = servers;
+    if (integrationChange) mate.integrationIds = integrationChange.ids;
+    if (skillPluginChange) mate.skillPluginIds = skillPluginChange.ids;
+    return servers;
+  } }));
   updateProfile.mockReset().mockImplementation(({ id, profile, teamChange, modelChange, skillChange }: UpdateAssistantProfile) => ({
     unwrap: async () => {
       const assistant = mocks.assistants.find(assistant => assistant.id === id)!;
@@ -177,6 +205,98 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); if (originalScrollIntoView) HTMLElement.prototype.scrollIntoView = originalScrollIntoView; else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); });
 
 describe("assistant profile and conversation", () => {
+  it("lists native plugins, opens their tools in a dialog, and assigns them to one Mate", async () => {
+    mocks.assistants[0].requiredIntegrations = ["github", "codex:calendar@fixture"];
+    setup("/assistants?assistant=release&run=first&tab=tools");
+    const release = within(await screen.findByRole("complementary", { name: "About Release" }));
+    expect(release.getByText("Requested by the Mate package")).toBeTruthy();
+    expect(release.queryByRole("switch", { name: "Assign Writing" })).toBeNull();
+    expect(release.queryByRole("switch", { name: "Assign Outlook Calendar" })).toBeNull();
+    expect(release.getByText("The Mate package requests Outlook Calendar. Check its availability in Plugins.")).toBeTruthy();
+    expect(release.getByText("Sign in required")).toBeTruthy();
+    expect(release.queryByText("search_pages")).toBeNull();
+    fireEvent.click(release.getByRole("button", { name: "View tools for Notion" }));
+    const inspection = await screen.findByRole("dialog", { name: "Notion tools" });
+    const icon = within(inspection).getByAltText("");
+    expect(icon.getAttribute("src")).toBe("/notion.svg");
+    expect(icon.nextElementSibling).toBe(within(inspection).getByRole("heading", { name: "Notion tools" }));
+    const toolList = within(inspection).getByRole("region", { name: "Available tools" });
+    expect(within(toolList).getByText("search_pages")).toBeTruthy();
+    fireEvent.click(within(inspection).getByRole("button", { name: "Close" }));
+    const notion = release.getByRole("switch", { name: "Assign Notion" });
+    expect(notion.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(notion);
+    await act(async () => fireEvent.click(release.getByRole("button", { name: "Save" })));
+    expect(setMcpServers).toHaveBeenCalledExactlyOnceWith({ accountId: "account", id: "release", servers: [], expectedServers: [],
+      integrationChange: { ids: ["codex:notion@fixture"], expectedIds: [] } });
+    expect(notion.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "About Website" }));
+    const website = within(await screen.findByRole("complementary", { name: "About Website" }));
+    fireEvent.click(website.getByRole("tab", { name: "Tools" }));
+    expect(website.getByRole("switch", { name: "Assign Notion" }).getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("keeps an unavailable plugin visible until its saved assignment is removed", async () => {
+    mocks.assistants[0].integrationIds = ["codex:calendar@fixture"];
+    setup("/assistants?assistant=release&run=first&tab=tools");
+    const release = within(await screen.findByRole("complementary", { name: "About Release" }));
+    const calendar = release.getByRole("switch", { name: "Assign Outlook Calendar" });
+    expect(calendar.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(calendar);
+    expect(calendar.getAttribute("aria-checked")).toBe("false");
+    await act(async () => fireEvent.click(release.getByRole("button", { name: "Save" })));
+    expect(setMcpServers).toHaveBeenCalledExactlyOnceWith({ accountId: "account", id: "release", servers: [], expectedServers: [],
+      integrationChange: { ids: [], expectedIds: ["codex:calendar@fixture"] } });
+    expect(release.queryByRole("switch", { name: "Assign Outlook Calendar" })).toBeNull();
+  });
+
+  it("assigns a skill-only plugin to the selected Mate from Tools", async () => {
+    setup("/assistants?assistant=release&run=first&tab=tools");
+    const release = within(await screen.findByRole("complementary", { name: "About Release" }));
+    fireEvent.click(release.getByRole("button", { name: "View skills for Computer Use" }));
+    const skills = within(await screen.findByRole("dialog", { name: "Computer Use skills" }));
+    expect(skills.getByText("Use desktop apps")).toBeTruthy();
+    fireEvent.click(skills.getByRole("switch", { name: "Assign Computer Use skills" }));
+    await act(async () => fireEvent.click(skills.getByRole("button", { name: "Save" })));
+    expect(setMcpServers).toHaveBeenCalledExactlyOnceWith({ accountId: "account", id: "release", servers: [], expectedServers: [],
+      skillPluginChange: { ids: ["codex:computer-use@fixture"], expectedIds: [] } });
+    fireEvent.click(skills.getByRole("button", { name: "Close" }));
+    expect(release.getByRole("switch", { name: "Assign Computer Use skills" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "About Website" }));
+    const website = within(await screen.findByRole("complementary", { name: "About Website" }));
+    fireEvent.click(website.getByRole("tab", { name: "Tools" }));
+    expect(website.getByRole("switch", { name: "Assign Computer Use skills" }).getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("offers separate skills and tools switches for a mixed plugin", async () => {
+    setup("/assistants?assistant=release&run=first&tab=tools");
+    fireEvent.click(await screen.findByRole("button", { name: "View skills and tools for Workshop" }));
+    const plugin = within(await screen.findByRole("dialog", { name: "Workshop skills and tools" }));
+    const skills = plugin.getByRole("switch", { name: "Assign Workshop skills" });
+    const tools = plugin.getByRole("switch", { name: "Assign Workshop" });
+    fireEvent.click(skills);
+    expect(tools.getAttribute("aria-checked")).toBe("false");
+    await act(async () => fireEvent.click(plugin.getByRole("button", { name: "Save" })));
+    expect(setMcpServers).toHaveBeenCalledExactlyOnceWith({ accountId: "account", id: "release", servers: [], expectedServers: [],
+      skillPluginChange: { ids: ["codex:workshop@fixture"], expectedIds: [] } });
+  });
+
+  it("assigns GitHub only to the Mate whose Tools tab was saved", async () => {
+    setup("/assistants?assistant=release&run=first&tab=profile");
+    const release = within(await screen.findByRole("complementary", { name: "About Release" }));
+    fireEvent.click(release.getByRole("tab", { name: "Tools" }));
+    const github = release.getByRole("switch", { name: "github" });
+    expect(github.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(github);
+    await act(async () => fireEvent.click(release.getByRole("button", { name: "Save" })));
+    expect(setMcpServers).toHaveBeenCalledExactlyOnceWith({ accountId: "account", id: "release", servers: ["github"], expectedServers: [] });
+    expect(github.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "About Website" }));
+    const website = within(await screen.findByRole("complementary", { name: "About Website" }));
+    fireEvent.click(website.getByRole("tab", { name: "Tools" }));
+    expect(website.getByRole("switch", { name: "github" }).getAttribute("aria-checked")).toBe("false");
+  });
+
   it("keeps mate hover cards closed and opens pinned mate details from the tile", async () => {
     mocks.assistants[1].pinnedAt = new Date(1);
     setup();
@@ -511,6 +631,21 @@ describe("assistant profile and conversation", () => {
     expect(screen.getByTestId("conversation").textContent).toBe("first");
   });
 
+  it("exports the saved Mate profile from Details as a portable package", async () => {
+    setup("/assistants?assistant=release&run=first&tab=profile");
+    const panel = await screen.findByRole("complementary", { name: "About Release" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Export package" }));
+    const [filename, contents, mimeType] = vi.mocked(downloadText).mock.calls[0];
+    expect(filename).toBe("release.mate.json");
+    expect(mimeType).toBe("application/json");
+    const saved = JSON.parse(contents);
+    expect(readMatePackage(saved)).toEqual(saved);
+    expect(saved).toEqual({
+      format: "mains-mate", version: 1,
+      profile: { name: "Release", description: "Own releases", instructions: "Verify the release before distribution.", avatar: { shape: "sphere", color: "blue" } },
+    });
+  });
+
   it("edits the name, avatar, description and instructions from the Details action row", async () => {
     mocks.models = [];
     setup("/assistants?assistant=release&run=first&tab=profile");
@@ -583,19 +718,13 @@ describe("assistant profile and conversation", () => {
     expect(screen.getByTestId("conversation").textContent).toBe("first");
   });
 
-  it("saves skills and permission choices with the Mate profile", async () => {
+  it("saves permissions from Details and library skill assignments from Tools", async () => {
     setup("/assistants?assistant=release&run=first&tab=profile");
     const panel = await screen.findByRole("complementary", { name: "About Release" });
+    expect(within(panel).queryByRole("region", { name: "Skills" })).toBeNull();
     fireEvent.click(within(panel).getByRole("button", { name: "Edit" }));
     const form = within(panel).getByRole("form", { name: "Edit mate profile" });
-    fireEvent.click(within(form).getByRole("button", { name: "Expand Skills" }));
-    const skills = within(screen.getByRole("dialog", { name: "Skills" }));
-    fireEvent.click(skills.getByRole("button", { name: "Add skills" }));
-    expect(await screen.findByRole("searchbox", { name: "Search skills" })).toBeTruthy();
-    fireEvent.click(await screen.findByRole("option", { name: /Travel research/ }));
-    expect(skills.getByText("Travel research")).toBeTruthy();
-    fireEvent.click(skills.getByRole("button", { name: "Minimize Skills" }));
-    expect(within(form).getByRole("region", { name: "Skills" }).textContent).toContain("1 assigned");
+    expect(within(form).queryByRole("region", { name: "Skills" })).toBeNull();
     fireEvent.click(within(form).getByRole("button", { name: "Mate sandbox or profile" }));
     fireEvent.click(await screen.findByRole("option", { name: /Read Only/ }));
     fireEvent.click(within(form).getByRole("button", { name: "Mate approval policy" }));
@@ -604,9 +733,27 @@ describe("assistant profile and conversation", () => {
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(within(panel).queryByRole("form", { name: "Edit mate profile" })).toBeNull());
     expect(updateProfile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      id: "release", skillChange: { ids: ["travel-skill"], expectedIds: [] },
+      id: "release",
       permissionChange: { mode: "read-only", expectedMode: "workspace-write", approvalMode: "untrusted", expectedApprovalMode: null },
     }));
+
+    fireEvent.click(within(panel).getByRole("tab", { name: "Tools" }));
+    const tools = within(await within(panel).findByRole("tabpanel", { name: "Tools" }));
+    expect(tools.getAllByRole("region").map(section => section.getAttribute("aria-label"))).toEqual(["Skills", "Plugins", "MCP servers"]);
+    expect(tools.getByRole("heading", { name: "Skills" }).nextElementSibling).toBe(tools.getByRole("region", { name: "Skills" }));
+    fireEvent.click(tools.getByRole("button", { name: "Expand Skills" }));
+    const skills = within(await screen.findByRole("dialog", { name: "Skills" }));
+    fireEvent.click(skills.getByRole("button", { name: "Add skills" }));
+    expect(await screen.findByRole("searchbox", { name: "Search skills" })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("option", { name: /Travel research/ }));
+    expect(skills.getByText("Travel research")).toBeTruthy();
+    expect(updateProfile).toHaveBeenCalledTimes(1);
+    fireEvent.click(skills.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Skills" })).toBeNull());
+    expect(updateProfile).toHaveBeenLastCalledWith(expect.objectContaining({
+      id: "release", skillChange: { ids: ["travel-skill"], expectedIds: [] },
+    }));
+    expect(within(tools.getByRole("region", { name: "Skills" })).getByText("Travel research")).toBeTruthy();
   });
 
   it("generates a local skill and saves its assignment from the expanded Skills editor", async () => {
@@ -618,13 +765,12 @@ describe("assistant profile and conversation", () => {
       catalogSkills.push(created);
       return created;
     } });
-    const { refresh } = setup("/assistants?assistant=release&run=first&tab=profile");
+    const { refresh } = setup("/assistants?assistant=release&run=first&tab=tools");
     const panel = await screen.findByRole("complementary", { name: "About Release" });
-    expect(within(panel).queryByRole("region", { name: "Plugins" })).toBeNull();
     const summary = within(panel).getByRole("region", { name: "Skills" });
-    expect(summary.textContent).toContain("0 assigned");
+    expect(within(summary).getByText("No skills assigned")).toBeTruthy();
     fireEvent.click(within(summary).getByRole("button", { name: "Expand Skills" }));
-    const skills = within(screen.getByRole("dialog", { name: "Skills" }));
+    const skills = within(await screen.findByRole("dialog", { name: "Skills" }));
     expect(skills.getByRole("heading", { name: "Release Skills" })).toBeTruthy();
     expect(skills.getByText("No skills assigned")).toBeTruthy();
     expect(skills.getByRole("button", { name: "Import SKILL.md" })).toBeTruthy();
@@ -640,24 +786,21 @@ describe("assistant profile and conversation", () => {
     fireEvent.click(skills.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Skills" })).toBeNull());
     refresh();
-    expect(screen.getByRole("region", { name: "Skills" }).textContent).toContain("1 assigned");
+    expect(within(screen.getByRole("region", { name: "Skills" })).getByText(draft.title)).toBeTruthy();
     expect(updateProfile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ skillChange: { ids: ["new-skill"], expectedIds: [] } }));
   });
 
   it("animates the Skills panel in both directions and keeps its draft when minimizing", async () => {
     const descriptor = Object.getOwnPropertyDescriptor(document, "startViewTransition");
-    const start = vi.fn((update: () => void) => {
-      update();
-      return { finished: Promise.resolve(), skipTransition: vi.fn() };
-    });
+    const start = vi.fn((update: () => void) => ({ finished: Promise.resolve().then(update), skipTransition: vi.fn() }));
     Object.defineProperty(document, "startViewTransition", { configurable: true, value: start });
     try {
-      setup("/assistants?assistant=release&run=first&tab=profile");
+      setup("/assistants?assistant=release&run=first&tab=tools");
       const summary = await screen.findByRole("region", { name: "Skills" });
       const expand = within(summary).getByRole("button", { name: "Expand Skills" });
       expect(summary.style.viewTransitionName).toBe("mate-skills");
       fireEvent.click(expand);
-      const dialog = screen.getByRole("dialog", { name: "Skills" });
+      const dialog = await screen.findByRole("dialog", { name: "Skills" });
       expect(start).toHaveBeenCalledTimes(1);
       expect(dialog.style.viewTransitionName).toBe("mate-skills");
       await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
@@ -665,10 +808,10 @@ describe("assistant profile and conversation", () => {
       fireEvent.change(within(dialog).getByRole("textbox", { name: "Skill workflow" }), { target: { value: "Check routes" } });
       fireEvent.keyDown(dialog, { key: "Escape" });
       expect(start).toHaveBeenCalledTimes(2);
-      expect(screen.queryByRole("dialog", { name: "Skills" })).toBeNull();
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Skills" })).toBeNull());
       await waitFor(() => expect(document.activeElement).toBe(expand));
       fireEvent.click(expand);
-      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Skill workflow" }).value).toBe("Check routes");
+      expect((await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Skill workflow" })).value).toBe("Check routes");
     } finally {
       if (descriptor) Object.defineProperty(document, "startViewTransition", descriptor);
       else Reflect.deleteProperty(document, "startViewTransition");
@@ -676,7 +819,7 @@ describe("assistant profile and conversation", () => {
   });
 
   it("moves focus into and out of Skills without opening button tooltips", async () => {
-    setup("/assistants?assistant=release&run=first&tab=profile");
+    setup("/assistants?assistant=release&run=first&tab=tools");
     const expand = await screen.findByRole("button", { name: "Expand Skills" });
     vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -709,9 +852,9 @@ describe("assistant profile and conversation", () => {
 
   it("switches the skills section in place from the warning next to New skill", async () => {
     mocks.assistants[0].skills = [...catalogSkills, { id: "missing", name: "Meeting prep", description: "Prepare meetings and follow-ups" }];
-    setup("/assistants?assistant=release&run=first&tab=profile");
+    setup("/assistants?assistant=release&run=first&tab=tools");
     fireEvent.click(await screen.findByRole("button", { name: "Expand Skills" }));
-    const skills = within(screen.getByRole("dialog", { name: "Skills" }));
+    const skills = within(await screen.findByRole("dialog", { name: "Skills" }));
     const modalHeading = skills.getByRole("heading", { name: "Skills" });
     const sectionHeading = skills.getByRole("heading", { name: "Release Skills" });
     expect(skills.getByText("Travel research")).toBeTruthy();
@@ -742,7 +885,7 @@ describe("assistant profile and conversation", () => {
     expect(updateProfile).not.toHaveBeenCalled();
   });
 
-  it("fades the bottom of the skill list only while more rows can scroll into view", async () => {
+  it("summarizes additional skills and fades the expanded list while more rows can scroll into view", async () => {
     catalogSkills.push(
       { id: "second", name: "Review notes", description: "Review notes" },
       { id: "third", name: "Plan meetings", description: "Plan meetings" },
@@ -750,9 +893,11 @@ describe("assistant profile and conversation", () => {
       { id: "fifth", name: "Write summary", description: "Write summary" },
     );
     mocks.assistants[0].skills = [...catalogSkills];
-    setup("/assistants?assistant=release&run=first&tab=profile");
-    fireEvent.click(await screen.findByRole("button", { name: "Expand Skills" }));
-    const list = screen.getByRole("list", { name: "Active skills" });
+    setup("/assistants?assistant=release&run=first&tab=tools");
+    const summary = await screen.findByRole("region", { name: "Skills" });
+    expect(summary.textContent).toBe("Travel research, Review notes and 3 more");
+    fireEvent.click(within(summary).getByRole("button", { name: "Expand Skills" }));
+    const list = await screen.findByRole("list", { name: "Active skills" });
     Object.defineProperties(list, {
       clientHeight: { value: 242 },
       scrollHeight: { get: () => list.childElementCount * 56 + (list.childElementCount - 1) * 6 },

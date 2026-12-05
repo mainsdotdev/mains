@@ -747,6 +747,12 @@ function assertProviderVisible(providerId: string, hiddenProviderId?: string): v
   }
 }
 
+function mateToolSelection(assistant: { id: string; accountId: string } | null | undefined) {
+  if (!assistant) return {};
+  const current = assistantsService.require(assistant.id, assistant.accountId);
+  return { mateMcpServers: current.mcpServers ?? [], mateIntegrations: current.integrationIds ?? [] };
+}
+
 export const runsService = {
   previewHandoff: previewRunHandoff,
 
@@ -1265,6 +1271,7 @@ export const runsService = {
           toolPolicy,
           voiceTools: coordinator.tools,
           mateApprovalMode: assistant?.codexApprovalMode,
+          ...mateToolSelection(assistant),
           voiceInstructions: `${VOICE_COORDINATOR_INSTRUCTIONS}\nPreviously linked working chats (use ListVoiceTasks for all): ${JSON.stringify(links.slice(-16).map(({ id, taskKey, title }) => ({ runId: id, taskKey, title })))}`,
           // Realtime initial items have a tighter startup limit than the backing thread.
           voiceInitialInstructions: assistant
@@ -2582,6 +2589,7 @@ export const runsService = {
           systemPrompt: payload.systemPrompt,
           mode,
           mateApprovalMode: assistant?.codexApprovalMode,
+          ...mateToolSelection(assistant),
           extraInstructions,
           context: payload.initialContext as WorkRunContextItem[] | undefined,
           toolPolicy,
@@ -2956,6 +2964,7 @@ export const runsService = {
           systemPrompt: run.systemPrompt,
           mode: run.mode,
           mateApprovalMode: assistant?.codexApprovalMode,
+          ...mateToolSelection(assistant),
           extraInstructions: joinInstructions(
             composeExtraInstructions(run.mode, space?.systemPrompt),
             await buildAssistantInstructions(runId, run.assistantId, accountId, message, configSnapshot),
@@ -3337,6 +3346,7 @@ export const runsService = {
           model: sourceModel,
           mode: sourceRun.mode,
           mateApprovalMode: assistant?.codexApprovalMode,
+          ...mateToolSelection(assistant),
           extraInstructions: joinInstructions(
             composeExtraInstructions(sourceRun.mode, sourceSpace?.systemPrompt),
             await buildAssistantInstructions(newRunId, sourceRun.assistantId, accountId, message, configSnapshot),

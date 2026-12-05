@@ -35,8 +35,7 @@ it("pairs the Skills card and dialog after the native browser is ready", async (
   Object.defineProperty(document, "startViewTransition", { configurable: true, value: startViewTransition });
 
   const assistant = { id: "assistant", accountId: "account", name: "Bug fixer", providerId: "codex" } as Assistant;
-  render(<AssistantSkillsFields assistant={assistant} selectedIds={[]} editingProfile={false}
-    canManage disabled={false} onChange={vi.fn()} />);
+  render(<AssistantSkillsFields assistant={assistant} canManage />);
 
   const card = screen.getByRole("region", { name: "Skills" });
   await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Expand Skills" })); });

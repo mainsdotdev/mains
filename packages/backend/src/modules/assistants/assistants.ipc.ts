@@ -34,6 +34,8 @@ export function registerAssistantsIpc() {
     ipcMain.handle(CHANNELS.assistants.assignment, handle((accountId: string, id: string) => assistantsService.assignment(accountId, id)));
     ipcMain.handle(CHANNELS.assistants.overview, handle((accountId: string) => assistantsService.overview(accountId)));
     ipcMain.handle(CHANNELS.assistants.skillCatalog, handle((accountId: string, id: string) => assistantsService.skillCatalog(id, accountId)));
+    ipcMain.handle(CHANNELS.assistants.mcpCatalog, handle((accountId: string, id: string) => assistantsService.mcpCatalog(id, accountId)));
+    ipcMain.handle(CHANNELS.assistants.setMcpServers, handle((payload: unknown) => changed(() => assistantsService.setMcpServers(payload, assistantWork.guard()))));
     ipcMain.handle(CHANNELS.assistants.generateSkill, handle((accountId: string, id: string, request: unknown) => assistantsService.generateSkill(id, accountId, request, assistantWork.guard())));
     ipcMain.handle(CHANNELS.assistants.saveSkill, handle((accountId: string, id: string, skill: unknown) => changed(() => assistantsService.saveSkill(id, accountId, skill, false, assistantWork.guard()))));
     ipcMain.handle(CHANNELS.assistants.teamWork, handle(readAssistantTeamWork));
@@ -51,6 +53,8 @@ export function registerAssistantsIpc() {
         assistantWelcome.prepare(assistant.id);
         return ctx?.deviceId ? { id: assistant.id } : assistant;
     })));
+    ipcMain.handle(CHANNELS.assistants.importPackage, handle((payload: unknown) =>
+        changed(() => assistantsService.importPackage(payload, assistantWork.guard()))));
     ipcMain.handle(CHANNELS.assistants.prepareWelcome, handleWithContext(async (ctx, accountId: string, id: string) => {
         if (ctx?.deviceId) await assistantsMobile.assertAccount(accountId);
         assistantWelcome.retry(accountId, id);

@@ -1,8 +1,10 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import type {
   AssistantAvatar as Avatar,
   AssistantTeam,
 } from "@mains/contracts/assistants";
+import { PR_REVIEWER_PROFILE, type MatePackage } from "@mains/contracts/mate-packages";
+import { assistantIntegrationName, assistantIntegrationProvider } from "@mains/contracts/assistants";
 import {
   useGetSpacesQuery,
   useGetProviderModelsQuery,
@@ -12,6 +14,7 @@ import type { ModelInfo } from "@/lib/redux/api/providersApi";
 import {
   useAssistantOverviewQuery,
   useCreateAssistantMutation,
+  useImportAssistantPackageMutation,
 } from "@/lib/redux/api/assistantsApi";
 import {
   Button,
@@ -20,6 +23,7 @@ import {
   Select,
   SegmentedTabs,
   ModelSelectDropdown,
+  Textarea,
 } from "@/components/ui";
 import { getModelPrettyName } from "@/lib/model-display";
 import { AssistantAvatarPicker } from "./assistant-avatar-picker";
@@ -27,6 +31,7 @@ import { AssistantCreationHeader } from "./assistant-profile-header";
 import { AssistantTeamEditor } from "./assistant-team-editor";
 import { DEFAULT_ROBOT_AVATAR } from "../lib/assistant-robot-presets";
 import { errorText } from "../lib/assistant-ui";
+import { downloadMatePackage, readMatePackageFile } from "../lib/mate-package-file";
 
 const MATE_PROVIDER_OPTIONS = [
   { value: "claude_code", label: "Claude" },
@@ -88,6 +93,13 @@ export function AssistantProfileForm({
   const trimmedName = name.trim();
   const [failure, setFailure] = useState("");
   const [create, creation] = useCreateAssistantMutation();
+  const [importPackage, importing] = useImportAssistantPackageMutation();
+  const [packageDraft, setPackageDraft] = useState<{ value: MatePackage; filename: string; requestId: string }>();
+  const [packageFailure, setPackageFailure] = useState("");
+  const [readingPackage, setReadingPackage] = useState(false);
+  const packageInput = useRef<HTMLInputElement>(null);
+  const packageReadPending = useRef(false);
+  const submitting = creation.isLoading || importing.isLoading;
   const {
     currentData: overview,
     isFetching: fetchingTeams,
@@ -144,15 +156,39 @@ export function AssistantProfileForm({
     setTeamChoice(team.id);
     setTeamEditorOpen(false);
   }
+  async function openPackage(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file || packageReadPending.current || sending.current) return;
+    packageReadPending.current = true;
+    setReadingPackage(true);
+    setPackageFailure("");
+    try {
+      const value = await readMatePackageFile(file);
+      if (!mounted.current) return;
+      setPackageDraft({ value, filename: file.name, requestId: crypto.randomUUID() });
+      setName(value.profile.name);
+      setAvatar(value.profile.avatar);
+      setFailure("");
+    } catch (error) {
+      if (mounted.current) setPackageFailure(errorText(error));
+    } finally {
+      packageReadPending.current = false;
+      if (mounted.current) setReadingPackage(false);
+    }
+  }
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (
       !trimmedName ||
       !space ||
       !model ||
+      isFetching ||
       loadingProviders ||
       !availableProvider ||
       sending.current ||
+      packageReadPending.current ||
       teamEditorOpen ||
       missingTeam
     )
@@ -160,16 +196,18 @@ export function AssistantProfileForm({
     sending.current = true;
     setFailure("");
     try {
-      const result = await create({
+      const target = {
         accountId,
         teamId: teamChoice || null,
         spaceId: space.id,
-        name: trimmedName,
-        profileSetup: true,
         model: model.id,
         effort,
-        avatar,
-      }).unwrap();
+      };
+      const result = await (packageDraft ? importPackage({
+        ...target,
+        requestId: packageDraft.requestId,
+        package: { ...packageDraft.value, profile: { ...packageDraft.value.profile, name: trimmedName, avatar } },
+      }) : create({ ...target, name: trimmedName, profileSetup: true, avatar })).unwrap();
       if (mounted.current) onCreated(result.id, result.teamId);
     } catch (error) {
       if (mounted.current) setFailure(errorText(error));
@@ -180,11 +218,19 @@ export function AssistantProfileForm({
   return (
     <form
       onSubmit={submit}
-      aria-label="Create mate"
+      aria-label={packageDraft ? "Import mate" : "Create mate"}
       className="mx-auto flex w-full max-w-xl flex-col gap-6 px-6 py-8 text-primary-900 sm:py-12 dark:text-primary-100"
     >
       <AssistantCreationHeader name={name} avatar={avatar} onClose={onClose} />
       <div className="space-y-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <Input ref={packageInput} type="file" accept=".mate.json,.json,application/json" aria-label="Mate package file" hidden
+            onChange={event => void openPackage(event)} />
+          <Button type="button" variant="secondary" isLoading={readingPackage} disabled={submitting || readingPackage}
+            onClick={() => packageInput.current?.click()}>{packageDraft ? "Choose another package" : "Import package"}</Button>
+          <Button type="button" variant="ghost" onClick={() => downloadMatePackage(PR_REVIEWER_PROFILE, ["github"])}>Download PR Reviewer package</Button>
+        </div>
+        {packageFailure && <p role="alert" className="text-sm text-danger">{packageFailure}</p>}
         <AssistantAvatarPicker
           avatar={avatar}
           seed="creation-preview"
@@ -195,6 +241,7 @@ export function AssistantProfileForm({
               aria-label="Name"
               autoFocus
               required
+              disabled={submitting}
               maxLength={100}
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -204,6 +251,19 @@ export function AssistantProfileForm({
             />
           }
         />
+        {packageDraft && <section aria-label="Package preview" className="glass-card min-w-0 space-y-2 rounded-2xl p-4">
+          <p className="break-words text-xs text-primary-500" aria-live="polite">{packageDraft.filename}</p>
+          {packageDraft.value.profile.description && <p className="break-words text-sm">{packageDraft.value.profile.description}</p>}
+          {packageDraft.value.requiredIntegrations?.map(id => <p key={id} className="text-sm text-primary-500">
+            {providerId === assistantIntegrationProvider(id)
+              ? `Assign ${assistantIntegrationName(id)} in Mate Details → Tools after importing.`
+              : `Choose ${assistantIntegrationProvider(id) === "codex" ? "Codex" : "Claude"} to use the package’s ${assistantIntegrationName(id)} integration.`}
+          </p>)}
+          <label className="block space-y-1.5 text-sm">
+            <span>Package instructions</span>
+            <Textarea value={packageDraft.value.profile.instructions} readOnly rows={5} />
+          </label>
+        </section>}
         <div className="space-y-2.5">
           <div className="flex items-center justify-between gap-3">
             <Label as="span" id={teamLabelId}>
@@ -212,7 +272,7 @@ export function AssistantProfileForm({
             <Button
               type="button"
               variant="secondary"
-              disabled={teamEditorOpen || loadingTeams || creation.isLoading}
+              disabled={teamEditorOpen || loadingTeams || submitting}
               onClick={() => {
                 setTeamEditorOpen(true);
                 setModelMenu(false);
@@ -227,7 +287,7 @@ export function AssistantProfileForm({
             value={teamChoice}
             options={teamOptions}
             placeholder="Choose a team"
-            disabled={teamEditorOpen || creation.isLoading}
+            disabled={teamEditorOpen || submitting}
             onChange={setTeamChoice}
           />
           {!!teamsError && (
@@ -317,7 +377,7 @@ export function AssistantProfileForm({
           variant="primary"
           fullWidth
           type="submit"
-          isLoading={creation.isLoading}
+          isLoading={submitting}
           disabled={
             !trimmedName ||
             isFetching ||
@@ -326,10 +386,11 @@ export function AssistantProfileForm({
             !space ||
             !model ||
             missingTeam ||
-            teamEditorOpen
+            teamEditorOpen ||
+            readingPackage
           }
         >
-          Create mate
+          {packageDraft ? "Import mate" : "Create mate"}
         </Button>
       </div>
     </form>
