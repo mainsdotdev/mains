@@ -1,29 +1,30 @@
+import { fixtureChange, fixtureRecoveryRecipient, type FixtureChange } from "../../../test/bridge-membership";
 import { describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
-import { ed25519, x25519 } from "@noble/curves/ed25519.js";
+import { generateBridgeDeviceKeyPair, generateBridgeSigningKeyPair } from "./bridge.keys";
 import { bridgeBase64 } from "@mains/contracts/bridge-auth";
 import { applyBridgeMembershipEntry, bridgeFenceRoot, bridgeMembershipEntryHash, bridgeMembershipSigningMessage, bridgeWriterKeyAt, currentBridgeMembers,
-  validateBridgeFence, validateBridgeMembershipEntry, verifyBridgeMembershipLog, type BridgeMember, type BridgeMembershipChange, type BridgeMembershipEntry, type BridgeMembershipState } from "@mains/contracts/bridge-membership";
+  validateBridgeFence, validateBridgeMembershipEntry, verifyBridgeMembershipLog, type BridgeMember, type BridgeMembershipEntry, type BridgeMembershipState } from "@mains/contracts/bridge-membership";
 import { deviceSigner, signBridgeMembershipEntry, verifyBridgeSignature } from "./bridge.membership";
 import { bridgeAccountKeyCommitment, bridgeJoinCode } from "./bridge.keys";
 
 function device(backendId: string) {
-  const encryption = x25519.keygen(), signing = ed25519.keygen();
+  const encryption = generateBridgeDeviceKeyPair(), signing = generateBridgeSigningKeyPair();
   const member: BridgeMember = { backendId, publicKey: bridgeBase64(encryption.publicKey), signingPublicKey: bridgeBase64(signing.publicKey) };
   return { member, secret: signing.secretKey, signer: deviceSigner(member) };
 }
 const noRecords = { through: 0, count: 0, root: createHash("sha256").update("[]").digest("base64url") };
-const recoveryKey = () => { const pair = ed25519.keygen(); return { publicKey: bridgeBase64(pair.publicKey), secret: pair.secretKey }; };
+const recoveryKey = () => { const pair = generateBridgeSigningKeyPair(); return { publicKey: bridgeBase64(pair.publicKey), secret: pair.secretKey }; };
 const accountKey = new Uint8Array(32).fill(7);
 const apply = (state: BridgeMembershipState | null, entry: unknown) => applyBridgeMembershipEntry(state, entry, verifyBridgeSignature);
 async function account() {
   const a = device("A"), recovery = recoveryKey();
   const genesis = signBridgeMembershipEntry({ accountId: "acct", seq: -1, head: null },
-    { kind: "genesis", body: { member: a.member, recoverySigningPublicKey: recovery.publicKey, accountKeyCommitment: bridgeAccountKeyCommitment(accountKey) } }, a.signer, a.secret);
+    { kind: "genesis", body: { member: a.member, recoverySigningPublicKey: recovery.publicKey, recoveryPublicKey: fixtureRecoveryRecipient(recovery.publicKey), accountKeyCommitment: bridgeAccountKeyCommitment(accountKey) } }, a.signer, a.secret);
   const log: BridgeMembershipEntry[] = [genesis];
   let state = await apply(null, genesis);
-  const append = async (change: BridgeMembershipChange, by: { signer: BridgeMembershipEntry["signer"]; secret: Uint8Array }) => {
-    const entry = signBridgeMembershipEntry(state, change, by.signer, by.secret);
+  const append = async (change: FixtureChange, by: { signer: BridgeMembershipEntry["signer"]; secret: Uint8Array }) => {
+    const entry = signBridgeMembershipEntry(state, fixtureChange(change, state, accountKey), by.signer, by.secret);
     state = await apply(state, entry); log.push(entry); return entry;
   };
   return { a, recovery, log, append, get state() { return state; } };
@@ -37,9 +38,9 @@ describe("Bridge membership log", () => {
     const b = device("B");
     // Signed by a key that is not the genesis member's.
     await expect(apply(null, signBridgeMembershipEntry({ accountId: "acct", seq: -1, head: null },
-      { kind: "genesis", body: { member: a.member, recoverySigningPublicKey: recoveryKey().publicKey, accountKeyCommitment: state.accountKeyCommitment } }, b.signer, b.secret))).rejects.toThrow(/not a current member/);
+      { kind: "genesis", body: { member: a.member, recoveryPublicKey: state.recoveryPublicKey, recoverySigningPublicKey: recoveryKey().publicKey, accountKeyCommitment: state.accountKeyCommitment } }, b.signer, b.secret))).rejects.toThrow(/not a current member/);
     await expect(apply(null, signBridgeMembershipEntry({ accountId: "acct", seq: -1, head: null },
-      { kind: "genesis", body: { member: a.member, recoverySigningPublicKey: a.member.signingPublicKey, accountKeyCommitment: state.accountKeyCommitment } }, a.signer, a.secret))).rejects.toThrow(/independent/);
+      { kind: "genesis", body: { member: a.member, recoveryPublicKey: state.recoveryPublicKey, recoverySigningPublicKey: a.member.signingPublicKey, accountKeyCommitment: state.accountKeyCommitment } }, a.signer, a.secret))).rejects.toThrow(/independent/);
   });
 
   it("admits devices by member approval or by the recovery authority, and never a device's own say-so", async () => {
@@ -119,7 +120,7 @@ describe("Bridge membership log", () => {
   it("signs fixed positions, so property order cannot change an entry's meaning or hash", async () => {
     const { log } = await account(), entry = log[0] as Extract<BridgeMembershipEntry, { kind: "genesis" }>;
     const reordered = { signature: entry.signature, signer: { signingPublicKey: entry.signer.signingPublicKey, backendId: (entry.signer as { backendId: string }).backendId, kind: "device" },
-      body: { accountKeyCommitment: entry.body.accountKeyCommitment, recoverySigningPublicKey: entry.body.recoverySigningPublicKey,
+      body: { recoveryPublicKey: entry.body.recoveryPublicKey, accountKeyCommitment: entry.body.accountKeyCommitment, recoverySigningPublicKey: entry.body.recoverySigningPublicKey,
         member: { signingPublicKey: entry.body.member.signingPublicKey, publicKey: entry.body.member.publicKey, backendId: entry.body.member.backendId } },
       kind: entry.kind, prev: entry.prev, seq: entry.seq, accountId: entry.accountId, v: entry.v } as unknown as BridgeMembershipEntry;
     expect(bridgeMembershipSigningMessage(reordered)).toEqual(bridgeMembershipSigningMessage(entry));
@@ -134,7 +135,7 @@ describe("Bridge membership log", () => {
       bridgeJoinCode(accountKey, "acct", "C", "h".repeat(43)), bridgeJoinCode(new Uint8Array(32).fill(8), "acct", "B", "h".repeat(43))]) expect(other).not.toBe(code);
   });
   it("accepts a removal fence only as the exact sorted signature list its entry commits to", async () => {
-    const signatures = [3, 4, 5].map((fill) => bridgeBase64(new Uint8Array(64).fill(fill))), fence = { through: 7, count: 3, root: await bridgeFenceRoot(signatures) };
+    const signatures = [3, 4, 5].map((fill) => bridgeBase64(new Uint8Array(32).fill(fill))), fence = { through: 7, count: 3, root: await bridgeFenceRoot(signatures) };
     expect(await validateBridgeFence(signatures, fence)).toEqual(signatures);
     for (const wrong of [signatures.slice(1), [...signatures].reverse(), [signatures[0], signatures[0], signatures[2]], [...signatures.slice(0, 2), "x"], "not a list"])
       await expect(validateBridgeFence(wrong, fence)).rejects.toThrow();
@@ -148,7 +149,7 @@ describe("Bridge membership log", () => {
     const log = await account(), keys = log.state.keys;
     const checkpoint = await log.append({ kind: "checkpoint", body: { horizon: true } }, log.a);
     expect(log.state).toMatchObject({ seq: 1, keys });
-    expect(bridgeMembershipSigningMessage(checkpoint)).toEqual(new TextEncoder().encode(JSON.stringify([1, "mains.bridge.v1/membership", "acct", 1, checkpoint.prev, "checkpoint", [true], "device", "A", log.a.member.signingPublicKey])));
+    expect(bridgeMembershipSigningMessage(checkpoint)).toEqual(new TextEncoder().encode(JSON.stringify([1, "mains.bridge.pq/membership", "acct", 1, checkpoint.prev, "checkpoint", [true], "device", "A", log.a.member.signingPublicKey])));
     const recovery = { signer: { kind: "recovery" as const, signingPublicKey: log.recovery.publicKey }, secret: log.recovery.secret };
     await expect(log.append({ kind: "checkpoint", body: { horizon: true } }, recovery)).rejects.toThrow(/recovery authority/);
     const outsider = device("X");

@@ -1,12 +1,12 @@
-import { ed25519 } from "@noble/curves/ed25519.js";
+import { bridgeSigningPublicKey, signBridgeMessage } from "./bridge.keys";
 import { randomBytes } from "@noble/hashes/utils.js";
-import { bridgeBase64, bridgeBytes } from "@mains/contracts/bridge-auth";
-import { bridgeMember, bridgeOwnerRetiredAt, bridgeWriterKey } from "@mains/contracts/bridge-membership";
+import { bridgeBase64 } from "@mains/contracts/bridge-auth";
+import { bridgeEpochAt, bridgeMember, bridgeOwnerRetiredAt } from "@mains/contracts/bridge-membership";
 import { isBridgeRetiredRunDelete } from "@mains/contracts/bridge-protocol";
 import { bridgeSigningMessage } from "@mains/contracts/bridge-signing";
 import { validateEncryptedBridgeEnvelope } from "@mains/contracts/bridge-wire";
 import type { BridgeCodec } from "./bridge.crypto";
-import { BridgeMembershipNotReadyError, type BridgeMembershipView } from "./bridge.membership";
+import { bridgeSignatureId, BridgeMembershipNotReadyError, verifyBridgeSignature, type BridgeMembershipView } from "./bridge.membership";
 
 export interface BridgeSigningIdentity {
   accountId: string;
@@ -19,7 +19,7 @@ export type BridgeSigningMembership = Pick<BridgeMembershipView, "current" | "fe
 export function createBridgeSigningCodec(codec: BridgeCodec, identity: BridgeSigningIdentity, membership: BridgeSigningMembership): BridgeCodec {
   const { accountId, backendId } = identity;
   if (![accountId, backendId].every((id) => typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id))) throw new Error("Invalid Bridge signing identity");
-  const secret = Uint8Array.from(identity.signingPrivateKey), publicKey = bridgeBase64(ed25519.getPublicKey(secret));
+  const secret = Uint8Array.from(identity.signingPrivateKey), publicKey = bridgeBase64(bridgeSigningPublicKey(secret));
   return {
     destroy() { secret.fill(0); codec.destroy?.(); },
     seal(header, body) {
@@ -31,10 +31,11 @@ export function createBridgeSigningCodec(codec: BridgeCodec, identity: BridgeSig
       if (header.owner && header.owner !== backendId &&
           !(isBridgeRetiredRunDelete(header) && bridgeOwnerRetiredAt(state, header.owner, state.seq)))
         throw new Error("Cannot sign another Bridge writer's record");
-      const envelope = codec.seal(header, body);
-      const auth = { v: 2 as const, accountId, epoch: 1 as const, membership: { seq: state.seq, hash: state.head },
-        publicationId: bridgeBase64(randomBytes(32)), signingPublicKey: publicKey };
-      envelope.auth = { ...auth, signature: bridgeBase64(ed25519.sign(bridgeSigningMessage(envelope, auth), secret)) };
+      const epoch = bridgeEpochAt(state);
+      const envelope = codec.seal(header, body, epoch);
+      const auth = { v: 3 as const, accountId, epoch, membership: { seq: state.seq, hash: state.head },
+        publicationId: bridgeBase64(randomBytes(32)) };
+      envelope.auth = { ...auth, signature: bridgeBase64(signBridgeMessage(bridgeSigningMessage(envelope, auth), secret)) };
       validateEncryptedBridgeEnvelope(envelope);
       return envelope;
     },
@@ -45,16 +46,17 @@ export function createBridgeSigningCodec(codec: BridgeCodec, identity: BridgeSig
       // Replication refreshes membership before a page that binds a newer head (MEMBERSHIP.md §5).
       if (!state) throw new BridgeMembershipNotReadyError();
       if (bound.seq > state.seq) throw new Error("Bridge record binds membership this device has not verified");
+      if (bridgeEpochAt(state, bound.seq) !== auth.epoch) throw new Error("Bridge record epoch does not match its membership");
       if (state.hashes[bound.seq] !== bound.hash) throw new Error("Bridge record binds a different membership history");
-      const key = bridgeWriterKey(state, header.origin, auth.signingPublicKey, bound.seq);
+      const key = state.keys.find(member => member.backendId === header.origin && member.from <= bound.seq && (member.until === null || member.until > bound.seq));
       if (!key) throw new Error("Bridge record writer is not a member of this account");
       if (isBridgeRetiredRunDelete(header) && !bridgeOwnerRetiredAt(state, header.owner!, bound.seq))
         throw new Error("Bridge run owner was active when the deletion was signed");
-      // After a removal, the removed writer's account records are exactly those its fence admits, however
-      // early they bind; run streams are fenced separately (MEMBERSHIP.md §6).
-      if (key.until !== null && header.stream === "account" && !membership.fence(key.until)?.has(auth.signature))
+      // After a removal, the removed writer's records are exactly those its fence admits, however
+      // early they bind, including records in lazily fetched run streams.
+      if (key.until !== null && !membership.fence(key.until)?.has(bridgeSignatureId(auth.signature)))
         throw new Error("Bridge record from a removed writer is outside its removal fence");
-      if (!ed25519.verify(bridgeBytes(auth.signature, 64), bridgeSigningMessage(envelope, auth), bridgeBytes(auth.signingPublicKey, 32), { zip215: false }))
+      if (!verifyBridgeSignature(key.signingPublicKey, bridgeSigningMessage(envelope, auth), auth.signature))
         throw new Error("Bridge device signature is invalid");
       return codec.open(envelope);
     },

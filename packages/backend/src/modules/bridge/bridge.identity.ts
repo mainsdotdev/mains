@@ -1,13 +1,15 @@
 import { BridgeAuthCancelledError, createBridgeAuthLifecycle } from "./bridge.auth-lifecycle";
+import { createBridgeRotation, currentContentKey, sealEpochGrant, type BridgeRotationChange } from "./bridge.epochs";
 import { hostname } from "node:os";
 import { createHash, randomBytes } from "node:crypto";
-import { bridgeApprovalCode, bridgeBase64, bridgeBytes, normalizeBridgeVerificationCode, type BridgeApprovalRequest, type BridgeAuthStatus, type BridgeJoinCode,
+import { BRIDGE_XWING_PUBLIC_KEY_BYTES, bridgeApprovalCode, bridgeBase64, bridgeBytes, normalizeBridgeVerificationCode, type BridgeApprovalRequest, type BridgeAuthStatus, type BridgeJoinCode,
   type BridgeRegisteredBackend, type BridgeSignInInput, type BridgeSealedAccountKey, type BridgeAccountKeys } from "@mains/contracts/bridge-auth";
-import { applyBridgeMembershipEntry, bridgeMember, bridgeMembershipEntryHash, currentBridgeMembers, extendBridgeMembership, verifyBridgeMembershipLog, type BridgeMember,
+import { bridgeEpochAt, applyBridgeMembershipEntry, bridgeMember, bridgeMembershipEntryHash, currentBridgeMembers, extendBridgeMembership, verifyBridgeMembershipLog, type BridgeMember,
   type BridgeMembershipChange, type BridgeMembershipEntry, type BridgeMembershipHead, type BridgeMembershipSigner, type BridgeMembershipState } from "@mains/contracts/bridge-membership";
 import type { SecretStorageAdapter } from "../../runtime/backend-runtime";
 import { createBridgeIdentityStorage, createBridgeMembershipStorage, type BridgeSavedIdentity } from "./bridge.identity-storage";
-import { bridgeAccountKeyCommitment, bridgeJoinCode, generateBridgeAccountKey, generateBridgeDeviceKeyPair, generateBridgeSigningKeyPair, openBridgeAccountKey, sealBridgeAccountKey } from "./bridge.keys";
+import { bridgeAccountKeyCommitment, bridgeJoinCode, bridgeRecipientPublicKey, generateBridgeAccountKey, generateBridgeDeviceKeyPair, generateBridgeSigningKeyPair,
+  openBridgeAccountKey, sealBridgeAccountKey } from "./bridge.keys";
 import { generateBridgeRecoveryCode, openBridgeRecovery, sealBridgeRecovery } from "./bridge.recovery";
 import { bridgeHttp, bridgeHubUrl, BridgeHttpError, pollBridgeDeviceLogin, startBridgeDeviceLogin, startBridgeLoopback } from "./bridge.login";
 import { bridgeMembershipConflict, BridgeMembershipConflictError, createBridgeMembershipView, deviceSigner, fetchBridgeMembership, pullBridgeAccountFence, signBridgeMembershipEntry, verifyBridgeSignature,
@@ -65,6 +67,14 @@ export function createBridgeIdentity(options: BridgeIdentityOptions) {
     return lifecycle.checked(() => bridgeHttp<T>(identity.hubUrl, path, identity.token, body, method));
   }
   const self = (): BridgeMember => ({ backendId: options.backendId, publicKey: saved!.publicKey, signingPublicKey: saved!.signingPublicKey });
+  function sealForDevice(key: Uint8Array, device: BridgeMember) {
+    return sealBridgeAccountKey(key, bridgeBytes(device.publicKey, BRIDGE_XWING_PUBLIC_KEY_BYTES), { accountId: saved!.accountId, backendId: device.backendId });
+  }
+  function sealForSelf(key: Uint8Array) { return sealForDevice(key, self()); }
+  function openMyWrap(wrap: BridgeSealedAccountKey): Uint8Array {
+    const seed = bridgeBytes(saved!.privateKey, 32);
+    try { return openBridgeAccountKey(wrap, seed, saved!); } finally { seed.fill(0); }
+  }
   async function fetchMembership(after: number) {
     lifecycle.assert();
     if (!saved) throw new Error("Sign in to Bridge first");
@@ -147,6 +157,31 @@ export function createBridgeIdentity(options: BridgeIdentityOptions) {
     if (readFence) return lifecycle.checked(() => readFence(backendId));
     return lifecycle.checked(() => pullBridgeAccountFence(new URL("/v1/log", saved!.hubUrl).toString().replace(/^http/, "ws"), saved!.token, backendId));
   }
+  function grantFor(state: BridgeMembershipState, root: Uint8Array, recipient: { backendId: string; publicKey: string }) {
+    const epoch = bridgeEpochAt(state);
+    if (epoch === 1) return {};
+    const seed = bridgeBytes(saved!.privateKey, 32);
+    try {
+      const key = currentContentKey(state, root, options.backendId, seed);
+      try { return { epochShare: sealEpochGrant(key, recipient.publicKey, state.accountId, recipient.backendId, epoch) }; }
+      finally { key.fill(0); }
+    } finally { seed.fill(0); }
+  }
+  async function rotationFor(state: BridgeMembershipState, change: BridgeRotationChange) {
+    const encoded = saved!.accountKey ?? saved!.pendingAccountKey ?? saved!.pendingBootstrap?.accountKey;
+    let root: Uint8Array;
+    if (encoded) root = bridgeBytes(encoded, 32);
+    else {
+      const mine = await request<Mine>("/v1/keys/mine");
+      if (!mine.wrap) throw new Error("The device's Bridge account key is unavailable");
+      root = openMyWrap(mine.wrap);
+    }
+    const seed = bridgeBytes(saved!.privateKey, 32);
+    try {
+      const previous = currentContentKey(state, root, options.backendId, seed);
+      try { return createBridgeRotation(state, change, previous); } finally { previous.fill(0); }
+    } finally { root.fill(0); seed.fill(0); }
+  }
   /** Removes a member with the fence of its account records, read again on every attempt: the hub derives
    * the list from what it stores and refuses a removal whose fence no longer matches it. Keys its
    * registration holds leave with that registration; keys no registration holds any more (it re-enrolled
@@ -154,7 +189,7 @@ export function createBridgeIdentity(options: BridgeIdentityOptions) {
   async function removeMember(backendId: string, refreshAfter = true, via: "registration" | "membership" = "registration", read?: () => Promise<BridgeMembershipState | null>) {
     await changeMembership(async (current) => {
       if (!bridgeMember(current, backendId)) return null;
-      return { kind: "remove", body: { backendId, account: (await accountFence(backendId)).account } };
+      return { kind: "remove", body: { backendId, account: (await accountFence(backendId)).account, rotation: await rotationFor(current, { removedBackendId: backendId }) } };
     }, async (entry) => {
       if (via === "membership") { if (entry) await request("/v1/membership", { entry }); }
       else await request(`/v1/backends/${encodeURIComponent(backendId)}`, entry ? { entry } : undefined, "DELETE");
@@ -187,7 +222,7 @@ export function createBridgeIdentity(options: BridgeIdentityOptions) {
     if (!saved?.accountKey || !membership) throw new Error("Backend approval is required");
     return { url: new URL("/v1/log", saved.hubUrl).toString().replace(/^http/, "ws"), token: saved.token,
       accountKey: bridgeBytes(saved.accountKey, 32), backendId: options.backendId, label: saved.label,
-      accountId: saved.accountId, signingPrivateKey: bridgeBytes(saved.signingPrivateKey, 32),
+      accountId: saved.accountId, recipientPrivateKey: bridgeBytes(saved.privateKey, 32), signingPrivateKey: bridgeBytes(saved.signingPrivateKey, 32),
       membership: replica = createBridgeMembershipView({ hubUrl: saved.hubUrl, token: async () => api.token(), accountId: saved.accountId,
         accountKeyCommitment: membership.state.accountKeyCommitment, initial: membership,
         extended: (next) => { void exclusive(() => adoptMembership(next)).catch(() => {}); } }) };
@@ -220,12 +255,17 @@ export function createBridgeIdentity(options: BridgeIdentityOptions) {
     lifecycle.assert();
     if (!saved) throw new Error("Sign-in was cancelled");
     if (!membership || bridgeAccountKeyCommitment(key) !== membership.state.accountKeyCommitment) throw new Error("The approved account key does not match this account");
+    if (!sameMember(bridgeMember(membership.state, options.backendId), self())) throw new Error("This device is no longer a Bridge member");
+    if (membership.state.rotations.length) {
+      const seed = bridgeBytes(saved.privateKey, 32);
+      try { currentContentKey(membership.state, key, options.backendId, seed).fill(0); } finally { seed.fill(0); }
+    }
     saved.accountKey = bridgeBase64(key); saved.pendingAccountKey = null; saved.pendingMembership = null; saved.accountInitialized = true;
     await persist(saved); computeJoinCodes();
     if (!lifecycle.activated) {
       const value = config();
       try { await lifecycle.checked(() => options.ready(value, saved!.includeExisting, saved!.activationPending, saved!.accountId)); lifecycle.activate(); saved.includeExisting = true; saved.activationPending = false; await persist(saved); }
-      finally { value.accountKey.fill(0); value.signingPrivateKey.fill(0); }
+      finally { value.accountKey.fill(0); value.signingPrivateKey.fill(0); value.recipientPrivateKey.fill(0); }
     }
     lifecycle.transition("ready"); error = null; login = null; deviceCode = null; stopLogin = undefined; schedule(); notify();
   }
@@ -236,12 +276,15 @@ export function createBridgeIdentity(options: BridgeIdentityOptions) {
     if (!saved!.pendingBootstrap) {
       const key = generateBridgeAccountKey(), code = generateBridgeRecoveryCode(), secret = bridgeBytes(saved!.signingPrivateKey, 32);
       try {
-        const recovery = await sealBridgeRecovery(key, code);
-        const entry = signBridgeMembershipEntry({ accountId: saved!.accountId, seq: -1, head: null }, { kind: "genesis", body: { member: self(),
-          recoverySigningPublicKey: recovery.signingPublicKey, accountKeyCommitment: bridgeAccountKeyCommitment(key) } }, deviceSigner(self()), secret);
+        let entry!: BridgeMembershipEntry;
+        const recovery = await sealBridgeRecovery(key, code, async authority => {
+          entry = signBridgeMembershipEntry({ accountId: saved!.accountId, seq: -1, head: null }, { kind: "genesis", body: { member: self(),
+            recoverySigningPublicKey: authority.signingPublicKey, recoveryPublicKey: authority.publicKey, accountKeyCommitment: bridgeAccountKeyCommitment(key) } }, deviceSigner(self()), secret);
+          return { accountId: saved!.accountId, seq: 0, hash: await bridgeMembershipEntryHash(entry) };
+        });
         if (lifecycle.closed || lifecycle.leaving) return;
         const proposed = { ...saved!, pendingBootstrap: { accountKey: bridgeBase64(key), recoveryCode: code,
-          wrap: sealBridgeAccountKey(key, bridgeBytes(saved!.publicKey, 32)), recovery: recovery.wrap, entry } };
+          wrap: sealForSelf(key), recovery: recovery.wrap, entry } };
         // Persist before contacting the hub, including before a request whose reply is lost.
         await persist(proposed); saved = proposed;
       } finally { key.fill(0); secret.fill(0); }
@@ -277,8 +320,11 @@ export function createBridgeIdentity(options: BridgeIdentityOptions) {
     if (!saved || lifecycle.closed || lifecycle.leaving) return;
     if (saved.pendingToken) await renewToken();
     const mine = await request<Mine>("/v1/keys/mine");
-    if (mine.accountId !== saved.accountId || mine.backend.backendId !== options.backendId || mine.backend.publicKey !== saved.publicKey || mine.backend.signingPublicKey !== saved.signingPublicKey)
+    if (mine.accountId !== saved.accountId || mine.backend.backendId !== options.backendId || mine.backend.publicKey !== saved.publicKey || mine.backend.signingPublicKey !== saved.signingPublicKey) {
+      lifecycle.revoke(); joinCodes = [];
+      await lifecycle.checked(() => options.revoked());
       throw new Error("Backend identity changed; sign in again");
+    }
     if (typeof mine.initialized !== "boolean") throw new Error("Invalid Bridge account initialization state");
     if (mine.initialized && !saved.accountInitialized) { saved.accountInitialized = true; await persist(saved); }
     if (saved.accountKey) {
@@ -311,21 +357,18 @@ export function createBridgeIdentity(options: BridgeIdentityOptions) {
     if (saved.pendingBootstrap) { login = null; await bootstrap(mine.backend.status === "approved"); return; }
     if (mine.backend.status === "approved") {
       if (!mine.wrap) throw new Error("Approved account key is unavailable");
-      const secret = bridgeBytes(saved.privateKey, 32);
+      const key = openMyWrap(mine.wrap);
       try {
-        const key = openBridgeAccountKey(mine.wrap, secret);
-        try {
-          // Pin the entry that admitted exactly these keys; the join code from the approver covers it.
-          const remote = await verifiedRemote(), admitted = bridgeMember(remote.state, options.backendId);
-          if (!sameMember(admitted, self())) throw new Error("The account membership does not include this backend yet");
-          if (bridgeAccountKeyCommitment(key) !== remote.state.accountKeyCommitment) throw new Error("The offered account key does not match the account");
-          const encoded = bridgeBase64(key), head = { seq: admitted!.from, hash: remote.state.hashes[admitted!.from] };
-          if (saved.pendingAccountKey && (saved.pendingAccountKey !== encoded || saved.pendingMembership?.hash !== head.hash))
-            throw new Error("Account key or membership changed during verification; disconnect and try again");
-          if (!saved.pendingAccountKey) { saved.pendingAccountKey = encoded; saved.pendingMembership = head; await persist(saved); }
-          lifecycle.transition("needs-verification"); error = null; login = null; notify();
-        } finally { key.fill(0); }
-      } finally { secret.fill(0); }
+        // Pin the entry that admitted exactly these keys; the join code from the approver covers it.
+        const remote = await verifiedRemote(), admitted = bridgeMember(remote.state, options.backendId);
+        if (!sameMember(admitted, self())) throw new Error("The account membership does not include this backend yet");
+        if (bridgeAccountKeyCommitment(key) !== remote.state.accountKeyCommitment) throw new Error("The offered account key does not match the account");
+        const encoded = bridgeBase64(key), head = { seq: admitted!.from, hash: remote.state.hashes[admitted!.from] };
+        if (saved.pendingAccountKey && (saved.pendingAccountKey !== encoded || saved.pendingMembership?.hash !== head.hash))
+          throw new Error("Account key or membership changed during verification; disconnect and try again");
+        if (!saved.pendingAccountKey) { saved.pendingAccountKey = encoded; saved.pendingMembership = head; await persist(saved); }
+        lifecycle.transition("needs-verification"); error = null; login = null; notify();
+      } finally { key.fill(0); }
       return;
     }
     // An untrusted status/initialized flag cannot reset an in-progress comparison.
@@ -359,7 +402,7 @@ export function createBridgeIdentity(options: BridgeIdentityOptions) {
       try {
         if (registered.backend.backendId !== options.backendId || registered.backend.publicKey !== publicKey || registered.backend.signingPublicKey !== signingPublicKey)
           throw new Error("Registered Bridge device keys changed");
-        const candidate: BridgeSavedIdentity = { v: 3, backendId: options.backendId, hubUrl: hub!, label, accountId: registered.accountId, email: registered.email,
+        const candidate: BridgeSavedIdentity = { v: 4, backendId: options.backendId, hubUrl: hub!, label, accountId: registered.accountId, email: registered.email,
           publicKey, privateKey: bridgeBase64(pair.secretKey), signingPublicKey, signingPrivateKey: bridgeBase64(signing.secretKey), token: registered.token, expiresAt: registered.expiresAt,
           accountKey: null, includeExisting: input.includeExisting, activationPending: true };
         await persist(candidate); saved = candidate;
@@ -424,7 +467,7 @@ export function createBridgeIdentity(options: BridgeIdentityOptions) {
           else {
             // Either way this credential is finished; only a verified removal also forgets the account key.
             // A kept key is judged again when the app restarts.
-            if (verdict === "removed") { saved.accountKey = null; saved.pendingAccountKey = null; saved.pendingMembership = null; saved.pendingToken = null; await persist(saved); }
+            if (verdict === "removed") { saved.accountKey = null; saved.pendingAccountKey = null; saved.pendingMembership = null; saved.pendingToken = null; saved.pendingRecovery = null; await persist(saved); }
             lifecycle.revoke(); joinCodes = []; await lifecycle.checked(() => options.revoked());
             error = verdict === "removed" ? "Backend access expired or was revoked; sign out and sign in again"
               : "The Bridge hub refused this backend and its account log; the account key is kept. Sign out and sign in again";
@@ -440,7 +483,7 @@ export function createBridgeIdentity(options: BridgeIdentityOptions) {
   const api = {
     async start() { return exclusive(async () => {
       saved = await lifecycle.checked(() => vault.read());
-      // The hub was reset with the membership log, so an identity from before it can only be replaced.
+      // Earlier device key suites require fresh enrollment.
       if (!saved) { if (vault.superseded) { error = "Bridge was reset in this version of Mains. Sign in again to sync this backend."; notify(); } return; }
       if (saved.backendId !== options.backendId) throw new Error("Bridge identity does not match this backend");
       hub = bridgeHubUrl(saved.hubUrl); label = saved.label; code = await bridgeApprovalCode(saved);
@@ -516,9 +559,10 @@ export function createBridgeIdentity(options: BridgeIdentityOptions) {
     async approve(input: Pick<BridgeApprovalRequest, "requestId" | "backendId" | "publicKey" | "signingPublicKey" | "code">) { return exclusive(async () => {
       lifecycle.require("approve");
       if (!saved?.accountKey) throw new Error("Backend approval is required");
-      const supplied = normalizeBridgeVerificationCode(input.code), expected = await bridgeApprovalCode({ ...input, accountId: saved.accountId });
-      if (supplied !== expected) throw new Error("The approval codes do not match");
       const pending = requests.find((entry) => entry.requestId === input.requestId);
+      const supplied = normalizeBridgeVerificationCode(input.code);
+      const expected = await bridgeApprovalCode({ ...input, accountId: saved.accountId });
+      if (supplied !== expected) throw new Error("The approval codes do not match");
       if (!pending || pending.backendId !== input.backendId || pending.publicKey !== input.publicKey || pending.signingPublicKey !== input.signingPublicKey || Date.parse(pending.expiresAt) <= Date.now())
         throw new Error("Approval expired or changed; compare the current pending request again");
       const member: BridgeMember = { backendId: pending.backendId, publicKey: pending.publicKey, signingPublicKey: pending.signingPublicKey };
@@ -529,8 +573,9 @@ export function createBridgeIdentity(options: BridgeIdentityOptions) {
       const key = bridgeBytes(saved.accountKey, 32);
       try {
         // A retry after a lost response finds the addition already in the log and only releases the wrap.
-        await changeMembership((current) => sameMember(bridgeMember(current, member.backendId), member) ? null : { kind: "add", body: { member, via: "approval" } },
-          (entry) => request("/v1/keys/wraps", { requestId: pending.requestId, ...member, code: expected, wrap: sealBridgeAccountKey(key, bridgeBytes(member.publicKey, 32)), ...(entry ? { entry } : {}) }));
+        await changeMembership((current) => sameMember(bridgeMember(current, member.backendId), member) ? null : { kind: "add", body: { member, via: "approval", ...grantFor(current, key, member) } },
+          (entry) => request("/v1/keys/wraps", { requestId: pending.requestId, ...member,
+            code: expected, wrap: sealForDevice(key, pending), ...(entry ? { entry } : {}) }));
       } finally { key.fill(0); }
       await update(); notify();
     }); },
@@ -566,7 +611,7 @@ export function createBridgeIdentity(options: BridgeIdentityOptions) {
       }
       else if (leaving) await removeSelf();
       else await request(path, undefined, "DELETE");
-      if (leaving && saved) { saved.accountKey = null; saved.pendingAccountKey = null; saved.pendingMembership = null; saved.pendingToken = null; joinCodes = []; await persist(saved); lifecycle.revoke(); await lifecycle.checked(() => options.revoked()); }
+      if (leaving && saved) { saved.accountKey = null; saved.pendingAccountKey = null; saved.pendingMembership = null; saved.pendingToken = null; saved.pendingRecovery = null; joinCodes = []; await persist(saved); lifecycle.revoke(); await lifecycle.checked(() => options.revoked()); }
       else await update(); notify();
     }); },
     async enterRecoveryCode(value: string) { return exclusive(async () => {
@@ -574,39 +619,67 @@ export function createBridgeIdentity(options: BridgeIdentityOptions) {
       if (!saved) throw new Error("Sign in on the new backend first");
       const keys = await request<BridgeAccountKeys>("/v1/keys/recovery"), opened = await openBridgeRecovery(keys.recovery, value);
       try {
-        // With no member to compare against, recovery trusts the newest history the hub presents.
+        const anchor = keys.recovery.anchor;
         let remote = await verifiedRemote();
         if (bridgeAccountKeyCommitment(opened.accountKey) !== remote.state.accountKeyCommitment) throw new Error("Recovery key does not match the account");
         if (opened.signingPublicKey !== remote.state.recoverySigningPublicKey) throw new Error("This recovery code was replaced; use the account's current recovery code");
+        if (anchor.accountId !== saved.accountId || remote.state.hashes[anchor.seq] !== anchor.hash ||
+            bridgeBase64(bridgeRecipientPublicKey(opened.recipientSeed)) !== remote.state.recoveryPublicKey) throw new Error("Recovery history does not match the code's pinned membership");
         if (lifecycle.state === "needs-verification" && saved.pendingAccountKey !== bridgeBase64(opened.accountKey)) throw new Error("Recovery key does not match the key offered to this backend");
         if (lifecycle.state === "needs-approval") {
           const authority: BridgeMembershipSigner = { kind: "recovery", signingPublicKey: opened.signingPublicKey };
           for (let attempt = 0; ; attempt++) {
             // A retry after a lost response finds this backend already admitted and only uploads its wrap.
-            const entry = sameMember(bridgeMember(remote.state, options.backendId), self()) ? undefined
-              : signBridgeMembershipEntry(remote.state, { kind: "add", body: { member: self(), via: "recovery" } }, authority, opened.signingSecret);
-            try { await request("/v1/keys/recovery/unlock", { wrap: sealBridgeAccountKey(opened.accountKey, bridgeBytes(saved.publicKey, 32)), ...(entry ? { entry } : {}) }); break; }
+            if (opened.signingPublicKey !== remote.state.recoverySigningPublicKey) throw new Error("This recovery code was replaced");
+            const epoch = bridgeEpochAt(remote.state);
+            const current = currentContentKey(remote.state, opened.accountKey, "recovery", opened.recipientSeed, true);
+            let entry: BridgeMembershipEntry | undefined;
+            try {
+              if (!sameMember(bridgeMember(remote.state, options.backendId), self())) {
+                const grant = epoch > 1 ? { epochShare: sealEpochGrant(current, saved.publicKey, saved.accountId, options.backendId, epoch) } : {};
+                entry = signBridgeMembershipEntry(remote.state, { kind: "add", body: { member: self(), via: "recovery", ...grant } }, authority, opened.signingSecret);
+              }
+            } finally { current.fill(0); }
+            try { await request("/v1/keys/recovery/unlock", { wrap: sealForSelf(opened.accountKey), ...(entry ? { entry } : {}) }); break; }
             catch (failure) { if (!membershipMoved(failure) || attempt >= 2) throw failure; }
-            remote = await verifiedRemote();
+            remote = await verifiedRemote(anchor);
           }
-          remote = await verifiedRemote();
+          remote = await verifiedRemote(anchor);
         }
+        if (opened.signingPublicKey !== remote.state.recoverySigningPublicKey) throw new Error("This recovery code was replaced");
         await pinMembership(remote.state, remote.entries);
         // Recovery authenticates the locally decrypted key, never a subsequent hub wrap.
         await activate(opened.accountKey); await update(); notify();
-      } finally { opened.accountKey.fill(0); opened.signingSecret.fill(0); }
+      } finally { opened.accountKey.fill(0); opened.signingSecret.fill(0); opened.recipientSeed.fill(0); }
     }); },
     takeRecoveryCode() { if (!lifecycle.canUseCredentials(!!saved?.accountKey) || lifecycle.state !== "ready") return null; const result = recoveryCode; recoveryCode = null; notify(); return result; },
     /** Replaces the code together with the recovery authority derived from it. */
     async regenerateRecoveryCode() { return exclusive(async () => {
       lifecycle.require("approve");
       if (!saved?.accountKey) throw new Error("Backend approval is required");
-      const generated = generateBridgeRecoveryCode(), key = bridgeBytes(saved.accountKey, 32);
+      const key = bridgeBytes(saved.accountKey, 32);
       try {
-        const sealed = await sealBridgeRecovery(key, generated);
-        await changeMembership(() => ({ kind: "recovery", body: { recoverySigningPublicKey: sealed.signingPublicKey } }),
-          (entry) => request("/v1/keys/recovery", { recovery: sealed.wrap, entry }, "PUT"));
-        recoveryCode = null; notify(); return generated;
+        const current = await syncMembership();
+        let proposal = saved.pendingRecovery;
+        if (!proposal || (current.recoverySigningPublicKey !== proposal.previousAuthority && current.recoverySigningPublicKey !== proposal.signingPublicKey)) {
+          const code = generateBridgeRecoveryCode();
+          const sealed = await sealBridgeRecovery(key, code, { accountId: current.accountId, seq: current.seq, hash: current.head });
+          proposal = { code, previousAuthority: current.recoverySigningPublicKey, ...sealed };
+          const updated = { ...saved, pendingRecovery: proposal };
+          await persist(updated); saved = updated;
+        }
+        const { code, signingPublicKey, publicKey, wrap } = proposal;
+        if (current.recoverySigningPublicKey !== signingPublicKey) {
+          const previous = proposal.previousAuthority;
+          await changeMembership(async state => {
+            if (state.recoverySigningPublicKey !== previous) throw new Error("Recovery code changed on another device. Retry to create a new code.");
+            return { kind: "recovery", body: { recoverySigningPublicKey: signingPublicKey, recoveryPublicKey: publicKey, recovery: wrap,
+              rotation: await rotationFor(state, { recoveryPublicKey: publicKey }) } };
+          }, entry => request("/v1/keys/recovery", { entry }, "PUT"));
+        }
+        const updated = { ...saved, pendingRecovery: null };
+        await persist(updated); saved = updated;
+        recoveryCode = null; notify(); return code;
       } finally { key.fill(0); }
     }); },
     /** Fence auth before the service pauses replication/preserves local files. */

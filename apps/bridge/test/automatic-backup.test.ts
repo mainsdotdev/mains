@@ -31,7 +31,7 @@ async function runtime() {
       futureKv(){this.ctx.storage.kv.put('future-state','not-part-of-sql-export');return true}
       track(key,bytes,uploadId){
         this.ctx.storage.sql.exec('INSERT INTO quota_chunks VALUES(?,?,?,?)',key,bytes,uploadId?0:1,uploadId?Date.now()+600000:0);
-        if(uploadId)this.ctx.storage.sql.exec('INSERT INTO blob_uploads VALUES(?,?,?)',key,key.slice(65,108),uploadId);
+        if(uploadId)this.ctx.storage.sql.exec('INSERT INTO blob_uploads VALUES(?,?,?)',key,key.split("/")[1],uploadId);
         return true;
       }
       restartBackupSession(){this.backup=createHubBackup(this.ctx.storage);return true}
@@ -118,7 +118,7 @@ it("exports real paginated hub state without writes; restores tombstones, sequen
   const { call, ops } = await runtime(), source = new Map<string, string>();
   await call("hub", { account: "fixture", method: "seed", args: [Array.from({ length: 90 }, (_, i) => record(i))] });
   await call("hub", { account: "fixture", method: "seed", args: [[record(4, "delete")]] });
-  await call("hub", { account: "fixture", method: "track", args: [`${sha256("fixture")}/${"a".repeat(43)}/0`, 140, "pending-upload"] });
+  await call("hub", { account: "fixture", method: "track", args: [`${sha256("fixture")}/${"a".repeat(48)}/0`, 140, "pending-upload"] });
   const before = await call("hub", { account: "fixture", method: "state" });
   const capture = await captureAccount(ops, "fixture", async (path, bytes) => { source.set(path, bytes); }, "hub/0");
   expect(await call("hub", { account: "fixture", method: "state" })).toEqual(before);

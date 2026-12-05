@@ -47,14 +47,13 @@ export interface BridgeEnvelope {
   auth?: BridgeRecordSignature;
 }
 export interface BridgeRecordSignature {
-  v: 2;
+  v: 3;
   accountId: string;
-  /** Only epoch 1 is admitted until key rotation ships. */
-  epoch: 1;
+  /** Content-key generation at the authenticated membership head. */
+  epoch: number;
   /** The writer's verified membership head when it signed (apps/bridge/MEMBERSHIP.md §5). */
   membership: { seq: number; hash: string };
   publicationId: string;
-  signingPublicKey: string;
   signature: string;
 }
 export interface BridgeSignedEnvelope extends BridgeEnvelope { auth: BridgeRecordSignature }

@@ -108,7 +108,9 @@ describe.skipIf(!networkMode)("Bridge real network and encrypted persistence", (
       return page;
     } };
     const membership = await fixtureMembership(await getLocalBridgeTestWorker(), account, ["A", "B"]);
-    const engine = createBridgeEngine({ sqlite: db, backendId: "B", recordKey: keys.recordKey, codec: fixtureSigningCodec(account, "B", codec, membership), transport }); await engine.bootstrap();
+    const makeEngine = () => createBridgeEngine({ sqlite: db, backendId: "B", recordKey: keys.recordKey,
+      codec: fixtureSigningCodec(account, "B", createBridgeSealingCodec(accountKey), membership), transport });
+    const engine = makeEngine(); await engine.bootstrap();
     db.exec("INSERT INTO collections(id,account_id,name) VALUES('draft','default','Unsynced draft')");
     await a.push("account", [envelope("draft", 1, "delete")]); corrupt=true;
     await engine.pull();
@@ -116,7 +118,7 @@ describe.skipIf(!networkMode)("Bridge real network and encrypted persistence", (
     expect(engine.unverified()).toBe(1); expect(engine.pending().some((entry) => entry.pk === "draft")).toBe(true);
     // The damaged copy stays set aside; the next engine asks the hub for that record once more.
     corrupt=false; await engine.stop();
-    const restarted = createBridgeEngine({ sqlite: db, backendId: "B", recordKey: keys.recordKey, codec: fixtureSigningCodec(account, "B", codec, membership), transport });
+    const restarted = makeEngine();
     try {
       await restarted.pull();
       expect(db.prepare("SELECT 1 FROM collections WHERE id='draft'").get()).toBeUndefined(); expect(restarted.unverified()).toBe(0);

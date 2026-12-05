@@ -1,17 +1,21 @@
+import { fixtureBlobId } from "./record-signing.mjs";
+import { fixtureChange, fixtureRecoveryRecipient, fixtureRecoveryWrap, type FixtureChange } from "../../../packages/backend/test/bridge-membership";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { randomBytes, randomUUID, createHash, createPrivateKey, sign } from "node:crypto";
+import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { mkdtemp, access, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
-import { bridgeApprovalCode, bridgeBase64, type BridgeAccountKeys, type BridgeApprovalRequest, type BridgeSealedAccountKey } from "@mains/contracts/bridge-auth";
+import { bridgeApprovalCode, bridgeBase64,
+  type BridgeApprovalRequest, type BridgeSealedAccountKey } from "@mains/contracts/bridge-auth";
 import type { BridgeBlobPresignResult } from "@mains/contracts/bridge-blobs";
 import { parseBridgeServerFrame } from "@mains/contracts/bridge-wire";
 import type { BridgeEnvelope, BridgeServerMessage } from "@mains/contracts/bridge-protocol";
 import { bridgeSigningMessage } from "@mains/contracts/bridge-signing";
-import { bridgeFenceRoot, bridgeMembershipEntryHash, currentBridgeMembers, verifyBridgeMembershipLog, type BridgeMember, type BridgeMembershipChange, type BridgeMembershipEntry } from "@mains/contracts/bridge-membership";
-import { bridgeAccountKeyCommitment, generateBridgeDeviceKeyPair, generateBridgeSigningKeyPair, openBridgeAccountKey, sealBridgeAccountKey } from "../../../packages/backend/src/modules/bridge/bridge.keys";
-import { deviceSigner, signBridgeMembershipEntry, verifyBridgeSignature } from "../../../packages/backend/src/modules/bridge/bridge.membership";
+import { bridgeFenceRoot, bridgeMembershipEntryHash, currentBridgeMembers, verifyBridgeMembershipLog, type BridgeMember, type BridgeMembershipEntry } from "@mains/contracts/bridge-membership";
+import { bridgeAccountKeyCommitment, generateBridgeDeviceKeyPair, generateBridgeSigningKeyPair,
+  openBridgeAccountKey, sealBridgeAccountKey, signBridgeMessage } from "../../../packages/backend/src/modules/bridge/bridge.keys";
+import { bridgeSignatureId, deviceSigner, signBridgeMembershipEntry, verifyBridgeSignature } from "../../../packages/backend/src/modules/bridge/bridge.membership";
 import { startBridgeLoopback } from "../../../packages/backend/src/modules/bridge/bridge.login";
 import { createBridgeIdentity } from "../../../packages/backend/src/modules/bridge/bridge.identity";
 import { createNodeBackendRuntime } from "../../../packages/backend/src/runtime/node-backend-runtime";
@@ -40,23 +44,25 @@ async function register(browser: Awaited<ReturnType<typeof login>>, backendId = 
   return { ...await response.json() as { accountId: string; token: string }, backendId, pair, publicKey, signingPublicKey, signingSecret: signing.secretKey, member, browser };
 }
 type Backend = Awaited<ReturnType<typeof register>>;
-const recoveryWrap = (): BridgeAccountKeys["recovery"] => ({ v: 1, kdf: { name: "argon2id", memoryKiB: 65536, iterations: 3, parallelism: 1, salt: randomBytes(16).toString("base64url") }, nonce: randomBytes(24).toString("base64url"), payload: randomBytes(48).toString("base64url") });
 async function membership(token: string) {
   const response = await rpc("/v1/membership", token); expect(response.status).toBe(200);
   return verifyBridgeMembershipLog((await response.json() as { entries: unknown[] }).entries, verifyBridgeSignature);
 }
 /** The next entry on the hub's current head, signed by `by`. */
-async function entryBy(by: Backend, change: BridgeMembershipChange, token = by.token): Promise<BridgeMembershipEntry> {
-  return signBridgeMembershipEntry(await membership(token), change, deviceSigner(by.member), by.signingSecret);
+const roots = new Map<string, Uint8Array>();
+async function entryBy(by: Backend, change: FixtureChange, token = by.token): Promise<BridgeMembershipEntry> {
+  const state = await membership(token);
+  return signBridgeMembershipEntry(state, fixtureChange(change, state, roots.get(by.accountId)!), deviceSigner(by.member), by.signingSecret);
 }
-function bootstrapBody(backend: Backend, key = randomBytes(32)) {
+async function bootstrapBody(backend: Backend, key = randomBytes(32)) {
   const recovery = generateBridgeSigningKeyPair();
+  roots.set(backend.accountId, key);
   const entry = signBridgeMembershipEntry({ accountId: backend.accountId, seq: -1, head: null }, { kind: "genesis", body: { member: backend.member,
-    recoverySigningPublicKey: bridgeBase64(recovery.publicKey), accountKeyCommitment: bridgeAccountKeyCommitment(key) } }, deviceSigner(backend.member), backend.signingSecret);
-  return { key, recovery, body: { wrap: sealBridgeAccountKey(key, backend.pair.publicKey), recovery: recoveryWrap(), entry } };
+    recoverySigningPublicKey: bridgeBase64(recovery.publicKey), recoveryPublicKey: fixtureRecoveryRecipient(bridgeBase64(recovery.publicKey)), accountKeyCommitment: bridgeAccountKeyCommitment(key) } }, deviceSigner(backend.member), backend.signingSecret);
+  return { key, recovery, body: { wrap: sealBridgeAccountKey(key, backend.pair.publicKey, backend), recovery: fixtureRecoveryWrap({ accountId: backend.accountId, seq: 0, hash: await bridgeMembershipEntryHash(entry) }), entry } };
 }
 async function owner() {
-  const a = await register(await login()), material = bootstrapBody(a);
+  const a = await register(await login()), material = await bootstrapBody(a);
   expect((await rpc("/v1/keys/bootstrap", a.token, material.body)).status).toBe(200);
   return { ...a, key: material.key, recovery: material.recovery };
 }
@@ -66,7 +72,7 @@ async function requestApproval(b: Backend) {
 }
 async function approval(a: Backend & { key: Uint8Array }, b: Backend) {
   const request = await requestApproval(b);
-  const body = { ...request, wrap: sealBridgeAccountKey(a.key, b.pair.publicKey), entry: await entryBy(a, { kind: "add", body: { member: b.member, via: "approval" } }) };
+  const body = { ...request, wrap: sealBridgeAccountKey(a.key, b.pair.publicKey, b), entry: await entryBy(a, { kind: "add", body: { member: b.member, via: "approval" } }) };
   expect((await rpc("/v1/keys/wraps", a.token, body)).status).toBe(200); return body;
 }
 /** A removal of a writer with no account records here: its fence admits nothing. */
@@ -91,15 +97,14 @@ async function socketRpc(socket: WebSocket, message: unknown): Promise<any> {
 /** A real device publishes `count` account records signed on its current head; returns their signatures. */
 async function publish(by: Backend, count: number) {
   const state = await membership(by.token), socket = await socketFor(by.token), signatures: string[] = [];
-  const key = createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.from(by.signingSecret)]), type: "pkcs8", format: "der" });
   try {
     for (let start = 0; start < count; start += 100) {
       const records = Array.from({ length: Math.min(100, count - start) }, (_, index): BridgeEnvelope => {
         const envelope: BridgeEnvelope = { header: { v: 1, stream: "account", rowKey: randomBytes(16).toString("base64url"), registerKey: randomBytes(16).toString("base64url"), origin: by.backendId,
           op: "upsert", hlc: { physicalMs: Date.now(), counter: start + index } }, body: { nonce: randomBytes(24).toString("base64url"), payload: randomBytes(32).toString("base64url") } };
-        const auth = { v: 2 as const, accountId: by.accountId, epoch: 1 as const, membership: { seq: state.seq, hash: state.head },
-          publicationId: randomBytes(32).toString("base64url"), signingPublicKey: by.signingPublicKey };
-        const signature = sign(null, bridgeSigningMessage(envelope, auth), key).toString("base64url"); signatures.push(signature);
+        const auth = { v: 3 as const, accountId: by.accountId, epoch: 1 as const, membership: { seq: state.seq, hash: state.head },
+          publicationId: randomBytes(32).toString("base64url") };
+        const signature = bridgeBase64(signBridgeMessage(bridgeSigningMessage(envelope, auth), by.signingSecret)); signatures.push(bridgeSignatureId(signature));
         return { ...envelope, auth: { ...auth, signature } };
       });
       const ack = await socketRpc(socket, { type: "push", stream: "account", records });
@@ -130,6 +135,17 @@ async function pullSocket(socket: WebSocket) {
 }
 
 describe("Verified sign-in and backend key ceremonies", () => {
+  it("accepts only X-Wing device wraps for new approvals", async () => {
+    const a = await owner(), b = await register(a.browser), request = await requestApproval(b);
+    expect(request.code).toBe(await bridgeApprovalCode(b));
+    const entry = await entryBy(a, { kind: "add", body: { member: b.member, via: "approval" } });
+    const classical = { v: 1, ephemeralPublicKey: randomBytes(32).toString("base64url"), nonce: randomBytes(24).toString("base64url"), payload: randomBytes(48).toString("base64url") };
+    expect((await rpc("/v1/keys/wraps", a.token, { ...request, wrap: classical, entry })).status).toBe(400);
+    await approval(a, b);
+    const saved = await (await rpc("/v1/keys/mine", b.token)).json() as { wrap: BridgeSealedAccountKey };
+    expect(openBridgeAccountKey(saved.wrap, b.pair.secretKey, b)).toEqual(Uint8Array.from(a.key));
+  });
+
   it("keeps each admitted key's interval in the membership log through revocation and re-enrollment, and refuses reused keys", async () => {
     const a = await owner(), b = await register(a.browser); await approval(a, b);
     expect((await revoke(a, b)).status).toBe(200);
@@ -149,7 +165,7 @@ describe("Verified sign-in and backend key ceremonies", () => {
     // B's credential lapsed before it could sign its own removal; it signs in again with new keys.
     await (await hub.database()).prepare("UPDATE bridge_backends SET token_expires_at=0 WHERE backend_id=?").bind(b.backendId).run();
     const next = await register(a.browser, b.backendId), request = await requestApproval(next);
-    expect((await rpc("/v1/keys/wraps", a.token, { ...request, wrap: sealBridgeAccountKey(a.key, next.pair.publicKey),
+    expect((await rpc("/v1/keys/wraps", a.token, { ...request, wrap: sealBridgeAccountKey(a.key, next.pair.publicKey, next),
       entry: await entryBy(a, { kind: "add", body: { member: next.member, via: "approval" } }) })).status).toBe(403);
     // The old keys leave the log on their own; no registration holds them any more.
     expect((await rpc("/v1/membership", a.token, { entry: await entryBy(a, { kind: "remove", body: { backendId: b.backendId, account: await emptyFence() } }) })).status).toBe(200);
@@ -176,7 +192,7 @@ describe("Verified sign-in and backend key ceremonies", () => {
     const removal = (await membership(a.token)).seq;
     expect(await (await rpc(`/v1/membership/fence?seq=${removal}&after=-1`, a.token)).json()).toEqual({ signatures });
     expect((await rpc("/v1/keys/mine", b.token)).status).toBe(401);
-  });
+  }, 60_000);
   it("revokes a re-enrolled backend's pending registration apart from the old keys still in the log", async () => {
     const a = await owner(), b = await register(a.browser), c = await register(a.browser); await approval(a, b); await approval(a, c);
     const lapse = async () => (await hub.database()).prepare("UPDATE bridge_backends SET token_expires_at=0 WHERE backend_id=?").bind(b.backendId).run();
@@ -223,24 +239,24 @@ describe("Verified sign-in and backend key ceremonies", () => {
     expect(row!.token_hash).toBe(createHash("sha256").update(b.token).digest("hex"));
   });
   it("initializes exactly once under concurrent first logins and cannot bootstrap again by reusing the initializer id", async () => {
-    const browser = await login(), a = await register(browser), b = await register(browser), ka = bootstrapBody(a), kb = bootstrapBody(b);
+    const browser = await login(), a = await register(browser), b = await register(browser), ka = await bootstrapBody(a), kb = await bootstrapBody(b);
     const results = await Promise.all([rpc("/v1/keys/bootstrap", a.token, ka.body), rpc("/v1/keys/bootstrap", b.token, kb.body)]);
     expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
     const winner = results[0].status === 200 ? a : b;
     expect((await revoke(winner, winner)).status).toBe(200);
     const replacement = await register(browser, winner.backendId);
-    expect((await rpc("/v1/keys/bootstrap", replacement.token, bootstrapBody(replacement).body)).status).toBe(409);
+    expect((await rpc("/v1/keys/bootstrap", replacement.token, (await bootstrapBody(replacement)).body)).status).toBe(409);
     expect((await rpc("/v1/log", replacement.token)).status).toBe(401);
   });
   it("binds approval to account, request, recipient public key and a matching code, and rejects replay", async () => {
     const a = await owner(), b = await register(a.browser), c = await register(a.browser), outsider = await owner(), request = await requestApproval(b);
-    const body = { ...request, wrap: sealBridgeAccountKey(a.key, b.pair.publicKey), entry: await entryBy(a, { kind: "add", body: { member: b.member, via: "approval" } }) };
+    const body = { ...request, wrap: sealBridgeAccountKey(a.key, b.pair.publicKey, b), entry: await entryBy(a, { kind: "add", body: { member: b.member, via: "approval" } }) };
     expect(request.code).toBe(await bridgeApprovalCode(b));
     // The wrap goes only to a member: the addition must be signed by the approving requester, for exactly B.
     expect((await rpc("/v1/keys/wraps", a.token, { ...body, entry: undefined })).status).toBe(409);
     expect((await rpc("/v1/keys/wraps", a.token, { ...body, entry: await entryBy(b, { kind: "add", body: { member: b.member, via: "approval" } }, a.token) })).status).toBe(400);
     expect((await rpc("/v1/keys/wraps", a.token, { ...body, entry: await entryBy(a, { kind: "add", body: { member: c.member, via: "approval" } }) })).status).toBe(400);
-    expect((await rpc("/v1/keys/wraps", a.token, { ...body, entry: { ...body.entry, signature: randomBytes(64).toString("base64url") } })).status).toBe(403);
+    expect((await rpc("/v1/keys/wraps", a.token, { ...body, entry: { ...body.entry, signature: randomBytes(3309).toString("base64url") } })).status).toBe(403);
     expect(request.code.replaceAll("-", "")).toHaveLength(12);
     expect((await rpc("/v1/keys/wraps", a.token, { ...body, code: "ABC234" })).status).toBe(400);
     expect((await rpc("/v1/keys/wraps", a.token, { ...body, code: "WRONG1" })).status).toBe(400);
@@ -256,7 +272,7 @@ describe("Verified sign-in and backend key ceremonies", () => {
       code: await bridgeApprovalCode({ ...b, signingPublicKey: wrongSigningPublicKey }) })).status).toBe(409);
     expect((await rpc("/v1/keys/wraps", a.token, body)).status).toBe(200);
     const mine = await (await rpc("/v1/keys/mine", b.token)).json() as { wrap: BridgeSealedAccountKey };
-    expect(openBridgeAccountKey(mine.wrap, b.pair.secretKey)).toEqual(Uint8Array.from(a.key));
+    expect(openBridgeAccountKey(mine.wrap, b.pair.secretKey, b)).toEqual(Uint8Array.from(a.key));
     expect((await rpc("/v1/keys/wraps", a.token, body)).status).toBe(409);
     expect((await rpc("/v1/backends", outsider.token)).status).toBe(200);
     expect((await rpc(`/v1/backends/${b.backendId}`, outsider.token, undefined, "DELETE")).status).toBe(404);
@@ -264,17 +280,17 @@ describe("Verified sign-in and backend key ceremonies", () => {
   it("expires and rejects approval requests, but allows a pending backend to cancel and re-enroll", async () => {
     const a = await owner(), b = await register(a.browser), request = await requestApproval(b), db = await hub.database();
     await db.prepare("UPDATE bridge_approvals SET expires_at=0 WHERE request_id=?").bind(request.requestId).run();
-    expect((await rpc("/v1/keys/wraps", a.token, { ...request, wrap: sealBridgeAccountKey(a.key, b.pair.publicKey) })).status).toBe(409);
+    expect((await rpc("/v1/keys/wraps", a.token, { ...request, wrap: sealBridgeAccountKey(a.key, b.pair.publicKey, b) })).status).toBe(409);
     const renewed = await requestApproval(b); expect(renewed.requestId).not.toBe(request.requestId);
     expect((await rpc(`/v1/approvals/${renewed.requestId}`, a.token, undefined, "DELETE")).status).toBe(200);
-    expect((await rpc("/v1/keys/wraps", a.token, { ...renewed, wrap: sealBridgeAccountKey(a.key, b.pair.publicKey) })).status).toBe(409);
+    expect((await rpc("/v1/keys/wraps", a.token, { ...renewed, wrap: sealBridgeAccountKey(a.key, b.pair.publicKey, b) })).status).toBe(409);
     expect((await rpc(`/v1/backends/${b.backendId}`, b.token, undefined, "DELETE")).status).toBe(200);
     const next = await register(a.browser, b.backendId); expect(next.token).not.toBe(b.token);
     expect((await rpc("/v1/keys/mine", b.token)).status).toBe(401);
   });
   it("admits a recovering backend only through an addition of exactly its registration, signed by the recovery authority on the current head", async () => {
     const a = await owner(), b = await register(a.browser), c = await register(a.browser), d = await register(a.browser);
-    const wrap = sealBridgeAccountKey(a.key, b.pair.publicKey), authority = { kind: "recovery" as const, signingPublicKey: bridgeBase64(a.recovery.publicKey) };
+    const wrap = sealBridgeAccountKey(a.key, b.pair.publicKey, b), authority = { kind: "recovery" as const, signingPublicKey: bridgeBase64(a.recovery.publicKey) };
     const recoveryEntry = async (member: BridgeMember, secret = a.recovery.secretKey, signer: BridgeMembershipEntry["signer"] = authority) =>
       signBridgeMembershipEntry(await membership(b.token), { kind: "add", body: { member, via: "recovery" } }, signer, secret);
     const entry = await recoveryEntry(b.member);
@@ -282,7 +298,7 @@ describe("Verified sign-in and backend key ceremonies", () => {
     expect((await rpc("/v1/keys/recovery/unlock", b.token, { wrap, entry: await recoveryEntry(c.member) })).status).toBe(400);
     const impostor = generateBridgeSigningKeyPair();
     expect((await rpc("/v1/keys/recovery/unlock", b.token, { wrap, entry: await recoveryEntry(b.member, impostor.secretKey, { kind: "recovery", signingPublicKey: bridgeBase64(impostor.publicKey) }) })).status).toBe(403);
-    expect((await rpc("/v1/keys/recovery/unlock", b.token, { wrap, entry: { ...entry, signature: randomBytes(64).toString("base64url") } })).status).toBe(403);
+    expect((await rpc("/v1/keys/recovery/unlock", b.token, { wrap, entry: { ...entry, signature: randomBytes(3309).toString("base64url") } })).status).toBe(403);
     // A member's device key cannot stand in for the recovery authority.
     expect((await rpc("/v1/keys/recovery/unlock", b.token, { wrap, entry: await entryBy(a, { kind: "add", body: { member: b.member, via: "recovery" } }, b.token) })).status).toBe(400);
     // Signed on a head that has since moved: the proof cannot be replayed into another history.
@@ -295,14 +311,14 @@ describe("Verified sign-in and backend key ceremonies", () => {
     expect(currentBridgeMembers(await membership(a.token)).map((member) => member.backendId)).toEqual([a.backendId, d.backendId, b.backendId]);
   });
   it("lets a recovering backend finish without an entry only once the log already admits its exact registration", async () => {
-    const a = await owner(), b = await register(a.browser), wrap = sealBridgeAccountKey(a.key, b.pair.publicKey);
+    const a = await owner(), b = await register(a.browser), wrap = sealBridgeAccountKey(a.key, b.pair.publicKey, b);
     expect((await rpc("/v1/keys/recovery/unlock", b.token, { wrap })).status).toBe(409);
     const entry = signBridgeMembershipEntry(await membership(b.token), { kind: "add", body: { member: b.member, via: "recovery" } },
       { kind: "recovery", signingPublicKey: bridgeBase64(a.recovery.publicKey) }, a.recovery.secretKey);
     // The entry landed but its response was lost before the device wrap was stored.
     await hub.quotaSql(a.accountId, `INSERT INTO membership(seq,hash,entry,appended_at) VALUES(${entry.seq},'${await bridgeMembershipEntryHash(entry)}','${JSON.stringify(entry)}',${Date.now()})`);
     expect((await rpc("/v1/keys/recovery/unlock", b.token, { wrap })).status).toBe(200);
-    expect(openBridgeAccountKey((await (await rpc("/v1/keys/mine", b.token)).json() as { wrap: BridgeSealedAccountKey }).wrap, b.pair.secretKey)).toEqual(Uint8Array.from(a.key));
+    expect(openBridgeAccountKey((await (await rpc("/v1/keys/mine", b.token)).json() as { wrap: BridgeSealedAccountKey }).wrap, b.pair.secretKey, b)).toEqual(Uint8Array.from(a.key));
   });
   it("serves the log to pending devices and accepts only a requester's signed, compare-and-swap changes", async () => {
     const a = await owner(), b = await register(a.browser), c = await register(a.browser);
@@ -310,15 +326,15 @@ describe("Verified sign-in and backend key ceremonies", () => {
     expect((await rpc("/v1/membership?after=x", b.token)).status).toBe(400);
     expect(await (await rpc("/v1/membership?after=0", b.token)).json()).toMatchObject({ entries: [], appendedAt: expect.any(Number) });
     // Genesis must admit exactly the initializing registration.
-    const other = await register(await login()), foreign = bootstrapBody(other);
-    expect((await rpc("/v1/keys/bootstrap", other.token, { ...foreign.body, entry: bootstrapBody(b).body.entry })).status).toBe(400);
+    const other = await register(await login()), foreign = await bootstrapBody(other);
+    expect((await rpc("/v1/keys/bootstrap", other.token, { ...foreign.body, entry: (await bootstrapBody(b)).body.entry })).status).toBe(400);
     // Two approvals signed on the same head: only one can extend it.
     const [rb, rc] = [await requestApproval(b), await requestApproval(c)], head = await membership(a.token);
     const add = (member: BridgeMember) => signBridgeMembershipEntry(head, { kind: "add", body: { member, via: "approval" } }, deviceSigner(a.member), a.signingSecret);
-    expect((await rpc("/v1/keys/wraps", a.token, { ...rb, wrap: sealBridgeAccountKey(a.key, b.pair.publicKey), entry: add(b.member) })).status).toBe(200);
-    expect((await rpc("/v1/keys/wraps", a.token, { ...rc, wrap: sealBridgeAccountKey(a.key, c.pair.publicKey), entry: add(c.member) })).status).toBe(409);
+    expect((await rpc("/v1/keys/wraps", a.token, { ...rb, wrap: sealBridgeAccountKey(a.key, b.pair.publicKey, b), entry: add(b.member) })).status).toBe(200);
+    expect((await rpc("/v1/keys/wraps", a.token, { ...rc, wrap: sealBridgeAccountKey(a.key, c.pair.publicKey, c), entry: add(c.member) })).status).toBe(409);
     // A lost response is retried with the same entry, or without it once it landed.
-    const retry = { ...rc, wrap: sealBridgeAccountKey(a.key, c.pair.publicKey), entry: await entryBy(a, { kind: "add", body: { member: c.member, via: "approval" } }) };
+    const retry = { ...rc, wrap: sealBridgeAccountKey(a.key, c.pair.publicKey, c), entry: await entryBy(a, { kind: "add", body: { member: c.member, via: "approval" } }) };
     const lost = await rpc("/v1/keys/wraps", a.token, retry); expect(lost.status).toBe(200); await lost.arrayBuffer();
     expect((await rpc("/v1/keys/wraps", a.token, retry)).status).toBe(409);
     // A member leaves only through a removal signed by the requesting member.
@@ -330,13 +346,13 @@ describe("Verified sign-in and backend key ceremonies", () => {
   it("rotates the recovery authority only through a member-signed entry; the previous one admits nothing", async () => {
     const a = await owner(), b = await register(a.browser), next = generateBridgeSigningKeyPair();
     const rotate = await entryBy(a, { kind: "recovery", body: { recoverySigningPublicKey: bridgeBase64(next.publicKey) } });
-    expect((await rpc("/v1/keys/recovery", a.token, { recovery: recoveryWrap() }, "PUT")).status).toBe(400);
-    expect((await rpc("/v1/keys/recovery", b.token, { recovery: recoveryWrap(), entry: rotate }, "PUT")).status).toBe(403);
-    expect((await rpc("/v1/keys/recovery", a.token, { recovery: recoveryWrap(), entry: rotate }, "PUT")).status).toBe(200);
-    expect(await (await rpc("/v1/keys/recovery", b.token)).json()).toMatchObject({ recoveryPublicKey: bridgeBase64(next.publicKey) });
+    expect((await rpc("/v1/keys/recovery", a.token, { recovery: {} }, "PUT")).status).toBe(400);
+    expect((await rpc("/v1/keys/recovery", b.token, { recovery: {}, entry: rotate }, "PUT")).status).toBe(403);
+    expect((await rpc("/v1/keys/recovery", a.token, { recovery: {}, entry: rotate }, "PUT")).status).toBe(200);
+    expect(await (await rpc("/v1/keys/recovery", b.token)).json()).toMatchObject({ recoverySigningPublicKey: bridgeBase64(next.publicKey) });
     const old = signBridgeMembershipEntry(await membership(b.token), { kind: "add", body: { member: b.member, via: "recovery" } },
       { kind: "recovery", signingPublicKey: bridgeBase64(a.recovery.publicKey) }, a.recovery.secretKey);
-    expect((await rpc("/v1/keys/recovery/unlock", b.token, { wrap: sealBridgeAccountKey(a.key, b.pair.publicKey), entry: old })).status).toBe(403);
+    expect((await rpc("/v1/keys/recovery/unlock", b.token, { wrap: sealBridgeAccountKey(a.key, b.pair.publicKey, b), entry: old })).status).toBe(403);
   });
   it("notifies online approvers and revokes open sockets plus previously issued R2 capabilities", async () => {
     const a = await owner(), b = await register(a.browser), socket = await socketFor(a.token);
@@ -351,7 +367,7 @@ describe("Verified sign-in and backend key ceremonies", () => {
       const bSocket = await socketFor(b.token);
       try {
         await pullSocket(bSocket); // Warm the credential cache before revocation.
-        const blob = { blobId: randomBytes(32).toString("base64url"), size: 3 };
+        const blob = { blobId: fixtureBlobId(), size: 3 };
         const presign = async (op: string) => (await (await rpc("/v1/blobs/presign", b.token, { op, blobs: [blob] })).json() as BridgeBlobPresignResult).blobs[0].chunks[0].url;
         const put = await presign("put"), bytes = randomBytes(43);
         expect((await fetch(put, { method: "PUT", body: bytes })).status).toBe(204);
@@ -366,7 +382,7 @@ describe("Verified sign-in and backend key ceremonies", () => {
   });
   it("refuses a removed backend that D1 still approves, then finishes the interrupted revocation itself", async () => {
     const a = await owner(), b = await register(a.browser); await approval(a, b);
-    const bSocket = await socketFor(b.token), db = await hub.database(), blob = { blobId: randomBytes(32).toString("base64url"), size: 3 };
+    const bSocket = await socketFor(b.token), db = await hub.database(), blob = { blobId: fixtureBlobId(), size: 3 };
     const status = async () => (await db.prepare("SELECT status FROM bridge_backends WHERE account_id=? AND backend_id=?").bind(b.accountId, b.backendId).first<{ status: string }>())!.status;
     await db.prepare(`CREATE TRIGGER interrupted_revocation BEFORE UPDATE OF status ON bridge_backends WHEN NEW.status='revoked'
       BEGIN SELECT RAISE(ABORT, 'injected D1 failure'); END`).run();
@@ -406,15 +422,15 @@ describe("Verified sign-in and backend key ceremonies", () => {
     expect((await rpc("/v1/membership?after=-1", b.token)).status).toBe(401);
   }, 30_000);
   it("completes an initialization whose genesis landed without its account when the same proposal is sent again", async () => {
-    const a = await register(await login()), material = bootstrapBody(a), entry = material.body.entry;
+    const a = await register(await login()), material = await bootstrapBody(a), entry = material.body.entry;
     // The log took the genesis; the D1 writes after it were lost.
     await hub.quotaSql(a.accountId, `INSERT INTO membership(seq,hash,entry,appended_at) VALUES(0,'${await bridgeMembershipEntryHash(entry)}','${JSON.stringify(entry)}',${Date.now()})`);
     expect(await (await rpc("/v1/keys/mine", a.token)).json()).toMatchObject({ initialized: false, backend: { status: "pending" } });
-    expect((await rpc("/v1/keys/bootstrap", a.token, bootstrapBody(a).body)).status).toBe(409);
+    expect((await rpc("/v1/keys/bootstrap", a.token, (await bootstrapBody(a)).body)).status).toBe(409);
     expect((await rpc("/v1/keys/bootstrap", a.token, material.body)).status).toBe(200);
     const mine = await (await rpc("/v1/keys/mine", a.token)).json() as { initialized: boolean; backend: { status: string }; wrap: BridgeSealedAccountKey };
     expect(mine).toMatchObject({ initialized: true, backend: { status: "approved" } });
-    expect(openBridgeAccountKey(mine.wrap, a.pair.secretKey)).toEqual(Uint8Array.from(material.key));
+    expect(openBridgeAccountKey(mine.wrap, a.pair.secretKey, a)).toEqual(Uint8Array.from(material.key));
   });
   it("leaves compaction to the hub's own schedule outside local development", async () => {
     const a = await owner(), socket = await socketFor(a.token), requestId = randomUUID();
@@ -433,7 +449,7 @@ describe("Verified sign-in and backend key ceremonies", () => {
     let closed: number | null = null; socket.once("close", (code) => { closed = code; });
     try {
       await pullSocket(socket);
-      const blob = { blobId: randomBytes(32).toString("base64url"), size: 3 };
+      const blob = { blobId: fixtureBlobId(), size: 3 };
       const presign = async (token: string, op: string) => (await (await rpc("/v1/blobs/presign", token, { op, blobs: [blob] })).json() as BridgeBlobPresignResult).blobs[0].chunks[0].url;
       const put = await presign(a.token, "put");
       expect((await fetch(put, { method: "PUT", body: randomBytes(43) })).status).toBe(204);
@@ -455,7 +471,7 @@ describe("Verified sign-in and backend key ceremonies", () => {
     try {
       await pullSocket(socket);
       const next = await renew(a.token);
-      const body = path === "/v1/blobs/presign" ? { op: "put", blobs: [{ blobId: randomBytes(32).toString("base64url"), size: 3 }] } : undefined;
+      const body = path === "/v1/blobs/presign" ? { op: "put", blobs: [{ blobId: fixtureBlobId(), size: 3 }] } : undefined;
       expect((await rpc(path, next.token, body)).status).toBe(200);
       expect((await rpc("/v1/keys/mine", a.token)).status).toBe(401);
       await vi.waitFor(() => expect(closed).toBe(1008));
@@ -553,7 +569,7 @@ describe("Native browser sign-in with loopback and PKCE", () => {
       const bad = new URL(callback); bad.searchParams.set("state", randomBytes(32).toString("base64url")); expect((await fetch(bad)).status).toBe(400);
       expect((await rpc("/v1/auth/exchange", "", { code: callback.searchParams.get("code"), verifier: randomBytes(32).toString("base64url"), redirectUri: args.redirectUri })).status).toBe(401);
       expect((await fetch(callback)).status).toBe(200); expect(token).toBeTruthy();
-      const registration = await rpc("/v1/backends", token!, { backendId: randomUUID(), publicKey: randomBytes(32).toString("base64url"), signingPublicKey: randomBytes(32).toString("base64url"), label: "Desktop", platform: "darwin" }); expect(registration.status).toBe(201);
+      const registration = await rpc("/v1/backends", token!, { backendId: randomUUID(), publicKey: randomBytes(1216).toString("base64url"), signingPublicKey: randomBytes(1952).toString("base64url"), label: "Desktop", platform: "darwin" }); expect(registration.status).toBe(201);
       const saved = await (await hub.database()).prepare("SELECT count(*) AS n FROM bridge_login_codes WHERE user_id=?").bind(browser.user.id).first(); expect(saved!.n).toBe(0);
       expect((await rpc("/v1/auth/exchange", "", { code: callback.searchParams.get("code"), verifier: randomBytes(32).toString("base64url"), redirectUri: args.redirectUri })).status).toBe(401);
     } finally { listener.close(); }

@@ -1,9 +1,14 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bridgeBase64 } from "@mains/contracts/bridge-auth";
 import { BRIDGE_MAX_CLOCK_SKEW_MS, isBridgeRetiredRunDelete, type BridgeEnvelope, type BridgeLogRecord, type BridgePushResult, type BridgeStream } from "@mains/contracts/bridge-protocol";
 import { BRIDGE_MAX_FRAME_BYTES } from "@mains/contracts/bridge-wire";
 import type { BridgeBlobIdentity } from "@mains/contracts/bridge-blobs";
 import { installBlobReferences } from "./blob-gc";
 import { createBlobQuotaLedger } from "./blob-quota-ledger";
 import { createHubCompaction } from "./compaction";
+
+// A 32-byte digest of the canonical signature keeps receipts and removal fences bounded.
+const bridgeSignatureId = (signature: string) => bridgeBase64(sha256(new TextEncoder().encode(signature)));
 
 type LogRow = { seq: number; envelope: string };
 type WriteRate = { window: number; count: number };
@@ -118,7 +123,7 @@ export function createHubStore(storage: DurableObjectStorage) {
           const ack = (seq: number): BridgePushResult => ({ seq, publicationId: auth.publicationId });
           const deadAck = (deleted: BridgeEnvelope): BridgePushResult => ({ deleted, publicationId: auth.publicationId });
           const published = first<{ signature: string; seq: number }>("SELECT signature,seq FROM publications WHERE publication_id=?", auth.publicationId);
-          if (published && published.signature !== auth.signature) throw new Error("Bridge publication identifier was reused");
+          if (published && published.signature !== bridgeSignatureId(auth.signature)) throw new Error("Bridge publication identifier was reused");
           const retiredRunDelete = isBridgeRetiredRunDelete(h);
           if (h.stream !== stream || h.origin !== backendId ||
               retiredRunDelete && !allowRetiredRunDelete?.(envelope) || h.owner && h.owner !== backendId && !retiredRunDelete)
@@ -171,7 +176,7 @@ export function createHubStore(storage: DurableObjectStorage) {
           if (h.owner) sql.exec("INSERT OR IGNORE INTO row_owners(row_key,owner) VALUES(?,?)", h.rowKey, h.owner);
           const seq = (streamSeq ?? first<{ seq: number }>("SELECT seq FROM streams WHERE stream=?", stream)?.seq ?? 0) + 1;
           streamSeq = seq;
-          sql.exec("INSERT INTO publications(publication_id,signature,seq,membership_seq) VALUES(?,?,?,?)", auth.publicationId, auth.signature, seq, auth.membership.seq);
+          sql.exec("INSERT INTO publications(publication_id,signature,seq,membership_seq) VALUES(?,?,?,?)", auth.publicationId, bridgeSignatureId(auth.signature), seq, auth.membership.seq);
           if (h.runId) {
             const runStream = `run:${h.runId}` as const;
             const at = Date.now(), activity = runActivity.get(runStream);
@@ -216,10 +221,11 @@ export function createHubStore(storage: DurableObjectStorage) {
       const removed = sql.exec("DELETE FROM publications WHERE rowid IN (SELECT rowid FROM publications WHERE membership_seq<? LIMIT ?) RETURNING 1", horizon, limit).toArray().length;
       return { hasMore: removed >= limit };
     },
-    /** Signatures of every account-stream record `backendId` authored that pulls can still return. */
+    /** Signature digests of every record `backendId` authored that pulls can still return. */
     accountSignatures(backendId: string): string[] {
-      return sql.exec<{ signature: string }>(`SELECT json_extract(envelope,'$.auth.signature') AS signature FROM log
-        WHERE stream='account' AND json_extract(envelope,'$.header.origin')=?`, backendId).toArray().map((row) => row.signature);
+      const rows = sql.exec<{ signature: string }>(`SELECT json_extract(envelope,'$.auth.signature') AS signature FROM log
+        WHERE json_extract(envelope,'$.header.origin')=?`, backendId);
+      return Array.from(rows, row => bridgeSignatureId(row.signature));
     },
     pull(stream: BridgeStream, after: number, limit: number) {
       // Paginate by bytes as well as record count so a valid push always remains pullable.

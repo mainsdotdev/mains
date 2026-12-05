@@ -36,6 +36,8 @@
   },
   "dependencies": {
     "@mains/contracts": "file:../../packages/contracts",
+    "@noble/hashes": "2.4.0",
+    "@noble/post-quantum": "0.7.1",
     "better-auth": "1.7.10",
     "jose": "6.2.12"
   },

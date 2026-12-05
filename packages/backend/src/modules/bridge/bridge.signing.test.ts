@@ -1,14 +1,16 @@
+import { fixtureChange, type FixtureChange } from "../../../test/bridge-membership";
+import { createBridgeEpochKeys } from "./bridge.epochs";
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { BridgeEnvelope, BridgeHeader } from "@mains/contracts/bridge-protocol";
 import { bridgeBase64 } from "@mains/contracts/bridge-auth";
-import { applyBridgeMembershipEntry, type BridgeMember, type BridgeMembershipChange, type BridgeMembershipHead, type BridgeMembershipState } from "@mains/contracts/bridge-membership";
+import { applyBridgeMembershipEntry, type BridgeMember, type BridgeMembershipHead, type BridgeMembershipState } from "@mains/contracts/bridge-membership";
 import { bridgeSigningMessage } from "@mains/contracts/bridge-signing";
-import { ed25519 } from "@noble/curves/ed25519.js";
+import { bridgeSigningPublicKey, signBridgeMessage } from "./bridge.keys";
 import { createBridgeSealingCodec, bridgeRecordKeys } from "./bridge.crypto";
 import { createBridgeSigningCodec } from "./bridge.signing";
 import { bridgeAccountKeyCommitment, deriveBridgeKeys, generateBridgeDeviceKeyPair, generateBridgeSigningKeyPair } from "./bridge.keys";
-import { deviceSigner, signBridgeMembershipEntry, verifyBridgeSignature } from "./bridge.membership";
+import { bridgeSignatureId, deviceSigner, signBridgeMembershipEntry, verifyBridgeSignature } from "./bridge.membership";
 import { createBridgeEngine, type BridgeEngineOptions } from "./bridge.engine";
 import { createTestDb } from "../../../test/setup-db";
 import type { BridgeTransport } from "./bridge.transport";
@@ -16,15 +18,20 @@ import { BRIDGE_TABLES } from "./bridge.records";
 
 const noRecords = { through: 0, count: 0, root: createHash("sha256").update("[]").digest("base64url") };
 const accountKey = new Uint8Array(32).fill(17), secretA = new Uint8Array(32).fill(18), secretB = new Uint8Array(32).fill(19), next = generateBridgeSigningKeyPair();
-const publicA = bridgeBase64(ed25519.getPublicKey(secretA)), publicB = bridgeBase64(ed25519.getPublicKey(secretB));
-const member = (backendId: string, signingPublicKey: string): BridgeMember => ({ backendId, publicKey: bridgeBase64(generateBridgeDeviceKeyPair().publicKey), signingPublicKey });
+const publicA = bridgeBase64(bridgeSigningPublicKey(secretA)), publicB = bridgeBase64(bridgeSigningPublicKey(secretB));
+const recipients = new Map<string, Uint8Array>();
+function member(backendId: string, signingPublicKey: string): BridgeMember {
+  const pair = generateBridgeDeviceKeyPair();
+  recipients.set(signingPublicKey, pair.secretKey);
+  return { backendId, publicKey: bridgeBase64(pair.publicKey), signingPublicKey };
+}
 const memberA = member("A", publicA), memberB = member("B", publicB), rotatedA = member("A", bridgeBase64(next.publicKey));
 /** genesis(A) → add(B) is `initial` (seq 1); A then leaves and rejoins with a new key: `rotated` (seq 3). */
 let initial: BridgeMembershipState, rotated: BridgeMembershipState, fork: BridgeMembershipState;
 beforeAll(async () => {
-  const extend = async (state: BridgeMembershipState | null, change: BridgeMembershipChange, signer: BridgeMember, secret: Uint8Array, accountId = "account") =>
-    applyBridgeMembershipEntry(state, signBridgeMembershipEntry(state ?? { accountId, seq: -1, head: null }, change, deviceSigner(signer), secret), verifyBridgeSignature);
-  const genesis = (recovery: Uint8Array) => ({ kind: "genesis" as const, body: { member: memberA, recoverySigningPublicKey: bridgeBase64(ed25519.getPublicKey(recovery)),
+  const extend = async (state: BridgeMembershipState | null, change: FixtureChange, signer: BridgeMember, secret: Uint8Array, accountId = "account") =>
+    applyBridgeMembershipEntry(state, signBridgeMembershipEntry(state ?? { accountId, seq: -1, head: null }, fixtureChange(change, state, accountKey), deviceSigner(signer), secret), verifyBridgeSignature);
+  const genesis = (recovery: Uint8Array) => ({ kind: "genesis" as const, body: { member: memberA, recoverySigningPublicKey: bridgeBase64(bridgeSigningPublicKey(recovery)),
     accountKeyCommitment: bridgeAccountKeyCommitment(accountKey) } });
   initial = await extend(await extend(null, genesis(new Uint8Array(32).fill(20)), memberA, secretA), { kind: "add", body: { member: memberB, via: "approval" } }, memberA, secretA);
   rotated = await extend(await extend(initial, { kind: "remove", body: { backendId: "A", account: noRecords } }, memberB, secretB), { kind: "add", body: { member: rotatedA, via: "approval" } }, memberB, secretB);
@@ -32,14 +39,15 @@ beforeAll(async () => {
 });
 const view = (state: BridgeMembershipState, fences = new Map<number, ReadonlySet<string>>()) => ({ current: () => state, fence: (seq: number) => fences.get(seq) });
 function codec(writer = "A", accountId = "account", state = initial, secret = writer === "A" ? secretA : secretB, fences = new Map<number, ReadonlySet<string>>()) {
-  return createBridgeSigningCodec(createBridgeSealingCodec(accountKey), { accountId, backendId: writer, signingPrivateKey: secret }, view(state, fences));
+  const keys = createBridgeEpochKeys(accountKey, writer, recipients.get(bridgeBase64(bridgeSigningPublicKey(secret)))!, () => state);
+  return createBridgeSigningCodec(createBridgeSealingCodec(accountKey, keys), { accountId, backendId: writer, signingPrivateKey: secret }, view(state, fences));
 }
 /** A's removal at seq 2 admitting exactly these records. */
-const fencing = (...records: BridgeEnvelope[]) => new Map([[2, new Set(records.map((record) => record.auth!.signature))]]);
+const fencing = (...records: BridgeEnvelope[]) => new Map([[2, new Set(records.map((record) => bridgeSignatureId(record.auth!.signature)))]]);
 /** A genuine device signature over any binding, as a hostile hub or removed writer could produce. */
 function resign(value: BridgeEnvelope, secret: Uint8Array, membership: BridgeMembershipHead): BridgeEnvelope {
-  const auth = { ...value.auth!, membership, signingPublicKey: bridgeBase64(ed25519.getPublicKey(secret)) };
-  return { ...value, auth: { ...auth, signature: bridgeBase64(ed25519.sign(bridgeSigningMessage(value, auth), secret)) } };
+  const auth = { ...value.auth!, membership };
+  return { ...value, auth: { ...auth, signature: bridgeBase64(signBridgeMessage(bridgeSigningMessage(value, auth), secret)) } };
 }
 function envelope(op: "upsert" | "delete" = "upsert"): BridgeEnvelope {
   const keys = bridgeRecordKeys(deriveBridgeKeys(accountKey).recordKey, "collections", "c", op === "upsert" ? "row" : undefined);
@@ -80,11 +88,11 @@ describe("Bridge authenticated publications", () => {
     expect(value.auth!.membership).toEqual({ seq: 1, hash: initial.head });
     expect(current.open(value).body.pk).toBe("c");
     const renewed = current.seal(value.header, codec().open(value).body);
-    expect(renewed.auth).toMatchObject({ signingPublicKey: bridgeBase64(next.publicKey), membership: { seq: 3, hash: rotated.head } }); expect(current.open(renewed).body.pk).toBe("c");
+    expect(renewed.auth).toMatchObject({ epoch: 2, membership: { seq: 3, hash: rotated.head } }); expect(current.open(renewed).body.pk).toBe("c");
     // The removed key can still sign, but no binding at or after its removal names it as A's key.
-    for (const seq of [2, 3]) expect(() => current.open(resign(value, secretA, { seq, hash: rotated.hashes[seq] }))).toThrow(/writer is not a member/);
+    for (const seq of [2, 3]) expect(() => current.open(resign(value, secretA, { seq, hash: rotated.hashes[seq] }))).toThrow(/epoch|writer is not a member|signature is invalid/);
     expect(() => codec("A", "account", rotated).seal(value.header, codec().open(value).body)).toThrow(/not a member/);
-    value.auth!.signature = bridgeBase64(new Uint8Array(64));
+    value.auth!.signature = bridgeBase64(new Uint8Array(3309));
     expect(() => codec("B").open(value)).toThrow(/signature is invalid/);
     current.destroy?.();
   });
@@ -94,7 +102,7 @@ describe("Bridge authenticated publications", () => {
     expect(() => codec("B", "account", fork).open(value)).toThrow(/different membership history/);
     const b = codec("B").seal({ ...value.header, origin: "B" }, codec().open(value).body);
     expect(receiver.open(b).body.pk).toBe("c");
-    expect(() => receiver.open(resign(b, secretB, { seq: 0, hash: initial.hashes[0] }))).toThrow(/writer is not a member/);
+    expect(() => receiver.open(resign(b, secretB, { seq: 0, hash: initial.hashes[0] }))).toThrow(/epoch|writer is not a member|signature is invalid/);
     expect(() => codec("A", "account", rotated, secretA, fencing(value)).open(value)).not.toThrow();
   });
   it("admits a removed writer's account records only through its removal fence, however early they bind", () => {
@@ -103,17 +111,22 @@ describe("Bridge authenticated publications", () => {
     // Validly signed by A's old key and bound before its removal, but published outside what the remover saw.
     expect(() => receiver(fencing(fenced)).open(later)).toThrow(/outside its removal fence/);
     expect(() => receiver(new Map()).open(fenced)).toThrow(/outside its removal fence/);
-    // Run streams are fenced separately (slice 3); a still-admitted writer needs no fence.
+    // The same fence applies to lazy run history; a still-admitted writer needs no fence.
     const run = codec("A").seal({ ...fenced.header, stream: "run:r", owner: "A", runId: "r" }, codec().open(fenced).body);
-    expect(receiver(new Map()).open(run).body.pk).toBe("c");
+    expect(() => receiver(new Map()).open(run)).toThrow(/outside its removal fence/);
+    expect(receiver(fencing(run)).open(run).body.pk).toBe("c");
     expect(codec("B").open(later).body.pk).toBe("c");
   });
-  it("matches an independent OpenSSL signature verification over the canonical ciphertext envelope", () => {
+  it("verifies the canonical ciphertext envelope, including with OpenSSL when ML-DSA is available", () => {
     const value = envelope(), { auth, header: h, body } = value;
-    const bytes = Buffer.from(JSON.stringify([2, "mains.bridge.v2/signed-record", "account", 1, 1, initial.head, auth!.publicationId, publicA,
+    const bytes = Buffer.from(JSON.stringify([3, "mains.bridge.pq/signed-record", "account", 1, 1, initial.head, auth!.publicationId,
       [1, "account", h.rowKey, h.registerKey, 1, 2, "A", "upsert", null, null, null, []], body.nonce, body.payload]));
-    const key = createPublicKey({ format: "der", type: "spki", key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), Buffer.from(publicA, "base64url")]) });
-    expect(verify(null, bytes, key, Buffer.from(auth!.signature, "base64url"))).toBe(true);
+    expect(verifyBridgeSignature(publicA, bytes, auth!.signature)).toBe(true);
+    const [major, minor] = process.versions.openssl.split(".").map(Number);
+    if (major > 3 || major === 3 && minor >= 5) {
+      const key = createPublicKey({ format: "der", type: "spki", key: Buffer.concat([Buffer.from("308207b2300b0609608648016503040312038207a100", "hex"), Buffer.from(publicA, "base64url")]) });
+      expect(verify(null, bytes, key, Buffer.from(auth!.signature, "base64url"))).toBe(true);
+    }
     expect(codec("B").open(value).body.pk).toBe("c");
   });
   it.each(["accountId", "epoch", "membership", "publicationId", "signingPublicKey", "signature", "stream", "rowKey", "registerKey", "origin", "owner", "runId", "retention", "blobs", "physicalMs", "counter", "op", "nonce", "payload", "missing"])("rejects altered %s before decrypting", (field) => {
@@ -131,7 +144,7 @@ describe("Bridge authenticated publications", () => {
     const signed = envelope(), raw = createBridgeSealingCodec(accountKey);
     expect(() => codec("B").seal(signed.header, raw.open(signed).body)).toThrow(/another Bridge writer/);
     expect(() => codec("A", "account", initial, secretB).seal(signed.header, raw.open(signed).body)).toThrow(/not a member/);
-    expect(() => codec("B").open(resign(signed, secretB, signed.auth!.membership))).toThrow(/writer is not a member/);
+    expect(() => codec("B").open(resign(signed, secretB, signed.auth!.membership))).toThrow(/epoch|writer is not a member|signature is invalid/);
     expect(() => codec("B", "other").open(signed)).toThrow(/another account/);
   });
   it("persists one signed publication across a lost ACK and restart, and refuses a mismatched success ACK", async () => {
@@ -158,7 +171,7 @@ describe("Bridge authenticated publications", () => {
     const fixture = createTestDb(); cleanup.push(fixture.cleanup); const db = fixture.sqlite;
     db.exec("INSERT INTO accounts(id) VALUES('default'); INSERT INTO app_settings(id,account_id,backend_id) VALUES('default','default','B')");
     const future = envelope(), tombstone = envelope("delete"); future.header.hlc.physicalMs = Number.MAX_SAFE_INTEGER;
-    tombstone.auth!.signature = bridgeBase64(new Uint8Array(64));
+    tombstone.auth!.signature = bridgeBase64(new Uint8Array(3309));
     let inject = false;
     const transport: BridgeTransport = { push: async () => [], pull: async (_stream, after) => inject && after === 0
       ? { records: [{ seq: 1, envelope: future }, { seq: 2, envelope: tombstone }], next: 2, hasMore: false }

@@ -93,19 +93,30 @@ export function createBridgeBlobRecords(options: { sqlite: SQLiteInstance; backe
     },
     ready(store: BridgeStore, entry: OutboxEntry) { return !needsFiles(entry) || getClock(store.sqlite, entry.table_name, entry.pk, entry.register)?.blob_refs_json != null; },
     async acknowledged(clock: RowClock) {
-      await blobs.releaseCaptured(releasableBridgeCaptures(sqlite, JSON.parse(clock.blob_refs_json ?? "[]")));
+      const refs: BridgeBlobRef[] = JSON.parse(clock.blob_refs_json ?? "[]");
+      if (clock.table_name === "run_artifacts" && refs.some(ref => ref.column === "metadata" && !ref.kind)) {
+        const metadata = JSON.parse(clock.values_json).metadata;
+        // A snapshot taken before a rotation is staged under its original blob ID.
+        const outputs = typeof metadata === "string" ? JSON.parse(metadata)?.bridgeOutputs : undefined;
+        if (Array.isArray(outputs)) for (const output of outputs) {
+          const capture = output?.blobRef;
+          if (capture && refs.some(ref => ref.column === "metadata" && ref.sourcePath === capture.sourcePath && ref.blobId !== capture.blobId)) refs.push(capture);
+        }
+      }
+      await blobs.releaseCaptured(releasableBridgeCaptures(sqlite, refs));
     },
     /** An orphan may have expired while this backend was offline before ACK.
-     * Republish the exact captured identity, never substitute newer file bytes. */
+     * Verify the captured bytes, then bind their new identity if the epoch changed. */
     async republish(store: BridgeStore, clock: RowClock) {
       const values = JSON.parse(clock.values_json) as Record<string, unknown>;
-      for (const ref of JSON.parse(clock.blob_refs_json ?? "[]") as BridgeBlobRef[]) {
+      const previous: BridgeBlobRef[] = JSON.parse(clock.blob_refs_json ?? "[]"), published: BridgeBlobRef[] = [];
+      for (const ref of previous) {
         if (ref.kind === "value") {
           if (typeof values[ref.column] !== "string") throw new Error("Bridge value snapshot is missing");
           const bytes = Buffer.from(JSON.stringify(values[ref.column]));
           if (!blobs.matches(ref, bytes)) throw new Error("Bridge value snapshot has changed");
-          await blobs.publish(bytes, ref);
-        } else await blobs.publishCaptured(ref, async () => {
+          published.push(await blobs.publish(bytes, ref));
+        } else published.push(await blobs.publishCaptured(ref, async () => {
           const row = readRow(store, clock.table_name, clock.pk);
           const roots = [path.join(dataDir, "attachments"), path.join(dataDir, "collections"), path.join(dataDir, "atlas", "files")];
           const runId = typeof values.run_id === "string" ? values.run_id : undefined;
@@ -120,8 +131,9 @@ export function createBridgeBlobRecords(options: { sqlite: SQLiteInstance; backe
           }
           if (ref.sourcePath) return snapshotFile(ref.sourcePath, roots);
           return clock.table_name === "run_artifacts" && ref.column === "blob_data" && Buffer.isBuffer(row?.blob_data) ? row.blob_data : undefined;
-        });
+        }));
       }
+      if (published.some((ref, index) => ref.blobId !== previous[index].blobId)) bindBridgeBlobManifest(sqlite, clock, published);
     },
     async prepare(store: BridgeStore, entry: OutboxEntry) {
       if (!needsFiles(entry)) return;
@@ -174,7 +186,7 @@ export function createBridgeBlobRecords(options: { sqlite: SQLiteInstance; backe
           if (!ref) continue; // Missing/oversized outputs retain source availability information.
           validateBridgeBlobIdentity(ref);
           if (ref.column !== "metadata" || ref.sourcePath !== output.path) throw new Error("Invalid Bridge output snapshot");
-          await blobs.publishCaptured(ref); refs.push(ref);
+          refs.push(await blobs.publishCaptured(ref));
         }
       }
       // No await between checking the generation and binding its already uploaded blobs.

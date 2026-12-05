@@ -23,7 +23,7 @@ async function node(hub: Hub, id: string, extra: Partial<BridgeEngineOptions> = 
     INSERT INTO app_settings(id,account_id,backend_id) VALUES('default','default','${id}');`);
   const transport = extra.transport ?? hub.connect(id);
   const engine = createBridgeEngine({ sqlite: fixture.sqlite, backendId: id, recordKey: bridgeTestRecordKey,
-    transport, ...extra, codec: hub.codec(id, extra.codec ?? bridgeTestCodec) });
+    transport, ...extra, codec: hub.codec(id, extra.codec) });
   await engine.bootstrap(); return { ...fixture, fixture, engine, id };
 }
 async function on<T>(n: Node, work: (service: typeof atlasService) => T | Promise<T>): Promise<T> {
@@ -282,7 +282,7 @@ describe("Atlas editing between independent migrated backends", () => {
     await settle(a, b);
     // No byte download is needed to retain an existing authenticated embed.
     b.sqlite.prepare("UPDATE bridge_row_clock SET blob_refs_json=? WHERE table_name='atlas_items' AND register='content'")
-      .run(JSON.stringify([{ column: "storage_key", blobId: "a".repeat(43), size: 1, name: "image.png", mime: "image/png" }]));
+      .run(JSON.stringify([{ column: "storage_key", blobId: "a".repeat(48), size: 1, name: "image.png", mime: "image/png" }]));
     const embedded = await on(b, (s) => s.savePage({ ...identity(base), expectedVersion: 1,
       title: "Alias embed", markdown: "![Shared image](atlas-file://zz)" }));
     expect(b.sqlite.prepare("SELECT file_id FROM atlas_page_file_refs WHERE revision_id=?").get(embedded.revision.id)).toEqual({ file_id: "aa" });
@@ -315,7 +315,7 @@ describe("Atlas editing between independent migrated backends", () => {
       VALUES('image','default','image','Image','image/test.png','same-bytes')`);
     await settle(a, b);
     const manifest = hub.publishBlob ? await hub.publishBlob(new Uint8Array([1])) :
-      { column: "storage_key", blobId: "a".repeat(43), size: 1, name: "test.png", mime: "image/png" };
+      { column: "storage_key", blobId: "a".repeat(48), size: 1, name: "test.png", mime: "image/png" };
     b.sqlite.prepare("UPDATE bridge_row_clock SET blob_refs_json=? WHERE table_name='atlas_items' AND pk='image' AND register='content'")
       .run(JSON.stringify([manifest]));
     await on(b, (s) => s.savePage({ ...identity(base), expectedVersion: 1, title: "Offline embed", markdown: "![Image](atlas-file://image)" }));

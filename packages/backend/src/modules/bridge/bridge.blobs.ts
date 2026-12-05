@@ -3,12 +3,15 @@ import * as fs from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { BRIDGE_BLOB_CHUNK_BYTES, BRIDGE_BLOB_CIPHER_OVERHEAD, BRIDGE_BLOB_MAX_BYTES, bridgeBlobChunkCount, bridgeBlobChunkSize,
-  validateBridgeBlobIdentity, type BridgeBlobRef, type BridgeBlobPresignResult } from "@mains/contracts/bridge-blobs";
+  bridgeBlobEpoch, validateBridgeBlobIdentity, type BridgeBlobRef, type BridgeBlobPresignResult } from "@mains/contracts/bridge-blobs";
 import { createBridgeBlobCrypto } from "./bridge.blob-crypto";
 import { requestBridgeChunk } from "./bridge.blob-transfer";
 import { createBridgeBlobLifecycle } from "./bridge.blob-lifecycle";
+import { BridgeMembershipNotReadyError } from "./bridge.membership";
+import type { BridgeEpochKeys } from "./bridge.epochs";
 
 export interface BridgeBlobsOptions {
+  epochs?: BridgeEpochKeys;
   accountKey: Uint8Array; dataDir: string; url: string; token: string | (() => Promise<string>);
   cacheLimitBytes?: number;
 }
@@ -16,7 +19,7 @@ const safeExtension = (name: string) => /^\.[a-z0-9]{1,12}$/i.test(extname(name)
 
 /** Immutable files, bounded transfers and verified lazy cache, shared by Electron and Node. */
 export function createBridgeBlobs(options: BridgeBlobsOptions) {
-  const crypto = createBridgeBlobCrypto(options.accountKey);
+  const crypto = createBridgeBlobCrypto(options.accountKey, options.epochs);
   const root = join(options.dataDir, "bridge", "blobs");
   const uploads = join(options.dataDir, "bridge", "uploads");
   const origin = new URL(options.url.replace(/^ws/, "http"));
@@ -31,7 +34,7 @@ export function createBridgeBlobs(options: BridgeBlobsOptions) {
   }
   const cachePath = (ref: BridgeBlobRef) => join(root, ref.blobId + safeExtension(ref.name));
   function verify(ref: BridgeBlobRef, bytes: Uint8Array) {
-    if (bytes.length !== ref.size || crypto.id(bytes) !== ref.blobId) throw new Error("Bridge blob integrity check failed");
+    if (bytes.length !== ref.size || crypto.id(bytes, ref.blobId) !== ref.blobId) throw new Error("Bridge blob integrity check failed");
   }
   async function cached(ref: BridgeBlobRef): Promise<string | undefined> {
     const target = cachePath(ref);
@@ -53,14 +56,14 @@ export function createBridgeBlobs(options: BridgeBlobsOptions) {
     const entries = await fs.readdir(root, { withFileTypes: true });
     const files = [];
     for (const entry of entries) {
-      if (entry.isDirectory() && /^\.parts-[A-Za-z0-9_-]{43}$/.test(entry.name)) {
+      if (entry.isDirectory() && /^\.parts-[A-Za-z0-9_-]{48}$/.test(entry.name)) {
         const directory = join(root, entry.name), stat = await fs.lstat(directory);
         if (stat.isSymbolicLink()) continue;
         let size = 0;
         for (const part of await fs.readdir(directory, { withFileTypes: true })) if (part.isFile()) size += (await fs.lstat(join(directory, part.name))).size;
         files.push({ path: directory, size, time: stat.mtimeMs, partial: true }); continue;
       }
-      if (!entry.isFile() || !/^[A-Za-z0-9_-]{43}\.[a-z0-9]{1,12}$/.test(entry.name)) continue;
+      if (!entry.isFile() || !/^[A-Za-z0-9_-]{48}\.[a-z0-9]{1,12}$/.test(entry.name)) continue;
       const path = join(root, entry.name), stat = await fs.lstat(path);
       if (!stat.isSymbolicLink()) files.push({ path, size: stat.size, time: stat.mtimeMs, partial: false });
     }
@@ -103,6 +106,7 @@ export function createBridgeBlobs(options: BridgeBlobsOptions) {
     const response = await request(new URL("/v1/blobs/presign", origin).toString(), { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ op, blobs: [{ blobId: ref.blobId, size: ref.size }] }) });
     if (!response.ok) {
+      if (op === "put" && response.status === 409) throw new BridgeMembershipNotReadyError();
       if (response.status === 403 && (await response.text()).includes("Bridge subscription required")) throw new Error("Bridge subscription required; local files remain queued");
       throw new Error(response.status === 413 ? "Bridge storage quota exceeded; local files remain queued" :
       response.status === 429 ? (op === "get" ? "Bridge download rate limit reached; try again shortly" : "Bridge write rate limit reached; local files remain queued") :
@@ -163,6 +167,7 @@ export function createBridgeBlobs(options: BridgeBlobsOptions) {
         const plaintext = bytes.subarray(chunk.index * BRIDGE_BLOB_CHUNK_BYTES, (chunk.index + 1) * BRIDGE_BLOB_CHUNK_BYTES);
         const response = await requestBridgeChunk(chunk.url, { body: Buffer.from(crypto.seal(ref, chunk.index, plaintext)), signal: lifecycle.signal });
         if (!response.ok) {
+          if (response.status === 409) throw new BridgeMembershipNotReadyError();
           if (response.status === 403 && (await response.text()).includes("Bridge subscription required")) throw new Error("Bridge subscription required; local files remain queued");
           throw new Error(`Bridge blob upload failed (${response.status})`);
         }
@@ -172,7 +177,7 @@ export function createBridgeBlobs(options: BridgeBlobsOptions) {
   }
   const api = {
     matches(ref: BridgeBlobRef, bytes: Uint8Array): boolean {
-      lifecycle.assertActive(); validateBridgeBlobIdentity(ref); return bytes.length === ref.size && crypto.id(bytes) === ref.blobId;
+      lifecycle.assertActive(); validateBridgeBlobIdentity(ref); return bytes.length === ref.size && crypto.id(bytes, ref.blobId) === ref.blobId;
     },
     cached(ref: BridgeBlobRef): Promise<string | undefined> { validateBridgeBlobIdentity(ref); ref = { ...ref }; return lifecycle.run(() => cached(ref)); },
     isCachedFile(realPath: string): Promise<boolean> {
@@ -201,12 +206,12 @@ export function createBridgeBlobs(options: BridgeBlobsOptions) {
         return ref;
       });
     },
-    publishCaptured(ref: BridgeBlobRef, recover?: () => Promise<Uint8Array | undefined>): Promise<void> {
+    publishCaptured(ref: BridgeBlobRef, recover?: () => Promise<Uint8Array | undefined>): Promise<BridgeBlobRef> {
       ref = { ...ref };
       return lifecycle.run(async () => {
         validateBridgeBlobIdentity(ref);
-        const chunks = await urls(ref, "put");
-        if (chunks.every((chunk) => chunk.exists)) return;
+        const historical = bridgeBlobEpoch(ref.blobId) !== (options.epochs?.current() ?? 1);
+        if (!historical && (await urls(ref, "put")).every((chunk) => chunk.exists)) return ref;
         await directory();
         let bytes: Uint8Array | undefined;
         try {
@@ -227,11 +232,15 @@ export function createBridgeBlobs(options: BridgeBlobsOptions) {
             } finally { await handle.close(); }
           } else bytes = await recover?.();
         }
+        if (!bytes && historical) {
+          const handle = await fs.open(await api.resolve(ref), constants.O_RDONLY | constants.O_NOFOLLOW);
+          try { bytes = await handle.readFile(); } finally { await handle.close(); }
+        }
         if (!bytes) throw new Error("Bridge file is unavailable locally; its change remains queued");
         verify(ref, bytes);
-        await publishBytes(bytes, ref);
         // Snapshots remain durable until their metadata is acknowledged. They are
         // separate from the disposable download LRU, including across restarts.
+        return publishBytes(bytes, ref);
       });
     },
     async releaseCaptured(refs: BridgeBlobRef[]): Promise<void> {

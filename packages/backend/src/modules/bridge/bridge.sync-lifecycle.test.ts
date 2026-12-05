@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ed25519 } from "@noble/curves/ed25519.js";
+import { bridgeSigningPublicKey } from "./bridge.keys";
 import { bridgeBase64 } from "@mains/contracts/bridge-auth";
 import { verifyBridgeMembershipLog } from "@mains/contracts/bridge-membership";
 import { createTestDb } from "../../../test/setup-db";
@@ -26,13 +26,14 @@ async function fixture(extra: Partial<BridgeReplicatorOptions> = {}) {
   const sqlite = db.sqlite, hub = createMemoryBridgeHub(), raw = hub.connect("A");
   sqlite.exec("INSERT INTO accounts(id) VALUES('default'); INSERT INTO app_settings(id,account_id,backend_id) VALUES('default','default','A')");
   const accountKey = new Uint8Array(32).fill(19), secret = fixtureSigningKey("account", "A");
-  const member = { backendId: "A", publicKey: bridgeBase64(generateBridgeDeviceKeyPair().publicKey), signingPublicKey: bridgeBase64(ed25519.getPublicKey(secret)) };
+  const recipient = generateBridgeDeviceKeyPair();
+  const member = { backendId: "A", publicKey: bridgeBase64(recipient.publicKey), signingPublicKey: bridgeBase64(bridgeSigningPublicKey(secret)) };
   const genesis = signBridgeMembershipEntry({ accountId: "account", seq: -1, head: null }, { kind: "genesis", body: {
-    member, recoverySigningPublicKey: bridgeBase64(ed25519.getPublicKey(fixtureSigningKey("account", "recovery"))), accountKeyCommitment: bridgeAccountKeyCommitment(accountKey),
+    member, recoveryPublicKey: bridgeBase64(generateBridgeDeviceKeyPair().publicKey), recoverySigningPublicKey: bridgeBase64(bridgeSigningPublicKey(fixtureSigningKey("account", "recovery"))), accountKeyCommitment: bridgeAccountKeyCommitment(accountKey),
   } }, deviceSigner(member), secret);
   const first = await verifyBridgeMembershipLog([genesis], verifyBridgeSignature), peerSecret = fixtureSigningKey("account", "B");
   const admission = signBridgeMembershipEntry(first, { kind: "add", body: { via: "approval", member: { backendId: "B",
-    publicKey: bridgeBase64(generateBridgeDeviceKeyPair().publicKey), signingPublicKey: bridgeBase64(ed25519.getPublicKey(peerSecret)),
+    publicKey: bridgeBase64(generateBridgeDeviceKeyPair().publicKey), signingPublicKey: bridgeBase64(bridgeSigningPublicKey(peerSecret)),
   } } }, deviceSigner(member), secret);
   const entries = [genesis, admission], state = await verifyBridgeMembershipLog(entries, verifyBridgeSignature);
   const membership = createBridgeMembershipView({ hubUrl: "http://localhost", token: async () => "test", accountId: "account",
@@ -55,7 +56,7 @@ async function fixture(extra: Partial<BridgeReplicatorOptions> = {}) {
     throw new Error(`Unexpected hub request ${url.pathname}`);
   }));
   const replicator = createBridgeReplicator({ sqlite, backendId: "A", autoStart: false,
-    config: { url: "ws://localhost/v1/log", token: "test", accountId: "account", backendId: "A", label: "A", accountKey, signingPrivateKey: secret, membership }, ...extra });
+    config: { url: "ws://localhost/v1/log", token: "test", accountId: "account", backendId: "A", label: "A", accountKey, recipientPrivateKey: recipient.secretKey, signingPrivateKey: secret, membership }, ...extra });
   cleanup.push(() => replicator.stop());
   async function peer() {
     const db = createTestDb(); cleanup.push(db.cleanup);
@@ -103,7 +104,7 @@ describe("Bridge sync ownership", () => {
     await f.replicator.syncNow(); await f.replicator.stop(); vi.clearAllMocks();
     f.hints().onPresence?.({ type: "presence", backendId: "late-peer", online: true, lastSeen: new Date().toISOString() });
     f.hints().onApproval?.({ requestId: "late-approval", backendId: "late-peer", label: "Late peer", platform: "test",
-      publicKey: bridgeBase64(new Uint8Array(32).fill(1)), signingPublicKey: bridgeBase64(new Uint8Array(32).fill(2)),
+      publicKey: bridgeBase64(new Uint8Array(1216).fill(1)), signingPublicKey: bridgeBase64(new Uint8Array(1952).fill(2)),
       code: "ABCD-EFGH-JKLM", expiresAt: new Date(Date.now() + 60_000).toISOString() });
     f.hints().onAccessChanged?.();
     expect(f.replicator.getStatus().backends.some((peer) => peer.backendId === "late-peer")).toBe(false);

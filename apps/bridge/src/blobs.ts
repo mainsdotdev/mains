@@ -87,7 +87,7 @@ export async function handleBlobs(request: Request, env: BlobEnv, quota: {
       return new Response("Backend access revoked", { status: 403 });
     const index = payload.index as number;
     const size = bridgeBlobChunkSize(payload.size as number, index) + BRIDGE_BLOB_CIPHER_OVERHEAD;
-    if (typeof payload.key !== "string" || !/^[a-f0-9]{64}\/[A-Za-z0-9_-]{43}\/\d+$/.test(payload.key) || payload.op !== request.method.toLowerCase())
+    if (typeof payload.key !== "string" || !/^[a-f0-9]{64}\/[A-Za-z0-9_-]{48}\/\d+$/.test(payload.key) || payload.op !== request.method.toLowerCase())
       return new Response("Forbidden", { status: 403 });
     if (request.method === "GET") {
       const object = await env.BLOBS.get(payload.key);

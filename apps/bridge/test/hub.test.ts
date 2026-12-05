@@ -1,4 +1,4 @@
-import { signFixture } from "./record-signing.mjs";
+import { fixtureBlobId, signFixture } from "./record-signing.mjs";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import WebSocket from "ws";
@@ -47,6 +47,15 @@ async function log(client: Awaited<ReturnType<typeof connect>>, stream: BridgeSt
 }
 
 describe("Cloudflare SQLite Bridge hub", () => {
+  it("retains a full set of long run subscriptions across hibernation", async () => {
+    const account = randomUUID(), client = await connect(account);
+    const streams: BridgeStream[] = Array.from({ length: 128 }, (_, i): BridgeStream => `run:${String(i).padStart(128, "x")}`);
+    expect(await client.rpc({ type: "subscribe", streams })).toEqual({ type: "subscribed", streams });
+    await hub.evict(account);
+    expect((await log(client)).records).toEqual([]);
+    expect(await client.rpc({ type: "subscribe", streams: ["account"] })).toEqual({ type: "subscribed", streams: ["account"] });
+    expect(await hub.quotaSql(account, "SELECT count(*) n FROM socket_subscriptions")).toEqual([{ n: 0 }]);
+  });
   it("expires idle ciphertext mirrors without losing history, tombstones or monotonic cursors", async () => {
     const account = randomUUID(), client = await connect(account), stream = "run:mirror" as const;
     const root = record("mirror-root", 1, "upsert", "row", "account", "A", "mirror");
@@ -151,7 +160,7 @@ describe("Cloudflare SQLite Bridge hub", () => {
     expect(await client.rpc({ type: "push", stream: "account", records: [record("upsert", 3)] })).toMatchObject({ results: [{ seq: 2 }] });
   });
   it("budgets download capabilities per backend and checks stored chunks for uploads only", async () => {
-    const account = randomUUID(), token = await hub.token(account, "A"), blob = { blobId: randomBytes(32).toString("base64url"), size: 3 };
+    const account = randomUUID(), token = await hub.token(account, "A"), blob = { blobId: fixtureBlobId(), size: 3 };
     const presign = async (op: "get" | "put") => {
       const response = await fetch(new URL("/v1/blobs/presign", hub.url), { method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ op, blobs: [blob] }) });

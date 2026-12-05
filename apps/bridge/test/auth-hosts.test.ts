@@ -5,9 +5,11 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { CHANNELS } from "@mains/contracts/channels";
-import { bridgeBase64, bridgeBytes, type BridgeAuthStatus } from "@mains/contracts/bridge-auth";
+import { BRIDGE_XWING_PUBLIC_KEY_BYTES, bridgeBytes, bridgeBase64, type BridgeAuthStatus } from "@mains/contracts/bridge-auth";
 import { applyBridgeMembershipEntry } from "@mains/contracts/bridge-membership";
-import type { AtlasPage } from "@mains/contracts/atlas";
+import type { BridgeEnvelope } from "@mains/contracts/bridge-protocol";
+import { createBridgeSealingCodec } from "../../../packages/backend/src/modules/bridge/bridge.crypto";
+import type { AtlasItem, AtlasPage } from "@mains/contracts/atlas";
 import type { BridgeStatus } from "@mains/contracts/bridge";
 import { startLocalBackends, waitFor } from "./local-backends";
 import { approve, signIn } from "./auth-helpers";
@@ -28,6 +30,88 @@ function cli(backend: Fixture["a"], args: string[], input = ""): Promise<string>
 }
 
 describe.skipIf(process.env.MAINS_BRIDGE_HOST_TESTS !== "1")("Bridge identity through real Better Auth, D1 and two backends", () => {
+  it("replicates a signed write and permanent delete between two approved devices", async () => {
+    const fixture = await startLocalBackends({ auth: true });
+    const { a, b } = fixture;
+    try {
+      await signIn(fixture, a); await signIn(fixture, b); await approve(fixture);
+      const accountId = "default";
+      const page = await a.client.call<AtlasPage>(CHANNELS.atlas.createPage, { accountId, title: "Shared page", markdown: "Read on B" });
+      const item = { accountId, id: page.item.id };
+      await waitFor(() => b.client.call<AtlasPage | null>(CHANNELS.atlas.get, item), value => value?.revision.id === page.revision.id, "signed write on B");
+      await b.client.call(CHANNELS.atlas.update, { ...item, trashed: true });
+      await b.client.call(CHANNELS.atlas.remove, item);
+      await waitFor(() => a.client.call<AtlasPage | null>(CHANNELS.atlas.get, item), value => value === null, "signed deletion on A");
+    } finally { await fixture.dispose(); }
+  }, 120_000);
+
+  it("rotates on removal and recovery-code replacement, then recovers all three epochs with the original devices offline", async () => {
+    const fixture = await startLocalBackends({ auth: true });
+    const { a, b } = fixture;
+    const accountId = "default";
+    try {
+      await signIn(fixture, a);
+      const initialCode = await a.client.call<string>(CHANNELS.bridge.takeRecoveryCode);
+      await signIn(fixture, b); await approve(fixture);
+      async function write(title: string) {
+        const page = await a.client.call<AtlasPage>(CHANNELS.atlas.createPage, { accountId, title, markdown: title });
+        const bytes = Buffer.from("Private attachment for " + title);
+        const file = await a.client.call<AtlasItem>(CHANNELS.atlas.uploadFile, { accountId, pageId: page.item.id, fileName: title + ".txt", data: bytes.toString("base64") });
+        await a.client.call(CHANNELS.bridge.syncNow);
+        return { page, file, bytes };
+      }
+      const before = await write("Before removal");
+      await waitFor(() => b.client.call<AtlasPage | null>(CHANNELS.atlas.get, { accountId, id: before.page.item.id }), page => !!page, "first epoch on B");
+      const storage = createNodeBackendRuntime({ dataDir: b.dir, appVersion: "test" }).secretStorage;
+      const previous = (await createBridgeIdentityStorage(b.dir, storage).read())!;
+      await a.client.call(CHANNELS.bridge.revokeBackend, b.backendId);
+      expect((await fetch(new URL("/v1/keys/mine", fixture.hub.url), { headers: { Authorization: "Bearer " + previous.token } })).status).toBe(401);
+      const after = await write("After removal");
+      expect(await b.client.call(CHANNELS.atlas.get, { accountId, id: after.page.item.id })).toBeNull();
+      const [raw] = await fixture.hub.quotaSql(previous.accountId, "SELECT envelope FROM log WHERE json_extract(envelope,'$.auth.epoch')=2 LIMIT 1");
+      const encrypted = JSON.parse(String(raw.envelope)) as BridgeEnvelope;
+      expect(encrypted.auth?.epoch).toBe(2);
+      const priorKey = createBridgeSealingCodec(bridgeBytes(previous.accountKey!, 32));
+      expect(() => priorKey.open({ ...encrypted, auth: { ...encrypted.auth!, epoch: 1 } })).toThrow("authentication failed");
+      const replacementCode = await a.client.call<string>(CHANNELS.bridge.regenerateRecoveryCode);
+      const afterReplacement = await write("After code replacement");
+      await a.stop(); await b.stop();
+      const c = await fixture.createPeer();
+      expect((await signIn(fixture, c)).state).toBe("needs-approval");
+      expect(await c.client.invoke(CHANNELS.bridge.enterRecoveryCode, initialCode)).toMatchObject({ success: false });
+      await c.client.call(CHANNELS.bridge.enterRecoveryCode, replacementCode);
+      for (const { page, file, bytes } of [before, after, afterReplacement]) {
+        const recovered = await waitFor(() => c.client.call<AtlasPage | null>(CHANNELS.atlas.get, { accountId, id: page.item.id }), result => result?.revision.id === page.revision.id, "recovered page");
+        expect(recovered?.revision.markdown).toBe(page.revision.markdown);
+        await waitFor(() => c.client.call<AtlasItem[]>(CHANNELS.atlas.list, { accountId }), items => items.some(item => item.id === file.id), "recovered file metadata");
+        const path = await c.client.call<string>(CHANNELS.atlas.resolveFile, { accountId, id: file.id });
+        expect(await readFile(path)).toEqual(bytes);
+      }
+      await c.stop(); await c.start();
+      await waitFor(() => c.client.call<BridgeAuthStatus>(CHANNELS.bridge.refreshAuth), value => value.state === "ready", "durable recovered identity");
+    } finally { await fixture.dispose(); }
+  }, 120_000);
+
+  it("uses the original recovery code after the last member disconnects", async () => {
+    const fixture = await startLocalBackends({ auth: true }), { a, b } = fixture;
+    try {
+      await signIn(fixture, a);
+      const code = await a.client.call<string>(CHANNELS.bridge.takeRecoveryCode);
+      const page = await a.client.call<AtlasPage>(CHANNELS.atlas.createPage, { accountId: "default", title: "Last member", markdown: "Recover after every device leaves" });
+      await a.client.call(CHANNELS.bridge.syncNow);
+      await a.client.call(CHANNELS.bridge.signOut); await a.stop();
+      expect((await signIn(fixture, b)).state).toBe("needs-approval");
+      await b.client.call(CHANNELS.bridge.enterRecoveryCode, code);
+      const item = { accountId: "default", id: page.item.id };
+      await waitFor(() => b.client.call<AtlasPage | null>(CHANNELS.atlas.get, item), value => value?.revision.id === page.revision.id, "history after last-member recovery");
+      await b.client.call(CHANNELS.atlas.savePage, { ...item, expectedVersion: page.item.version, title: "Recovered", markdown: "First write by the recovered member" });
+      await b.client.call(CHANNELS.bridge.syncNow);
+      const [{ count }] = await fixture.hub.quotaSql((await b.client.call<BridgeAuthStatus>(CHANNELS.bridge.getAuthStatus)).accountId!,
+        "SELECT count(*) AS count FROM log WHERE json_extract(envelope,'$.auth.epoch')=2");
+      expect(Number(count)).toBeGreaterThan(0);
+    } finally { await fixture.dispose(); }
+  }, 120_000);
+
   it("survives a truncated renewal response, retries after process restart and continues two-device sync with the same key", async () => {
     const fixture = await startLocalBackends({ auth: true, truncateRefreshOnce: true }), { a, b } = fixture;
     try {
@@ -82,12 +166,12 @@ describe.skipIf(process.env.MAINS_BRIDGE_HOST_TESTS !== "1")("Bridge identity th
         // account history, internally consistent with its own key, and approves B in it.
         const forger = { backendId: "attacker", publicKey: bridgeBase64(generateBridgeDeviceKeyPair().publicKey), signingPublicKey: bridgeBase64(attacker.publicKey) };
         const genesis = signBridgeMembershipEntry({ accountId: trusted.accountId!, seq: -1, head: null }, { kind: "genesis", body: { member: forger,
-          recoverySigningPublicKey: bridgeBase64(generateBridgeSigningKeyPair().publicKey), accountKeyCommitment: bridgeAccountKeyCommitment(fake) } }, deviceSigner(forger), attacker.secretKey);
+          recoverySigningPublicKey: bridgeBase64(generateBridgeSigningKeyPair().publicKey), recoveryPublicKey: bridgeBase64(generateBridgeDeviceKeyPair().publicKey), accountKeyCommitment: bridgeAccountKeyCommitment(fake) } }, deviceSigner(forger), attacker.secretKey);
         const add = signBridgeMembershipEntry(await applyBridgeMembershipEntry(null, genesis, verifyBridgeSignature), { kind: "add", body: {
           member: { backendId: b.backendId, publicKey: row!.public_key, signingPublicKey: row!.signing_public_key }, via: "approval" } }, deviceSigner(forger), attacker.secretKey);
         const forged = await applyBridgeMembershipEntry(await applyBridgeMembershipEntry(null, genesis, verifyBridgeSignature), add, verifyBridgeSignature);
         await fixture.hub.quotaSql(trusted.accountId!, `DELETE FROM membership; INSERT INTO membership(seq,hash,entry,appended_at) VALUES(0,'${forged.hashes[0]}','${JSON.stringify(genesis)}',${Date.now()}),(1,'${forged.hashes[1]}','${JSON.stringify(add)}',${Date.now()})`);
-        const wrap = sealBridgeAccountKey(fake, bridgeBytes(row!.public_key, 32));
+        const wrap = sealBridgeAccountKey(fake, bridgeBytes(row!.public_key, BRIDGE_XWING_PUBLIC_KEY_BYTES), { accountId: trusted.accountId!, backendId: b.backendId });
         await db.batch([
           db.prepare("UPDATE bridge_backends SET status='approved' WHERE account_id=? AND backend_id=?").bind(trusted.accountId, b.backendId),
           db.prepare("INSERT INTO bridge_key_wraps(account_id,backend_id,wrap) VALUES(?,?,?)").bind(trusted.accountId, b.backendId, JSON.stringify(wrap)),
@@ -130,7 +214,7 @@ describe.skipIf(process.env.MAINS_BRIDGE_HOST_TESTS !== "1")("Bridge identity th
       expect(await a.client.invoke(CHANNELS.bridge.signIn, { hubUrl: fixture.hub.url, includeExisting: true })).toMatchObject({ success: false });
       await a.client.call(CHANNELS.bridge.syncNow);
       expect(JSON.parse(await cli(a, ["status"])).state).toBe("ready");
-      const recovery = await a.client.call<string>(CHANNELS.bridge.takeRecoveryCode); expect(recovery).toMatch(/^(?:[A-Z2-9]{4}-){7}[A-Z2-9]{4}$/);
+      const recovery = await a.client.call<string>(CHANNELS.bridge.takeRecoveryCode); expect(recovery).toMatch(/^(?:[A-Z2-9]{4}-){12}[A-Z2-9]{4}$/);
       expect(await a.client.call(CHANNELS.bridge.takeRecoveryCode)).toBeNull();
       const page = await a.client.call<AtlasPage>(CHANNELS.atlas.createPage, { accountId: "default", title: "Approved sync", markdown: "Private content" });
       const pending = await signIn(fixture, b); expect(pending.state).toBe("needs-approval");

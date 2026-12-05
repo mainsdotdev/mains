@@ -137,6 +137,7 @@
     "@noble/ciphers": "2.4.0",
     "@noble/curves": "2.4.0",
     "@noble/hashes": "2.4.0",
+    "@noble/post-quantum": "0.7.1",
     "@number-flow/react": "^0.6.2",
     "@octokit/rest": "^22.0.1",
     "@pierre/diffs": "^1.4.1",

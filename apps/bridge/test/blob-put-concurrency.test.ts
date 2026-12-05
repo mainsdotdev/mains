@@ -15,6 +15,7 @@ async function fixture(storageLimit = 1000) {
   const bundle = await build({ stdin: { resolveDir: process.cwd(), sourcefile: "put-probe.ts", contents: `
     import {AccountHub} from './src/index';
     import {bridgeAccountPrefix} from './src/quota';
+    import {bridgeBase64} from '@mains/contracts/bridge-auth';
     export class Probe extends AccountHub {
       constructor(ctx,env){
         const bucket=env.BLOBS,approval={active:true};
@@ -31,7 +32,8 @@ async function fixture(storageLimit = 1000) {
         ctx.storage.sql.exec('INSERT OR IGNORE INTO membership(seq,hash,entry,appended_at) VALUES(0,?,?,0)',${JSON.stringify(fixtureEntryHash(genesis))},${JSON.stringify(JSON.stringify(genesis))});
       }
       identity(){return {accountId:'fixture',backendId:'A',signingPublicKey:${JSON.stringify(fixturePublicKey("fixture", "A"))},credentialHash:'test-credential',expiresAt:Date.now()+3600000}}
-      async key(id='a',index=0){return await bridgeAccountPrefix('fixture')+id.repeat(43)+'/'+index}
+      blobId(id){const bytes=new Uint8Array(36).fill(id.charCodeAt(0),4);new DataView(bytes.buffer).setUint32(0,1);return bridgeBase64(bytes)}
+      async key(id='a',index=0){return await bridgeAccountPrefix('fixture')+this.blobId(id)+'/'+index}
       async reserve(id='a',bytes=140,index=0){return this.reserveBlobs(this.identity(),[{key:await this.key(id,index),bytes}],Date.now()+600000)}
       async put(id='a',byte=7,index=0,bytes=140){return this.putBlob(this.identity(),await this.key(id,index),Date.now()+600000,new Uint8Array(bytes).fill(byte))}
       async status(){return this.getQuota(this.identity())}
@@ -43,7 +45,7 @@ async function fixture(storageLimit = 1000) {
       }
       async publish(withBlob=false){return this.ctx.blockConcurrencyWhile(async()=>{
         const quota=await this.quota.status('fixture');
-        return this.store.push('A','account',[{header:{v:1,stream:'account',rowKey:'unrelated',registerKey:'unrelated-row',origin:'A',op:'upsert',hlc:{physicalMs:1,counter:0},blobs:withBlob?[{blobId:'a'.repeat(43),size:100}]:[]},body:{nonce:null,payload:'opaque'},auth:{publicationId:'fixture-publication',signature:'fixture-signature',membership:{seq:0,hash:'fixture-head'}}}],{...quota,blobBytes:quota.blobBytes+quota.reservedBytes,hasBlobs:blobs=>this.quota.hasBlobs(blobs)});
+        return this.store.push('A','account',[{header:{v:1,stream:'account',rowKey:'unrelated',registerKey:'unrelated-row',origin:'A',op:'upsert',hlc:{physicalMs:1,counter:0},blobs:withBlob?[{blobId:this.blobId('a'),size:100}]:[]},body:{nonce:null,payload:'opaque'},auth:{publicationId:'fixture-publication',signature:'fixture-signature',membership:{seq:0,hash:'fixture-head'}}}],{...quota,blobBytes:quota.blobBytes+quota.reservedBytes,hasBlobs:blobs=>this.quota.hasBlobs(blobs)});
       })}
     }
     export default {async fetch(request,env){const {op,args=[]}=await request.json();return Response.json(await env.PROBE.getByName('fixture')[op](...args))}};

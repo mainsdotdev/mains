@@ -1,5 +1,7 @@
 # Bridge authenticated writers
 
+This document records the original staged design. For the current X-Wing and ML-DSA-65 wire format, membership fences and recovery, see [Bridge content keys and device removal](KEY-EPOCHS.md).
+
 Bridge has not shipped. This work introduces one mandatory security model; it
 does not migrate unsigned Bridge data, preserve old identity formats, or allow
 downgrades. Existing local application data is not reset by this work.

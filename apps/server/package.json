@@ -42,6 +42,7 @@
     "@noble/ciphers": "2.4.0",
     "@noble/curves": "2.4.0",
     "@noble/hashes": "2.4.0",
+    "@noble/post-quantum": "0.7.1",
     "@octokit/rest": "22.0.1",
     "@vscode/ripgrep": "1.18.0",
     "better-sqlite3": "13.0.3",

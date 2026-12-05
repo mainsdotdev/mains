@@ -48,14 +48,14 @@ describe("Bridge portable envelope", () => {
 
   it("authenticates sorted, deduplicated opaque blob roots without exposing file descriptions", () => {
     const sealing = createBridgeSealingCodec(key), keys = bridgeRecordKeys(deriveBridgeKeys(key).recordKey, body.table, body.pk, body.register);
-    const ref = { blobId: toBase64Url(randomBytes(32)), size: 42, column: "file", name: "private-name.png", mime: "image/png", sourcePath: "/private/path" };
+    const ref = { blobId: toBase64Url(randomBytes(36)), size: 42, column: "file", name: "private-name.png", mime: "image/png", sourcePath: "/private/path" };
     const withFiles = { ...body, blobRefs: [ref, { ...ref, column: "cover" }] };
     const envelope = sealing.seal({ ...header, ...keys, registerKey: keys.registerKey! }, withFiles);
     expect(envelope.header.blobs).toEqual([{ blobId: ref.blobId, size: ref.size }]);
     expect(JSON.stringify(envelope.header)).not.toContain("private");
     expect(sealing.open(envelope).body).toEqual(withFiles);
     expect(sealing.open({ ...envelope, header: { ...envelope.header, blobs: [{ size: ref.size, blobId: ref.blobId }] } as BridgeHeader }).body).toEqual(withFiles);
-    for (const blobs of [[], [{ blobId: toBase64Url(randomBytes(32)), size: 42 }], [{ blobId: ref.blobId, size: 43 }], undefined])
+    for (const blobs of [[], [{ blobId: toBase64Url(randomBytes(36)), size: 42 }], [{ blobId: ref.blobId, size: 43 }], undefined])
       expect(() => sealing.open({ ...envelope, header: { ...envelope.header, blobs } as BridgeHeader })).toThrow();
     expect(() => validateBridgeHeader({ ...envelope.header, blobs: [...envelope.header.blobs!, ...envelope.header.blobs!] })).toThrow();
     expect(() => validateBridgeHeader({ ...envelope.header, blobs: [{ ...envelope.header.blobs![0], name: "leak" }] })).toThrow();
@@ -71,7 +71,7 @@ describe("Bridge portable envelope", () => {
       return { header: h, body: { nonce: toBase64Url(nonce), payload: toBase64Url(xchacha20poly1305(keys.bodyKey, nonce, bridgeHeaderAad(h)).encrypt(utf8(JSON.stringify(b)))) } };
     };
     expect(sealing.open(legacySeal(legacyHeader, body))).toEqual({ header: legacyHeader, body });
-    const ref = { blobId: toBase64Url(randomBytes(32)), size: 42, column: "file", name: "file.png", mime: null };
+    const ref = { blobId: toBase64Url(randomBytes(36)), size: 42, column: "file", name: "file.png", mime: null };
     expect(() => sealing.open(legacySeal({ ...legacyHeader, blobs: [] }, { ...body, blobRefs: [ref] }))).toThrow(/roots/);
   });
 

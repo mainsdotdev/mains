@@ -13,7 +13,7 @@ beforeEach(() => {
       ('local','default','A','claude_code','Local','succeeded')`);
   replicator = createBridgeReplicator({ sqlite: database.sqlite, backendId: "A", autoStart: false,
     config: { url: "ws://127.0.0.1:1/v1/log", token: "test-only", backendId: "A", accountId: "test-account", label: "Test",
-      accountKey: new Uint8Array(32).fill(21), signingPrivateKey: new Uint8Array(32).fill(22) } });
+      accountKey: new Uint8Array(32).fill(21), recipientPrivateKey: new Uint8Array(32).fill(23), signingPrivateKey: new Uint8Array(32).fill(22) } });
 });
 afterEach(async () => { await replicator.stop(); database.cleanup(); vi.useRealTimers(); });
 
