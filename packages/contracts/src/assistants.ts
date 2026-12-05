@@ -148,12 +148,23 @@ export interface Assistant {
     updatedAt: Date;
 }
 export interface SetAssistantPinned { accountId: string; id: string; pinned: boolean }
-export interface AssistantMcpCatalog {
+export interface AssistantToolCatalog {
     available: string[];
-    selected: string[];
     integrations: AssistantIntegrationOption[];
+}
+export interface AssistantMcpCatalog extends AssistantToolCatalog {
+    selected: string[];
     assignedIntegrations: AssistantIntegrationId[];
     assignedSkillPlugins?: AssistantIntegrationId[];
+}
+export interface AssistantCreationCatalog {
+    skills: AssistantSkill[];
+    tools: AssistantToolCatalog | null;
+}
+export interface AssistantToolSelection {
+    servers: string[];
+    integrations: AssistantIntegrationId[];
+    skillPlugins: AssistantIntegrationId[];
 }
 export interface UpdateAssistantMcpServers {
     accountId: string;
@@ -174,6 +185,7 @@ export interface CreateAssistant {
     effort: string;
     teamId?: string | null;
     avatar?: AssistantAvatar;
+    access?: AssistantToolSelection & { skillIds: string[] };
 }
 export interface ChangeAssistantTeam {
     accountId: string;
@@ -337,6 +349,7 @@ export interface AssistantConversation {
 }
 export interface AssistantOverview {
     activeAssistantIds?: string[];
+    lastReplyByAssistantId?: Record<string, string>;
     teams: AssistantTeam[];
     assistants: Assistant[];
     memories: AssistantMemory[];

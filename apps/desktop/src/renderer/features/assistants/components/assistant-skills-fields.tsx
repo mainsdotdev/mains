@@ -1,12 +1,12 @@
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { MAX_MATE_SKILLS, type Assistant, type AssistantSkill, type AssistantSkillDraft } from "@mains/contracts/assistants";
-import { Button, Input, Modal, ModalHeader, Select, Text, Textarea } from "@/components/ui";
+import { Button, Input, Modal, ModalHeader, Text, Textarea } from "@/components/ui";
 import { ChevronLeft, Import, Maximize, Minimize, Plus, Sparkles, Warning } from "@/components/ui/icons";
 import { useModalViewTransition } from "@/hooks/use-modal-view-transition";
 import { useAssistantSkillCatalogQuery, useGenerateAssistantSkillMutation, useSaveAssistantSkillMutation, useUpdateAssistantProfileMutation } from "@/lib/redux/api/assistantsApi";
 import { errorText } from "../lib/assistant-ui";
-import { AssistantSkillList } from "./assistant-skill-list";
+import { AssistantSkillList, AssistantSkillPicker } from "./assistant-skill-list";
 
 const SKILLS_VIEW_TRANSITION_NAME = "mate-skills";
 const skillSectionMotion = "motion-safe:transition-[opacity,translate] motion-safe:duration-200 motion-safe:ease-out motion-safe:starting:translate-y-1 motion-safe:starting:opacity-0";
@@ -171,13 +171,8 @@ export function AssistantSkillsFields({ assistant, canManage, disabled = false }
           ) : <>
             {canManage && <div className="flex shrink-0 flex-wrap items-center gap-2">
               <div className="min-w-0 flex-[1_1_16rem]">
-                <Select searchable size="s" aria-label="Add skills" value="" placeholder="Add from library" searchPlaceholder="Search skills"
-                  disabled={busy || full} onChange={id => { if (id) changeSelection([...localSelection, id]); }}
-                  options={choices.map(skill => ({
-                    value: skill.id, label: skill.name, description: skill.description,
-                    icon: <Sparkles aria-hidden="true" className="mr-1 size-4 shrink-0 text-primary-500" />,
-                  }))}
-                  emptyMessage={catalog.isFetching ? "Loading skills…" : "No additional skills"} />
+                <AssistantSkillPicker choices={choices} disabled={busy || full} loading={catalog.isFetching}
+                  onSelect={id => changeSelection([...localSelection, id])} />
               </div>
               <Button variant="ghost" disabled={busy || full} onClick={() => fileInput.current?.click()}
                 leftIcon={<Import aria-hidden="true" className="size-4" />}>Import SKILL.md</Button>

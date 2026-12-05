@@ -9,7 +9,7 @@ export interface MatePackage {
     requiredIntegrations?: AssistantIntegrationId[];
 }
 
-export type ImportMatePackage = Pick<CreateAssistant, "accountId" | "teamId" | "spaceId" | "model" | "effort"> & {
+export type ImportMatePackage = Pick<CreateAssistant, "accountId" | "teamId" | "spaceId" | "model" | "effort" | "access"> & {
     requestId: string;
     package: MatePackage;
 };

@@ -1,6 +1,6 @@
 import { CHANNELS } from "@mains/contracts/channels";
 import type { AssistantSkill, AssistantSkillCatalog, AssistantSkillDraft } from "@mains/contracts/assistants";
-import type { AssistantMcpCatalog, UpdateAssistantMcpServers } from "@mains/contracts/assistants";
+import type { AssistantCreationCatalog, AssistantMcpCatalog, UpdateAssistantMcpServers } from "@mains/contracts/assistants";
 import type { Assistant, AssistantTeam, AssistantTeamWork, AssistantOverview, CreateAssistant, ChangeAssistantTeam, UpdateAssistantProfile, SaveAssistantMemory, AssistantMemory, AssistantAssignment, AssignAssistantTask, AssistantConversation, SendAssistantMessage, AssistantExecution, AssistantProfileSetupAction, AssistantPullRequestReview, ReviewPullRequestWithAssistant, SetAssistantPinned } from "@mains/contracts/assistants";
 import type { PrRefInput } from "@mains/contracts/pull-requests";
 import type { ImportMatePackage } from "@mains/contracts/mate-packages";
@@ -16,6 +16,10 @@ export const assistantsApi = baseApi.injectEndpoints({
             invalidatesTags: ["Assistants", "AssistantChats"],
         }),
         assistantOverview: b.query<AssistantOverview, string>({ query: accountId => ({ handler: CHANNELS.assistants.overview, args: [accountId] }), providesTags: ["Assistants"] }),
+        assistantCreationCatalog: b.query<AssistantCreationCatalog, { accountId: string; spaceId: string; providerId: string }>({
+            query: ({ accountId, spaceId }) => ({ handler: CHANNELS.assistants.creationCatalog, args: [accountId, spaceId] }),
+            providesTags: (_result, _error, { providerId }) => ["Assistants", { type: "ProviderSkills", id: providerId }, { type: "ProviderInstalledPlugins", id: providerId }],
+        }),
         assistantMcpCatalog: b.query<AssistantMcpCatalog, { accountId: string; id: string }>({
             query: ({ accountId, id }) => ({ handler: CHANNELS.assistants.mcpCatalog, args: [accountId, id] }),
             providesTags: ["Assistants", { type: "ProviderInstalledPlugins", id: "codex" }, { type: "ProviderInstalledPlugins", id: "claude_code" }],
@@ -121,5 +125,5 @@ export const assistantsApi = baseApi.injectEndpoints({
 export const { useSetupAssistantProfileMutation, useAssistantAssignmentQuery, usePrepareAssistantWelcomeMutation, useRespondAssistantWelcomeMutation, useAssistantOverviewQuery, useCreateAssistantTeamMutation, useCreateAssistantMutation, useChangeAssistantTeamMutation, useUpdateAssistantProfileMutation, useArchiveAssistantMutation, useSaveAssistantMemoryMutation, useRemoveAssistantMemoryMutation, useAssistantConversationsQuery, useSendAssistantMessageMutation, useAssignAssistantTaskMutation, useReconcileAssistantTaskMutation, useCancelAssistantTaskMutation, useFollowupAssistantTaskMutation } = assistantsApi;
 export const { useAssistantSkillCatalogQuery, useGenerateAssistantSkillMutation, useSaveAssistantSkillMutation } = assistantsApi;
 export const { useImportAssistantPackageMutation } = assistantsApi;
-export const { useAssistantMcpCatalogQuery, useSetAssistantMcpServersMutation } = assistantsApi;
+export const { useAssistantCreationCatalogQuery, useAssistantMcpCatalogQuery, useSetAssistantMcpServersMutation } = assistantsApi;
 export const { useReviewPullRequestWithAssistantMutation, useAssistantPullRequestReviewsQuery, useRemoveAssistantMutation, useSetAssistantPinnedMutation, useAssistantTeamWorkQuery } = assistantsApi;

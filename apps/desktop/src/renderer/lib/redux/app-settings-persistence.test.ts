@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { migrateMcpAppPinSettings } from "./app-settings-persistence";
+import { ASSISTANT_INFO_PANEL_WIDTH_DEFAULT } from "../layout";
+import { migrateAssistantInfoPanelWidth, migrateMcpAppPinSettings } from "./app-settings-persistence";
 
 it("preserves old pin order for live reconciliation and removes the retired persisted field", () => {
   const saved = { _persist: { version: 3, rehydrated: true }, sidebarCollapsed: true,
@@ -18,4 +19,14 @@ it("keeps new pin preferences when migration is repeated and leaves fresh instal
     _persist: saved._persist, pinnedMcpAppKeysByProvider: {},
   });
   expect(migrateMcpAppPinSettings(undefined)).toBeUndefined();
+});
+
+it("updates the previous Mate Details default width", () => {
+  const saved = { _persist: { version: 4, rehydrated: true }, assistantInfoPanelWidth: 416 };
+  expect(migrateAssistantInfoPanelWidth(saved)).toEqual({
+    ...saved, assistantInfoPanelWidth: ASSISTANT_INFO_PANEL_WIDTH_DEFAULT,
+  });
+  const resized = { ...saved, assistantInfoPanelWidth: 550 };
+  expect(migrateAssistantInfoPanelWidth(resized)).toBe(resized);
+  expect(migrateAssistantInfoPanelWidth(undefined)).toBeUndefined();
 });

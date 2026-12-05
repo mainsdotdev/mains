@@ -12,6 +12,7 @@ import { useAssistantOverviewQuery, useSetAssistantPinnedMutation } from "@/lib/
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { setSidebarCollapsed } from "@/lib/redux/slices/appSettingsSlice";
 import { useIsMobile } from "@/lib/platform";
+import { plainActivityText } from "@/features/workspace/lib/run-activity";
 import { assistantHref, assistantTeamGroupKey, assistantTeamWorkHref } from "../lib/assistant-navigation";
 import { AssistantMonogram } from "./assistant-monogram";
 import { AssistantAvatar } from "./assistant-avatar";
@@ -70,15 +71,19 @@ export function AssistantsSidebar() {
     catch (error) { toast.error(errorText(error)); }
   };
   const renderMate = (assistant: Assistant) => <AssistantItem key={assistant.id} assistant={assistant}
-    needsSetup={pendingSetup.has(assistant.id)}
-    working={isAssistantWorking(overview, assistant.id)} active={params.get("new") !== "1" && params.get("assistant") === assistant.id}
+    needsSetup={pendingSetup.has(assistant.id)} lastReply={overview?.lastReplyByAssistantId?.[assistant.id]}
+    working={isAssistantWorking(overview, assistant.id)} active={params.get("assistant") === assistant.id}
     open={open} onOpenDetails={() => open(`${assistantHref(assistant.id, params.get("assistant") === assistant.id ? params.get("run") : null)}&tab=profile`)}
     onTogglePin={assistant.pinnedAt !== undefined ? () => void changePin(assistant) : undefined} changingPin={changingPin} />;
   return (
     <div className="flex h-full flex-col text-primary-900 dark:text-primary-100">
       <SidebarTopRows header={<Text as="h2" size="base" weight="medium" className="px-2 font-sf-expanded">Mates</Text>}>
         <div inert={searchExpanded} className={`pr-9 transition-opacity duration-150 motion-reduce:transition-none ${searchExpanded ? "opacity-0" : "opacity-100"}`}>
-          <NewButton title="mate" icon={<AssistantSteps aria-hidden="true" className="size-3.5 shrink-0" />} onClick={() => { const next = new URLSearchParams(params); next.delete("tab"); next.delete("team"); next.set("new", "1"); open(`/assistants?${next}`); }} />
+          <NewButton title="mate" icon={<AssistantSteps aria-hidden="true" className="size-3.5 shrink-0" />} onClick={() => {
+            const next = new URLSearchParams(params);
+            next.set("new", "1");
+            open(`/assistants?${next}`);
+          }} />
         </div>
         <div className={`absolute inset-y-0 right-0 flex items-center justify-end transition-[width] duration-200 ease-out motion-reduce:transition-none ${searchExpanded ? "w-full" : "w-8"}`}>
           <SearchBar isExpanded={searchExpanded} searchQuery={searchQuery} searchLabel="Search mates" onToggle={() => setSearchExpanded(true)} onSearchChange={setSearchQuery} onClear={() => { setSearchQuery(""); setSearchExpanded(false); }} />
@@ -125,11 +130,12 @@ export function AssistantsSidebar() {
   );
 }
 
-function AssistantItem({ assistant, needsSetup, working, active, open, onOpenDetails, onTogglePin, changingPin }: {
-  assistant: Assistant; needsSetup: boolean; working: boolean; active: boolean; open(href: string): void; onOpenDetails(): void;
+function AssistantItem({ assistant, needsSetup, lastReply, working, active, open, onOpenDetails, onTogglePin, changingPin }: {
+  assistant: Assistant; needsSetup: boolean; lastReply?: string; working: boolean; active: boolean; open(href: string): void; onOpenDetails(): void;
   onTogglePin?: () => void; changingPin: boolean;
 }) {
   const pinned = assistant.pinnedAt != null;
+  const replyPreview = !needsSetup && lastReply ? plainActivityText(lastReply).replace(/\s+/g, " ") : "";
   const pinLabel = pinned ? "Unpin mate" : "Pin mate";
   const PinIcon = pinned ? PinFilled : Pin;
   const select = () => open(assistantHref(assistant.id));
@@ -148,6 +154,7 @@ function AssistantItem({ assistant, needsSetup, working, active, open, onOpenDet
               <Warning aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
             )}
           </span>
+          {replyPreview && <span className="w-full truncate text-xs text-primary-500">{replyPreview}</span>}
         </Button>
         <Button variant="icon" iconSize="xs" aria-label={`About ${assistant.name}`}
           onClick={onOpenDetails} className={`absolute top-1 left-1 ${actionVisibility}`}>
@@ -161,7 +168,7 @@ function AssistantItem({ assistant, needsSetup, working, active, open, onOpenDet
             {needsSetup ? <span className="flex min-w-0 items-center gap-1.5 text-xs text-primary-500">
               <span className="truncate">Finish setup</span>
               <Warning aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
-            </span> : <span className="truncate text-xs text-primary-500">{assistant.description || assistant.spaceSnapshot.name}</span>}
+            </span> : <span className="truncate text-xs text-primary-500">{replyPreview || assistant.description || assistant.spaceSnapshot.name}</span>}
           </span>
         </Button>
       </>}

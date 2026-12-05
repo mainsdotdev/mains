@@ -87,7 +87,7 @@ export function SegmentedTabs<T extends string>({
 }: SegmentedTabsProps<T>) {
   const containerRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Map<T, HTMLButtonElement>>(new Map());
-  const [indicator, setIndicator] = useState({ left: 0, width: 0 });
+  const [indicator, setIndicator] = useState({ left: 0, top: 0, width: 0, height: 0 });
 
   const isTabList = semantics === "tabs";
   const hasActiveOption = options.some((option) => option.value === value);
@@ -125,7 +125,9 @@ export function SegmentedTabs<T extends string>({
     const tabRect = activeTab.getBoundingClientRect();
     setIndicator({
       left: tabRect.left - containerRect.left,
+      top: tabRect.top - containerRect.top,
       width: tabRect.width,
+      height: tabRect.height,
     });
   }, [value]);
 
@@ -183,13 +185,13 @@ export function SegmentedTabs<T extends string>({
           "absolute transition-all duration-300 ease-in-out",
           variant === "pill"
             ? "top-0.75 glass-outline-soft bg-primary-300/40 dark:bg-primary/10 rounded-[10px]"
-            : "inset-y-0 bg-primary-200/80 dark:bg-primary-800/60 glass-card rounded-xl",
+            : "bg-primary-200/80 dark:bg-primary-800/60 glass-card rounded-xl",
           indicatorClassName,
         )}
         style={{
           left: indicator.left,
           width: indicator.width,
-          ...(variant === "pill" ? { height: "calc(100% - 5.5px)" } : {}),
+          ...(variant === "pill" ? { height: "calc(100% - 5.5px)" } : { top: indicator.top, height: indicator.height }),
         }}
       />
       {options.map((opt, index) => {

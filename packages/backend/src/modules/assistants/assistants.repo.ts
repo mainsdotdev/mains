@@ -1,6 +1,6 @@
 import { and, desc, eq, getTableColumns, inArray, isNull, isNotNull, or, sql } from "drizzle-orm";
 import { getDb } from "../../db/client";
-import { assistantTeams, assistants, assistantWelcomes, assistantMemories, assistantAssignments, assistantMessages, runs, runContext, workspaces, projects } from "../../db/schema";
+import { assistantTeams, assistants, assistantWelcomes, assistantMemories, assistantAssignments, assistantMessages, runs, runArtifacts, runContext, workspaces, projects } from "../../db/schema";
 import type { Assistant, AssistantAssignment, AssistantIntegrationId, AssistantMessageContext, AssistantProfile, AssistantPullRequestContext, AssistantPullRequestReview } from "@mains/contracts/assistants";
 import { ASSISTANT_MENTION_MODES, normalizeAssistantAvatar } from "@mains/contracts/assistants";
 import { ownedHere } from "../bridge/bridge.ownership";
@@ -112,6 +112,34 @@ export const assistantsRepo = {
     },
     assignmentsWithSource() { return getDb().select({ task: assignmentProjection }).from(assistantAssignments).innerJoin(runs, eq(runs.id, assistantAssignments.fromRunId)).where(and(eq(runs.isArchived, false), sql`NOT EXISTS (SELECT 1 FROM run_artifacts a WHERE a.run_id = ${assistantAssignments.fromRunId} AND json_extract(a.metadata, '$.source') = 'assistant_assignment' AND json_extract(a.metadata, '$.assignmentId') = ${assistantAssignments.id})`)).orderBy(assistantAssignments.createdAt, assistantAssignments.id).limit(200).all().map(row => assignment(row.task)); },
     pendingRuns() { return getDb().select({ id: runs.id }).from(runs).where(and(sql `${runs.assistantId} IS NOT NULL`, eq(runs.status, "running"))).limit(200).all(); },
+    lastReplies(accountId: string, assistantIds: string[]): Record<string, string> {
+        if (!assistantIds.length) return {};
+        const db = getDb();
+        const { metadata, content } = runArtifacts;
+        const text = sql`trim(${content}, char(9, 10, 11, 12, 13, 32, 160))`;
+        const timestamp = sql`CASE WHEN json_extract(${metadata}, '$.voice') = 1
+            AND json_type(${metadata}, '$.voiceStartedAt') IN ('integer', 'real')
+            THEN json_extract(${metadata}, '$.voiceStartedAt') ELSE ${runArtifacts.createdAt} * 1000 END`;
+        const ranked = db.$with("ranked_assistant_replies").as(db.select({
+            assistantId: runs.assistantId,
+            artifactId: runArtifacts.id,
+            rank: sql<number>`row_number() OVER (PARTITION BY ${runs.assistantId}
+                ORDER BY ${timestamp} DESC, ${runArtifacts.id} DESC)`.as("reply_rank"),
+        }).from(runs).innerJoin(runArtifacts, eq(runArtifacts.runId, runs.id)).where(and(
+            eq(runs.accountId, accountId), eq(runs.isArchived, false), inArray(runs.assistantId, assistantIds),
+            eq(runArtifacts.kind, "report"), sql`length(${text}) > 0`,
+            sql`coalesce(json_extract(${metadata}, '$.messagePhase'), 'final_answer') = 'final_answer'`,
+            sql`coalesce(json_extract(${metadata}, '$.kind'), 'report') = 'report'`,
+            sql`coalesce(json_extract(${metadata}, '$.streaming'), 0) = 0 AND coalesce(json_extract(${metadata}, '$.interrupted'), 0) = 0`,
+            sql`coalesce(json_extract(${metadata}, '$.isFromSubagent'), 0) = 0 AND json_extract(${metadata}, '$.agentId') IS NULL
+                AND json_extract(${metadata}, '$.parentToolCallId') IS NULL AND json_extract(${metadata}, '$.parentToolUseId') IS NULL`,
+            sql`coalesce(json_extract(${metadata}, '$.source'), '') NOT IN ('user', 'assistant_welcome', 'assistant_assignment',
+                'codex_async_questions', 'html_app_edit_welcome', 'codex_plan', 'codex_plan_streaming', 'agent_thinking_streaming', 'assistant.reasoning_delta')`,
+        )));
+        const replies = db.with(ranked).select({ assistantId: ranked.assistantId, preview: sql<string>`substr(${text}, 1, 240)` })
+            .from(ranked).innerJoin(runArtifacts, eq(runArtifacts.id, ranked.artifactId)).where(eq(ranked.rank, 1)).all();
+        return Object.fromEntries(replies.map(({ assistantId, preview }) => [assistantId!, preview]));
+    },
     conversations(id: string, accountId: string) {
         return getDb().select({
             id: runs.id, title: runs.title, goal: runs.goal, status: runs.status,

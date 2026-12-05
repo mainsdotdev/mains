@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode, type RefObject } from "react";
-import type { Assistant, AssistantAvatar as Avatar } from "@mains/contracts/assistants";
+import type { Assistant } from "@mains/contracts/assistants";
 import { Button } from "@/components/ui";
-import { ChevronLeft, Close } from "@/components/ui/icons";
+import { ChevronLeft } from "@/components/ui/icons";
 import { TabBackground } from "@/features/workspace/components/base-tab";
 import { useSetMainHeader } from "@/hooks/use-main-header";
 import { cn } from "@/lib/cn";
@@ -11,10 +11,9 @@ import type { AssistantAvatarState } from "../lib/assistant-avatar-activity";
 
 const noDrag = { WebkitAppRegion: "no-drag" } as CSSProperties;
 
-function AssistantHeaderTab({ children, chatColumnRef, className = "max-w-[50%]" }: {
+function AssistantHeaderTab({ children, chatColumnRef }: {
   children: ReactNode;
   chatColumnRef?: RefObject<HTMLDivElement | null>;
-  className?: string;
 }) {
   const trackRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -35,7 +34,7 @@ function AssistantHeaderTab({ children, chatColumnRef, className = "max-w-[50%]"
     };
   }, [chatColumnRef]);
   return <div ref={trackRef} data-assistant-header-track="" className="pointer-events-none absolute inset-y-0 left-0 flex w-full min-w-0 items-end justify-center">
-    <div className={cn("relative flex h-full min-w-0", className)}>
+    <div className="relative flex h-full min-w-0 max-w-[50%]">
       <TabBackground isActive />
       {children}
     </div>
@@ -66,31 +65,5 @@ export function AssistantProfileHeader({ assistant, chatColumnRef, isPanelOpen, 
     </AssistantHeaderTab>
   ) : null, [assistant, chatColumnRef, isPanelOpen, working, avatarState, onOpenDetails]);
   useSetMainHeader(header, false, pending);
-  return null;
-}
-
-export function AssistantCreationHeader({ name, avatar, onClose }: { name: string; avatar: Avatar; onClose(): void }) {
-  const title = name.trim() || "New mate";
-  const header = useMemo(() => (
-    <AssistantHeaderTab className="max-w-[65%] sm:max-w-[50%]">
-      <div className="group/creation pointer-events-auto relative flex h-full min-w-0 items-center rounded-t-2xl py-2 pr-9 pl-7 text-primary-900 dark:text-primary-100" style={noDrag}>
-        <div className="flex min-w-0 items-center gap-2 transition-transform duration-200 ease-out motion-safe:group-hover/creation:-translate-x-1.5 motion-safe:group-focus-within/creation:-translate-x-1.5 motion-reduce:transition-none">
-          <AssistantAvatar avatar={avatar} seed="creation-preview" className="size-6" />
-          <h1 className="truncate text-sm font-medium">{title}</h1>
-        </div>
-        <Button variant="bare" aria-label="Close new mate" onClick={onClose}
-          className={cn(
-            "pointer-events-none absolute right-2 flex size-6 items-center justify-center rounded-lg text-primary-500 opacity-0",
-            "hover:bg-primary-300/20 hover:text-primary-900 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent dark:hover:bg-primary/10 dark:hover:text-primary-100",
-            "group-hover/creation:pointer-events-auto group-hover/creation:opacity-100 group-focus-within/creation:pointer-events-auto group-focus-within/creation:opacity-100",
-            "transition-[translate,opacity,background-color] duration-200 ease-out motion-safe:-translate-x-1 motion-safe:group-hover/creation:translate-x-0 motion-safe:group-focus-within/creation:translate-x-0 motion-reduce:transition-none",
-            "[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(hover:none)]:translate-x-0",
-          )}>
-          <Close className="size-3.5" />
-        </Button>
-      </div>
-    </AssistantHeaderTab>
-  ), [avatar, onClose, title]);
-  useSetMainHeader(header);
   return null;
 }

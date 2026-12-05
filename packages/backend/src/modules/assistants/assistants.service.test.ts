@@ -8,7 +8,7 @@ import { createTestDb } from "../../../test/setup-db";
 import { createAccount, createProject, createProvider, createSpace, createRun, createWorkspace } from "../../../test/factories";
 import { installTestBackendRuntime } from "../../../test/backend-runtime";
 import type { DatabaseInstance } from "../../db/types";
-import { spaces, providers, appSettings, assistants as assistantProfiles, runs, pulses, pulseWebhookReceipts, pulseWebhooks, workspaces } from "../../db/schema";
+import { spaces, providers, appSettings, assistants as assistantProfiles, runs, runArtifacts, pulses, pulseWebhookReceipts, pulseWebhooks, workspaces } from "../../db/schema";
 let db: DatabaseInstance;
 vi.mock("../../db/client", () => ({ getDb: () => db }));
 vi.mock("../providers/adapters", async () => ({
@@ -150,6 +150,63 @@ describe("Mate voice conversations", () => {
 });
 
 describe("Mate runtime settings", () => {
+    it.each([["codex", "github"], ["claude_code", "linear"]] as const)(
+        "validates and saves initial access for created and imported %s Mates",
+        async (providerId, integration) => {
+            vi.spyOn(providersService, "getSkills").mockResolvedValue([]);
+            const other = await makeAssistant("Unassigned Mate", providerId);
+            const accountId = other.accountId;
+            const skill = await assistantsService.saveSkill(other.id, accountId, { draft: {
+                name: "check-summary", title: "Check summary", description: "Check coverage",
+                markdown: "Summarize the available evidence.",
+            } }, false, () => {});
+            const document = join(root, "SKILL.md");
+            writeFileSync(document, "Summarize the plugin results.");
+            const pluginId = `${providerId}:reports@fixture` as const;
+            driver.driver.listMateMcpServers = async () => ["analytics"];
+            driver.driver.listMateIntegrations = async () => [
+                { id: integration, status: "connected", tools: ["read_fixture"] },
+                { id: pluginId, status: "noTools", tools: [] },
+            ];
+            driver.driver.listMatePluginSkills = async () => [{ integrationId: pluginId, skills: [
+                { name: "review-report", path: document, enabled: true },
+            ] }];
+            vi.mocked(createWorkAdapter).mockReturnValue(createWorkRunAdapter(driver.driver));
+            const catalog = await assistantsService.creationCatalog(accountId, other.spaceId);
+            expect(catalog).toMatchObject({ skills: [skill], tools: {
+                available: ["analytics"], integrations: [{ id: integration }, { id: pluginId, skills: [{ name: "Review report" }] }],
+            } });
+            expect(JSON.stringify(catalog)).not.toContain(document);
+            await expect(assistantsService.creationCatalog("other-account", other.spaceId)).rejects.toThrow("Space is unavailable");
+
+            const access = { skillIds: [skill.id], servers: ["analytics"], integrations: [integration], skillPlugins: [pluginId] };
+            const target = { accountId, spaceId: other.spaceId, model: other.model, effort: other.effort };
+            const fresh = { ...target, name: "Selected Mate", profileSetup: true };
+            await expect(assistantsService.create({ ...fresh, access: { ...access, servers: ["missing"] } })).rejects.toThrow("MCP server is unavailable");
+            await expect(assistantsService.create({ ...fresh, access: { ...access, integrations: [integration === "github" ? "linear" : "github"] } }))
+                .rejects.toThrow("provider does not support");
+            expect(assistantsService.overview(accountId).assistants.map(mate => mate.id)).toEqual([other.id]);
+
+            const mate = await assistantsService.create({ ...fresh, access });
+            const savedAccess = { skills: [skill], mcpServers: ["analytics"], integrationIds: [integration], skillPluginIds: [pluginId] };
+            expect(assistantsService.get(mate.id, accountId)).toMatchObject(savedAccess);
+            expect(assistantsService.welcome(mate.id, accountId)).not.toBeNull();
+            expect(assistantsService.get(other.id, accountId)?.integrationIds).toBeUndefined();
+            expect(assistantsService.get(other.id, accountId)?.skills).toBeUndefined();
+
+            const payload = { ...target, access, requestId: randomUUID(), package: makeMatePackage(PR_REVIEWER_PROFILE, [integration]) };
+            const imported = await assistantsService.importPackage(payload);
+            expect(imported).toMatchObject({ ...savedAccess, requiredIntegrations: [integration] });
+            expect((await assistantsService.importPackage(payload)).id).toBe(imported.id);
+            assistantWork.start();
+            const { runId } = await assistantWork.sendChat(accountId, imported.id, "Summarize the review", "initial-access");
+            await settled(runId);
+            expect(driver.calls.createSession.find(call => call.runId === runId)).toMatchObject({
+                mateMcpServers: ["analytics"], mateIntegrations: [integration], extraInstructions: expect.stringContaining(skill.id),
+            });
+        },
+    );
+
     it.each(["codex", "claude_code"] as const)("saves and revokes integration and MCP access for only the selected %s Mate", async providerId => {
         assistantWork.start();
         const mate = await makeAssistant("GitHub reviewer", providerId);
@@ -1061,6 +1118,39 @@ describe("archived Mate deletion", () => {
 });
 
 describe("assistant profiles and shared knowledge", () => {
+    it("finds the latest sidebar reply for each Mate by message time", async () => {
+        const release = await makeAssistant("Release manager");
+        const trip = await makeAssistant("Trip planner");
+        const recentTurn = createRun(db, { assistantId: release.id, updatedAt: new Date(3000) });
+        const laterActivity = createRun(db, { assistantId: release.id, updatedAt: new Date(8000) });
+        const otherMate = createRun(db, { assistantId: trip.id });
+        const archived = createRun(db, { assistantId: release.id, isArchived: true });
+        const foreign = createRun(db, { assistantId: release.id, accountId: "other" });
+        const reply = (runId: string, content: string, time: number, metadata?: object) => ({
+            runId, kind: "report" as const, content, createdAt: new Date(time), metadata: metadata && JSON.stringify(metadata),
+        });
+        const longReply = `Release ready. ${"a".repeat(250)}`;
+        db.insert(runArtifacts).values([
+            reply(laterActivity.id, "Older response", 1000),
+            reply(recentTurn.id, "First response in the same second", 3000),
+            reply(recentTurn.id, `\n ${longReply}`, 3000, { messagePhase: "final_answer" }),
+            reply(laterActivity.id, "Still working", 4000, { messagePhase: "commentary" }),
+            reply(laterActivity.id, "Partial answer", 5000, { messagePhase: "partial_answer" }),
+            reply(laterActivity.id, "Child response", 6000, { isFromSubagent: true }),
+            reply(recentTurn.id, "Set up this Mate", 7000, { source: "assistant_welcome" }),
+            reply(recentTurn.id, "\n\t ", 8000),
+            reply(archived.id, "Archived answer", 9000),
+            reply(foreign.id, "Other account answer", 10000),
+            reply(otherMate.id, "Found two routes", 2000),
+        ]).run();
+
+        expect(assistantsService.overview("default").lastReplyByAssistantId).toEqual({
+            [release.id]: longReply.slice(0, 240),
+            [trip.id]: "Found two routes",
+        });
+        expect(assistantsService.overview("other").lastReplyByAssistantId).toEqual({});
+    });
+
     it("keeps insertion order for assistants created in the same second across teams", async () => {
         const first = await makeAssistant("Release manager");
         const second = await makeIndependentAssistant("Trip planner");

@@ -16,7 +16,7 @@ const { providerId, label, authLoginCommand } = getProviderVariant("antigravity"
 
 export default function AntigravitySettings() {
   const { provider, isLoading, error, updating, config, updateConfig } =
-    useProviderSettings<AntigravityAdapterConfig>(providerId, providerId);
+    useProviderSettings<AntigravityAdapterConfig>(providerId);
   const account = useGetProviderAccountInfoQuery(providerId);
   const cli = account.currentData?.cli;
   const signedIn = account.currentData?.account?.type === "antigravity";

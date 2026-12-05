@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from "react";
 import { ASSISTANT_ROBOT_AVATARS, isAssistantRobotShape, type AssistantAvatar as Avatar, type AssistantRobotShape } from "@mains/contracts/assistants";
 import { Button, HorizontalFadeScroller, SegmentedTabs } from "@/components/ui";
 import { cn } from "@/lib/cn";
@@ -8,20 +8,24 @@ import { AssistantRobotAvatar, AssistantRobotPreview } from "./assistant-robot-a
 
 const ROBOT_STYLE_OPTIONS = ROBOT_STYLES.map(value => ({ value, label: ROBOT_STYLE_LABELS[value] }));
 const VARIANT_FADE_WIDTH = 48;
+export const ASSISTANT_AVATAR_PREVIEW_SIZE = "size-26";
 
-export function AssistantAvatarPicker({ avatar, seed, onChange, nameField, compact = false }: {
+export function AssistantAvatarPicker({ avatar, seed, onChange, nameField, previewRef, compact = false, variantHistory }: {
   avatar: Avatar;
   seed: string;
   onChange(avatar: Avatar): void;
   nameField?: ReactNode;
+  previewRef?: Ref<HTMLDivElement>;
   compact?: boolean;
+  variantHistory?: RefObject<Partial<Record<RobotStyle, AssistantRobotShape>>>;
 }) {
   const selectedShape = isAssistantRobotShape(avatar.shape) ? avatar.shape : undefined;
   const style = ROBOT_PRESETS[selectedShape ?? DEFAULT_ROBOT_AVATAR.shape].style;
   const shapes = ROBOT_SHAPES_BY_STYLE[style];
   const fadeVariants = !compact && style === "specialists";
-  const previewSize = compact ? "size-20" : "size-32";
-  const previousShapes = useRef<Partial<Record<RobotStyle, AssistantRobotShape>>>({});
+  const previewSize = compact ? "size-20" : ASSISTANT_AVATAR_PREVIEW_SIZE;
+  const localVariantHistory = useRef<Partial<Record<RobotStyle, AssistantRobotShape>>>({});
+  const previousShapes = variantHistory ?? localVariantHistory;
   const styleViewport = useRef<HTMLDivElement>(null);
   const variantViewport = useRef<HTMLDivElement>(null);
   const selectedButton = useRef<HTMLButtonElement>(null);
@@ -62,7 +66,7 @@ export function AssistantAvatarPicker({ avatar, seed, onChange, nameField, compa
           tabIndex={shape === (selectedShape ?? shapes[0]) ? 0 : -1} aria-checked={selected}
           onClick={() => selectShape(shape)}
           className={cn("flex shrink-0 items-center justify-center rounded-xl focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
-            compact ? "size-9" : "size-12",
+            compact ? "size-9" : "size-11",
             selected ? "bg-primary-300/20  dark:bg-primary/10 " : "hover:bg-primary-300/20 dark:hover:bg-primary/5")}>
           <AssistantRobotAvatar shape={shape} className={compact ? "size-8" : "size-10"} />
         </Button>;
@@ -70,11 +74,13 @@ export function AssistantAvatarPicker({ avatar, seed, onChange, nameField, compa
     </div>
   );
 
-  return <div className={cn("flex flex-col items-center", compact ? "gap-3" : "gap-5 pb-4 pt-2 sm:gap-6")}>
-    <div className="flex w-full flex-col items-center gap-1">
-      {selectedShape
-        ? <AssistantRobotPreview shape={selectedShape} presentation="picker" className={previewSize} />
-        : <AssistantAvatar avatar={avatar} seed={seed} className={previewSize} />}
+  return <div className={cn("flex flex-col items-center", compact ? "gap-3" : "gap-6 pb-5 pt-4 sm:gap-8")}>
+    <div className={cn("flex w-full flex-col items-center", compact ? "gap-1" : "gap-3")}>
+      <div ref={previewRef} className="flex">
+        {selectedShape
+          ? <AssistantRobotPreview shape={selectedShape} presentation="picker" className={previewSize} />
+          : <AssistantAvatar avatar={avatar} seed={seed} className={previewSize} />}
+      </div>
       {nameField}
     </div>
     <div ref={styleViewport} className="max-w-full overflow-x-auto overscroll-x-contain">

@@ -25,7 +25,7 @@ import { AssistantTools } from "./assistant-tools";
 import { AssistantTeamEditor } from "./assistant-team-editor";
 import { AssistantRuntimeFields, assistantRuntimeDraft, type AssistantRuntimeDraft } from "./assistant-runtime-fields";
 import { errorText, isAssistantWorking } from "../lib/assistant-ui";
-import { downloadMatePackage } from "../lib/mate-package-file";
+import { downloadMatePackage, SHOW_MATE_PACKAGE_ACTIONS } from "../lib/mate-package-file";
 import type { AssistantAvatarState } from "../lib/assistant-avatar-activity";
 
 type EditableProfile = AssistantProfile & Pick<Assistant, "teamId" | "model" | "effort"> & AssistantRuntimeDraft;
@@ -218,7 +218,7 @@ function AssistantProfileDetails({ assistant, overview, avatarState, archiving, 
         <Button type="submit" variant="primary" className="inline-flex min-h-9" isLoading={isLoading}
           disabled={!canEdit || !canSaveModel || archiving || creatingTeam || !draft.name.trim() || !draft.instructions.trim()}>Save</Button>
       </div> : !assistant.isArchived && <div className="flex flex-wrap justify-between gap-2">
-        {canEdit && <Button type="button" variant="secondary" disabled={archiving} onClick={() => {
+        {SHOW_MATE_PACKAGE_ACTIONS && canEdit && <Button type="button" variant="secondary" disabled={archiving} onClick={() => {
           setFailure("");
           try { downloadMatePackage(assistant); }
           catch (error) { setFailure(errorText(error)); }
@@ -286,8 +286,8 @@ export function AssistantInfoPanel({ assistant, overview, avatarState, chats, se
         <Button ref={closeRef} variant="icon" aria-label="Close mate panel" tooltip="Close mate panel"
           tooltipPosition="bottom-left" onClick={onClose}><Close className="size-4" /></Button>
       </div>
-      <div className="shrink-0 overflow-x-auto px-4 pb-3 noscrollbar">
-        <SegmentedTabs aria-label="Mate information" variant="plain" panelId="assistant-info-content" value={tab} onChange={onTabChange}
+      <div className="shrink-0 px-4 pb-3">
+        <SegmentedTabs aria-label="Mate information" variant="plain" className="flex-wrap" panelId="assistant-info-content" value={tab} onChange={onTabChange}
           options={ASSISTANT_INFO_TABS} />
       </div>
       <div id="assistant-info-content" role="tabpanel" aria-label={ASSISTANT_INFO_TABS.find(option => option.value === tab)?.label}

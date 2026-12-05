@@ -8,10 +8,13 @@ import AntigravitySettings from "./antigravity";
 const { mocks, useAccount } = vi.hoisted(() => {
   const mocks = {
     info: undefined as AccountInfo | undefined,
+    spaces: [] as { id: string; isArchived: boolean }[],
     installed: true,
     refetch: vi.fn(),
     updateProvider: vi.fn(),
     updateCli: vi.fn(),
+    archiveSpace: vi.fn(() => ({ unwrap: async () => undefined })),
+    unarchiveSpace: vi.fn(() => ({ unwrap: async () => undefined })),
   };
   const useAccount = () => ({
     currentData: mocks.info, isLoading: false, isFetching: false, isError: false, refetch: mocks.refetch,
@@ -25,18 +28,21 @@ vi.mock("@/lib/redux/api", () => ({
   useGetProviderAccountInfoQuery: useAccount,
   useDetectInstalledClisQuery: () => ({ data: { antigravity: mocks.installed }, isFetching: false, refetch: vi.fn() }),
   useGetProviderByIdQuery: () => ({ data: provider, isLoading: false }),
-  useGetSpacesQuery: () => ({ data: [] }),
+  useGetSpacesQuery: () => ({ data: mocks.spaces, isFetching: false }),
   useUpdateProviderCliMutation: () => [mocks.updateCli, { isLoading: false }],
   useUpdateProviderMutation: () => [mocks.updateProvider, { isLoading: false }],
-  useArchiveSpaceMutation: () => [vi.fn()],
-  useUnarchiveSpaceMutation: () => [vi.fn()],
-  useSetActiveSpaceMutation: () => [vi.fn()],
+  useArchiveSpaceMutation: () => [mocks.archiveSpace, { isLoading: false }],
+  useUnarchiveSpaceMutation: () => [mocks.unarchiveSpace, { isLoading: false }],
 }));
 
 beforeEach(() => {
   vi.clearAllMocks();
   Element.prototype.scrollIntoView = vi.fn();
   mocks.installed = true;
+  mocks.spaces = [
+    { id: "antigravity", isArchived: false },
+    { id: "claude", isArchived: false },
+  ];
   mocks.info = {
     account: { type: "antigravity" },
     requiresOpenaiAuth: false,
@@ -47,8 +53,40 @@ beforeEach(() => {
 afterEach(cleanup);
 
 function showSettings() {
-  render(<MemoryRouter><AntigravitySettings /></MemoryRouter>);
+  return render(<MemoryRouter><AntigravitySettings /></MemoryRouter>);
 }
+
+it("toggles the seeded agent from its provider settings", () => {
+  const view = showSettings();
+  const toggle = screen.getByRole<HTMLButtonElement>("switch", { name: "Active agent", checked: true });
+  expect(toggle.disabled).toBe(false);
+  fireEvent.click(toggle);
+  expect(mocks.archiveSpace).toHaveBeenCalledExactlyOnceWith("antigravity");
+
+  mocks.spaces = mocks.spaces.map((space) => space.id === "antigravity" ? { ...space, isArchived: true } : space);
+  view.rerender(<MemoryRouter><AntigravitySettings /></MemoryRouter>);
+
+  const inactiveToggle = screen.getByRole<HTMLButtonElement>("switch", { name: "Active agent", checked: false });
+  expect(inactiveToggle.disabled).toBe(false);
+  fireEvent.click(inactiveToggle);
+  expect(mocks.unarchiveSpace).toHaveBeenCalledExactlyOnceWith("antigravity");
+  expect(screen.getByRole("heading", { name: "Antigravity" })).toBeTruthy();
+});
+
+it("locks the last active agent even when a custom Space is visible", () => {
+  mocks.spaces = [
+    { id: "antigravity", isArchived: false },
+    { id: "claude", isArchived: true },
+    { id: "custom", isArchived: false },
+  ];
+  showSettings();
+
+  const toggle = screen.getByRole<HTMLButtonElement>("switch", { name: "Active agent", checked: true });
+  expect(toggle.disabled).toBe(true);
+  expect(screen.getByText("At least one agent must stay active.")).toBeTruthy();
+  fireEvent.click(toggle);
+  expect(mocks.archiveSpace).not.toHaveBeenCalled();
+});
 
 it("shows the signed-in account and installed CLI and saves an advertised permission default", () => {
   mocks.updateProvider.mockReturnValue({ unwrap: () => Promise.resolve(provider) });

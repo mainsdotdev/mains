@@ -213,7 +213,7 @@ function CodexMemorySection({ providerEnabled }: { providerEnabled: boolean }) {
 
 export default function CodexSettings() {
   const { provider, isLoading, error, config, updateConfig, updating } =
-    useProviderSettings<CodexAdapterConfig>(PROVIDER_IDS.codex, "codex");
+    useProviderSettings<CodexAdapterConfig>(PROVIDER_IDS.codex);
   const permissions = useGetCodexPermissionsQuery({ id: PROVIDER_IDS.codex }, { skip: !provider?.isEnabled, refetchOnMountOrArgChange: true });
   const permissionValue = codexPermissionValue(config);
   const permissionOptions = codexPermissionOptions(permissions.currentData, !!permissions.error, permissionValue);

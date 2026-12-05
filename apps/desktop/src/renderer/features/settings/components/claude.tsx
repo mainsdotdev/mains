@@ -73,7 +73,7 @@ export default function ClaudeSettings() {
     updating,
     config,
     updateConfig,
-  } = useProviderSettings<ClaudeCodeAdapterConfig>(PROVIDER_IDS.claude, "claude");
+  } = useProviderSettings<ClaudeCodeAdapterConfig>(PROVIDER_IDS.claude);
 
   const [isStructuredOutputsModalOpen, setIsStructuredOutputsModalOpen] =
     useState(false);

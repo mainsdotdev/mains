@@ -71,6 +71,8 @@ interface SelectBaseProps<T extends string = string>
   className?: string;
   /** Classes for the portaled dropdown surface. */
   dropdownClassName?: string;
+  /** Maximum dropdown height in rem, capped by the available viewport space. */
+  dropdownMaxHeight?: number;
   options: SelectOption<T>[];
   placeholder?: string;
   title?: string;
@@ -116,6 +118,7 @@ export default function Select<T extends string = string>(
     id,
     className = "",
     dropdownClassName,
+    dropdownMaxHeight = props.multiple ? 18 : 15,
     options,
     placeholder = "Select an option",
     title,
@@ -212,9 +215,8 @@ export default function Select<T extends string = string>(
     if (!triggerRef.current) return;
     const rect = triggerRef.current.getBoundingClientRect();
     const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-    // Multiple selection gets more room for its taller rows. Use the full
-    // scroll height so a constrained list still has a chance to flip later.
-    const heightLimit = (props.multiple ? 18 : 15) * rootFontSize;
+    const heightLimit = dropdownMaxHeight * rootFontSize;
+    // Use the full scroll height so a constrained list can still flip later.
     const contentHeight = listboxRef.current
       ? listboxRef.current.scrollHeight + (searchRef.current?.parentElement?.offsetHeight ?? 0) + 1
       : heightLimit;
@@ -229,7 +231,7 @@ export default function Select<T extends string = string>(
       maxHeight: Math.max(0, Math.min(heightLimit, opensUpward ? spaceAbove : spaceBelow)),
       opensUpward,
     });
-  }, [props.multiple]);
+  }, [dropdownMaxHeight]);
 
   const openMenu = (preferredIndex: number, focusSearch = searchable) => {
     setQuery("");

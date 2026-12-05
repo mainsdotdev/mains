@@ -13,6 +13,7 @@ import { createPortal } from "react-dom";
 import { WizardProvider, type WizardContextValue } from "./wizard-context";
 import { usePrefersReducedMotion } from "../../../hooks/use-prefers-reduced-motion";
 import { useSuppressBrowserView } from "../../../hooks/use-suppress-browser-view";
+import { cn } from "../../../lib/cn";
 import { Button } from "../button";
 import { Close } from "../icons";
 import { Heading3 } from "../text";
@@ -25,7 +26,8 @@ export interface WizardStep<
   TData extends Record<string, any> = Record<string, any>,
 > {
   id: string;
-  title?: string;
+  title?: ReactNode;
+  centerTitle?: boolean;
   /** Shown beside the step title in the modal header (per-step; overrides modal `icon`). */
   titleIcon?: ReactNode;
   render: (ctx: WizardContextValue<TData>) => React.ReactNode;
@@ -52,6 +54,8 @@ export interface WizardModalProps<
   onComplete?: (data: TData) => void;
   onCancel?: () => void;
   className?: string;
+  height?: React.CSSProperties["height"];
+  backdropClassName?: string;
   animationDuration?: number;
 }
 
@@ -70,6 +74,8 @@ export function WizardModal<
   onComplete,
   onCancel,
   className = "",
+  height,
+  backdropClassName = "bg-primary/80 dark:bg-primary-950/60",
   animationDuration = 200,
 }: WizardModalProps<TData>) {
   const isBrowser = useSyncExternalStore(
@@ -128,10 +134,12 @@ export function WizardModal<
 
   const prefersReducedMotion = usePrefersReducedMotion();
   const shouldAnimate = !prefersReducedMotion && animationDuration > 0;
+  const fixedHeight = height !== undefined;
 
   const currentStep = steps[stepIndex];
   const displayTitle = currentStep?.title ?? title;
   const displayTitleIcon = currentStep?.titleIcon;
+  const centerTitle = currentStep?.centerTitle;
 
   const setData = useCallback((partial: Partial<TData>) => {
     dispatch({ type: "SET_DATA", data: partial });
@@ -161,7 +169,7 @@ export function WizardModal<
   // Extracted hooks
   const prevHeightRef = useWizardAnimation(
     stepIndex,
-    shouldAnimate,
+    shouldAnimate && !fixedHeight,
     animationDuration,
     innerRef,
     dispatch,
@@ -204,7 +212,8 @@ export function WizardModal<
 
   if (!isBrowser || !open) return null;
 
-  const contentStyle: React.CSSProperties = {
+  const bodyLayout = cn("flex min-h-0 flex-col", fixedHeight && "flex-1");
+  const contentStyle: React.CSSProperties | undefined = fixedHeight ? undefined : {
     height: animState.height,
     overflow: animState.active ? "hidden" : undefined,
     transition:
@@ -216,7 +225,7 @@ export function WizardModal<
   return createPortal(
     <div className="fixed inset-0 z-(--z-modal) flex items-center justify-center p-4">
       <div
-        className="absolute inset-0 dark:bg-primary-950/60 bg-primary/80  "
+        className={`absolute inset-0 ${backdropClassName}`}
         onClick={() => !isSubmitting && close()}
         aria-hidden="true"
       />
@@ -226,15 +235,20 @@ export function WizardModal<
         role="dialog"
         aria-modal="true"
         aria-labelledby="wizard-title"
-        className={`relative z-(--z-overlay) w-full rounded-3xl overflow-hidden glass-surface ${className.includes("max-w-") ? "" : "max-w-2xl"} ${className}`}
+        className={cn("relative z-(--z-overlay) w-full overflow-hidden rounded-3xl glass-surface",
+          className.includes("max-w-") ? "" : "max-w-2xl",
+          fixedHeight && "flex max-h-[calc(100dvh-2rem)] flex-col", className)}
         style={{
+          height,
           animation: shouldAnimate
             ? "wizardModalIn 250ms cubic-bezier(0.22, 1, 0.36, 1) both"
             : undefined,
         }}
       >
-        <div className="relative z-10 flex items-center justify-between pl-4 pr-3 pt-4">
-          <div className="flex min-h-9 items-center gap-2">
+        <div className={cn("relative z-10 shrink-0 items-center gap-2 pt-4", centerTitle
+          ? "grid grid-cols-[2rem_minmax(0,1fr)_2rem] px-3"
+          : "flex justify-between pl-4 pr-3")}>
+          <div className={cn("flex min-h-9 min-w-0 items-center gap-2", centerTitle && "col-start-2 justify-center")}>
             {displayTitleIcon != null ? (
               <span
                 className="flex size-8 shrink-0 items-center justify-center [&_svg]:size-7 [&>div]:flex [&>div]:size-9 [&>div]:items-center [&>div]:justify-center"
@@ -253,12 +267,11 @@ export function WizardModal<
                 />
               )
             )}
-            <span id="wizard-title">
-              <Heading3>{displayTitle}</Heading3>
-            </span>
+            <Heading3 id="wizard-title" className={typeof displayTitle === "string" ? "truncate" : "min-w-0"}>{displayTitle}</Heading3>
           </div>
           <Button
             variant="icon"
+            className={centerTitle ? "mt-1 self-start justify-self-end" : undefined}
             onClick={() => !isSubmitting && close()}
             disabled={isSubmitting}
             aria-label="Close modal"
@@ -268,13 +281,14 @@ export function WizardModal<
         </div>
 
         {/* Animated height container */}
-        <div ref={contentRef} style={contentStyle}>
+        <div ref={contentRef} className={bodyLayout} style={contentStyle}>
           {/* Inner wrapper for measuring natural height */}
-          <div ref={innerRef} className="p-6">
+          <div ref={innerRef} className={cn(bodyLayout, "p-6")}>
             <WizardProvider value={contextValue}>
               {/* Step content with fade animation */}
               <div
                 key={stepIndex}
+                className={bodyLayout}
                 style={{
                   animation: shouldAnimate
                     ? "wizardStepFade 150ms ease-out"

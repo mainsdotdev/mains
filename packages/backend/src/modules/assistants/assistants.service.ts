@@ -9,7 +9,7 @@ import { spaceService } from "../space";
 import { createWorkAdapter, providersService } from "../providers";
 import { ASSISTANT_AVATAR_COLORS, ASSISTANT_AVATAR_SHAPES, DEFAULT_ASSISTANT_AVATAR, assistantIntegrationProvider, isAssistantIntegrationId, normalizeAssistantAvatar } from "@mains/contracts/assistants";
 import { snapshotRunSettingConfig } from "@mains/contracts/run-settings";
-import type { Assistant, AssistantConversation, AssistantIntegrationId, AssistantMcpCatalog, AssistantModelChange, AssistantOverview, AssistantProfile, AssistantWelcome } from "@mains/contracts/assistants";
+import type { Assistant, AssistantConversation, AssistantCreationCatalog, AssistantIntegrationId, AssistantMcpCatalog, AssistantModelChange, AssistantOverview, AssistantProfile, AssistantToolCatalog, AssistantToolSelection, AssistantWelcome } from "@mains/contracts/assistants";
 import { assertRecordAvailable, recordKey, transitionRecord } from "../../runtime/record-lifecycle";
 import { hasAssistantVoiceConnection } from "../runs/run-lifecycle";
 import { codexPermissionPatch, codexPermissionValue } from "@mains/contracts/codex-permissions";
@@ -91,17 +91,88 @@ function readIntegrationChange(input: unknown) {
     return { ids: readIntegrationIds(value.ids), expectedIds: readIntegrationIds(value.expectedIds) };
 }
 
-async function mateToolAdapter(mate: Assistant) {
-    const provider = await providersService.getById(mate.providerId);
+async function requireMateSpace(accountId: string, spaceId: unknown) {
+    const space = await spaceService.getById(text(spaceId, "Space"));
+    if (!space || space.accountId !== accountId || space.isArchived) throw new Error("Space is unavailable");
+    if (space.providerId !== "codex" && space.providerId !== "claude_code") throw new Error("Assistants V1 supports Claude and Codex");
+    return space;
+}
+
+async function mateToolAdapter(providerId: string) {
+    const provider = await providersService.getById(providerId);
     if (!provider?.isEnabled) throw new Error("Enable this Mate’s provider to list its tools.");
     const adapter = createWorkAdapter(provider);
     if (!adapter.listMateMcpServers) throw new Error("This provider does not support Mate MCP selection.");
     return { adapter, listServers: adapter.listMateMcpServers.bind(adapter) };
 }
 
+async function listMateTools(providerId: string): Promise<AssistantToolCatalog> {
+    const { adapter, listServers } = await mateToolAdapter(providerId);
+    const [available, integrations, pluginSkills] = await Promise.all([
+        listServers(), adapter.listMateIntegrations?.() ?? [], matePluginSkillDocuments(adapter).catch(() => []),
+    ]);
+    return {
+        available: available.sort(),
+        integrations: integrations.map(plugin => {
+            const skills = pluginSkills.filter(entry => entry.integrationId === plugin.id).map(entry => entry.skill);
+            return skills.length ? { ...plugin, skills } : plugin;
+        }),
+    };
+}
+
+function requireIntegrationProvider(providerId: string, ids: AssistantIntegrationId[]) {
+    if (ids.some(id => assistantIntegrationProvider(id) !== providerId)) {
+        throw new Error("This Mate’s provider does not support that integration.");
+    }
+}
+
+async function validateAvailableTools(providerId: string, { servers, integrations, skillPlugins }: AssistantToolSelection) {
+    if (!servers.length && !integrations.length && !skillPlugins.length) return;
+    const { adapter, listServers } = await mateToolAdapter(providerId);
+    const [available, connectedPlugins, pluginSkills] = await Promise.all([
+        servers.length ? listServers() : Promise.resolve<string[]>([]),
+        integrations.length ? adapter.listMateIntegrations?.() ?? [] : [],
+        skillPlugins.length ? matePluginSkillDocuments(adapter, skillPlugins) : [],
+    ]);
+    if (servers.some(server => !available.includes(server))) {
+        throw new Error("A selected MCP server is unavailable. Refresh the server list.");
+    }
+    if (integrations.some(id => !connectedPlugins.some(plugin => plugin.id === id && plugin.status === "connected"))) {
+        throw new Error("Connect the selected integration in Plugins before assigning it to this Mate.");
+    }
+    if (skillPlugins.some(id => !pluginSkills.some(entry => entry.integrationId === id))) {
+        throw new Error("The selected plugin has no available skills. Refresh the plugin list.");
+    }
+}
+
+async function resolveMateSkills(accountId: string, providerId: string, ids: string[]) {
+    if (!ids.length) return [];
+    const { entries } = await assistantSkillCatalog(accountId, providerId);
+    return ids.map(id => {
+        const entry = entries.get(id);
+        if (!entry) throw new Error("A selected skill is unavailable. Refresh the skill list.");
+        return entry.skill;
+    });
+}
+
+async function readInitialAccess(accountId: string, providerId: string, input: unknown) {
+    const value = object(input);
+    onlyKeys(value, ["skillIds", "servers", "integrations", "skillPlugins"]);
+    const skillIds = readSkillIds(value.skillIds);
+    const servers = readMcpSelection(value.servers);
+    const integrations = readIntegrationIds(value.integrations);
+    const skillPlugins = readIntegrationIds(value.skillPlugins);
+    requireIntegrationProvider(providerId, [...integrations, ...skillPlugins]);
+    const [skills] = await Promise.all([
+        resolveMateSkills(accountId, providerId, skillIds),
+        validateAvailableTools(providerId, { servers, integrations, skillPlugins }),
+    ]);
+    return { skills, mcpServers: servers, integrationIds: integrations, skillPluginIds: skillPlugins };
+}
+
 async function assignedPluginSkillDocuments(mate: Assistant) {
     if (!mate.skillPluginIds?.length) return [];
-    const { adapter } = await mateToolAdapter(mate);
+    const { adapter } = await mateToolAdapter(mate.providerId);
     return matePluginSkillDocuments(adapter, mate.skillPluginIds);
 }
 
@@ -179,7 +250,9 @@ export const assistantsService = {
     overview(accountId: string): AssistantOverview {
         text(accountId, "Account");
         const teams = assistantsRepo.teams(accountId);
-        return { teams, activeAssistantIds: assistantsRepo.activeAssistantIds(accountId), assistants: assistantsRepo.list(accountId), memories: assistantsRepo.memories(accountId), assignments: assistantsRepo.assignments(accountId), welcomes: assistantsRepo.welcomes(accountId).map(({ setupPrompt: _setup, ...row }) => ({ ...row, execution: execution(JSON.parse(row.execution)), question: row.question ? JSON.parse(row.question) : null })) };
+        const assistants = assistantsRepo.list(accountId);
+        const lastReplyByAssistantId = assistantsRepo.lastReplies(accountId, assistants.filter(mate => !mate.isArchived).map(mate => mate.id));
+        return { teams, activeAssistantIds: assistantsRepo.activeAssistantIds(accountId), lastReplyByAssistantId, assistants, memories: assistantsRepo.memories(accountId), assignments: assistantsRepo.assignments(accountId), welcomes: assistantsRepo.welcomes(accountId).map(({ setupPrompt: _setup, ...row }) => ({ ...row, execution: execution(JSON.parse(row.execution)), question: row.question ? JSON.parse(row.question) : null })) };
     },
     get(id: string, accountId: string): Assistant | null { return assistantsRepo.get(text(id, "Assistant"), text(accountId, "Account")); },
     require(id: string, accountId: string): Assistant {
@@ -204,7 +277,7 @@ export const assistantsService = {
     },
     async create(input: unknown, assertCurrent: () => void = () => { }, importId?: string, requiredIntegrations?: AssistantIntegrationId[]): Promise<Assistant> {
         const value = object(input);
-        onlyKeys(value, ["accountId", "teamId", "spaceId", "name", "description", "instructions", "model", "effort", "avatar", "profileSetup"]);
+        onlyKeys(value, ["accountId", "teamId", "spaceId", "name", "description", "instructions", "model", "effort", "avatar", "profileSetup", "access"]);
         const accountId = text(value.accountId, "Account");
         if (importId) {
             assertCurrent();
@@ -216,16 +289,13 @@ export const assistantsService = {
         const name = text(value.name, "Name", 100);
         const instructions = text(value.instructions, "Instructions", 16000, value.profileSetup === true);
         const model = text(value.model, "Model", 512), effort = text(value.effort, "Effort", 100, true);
-        const space = await spaceService.getById(text(value.spaceId, "Space"));
-        if (!space || space.accountId !== accountId || space.isArchived)
-            throw new Error("Space is unavailable");
-        if (!["codex", "claude_code"].includes(space.providerId))
-            throw new Error("Assistants V1 supports Claude and Codex");
+        const space = await requireMateSpace(accountId, value.spaceId);
         const provider = await providersService.getById(space.providerId);
         if (!provider?.isEnabled)
             throw new Error("Enable this provider before creating an assistant");
         await requireModel(space.providerId, model, effort);
         const avatar = value.avatar === undefined ? DEFAULT_ASSISTANT_AVATAR : readAvatar(value.avatar);
+        const access = value.access === undefined ? {} : await readInitialAccess(accountId, space.providerId, value.access);
         const config = snapshotRunSettingConfig(space.providerId, provider.config ?? {});
         config.planMode = false;
         config.goalMode = false;
@@ -243,7 +313,7 @@ export const assistantsService = {
             if (assistantsRepo.list(accountId).length >= 200) throw new Error("This account has reached the assistant limit");
             assistantsRepo.create({ id, accountId, teamId, name, instructions, description: text(value.description, "Description", 1000, true),
                 spaceId: space.id, providerId: space.providerId, mode: "work", model, effort, workspaceId: null, avatar: JSON.stringify(avatar),
-                settings: JSON.stringify({ model, config, requiredIntegrations }), spaceSnapshot: JSON.stringify({ id: space.id, accountId, name: space.name, providerId: space.providerId, mode: space.mode, systemPrompt: space.systemPrompt }),
+                settings: JSON.stringify({ model, config, requiredIntegrations, ...access }), spaceSnapshot: JSON.stringify({ id: space.id, accountId, name: space.name, providerId: space.providerId, mode: space.mode, systemPrompt: space.systemPrompt }),
             });
             if (!importId) assistantsRepo.createWelcome(id, value.profileSetup ? JSON.stringify({
                 header: "Set up your assistant", question: `Hi, I’m ${name}. What would you like me to help with?`,
@@ -255,11 +325,19 @@ export const assistantsService = {
     },
     async importPackage(input: unknown, assertCurrent: () => void = () => {}): Promise<Assistant> {
         const value = object(input);
-        onlyKeys(value, ["accountId", "teamId", "spaceId", "model", "effort", "requestId", "package"]);
+        onlyKeys(value, ["accountId", "teamId", "spaceId", "model", "effort", "requestId", "package", "access"]);
         const accountId = text(value.accountId, "Account"), requestId = text(value.requestId, "Import request", 100);
         const { profile, requiredIntegrations } = readMatePackage(value.package);
         const id = `mate-import-${createHash("sha256").update(JSON.stringify([accountId, requestId])).digest("hex")}`;
-        return this.create({ ...profile, accountId, teamId: value.teamId, spaceId: value.spaceId, model: value.model, effort: value.effort }, assertCurrent, id, requiredIntegrations);
+        return this.create({ ...profile, accountId, teamId: value.teamId, spaceId: value.spaceId, model: value.model, effort: value.effort, access: value.access }, assertCurrent, id, requiredIntegrations);
+    },
+    async creationCatalog(accountId: string, spaceId: string): Promise<AssistantCreationCatalog> {
+        const space = await requireMateSpace(text(accountId, "Account"), spaceId);
+        const [skills, tools] = await Promise.all([
+            assistantSkillCatalog(space.accountId, space.providerId),
+            listMateTools(space.providerId).catch(() => null),
+        ]);
+        return { skills: [...skills.entries.values()].map(entry => entry.skill), tools };
     },
     async updateProfile(input: unknown, assertCurrent: () => void = () => {}): Promise<Assistant> {
         const value = object(input);
@@ -289,8 +367,7 @@ export const assistantsService = {
         const expectedSkills = skillChange ? readSkillIds(skillChange.expectedIds) : undefined;
         const skills = skillChange ? readSkillIds(skillChange.ids) : undefined;
         const addedIds = skills?.filter(id => !expectedSkills!.includes(id)) ?? [];
-        const catalog = addedIds.length ? (await assistantSkillCatalog(accountId, mate.providerId)).entries : undefined;
-        if (addedIds.some(id => !catalog?.has(id))) throw new Error("A selected skill is unavailable. Refresh the skill list.");
+        const addedSkills = addedIds.length ? await resolveMateSkills(accountId, mate.providerId, addedIds) : [];
         assertCurrent();
         return assistantsRepo.transaction(() => {
             assertRecordAvailable(recordKey("assistant", id, accountId));
@@ -320,9 +397,9 @@ export const assistantsService = {
                 const effort = needsModelChange ? modelChange.effort : assistant.effort;
                 const config = { ...assistant.conversationSettings.config, ...(needsPermissionChange ? permissionChange.patch : {}) };
                 if (needsModelChange) applyMateEffort(config, assistant.providerId, effort);
-                const retained = new Map(currentSkills.map(skill => [skill.id, skill]));
+                const retained = new Map([...addedSkills, ...currentSkills].map(skill => [skill.id, skill]));
                 execution = { model, effort, conversationSettings: { model, config },
-                    skills: needsSkillChange ? skills.map(id => retained.get(id) ?? catalog!.get(id)!.skill) : assistant.skills,
+                    skills: needsSkillChange ? skills.map(id => retained.get(id)!) : assistant.skills,
                     mcpServers: assistant.mcpServers,
                     integrationIds: assistant.integrationIds, skillPluginIds: assistant.skillPluginIds, requiredIntegrations: assistant.requiredIntegrations,
                     codexApprovalMode: needsPermissionChange ? permissionChange.approvalMode : assistant.codexApprovalMode };
@@ -338,16 +415,10 @@ export const assistantsService = {
     },
     async mcpCatalog(id: string, accountId: string): Promise<AssistantMcpCatalog> {
         const mate = this.requireForWork(id, accountId);
-        const { adapter, listServers } = await mateToolAdapter(mate);
-        const [available, integrations, pluginSkills] = await Promise.all([
-            listServers(), adapter.listMateIntegrations?.() ?? [], matePluginSkillDocuments(adapter).catch(() => []),
-        ]);
+        const catalog = await listMateTools(mate.providerId);
         const latest = this.requireForWork(id, accountId);
-        return { available: available.sort(), selected: latest.mcpServers ?? [], assignedIntegrations: latest.integrationIds ?? [],
-            assignedSkillPlugins: latest.skillPluginIds ?? [], integrations: integrations.map(plugin => {
-                const skills = pluginSkills.filter(entry => entry.integrationId === plugin.id).map(entry => entry.skill);
-                return skills.length ? { ...plugin, skills } : plugin;
-            }) };
+        return { ...catalog, selected: latest.mcpServers ?? [], assignedIntegrations: latest.integrationIds ?? [],
+            assignedSkillPlugins: latest.skillPluginIds ?? [] };
     },
     async setMcpServers(input: unknown, assertCurrent: () => void): Promise<string[]> {
         const value = object(input);
@@ -357,27 +428,12 @@ export const assistantsService = {
         const mate = this.requireForWork(id, accountId);
         const { ids: integrationIds, expectedIds: expectedIntegrationIds } = readIntegrationChange(value.integrationChange) ?? {};
         const { ids: skillPluginIds, expectedIds: expectedSkillPluginIds } = readIntegrationChange(value.skillPluginChange) ?? {};
-        if ([...(integrationIds ?? []), ...(skillPluginIds ?? [])].some(key => assistantIntegrationProvider(key) !== mate.providerId)) {
-            throw new Error("This Mate’s provider does not support that integration.");
-        }
-        const added = servers.filter(server => !expected.includes(server));
-        const newIntegrations = integrationIds?.filter(key => !expectedIntegrationIds?.includes(key)) ?? [];
-        const newSkillPlugins = skillPluginIds?.filter(key => !expectedSkillPluginIds?.includes(key)) ?? [];
-        if (added.length || newIntegrations.length || newSkillPlugins.length) {
-            const { adapter, listServers } = await mateToolAdapter(mate);
-            const [available, integrations, pluginSkills] = await Promise.all([
-                added.length ? listServers() : Promise.resolve<string[]>([]),
-                newIntegrations.length ? adapter.listMateIntegrations?.() ?? [] : [],
-                newSkillPlugins.length ? matePluginSkillDocuments(adapter, newSkillPlugins) : [],
-            ]);
-            if (added.some(server => !available.includes(server))) throw new Error("A selected MCP server is unavailable. Refresh the server list.");
-            if (newIntegrations.some(key => !integrations.some(row => row.id === key && row.status === "connected"))) {
-                throw new Error("Connect the selected integration in Plugins before assigning it to this Mate.");
-            }
-            if (newSkillPlugins.some(key => !pluginSkills.some(entry => entry.integrationId === key))) {
-                throw new Error("The selected plugin has no available skills. Refresh the plugin list.");
-            }
-        }
+        requireIntegrationProvider(mate.providerId, [...(integrationIds ?? []), ...(skillPluginIds ?? [])]);
+        await validateAvailableTools(mate.providerId, {
+            servers: servers.filter(server => !expected.includes(server)),
+            integrations: integrationIds?.filter(key => !expectedIntegrationIds?.includes(key)) ?? [],
+            skillPlugins: skillPluginIds?.filter(key => !expectedSkillPluginIds?.includes(key)) ?? [],
+        });
         assertCurrent();
         return assistantsRepo.transaction(() => {
             assertRecordAvailable(recordKey("assistant", id, accountId));

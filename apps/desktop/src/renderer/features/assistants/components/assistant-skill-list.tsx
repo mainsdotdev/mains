@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { AssistantSkill } from "@mains/contracts/assistants";
-import { Button } from "@/components/ui";
+import { Button, Select } from "@/components/ui";
 import { Close, Sparkles } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 
@@ -8,9 +8,35 @@ type SkillListProps = {
   skills: AssistantSkill[];
   disabled: boolean;
   onRemove?: (id: string) => void;
+  unavailable?: boolean;
 };
 
-export function AssistantSkillList({ skills, disabled, onRemove, unavailable = false }: SkillListProps & { unavailable?: boolean }) {
+export function AssistantSkillPicker({ choices, loading, disabled, onSelect }: {
+  choices: AssistantSkill[];
+  loading?: boolean;
+  disabled: boolean;
+  onSelect(id: string): void;
+}) {
+  return <Select searchable={choices.length >= 5} size="s" aria-label="Add skills" value="" placeholder="Add from library" searchPlaceholder="Search skills"
+    dropdownMaxHeight={12} disabled={disabled} onChange={id => { if (id) onSelect(id); }}
+    options={choices.map(skill => ({
+      value: skill.id, label: skill.name, description: skill.description,
+      icon: <Sparkles aria-hidden="true" className="mr-1 size-4 shrink-0 text-primary-500" />,
+    }))}
+    emptyMessage={loading ? "Loading skills…" : "No additional skills"} />;
+}
+
+export function AssistantSkillChips({ skills, disabled, onRemove, unavailable = false }: SkillListProps) {
+  return <ul aria-label={unavailable ? "Unavailable skills" : "Selected skills"} className="flex flex-wrap gap-1.5">
+    {skills.map(skill => <li key={skill.id} className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-lg bg-primary-100 py-0.5 pl-2 pr-0.5 text-xs text-primary-700 dark:bg-primary-800 dark:text-primary-300">
+      <span title={skill.name} className="min-w-0 truncate">{skill.name}</span>
+      {onRemove && <Button variant="icon" iconSize="sm" aria-label={`Remove ${skill.name}`} tooltip="Remove skill"
+        disabled={disabled} onClick={() => onRemove(skill.id)}><Close aria-hidden="true" /></Button>}
+    </li>)}
+  </ul>;
+}
+
+export function AssistantSkillList({ skills, disabled, onRemove, unavailable = false }: SkillListProps) {
   const viewport = useRef<HTMLUListElement>(null);
   const [hasOverflow, setHasOverflow] = useState(false);
   const [hasMoreBelow, setHasMoreBelow] = useState(false);

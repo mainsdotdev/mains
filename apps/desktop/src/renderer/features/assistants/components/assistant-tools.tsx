@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
-import { assistantIntegrationName, assistantIntegrationProvider, type Assistant, type AssistantIntegrationId, type AssistantIntegrationOption } from "@mains/contracts/assistants";
+import { assistantIntegrationName, assistantIntegrationProvider, type Assistant, type AssistantIntegrationId, type AssistantIntegrationOption, type AssistantToolCatalog, type AssistantToolSelection } from "@mains/contracts/assistants";
 import { Button, Input, Modal, ModalHeader, Text, Toggle } from "@/components/ui";
 import { Apps, Refresh, Search } from "@/components/ui/icons";
 import { proxiedImageSrc } from "@/lib/proxied-image-src";
@@ -9,8 +9,8 @@ import { AssistantPanelEmptyState, AssistantPanelSection } from "./assistant-pan
 import { AssistantSkillsFields } from "./assistant-skills-fields";
 import { errorText } from "../lib/assistant-ui";
 
-type ToolSelection = { servers: string[]; integrations: AssistantIntegrationId[]; skillPlugins: AssistantIntegrationId[] };
 type PluginSelection = "integrations" | "skillPlugins";
+export const EMPTY_ASSISTANT_TOOLS: AssistantToolSelection = { servers: [], integrations: [], skillPlugins: [] };
 
 const pluginName = (plugin: AssistantIntegrationOption) => plugin.name ?? assistantIntegrationName(plugin.id);
 const pluginStatus = { connected: "Connected", signInRequired: "Sign in required", unavailable: "Unavailable", noTools: "No tools" };
@@ -28,54 +28,21 @@ export function AssistantTools({ assistant, editable }: { assistant: Assistant; 
   const owner = { accountId: assistant.accountId, id: assistant.id };
   const { currentData, error, isFetching, refetch } = useAssistantMcpCatalogQuery(owner, { skip: !editable, refetchOnMountOrArgChange: true });
   const [save, { isLoading }] = useSetAssistantMcpServersMutation();
-  const [draft, setDraft] = useState<{ selected: ToolSelection; expected: ToolSelection }>();
-  const [search, setSearch] = useState("");
-  const [inspectedId, setInspectedId] = useState<AssistantIntegrationId>();
+  const [draft, setDraft] = useState<{ selected: AssistantToolSelection; expected: AssistantToolSelection }>();
   const [failure, setFailure] = useState("");
   const saving = useRef(false);
-  const available = new Set(currentData?.available);
-  const saved: ToolSelection = {
+  const saved: AssistantToolSelection = {
     servers: currentData?.selected ?? assistant.mcpServers ?? [],
     integrations: currentData?.assignedIntegrations ?? assistant.integrationIds ?? [],
     skillPlugins: currentData?.assignedSkillPlugins ?? assistant.skillPluginIds ?? [],
   };
-  const selected = draft?.selected ?? saved;
-  const names = [...new Set([...available, ...saved.servers, ...selected.servers])].sort();
-  const provider = assistant.providerId === "codex" ? "Codex" : "Claude";
-  const required = assistant.requiredIntegrations ?? [];
-  const retainedTools = new Set([...saved.integrations, ...selected.integrations]);
-  const retainedSkills = new Set([...saved.skillPlugins, ...selected.skillPlugins]);
-  const pluginRows = new Map((currentData?.integrations ?? []).map(plugin => [plugin.id, plugin]));
-  for (const id of [...retainedTools, ...retainedSkills]) {
-    if (!pluginRows.has(id) && assistantIntegrationProvider(id) === assistant.providerId) pluginRows.set(id, { id, status: "unavailable", tools: [] });
-  }
-  const hasTools = (plugin: AssistantIntegrationOption) => plugin.status === "connected" || plugin.status === "signInRequired" || retainedTools.has(plugin.id);
-  const hasSkills = (plugin: AssistantIntegrationOption) => !!plugin.skills?.length || retainedSkills.has(plugin.id);
-  const plugins = [...pluginRows.values()]
-    .filter(plugin => hasTools(plugin) || hasSkills(plugin))
-    .sort((a, b) => Number(b.status === "connected") - Number(a.status === "connected") || pluginName(a).localeCompare(pluginName(b)));
-  const visiblePlugins = plugins.filter(plugin => pluginName(plugin).toLowerCase().includes(search.trim().toLowerCase()));
-  const inspected = inspectedId && pluginRows.get(inspectedId);
-  const inspectionHasSkills = inspected && hasSkills(inspected);
-  const inspectionHasTools = inspected && hasTools(inspected);
-  const inspectionLabel = inspectionHasSkills ? (inspectionHasTools ? "skills and tools" : "skills") : "tools";
-  const hiddenRequirements = currentData ? required.filter(id => assistantIntegrationProvider(id) === assistant.providerId &&
-    !plugins.some(plugin => plugin.id === id)) : [];
-
-  function changeSelection(next: ToolSelection) {
+  function changeSelection(update: (selection: AssistantToolSelection) => AssistantToolSelection) {
     setFailure("");
-    const expected = draft?.expected ?? saved;
-    setDraft(JSON.stringify(next) === JSON.stringify(expected) ? undefined : { expected, selected: next });
-  }
-
-  function assignmentToggle(plugin: AssistantIntegrationOption, kind: PluginSelection) {
-    const isSkill = kind === "skillPlugins";
-    const assigned = selected[kind].includes(plugin.id);
-    const available = isSkill ? !!plugin.skills?.length : plugin.status === "connected";
-    return <Toggle aria-label={`Assign ${pluginName(plugin)}${isSkill ? " skills" : ""}`} enabled={assigned} size="sm"
-      disabled={!editable || isLoading || (!available && !assigned)} onChange={checked => changeSelection({ ...selected,
-        [kind]: checked ? [...selected[kind], plugin.id].sort() : selected[kind].filter(id => id !== plugin.id),
-      })} />;
+    setDraft(current => {
+      const expected = current?.expected ?? saved;
+      const next = update(current?.selected ?? saved);
+      return JSON.stringify(next) === JSON.stringify(expected) ? undefined : { expected, selected: next };
+    });
   }
 
   async function submit() {
@@ -106,32 +73,98 @@ export function AssistantTools({ assistant, editable }: { assistant: Assistant; 
     <Button variant="primary" isLoading={isLoading} onClick={() => void submit()}>Save</Button>
   </div>;
 
-  return <AssistantPanelSection footer={!inspected && actions}>
-    <AssistantSkillsFields assistant={assistant} canManage={editable} disabled={isLoading} />
+  return <AssistantToolFields catalog={currentData} providerId={assistant.providerId} editable={editable}
+    required={assistant.requiredIntegrations} saved={saved} selected={draft?.selected ?? saved} onChange={changeSelection}
+    error={error} isFetching={isFetching} isLoading={isLoading} onRefresh={() => void refetch()}
+    onManagePlugins={() => navigate(`/plugins?provider=${assistant.providerId}`)} actions={actions}
+    renderLayout={(fields, footer) => <AssistantPanelSection footer={footer}>
+      <AssistantSkillsFields assistant={assistant} canManage={editable} disabled={isLoading} />
+      {fields}
+    </AssistantPanelSection>} />;
+}
+
+export function AssistantToolFields({
+  catalog, providerId, selected, onChange, onRefresh, onManagePlugins, error, isFetching, isLoading,
+  editable = true, showManagePluginsInHeader = true, required = [], saved = EMPTY_ASSISTANT_TOOLS, actions, renderLayout,
+}: {
+  catalog?: AssistantToolCatalog;
+  providerId: string;
+  selected: AssistantToolSelection;
+  onChange(update: (selection: AssistantToolSelection) => AssistantToolSelection): void;
+  onRefresh(): void;
+  onManagePlugins?: () => void;
+  showManagePluginsInHeader?: boolean;
+  error?: unknown;
+  isFetching?: boolean;
+  isLoading?: boolean;
+  editable?: boolean;
+  required?: AssistantIntegrationId[];
+  saved?: AssistantToolSelection;
+  actions?: ReactNode;
+  renderLayout?: (fields: ReactNode, footer: ReactNode) => ReactNode;
+}) {
+  const [search, setSearch] = useState("");
+  const [inspectedId, setInspectedId] = useState<AssistantIntegrationId>();
+  const available = new Set(catalog?.available);
+  const names = [...new Set([...available, ...saved.servers, ...selected.servers])].sort();
+  const provider = providerId === "codex" ? "Codex" : "Claude";
+  const retainedTools = new Set([...saved.integrations, ...selected.integrations]);
+  const retainedSkills = new Set([...saved.skillPlugins, ...selected.skillPlugins]);
+  const pluginRows = new Map((catalog?.integrations ?? []).map(plugin => [plugin.id, plugin]));
+  for (const id of [...retainedTools, ...retainedSkills]) {
+    if (!pluginRows.has(id) && assistantIntegrationProvider(id) === providerId) pluginRows.set(id, { id, status: "unavailable", tools: [] });
+  }
+  const hasTools = (plugin: AssistantIntegrationOption) => plugin.status === "connected" || plugin.status === "signInRequired" || retainedTools.has(plugin.id);
+  const hasSkills = (plugin: AssistantIntegrationOption) => !!plugin.skills?.length || retainedSkills.has(plugin.id);
+  const plugins = [...pluginRows.values()]
+    .filter(plugin => hasTools(plugin) || hasSkills(plugin))
+    .sort((a, b) => Number(b.status === "connected") - Number(a.status === "connected") || pluginName(a).localeCompare(pluginName(b)));
+  const visiblePlugins = plugins.filter(plugin => pluginName(plugin).toLowerCase().includes(search.trim().toLowerCase()));
+  const emptyPlugins = !!catalog && !plugins.length;
+  const managePlugins = onManagePlugins && <Button variant="secondary" disabled={isLoading} onClick={onManagePlugins}>Manage plugins</Button>;
+  const inspected = inspectedId && pluginRows.get(inspectedId);
+  const inspectionHasSkills = inspected && hasSkills(inspected);
+  const inspectionHasTools = inspected && hasTools(inspected);
+  const inspectionLabel = inspectionHasSkills ? (inspectionHasTools ? "skills and tools" : "skills") : "tools";
+  const hiddenRequirements = catalog ? required.filter(id => assistantIntegrationProvider(id) === providerId &&
+    !plugins.some(plugin => plugin.id === id)) : [];
+
+  function assignmentToggle(plugin: AssistantIntegrationOption, kind: PluginSelection) {
+    const isSkill = kind === "skillPlugins";
+    const assigned = selected[kind].includes(plugin.id);
+    const available = isSkill ? !!plugin.skills?.length : plugin.status === "connected";
+    return <Toggle aria-label={`Assign ${pluginName(plugin)}${isSkill ? " skills" : ""}`} enabled={assigned} size="sm"
+      disabled={!editable || isLoading || (!available && !assigned)} onChange={() => onChange(current => ({
+        ...current,
+        [kind]: current[kind].includes(plugin.id)
+          ? current[kind].filter(id => id !== plugin.id)
+          : [...current[kind], plugin.id].sort(),
+      }))} />;
+  }
+
+  const fields = <>
     <section aria-label="Plugins" className="space-y-3">
       <div className="flex min-h-8 items-center justify-between gap-2">
         <Text as="h3" weight="medium">Plugins</Text>
         {editable && <div className="flex items-center gap-2">
-          <Button variant="secondary" onClick={() => navigate(`/plugins?provider=${assistant.providerId}`)}>
-            Manage plugins
-          </Button>
-          <Button variant="icon" iconSize="sm" aria-label="Refresh tools" tooltip="Refresh tools" disabled={isLoading || isFetching} onClick={() => void refetch()}>
+          {showManagePluginsInHeader && !emptyPlugins && managePlugins}
+          <Button variant="icon" iconSize="sm" aria-label="Refresh tools" tooltip="Refresh tools" disabled={isLoading || isFetching} onClick={onRefresh}>
             <Refresh aria-hidden="true" className="size-4" />
           </Button>
         </div>}
       </div>
-      {editable && isFetching && !currentData && <p role="status" className="text-sm text-primary-500">Checking available tools…</p>}
+      {editable && isFetching && !catalog && <p role="status" className="text-sm text-primary-500">Checking available tools…</p>}
       {!!error && <div className="flex items-center justify-between gap-3" role="alert">
         <p className="text-sm text-danger">{errorText(error)}</p>
-        <Button variant="ghost" onClick={() => void refetch()}>Retry</Button>
+        <Button variant="ghost" disabled={isLoading || isFetching} onClick={onRefresh}>Retry</Button>
       </div>}
-      {required.filter(id => assistantIntegrationProvider(id) !== assistant.providerId).map(id => <p key={id} className="text-sm text-primary-500">
+      {required.filter(id => assistantIntegrationProvider(id) !== providerId).map(id => <p key={id} className="text-sm text-primary-500">
         The package requests {assistantIntegrationName(id)}. Assign it from a {assistantIntegrationProvider(id) === "codex" ? "Codex" : "Claude"} Mate.
       </p>)}
       {hiddenRequirements.map(id => <p key={id} className="text-sm text-primary-500">
         The Mate package requests {pluginRows.get(id)?.name ?? assistantIntegrationName(id)}. Check its availability in Plugins.
       </p>)}
-      {(plugins.length > 6 || search) && <div className="relative">
+      {!emptyPlugins && (plugins.length > 6 || search) && <div className="relative">
         <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-primary-500" />
         <Input aria-label="Search plugins" placeholder="Search plugins" value={search} onChange={event => setSearch(event.target.value)}
           className="bg-primary-200/55 pl-9 dark:bg-primary-800/70" />
@@ -164,20 +197,25 @@ export function AssistantTools({ assistant, editable }: { assistant: Assistant; 
           </div>;
         })}
       </div>}
-      {editable && currentData && !visiblePlugins.length && <AssistantPanelEmptyState>{plugins.length ? "No matching plugins" : `No ${provider} plugins available to assign`}</AssistantPanelEmptyState>}
+      {editable && catalog && !visiblePlugins.length && <AssistantPanelEmptyState>
+        {emptyPlugins ? managePlugins ?? `No ${provider} plugins available to assign` : "No matching plugins"}
+      </AssistantPanelEmptyState>}
     </section>
     <section aria-label="MCP servers" className="space-y-3">
       <Text as="h3" weight="medium">MCP servers</Text>
       {names.length > 0 && <div className="glass-card divide-y divide-primary-200/70 rounded-2xl px-3.5 dark:divide-primary-800/60">
         {names.map(name => <div key={name} className="flex min-h-11 items-center justify-between gap-2">
           <span className="min-w-0 truncate text-sm" title={name}>{name}</span>
-          {editable && currentData && !available.has(name) && <span className="ml-auto text-xs text-primary-500">Unavailable</span>}
+          {editable && catalog && !available.has(name) && <span className="ml-auto text-xs text-primary-500">Unavailable</span>}
           <Toggle aria-label={name} enabled={selected.servers.includes(name)} size="sm"
             disabled={!editable || isLoading || (!available.has(name) && !selected.servers.includes(name))}
-            onChange={checked => changeSelection({ ...selected, servers: checked ? [...selected.servers, name].sort() : selected.servers.filter(server => server !== name) })} />
+            onChange={() => onChange(current => ({
+              ...current,
+              servers: current.servers.includes(name) ? current.servers.filter(server => server !== name) : [...current.servers, name].sort(),
+            }))} />
         </div>)}
       </div>}
-      {editable && currentData && !names.length && <AssistantPanelEmptyState>Configure an MCP server in {provider} to assign it here.</AssistantPanelEmptyState>}
+      {editable && catalog && !names.length && <AssistantPanelEmptyState>Configure an MCP server in {provider} to assign it here.</AssistantPanelEmptyState>}
     </section>
     {!editable && <p className="text-sm text-primary-500">Open an active, set-up Mate to manage its tools.</p>}
     {inspected && <Modal isOpen onClose={() => setInspectedId(undefined)}
@@ -213,5 +251,6 @@ export function AssistantTools({ assistant, editable }: { assistant: Assistant; 
       </div>
       {actions && <div className="shrink-0 border-t border-primary-200/70 px-6 py-3 dark:border-primary-800/60">{actions}</div>}
     </Modal>}
-  </AssistantPanelSection>;
+  </>;
+  return renderLayout ? renderLayout(fields, !inspected && actions) : fields;
 }
