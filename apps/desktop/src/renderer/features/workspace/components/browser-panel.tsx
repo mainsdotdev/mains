@@ -1554,7 +1554,7 @@ export function BrowserPanel({
       className={embedded ? "absolute inset-0 flex min-h-0 flex-col overflow-hidden" : "fixed inset-y-0 right-0 z-(--z-overlay) overflow-hidden transition-[width,transform,opacity] duration-150 ease-out motion-reduce:transition-none"}
       style={{
         width: embedded ? undefined : panelWidth,
-        top: tabsInMainHeader ? "var(--shell-header-height)" : undefined,
+        top: tabsInMainHeader ? "var(--shell-content-top)" : undefined,
         transform: embedded ? undefined : isAnimatedIn ? "translateX(0)" : "translateX(100%)",
         opacity: embedded ? 1 : isAnimatedIn ? 1 : 0,
         display: isOpen ? undefined : "none",
@@ -1602,7 +1602,9 @@ export function BrowserPanel({
 
       {/* The tab strip shares the shell header surface. Browser content starts
           below it. Clip both at the inset content edge, keeping the outer gap clear. */}
-      <div className={embedded ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "absolute inset-1.25 flex min-h-0 flex-col overflow-hidden"}>
+      <div className={embedded
+        ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+        : `absolute inset-x-1.25 bottom-1.25 flex min-h-0 flex-col overflow-hidden ${tabsInMainHeader ? "top-0" : "top-(--shell-header-top)"}`}>
       {!embedded && (tabsInMainHeader && browserTabsHost ? createPortal(tabStrip, browserTabsHost) : tabStrip)}
 
       <div data-browser-content="" className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-primary dark:bg-primary-950">

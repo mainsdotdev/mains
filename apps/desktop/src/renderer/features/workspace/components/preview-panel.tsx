@@ -90,7 +90,7 @@ export function PreviewPanel({ reserveLayoutControls = false, skipCloseAnimation
       onDragStart={() => { void window.api?.browser?.setVisible(false); }}
       onDragEnd={() => { if (preview.activeTab?.kind === "browser") void window.api?.browser?.setVisible(true); }}
       ariaLabel="Resize preview panel" />}
-    <div className="absolute inset-1.25 flex min-h-0 flex-col overflow-hidden">
+    <div className="absolute inset-x-1.25 top-(--shell-header-top) bottom-1.25 flex min-h-0 flex-col overflow-hidden">
       <ShellHeader reserveWindowControls={reserveLayoutControls} paddingLeft={reserveHeaderInset ? headerInsetLeft : undefined}
         onKeyDown={(event) => {
           if (!(event.target as Element).closest('[role="tab"]')) return;

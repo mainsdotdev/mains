@@ -125,7 +125,6 @@ html:not(.app-ready) *::after {
   --nav-rail-width: 3rem;
   --sidebar-width: 18rem;
   --shell-header-height: 2.5rem;
-  /* Match the 1.25-spacing frame inset used by main and preview headers. */
   --shell-header-top: calc(var(--spacing) * 1.25);
   --shell-tab-width: 11rem;
   --shell-tab-min-width: 8rem;
@@ -150,18 +149,31 @@ html:not(.app-ready) *::after {
   z-index: var(--z-modal);
 }
 
-/* The session panel shares the main surface's inset below rectangular tabs. */
-[data-tab-style="rectangular"]:has(main > [data-shell-header] :is([data-tab-strip], [data-assistant-header-track])) {
-  --main-content-header-gap: var(--shell-header-top);
+.app-root {
+  --shell-header-bottom: 0px;
+  --shell-content-top: calc(var(--shell-header-top) + var(--shell-header-height) + var(--shell-header-bottom));
+}
+
+@media (width >= 48rem) {
+  .app-root[data-tab-style="rectangular"] {
+    /* Split one frame inset around the header, including when its tabs are absent. */
+    --shell-header-top: calc(var(--spacing) * 0.625);
+    --shell-header-bottom: var(--shell-header-top);
+  }
+}
+
+@media (width < 48rem) {
+  .app-root[data-tab-style="rectangular"]:has(main > [data-shell-header] :is([data-tab-strip], [data-assistant-header-track])) {
+    --shell-header-bottom: var(--shell-header-top);
+  }
 }
 
 [data-main-content-surface] {
-  margin-block-start: var(--main-content-header-gap, 0px);
+  margin-block-start: var(--shell-header-bottom, 0px);
 }
 
-/* Repeat the frame inset below the preview header to center its tabs. */
-[data-tab-style="rectangular"] [data-shell-header]:has([data-tab-strip], [data-assistant-header-track])
-  + :is(#preview-content, [data-browser-content]) {
+/* Preview headers repeat their top inset below the row. */
+[data-tab-style="rectangular"] [data-shell-header] + :is(#preview-content, [data-browser-content]) {
   margin-block-start: var(--shell-header-top);
 }
 

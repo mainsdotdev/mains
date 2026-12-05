@@ -113,7 +113,7 @@ export function SessionPanel({
       }`}
       style={{
         // Inset the panel from the content's top and right edges by the same gutter.
-        top: `calc(var(--shell-header-top) + var(--shell-header-height) + var(--main-content-header-gap, 0px) + ${SESSION_PANEL_GUTTER} + env(safe-area-inset-top))`,
+        top: `calc(var(--shell-content-top) + ${SESSION_PANEL_GUTTER} + env(safe-area-inset-top))`,
         right: isMobile
           ? "0.8125rem"
           : `calc(${laneOffset} + ${SESSION_PANEL_GUTTER})`,

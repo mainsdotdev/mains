@@ -53,7 +53,7 @@ export function MainContent({
     // Clip the tab corner gutter at the main area's edge as tabs scroll.
     // The collapsed-sidebar inset still leaves room for the leading curve.
     <main
-      className="flex-1 min-w-0 overflow-hidden mx-1.25 my-1.25 flex flex-col"
+      className="flex-1 min-w-0 overflow-hidden mx-1.25 mt-(--shell-header-top) mb-1.25 flex flex-col"
       style={{
         marginLeft,
         marginRight,
@@ -62,7 +62,7 @@ export function MainContent({
         "--tab-leading-corner-opacity": sidebarCollapsed ? 1 : 0,
         // Content margins track the panels as they slide — same duration so the
         // two edges never drift apart mid-animation.
-        transition: `margin ${LAYOUT_PANEL_ANIM_MS}ms ease-out`,
+        transition: `margin-left ${LAYOUT_PANEL_ANIM_MS}ms ease-out, margin-right ${LAYOUT_PANEL_ANIM_MS}ms ease-out`,
       } as CSSProperties}
     >
       {(header || browserTabsInHeader || headerActions) && (

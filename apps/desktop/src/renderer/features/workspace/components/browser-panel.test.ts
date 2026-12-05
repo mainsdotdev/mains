@@ -565,7 +565,7 @@ describe("BrowserPanel browser menu", () => {
       expect(tabs.closest("main")).toBe(chatTab.closest("main"));
       expect(panel.contains(chatTab)).toBe(false);
       expect(panel.contains(tabs)).toBe(false);
-      expect(panel.style.top).toBe("var(--shell-header-height)");
+      expect(panel.style.top).toBe("var(--shell-content-top)");
       expect(chatTab.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(actions.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       // The main header already reserves the layout controls. A second inset
