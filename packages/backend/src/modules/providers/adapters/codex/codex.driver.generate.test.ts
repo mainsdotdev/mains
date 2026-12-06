@@ -31,7 +31,7 @@ describe("Codex isolated one-shot generation", () => {
             const cwd = String(options?.cwd);
             const inputs = argv.flatMap((value, index) => value === "--image" ? [argv[index + 1]] : []);
             expect(inputs.map((file) => path.basename(file))).toEqual([
-                "editor.png", "package.png", "mains.png", "alarm-clock.png", "git-branch.png",
+                "package.png", "mains.png", "alarm-clock.png", "git-branch.png",
             ]);
             expect(inputs.every((file) => path.dirname(file) === cwd && fs.existsSync(file))).toBe(true);
             for (const flag of ["features.image_generation=true", "features.code_mode_host=true", "features.code_mode=false", "features.shell_tool=false"]) {

@@ -5,7 +5,8 @@ const MARK =
 
 // The website's Bridge hero runs many lanes through the mark; at 14-16px one
 // lane through the waist is what stays legible.
-const LANE = "M0 15.5H32";
+const LANE_Y = 15.5;
+const LANE = `M0 ${LANE_Y}H32`;
 
 // A square box with the mark at 85% of its width, like the padding the 24px
 // icons beside it keep; a mark that fills its box reads larger than they do.
@@ -13,8 +14,9 @@ const BOX = 32 / 0.85;
 const VIEW_BOX = `${(32 - BOX) / 2} ${15 - BOX / 2} ${BOX} ${BOX}`;
 // Their 1.5/24 line weight in this box.
 const LINE = (1.5 * BOX) / 24;
+const LANE_CUTOUT = `M${LINE} ${LANE_Y - LINE / 2}H${32 - LINE}v${LINE}H${LINE}Z`;
 
-const SvgComponent = ({ filled: _filled, ...props }: SVGProps<SVGSVGElement> & { filled?: boolean }) => {
+const SvgComponent = ({ filled = false, ...props }: SVGProps<SVGSVGElement> & { filled?: boolean }) => {
   const maskId = useId();
 
   return (
@@ -26,16 +28,20 @@ const SvgComponent = ({ filled: _filled, ...props }: SVGProps<SVGSVGElement> & {
       {...props}
       viewBox={VIEW_BOX}
     >
-      {/* Alpha masking keeps the outline fully opaque for every inherited tint,
-          and keeps the lane inside the mark. Only the inner half of the outline
-          shows, so it is drawn twice as wide as the lane. */}
-      <mask id={maskId} fill="currentColor" style={{ maskType: "alpha" }}>
-        <path d={MARK} />
-      </mask>
-      <g stroke="currentColor" mask={`url(#${maskId})`}>
-        <path strokeWidth={2 * LINE} d={MARK} />
-        <path strokeWidth={LINE} d={LANE} />
-      </g>
+      {filled ? (
+        <path fill="currentColor" fillRule="evenodd" d={`${MARK} ${LANE_CUTOUT}`} />
+      ) : (
+        <>
+          {/* Only the inner half of the outline shows, so it is drawn twice as wide as the lane. */}
+          <mask id={maskId} fill="currentColor" style={{ maskType: "alpha" }}>
+            <path d={MARK} />
+          </mask>
+          <g stroke="currentColor" mask={`url(#${maskId})`}>
+            <path strokeWidth={2 * LINE} d={MARK} />
+            <path strokeWidth={LINE} d={LANE} />
+          </g>
+        </>
+      )}
     </svg>
   );
 };

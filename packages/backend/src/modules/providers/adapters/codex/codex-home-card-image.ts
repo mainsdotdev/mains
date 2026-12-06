@@ -5,7 +5,7 @@ import path from "node:path";
 import { getBackendRuntime } from "../../../../runtime/backend-runtime";
 import { spawnProvider, killProviderProcess } from "../provider-process";
 
-const referenceNames = ["editor.png", "package.png", "mains.png", "alarm-clock.png", "git-branch.png"];
+const referenceNames = ["package.png", "mains.png", "alarm-clock.png", "git-branch.png"];
 const maxNativeImageBytes = 12 * 1024 * 1024;
 const threadIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
 
