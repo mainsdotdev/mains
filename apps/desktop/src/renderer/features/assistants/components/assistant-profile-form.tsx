@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import type {
+  Assistant,
   AssistantAvatar as Avatar,
   AssistantRobotShape,
   AssistantTeam,
@@ -217,6 +218,7 @@ export function AssistantProfileForm({
     sending.current = true;
     wizard.setIsSubmitting(true);
     setFailure("");
+    let result: Assistant;
     try {
       const assignments = {
         ...access.tools,
@@ -227,18 +229,21 @@ export function AssistantProfileForm({
         ...runtime,
         ...(Object.values(assignments).some(ids => ids.length) && { access: assignments }),
       };
-      const result = await (packageDraft ? importPackage({
+      result = await (packageDraft ? importPackage({
         ...target,
         requestId: packageDraft.requestId,
         package: { ...packageDraft.value, profile: { ...packageDraft.value.profile, name: trimmedName, avatar } },
       }) : create({ ...target, name: trimmedName, profileSetup: true, avatar })).unwrap();
-      if (mounted.current) onCreated(result.id, result.teamId);
     } catch (error) {
-      if (mounted.current) setFailure(errorText(error));
-    } finally {
       sending.current = false;
-      if (mounted.current) wizard.setIsSubmitting(false);
+      if (mounted.current) {
+        setFailure(errorText(error));
+        wizard.setIsSubmitting(false);
+      }
+      return;
     }
+    // Keep the completed submission locked until navigation unmounts the wizard.
+    if (mounted.current) onCreated(result.id, result.teamId);
   }
   let modelFailure = "";
   if (!loadingSpaces && !loadingProviders && !isFetching) {

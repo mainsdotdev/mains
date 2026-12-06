@@ -160,6 +160,27 @@ describe("assistant creation", () => {
     expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ name: "Trip planner" }));
   });
 
+  it("allows retrying a failure and keeps a successful submission locked until the wizard closes", async () => {
+    const user = userEvent.setup(), onCreated = vi.fn();
+    mocks.create.mockReturnValueOnce({ unwrap: async () => { throw new Error("Could not create mate."); } });
+    render(<AssistantProfileForm accountId="account" onCreated={onCreated} onClose={vi.fn()} />);
+    await fillProfile(user);
+    await continueSetup(user);
+    await continueSetup(user);
+    const form = screen.getByRole("form", { name: "Create mate" });
+    const submit = within(form).getByRole<HTMLButtonElement>("button", { name: "Create mate" });
+
+    await user.click(submit);
+    expect((await within(form).findByRole("alert")).textContent).toBe("Could not create mate.");
+    expect(submit.disabled).toBe(false);
+
+    await user.click(submit);
+    await waitFor(() => expect(onCreated).toHaveBeenCalledExactlyOnceWith("created-assistant", null));
+    fireEvent.submit(form);
+    expect(mocks.create).toHaveBeenCalledTimes(2);
+    expect(submit.disabled).toBe(true);
+  });
+
   it("offers robot variants and saves the selected preset independently of model settings", async () => {
     const user = userEvent.setup(), created = vi.fn();
     render(<AssistantProfileForm accountId="account" onCreated={created} onClose={vi.fn()} />);

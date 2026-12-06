@@ -1,7 +1,7 @@
 import type { AssistantConversation } from "@mains/contracts/assistants";
-import { AsciiSpinner, Button, Text } from "@/components/ui";
-import { formatAbsoluteDate, formatCompactRelativeDate } from "@/lib/format-date";
+import { AsciiSpinner, Button } from "@/components/ui";
 import { errorText } from "../lib/assistant-ui";
+import { AssistantChatLabel } from "./assistant-chat-label";
 import { AssistantPanelEmptyState, AssistantPanelSection } from "./assistant-panel-section";
 
 export function AssistantChatsPanel({ chats, selectedRunId, error, disabled, onSelect, onRetry }: {
@@ -22,17 +22,10 @@ export function AssistantChatsPanel({ chats, selectedRunId, error, disabled, onS
     {!!chats?.length && <ul aria-label="Mate chats" className="space-y-0.5">
       {chats.map(chat => {
         const active = chat.id === selectedRunId;
-        const title = chat.title?.trim() || chat.goal?.split("\n")[0].trim() || "New conversation";
-        const updatedAt = chat.updatedAt ?? chat.createdAt;
-        const elapsed = formatCompactRelativeDate(updatedAt);
         return <li key={chat.id}>
           <Button variant="bare" fullWidth aria-current={active ? "page" : undefined} onClick={() => onSelect(chat.id)}
             className={`flex min-w-0 items-center justify-between gap-3 rounded-xl px-3 py-2 text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/50 ${active ? "glass-outline-soft glass-outline bg-primary/50 dark:bg-primary/5" : "hover:bg-primary/50 dark:hover:bg-primary/5"}`}>
-            <Text as="span" size="s" weight="medium" className="min-w-0 truncate" title={title}>{title}</Text>
-            {elapsed && <time className="shrink-0 text-xs font-normal whitespace-nowrap text-primary-500 tabular-nums"
-              dateTime={new Date(updatedAt).toISOString()} title={`Last activity: ${formatAbsoluteDate(updatedAt)}`}>
-              {elapsed === "now" ? "just now" : `${elapsed} ago`}
-            </time>}
+            <AssistantChatLabel chat={chat} />
           </Button>
         </li>;
       })}

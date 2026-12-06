@@ -479,6 +479,36 @@ describe("assistant profile and conversation", () => {
     expect(container.querySelector(".assistant-avatar--floating")).toBeTruthy();
   });
 
+  it("closes creation and opens the first Mate's setup when its overview arrives before the response", async () => {
+    const mate = { ...mocks.assistants[0], id: "notion", name: "Notion", description: "", teamId: null };
+    const runId = "assistant-welcome-notion";
+    mocks.assistants = [];
+    let finishCreation!: (assistant: Assistant) => void;
+    const response = new Promise<Assistant>(resolve => { finishCreation = resolve; });
+    createMate.mockReturnValue({ unwrap: () => response });
+    const view = setup("/assistants?new=1");
+    const dialog = screen.getByRole("dialog", { name: "New mate" });
+    const wizard = within(dialog);
+    fireEvent.change(wizard.getByLabelText("Name"), { target: { value: mate.name } });
+    fireEvent.click(wizard.getByRole("button", { name: "Continue" }));
+    fireEvent.click(wizard.getByRole("button", { name: "Continue" }));
+    fireEvent.click(wizard.getByRole("button", { name: "Create mate" }));
+
+    mocks.assistants = [mate];
+    welcomes.push({ assistantId: mate.id, runId, state: "ready", answer: null, wasSkipped: false, error: null, createdAt: new Date(),
+      question: { header: "Set up", question: "How can I help?", options: [], idleMessage: "Ready", profileSetup: { turns: [] } } });
+    view.refresh();
+    expect(screen.getByTestId("location").textContent).toBe("?new=1");
+    expect(screen.queryByTestId("conversation")).toBeNull();
+
+    await act(async () => finishCreation(mate));
+    expect(dialog.isConnected).toBe(false);
+    expect(screen.getByTestId("conversation").textContent).toBe(runId);
+    expect(screen.getByTestId("conversation").getAttribute("data-animate-welcome")).toBe("true");
+    expect(new URLSearchParams(screen.getByTestId("location").textContent ?? "").has("new")).toBe(false);
+    expect(createMate).toHaveBeenCalledOnce();
+  });
+
   it("lists the new mate first, plays its welcome, and opens a revisited setup without replaying it", async () => {
     const mate = { ...mocks.assistants[0], id: "new-mate", name: "Travel planner", description: "" };
     lastReplies.current[mate.id] = "**Found two routes.**\n\nThe train is faster.";
@@ -568,6 +598,73 @@ describe("assistant profile and conversation", () => {
     expect(first.hasAttribute("aria-current")).toBe(false);
     expect(new URLSearchParams(screen.getByTestId("location").textContent ?? "").get("tab")).toBe("chats");
     expect(Object.values(store.getState().assistants.views)[0].activeRunId).toBe("second");
+  });
+
+  it("previews the hovered Mate's chats without changing focus and keeps the menu open across the gap", () => {
+    vi.useFakeTimers();
+    try {
+      setup();
+      const sidebar = within(screen.getByRole("navigation", { name: "Mates" }));
+      const website = sidebar.getByRole("button", { name: /^Website\s*Own the website$/ });
+      const send = screen.getByRole("button", { name: "Send draft" });
+      send.focus();
+
+      fireEvent.pointerOver(website, { pointerType: "mouse" });
+      expect(screen.queryByRole("menu", { name: "Chats for Website" })).toBeNull();
+      act(() => vi.advanceTimersByTime(250));
+      const menu = screen.getByRole("menu", { name: "Chats for Website" });
+      expect(document.activeElement).toBe(send);
+      expect(screen.getByTestId("conversation").textContent).toBe("first");
+      expect(within(menu).queryByRole("menuitemradio", { name: /First release/ })).toBeNull();
+      expect(within(menu).getByRole("menuitemradio", { name: /Website announcement/ }).querySelector("time")).toBeTruthy();
+
+      fireEvent.pointerOut(website, { pointerType: "mouse" });
+      act(() => vi.advanceTimersByTime(80));
+      fireEvent.mouseOver(menu);
+      act(() => vi.advanceTimersByTime(250));
+      expect(screen.getByRole("menu", { name: "Chats for Website" })).toBe(menu);
+
+      fireEvent.mouseOut(menu);
+      act(() => vi.advanceTimersByTime(250));
+      expect(screen.queryByRole("menu", { name: "Chats for Website" })).toBeNull();
+
+      fireEvent.pointerOver(website, { pointerType: "mouse" });
+      act(() => vi.advanceTimersByTime(250));
+      fireEvent.click(within(screen.getByRole("menu", { name: "Chats for Website" }))
+        .getByRole("menuitemradio", { name: /Website announcement/ }));
+      expect(screen.getByTestId("conversation").textContent).toBe("website-first");
+      expect(screen.queryByRole("menu", { name: "Chats for Website" })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens the chat menu by keyboard and uses it to switch chats or start a fresh task", async () => {
+    mocks.assistants[0].pinnedAt = new Date();
+    setup("/assistants?assistant=release&run=first&tab=chats");
+    const sidebar = within(screen.getByRole("navigation", { name: "Mates" }));
+    const trigger = sidebar.getByRole("button", { name: "Chats for Release" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    const menu = screen.getByRole("menu", { name: "Chats for Release" });
+    expect(trigger.getAttribute("aria-controls")).toBe(menu.id);
+    expect(within(menu).getByRole("menuitemradio", { name: /First release/, checked: true })).toBeTruthy();
+    const newTask = within(menu).getByRole("menuitem", { name: "New task" });
+    expect(document.activeElement).toBe(newTask);
+    fireEvent.keyDown(newTask, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "Chats for Release" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    const reopened = within(screen.getByRole("menu", { name: "Chats for Release" }));
+    fireEvent.click(reopened.getByRole("menuitemradio", { name: /Second release/ }));
+    expect(screen.getByTestId("conversation").textContent).toBe("second");
+    expect(screen.getByRole("tabpanel", { name: "Chats" })).toBeTruthy();
+
+    fireEvent.click(trigger);
+    fireEvent.click(within(screen.getByRole("menu", { name: "Chats for Release" })).getByRole("menuitem", { name: "New task" }));
+    expect(screen.getByTestId("conversation").textContent).toBe("draft");
+    expect(within(screen.getByRole("tabpanel", { name: "Chats" })).getByRole("button", { name: /Second release/ })).toBeTruthy();
   });
 
   it("starts a new task from Chats and keeps previous conversations accessible after sending", async () => {

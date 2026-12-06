@@ -35,6 +35,14 @@ const MENU_SURFACE_CLASSES = {
 } as const;
 
 type DropdownMenuSurface = keyof typeof MENU_SURFACE_CLASSES;
+type DropdownMenuOrigin = "top-left" | "top-right" | "bottom-left" | "bottom-right" | "right" | "auto";
+type MenuSideAnchor = Pick<DOMRect, "top" | "right" | "left">;
+type MenuPoint = {
+  x: number;
+  y: number;
+  /** Top edge of the trigger, used when the menu needs to open upward. */
+  anchorTop?: number;
+};
 
 function clampToViewport(value: number, size: number, viewportSize: number) {
   return Math.max(
@@ -44,7 +52,7 @@ function clampToViewport(value: number, size: number, viewportSize: number) {
 }
 
 function placeSubmenu(
-  anchor: Pick<DOMRect, "top" | "right" | "left">,
+  anchor: MenuSideAnchor,
   size: { width: number; height: number; insetTop: number },
   viewport: { width: number; height: number },
 ) {
@@ -62,6 +70,30 @@ function placeSubmenu(
     top: clampToViewport(anchor.top - size.insetTop, size.height, viewport.height),
     left: clampToViewport(desiredLeft, size.width, viewport.width),
     transformOrigin: opensRight ? "top left" : "top right",
+  };
+}
+
+function placeDropdown(
+  position: MenuPoint,
+  size: { width: number; height: number; placementHeight: number },
+  viewport: { width: number; height: number },
+  origin: DropdownMenuOrigin,
+  openUpward: boolean,
+) {
+  const spaceBelow = viewport.height - VIEWPORT_PADDING - position.y;
+  const upwardAnchor = position.anchorTop ?? position.y;
+  const spaceAbove = upwardAnchor - VIEWPORT_PADDING;
+  const opensUpward = openUpward || (size.placementHeight > spaceBelow && spaceAbove > spaceBelow);
+  const desiredTop = opensUpward ? upwardAnchor - size.height : position.y;
+  const verticalOrigin = opensUpward ? "bottom" : "top";
+  const horizontalOrigin = origin === "right" || position.x > viewport.width / 2 ? "right" : "left";
+
+  return {
+    left: clampToViewport(position.x, size.width, viewport.width),
+    top: clampToViewport(desiredTop, size.height, viewport.height),
+    transformOrigin: origin === "auto" || origin === "right"
+      ? `${verticalOrigin} ${horizontalOrigin}`
+      : origin.replace("-", " "),
   };
 }
 
@@ -125,13 +157,10 @@ const DropdownContext = createContext<{
 });
 
 interface DropdownMenuBaseProps {
+  id?: string;
   isOpen: boolean;
-  position: {
-    x: number;
-    y: number;
-    /** Top edge of the trigger, used when the menu needs to open upward. */
-    anchorTop?: number;
-  };
+  /** Side anchors prefer the right edge and stay beside the trigger as space allows. */
+  position: MenuPoint | { sideAnchor: MenuSideAnchor };
   onClose: () => void;
   // Optional like its siblings (DropdownMenuSub, DropdownMenuItem): a menu
   // whose every row is conditional can legitimately render none of them.
@@ -140,7 +169,7 @@ interface DropdownMenuBaseProps {
   className?: string;
   surface?: DropdownMenuSurface;
   /** `right` keeps the horizontal animation anchor while allowing upward placement. */
-  origin?: "top-left" | "top-right" | "bottom-left" | "bottom-right" | "right" | "auto";
+  origin?: DropdownMenuOrigin;
   /** `none` lets hover previews preserve the user's current input focus. */
   initialFocus?: "first" | "selected" | "none";
   onMouseEnter?: React.MouseEventHandler<HTMLDivElement>;
@@ -161,6 +190,7 @@ export type DropdownMenuProps = DropdownMenuBaseProps &
   );
 
 export function DropdownMenu({
+  id,
   isOpen,
   position,
   onClose,
@@ -348,46 +378,15 @@ export function DropdownMenu({
   // Keep the previous estimate for the first render. The layout effect above
   // replaces it with the real size before the browser paints.
   const menuHeight = menuSize?.height ?? 125;
-  const spaceBelow = window.innerHeight - viewportPadding - position.y;
-  const upwardAnchor = position.anchorTop ?? position.y;
-  const spaceAbove = upwardAnchor - viewportPadding;
   // Async menus choose their side using the eventual height so loading apps
   // does not flip the menu across its trigger halfway through opening.
   const placementHeight = scrollable
     ? Math.min(maxHeight, window.innerHeight - viewportPadding * 2)
     : menuHeight;
-  const opensUpward = openUpward || (placementHeight > spaceBelow && spaceAbove > spaceBelow);
-  const desiredY = opensUpward ? upwardAnchor - menuHeight : position.y;
-  const adjustedPosition = {
-    x: Math.max(
-      viewportPadding,
-      Math.min(position.x, window.innerWidth - menuWidth - viewportPadding),
-    ),
-    y: Math.max(
-      viewportPadding,
-      Math.min(desiredY, window.innerHeight - menuHeight - viewportPadding),
-    ),
-  };
-
-  const getTransformOrigin = () => {
-    if (origin === "right") return opensUpward ? "bottom right" : "top right";
-    if (origin !== "auto") {
-      const originMap = {
-        "top-left": "top left",
-        "top-right": "top right",
-        "bottom-left": "bottom left",
-        "bottom-right": "bottom right",
-      };
-      return originMap[origin];
-    }
-
-    const isRight = position.x > window.innerWidth / 2;
-
-    if (opensUpward && isRight) return "bottom right";
-    if (opensUpward) return "bottom left";
-    if (isRight) return "top right";
-    return "top left";
-  };
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  const placement = "sideAnchor" in position
+    ? placeSubmenu(position.sideAnchor, { width: menuWidth, height: menuHeight, insetTop: 0 }, viewport)
+    : placeDropdown(position, { width: menuWidth, height: menuHeight, placementHeight }, viewport, origin, openUpward);
 
   const scrollArrow = (direction: "up" | "down") => (
     <div className={cn("pointer-events-none absolute inset-x-0 z-10 flex h-5 items-center justify-center", direction === "up" ? "top-0" : "bottom-0")}>
@@ -420,6 +419,7 @@ export function DropdownMenu({
     <DropdownContext.Provider value={{ surface, registerSubmenu, unregisterSubmenu }}>
       <div
         ref={menuRef}
+        id={id}
         role="menu"
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
@@ -433,15 +433,13 @@ export function DropdownMenu({
           className,
         )}
         style={{
-          left: adjustedPosition.x,
-          top: adjustedPosition.y,
+          ...placement,
           minWidth: scrollable ? Math.min(minWidth, window.innerWidth - viewportPadding * 2) : minWidth,
           ...(scrollable ? {
             height: menuSize?.height,
             maxHeight: Math.min(maxHeight, window.innerHeight - viewportPadding * 2),
             maxWidth: window.innerWidth - viewportPadding * 2,
           } : {}),
-          transformOrigin: getTransformOrigin(),
         }}
       >
         {scrollable ? (

@@ -9,9 +9,8 @@ import {
 } from "react";
 import { useParams } from "react-router-dom";
 import type { ModeId } from "@mains/contracts/modes";
-import { Select, Text } from "@/components/ui";
+import { Text } from "@/components/ui";
 import { Chat } from "@/components/ui/icons";
-import { chatLabel } from "@/components/layout/sidebar/chat-item";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import {
   useGetRunByIdQuery,
@@ -56,7 +55,7 @@ const EMPTY_TURNS: RunTurn[] = [];
 const runVariant = (run: Pick<Run, "providerId">, fallback: ProviderVariant) =>
   getProviderVariantById(run.providerId)?.variant ?? fallback;
 
-/** Read-only transcript and workspace conversation picker in the shared chat layout. */
+/** Read-only transcript for a synced conversation in the shared chat layout. */
 export function ReplicaWorkspaceView({
   initialRun,
   workspace,
@@ -236,18 +235,6 @@ export function ReplicaWorkspaceView({
           {visibleRun && (
             <div className="content-inset">
               <div className={CONTENT_COLUMN_GUTTER}>
-                {workspaceRuns.length > 1 && activeRunId && (
-                  <div className="max-w-xs pb-2">
-                    <Select
-                      aria-label="Workspace conversations"
-                      value={activeRunId}
-                      options={workspaceRuns.map((row) => ({ value: row.id, label: chatLabel(row) }))}
-                      onChange={(id) => dispatch(setActiveTab(id))}
-                      searchable
-                      size="sm"
-                    />
-                  </div>
-                )}
                 {isReplicaLive(visibleRun, owner) && (
                   <TodoSummaryBar
                     events={transcript.runEvents[visibleRun.id] ?? []}

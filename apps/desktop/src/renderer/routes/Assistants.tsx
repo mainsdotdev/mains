@@ -103,10 +103,11 @@ function AssistantConversations({ accountId, backendId }: { accountId: string; b
     if (archiveSucceeded && archiveRequest?.archived && archiveRequest.id !== selectedId) resetArchive();
   }, [archiveRequest, archiveSucceeded, resetArchive, selectedId]);
   useEffect(() => {
-    if (!overview) return;
+    // A refresh can see the new Mate before the wizard has handled the create response.
+    if (!overview || creating) return;
     if (!selectedId) {
       if (!emptyRequested && firstActiveMate) {
-        setParams(creating ? { assistant: firstActiveMate.id, new: "1" } : { assistant: firstActiveMate.id }, { replace: true });
+        setParams({ assistant: firstActiveMate.id }, { replace: true });
       }
     } else if (setupWelcome && requestedRun !== setupWelcome.runId) {
       setParams(previous => { const next = new URLSearchParams(previous); next.set("run", setupWelcome.runId); return next; }, { replace: true });

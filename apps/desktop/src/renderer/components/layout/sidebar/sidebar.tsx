@@ -338,7 +338,7 @@ export default function Sidebar({ collapsed }: SidebarProps) {
         {isSettingsOpen ? (
           <SettingsView onClose={handleCloseSettings} />
         ) : assistantsRoute ? (
-          <AssistantsSidebar />
+          <AssistantsSidebar hidden={panelHidden} />
         ) : atlasRoute ? (
           <AtlasSidebar />
         ) : showTasksSidebar ? (
