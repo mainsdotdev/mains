@@ -5,7 +5,8 @@ import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { backupFile, createPrivateDirectory, loadOperationsTarget, OperationsError, restoreLocalObjects, sameTarget, sha256, verifyBackupFiles, type OperationsTarget } from "./operations-lib";
-import { runWrangler, withRemoteBindings } from "./operations";
+import { runWrangler, withRemoteBindings, wranglerAccessToken } from "./operations";
+import { createBackupReader } from "./backup-reader";
 import { backupErrorDetails, backupKeyPair, backupLease, backupPool, backupPublicKey, backupRoot, captureAccount, checkFreshness, downloadSnapshot, listObjects,
   pruneSnapshots, publishSnapshot, r2Request, readBackupKey, RETENTION_DAYS, snapshotIndexes, storeSealed,
   type AutomaticManifest, type ObjectReceipt, type SealedFile } from "./automatic-backup-lib";
@@ -19,6 +20,10 @@ async function destination(target: OperationsTarget) {
   if (!bucket || !/^[a-z0-9-]{3,63}$/.test(bucket) || [target.blobs, target.archive].includes(bucket) || config.staging?.bucket === config.production?.bucket) throw new OperationsError("Backup destination must be separate from live storage and the other environment");
   return bucket as string;
 }
+async function readOnlyBackups(target: OperationsTarget, root: string) {
+  return createBackupReader(target.accountId, await destination(target), root, await wranglerAccessToken(target));
+}
+
 export async function runBackup(target: OperationsTarget, publicKey: string, output: string,
   dependencies = { runWrangler, withRemoteBindings, destination }) {
   const startedAt = new Date().toISOString(), started = performance.now();
@@ -211,18 +216,16 @@ if (import.meta.url === pathToFileURL(resolve(process.argv[1] ?? "")).href) try 
     if (command === "restore-local") await restoreLocal(target, resolve(value("--backup")), value("--output"));
     else if (command === "run") await runBackup(target, await readBackupKey(value("--public-key")), value("--output"));
     else if (command === "check") {
-      const publicKey = await readBackupKey(value("--public-key"));
-      await withRemoteBindings(target, false, async (env) => {
-        const completedAt = await checkFreshness(env.BACKUPS, backupRoot(target, publicKey));
-        console.log(`${target.environment} backup is fresh (completed at ${completedAt}).`);
-      }, await destination(target));
+      const root = backupRoot(target, await readBackupKey(value("--public-key")));
+      const completedAt = await checkFreshness(await readOnlyBackups(target, root), root);
+      console.log(`${target.environment} backup is fresh (completed at ${completedAt}).`);
     } else if (command === "download") {
-      const dir = await createPrivateDirectory(value("--output")), privateKey = await readBackupKey(value("--private-key"));
-      await withRemoteBindings(target, false, async (env) => {
-        const manifest = await downloadSnapshot(env.BACKUPS, value("--index"), target, privateKey, async (path, bytes) => { await backupFile(dir, path, bytes); });
-        await backupFile(dir, "manifest.json", JSON.stringify(manifest));
-        await backupFile(dir, "public-key.pem", backupPublicKey(privateKey));
-      }, await destination(target));
+      const privateKey = await readBackupKey(value("--private-key")), publicKey = backupPublicKey(privateKey);
+      const bucket = await readOnlyBackups(target, backupRoot(target, publicKey));
+      const dir = await createPrivateDirectory(value("--output"));
+      const manifest = await downloadSnapshot(bucket, value("--index"), target, privateKey, async (path, bytes) => { await backupFile(dir, path, bytes); });
+      await backupFile(dir, "manifest.json", JSON.stringify(manifest));
+      await backupFile(dir, "public-key.pem", publicKey);
       console.log("Backup decrypted and checksum-verified into the private local directory. No live data was restored.");
     } else throw new OperationsError("Choose keygen, run, check, download or restore-local");
   }

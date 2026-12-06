@@ -30,16 +30,21 @@ export async function runWrangler(args: string[], target?: OperationsTarget): Pr
   }
 }
 
+export async function wranglerAccessToken(target: OperationsTarget): Promise<string> {
+  const credentials = JSON.parse(await runWrangler(["auth", "token", "--json"], target));
+  if (!["oauth", "api_token"].includes(credentials.type) || typeof credentials.token !== "string" || !credentials.token) throw new OperationsError("Use a Wrangler OAuth or API-token profile for backups");
+  return credentials.token;
+}
+
 /** The token is captured in memory, never printed/persisted or passed on argv.
  * A temporary config exposes only private R2 and read-only operations RPC. */
 export async function withRemoteBindings<T>(target: OperationsTarget, bootstrap: boolean, handle: (env: Record<string, any>) => Promise<T>, backupBucketName?: string): Promise<T> {
-  const credentials = JSON.parse(await runWrangler(["auth", "token", "--json"], target));
-  if (!["oauth", "api_token"].includes(credentials.type) || typeof credentials.token !== "string") throw new OperationsError("Use a Wrangler OAuth or API-token profile for backups");
+  const token = await wranglerAccessToken(target);
   const dir = await mkdtemp(join(tmpdir(), "mains-bridge-operations-"));
   const old = { token: process.env.CLOUDFLARE_API_TOKEN, key: process.env.CLOUDFLARE_API_KEY, email: process.env.CLOUDFLARE_EMAIL, account: process.env.CLOUDFLARE_ACCOUNT_ID };
   let proxy: { dispose(): Promise<void> } | undefined;
   try {
-    process.env.CLOUDFLARE_API_TOKEN = credentials.token;
+    process.env.CLOUDFLARE_API_TOKEN = token;
     process.env.CLOUDFLARE_ACCOUNT_ID = target.accountId;
     delete process.env.CLOUDFLARE_API_KEY; delete process.env.CLOUDFLARE_EMAIL;
     const configPath = join(dir, "wrangler.jsonc");

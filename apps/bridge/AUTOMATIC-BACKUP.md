@@ -254,6 +254,8 @@ npm run backup -- download --environment staging --private-key .wrangler/backup-
 npm run backup -- restore-local --environment staging --backup .wrangler/automatic-backups/staging-download --output .wrangler/automatic-backups/staging-drill
 ```
 
+The freshness check and download read the backup bucket directly through the
+Cloudflare R2 HTTP API using the selected environment's Wrangler credentials.
 Download verifies encrypted and decrypted checksums. The local restore verifies
 private files/paths again, imports the actual D1 SQL using `--local`, recreates
 the hub's SQL rows **before** installing its indexes/triggers (to avoid double
