@@ -10,12 +10,15 @@ import {
 } from "motion/react";
 import { AsciiSpinner, Button } from "@/components/ui";
 import { Mains, Minus } from "@/components/ui/icons";
+import { cn } from "@/lib/cn";
 import type { FloatingChatMode } from "../../../../shared/floating-chat";
 
 const CHAT_BAR_SIZE = 48;
 const CHAT_WIDTH = 540;
 const CHAT_HEIGHT_LIMIT = 672;
 const CHAT_EDGE_INSET = 16;
+const CHAT_BORDER =
+  "before:pointer-events-none before:absolute before:inset-0 before:z-40 before:rounded-[inherit] before:inset-ring-[0.5px] before:inset-ring-primary-950/8 dark:before:inset-ring-primary/10";
 const SURFACE_SPRING = {
   type: "spring" as const,
   stiffness: 500,
@@ -276,6 +279,7 @@ export function FloatingChatOverlay({
   }, [composerHeight, mode, onComposerHeightChange]);
 
   const fullWidth = floatingChatSize("details", stageSize, composerHeight).width;
+  const outlineComposer = mode === "input" && !modeChange.active;
 
   return (
     <LazyMotion features={domAnimation}>
@@ -296,12 +300,13 @@ export function FloatingChatOverlay({
             transformOrigin: "bottom right",
             contain: "layout",
           }}
-          className={
-            `pointer-events-auto absolute bottom-4 right-4 glass-outline before:z-20 text-primary-950 transition-[background-color,border-color,box-shadow] duration-200 motion-reduce:transition-none dark:text-primary-50 ${mode === "icon" || modeChange.active ? "overflow-hidden " : ""}${mode === "icon" ? "cursor-pointer " : ""}` +
-            (mode === "input"
-              ? "border-transparent bg-transparent shadow-none"
-              : " bg-primary-50 dark:bg-primary-900")
-          }
+          className={cn(
+            "pointer-events-auto absolute bottom-4 right-4 text-primary-950 transition-[background-color] duration-200 motion-reduce:transition-none dark:text-primary-50",
+            (mode === "icon" || modeChange.active) && "overflow-hidden",
+            mode === "icon" && "cursor-pointer",
+            mode === "input" ? "bg-transparent" : "bg-primary-50 dark:bg-primary-900",
+            !outlineComposer && CHAT_BORDER,
+          )}
         >
           <m.div
             className="absolute inset-y-0 right-0 flex min-h-0 flex-col"
@@ -348,7 +353,11 @@ export function FloatingChatOverlay({
               {beforeComposer}
               <m.div
                 data-floating-chat-composer=""
-                className="relative bg-primary-50 dark:bg-primary-900"
+                className={cn(
+                  "relative bg-primary-50 dark:bg-primary-900",
+                  mode === "details" && "rounded-t-none!",
+                  outlineComposer && CHAT_BORDER,
+                )}
                 style={{ borderRadius: surfaceRadius }}
               >
                 <m.div

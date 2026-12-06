@@ -207,6 +207,10 @@ const MCP_APP_COMPATIBILITY_BRIDGE = String.raw`
       enumerable: true,
       value: (request) => send("ui/request-display-mode", request ?? {})
     },
+    requestClose: {
+      enumerable: true,
+      value: () => send("mains/request-close", {}, false)
+    },
     setWidgetState: {
       enumerable: true,
       value: (state) => {

@@ -22,7 +22,7 @@ export function AssistantChatsMenu({ id, assistant, anchor, selectedRunId, setup
   const { currentData: chats, error, refetch } = useAssistantConversationsQuery({ accountId: assistant.accountId, id: assistant.id });
   const ActionIcon = setupRunId ? AssistantSteps : Plus;
   return <DropdownMenu id={id} isOpen aria-label={`Chats for ${assistant.name}`} position={{ sideAnchor: anchor }}
-    className="w-72 border border-primary-200/70 shadow-lg dark:border-primary-800" surface="solid" scrollable maxHeight={360} initialFocus={focus ? "first" : "none"}
+    className="w-72 border border-primary-200/60 shadow-lg dark:border-primary-800/80" surface="solid" scrollable maxHeight={360} initialFocus={focus ? "first" : "none"}
     onClose={onClose} onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave}>
     <DropdownMenuItem className={`${itemClass} font-medium text-primary-900 dark:text-primary-100`} onClick={() => onSelect(setupRunId ?? "new")}>
       <ActionIcon aria-hidden="true" className="size-4 shrink-0" />

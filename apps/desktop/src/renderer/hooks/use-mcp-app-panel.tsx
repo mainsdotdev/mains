@@ -9,7 +9,7 @@ import { store } from "@/lib/redux";
 import { appApi } from "@/lib/transport";
 import { BROWSER_PANEL_WIDTH_MIN, BROWSER_PANEL_WIDTH_MAX, clamp, isAssistantsRoute, isWorkspaceRoute } from "@/lib/layout";
 import { setBrowserPanelWidth, setRightPanelOpen, setSessionPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
-import { openPreviewTab, transferPreviewTab } from "@/lib/redux/slices/previewSlice";
+import { closePreviewTab, openPreviewTab, transferPreviewTab } from "@/lib/redux/slices/previewSlice";
 import { openNewRunTab, replaceMcpAppContext, setMcpAppRunId, setPendingRunId, setSelectedCollectionId } from "@/lib/redux/slices/workspaceSlice";
 import { useActiveSpace } from "./use-active-space";
 import { useModeConfig } from "./use-mode-config";
@@ -26,6 +26,7 @@ import { mcpAppContextItems, mcpAppContextState, mcpAppMessageText, normalizeMcp
   type McpAppMessageOptions, type McpAppModelContextState } from "@/features/workspace/lib/mcp-app-context";
 import type { ContextItem } from "@/features/workspace/lib/composer-context";
 import { usePreviewPanel } from "./use-preview-panel";
+import { usePreviewTabLifecycle } from "./use-preview-tab-lifecycle";
 import { createMcpAppLaunch } from "../../shared/mcp-app-lifecycle";
 
 export interface McpAppPanelDocument {
@@ -78,6 +79,7 @@ interface McpAppPanelValue {
   openGlobal: (app: McpAppEntrypoint) => Promise<void>;
   openTool: (result: McpAppToolOpen, automatic?: boolean) => void;
   close: () => void;
+  closeTab: () => Promise<void>;
   toggleExpanded: () => void;
   newChat: () => void;
   registerConversation: (host: McpAppConversationHost) => () => void;
@@ -111,6 +113,7 @@ export function McpAppPanelProvider({ children }: { children: ReactNode }) {
   const { workspaceId } = useWorkspaceData(provider.providerId, mode);
   const { entries } = useMcpAppExtensions();
   const preview = usePreviewPanel();
+  const { prepareClose } = usePreviewTabLifecycle();
   const [panels, setPanels] = useState<Record<string, PanelState>>({});
   const panelsRef = useRef(panels);
   const releaseDocument = useCallback((document: McpAppPanelDocument) => {
@@ -335,6 +338,12 @@ export function McpAppPanelProvider({ children }: { children: ReactNode }) {
   }, []);
   const hidePreview = preview.hide;
   const close = useCallback(() => { launch.invalidate(); setOpening(null); hidePreview(); }, [hidePreview, launch]);
+  const closeTab = useCallback(async (id: string) => {
+    if (!panelsRef.current[id]) return;
+    await prepareClose(id);
+    const panel = panelsRef.current[id];
+    if (panel) dispatch(closePreviewTab({ ownerKey: panel.previewKey, id }));
+  }, [dispatch, prepareClose]);
   useEffect(() => () => { launch.release(); }, [launch]);
   useEffect(() => {
     const ids = new Set(Object.values(groups).flatMap((group) => group.tabs.filter((tab) => tab.kind === "app").map((tab) => tab.id)));
@@ -354,7 +363,8 @@ export function McpAppPanelProvider({ children }: { children: ReactNode }) {
       setChatVisible: (chatVisible: boolean) => update(id, { chatVisible }),
       setChatHost: (chatHost: HTMLDivElement | null) => update(id, { chatHost }),
       sendMessage: (content: unknown, options?: McpAppMessageOptions) => sendMessage(id, content, options),
-      updateModelContext: (value: unknown) => updateModelContext(id, value), newChat: () => newChat(id) };
+      updateModelContext: (value: unknown) => updateModelContext(id, value), newChat: () => newChat(id),
+      closeTab: () => closeTab(id) };
     const isOpen = !!panel && preview.isOpen && activeId === id && panel.previewKey === preview.ownerKey && (isWorkspaceRoute(pathname) || isAssistantsRoute(pathname));
     const ownItems = panel ? (panel.ownerKey === composerKey ? contextItems : contextItemsByKey[panel.ownerKey]) : [];
     return { document: panel?.document ?? null, scope: panel?.scope ?? null, ownerKey: panel?.ownerKey ?? null, runId: panel?.runId,
@@ -367,7 +377,7 @@ export function McpAppPanelProvider({ children }: { children: ReactNode }) {
   }
   return { instances: Object.values(panels).map((panel) => valueFor(panel)), value: valueFor(panels[activeId]) };
 
-  }, [panels, activeId, preview.isOpen, preview.isExpanded, preview.ownerKey, preview.toggleExpanded, pathname, composerKey, contextItems, contextItemsByKey, width, dispatch, update, sendMessage, updateModelContext, newChat, opening, error, openGlobal, openTool, close, registerConversation, attachRun, appContext]);
+  }, [panels, activeId, preview.isOpen, preview.isExpanded, preview.ownerKey, preview.toggleExpanded, pathname, composerKey, contextItems, contextItemsByKey, width, dispatch, update, sendMessage, updateModelContext, newChat, opening, error, openGlobal, openTool, close, closeTab, registerConversation, attachRun, appContext]);
   const compatibilityApp = entries.find((app) => mcpAppPath(app) === pathname) ?? (preview.isOpen ? panels[activeId]?.document.app : undefined);
   return <Context.Provider value={value}>
     <InstancesContext.Provider value={instances}>

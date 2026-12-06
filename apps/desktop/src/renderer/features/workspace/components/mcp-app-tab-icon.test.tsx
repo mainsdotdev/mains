@@ -4,14 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { McpAppEntrypoint } from "@mains/contracts/mcp-apps";
 import type { PluginListResponse } from "@/lib/redux/api/providersApi";
 
-const mocks = vi.hoisted(() => ({ data: undefined as PluginListResponse | undefined, query: vi.fn() }));
+const mocks = vi.hoisted(() => ({ data: undefined as PluginListResponse | undefined, query: vi.fn(), dark: false }));
 vi.mock("@/lib/redux/api/providersApi", () => ({
   useGetProviderInstalledPluginsQuery: (...args: unknown[]) => {
     mocks.query(...args);
     return { currentData: mocks.data };
   },
 }));
-vi.mock("@/hooks/use-is-dark-mode", () => ({ useIsDarkMode: () => false }));
+vi.mock("@/hooks/use-is-dark-mode", () => ({ useIsDarkMode: () => mocks.dark }));
 vi.mock("@/hooks/use-local-image-url", () => ({ useLocalImageUrl: (src?: string) => src }));
 import { McpAppTabIcon } from "./mcp-app-tab-icon";
 
@@ -29,7 +29,7 @@ const inventory: PluginListResponse = {
   marketplaces: [{ name: "catalog", path: "", interface: null, plugins: [plugin] }],
   marketplaceLoadErrors: [], remoteSyncError: null, featuredPluginIds: [],
 };
-beforeEach(() => { mocks.data = inventory; mocks.query.mockClear(); });
+beforeEach(() => { mocks.data = inventory; mocks.query.mockClear(); mocks.dark = false; });
 afterEach(cleanup);
 
 describe("MCP app tab branding", () => {
@@ -51,6 +51,40 @@ describe("MCP app tab branding", () => {
     const { container } = render(<McpAppTabIcon app={{ ...app, icons: [{ src: "tool.svg" }] }} providerId="codex" />);
     expect(container.querySelector("img")?.getAttribute("src")).toBe("tool.svg");
     expect(mocks.query).toHaveBeenCalledWith("codex", { skip: true });
+  });
+
+  it("updates the Canva icon when switching between light and dark themes", () => {
+    const canva = { ...app, tool: "canva.get-video-production-guide", icons: [{ src: "canva.svg" }] };
+    mocks.dark = true;
+    const { container, rerender } = render(<McpAppTabIcon app={canva} providerId="codex" />);
+
+    const filter = container.querySelector("filter");
+    expect(filter).not.toBeNull();
+    expect(container.querySelector("img")?.style.filter).toContain(`#${filter?.id}`);
+    expect(container.querySelector("feFlood")?.getAttribute("flood-color")).toBe("currentColor");
+
+    mocks.dark = false;
+    rerender(<McpAppTabIcon app={canva} providerId="codex" />);
+    expect(container.querySelector("img")?.getAttribute("src")).toBe("canva.svg");
+    expect(container.querySelector("img")?.style.filter).toBe("");
+  });
+
+  it("uses the Canva mark for a catalog icon without SVG metadata in dark mode", () => {
+    const canva = { ...app, tool: "canva.get-video-production-guide", icons: [{ src: "https://example.com/content" }] };
+    mocks.dark = true;
+    const { container } = render(<McpAppTabIcon app={canva} providerId="codex" />);
+
+    expect(container.querySelector('svg[fill="currentColor"] path[fill-rule="evenodd"]')).not.toBeNull();
+    expect(container.querySelector("img")).toBeNull();
+  });
+
+  it("keeps Atlassian's supplied colors in dark mode", () => {
+    const atlassian = { ...app, tool: "atlassian.search", icons: [{ src: "atlassian.svg" }] };
+    mocks.dark = true;
+    const { container } = render(<McpAppTabIcon app={atlassian} providerId="codex" />);
+
+    expect(container.querySelector("img")?.getAttribute("src")).toBe("atlassian.svg");
+    expect(container.querySelector("img")?.style.filter).toBe("");
   });
 
   it("prefers explicit plugin ownership over another plugin with a matching tool namespace", () => {

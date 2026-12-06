@@ -302,7 +302,7 @@ describe("assistant profile and conversation", () => {
     expect(website.getByRole("switch", { name: "github" }).getAttribute("aria-checked")).toBe("false");
   });
 
-  it("keeps mate hover cards closed and opens pinned mate details from the tile", async () => {
+  it("keeps mate hover cards closed and opens pinned mate details from the header", async () => {
     mocks.assistants[1].pinnedAt = new Date(1);
     setup();
     const sidebar = within(screen.getByRole("navigation", { name: "Mates" }));
@@ -322,7 +322,9 @@ describe("assistant profile and conversation", () => {
       vi.useRealTimers();
     }
 
-    fireEvent.click(sidebar.getByRole("button", { name: "About Website" }));
+    expect(sidebar.queryByRole("button", { name: "About Website" })).toBeNull();
+    fireEvent.click(website);
+    fireEvent.click(await screen.findByRole("button", { name: "Website profile" }));
     expect(await screen.findByRole("complementary", { name: "About Website" })).toBeTruthy();
   });
 
@@ -330,6 +332,7 @@ describe("assistant profile and conversation", () => {
     const [release, website] = mocks.assistants;
     release.pinnedAt = null;
     website.pinnedAt = new Date(1);
+    lastReplies.current[release.id] = "The release is ready.";
     mocks.assistants.push({ ...release, id: "retired", name: "Retired", isArchived: true, pinnedAt: new Date(3) });
     setPinned.mockImplementation(({ pinned }: SetAssistantPinned) => ({ unwrap: async () => {
       release.pinnedAt = pinned ? new Date(2) : null;
@@ -339,11 +342,15 @@ describe("assistant profile and conversation", () => {
     const group = within(sidebar.getByRole("region", { name: "Pinned" }));
     const names = () => group.getAllByRole("button", { name: /^Open / }).map(button => button.getAttribute("aria-label"));
     expect(names()).toEqual(["Open Website"]);
+    expect(sidebar.getByText("The release is ready.")).toBeTruthy();
 
     await act(async () => fireEvent.click(sidebar.getByRole("button", { name: "Pin mate Release" })));
     expect(setPinned).toHaveBeenLastCalledWith({ id: "release", accountId: "account", pinned: true });
     refresh();
     expect(names()).toEqual(["Open Release", "Open Website"]);
+    const pinnedRelease = within(group.getByRole("button", { name: "Open Release" }));
+    expect(pinnedRelease.getByText("Release")).toBeTruthy();
+    expect(pinnedRelease.queryByText("The release is ready.")).toBeNull();
     expect(sidebar.queryByRole("region", { name: "Mains" })).toBeNull();
     fireEvent.click(group.getByRole("button", { name: "Open Website" }));
     await waitFor(() => expect(screen.getByTestId("conversation").textContent).toBe("website-first"));
@@ -353,7 +360,9 @@ describe("assistant profile and conversation", () => {
     expect(setPinned).toHaveBeenLastCalledWith({ id: "release", accountId: "account", pinned: false });
     refresh();
     expect(names()).toEqual(["Open Website"]);
-    expect(within(sidebar.getByRole("region", { name: "Mains" })).getByRole("button", { name: "About Release" })).toBeTruthy();
+    const team = within(sidebar.getByRole("region", { name: "Mains" }));
+    expect(team.getByRole("button", { name: "About Release" })).toBeTruthy();
+    expect(team.getByText("The release is ready.")).toBeTruthy();
   });
 
   it("opens a searchable archive from the sidebar and restores a mate from its row", async () => {
@@ -613,6 +622,7 @@ describe("assistant profile and conversation", () => {
       expect(screen.queryByRole("menu", { name: "Chats for Website" })).toBeNull();
       act(() => vi.advanceTimersByTime(250));
       const menu = screen.getByRole("menu", { name: "Chats for Website" });
+      expect(sidebar.queryByRole("button", { name: "Chats for Website" })).toBeNull();
       expect(document.activeElement).toBe(send);
       expect(screen.getByTestId("conversation").textContent).toBe("first");
       expect(within(menu).queryByRole("menuitemradio", { name: /First release/ })).toBeNull();
@@ -643,9 +653,9 @@ describe("assistant profile and conversation", () => {
     mocks.assistants[0].pinnedAt = new Date();
     setup("/assistants?assistant=release&run=first&tab=chats");
     const sidebar = within(screen.getByRole("navigation", { name: "Mates" }));
-    const trigger = sidebar.getByRole("button", { name: "Chats for Release" });
+    const trigger = sidebar.getByRole("button", { name: "Open Release" });
     trigger.focus();
-    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    fireEvent.keyDown(trigger, { key: "ArrowRight" });
     const menu = screen.getByRole("menu", { name: "Chats for Release" });
     expect(trigger.getAttribute("aria-controls")).toBe(menu.id);
     expect(within(menu).getByRole("menuitemradio", { name: /First release/, checked: true })).toBeTruthy();
@@ -655,13 +665,14 @@ describe("assistant profile and conversation", () => {
     expect(screen.queryByRole("menu", { name: "Chats for Release" })).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(trigger));
 
-    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    fireEvent.keyDown(trigger, { key: "ArrowRight" });
     const reopened = within(screen.getByRole("menu", { name: "Chats for Release" }));
     fireEvent.click(reopened.getByRole("menuitemradio", { name: /Second release/ }));
     expect(screen.getByTestId("conversation").textContent).toBe("second");
     expect(screen.getByRole("tabpanel", { name: "Chats" })).toBeTruthy();
 
-    fireEvent.click(trigger);
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    fireEvent.keyDown(trigger, { key: "ArrowRight" });
     fireEvent.click(within(screen.getByRole("menu", { name: "Chats for Release" })).getByRole("menuitem", { name: "New task" }));
     expect(screen.getByTestId("conversation").textContent).toBe("draft");
     expect(within(screen.getByRole("tabpanel", { name: "Chats" })).getByRole("button", { name: /Second release/ })).toBeTruthy();

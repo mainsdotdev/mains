@@ -57,8 +57,12 @@ export function PreviewPanel({ reserveLayoutControls = false, skipCloseAnimation
         if (response.data.ownerKey === ownerKey) dispatch(syncBrowserPreviewTabs({ ownerKey,
           tabs: response.data.tabs.map(browserPreviewTab), activeTabId: response.data.activeTabId }));
       } else {
-        await prepareClose(tab.id);
-        dispatch(closePreviewTab({ ownerKey, id: tab.id }));
+        const app = tab.kind === "app" ? instances.find((instance) => instance.document?.id === tab.id) : undefined;
+        if (app) await app.closeTab();
+        else {
+          await prepareClose(tab.id);
+          dispatch(closePreviewTab({ ownerKey, id: tab.id }));
+        }
       }
     } catch (error) { toast.error(error instanceof Error ? error.message : String(error)); }
     finally { setClosing((ids) => { const next = new Set(ids); next.delete(tab.id); return next; }); }
