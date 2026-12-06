@@ -1,9 +1,11 @@
-import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { OperationsError, sha256, sameTarget, type BackupFile, type OperationsTarget } from "./operations-lib";
 import type { HubSnapshot, HubPage } from "../src/hub-backup";
+import { backupPublicKey, backupRoot, isBackupEnvelope, seal, unseal } from "./backup-encryption";
+export { backupKeyPair, backupPublicKey, backupRoot, seal, unseal } from "./backup-encryption";
 
 const day = 86_400_000;
 const accountRetryDelays = [15_000, 45_000];
@@ -59,43 +61,6 @@ export async function r2Request<T>(operation: string, request: () => Promise<T>,
   }
 }
 
-export function backupKeyPair() {
-  const pair = generateKeyPairSync("x25519");
-  return { publicKey: pair.publicKey.export({ type: "spki", format: "pem" }).toString(), privateKey: pair.privateKey.export({ type: "pkcs8", format: "pem" }).toString() };
-}
-function publicId(pem: string) { return sha256(createPublicKey(pem).export({ type: "spki", format: "der" })); }
-export function backupRoot(target: OperationsTarget, publicKey: string) {
-  return `v1/${target.environment}/${sha256(JSON.stringify([target.accountId, target.worker, target.databaseId, target.blobs, target.archive]))}/${publicId(publicKey)}`;
-}
-/** X25519 + HKDF-SHA256 + AES-256-GCM. The scheduler has ONLY the public key.
- * Environment/object path and the complete header are authenticated as AAD. */
-export function seal(bytes: Uint8Array, publicKey: string, key: string): Buffer {
-  const recipient = createPublicKey(publicKey);
-  if (recipient.asymmetricKeyType !== "x25519") throw new OperationsError("Use an X25519 backup public key");
-  const ephemeral = generateKeyPairSync("x25519"), nonce = randomBytes(12);
-  const header = Buffer.from(JSON.stringify({ version: 1, ephemeral: ephemeral.publicKey.export({ type: "spki", format: "der" }).toString("base64") }));
-  const secret = diffieHellman({ privateKey: ephemeral.privateKey, publicKey: recipient });
-  const aes = hkdfSync("sha256", secret, Buffer.from(sha256(key), "hex"), "mains-bridge-backup:v1", 32);
-  const cipher = createCipheriv("aes-256-gcm", Buffer.from(aes), nonce);
-  cipher.setAAD(Buffer.concat([Buffer.from(key + "\n"), header]));
-  const ciphertext = Buffer.concat([cipher.update(bytes), cipher.final()]), length = Buffer.alloc(4);
-  length.writeUInt32BE(header.length);
-  return Buffer.concat([Buffer.from("MBK1"), length, header, nonce, cipher.getAuthTag(), ciphertext]);
-}
-export function unseal(bytes: Uint8Array, privateKey: string, key: string): Buffer {
-  try {
-    const source = Buffer.from(bytes), length = source.readUInt32BE(4);
-    if (source.subarray(0, 4).toString() !== "MBK1" || length > 1024 || source.length < 8 + length + 28) throw new Error();
-    const header = source.subarray(8, 8 + length), parsed = JSON.parse(header.toString());
-    if (parsed.version !== 1) throw new Error();
-    const secret = diffieHellman({ privateKey: createPrivateKey(privateKey), publicKey: createPublicKey({ key: Buffer.from(parsed.ephemeral, "base64"), type: "spki", format: "der" }) });
-    const aes = hkdfSync("sha256", secret, Buffer.from(sha256(key), "hex"), "mains-bridge-backup:v1", 32);
-    const decipher = createDecipheriv("aes-256-gcm", Buffer.from(aes), source.subarray(8 + length, 20 + length));
-    decipher.setAAD(Buffer.concat([Buffer.from(key + "\n"), header]));
-    decipher.setAuthTag(source.subarray(20 + length, 36 + length));
-    return Buffer.concat([decipher.update(source.subarray(36 + length)), decipher.final()]);
-  } catch { throw new OperationsError("Backup decryption/authentication failed"); }
-}
 async function body(bucket: any, key: string): Promise<Buffer> {
   return r2Request("BACKUPS GET", async () => {
     const object = await bucket.get(key);
@@ -176,7 +141,7 @@ export async function storeSealed(bucket: any, root: string, id: string, publicK
     // A previous process can die between PUT and verification. Only references
     // from a completed snapshot (or this run's read-back) may skip this GET.
     const bytes = await body(bucket, key);
-    if (bytes.length !== proof.size || sha256(bytes) !== proof.sha256) throw new OperationsError("New backup object verification failed");
+    if (!isBackupEnvelope(bytes) || bytes.length !== proof.size || sha256(bytes) !== proof.sha256) throw new OperationsError("New backup object verification failed");
     verified.set(key, proof);
   }
   pool?.set(key, stored);
@@ -324,7 +289,7 @@ export async function pruneSnapshots(bucket: any, root: string, now = Date.now()
 
 export async function downloadSnapshot(bucket: any, indexKey: string, target: OperationsTarget, privateKey: string,
   write: (path: string, bytes: Uint8Array) => Promise<void>): Promise<AutomaticManifest> {
-  const root = backupRoot(target, createPublicKey(privateKey).export({ type: "spki", format: "pem" }).toString());
+  const root = backupRoot(target, backupPublicKey(privateKey));
   if (!indexKey.startsWith(`${root}/snapshots/`)) throw new OperationsError("Backup belongs to another environment or key");
   const index = JSON.parse((await body(bucket, indexKey)).toString()) as SnapshotIndex; validateIndex(index, root);
   const open = async (ref: ObjectReceipt) => {
