@@ -257,6 +257,8 @@ export function createWorkRunAdapter(driver: ProviderDriver): WorkRunAdapter {
     adapter.resetCodexMemories = driver.resetCodexMemories.bind(driver);
   if (driver.listRealtimeVoices)
     adapter.listRealtimeVoices = driver.listRealtimeVoices.bind(driver);
+  if (driver.selectRealtimeVoice)
+    adapter.selectRealtimeVoice = driver.selectRealtimeVoice.bind(driver);
   if (driver.consumeRateLimitResetCredit)
     adapter.consumeRateLimitResetCredit =
       driver.consumeRateLimitResetCredit.bind(driver);

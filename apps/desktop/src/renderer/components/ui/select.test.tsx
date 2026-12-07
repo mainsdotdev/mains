@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useState } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Select from "./select";
@@ -51,6 +51,25 @@ describe("Select", () => {
     fireEvent.click(screen.getByRole("option", { name: "TypeScript" }));
     expect(screen.queryByRole("listbox")).toBeNull();
     expect(screen.getByRole("button", { name: "Topic" }).textContent).toContain("TypeScript");
+  });
+  it("labels groups and moves keyboard focus directly between their options", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<Select aria-label="Topic" value="react" onChange={onChange} options={[
+      { ...options[0], group: "Libraries" },
+      { ...options[1], group: "Languages" },
+      { ...options[2], group: "Languages" },
+    ]} />);
+    const trigger = screen.getByRole("button", { name: "Topic" });
+    await user.click(trigger);
+    const library = within(screen.getByRole("group", { name: "Libraries" })).getByRole("option", { name: "React" });
+    const language = within(screen.getByRole("group", { name: "Languages" })).getByRole("option", { name: "TypeScript" });
+    expect(document.activeElement).toBe(library);
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(language);
+    await user.keyboard("{Enter}");
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("typescript");
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
   it("selects and deselects several options without closing the list", () => {
     render(<Multiple />);

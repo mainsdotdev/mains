@@ -39,6 +39,8 @@ export interface SelectOption<T extends string = string> {
    */
   selectedIcon?: ReactNode;
   description?: string;
+  /** Heading shared by consecutive options in the same group. */
+  group?: string;
 }
 
 /**
@@ -199,6 +201,15 @@ export default function Select<T extends string = string>(
     ...filteredOptions.map((option) => ({ option })),
     ...(canCreate ? [{ create: query.trim() }] : []),
   ];
+  const sections: Array<{ label?: string; startIndex: number; entries: MenuEntry[] }> = [];
+  if (isOpen) {
+    for (const [index, entry] of entries.entries()) {
+      const label = "option" in entry ? entry.option.group : undefined;
+      const previous = sections.at(-1);
+      if (previous && previous.label === label) previous.entries.push(entry);
+      else sections.push({ label, startIndex: index, entries: [entry] });
+    }
+  }
   const entryDisabled = (entry: MenuEntry) =>
     !!limitReached &&
     (!("option" in entry) || !selectedValues.includes(entry.option.value));
@@ -617,73 +628,94 @@ export default function Select<T extends string = string>(
               aria-multiselectable={props.multiple || undefined}
               className="min-h-0 overflow-auto noscrollbar space-y-0.5 p-1"
             >
-              {entries.map((entry, index) => {
-                const option = "option" in entry ? entry.option : undefined;
-                const isSelected =
-                  !!option && selectedValues.includes(option.value);
-                const isActive = activeIndex === index;
-                return (
-                  <Button
-                    ref={(element) => {
-                      optionRefs.current[index] = element;
-                    }}
-                    id={`${listboxId}-option-${index}`}
-                    type="button"
-                    variant="bare"
-                    role="option"
-                    aria-label={option?.labelContent ? option.label : undefined}
-                    aria-selected={isSelected}
-                    tabIndex={-1}
-                    key={option ? `option:${option.value}` : "create"}
-                    onFocus={() => setActiveIndex(index)}
-                    disabled={entryDisabled(entry)}
-                    onClick={() =>
-                      option ? selectOption(option) : createOption()
-                    }
-                    tooltip={
-                      showOptionDescriptionTooltip
-                        ? option?.description
-                        : undefined
-                    }
-                    className={`
-                      flex w-full cursor-pointer items-center px-3 text-left ${OPTION_SIZE[size]}
-                      ${props.multiple ? "gap-2 rounded-lg py-1.5" : "gap-1 rounded-[10px] py-1.5"}
-                      text-primary-900 transition-colors focus:outline-none dark:text-primary
-                      hover:bg-primary-950/5 focus:bg-primary-950/5 dark:hover:bg-primary/5 dark:focus:bg-primary/5
-                      ${isSelected || !props.multiple && isActive ? "bg-primary-950/5 dark:bg-primary/10" : isActive ? "bg-primary-950/5 dark:bg-primary/5" : ""}
-                    `}
-                  >
-                    {option ? (
-                      <>
-                        {props.multiple && (
-                          <CheckboxMark checked={isSelected} />
-                        )}
-                        {option.icon}
-                      </>
-                    ) : (
-                      <Plus
-                        aria-hidden="true"
-                        className="mr-1 size-4 shrink-0"
-                      />
-                    )}
-                    <div className="flex min-w-0 flex-col">
-                      <span className=" truncate">
-                        {option?.labelContent ?? option?.label ??
-                          ("create" in entry ? `Create “${entry.create}”` : "")}
-                      </span>
-                      {option?.description && (
-                        <Text
-                          as="span"
-                          size="xxs"
-                          tone="subtle"
-                          weight="normal"
-                          className="truncate tracking-tight"
-                        >
-                          {option.description}
-                        </Text>
+              {sections.flatMap(({ label, startIndex, entries: sectionEntries }) => {
+                const rows = sectionEntries.map((entry, offset) => {
+                  const index = startIndex + offset;
+                  const option = "option" in entry ? entry.option : undefined;
+                  const isSelected =
+                    !!option && selectedValues.includes(option.value);
+                  const isActive = activeIndex === index;
+                  return (
+                    <Button
+                      ref={(element) => {
+                        optionRefs.current[index] = element;
+                      }}
+                      id={`${listboxId}-option-${index}`}
+                      type="button"
+                      variant="bare"
+                      role="option"
+                      aria-label={option?.labelContent ? option.label : undefined}
+                      aria-selected={isSelected}
+                      tabIndex={-1}
+                      key={option ? `option:${option.value}` : "create"}
+                      onFocus={() => setActiveIndex(index)}
+                      disabled={entryDisabled(entry)}
+                      onClick={() =>
+                        option ? selectOption(option) : createOption()
+                      }
+                      tooltip={
+                        showOptionDescriptionTooltip
+                          ? option?.description
+                          : undefined
+                      }
+                      className={`
+                        flex w-full cursor-pointer items-center px-3 text-left ${OPTION_SIZE[size]}
+                        ${props.multiple ? "gap-2 rounded-lg py-1.5" : "gap-1 rounded-[10px] py-1.5"}
+                        text-primary-900 transition-colors focus:outline-none dark:text-primary
+                        hover:bg-primary-950/5 focus:bg-primary-950/5 dark:hover:bg-primary/5 dark:focus:bg-primary/5
+                        ${isSelected || !props.multiple && isActive ? "bg-primary-950/5 dark:bg-primary/10" : isActive ? "bg-primary-950/5 dark:bg-primary/5" : ""}
+                      `}
+                    >
+                      {option ? (
+                        <>
+                          {props.multiple && (
+                            <CheckboxMark checked={isSelected} />
+                          )}
+                          {option.icon}
+                        </>
+                      ) : (
+                        <Plus
+                          aria-hidden="true"
+                          className="mr-1 size-4 shrink-0"
+                        />
                       )}
+                      <div className="flex min-w-0 flex-col">
+                        <span className=" truncate">
+                          {option?.labelContent ?? option?.label ??
+                            ("create" in entry ? `Create “${entry.create}”` : "")}
+                        </span>
+                        {option?.description && (
+                          <Text
+                            as="span"
+                            size="xxs"
+                            tone="subtle"
+                            weight="normal"
+                            className="truncate tracking-tight"
+                          >
+                            {option.description}
+                          </Text>
+                        )}
+                      </div>
+                    </Button>
+                  );
+                });
+                if (!label) return rows;
+                return (
+                  <div key={`group:${startIndex}`} role="group" aria-label={label} className="px-1 pb-2 pt-1">
+                    <Text
+                      as="div"
+                      size="xxs"
+                      tone="subtle"
+                      weight="semibold"
+                      aria-hidden="true"
+                      className="px-1.5 pb-1.5 uppercase tracking-wide"
+                    >
+                      {label}
+                    </Text>
+                    <div role="presentation" className="space-y-0.5 rounded-xl bg-primary-100/75 p-0.5 ring-1 ring-inset ring-primary-950/10 dark:bg-primary-950/45 dark:ring-primary/10">
+                      {rows}
                     </div>
-                  </Button>
+                  </div>
                 );
               })}
               {!entries.length && (

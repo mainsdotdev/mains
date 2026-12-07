@@ -2,6 +2,7 @@ import { codexPermissionValue, codexPermissionPatch, codexPermissionBlockReason 
 import { codexPermissionOptions } from "@/lib/codex-permission-options";
 import { useEffect, useState } from "react";
 import { appEvents } from "@/lib/transport";
+import { getTransport } from "@/lib/transport/registry";
 import { Alert, Button, FullAccessConfirmationModal, Select, Text, Toggle, toast } from "@/components/ui";
 import {
   SettingsSection,
@@ -14,6 +15,7 @@ import {
   useGetProviderAccountInfoQuery,
   useConsumeProviderRateLimitResetCreditMutation,
   useGetProviderRealtimeVoicesQuery,
+  useSelectProviderRealtimeVoiceMutation,
   useGetCodexPermissionsQuery,
   useGetCodexMemorySettingsQuery,
   useSetCodexMemorySettingMutation,
@@ -226,6 +228,18 @@ export default function CodexSettings() {
     skip: !provider?.isEnabled,
     refetchOnMountOrArgChange: true,
   });
+  const [selectVoice, { isLoading: selectingVoice }] = useSelectProviderRealtimeVoiceMutation();
+  const saveVoice = async (voice: string): Promise<boolean> => {
+    if (!provider?.isEnabled || selectingVoice) return false;
+    const transport = getTransport();
+    try {
+      await selectVoice({ id: PROVIDER_IDS.codex, voice }).unwrap();
+      return transport === getTransport();
+    } catch (error) {
+      if (transport === getTransport()) toast.error(extractErrorMessage(error, "Could not save the Codex voice."));
+      return false;
+    }
+  };
   const { data: rateLimits, isLoading: isLoadingRateLimits } =
     useGetProviderRateLimitsQuery(PROVIDER_IDS.codex, {
       pollingInterval: 60000,
@@ -433,8 +447,9 @@ export default function CodexSettings() {
         catalog={voices.data}
         loading={voices.isFetching}
         error={voices.error}
-        updating={updating}
+        updating={updating || selectingVoice}
         onUpdate={updateConfig}
+        onSelectVoice={saveVoice}
         onRetry={() => { void voices.refetch(); }}
       />
 

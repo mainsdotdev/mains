@@ -381,6 +381,17 @@ export const providersApi = baseApi.injectEndpoints({
       keepUnusedDataFor: 300,
     }),
 
+    selectProviderRealtimeVoice: builder.mutation<Provider, { id: string; voice: string }>({
+      query: ({ id, voice }) => ({
+        handler: CHANNELS.providers.updateRunSettings,
+        args: [id, { realtimeVoice: voice }],
+      }),
+      invalidatesTags: (_result, _error, { id }) => [
+        { type: "Providers", id },
+        { type: "ProviderAccountInfo", id },
+      ],
+    }),
+
     getCodexPermissions: builder.query<CodexPermissionCatalog, { id: string; workspacePath?: string }>({
       query: ({ id, workspacePath }) => ({ handler: CHANNELS.providers.getCodexPermissions, args: [id, workspacePath] }),
       providesTags: (_result, _error, { id }) => [{ type: "Providers", id }],
@@ -672,6 +683,7 @@ export const {
   useDisableProviderMutation,
   useGetProviderModelsQuery,
   useGetProviderRealtimeVoicesQuery,
+  useSelectProviderRealtimeVoiceMutation,
   useGetCodexPermissionsQuery,
   useListCodexHooksQuery,
   useSetCodexHookEnabledMutation,

@@ -113,6 +113,7 @@ export {
   startConnectorOAuthForProvider,
   getRateLimitsForProvider,
   listRealtimeVoicesForProvider,
+  selectRealtimeVoiceForProvider,
   consumeRateLimitResetCreditForProvider,
   setGoalForProvider,
   getGoalForProvider,

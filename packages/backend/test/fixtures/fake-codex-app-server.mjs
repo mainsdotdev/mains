@@ -31,6 +31,7 @@ const matePluginPath = process.env.MAINS_CODEX_FIXTURE_MATE_PLUGIN;
 let nextDynamicToolId = 1000;
 const pendingDynamicTools = new Map();
 const memoryConfig = { features: { memories: false }, memories: null };
+let selectedAccountVoice = process.env.MAINS_CODEX_FIXTURE_ACCOUNT_VOICE;
 const threadGoals = new Map();
 let nextOAuthLoginId = 1;
 let appRuntimeCallable = false;
@@ -786,6 +787,22 @@ input.on("line", (line) => {
       });
       break;
     }
+
+    case "account/voiceSettings/read":
+      if (selectedAccountVoice === undefined) {
+        respondError(id, -32601, "Method not found: account/voiceSettings/read");
+      } else {
+        respond(id, {
+          selected: selectedAccountVoice,
+          voices: [{ voice: "rio", name: "Rio" }, { voice: "maple", name: "Maple" }],
+        });
+      }
+      break;
+
+    case "account/voiceSettings/write":
+      selectedAccountVoice = params.voice;
+      respond(id, {});
+      break;
 
     case "thread/realtime/listVoices":
       respond(id, { voices: process.env.MAINS_CODEX_FIXTURE_VOICES

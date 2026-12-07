@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { readCodexPermissions } from "./codex-permissions";
 import { listCodexHooks, setCodexHookEnabled } from "./codex-hooks";
+import { createCodexVoicePreferences } from "./codex-voice-preferences";
 import type { SetCodexHookEnabledInput } from "@mains/contracts/codex-hooks";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import os from "node:os";
@@ -31,7 +32,6 @@ import {
 } from "../adapter.shared";
 import type { CodexAppServer } from "./codex-app-server.client";
 import type { CodexAppServerResult } from "./codex-app-server-protocol/rpc";
-import type { RealtimeVoiceCatalog } from "@mains/contracts/realtime";
 import { awaitResourceResult, createAsyncResourceLifecycle, type ResourceReadContext } from "../../../../runtime/async-resource-lifecycle";
 import type { McpServerStatus } from "./codex-app-server-protocol/generated/v2/McpServerStatus";
 import { discoverMcpAppEntrypoints, installedMcpAppEntrypoints, type McpAppPluginSource } from "./codex-mcp-apps";
@@ -661,6 +661,7 @@ export function createCodexCapabilities(
 ) {
   const logger =
     options.logger ?? createLogger("[CodexCapabilities]");
+  const voicePreferences = createCodexVoicePreferences(options.ensureServer);
   let catalogRevision = 0;
   let discoveryScope = new AbortController();
 
@@ -926,21 +927,6 @@ export function createCodexCapabilities(
     catalogRevision++;
     pluginCatalog.invalidate(); rawCatalog.invalidate(); installedPlugins.invalidate();
     mcpAppPluginSources.invalidate(); mcpInventory.invalidate();
-  }
-
-  async function listRealtimeVoices(): Promise<RealtimeVoiceCatalog> {
-    const server = await options.ensureServer();
-    const { voices } = await server.sendRequest("thread/realtime/listVoices", {});
-    // Codex 0.163 adds a dedicated v3 catalog; older servers use v1 for v3 calls.
-    const availableVoices = voices?.v3?.length ? voices.v3 : voices?.v1;
-    if (!Array.isArray(availableVoices) || availableVoices.length === 0
-      || !availableVoices.every((voice) => typeof voice === "string" && voice.length > 0)) {
-      throw new Error("Codex returned an invalid voice list.");
-    }
-    // There is no defaultV3 field. Preserve defaultV1 when this catalog has it.
-    const defaultVoice = availableVoices.includes(voices.defaultV1)
-      ? voices.defaultV1 : availableVoices[0];
-    return { voices: [...new Set(availableVoices)], defaultVoice };
   }
 
   async function listModels(): Promise<ModelInfo[]> {
@@ -1728,7 +1714,10 @@ export function createCodexCapabilities(
   return {
     listModels,
     invalidateCatalogs: invalidatePluginCaches,
-    listRealtimeVoices,
+    listRealtimeVoices: voicePreferences.list,
+    selectRealtimeVoice: voicePreferences.select,
+    enableAccountVoicePreferences: voicePreferences.enableAccountPreferences,
+    usesAccountVoicePreferences: voicePreferences.usesAccountPreferences,
     getAccountInfo,
     getRateLimits,
     getCodexPermissions: async (cwd?: string) => readCodexPermissions(await options.ensureServer(cwd), cwd),

@@ -46,6 +46,7 @@ import {
   startConnectorOAuthForProvider,
   getRateLimitsForProvider,
   listRealtimeVoicesForProvider,
+  selectRealtimeVoiceForProvider,
   consumeRateLimitResetCreditForProvider,
   setGoalForProvider,
   getGoalForProvider,
@@ -191,20 +192,12 @@ export const providersService = {
     id: string,
     patch: UpdateRunSettingsPayload,
   ): Promise<ProviderResponse> {
-    if (patch.realtimeVoice !== undefined) {
-      if (id !== PROVIDER_IDS.codex || typeof patch.realtimeVoice !== "string" || !patch.realtimeVoice || patch.realtimeVoice.length > 128) {
-        throw new Error("Invalid Codex voice");
-      }
-      const catalog = await providersService.getRealtimeVoices(id);
-      if (!catalog?.voices.includes(patch.realtimeVoice)) throw new Error("This voice is no longer available. Refresh the voice list.");
+    const voice = patch.realtimeVoice;
+    if (voice !== undefined && (id !== PROVIDER_IDS.codex || typeof voice !== "string" || !voice || voice.length > 128)) {
+      throw new Error("Invalid Codex voice");
     }
-    // Read the latest config after asynchronous voice discovery so another
-    // settings edit made while the catalog loads is preserved.
-    const provider = await providersRepo.findById(id);
-    if (!provider) throw new Error("Provider not found");
-    const config: Record<string, unknown> = { ...(provider.config ?? {}) };
-    if (patch.realtimeVoice !== undefined) config.realtimeVoice = patch.realtimeVoice;
 
+    const changes: Record<string, unknown> = {};
     if (patch.effortLevel !== undefined) {
       if (typeof patch.effortLevel !== "string") {
         throw new Error("Invalid effort level: expected a string");
@@ -219,14 +212,12 @@ export const providersService = {
         throw new Error(`Unknown effort level "${patch.effortLevel}"`);
       }
       if (id === PROVIDER_IDS.codex || id === PROVIDER_IDS.copilot) {
-        if (level) config.modelReasoningEffort = level;
-        else delete config.modelReasoningEffort;
-        config.thinkingMode = !!level;
+        changes.modelReasoningEffort = level || undefined;
+        changes.thinkingMode = !!level;
       } else {
-        if (level) config.effortLevel = level;
-        else delete config.effortLevel;
-        config.thinkingMode = !!level;
-        config.ultracode = false;
+        changes.effortLevel = level || undefined;
+        changes.thinkingMode = !!level;
+        changes.ultracode = false;
       }
     }
 
@@ -236,35 +227,57 @@ export const providersService = {
       if (!key || !permissionModeIdsFor(id).includes(mode)) {
         throw new Error(`Unknown permission mode "${mode}" for ${id}`);
       }
-      config[key] = mode;
-      if (id === PROVIDER_IDS.codex) config.permissionProfile = "";
+      changes[key] = mode;
+      if (id === PROVIDER_IDS.codex) changes.permissionProfile = "";
     }
 
     if (patch.fastMode !== undefined) {
       const on = patch.fastMode === true;
       if (id === PROVIDER_IDS.codex) {
-        if (on) config.serviceTier = "fast";
-        else delete config.serviceTier;
+        changes.serviceTier = on ? "fast" : undefined;
       } else {
-        config.fastMode = on;
+        changes.fastMode = on;
       }
     }
 
     if (patch.goalMode !== undefined) {
       if (id !== PROVIDER_IDS.codex) throw new Error("Goal mode is a Codex setting");
-      config.goalMode = patch.goalMode === true;
-      if (config.goalMode) config.planMode = false;
+      changes.goalMode = patch.goalMode === true;
+      if (changes.goalMode) changes.planMode = false;
     }
 
     if (patch.planMode !== undefined) {
       if (id !== PROVIDER_IDS.codex) {
         throw new Error('Plan mode is a Codex toggle; elsewhere it is the "plan" permission mode');
       }
-      config.planMode = patch.planMode === true;
-      if (config.planMode) config.goalMode = false;
+      changes.planMode = patch.planMode === true;
+      if (changes.planMode) changes.goalMode = false;
     }
 
-    return providersService.update(id, { config });
+    let accountVoice: string | undefined;
+    if (voice !== undefined) {
+      const provider = await requireEnabledProvider(id);
+      const scope = await selectRealtimeVoiceForProvider(provider, voice);
+      if (scope === "account") accountVoice = voice;
+      else changes.realtimeVoice = voice;
+    }
+
+    // Apply the settings over the latest row after any native account request.
+    const provider = await providersRepo.findById(id);
+    if (!provider) throw new Error("Provider not found");
+    let updated = provider;
+    if (accountVoice === undefined || Object.keys(changes).length > 0) {
+      const config = { ...provider.config };
+      for (const [key, value] of Object.entries(changes)) {
+        if (value === undefined) delete config[key];
+        else config[key] = value;
+      }
+      updated = await providersService.update(id, { config });
+    }
+    // Older phones confirm the selection from the returned provider row.
+    return accountVoice === undefined
+      ? updated
+      : { ...updated, config: { ...updated.config, realtimeVoice: accountVoice } };
   },
 
   async delete(id: string): Promise<void> {
@@ -306,7 +319,12 @@ export const providersService = {
 
   async getRealtimeVoices(id: string): Promise<import("@mains/contracts/realtime").RealtimeVoiceCatalog | null> {
     const provider = await requireEnabledProvider(id);
-    return listRealtimeVoicesForProvider(provider);
+    const catalog = await listRealtimeVoicesForProvider(provider);
+    const localVoice = provider.config?.realtimeVoice;
+    // Older paired clients use defaultVoice as the effective selection.
+    return catalog && !catalog.accountPreference && typeof localVoice === "string" && catalog.voices.includes(localVoice)
+      ? { ...catalog, defaultVoice: localVoice }
+      : catalog;
   },
 
   async consumeRateLimitResetCredit(
@@ -559,18 +577,18 @@ export const providersService = {
 
 /**
  * The provider row a paired device may see. `config` is the Mac's settings
- * blob, credentials included — a device gets the run-settings keys the
- * composer reads (`RUN_SETTING_CONFIG_KEYS`) and Codex's voice; apiKey and
- * baseUrl first of all, never leaves the machine.
+ * blob, credentials included. A device gets the composer's run-settings keys
+ * and the confirmed voice on a selection response. Catalog reads supply the
+ * current voice independently of the stored legacy setting.
  */
-export function providerForPairedDevice(provider: ProviderResponse): ProviderResponse {
+export function providerForPairedDevice(provider: ProviderResponse, includeVoice = false): ProviderResponse {
   if (!provider.config) return provider;
   const config: Record<string, unknown> = {};
   for (const key of RUN_SETTING_CONFIG_KEYS) {
     if (key in provider.config) config[key] = provider.config[key];
   }
   // Voice is a provider preference, not a per-conversation model snapshot.
-  if (provider.id === PROVIDER_IDS.codex && typeof provider.config.realtimeVoice === "string") {
+  if (includeVoice && provider.id === PROVIDER_IDS.codex && typeof provider.config.realtimeVoice === "string") {
     config.realtimeVoice = provider.config.realtimeVoice;
   }
   return { ...provider, config };

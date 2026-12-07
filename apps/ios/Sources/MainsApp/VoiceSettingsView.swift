@@ -236,7 +236,9 @@ struct VoiceSettingsView: View {
             } header: {
                 Text("Voice").fontWidth(.expanded)
             } footer: {
-                Text("Saved with Codex on your computer. Changes apply to your next voice conversation.")
+                Text(session.realtimeVoices?.accountPreference != nil
+                    ? "Saved to your ChatGPT account for your next voice conversation."
+                    : "Saved with Codex on your computer. Changes apply to your next voice conversation.")
             }
         }
         .navigationHeaderFade(background: Color(.systemGroupedBackground))
@@ -266,5 +268,7 @@ struct VoiceSettingsView: View {
         .accessibilityIdentifier("voiceChoice-" + voice)
     }
 
-    private func name(_ voice: String) -> String { voice.prefix(1).uppercased() + voice.dropFirst() }
+    private func name(_ voice: String) -> String {
+        session.realtimeVoices?.accountPreference?.voiceNames[voice] ?? (voice.prefix(1).uppercased() + voice.dropFirst())
+    }
 }

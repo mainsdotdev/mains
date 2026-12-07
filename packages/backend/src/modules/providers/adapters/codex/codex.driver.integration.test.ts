@@ -810,6 +810,74 @@ describe("codex.driver / app-server protocol", () => {
     expect(fs.existsSync(bridgeScript)).toBe(false);
     expect(events).toContainEqual(expect.objectContaining({ type: "closed", reason: "ended" }));
   });
+  it("reads and writes the Codex 0.174 account voice without passing the old override to the call", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-account-voice-"));
+    tempDirs.push(tempDir);
+    const logPath = path.join(tempDir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.174.0");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_ACCOUNT_VOICE", "rio");
+
+    const driver = createCodexDriver({ binary: fixtureBinary, realtimeVoice: "cove" });
+    drivers.push(driver);
+    await expect(driver.listRealtimeVoices!()).resolves.toEqual({
+      voices: ["rio", "maple"], defaultVoice: "rio",
+      accountPreference: { selectedVoice: "rio", voiceNames: { rio: "Rio", maple: "Maple" } },
+    });
+    expect(readProtocolLog(logPath).map(({ method }) => method)).not.toContain("account/voiceSettings/write");
+    await expect(driver.selectRealtimeVoice!("maple")).resolves.toBe("account");
+    const preferenceRequests = readProtocolLog(logPath).filter(({ method }) => String(method).startsWith("account/voiceSettings/"));
+    expect(preferenceRequests.map(({ method }) => method)).toEqual([
+      "account/voiceSettings/read", "account/voiceSettings/read",
+      "account/voiceSettings/write", "account/voiceSettings/read",
+    ]);
+    expect(preferenceRequests[2].params).toEqual({ voice: "maple" });
+
+    const base = request("account-voice-run");
+    const acquired = await driver.createSession(base);
+    await driver.cleanup?.(acquired.session);
+    await driver.startRealtime!({
+      runId: base.runId, accountId: base.accountId, execution: base.execution,
+      connectionId: "account-voice-attempt", sdp: "fixture-offer",
+    }, vi.fn(), { onTurnStarted: async () => {}, onEvent: vi.fn(), onCompleted: async () => {} });
+    const started = readProtocolLog(logPath).find(({ method }) => method === "thread/realtime/start");
+    expect(started?.params).toMatchObject({ version: "v3", transport: { type: "webrtc" } });
+    expect(started?.params).not.toHaveProperty("voice");
+    await driver.stopRealtime!(base.runId, "account-voice-attempt");
+  });
+
+  it.each([
+    { version: "0.173.0", readError: null },
+    { version: "0.174.0-alpha.1", readError: "Invalid request: unknown variant `account/voiceSettings/read`" },
+  ])("keeps local voice selection on $version when the account RPC is unavailable", async ({ version, readError }) => {
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", version);
+    if (readError) vi.stubEnv("MAINS_CODEX_FIXTURE_RPC_ERROR", JSON.stringify({
+      method: "account/voiceSettings/read", code: -32600, message: readError,
+    }));
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+
+    await expect(driver.listRealtimeVoices!()).resolves.toMatchObject({ defaultVoice: "cove" });
+    await expect(driver.selectRealtimeVoice!("maple")).resolves.toBe("local");
+  });
+
+  it("requires ChatGPT sign-in for an account voice instead of accepting a local selection", async () => {
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.174.0");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_RPC_ERROR", JSON.stringify({
+      method: "account/voiceSettings/read", code: -32600, message: "ChatGPT authentication required for voice settings",
+    }));
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+    await expect(driver.selectRealtimeVoice!("maple")).rejects.toThrow("Sign in to Codex with your ChatGPT account");
+  });
+
+  it("reports an unavailable account voice RPC on released builds where the local override was removed", async () => {
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.174.0");
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+    await expect(driver.selectRealtimeVoice!("maple")).rejects.toThrow("This Codex build cannot load ChatGPT voice settings.");
+  });
+
   it("steers the parent with typed input and projects a single prompt before a delayed ACK/completion", async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-steer-"));
     tempDirs.push(tempDir);

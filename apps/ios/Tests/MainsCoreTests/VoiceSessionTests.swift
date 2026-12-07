@@ -28,6 +28,7 @@ import Testing
     var unknownStop = false
     var mateVoiceCapability: Bool?
     var supportsLocalMode = false
+    var accountVoice: String?
     var creations = 0
     var receipts: [String: JSONValue] = [:]
     var transports: [SessionVoiceTransport] = []
@@ -65,6 +66,16 @@ import Testing
             if probe.unknownStop { probe.unknownStop = false; throw MainsError.timeout }
             return .null
         }
+        if channel == "providers:getRealtimeVoices", let accountVoice = probe.accountVoice {
+            return .object([
+                "voices": .array([.string("cove"), .string("maple")]),
+                "defaultVoice": .string(accountVoice),
+                "accountPreference": .object([
+                    "selectedVoice": .string(accountVoice),
+                    "voiceNames": .object(["cove": .string("Cove"), "maple": .string("Maple")])
+                ])
+            ])
+        }
         if channel == "backend:describe" {
             var descriptor = try await base.perform(channel, args: args, commandId: commandId, timeout: timeout).objectValue
             var capabilities = descriptor["capabilities"]?.array ?? []
@@ -96,6 +107,21 @@ import Testing
         try await eventually { session.isConnected }
         probe.runID = try #require(session.conversations.first { $0.providerId == "codex" && !$0.isActive && !$0.isArchived && $0.isReplica != true }?.id)
         return (session, backend, probe, media)
+    }
+
+    @Test @MainActor func accountVoiceTakesPrecedenceOverTheOlderLocalChoice() async throws {
+        let (session, backend, probe, _) = try await setup()
+        defer { try? session.forget(); backend.shutdown() }
+        await session.loadVoiceSettings()
+        await session.selectRealtimeVoice("cove")
+        #expect(session.selectedRealtimeVoice == "cove")
+        let writes = probe.calls.filter { $0.channel == "providers:updateRunSettings" }.count
+
+        probe.accountVoice = "maple"
+        await session.loadVoiceSettings()
+        #expect(session.selectedRealtimeVoice == "maple")
+        #expect(session.realtimeVoices?.accountPreference?.voiceNames["maple"] == "Maple")
+        #expect(probe.calls.filter { $0.channel == "providers:updateRunSettings" }.count == writes)
     }
 
     @Test @MainActor func typedTextUsesTheOwnedCallAndRetainsOnlyUnsentChunks() async throws {

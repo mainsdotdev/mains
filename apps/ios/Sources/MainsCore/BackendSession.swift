@@ -435,7 +435,7 @@ public final class BackendSession {
                   catalog.voices.contains(catalog.defaultVoice) else { throw MainsError.invalidReply }
             realtimeVoices = catalog
             let saved = providers.first { $0.id == "codex" }?.config?["realtimeVoice"]?.string
-            selectedRealtimeVoice = saved?.isEmpty == false ? saved : catalog.defaultVoice
+            selectedRealtimeVoice = catalog.accountPreference?.selectedVoice ?? (saved?.isEmpty == false ? saved : catalog.defaultVoice)
         } catch {
             if generation == current, transport === candidate, voiceSettingsReadID == readID {
                 voiceSettingsError = error.localizedDescription

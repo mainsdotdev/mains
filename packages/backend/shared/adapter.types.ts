@@ -775,6 +775,8 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
 
   /** List the voices supported by the native voice conversation protocol. */
   listRealtimeVoices?(): Promise<RealtimeVoiceCatalog>;
+  /** Validate a choice and apply it when the Codex account owns the preference. */
+  selectRealtimeVoice?(voice: string): Promise<"account" | "local">;
 
   /** Spend one earned Codex credit to reset an eligible rate-limit window. */
   consumeRateLimitResetCredit?(
@@ -1026,6 +1028,7 @@ export interface ProviderDriver extends RealtimeAdapterControls {
   generateHomeCardImage?(subject: string, model: string, signal: AbortSignal): Promise<Buffer | undefined>;
   getRateLimits?(): Promise<RateLimitInfo | null>;
   listRealtimeVoices?(): Promise<RealtimeVoiceCatalog>;
+  selectRealtimeVoice?(voice: string): Promise<"account" | "local">;
   consumeRateLimitResetCredit?(
     params: ConsumeRateLimitResetCreditParams,
   ): Promise<ConsumeRateLimitResetCreditOutcome>;

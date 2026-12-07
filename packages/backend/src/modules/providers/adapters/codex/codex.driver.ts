@@ -94,6 +94,7 @@ export const CODEX_APP_SERVER_PROTOCOL_VERSION = "0.173.0";
 export const CODEX_MIN_CLI_VERSION = "0.153.0";
 const CODEX_ANSWER_MODERATION_VERSION = "0.169.0";
 const CODEX_REALTIME_HISTORY_VERSION = "0.171.0";
+const CODEX_ACCOUNT_VOICE_SETTINGS_VERSION = "0.174.0";
 
 function compareCodexVersions(left: string, right: string): number | null {
   const parse = (value: string): [number, number, number] | null => {
@@ -386,7 +387,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     sessions: sessionAcquisition, runs: runCoordinator,
     supportsHistory: (server) => serversWithRealtimeHistory.has(server),
     getTimeout: () => config.timeout ?? 3_600_000,
-    getVoice: () => config.realtimeVoice,
+    getVoice: (server) => capabilities.usesAccountVoicePreferences(server) ? undefined : config.realtimeVoice,
   });
   const capabilities = createCodexCapabilities({
     getDefaultModel: () => config.defaultModel,
@@ -682,11 +683,16 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     }
     // Use the running process's version when available; the CLI file can be
     // updated between the version probe and app-server startup.
-    const serverVersion = initializeResponse.userAgent.match(/^[^/\s]+\/(\d+\.\d+\.\d+)/)?.[1] ?? cliVersion;
+    const serverVersion = initializeResponse.userAgent.match(/^[^/\s]+\/(\d+\.\d+\.\d+(?:-[\w.-]+)?)/)?.[1] ?? cliVersion;
     const moderationComparison = serverVersion ? compareCodexVersions(serverVersion, CODEX_ANSWER_MODERATION_VERSION) : null;
     runCoordinator.installDispatcher(server, (moderationComparison ?? 0) >= 0);
     if (serverVersion && (compareCodexVersions(serverVersion, CODEX_REALTIME_HISTORY_VERSION) ?? -1) >= 0) {
       serversWithRealtimeHistory.add(server);
+    }
+    const voiceVersion = serverVersion ? compareCodexVersions(serverVersion, CODEX_ACCOUNT_VOICE_SETTINGS_VERSION) : null;
+    if (voiceVersion !== null && voiceVersion >= 0) {
+      const maySupportLegacyVoice = serverVersion?.startsWith(`${CODEX_ACCOUNT_VOICE_SETTINGS_VERSION}-`) ?? false;
+      capabilities.enableAccountVoicePreferences(server, maySupportLegacyVoice);
     }
     server.sendNotification("initialized");
 
@@ -1032,6 +1038,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
 
     listModels: capabilities.listModels,
     listRealtimeVoices: capabilities.listRealtimeVoices,
+    selectRealtimeVoice: capabilities.selectRealtimeVoice,
 
     getAccountInfo: capabilities.getAccountInfo,
 

@@ -574,6 +574,17 @@ export async function listRealtimeVoicesForProvider(
   return adapter.listRealtimeVoices();
 }
 
+export async function selectRealtimeVoiceForProvider(
+  provider: ProviderResponse,
+  voice: string,
+): Promise<"account" | "local"> {
+  const adapter = createWorkAdapter(provider);
+  if (!adapter.selectRealtimeVoice) {
+    throw new Error(`Provider "${provider.displayName}" does not support voice selection.`);
+  }
+  return adapter.selectRealtimeVoice(voice);
+}
+
 export async function consumeRateLimitResetCreditForProvider(
   provider: ProviderResponse,
   params: ConsumeRateLimitResetCreditParams,

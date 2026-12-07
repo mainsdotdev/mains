@@ -38,7 +38,7 @@ export function createCodexRealtime(options: {
   runs: CodexRunCoordinator;
   supportsHistory?: (server: CodexAppServer) => boolean;
   getTimeout?: () => number;
-  getVoice?: () => string | undefined;
+  getVoice?: (server: CodexAppServer) => string | undefined;
 }) {
   let active: VoiceSession | undefined;
   const closing = new Set<VoiceSession>();
@@ -220,11 +220,10 @@ export function createCodexRealtime(options: {
       session.server = prepared.server;
       session.dispose = prepared.dispose;
       session.release = options.runs.watchRealtimeRun(request.runId, prepared.model ?? undefined, work, () => session.latestUserText, options.getTimeout?.());
-      const voice = options.getVoice?.();
+      const voice = options.getVoice?.(prepared.server);
       session.startRequest = prepared.server.sendRequest("thread/realtime/start", {
         threadId: prepared.threadId, outputModality: "audio", version: "v3",
-        // The native server validates the advertised voice against v3. An unset
-        // preference preserves its configured/default speaker.
+        // Only older servers accept a per-call voice override.
         ...(voice ? { voice: voice as RealtimeVoice } : {}),
         transport: { type: "webrtc", sdp: request.sdp },
         // Let app-server own native delegation and response forwarding.

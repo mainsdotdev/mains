@@ -10,9 +10,10 @@ const mocks = vi.hoisted(() => ({
   updateConfig: vi.fn(),
   setMemorySetting: vi.fn(),
   resetMemories: vi.fn(),
+  selectVoice: vi.fn(),
   accountInfo: undefined as AccountInfo | undefined,
   voiceCatalog: vi.fn(() => ({ data: undefined as RealtimeVoiceCatalog | undefined })),
-  voiceSettings: vi.fn((_props: { catalog?: RealtimeVoiceCatalog | null }) => null),
+  voiceSettings: vi.fn((_props: { catalog?: RealtimeVoiceCatalog | null; onSelectVoice(voice: string): Promise<boolean> }) => null),
   permissionCatalog: { profilesSupported: true, profiles: [] as Array<{ id: string; description: string | null; allowed: boolean }>, allowedSandboxModes: null as string[] | null, allowedApprovalPolicies: null as string[] | null, requiresNamedProfile: false },
   memorySettings: {
     supported: true,
@@ -29,6 +30,7 @@ vi.mock("@/lib/redux/api", () => ({
   useGetProviderRateLimitsQuery: () => ({ data: undefined, isLoading: false }),
   useGetProviderAccountInfoQuery: () => ({ data: mocks.accountInfo, isLoading: false }),
   useGetProviderRealtimeVoicesQuery: mocks.voiceCatalog,
+  useSelectProviderRealtimeVoiceMutation: () => [mocks.selectVoice, { isLoading: false }],
   useConsumeProviderRateLimitResetCreditMutation: () => [vi.fn(), { isLoading: false }],
   useGetCodexPermissionsQuery: () => ({ currentData: mocks.permissionCatalog, refetch: vi.fn() }),
   useListWorkspacesQuery: () => ({ currentData: [] }),
@@ -68,6 +70,7 @@ beforeEach(() => {
   mocks.voiceSettings.mockClear();
   mocks.setMemorySetting.mockReset().mockReturnValue({ unwrap: async () => undefined });
   mocks.resetMemories.mockReset().mockReturnValue({ unwrap: async () => undefined });
+  mocks.selectVoice.mockReset().mockReturnValue({ unwrap: async () => undefined });
   mocks.memorySettings.supported = true;
   mocks.memorySettings.memoriesEnabled = true;
   mocks.memorySettings.allowToolAssistedChats = true;
@@ -117,6 +120,14 @@ describe("Codex voice settings", () => {
       refetchOnMountOrArgChange: true,
     });
     expect(mocks.voiceSettings.mock.calls.at(-1)?.[0].catalog).toBe(catalog);
+  });
+
+  it("uses the explicit voice command rather than saving the provider config", async () => {
+    render(<CodexSettings />);
+    const picker = mocks.voiceSettings.mock.calls.at(-1)![0];
+    await expect(picker.onSelectVoice("maple")).resolves.toBe(true);
+    expect(mocks.selectVoice).toHaveBeenCalledExactlyOnceWith({ id: "codex", voice: "maple" });
+    expect(mocks.updateConfig).not.toHaveBeenCalled();
   });
 });
 

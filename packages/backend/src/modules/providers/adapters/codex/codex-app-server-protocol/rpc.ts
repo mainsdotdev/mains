@@ -103,6 +103,13 @@ export interface CodexAppServerRpc {
   "app/list": RpcMethod<AppsListParams, AppsListResponse>;
   "app/read": RpcMethod<AppsReadParams, AppsReadResponse>;
   "account/read": RpcMethod<GetAccountParams, GetAccountResponse>;
+  // Codex 0.174 moved voice selection to the account. The generated baseline
+  // still describes the legacy per-call voice field.
+  "account/voiceSettings/read": RpcMethod<
+    undefined,
+    { selected: string; voices: Array<{ voice: string; name: string }> }
+  >;
+  "account/voiceSettings/write": RpcMethod<{ voice: string }, Record<string, never>>;
   "account/rateLimits/read": RpcMethod<
     undefined,
     GetAccountRateLimitsResponse
