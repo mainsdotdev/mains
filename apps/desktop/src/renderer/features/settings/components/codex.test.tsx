@@ -1,18 +1,22 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import type { RealtimeVoiceCatalog } from "@mains/contracts/realtime";
+import { toast } from "@/components/ui";
 import type { AccountInfo } from "@/lib/redux/api/providersApi";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { CodexAdapterConfig } from "../../../../shared/adapter.types";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   updateConfig: vi.fn(),
   setMemorySetting: vi.fn(),
   resetMemories: vi.fn(),
+  selectVoice: vi.fn(),
+  webSearchMode: undefined as CodexAdapterConfig["webSearchMode"],
   accountInfo: undefined as AccountInfo | undefined,
   voiceCatalog: vi.fn(() => ({ data: undefined as RealtimeVoiceCatalog | undefined })),
-  voiceSettings: vi.fn((_props: { catalog?: RealtimeVoiceCatalog | null }) => null),
+  voiceSettings: vi.fn((_props: { catalog?: RealtimeVoiceCatalog | null; onSelectVoice(voice: string): Promise<boolean> }) => null),
   permissionCatalog: { profilesSupported: true, profiles: [] as Array<{ id: string; description: string | null; allowed: boolean }>, allowedSandboxModes: null as string[] | null, allowedApprovalPolicies: null as string[] | null, requiresNamedProfile: false },
   memorySettings: {
     supported: true,
@@ -29,8 +33,12 @@ vi.mock("@/lib/redux/api", () => ({
   useGetProviderRateLimitsQuery: () => ({ data: undefined, isLoading: false }),
   useGetProviderAccountInfoQuery: () => ({ data: mocks.accountInfo, isLoading: false }),
   useGetProviderRealtimeVoicesQuery: mocks.voiceCatalog,
+  useSelectProviderRealtimeVoiceMutation: () => [mocks.selectVoice, { isLoading: false }],
   useConsumeProviderRateLimitResetCreditMutation: () => [vi.fn(), { isLoading: false }],
   useGetCodexPermissionsQuery: () => ({ currentData: mocks.permissionCatalog, refetch: vi.fn() }),
+  useListWorkspacesQuery: () => ({ currentData: [] }),
+  useListCodexHooksQuery: () => ({ currentData: { supported: true, hooks: [], notices: [] }, refetch: vi.fn() }),
+  useSetCodexHookEnabledMutation: () => [vi.fn(), { isLoading: false }],
   useGetCodexMemorySettingsQuery: () => ({ data: mocks.memorySettings, isLoading: false, isFetching: false, error: null }),
   useSetCodexMemorySettingMutation: () => [mocks.setMemorySetting, { isLoading: false }],
   useResetCodexMemoriesMutation: () => [mocks.resetMemories, { isLoading: false }],
@@ -40,7 +48,7 @@ vi.mock("./provider-settings-shared", () => ({
     provider: { id: "codex", isEnabled: true },
     isLoading: false,
     error: null,
-    config: { sandboxMode: "workspace-write" },
+    config: { sandboxMode: "workspace-write", webSearchMode: mocks.webSearchMode },
     updateConfig: mocks.updateConfig,
     updating: false,
   }),
@@ -53,18 +61,20 @@ vi.mock("./provider-settings-shared", () => ({
 }));
 vi.mock("./structured-outputs-modal", () => ({ StructuredOutputsModal: () => null }));
 vi.mock("./codex-voice-settings", () => ({ CodexVoiceSettings: mocks.voiceSettings }));
-vi.mock("./codex-home-card-settings", () => ({ CodexHomeCardSettings: () => null }));
+vi.mock("./home-card-settings", () => ({ HomeCardSettings: () => null }));
 
 import CodexSettings from "./codex";
 
 beforeEach(() => {
-  mocks.updateConfig.mockClear();
+  mocks.updateConfig.mockReset().mockResolvedValue(true);
+  mocks.webSearchMode = undefined;
   mocks.permissionCatalog = { profilesSupported: true, profiles: [], allowedSandboxModes: null, allowedApprovalPolicies: null, requiresNamedProfile: false };
   mocks.accountInfo = undefined;
   mocks.voiceCatalog.mockReset().mockReturnValue({ data: undefined });
   mocks.voiceSettings.mockClear();
   mocks.setMemorySetting.mockReset().mockReturnValue({ unwrap: async () => undefined });
   mocks.resetMemories.mockReset().mockReturnValue({ unwrap: async () => undefined });
+  mocks.selectVoice.mockReset().mockReturnValue({ unwrap: async () => undefined });
   mocks.memorySettings.supported = true;
   mocks.memorySettings.memoriesEnabled = true;
   mocks.memorySettings.allowToolAssistedChats = true;
@@ -115,6 +125,14 @@ describe("Codex voice settings", () => {
     });
     expect(mocks.voiceSettings.mock.calls.at(-1)?.[0].catalog).toBe(catalog);
   });
+
+  it("uses the explicit voice command rather than saving the provider config", async () => {
+    render(<CodexSettings />);
+    const picker = mocks.voiceSettings.mock.calls.at(-1)![0];
+    await expect(picker.onSelectVoice("maple")).resolves.toBe(true);
+    expect(mocks.selectVoice).toHaveBeenCalledExactlyOnceWith({ id: "codex", voice: "maple" });
+    expect(mocks.updateConfig).not.toHaveBeenCalled();
+  });
 });
 
 describe("Codex memory settings", () => {
@@ -148,6 +166,28 @@ describe("Codex memory settings", () => {
       setting: "allowToolAssistedChats",
       enabled: false,
     });
+  });
+});
+
+describe("Codex Web Search settings", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([true, false])("shows success only when the preference saves (%s)", async (saved) => {
+    mocks.webSearchMode = "cached";
+    const success = vi.spyOn(toast, "success").mockReturnValue("");
+    let finishSave!: (value: boolean) => void;
+    const saving = new Promise<boolean>((resolve) => { finishSave = resolve; });
+    mocks.updateConfig.mockReturnValueOnce(saving);
+    render(<CodexSettings />);
+
+    const toggle = screen.getByRole("switch", { name: "Allow web search" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(toggle);
+    expect(mocks.updateConfig).toHaveBeenCalledExactlyOnceWith({ webSearchMode: "disabled" });
+    expect(success).not.toHaveBeenCalled();
+
+    await act(async () => { finishSave(saved); });
+    expect(success).toHaveBeenCalledTimes(saved ? 1 : 0);
   });
 });
 

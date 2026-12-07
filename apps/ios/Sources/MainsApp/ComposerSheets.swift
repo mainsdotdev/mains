@@ -506,6 +506,7 @@ struct RunOptionsSheet: View {
     let closing: Bool
     let close: () -> Void
     @State private var catalog: CodexPermissions?
+    @State private var geminiModes: [String]?
     @State private var catalogError: String?
     @State private var loading = true
     @State private var pendingSettings: ComposerSettings?
@@ -518,12 +519,18 @@ struct RunOptionsSheet: View {
         closing || pendingSettings != nil || context.saving(session) || !session.isConnected || session.sending
     }
     private var selectedPermission: String { settings.permission(provider: context.providerId) }
+    private var usesComputerPermissions: Bool { context.providerId == "codex" || context.providerId == "antigravity" }
 
     var body: some View {
         VStack(spacing: 12) {
             ComposerPickerHeader(title: "Run options", closeID: "closeRunOptions", close: close)
             VStack(spacing: 14) {
                 if context.mode == "developer" { permissionPicker }
+                if context.providerId == "antigravity", selectedPermission == "auto",
+                   let geminiModes, geminiModes.contains("default"), !geminiModes.contains("auto") {
+                    Text("Auto is unavailable. Antigravity will use Ask.")
+                        .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }
                 VStack(spacing: 0) {
                     if context.supportsGoalMode {
                         if context.mode == "developer" {
@@ -545,10 +552,13 @@ struct RunOptionsSheet: View {
             SettingsRecoveryNotice(session: session, runID: context.runID)
         }
         .padding(.horizontal, 20).padding(.bottom, 16)
-        .task(id: context.workspace(session)) { await loadPolicy() }
+        .task(id: [context.providerId, context.workspace(session) ?? "", session.isConnected ? "connected" : "offline"]) { await loadPolicy() }
     }
 
     private var permissions: [PermissionChoice] {
+        if context.providerId == "antigravity" {
+            return PermissionChoice.choices(provider: context.providerId).filter { geminiModes?.contains($0.id) == true }
+        }
         var choices = context.providerId == "codex"
             ? catalog?.choices(current: selectedPermission) ?? []
             : PermissionChoice.choices(provider: context.providerId)
@@ -562,7 +572,7 @@ struct RunOptionsSheet: View {
     private var permissionPicker: some View {
         let height = permissionRowHeight * (dynamicTypeSize.isAccessibilitySize ? 1.8 : 3)
         return Group {
-            if context.providerId == "codex", loading {
+            if usesComputerPermissions, loading {
                 VStack(spacing: 6) {
                     SkeletonLine(width: 120, height: 16)
                     SkeletonLine(width: 178, height: 9)
@@ -681,16 +691,27 @@ struct RunOptionsSheet: View {
     }
 
     private func loadPolicy() async {
-        guard context.providerId == "codex", context.mode == "developer" else { return }
+        guard usesComputerPermissions, context.mode == "developer" else { return }
         let workspace = context.workspace(session)
         let owner = session.ownership
-        loading = true; catalogError = nil; catalog = nil
-        defer { if !Task.isCancelled && owner == session.ownership && workspace == context.workspace(session) { loading = false } }
+        func current() -> Bool {
+            !Task.isCancelled && owner == session.ownership && workspace == context.workspace(session)
+        }
+        loading = true; catalogError = nil; catalog = nil; geminiModes = nil
+        defer { if current() { loading = false } }
         do {
-            let policy = try await session.codexPermissions(workspaceID: workspace)
-            if !Task.isCancelled && owner == session.ownership && workspace == context.workspace(session) { catalog = policy }
+            if context.providerId == "antigravity" {
+                let settings = try await session.readProviderSettings(.antigravity)
+                guard let modes = settings.antigravityPermissionModes else {
+                    throw MainsError.server("Antigravity permissions are unavailable on this computer.")
+                }
+                if current() { geminiModes = modes }
+            } else {
+                let policy = try await session.codexPermissions(workspaceID: workspace)
+                if current() { catalog = policy }
+            }
         } catch {
-            if !Task.isCancelled && owner == session.ownership && workspace == context.workspace(session) { catalogError = error.localizedDescription }
+            if current() { catalogError = error.localizedDescription }
         }
     }
 }

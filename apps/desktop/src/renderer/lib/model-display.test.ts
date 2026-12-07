@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import {
   dedupeModelsByPrettyName,
   formatModelDisplayName,
   getModelPrettyName,
+  homeCardGenerationModels,
   resolveModelDisplayName,
   selectableModelNames,
 } from "./model-display";
@@ -80,6 +82,28 @@ describe("selectableModelNames", () => {
   it("tolerates a missing or non-array list", () => {
     expect(selectableModelNames([], "copilot")).toEqual([]);
     expect(selectableModelNames(undefined as unknown as string[], "copilot")).toEqual([]);
+  });
+});
+
+describe("Home Cards generation models", () => {
+  it("offers available Haiku and Sonnet models for Home Cards with a catalogue fallback", () => {
+    const opus = { id: "opus[1m]", displayName: "Opus 5.5" };
+    const fable = { id: "claude-fable-5-2[1m]", displayName: "Fable 5.2" };
+    const sonnet = { id: "claude-sonnet-5-5[1m]", displayName: "Sonnet 5.5" };
+    const haiku = { id: "custom-small-model", displayName: "Claude Haiku 5.5" };
+    expect(homeCardGenerationModels([opus, sonnet, fable, haiku], PROVIDER_IDS.claude)).toEqual([sonnet, haiku]);
+    expect(homeCardGenerationModels([opus, haiku, fable], PROVIDER_IDS.claude)).toEqual([haiku]);
+    expect(homeCardGenerationModels([fable, opus], PROVIDER_IDS.claude)).toEqual([fable, opus]);
+  });
+
+  it("offers available Luna and Terra models with a Codex catalogue fallback", () => {
+    const sol = { id: "gpt-5.6-sol", displayName: "GPT-5.6-Sol" };
+    const mini = { id: "gpt-5.4-mini", displayName: "GPT-5.4-Mini" };
+    const luna = { id: "gpt-5.6-luna", displayName: "GPT-5.6-Luna" };
+    const terra = { id: "catalogue-model", displayName: "GPT 5.6 Terra" };
+    expect(homeCardGenerationModels([sol, terra, mini, luna], PROVIDER_IDS.codex)).toEqual([terra, luna]);
+    expect(homeCardGenerationModels([sol, luna, mini], PROVIDER_IDS.codex)).toEqual([luna]);
+    expect(homeCardGenerationModels([sol, mini], PROVIDER_IDS.codex)).toEqual([sol, mini]);
   });
 });
 

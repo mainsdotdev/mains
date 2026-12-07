@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -7,7 +8,8 @@ import path from "node:path";
 import process from "node:process";
 import readline from "node:readline";
 
-const codexBinary = process.env.CODEX_BINARY || "codex";
+const configuredBinary = process.env.CODEX_BINARY || "codex";
+const codexBinary = configuredBinary === path.basename(configuredBinary) ? configuredBinary : path.resolve(configuredBinary);
 const minimumVersion = "0.153.0";
 const temporaryRoot = fs.mkdtempSync(
   path.join(os.tmpdir(), "mains-codex-smoke-"),
@@ -30,6 +32,10 @@ function compareVersions(left, right) {
   return 0;
 }
 
+function supportsAccountVoiceSettings(version) {
+  return compareVersions(version, "0.174.0") >= 0 && !version.includes("0.174.0-");
+}
+
 function assertContains(relativePath, snippets) {
   const source = fs.readFileSync(path.join(temporaryRoot, relativePath), "utf8");
   for (const snippet of snippets) {
@@ -42,10 +48,16 @@ function assertContains(relativePath, snippets) {
 }
 
 async function smokeRuntime(cliVersion) {
-  const child = spawn(codexBinary, ["app-server"], {
-    cwd: process.cwd(),
+  const codexHome = path.join(temporaryRoot, "codex-home");
+  const cwd = path.join(temporaryRoot, "workspace");
+  fs.mkdirSync(codexHome);
+  fs.mkdirSync(cwd);
+  const child = spawn(codexBinary, ["app-server", "-c", "check_for_update_on_startup=false"], {
+    cwd,
+    env: { ...process.env, CODEX_HOME: codexHome, OPENAI_API_KEY: "", CODEX_API_KEY: "" },
     stdio: ["pipe", "pipe", "pipe"],
   });
+  const exited = new Promise((resolve) => child.once("close", resolve));
   const output = readline.createInterface({
     input: child.stdout,
     crlfDelay: Infinity,
@@ -129,7 +141,7 @@ async function smokeRuntime(cliVersion) {
       throw new Error("experimentalFeature/list did not return data[]");
     }
     const skills = await request("skills/list", {
-      cwds: [process.cwd()],
+      cwds: [cwd],
       forceReload: false,
     });
     if (!Array.isArray(skills?.data)) {
@@ -141,6 +153,20 @@ async function smokeRuntime(cliVersion) {
       throw new Error("model/list did not return data[]");
     }
 
+    const hooks = await request("hooks/list", { cwds: [cwd] });
+    const inventory = hooks?.data?.[0];
+    if (!Array.isArray(inventory?.hooks) || !Array.isArray(inventory?.warnings) || !Array.isArray(inventory?.errors)) {
+      throw new Error("hooks/list did not return a hook inventory");
+    }
+
+    if (supportsAccountVoiceSettings(cliVersion)) {
+      await assert.rejects(request("account/voiceSettings/read"), /ChatGPT authentication required for voice settings/);
+    } else {
+      const { voices } = await request("thread/realtime/listVoices", {});
+      const available = voices?.v3?.length ? voices.v3 : voices?.v1;
+      assert.ok(Array.isArray(available) && available.length > 0, "thread/realtime/listVoices did not return a voice catalog");
+    }
+
     try {
       const requirements = await request("configRequirements/read", undefined);
       if (!requirements || !("requirements" in requirements)) throw new Error("configRequirements/read did not return requirements");
@@ -148,7 +174,7 @@ async function smokeRuntime(cliVersion) {
       if (error.code !== -32601) throw error;
     }
     try {
-      const profiles = await request("permissionProfile/list", { cwd: process.cwd(), limit: 100 });
+      const profiles = await request("permissionProfile/list", { cwd, limit: 100 });
       if (!Array.isArray(profiles?.data) || profiles.data.some((profile) => typeof profile.id !== "string" || typeof profile.allowed !== "boolean")) {
         throw new Error("permissionProfile/list did not return permission summaries");
       }
@@ -157,7 +183,7 @@ async function smokeRuntime(cliVersion) {
     }
 
     const started = await request("thread/start", {
-      cwd: process.cwd(),
+      cwd,
       ephemeral: true,
       dynamicTools: [{
         type: "function",
@@ -179,6 +205,9 @@ async function smokeRuntime(cliVersion) {
   } finally {
     output.close();
     child.kill("SIGTERM");
+    const killTimer = setTimeout(() => child.kill("SIGKILL"), 3_000);
+    await exited;
+    clearTimeout(killTimer);
   }
 }
 
@@ -210,6 +239,9 @@ try {
   assertContains("ClientRequest.ts", [
     '"method": "initialize"',
     '"method": "thread/start"',
+    '"method": "thread/resume"',
+    '"method": "thread/fork"',
+    '"method": "thread/unsubscribe"',
     '"method": "thread/turns/list"',
     '"method": "turn/start"',
     '"method": "turn/steer"',
@@ -306,6 +338,11 @@ try {
     assertContains("ClientRequest.ts", ['"method": "thread/realtime/list"']);
     assertContains("v2/ThreadRealtimeListResponse.ts", ["nextCursor: string | null", "coverage: ThreadRealtimeCoverage"]);
     assertContains("v2/ThreadRealtimeItem.ts", ['"type": "frame"', "observedAtMs?: number"]);
+  }
+  if (supportsAccountVoiceSettings(versionOutput)) {
+    assertContains("ClientRequest.ts", ['"method": "account/voiceSettings/read"', '"method": "account/voiceSettings/write"']);
+    assertContains("v2/AccountVoiceSettingsReadResponse.ts", ["selected: string", "voices: Array<AccountVoiceOption>"]);
+    assertContains("v2/AccountVoiceSettingsWriteParams.ts", ["voice: string"]);
   }
   assertContains("v2/McpResourceReadParams.ts", [
     "threadId?: string | null",

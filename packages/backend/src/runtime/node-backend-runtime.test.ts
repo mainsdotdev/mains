@@ -36,12 +36,12 @@ describe("Node backend runtime", () => {
     expect(runtime.getAppVersion()).toBe("1.2.3");
   });
 
-  it("encrypts credentials with a persistent per-data-dir key", () => {
+  it("encrypts credentials with a persistent per-data-dir key", async () => {
     const { dataDir, runtime } = makeRuntime();
-    const encrypted = runtime.secretStorage.encryptString("secret-token");
+    const encrypted = await runtime.secretStorage.encryptString("secret-token");
 
     expect(encrypted.toString("utf8")).not.toContain("secret-token");
-    expect(runtime.secretStorage.decryptString(encrypted)).toBe("secret-token");
+    await expect(runtime.secretStorage.decryptString(encrypted)).resolves.toBe("secret-token");
     expect(fs.statSync(path.join(dataDir, "server-secret.key")).mode & 0o777).toBe(
       0o600,
     );
@@ -50,13 +50,13 @@ describe("Node backend runtime", () => {
       dataDir,
       appVersion: "1.2.3",
     });
-    expect(restarted.secretStorage.decryptString(encrypted)).toBe("secret-token");
+    await expect(restarted.secretStorage.decryptString(encrypted)).resolves.toBe("secret-token");
   });
 
-  it("rejects Electron or otherwise foreign credential ciphertext", () => {
+  it("rejects Electron or otherwise foreign credential ciphertext", async () => {
     const { runtime } = makeRuntime();
-    expect(() =>
+    await expect(
       runtime.secretStorage.decryptString(Buffer.from("foreign-ciphertext")),
-    ).toThrow(/different Mains runtime/);
+    ).rejects.toThrow(/different Mains runtime/);
   });
 });

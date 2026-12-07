@@ -5,7 +5,29 @@ import {
   safeStorage,
   shell,
 } from "electron";
-import type { BackendRuntime } from "@mains/backend/runtime/backend-runtime";
+import type { BackendRuntime, SecretStorageAdapter } from "@mains/backend/runtime/backend-runtime";
+
+export const electronSecretStorage: SecretStorageAdapter = {
+  format: "electron-safe-storage-v1",
+  async isEncryptionAvailable() {
+    if (!await safeStorage.isAsyncEncryptionAvailable()) return false;
+    if (process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text") return false;
+
+    // Electron can finish initializing safeStorage without an encryption key.
+    try {
+      const probe = await safeStorage.encryptStringAsync("Mains credential storage check");
+      // The Linux async provider can fall back to the fixed v10 key if the keyring fails.
+      return process.platform !== "linux" || probe.toString("ascii", 0, 3) !== "v10";
+    } catch {
+      return false;
+    }
+  },
+  encryptString: (value) => safeStorage.encryptStringAsync(value),
+  async decryptString(value) {
+    const { result } = await safeStorage.decryptStringAsync(value);
+    return result;
+  },
+};
 
 /** Electron host adapter used by the desktop app and its legacy --serve mode. */
 export function createElectronBackendRuntime(): BackendRuntime {
@@ -20,12 +42,7 @@ export function createElectronBackendRuntime(): BackendRuntime {
     getPath: (name) => app.getPath(name),
     getResourcesPath: () => process.resourcesPath || null,
     openExternal: (url) => shell.openExternal(url),
-    secretStorage: {
-      format: "electron-safe-storage-v1",
-      isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
-      encryptString: (value) => safeStorage.encryptString(value),
-      decryptString: (value) => safeStorage.decryptString(value),
-    },
+    secretStorage: electronSecretStorage,
     powerInhibitor: {
       start: (reason) => powerSaveBlocker.start(reason),
       isStarted: (id) => powerSaveBlocker.isStarted(id),

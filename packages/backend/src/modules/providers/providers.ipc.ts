@@ -17,6 +17,7 @@ import type {
   PluginScope,
 } from "../../../shared/adapter.types";
 import { CHANNELS } from "@mains/contracts/channels";
+import type { SetCodexHookEnabledInput } from "@mains/contracts/codex-hooks";
 
 const catalogRequests = new Map<string, AbortController>();
 function catalogRequestKey(ctx: IpcInvokeContext & { sender?: { id: number } }, id: string, requestId: string): string {
@@ -49,7 +50,9 @@ export function registerProvidersIpc(): void {
   ipcMain.handle(CHANNELS.providers.getEnabled, async (ctx: IpcInvokeContext) => {
     try {
       const list = await providersService.getEnabled();
-      return ok(ctx?.deviceId ? list.map(providerForPairedDevice) : list);
+      return ok(ctx?.deviceId
+        ? list.filter((provider) => provider.id !== ctx.hiddenProviderId).map((provider) => providerForPairedDevice(provider))
+        : list);
     } catch (error) {
       return fail(error instanceof Error ? error.message : "Failed to list providers");
     }
@@ -75,7 +78,7 @@ export function registerProvidersIpc(): void {
     async (ctx: IpcInvokeContext, id: string, patch: UpdateRunSettingsPayload) => {
       const result = await updateRunSettings(ctx, id, patch);
       return result.success && ctx?.deviceId
-        ? ok(providerForPairedDevice(result.data))
+        ? ok(providerForPairedDevice(result.data, patch.realtimeVoice !== undefined))
         : result;
     },
   );
@@ -116,12 +119,17 @@ export function registerProvidersIpc(): void {
     handle((id: string) => providersService.getRateLimits(id)),
   );
 
+  ipcMain.handle(CHANNELS.providers.getMobileSettings, handle((id: unknown) => providersService.getMobileSettings(id)));
+  ipcMain.handle(CHANNELS.providers.setMobileClaudeOutputStyle, handle((style: unknown) => providersService.setMobileClaudeOutputStyle(style)));
+
   ipcMain.handle(
     CHANNELS.providers.getRealtimeVoices,
     handle((id: string) => providersService.getRealtimeVoices(id)),
   );
 
   ipcMain.handle(CHANNELS.providers.getCodexPermissions, handle((id: string, cwd?: string) => providersService.getCodexPermissions(id, cwd)));
+  ipcMain.handle(CHANNELS.providers.listCodexHooks, handle((workspaceId?: string) => providersService.listCodexHooks(workspaceId)));
+  ipcMain.handle(CHANNELS.providers.setCodexHookEnabled, handle((input: SetCodexHookEnabledInput) => providersService.setCodexHookEnabled(input)));
   ipcMain.handle(
     CHANNELS.providers.getCodexMemorySettings,
     handle((id: string) => providersService.getCodexMemorySettings(id)),
@@ -281,9 +289,13 @@ export function unregisterProvidersIpc(): void {
     CHANNELS.providers.getCommands,
     CHANNELS.providers.getSkills,
     CHANNELS.providers.getRateLimits,
+  CHANNELS.providers.getMobileSettings,
+  CHANNELS.providers.setMobileClaudeOutputStyle,
     CHANNELS.providers.consumeRateLimitResetCredit,
     CHANNELS.providers.getRealtimeVoices,
     CHANNELS.providers.getCodexPermissions,
+    CHANNELS.providers.listCodexHooks,
+    CHANNELS.providers.setCodexHookEnabled,
     CHANNELS.providers.getCodexMemorySettings,
     CHANNELS.providers.setCodexMemorySetting,
     CHANNELS.providers.resetCodexMemories,

@@ -19,6 +19,7 @@ export * from "./bridgeApi";
 export * from "./appSettingsApi";
 export * from "./automationsApi";
 export * from "./collectionsApi";
+export * from "./chatSectionsApi";
 export * from "./connectionsApi";
 export * from "./entitiesApi";
 export * from "./gitFlowApi";

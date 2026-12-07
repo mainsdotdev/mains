@@ -70,7 +70,7 @@ export function createBlobQuota(storage: DurableObjectStorage, env: QuotaEnv, re
       for (const entry of entries) {
         if (!entry.key.startsWith(prefix) || !Number.isSafeInteger(entry.bytes) || entry.bytes < 40) throw new BridgeQuotaError(400, "Invalid blob reservation");
       }
-      for (const id of new Set(entries.map((entry) => entry.key.slice(65,108)))) await lifecycle.resume(id);
+      for (const id of new Set(entries.map((entry) => entry.key.split("/")[1]))) await lifecycle.resume(id);
       const quota = await api.status(identity.accountId);
       if (!quota.subscription!.canUpload) throw new BridgeQuotaError(403, "Bridge subscription required; local changes remain queued");
       const additional = lifecycle.additionalBytes(entries);

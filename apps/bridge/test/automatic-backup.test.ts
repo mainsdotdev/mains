@@ -1,6 +1,6 @@
 import { signFixture } from "./record-signing.mjs";
 import { execFile } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +10,7 @@ import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { afterEach, expect, it, vi } from "vitest";
 import { backupFile, loadOperationsTarget, sha256 } from "../scripts/operations-lib";
-import { backupKeyPair, backupLease, backupRoot, captureAccount, checkFreshness, downloadSnapshot, listObjects, pruneSnapshots, publishSnapshot, r2Request,
+import { backupKeyPair, backupLease, backupPublicKey, backupRoot, captureAccount, checkFreshness, downloadSnapshot, listObjects, pruneSnapshots, publishSnapshot, r2Request,
   seal, storeSealed, unseal, type AutomaticManifest, type SnapshotIndex } from "../scripts/automatic-backup-lib";
 import { createHubBackup, type HubSnapshot } from "../src/hub-backup";
 import { runBackup, restoreLocal } from "../scripts/automatic-backup";
@@ -31,7 +31,7 @@ async function runtime() {
       futureKv(){this.ctx.storage.kv.put('future-state','not-part-of-sql-export');return true}
       track(key,bytes,uploadId){
         this.ctx.storage.sql.exec('INSERT INTO quota_chunks VALUES(?,?,?,?)',key,bytes,uploadId?0:1,uploadId?Date.now()+600000:0);
-        if(uploadId)this.ctx.storage.sql.exec('INSERT INTO blob_uploads VALUES(?,?,?)',key,key.slice(65,108),uploadId);
+        if(uploadId)this.ctx.storage.sql.exec('INSERT INTO blob_uploads VALUES(?,?,?)',key,key.split("/")[1],uploadId);
         return true;
       }
       restartBackupSession(){this.backup=createHubBackup(this.ctx.storage);return true}
@@ -64,15 +64,39 @@ function record(i: number, op = "upsert") {
     hlc: { physicalMs: op === "upsert" ? 1 : 2, counter: 0 }, owner: "A" }, body: { nonce: "opaque", payload: `encrypted-${i}` } }, "fixture");
 }
 
-it("encrypts backups with the public key; tampering, the wrong environment path and wrong private keys fail closed", () => {
-  const pair = backupKeyPair(), bytes = randomBytes(8192), key = "v1/production/object";
+it("reads and writes the published X-Wing PEM encoding", () => {
+  // draft-connolly-cfrg-xwing-kem-11, Appendix D: public test seed 00..1f.
+  const vector = ["-----BEGIN PRIVATE KEY-----", "MDQCAQAwDQYLKwYBBAGD5i2ByHoEIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZ", "GhscHR4f", "-----END PRIVATE KEY-----"].join("\n");
+  const spki = Buffer.from(backupPublicKey(vector).trim().split("\n").slice(1, -1).join(""), "base64");
+  expect(sha256(spki)).toBe("11f463e56a32c42e69011a2c34e0487090b71b07be7356a91f5b9452ca3c0695");
+  const pair = backupKeyPair();
+  expect(backupPublicKey(pair.privateKey.replaceAll("\n", "\r\n"))).toBe(pair.publicKey);
+});
+
+it("binds both X-Wing components, the R2 path and the entire encrypted object", async () => {
+  const pair = backupKeyPair(), bytes = randomBytes(8192), target = await loadOperationsTarget("staging");
+  const key = backupRoot(target, pair.publicKey) + "/objects/" + sha256(bytes);
+  expect(key).toMatch(/^v2\/staging\//);
   const encrypted = seal(bytes, pair.publicKey, key);
+  expect(encrypted.subarray(0, 4).toString()).toBe("MBK2");
   expect(encrypted.includes(bytes)).toBe(false);
   expect(unseal(encrypted, pair.privateKey, key)).toEqual(bytes);
-  expect(() => unseal(encrypted, pair.privateKey, "v1/staging/object")).toThrow(/authentication/);
+  expect(seal(bytes, pair.publicKey, key)).not.toEqual(encrypted);
+  expect(() => unseal(encrypted, pair.privateKey, key.replace("/staging/", "/production/"))).toThrow(/authentication/);
   expect(() => unseal(encrypted, backupKeyPair().privateKey, key)).toThrow(/authentication/);
-  encrypted[encrypted.length - 1] ^= 1;
-  expect(() => unseal(encrypted, pair.privateKey, key)).toThrow(/authentication/);
+  for (const offset of [4, 4 + 1088, 4 + 1120, 4 + 1120 + 12, encrypted.length - 1]) {
+    const damaged = Buffer.from(encrypted);
+    damaged[offset] ^= 1;
+    expect(() => unseal(damaged, pair.privateKey, key)).toThrow(/authentication/);
+  }
+  expect(() => unseal(encrypted.subarray(0, 25), pair.privateKey, key)).toThrow(/authentication/);
+  const legacyEnvelope = Buffer.from(encrypted);
+  legacyEnvelope.write("MBK1");
+  expect(() => unseal(legacyEnvelope, pair.privateKey, key)).toThrow(/authentication/);
+  const classical = generateKeyPairSync("x25519").publicKey.export({ type: "spki", format: "pem" }).toString();
+  expect(() => backupRoot(target, classical)).toThrow(/X-Wing/);
+  expect(() => seal(bytes, classical, key)).toThrow(/X-Wing/);
+  expect(() => seal(bytes, pair.privateKey, key)).toThrow(/public key/);
 });
 
 it("invalidates an open capture when schema changes without changing any rows", async () => {
@@ -118,7 +142,7 @@ it("exports real paginated hub state without writes; restores tombstones, sequen
   const { call, ops } = await runtime(), source = new Map<string, string>();
   await call("hub", { account: "fixture", method: "seed", args: [Array.from({ length: 90 }, (_, i) => record(i))] });
   await call("hub", { account: "fixture", method: "seed", args: [[record(4, "delete")]] });
-  await call("hub", { account: "fixture", method: "track", args: [`${sha256("fixture")}/${"a".repeat(43)}/0`, 140, "pending-upload"] });
+  await call("hub", { account: "fixture", method: "track", args: [`${sha256("fixture")}/${"a".repeat(48)}/0`, 140, "pending-upload"] });
   const before = await call("hub", { account: "fixture", method: "state" });
   const capture = await captureAccount(ops, "fixture", async (path, bytes) => { source.set(path, bytes); }, "hub/0");
   expect(await call("hub", { account: "fixture", method: "state" })).toEqual(before);
@@ -288,8 +312,11 @@ it("reuses unchanged encrypted files, publishes only verified snapshots, and loc
   const output = await directory();
   const downloaded = await downloadSnapshot(bucket, index, target, pair.privateKey, async (path, data) => { await backupFile(output, path, data); });
   expect(downloaded).toEqual(manifest);
-  await backupFile(output, "manifest.json", JSON.stringify(downloaded)); await backupFile(output, "public-key.pem", pair.publicKey);
+  await backupFile(output, "manifest.json", JSON.stringify(downloaded));
+  await backupFile(output, "public-key.pem", backupKeyPair().publicKey);
   const local = join(await directory(), "restore");
+  await expect(restoreLocal(target, output, local)).rejects.toThrow(/backup key mismatch/);
+  await writeFile(join(output, "public-key.pem"), pair.publicKey);
   const result = await execute(process.execPath, ["--import", "tsx", "scripts/automatic-backup.ts", "restore-local", "--environment", "staging", "--backup", output, "--output", local],
     { env: { ...process.env, CLOUDFLARE_API_TOKEN: "invalid-local-only", WRANGLER_SEND_METRICS: "false" }, timeout: 30_000 });
   expect(result.stdout).toContain("Local recovery verified");

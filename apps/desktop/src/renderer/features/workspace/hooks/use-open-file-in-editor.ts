@@ -19,6 +19,7 @@ import type {
   ServiceResponse,
 } from "@/features/workspace/types/file-explorer";
 import { isOutputMediaType } from "@mains/contracts/output-files";
+import { ANTIGRAVITY_ARTIFACT_DIRECTORY } from "@mains/contracts/runs";
 
 /**
  * Opens a file the user clicked — a link in agent markdown, a tool card's path,
@@ -107,9 +108,29 @@ export function useOpenFileInEditor() {
         }
       };
 
+      const openRunMarkdown = async (runId: string): Promise<boolean> => {
+        const source = { runId, filePath: reference };
+        try {
+          const result = await appApi.runs.readTextFile(source);
+          if (!result.success) return false;
+          openDocument({ path: trimmed, fileName: result.data.fileName, docType: "md", runTextFile: source });
+          return true;
+        } catch {
+          return false;
+        }
+      };
+
+      const absolute = isAbsoluteFilePath(trimmed);
+      const markdownRunId = classifyDocType(trimmed) === "md" ? sessionRunId : null;
+      // Antigravity links point outside the workspace, so the session reader
+      // should get the first attempt before a workspace probe rejects the path.
+      const runMarkdownFirst = absolute &&
+        trimmed.replace(/\\/g, "/").includes(`/${ANTIGRAVITY_ARTIFACT_DIRECTORY}/`);
+      if (markdownRunId && runMarkdownFirst && await openRunMarkdown(markdownRunId)) return;
+
       // 1. Direct resolution — absolute as-is, relative against the root.
       const cleaned = trimmed.replace(/^\.\//, "");
-      const direct = isAbsoluteFilePath(trimmed)
+      const direct = absolute
         ? trimmed
         : rootPath
           ? `${rootPath.replace(/[\\/]$/, "")}/${cleaned}`
@@ -118,6 +139,9 @@ export function useOpenFileInEditor() {
         open(direct);
         return;
       }
+
+      // A relative Markdown link may name a file in the conversation's directory.
+      if (markdownRunId && !runMarkdownFirst && await openRunMarkdown(markdownRunId)) return;
 
       // 2. Locate by basename anywhere in the workspace. Workspace-less runs
       // (work, chat) have no tree to search, so they end at the toast below.

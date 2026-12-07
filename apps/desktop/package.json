@@ -2,9 +2,9 @@
   "name": "mains",
   "type": "commonjs",
   "productName": "Mains",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "AI-powered developer workspace",
-  "main": ".vite/build/main.cjs",
+  "main": ".vite/build/bootstrap.cjs",
   "publish": {
     "provider": "github",
     "owner": "mainsdotdev",
@@ -105,7 +105,7 @@
     "autoprefixer": "^10.5.5",
     "dotenv": "^17.4.2",
     "drizzle-kit": "^0.31.10",
-    "electron": "^41.10.6",
+    "electron": "^45.6.0",
     "eslint": "^9.39.5",
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^7.1.1",
@@ -118,7 +118,7 @@
     "vitest": "^4.1.11"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.329",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.334",
     "@anthropic-ai/sdk": "^0.124.0",
     "@blocknote/core": "0.55.0",
     "@blocknote/react": "0.55.0",
@@ -137,6 +137,7 @@
     "@noble/ciphers": "2.4.0",
     "@noble/curves": "2.4.0",
     "@noble/hashes": "2.4.0",
+    "@noble/post-quantum": "0.7.1",
     "@number-flow/react": "^0.6.2",
     "@octokit/rest": "^22.0.1",
     "@pierre/diffs": "^1.4.1",

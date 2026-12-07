@@ -7,6 +7,7 @@ import {
   SettingsRow,
   SettingsDivider,
 } from "./settings-layout";
+import { SETTINGS_SEARCH } from "../lib/settings-search";
 import {
   useGetAppSettingsQuery,
   useSetEnableWorktreesMutation,
@@ -65,7 +66,7 @@ export default function GitSettings() {
     <SettingsPageShell title="Git" isLoading={isLoading}>
       <SettingsSection>
         <SettingsRow
-          title="Worktrees"
+          {...SETTINGS_SEARCH.git.worktrees}
           description="Work in an isolated copy of your repo, so you can work on multiple tasks at the same time. When disabled, Mains uses the active branch directly."
         >
           <Toggle
@@ -79,7 +80,7 @@ export default function GitSettings() {
 
         <SettingsRow
           variant="detail"
-          title="Commit Instructions"
+          {...SETTINGS_SEARCH.git.commitInstructions}
           description="Added to commit message generation prompts"
         >
           <Textarea
@@ -96,7 +97,7 @@ export default function GitSettings() {
 
         <SettingsRow
           variant="detail"
-          title="PR Template Instructions"
+          {...SETTINGS_SEARCH.git.prInstructions}
           description="Added to pull request creation prompts"
         >
           <Textarea

@@ -1,5 +1,6 @@
 export {
   createMainWindow,
+  enterInstalledAppHostMode,
   getMainWindow,
   reopenMainWindow,
   type MainWindowOptions,

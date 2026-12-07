@@ -1,4 +1,5 @@
 import type { PlanDecisionPayload, PlanDecisionResult } from "@mains/contracts/plan-decision";
+import type { SetCodexHookEnabledInput } from "@mains/contracts/codex-hooks";
 import type { WriteFileTextOptions } from "@mains/contracts/file-text";
 import type { BridgeSignInInput, BridgeApprovalRequest } from "@mains/contracts/bridge-auth";
 import type { AtlasAutoTagging, AtlasSaveBookmark, AtlasCreatePage, AtlasGeneratedOptions, AtlasIdentity, AtlasLibraryOptions, AtlasListOptions, AtlasSaveFile, AtlasSavePage, AtlasSetCoverPreset, AtlasUpdateItem, AtlasUploadFile, AtlasRestorePage, AtlasResolveConflict } from "@mains/contracts/atlas";
@@ -10,7 +11,7 @@ import type { DashboardQuery, ProviderFilter } from "@mains/contracts/stats";
 import type { LocalImagePreviewSize } from "@mains/contracts/image-preview";
 import type { WindowAppearance } from "@mains/contracts/window-appearance";
 import { contextBridge, ipcRenderer } from "electron";
-import type { RunExperienceOptions, RunSteerPayload, RunInputStatusPayload } from "@mains/contracts/runs";
+import type { RunExperienceOptions, RunSteerPayload, RunInputStatusPayload, WorkspaceRunListOptions } from "@mains/contracts/runs";
 import type { AnswerAsyncQuestionsPayload, AnswerAsyncQuestionsResponse, DismissAsyncQuestionsPayload } from "@mains/contracts/async-questions";
 import type { CreateRealtimeConversationPayload, CreateRealtimeConversationResponse, RunRealtimeStartPayload, RunRealtimeStopPayload, RunRealtimeEvent } from "@mains/contracts/realtime";
 import type { RunPullRequestCreatedEvent } from "@mains/contracts/runs";
@@ -32,6 +33,9 @@ import type { CancelWorkspaceClonePayload } from "@mains/contracts/workspace-int
 import type { TerminalCreateOptions, TerminalDataEvent, TerminalExitEvent, TerminalSession, TerminalSnapshot, TerminalWriteOptions } from "@mains/contracts/terminal";
 import type { CreatePrPayload, CreatePrResult, PrAttachmentChunk } from "@mains/contracts/pr-attachments";
 import type { BrowserAnnotationTheme } from "../shared/browser-annotation";
+import type { BrowserOverlayFrame } from "../shared/browser-overlay-frame";
+import type { HtmlAppAppearance, HtmlAppIconTarget, InstalledHtmlApp } from "../shared/html-apps";
+import type { HtmlAppEditorId, HtmlAppSetupReview, PreviewHtmlAppPayload } from "@mains/contracts/html-apps";
 import type {
   BrowserChatAction,
   BrowserChatContext,
@@ -551,6 +555,8 @@ const api = {
     getRateLimits: (id: string) => ipcRenderer.invoke(CHANNELS.providers.getRateLimits, id),
     getRealtimeVoices: (id: string) => ipcRenderer.invoke(CHANNELS.providers.getRealtimeVoices, id),
     getCodexPermissions: (id: string, cwd?: string) => ipcRenderer.invoke(CHANNELS.providers.getCodexPermissions, id, cwd),
+    listCodexHooks: (workspaceId?: string) => ipcRenderer.invoke(CHANNELS.providers.listCodexHooks, workspaceId),
+    setCodexHookEnabled: (input: SetCodexHookEnabledInput) => ipcRenderer.invoke(CHANNELS.providers.setCodexHookEnabled, input),
     getCodexMemorySettings: (id: string) => ipcRenderer.invoke(CHANNELS.providers.getCodexMemorySettings, id),
     setCodexMemorySetting: (id: string, setting: "memoriesEnabled" | "allowToolAssistedChats", enabled: boolean) =>
       ipcRenderer.invoke(CHANNELS.providers.setCodexMemorySetting, id, setting, enabled),
@@ -763,13 +769,15 @@ const api = {
     getById: (id: string) => ipcRenderer.invoke(CHANNELS.runs.getById, id),
     getExecutionRoot: (runId: string) =>
       ipcRenderer.invoke(CHANNELS.runs.getExecutionRoot, runId),
+    readTextFile: (payload: import("@mains/contracts/runs").ReadRunTextFilePayload): Promise<ServiceResponse<import("@mains/contracts/runs").RunTextFile>> =>
+      ipcRenderer.invoke(CHANNELS.runs.readTextFile, payload),
     listOutputFiles: (runId: string) =>
       ipcRenderer.invoke(CHANNELS.runs.listOutputFiles, runId),
     getByAccount: (accountId: string, limit?: number) =>
       ipcRenderer.invoke(CHANNELS.runs.getByAccount, accountId, limit),
     getByWorkspace: (
       workspaceId: string,
-      options?: { providerId?: string; mode?: ModeId; limit?: number },
+      options?: WorkspaceRunListOptions,
     ) => ipcRenderer.invoke(CHANNELS.runs.getByWorkspace, workspaceId, options),
     getByStatus: (
       accountId: string,
@@ -987,6 +995,11 @@ const api = {
       const listener = (_: any, data: any) => callback(data);
       ipcRenderer.on(CHANNELS.runs.updated, listener);
       return () => ipcRenderer.removeListener(CHANNELS.runs.updated, listener);
+    },
+    onChatSectionsChanged: (callback: (data: { accountId: string }) => void) => {
+      const listener = (_: unknown, data: { accountId: string }) => callback(data);
+      ipcRenderer.on(CHANNELS.runs.chatSectionsChanged, listener);
+      return () => ipcRenderer.removeListener(CHANNELS.runs.chatSectionsChanged, listener);
     },
     // Fired after the workspace diff is recomputed (incrementally during a run
     // and once finally at completion). Renderer refetches the diff.
@@ -1273,7 +1286,7 @@ const api = {
   browserChat: {
     updateWindow: (state: BrowserChatWindowState) =>
       ipcRenderer.invoke(CHANNELS.browser.chatUpdateWindow, state),
-    publishContext: (context: BrowserChatContext) =>
+    publishContext: (context: BrowserChatContext | null) =>
       ipcRenderer.invoke(CHANNELS.browser.chatPublishContext, context),
     getContext: () => ipcRenderer.invoke(CHANNELS.browser.chatGetContext),
     postAction: (action: BrowserChatAction) =>
@@ -1282,8 +1295,8 @@ const api = {
       ipcRenderer.invoke(CHANNELS.browser.chatSetInteractive, interactive),
     setOverlayInteractive: (interactive: boolean) =>
       ipcRenderer.invoke(CHANNELS.browser.chatSetOverlayInteractive, interactive),
-    onContext: (callback: (context: BrowserChatContext) => void) => {
-      const listener = (_event: unknown, context: BrowserChatContext) => callback(context);
+    onContext: (callback: (context: BrowserChatContext | null) => void) => {
+      const listener = (_event: unknown, context: BrowserChatContext | null) => callback(context);
       ipcRenderer.on(CHANNELS.browser.chatContext, listener);
       return () => { ipcRenderer.removeListener(CHANNELS.browser.chatContext, listener); };
     },
@@ -1293,11 +1306,38 @@ const api = {
       return () => { ipcRenderer.removeListener(CHANNELS.browser.chatAction, listener); };
     },
   },
+  htmlApps: {
+    list: (): Promise<ServiceResponse<InstalledHtmlApp[]>> =>
+      ipcRenderer.invoke(CHANNELS.htmlApps.list),
+    getIcon: (target: HtmlAppIconTarget): Promise<ServiceResponse<string | null>> =>
+      ipcRenderer.invoke(CHANNELS.htmlApps.getIcon, target),
+    onIconsChanged: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on(CHANNELS.htmlApps.iconsChanged, listener);
+      return () => ipcRenderer.removeListener(CHANNELS.htmlApps.iconsChanged, listener);
+    },
+    open: (id: string): Promise<ServiceResponse<null>> =>
+      ipcRenderer.invoke(CHANNELS.htmlApps.open, id),
+    edit: (id: string, provider: HtmlAppEditorId): Promise<ServiceResponse<null>> =>
+      ipcRenderer.invoke(CHANNELS.htmlApps.edit, id, provider),
+    uninstall: (id: string): Promise<ServiceResponse<null>> =>
+      ipcRenderer.invoke(CHANNELS.htmlApps.uninstall, id),
+    chooseIcon: (): Promise<ServiceResponse<string | null>> =>
+      ipcRenderer.invoke(CHANNELS.htmlApps.chooseIcon),
+    saveAppearance: (id: string, appearance: HtmlAppAppearance): Promise<ServiceResponse<InstalledHtmlApp>> =>
+      ipcRenderer.invoke(CHANNELS.htmlApps.saveAppearance, id, appearance),
+  },
   browser: {
     createTab: (url?: string, ownerKey?: string) =>
       ipcRenderer.invoke(CHANNELS.browser.createTab, url, ownerKey),
     createHtmlPreviewTab: (filePath: string, ownerKey?: string) =>
       ipcRenderer.invoke(CHANNELS.browser.createHtmlPreviewTab, filePath, ownerKey),
+    createHtmlAppPreviewTab: (app: PreviewHtmlAppPayload, ownerKey: string) =>
+      ipcRenderer.invoke(CHANNELS.browser.createHtmlAppPreviewTab, app, ownerKey),
+    prepareHtmlAppSetup: (tabId: string): Promise<ServiceResponse<HtmlAppSetupReview>> =>
+      ipcRenderer.invoke(CHANNELS.browser.prepareHtmlAppSetup, tabId),
+    confirmHtmlAppSetup: (tabId: string, revision: string): Promise<ServiceResponse<null>> =>
+      ipcRenderer.invoke(CHANNELS.browser.confirmHtmlAppSetup, tabId, revision),
     setContext: (ownerKey: string, showBlankTab = false) =>
       ipcRenderer.invoke(CHANNELS.browser.setContext, ownerKey, showBlankTab),
     reassignTabs: (fromOwnerKey: string, toOwnerKey: string) =>
@@ -1319,6 +1359,12 @@ const api = {
       ipcRenderer.invoke(CHANNELS.browser.setVisible, visible),
     setSuppressed: (lease: string, suppressed: boolean) =>
       ipcRenderer.invoke(CHANNELS.browser.setSuppressed, lease, suppressed),
+    overlayFrameReady: (id: string) => ipcRenderer.invoke(CHANNELS.browser.overlayFrameReady, id),
+    onOverlayFrame: (callback: (frame: BrowserOverlayFrame | null) => void) => {
+      const listener = (_: unknown, frame: BrowserOverlayFrame | null) => callback(frame);
+      ipcRenderer.on(CHANNELS.browser.overlayFrame, listener);
+      return () => { ipcRenderer.removeListener(CHANNELS.browser.overlayFrame, listener); };
+    },
     navigate: (url: string) => ipcRenderer.invoke(CHANNELS.browser.navigate, url),
     back: () => ipcRenderer.invoke(CHANNELS.browser.back),
     forward: () => ipcRenderer.invoke(CHANNELS.browser.forward),

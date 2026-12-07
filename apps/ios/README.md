@@ -3,9 +3,8 @@
 An independent SwiftUI client for the existing Mains backend. Requires iOS 26+
 and Xcode 26+ with Swift 6. Controls and the composer use native Liquid Glass;
 the system Reduce Transparency preference retains an opaque accessible surface.
-The default v1 project supports on-device microphone dictation. The opt-in v2
-development profile pins WebRTC 157.0.0 and keeps its resolved revision and
-bundled license.
+The native app supports on-device microphone dictation and GPT Live. The Xcode
+project pins WebRTC 157.0.0 and bundles its license.
 The portable MainsCore package remains dependency-free. Math messages use the bundled KaTeX
 0.18.7 assets already used by the Expo app, inside an offline WebKit surface.
 `apps/mobile` remains the separate Expo/React Native app for iOS and Android.
@@ -40,15 +39,22 @@ xcodebuild -project Mains.xcodeproj -scheme Mains \
 
 ## Home source cards
 
-Codex Home opens with a compact stack of up to three cards. Tap to expand it
+Codex and Claude Home open with a compact stack of up to three cards. Tap to expand it
 or drag up and down to open and close it. The last saved cards and artwork
 load from protected local storage, including offline.
 
 In **Mains Desktop → Settings → Codex → iPhone Home Cards** or iPhone
-**Settings → Home Cards → Codex**, choose a Codex model and up to five installed,
+**Settings → Providers → Codex → Home Cards**, choose a Codex model and up to five installed,
 connected plugins, then enable preparation. Both screens edit the computer's settings.
 The catalog supports Linear, Gmail, Google Calendar, Outlook Calendar, Asana,
-GitHub, Slack, and Outlook Email.
+GitHub, Slack, Outlook Email, and Jira through the connected Atlassian plugin or MCP server.
+In iPhone **Settings → Providers → Claude Code → Home Cards**, choose a Claude model and the
+Linear, GitHub, Slack, Jira, Gmail, or Google Calendar connections available to Claude
+Code on the paired computer. Claude cards use the connector icons bundled with
+the iPhone app. Slack surfaces recent direct messages sent to you, Jira lists
+open work assigned to you across up to three sites, and Google Calendar shows
+upcoming primary-calendar events. Claude Gmail uses inbox previews from the last
+48 hours and prioritizes messages that need a reply or decision.
 You can also choose the card language. The computer checks the current window
 once, starting at 06:00, 12:00, 18:00, or 22:00 in its system time zone.
 When it starts or wakes, it checks the current window. The last
@@ -56,7 +62,7 @@ available deck stays visible while the next deck is prepared. When completion
 leaves two or fewer unfinished cards in the pool, one extra scan can run in
 that window after a brief Undo grace period. Completed source items stay hidden
 until undone.
-The selected Codex model ranks short previews and fills each plugin's quota
+The selected model ranks short previews and fills each plugin's quota
 when enough distinct items are available. Each plugin gets up to six cards with
 one or two plugins selected, four with three selected, and three with four or
 five selected. Source previews fill any remaining slots. Up to three cards
@@ -128,32 +134,18 @@ an ordinary update; their coordinators and current view state stay mounted.
 
 ## GPT Live
 
-GPT Live stays in the repository for v2 but is **compiled out** of the default
-v1 app, including the call controller, signaling/settings methods and voice UI.
-Historical voice-originated messages and delegated-chat links remain readable.
-The v1 target has no WebRTC package/product, Metal voice shader, voice samples,
-voice license resource or background-audio mode. It declares microphone access for on-device dictation.
+Debug and Release builds include GPT Live. Regenerate the Xcode project with
+`npm run project:generate` from `apps/ios` when the project structure changes.
 
-From `apps/ios`, select the project profile explicitly:
-
-```sh
-npm run project:generate                         # v1 submission profile (default)
-MAINS_IOS_GPT_LIVE=1 npm run project:generate     # v2 voice development only
-```
-
-The opt-in profile defines `MAINS_GPT_LIVE`, includes the preserved voice sources,
-links the pinned WebRTC package, adds the voice resources and selects
-`Info.Voice.plist` / `Info.Voice.Debug.plist`. `AppFeatures.gptLiveEnabled` follows
-that compile condition; changing a runtime constant cannot enable voice in v1.
-Portable Swift-package tests retain the v2 core through `SWIFT_PACKAGE`.
-Regenerate the default profile before archiving a v1 submission. Do not ship the
-bundled voice recordings until their redistribution rights have been verified.
-
-When enabled, the top-right toolbar offers the waveform button in eligible Codex chats. Start it to speak in the current
+The top-right toolbar offers the waveform button in eligible Codex chats. Start it to speak in the current
 conversation, or create an idle conversation from Home without a synthetic text
 prompt. The paired computer must run the updated backend and have working native
-Codex voice access through its existing account. Provider consent and the iPhone
-microphone permission still apply; no API key is stored on the phone.
+Codex voice access through its existing account. On the first call for a paired
+computer, **Allow & Start** grants permission to send microphone audio and call
+context to OpenAI. Codex message permission and system microphone access each
+have their own prompt. Codex credentials stay on the paired computer. Revoke GPT
+Live in **Settings → AI Data Sharing** to end an active call and show the audio
+disclosure before the next call.
 
 Every new call opens in **Focus**, with a large orb in the center and the
 transcript hidden. Starting a call dismisses the keyboard. Once the composer is
@@ -165,19 +157,16 @@ show the avatar, name and options in both displays. The composer stays on one
 line even while typing during a call, and an empty chat stays blank. Switching
 preserves the call, mute state and chat history.
 
-**Settings → GPT Live** is available when paired with a computer outside Demo Mode.
+**Settings → Providers → Codex → GPT Live** is available when paired with a computer outside Demo Mode.
 **Voice** opens the voice picker before or during a call.
 The native sheet loads Codex's supported voices from the computer and saves the
 selection to that computer's existing Codex preference, shared with desktop.
 Changes apply to the next voice session without ending or muting the current one.
-Sample buttons play the same bundled English recordings as desktop, entirely
-locally; voices without a recording say so. Sample playback is available outside
-an active call so the microphone cannot feed a sample into the conversation, and
-stops when the voice settings page closes or the app becomes inactive. An unconfirmed save
-retains its original command identity for **Check saved voice** before another
-selection or a new voice call.
+The picker lists voices by name. An unconfirmed save retains its original
+command identity for **Check saved voice** before another selection or a new
+voice call.
 
-**Settings → GPT Live → Orb Style** lets you swipe between Water, Cloud, Sphere
+**Settings → Providers → Codex → GPT Live → Orb Style** lets you swipe between Water, Cloud, Sphere
 and Aurora, with the desktop color palettes below the preview. Water and Theme
 are the defaults. The phone remembers the style and color and applies them to
 Focus, Conversation and the call dock.
@@ -188,7 +177,7 @@ static with Reduce Motion. Both light and dark appearances are supported.
 Xcode's optional Metal Toolchain component is required to compile the shader;
 install it with `xcodebuild -downloadComponent MetalToolchain` if missing.
 
-Debug builds of the opt-in v2 profile accept `--voice-preview` for an entirely in-memory visual fixture;
+Debug builds accept `--voice-preview` for an entirely in-memory visual fixture.
 `--voice-preview-conversation` and `--voice-preview-light` select its initial
 layout and appearance. `--voice-preview-empty` opens a chat without messages,
 and `--voice-preview-mate` opens the sample Mate chat.
@@ -269,12 +258,12 @@ npm run beta:check
 npm run beta
 ```
 
-`beta:check` checks the local version settings, key file, selected Xcode 26+ and
-presence of a distribution identity without contacting Apple or uploading. It
-cannot verify API permissions, agreements or provisioning. `beta` runs that check,
-runs `swift test`, queries the latest TestFlight build for the app version,
-archives the **Release** scheme, exports the signed IPA, uploads it and waits for
-processing before setting the TestFlight notes. Optional `MAINS_BETA_CHANGELOG`
+`beta:check` checks the local version settings, key file, selected Xcode 26+ with
+Swift 6+, and presence of a distribution identity without contacting Apple. `beta`
+runs that check and `xcrun swift test` using the selected Xcode toolchain. It then
+contacts Apple to query the latest TestFlight build and obtain a provisioning
+profile, archives the **Release** scheme, exports the signed IPA, uploads it and
+waits for processing before setting the TestFlight notes. Optional `MAINS_BETA_CHANGELOG`
 in `fastlane/.env` supplies **What to Test**; otherwise notes contain the version
 and build number. UI/backend fixture tests remain a separate manual QA step.
 
@@ -320,10 +309,11 @@ underlying tooling.
   With regular width, existing outputs open beside the chat; taller windows put
   the output above the chat. On iOS 27.1+, active division regions keep the
   readers on separate sides of the hinge, including the tabletop layout.
-  Narrow windows and accessibility text show the last focused reader. **Outputs**
-  switches readers on a narrow screen and toggles the panel on a wide screen;
-  **Close outputs** releases the preview. Document/image cards and local file
-  links open the same panel. Its menu selects another output, and **Reload file**
+  Narrow windows and accessibility text show the last focused reader. The
+  conversation options menu offers **Outputs** to open or return to the output
+  pane and **Show conversation** to switch back on a narrow screen.
+  **Close outputs** releases the preview. Document/image cards and local file links
+  open the same panel. Its menu selects another output, and **Reload file**
   explicitly downloads the current version. Metadata refreshes preserve the
   displayed version and reading position. Share and Save to Atlas remain available.
   A stable layout keeps the conversation, draft, transcript viewport and selected
@@ -558,7 +548,8 @@ underlying tooling.
   manual sync and diagnostics, persistent System/Light/Dark appearance, phone/app
   information and legal/support links. Pairing and last successful sync timestamps
   are local metadata; existing pairings without a saved date show a dash.
-  AI Data Sharing lets you revoke one provider or reset permissions for this computer.
+  AI Data Sharing lets you revoke a provider or GPT Live microphone sharing and reset
+  all permissions for this computer.
 - Search conversation titles/goals and visible message text across the computer's
   account, including conversations outside the recent 100. Results arrive in pages
   of 25 with message excerpts; opening a message loads its bounded history window
@@ -576,7 +567,7 @@ underlying tooling.
   Stop to add the live transcript to the current draft, or cancel to restore the
   original text. Send appears when the composer has text or an attachment.
 - Shared two-row glass composer for home and conversations, with provider-coloured
-  prompt bubbles, a native title/Outputs/More toolbar and a circular Latest control.
+  prompt bubbles, a native title and options menu, and a circular Latest control.
   Chats started in place from Home or a workspace also offer New in the toolbar.
 - Live model catalogues, model-specific effort and provider-specific permissions.
   All providers share model brand icons in the wheel and composer.
@@ -804,7 +795,7 @@ In Demo Mode, send “Show Markdown formatting” to explore the native formatti
 Portable protocol/transcript tests run without Xcode simulators or a backend:
 
 ```sh
-swift test
+npm test
 ```
 
 The offline math engine also has a nonvisual macOS WebKit check (no window or
@@ -829,7 +820,7 @@ In another, run the core integration tests, then UI tests sequentially (both use
 and reset the same deterministic fixture):
 
 ```sh
-MAINS_TEST_BACKEND=http://127.0.0.1:18787 swift test
+MAINS_TEST_BACKEND=http://127.0.0.1:18787 npm test
 xcodebuild -project Mains.xcodeproj -scheme Mains \
   -destination 'platform=iOS Simulator,name=iPhone 18 Pro' \
   -resultBundlePath TestResults/NativeFlow.xcresult test

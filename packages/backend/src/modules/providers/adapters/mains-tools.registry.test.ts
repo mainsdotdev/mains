@@ -191,11 +191,12 @@ describe("mains tool registry — mode dimension", () => {
     );
   });
 
-  it("work exposes Atlas Page tools to Work-capable providers", () => {
-    expect(toClaudeTools(CTX, "work").map((tool) => tool.name)).toEqual(["RegisterDeliverable", "AtlasReadPage", "AtlasCreatePage", "AtlasUpdatePage", "AtlasListCovers"]);
+  it("work exposes app registration and Atlas Page tools to Work-capable providers", () => {
+    const tools = ["RegisterDeliverable", "RegisterApp", "AtlasReadPage", "AtlasCreatePage", "AtlasUpdatePage", "AtlasListCovers"];
+    expect(toClaudeTools(CTX, "work").map((tool) => tool.name)).toEqual(tools);
     expect(toCopilotTools(CTX, "work")).toHaveLength(0);
     expect(toMcpToolDefs("work")).toHaveLength(0);
-    expect(toCodexDynamicTools("work").map((tool) => tool.name)).toEqual(["RegisterDeliverable", "AtlasReadPage", "AtlasCreatePage", "AtlasUpdatePage", "AtlasListCovers"]);
+    expect(toCodexDynamicTools("work").map((tool) => tool.name)).toEqual(tools);
   });
 
   it("chat exposes only read-only Atlas access", () => {

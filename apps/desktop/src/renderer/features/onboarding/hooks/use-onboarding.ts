@@ -9,10 +9,10 @@ import { useNavigate } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import {
   appSettingsApi,
+  useCompleteOnboardingMutation,
   useGetAppSettingsQuery,
-  useUpdateAppSettingsMutation,
 } from "@/lib/redux/api/appSettingsApi";
-import { useGetSpacesQuery } from "@/lib/redux/api/spaceApi";
+import { spaceApi, useGetSpacesQuery } from "@/lib/redux/api/spaceApi";
 import { useGetGitHubCliStatusQuery } from "@/lib/redux/api/gitFlowApi";
 import {
   useDetectInstalledClisQuery,
@@ -28,9 +28,7 @@ import type { ProviderVariant } from "@/lib/provider-variants";
 import type { ThemeAppearance } from "@/lib/app-themes";
 import {
   chooseOnboardingPreset,
-  initialProvider,
   onboardingProviders,
-  onboardingSettingsPatch,
 } from "../lib/onboarding-state";
 import { revealOnboardingWorkspace } from "../lib/onboarding-completion";
 import { createOnboardingCompletionLifecycle } from "../../../../shared/window-lifecycle";
@@ -75,8 +73,8 @@ export function useOnboarding(beforeComplete?: () => Promise<void>) {
   const cliQuery = useDetectInstalledClisQuery(undefined, {
     refetchOnMountOrArgChange: true,
   });
-  const [updateSettings, { isLoading: isSaving }] =
-    useUpdateAppSettingsMutation();
+  const [completeOnboarding, { isLoading: isSaving }] =
+    useCompleteOnboardingMutation();
   const [completion] = useState(createOnboardingCompletionLifecycle);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isCompleting, setIsCompleting] = useState(false);
@@ -104,10 +102,9 @@ export function useOnboarding(beforeComplete?: () => Promise<void>) {
   const gitHubCliStatus = gitHubCliQuery.isError
     ? { status: "unavailable" as const }
     : gitHubCliQuery.currentData;
-  // undefined means untouched; null is the user's explicit "Set up later".
-  const [providerChoice, setProviderChoice] = useState<
-    ProviderVariant | null | undefined
-  >();
+  const [selectedProviders, setSelectedProviders] = useState<ReadonlySet<ProviderVariant>>(
+    () => new Set(),
+  );
   const [theme, changeTheme] = useState(savedTheme);
   const [palettes, changePalettes] = useState(savedPalettes);
   const [enableWorktrees, changeWorktrees] = useState(false);
@@ -125,15 +122,8 @@ export function useOnboarding(beforeComplete?: () => Promise<void>) {
     cliQuery.isError ? undefined : cliQuery.data,
     settingsQuery.data?.activeSpaceId ?? null,
   );
-  const selectedProvider =
-    providerChoice === undefined
-      ? initialProvider(options, settingsQuery.data?.activeSpaceId ?? null)
-      : providerChoice;
-  const selectedOption =
-    options.find(
-      (option) => option.variant === selectedProvider && option.available,
-    ) ?? null;
-  const providerSkipped = providerChoice === null;
+  const selectedOptions = options.filter((option) => selectedProviders.has(option.variant));
+  const selectionReady = selectedOptions.length > 0 && selectedOptions.every((option) => option.available);
   const notifyOnRunComplete =
     notifications ?? settingsQuery.data?.notifyOnRunComplete ?? false;
   const isLastStep = index === ONBOARDING_STEPS.length - 1;
@@ -143,9 +133,9 @@ export function useOnboarding(beforeComplete?: () => Promise<void>) {
     (isLastStep
       ? !!settingsQuery.data &&
         !!spacesQuery.data &&
-        (providerSkipped || !!selectedOption)
+        selectionReady
       : step === "providers"
-        ? !!selectedOption
+        ? selectionReady
         : step === "worktrees" || step === "notifications"
           ? !!settingsQuery.data
           : true);
@@ -189,17 +179,16 @@ export function useOnboarding(beforeComplete?: () => Promise<void>) {
     if (!attempt) return;
     setSaveError(null);
     try {
-      const patch = onboardingSettingsPatch(
-        settingsQuery.data,
-        spacesQuery.data,
-        selectedOption,
-        { enableWorktrees, notifyOnRunComplete },
-      );
-      const saved = await updateSettings(patch).unwrap();
+      const { settings: saved, spaceVisibility } = await completeOnboarding({
+        enableWorktrees,
+        notifyOnRunComplete,
+        providerSpaces: Object.fromEntries(
+          selectedOptions.map((option) => [option.variant, option.space?.id]),
+        ),
+      }).unwrap();
       if (!attempt.saved()) return;
       setIsCompleting(true);
-      // Mount the shell with the committed provider, before the invalidated
-      // query refetches. A failed save never marks onboarding complete.
+      // Publish the committed Space selection before the shell mounts.
       dispatch(
         appSettingsApi.util.updateQueryData(
           "getAppSettings",
@@ -207,6 +196,14 @@ export function useOnboarding(beforeComplete?: () => Promise<void>) {
           () => saved,
         ),
       );
+      if (spaceVisibility.length) {
+        dispatch(spaceApi.util.updateQueryData("getSpaces", undefined, (spaces) => {
+          for (const { id, isArchived } of spaceVisibility) {
+            const space = spaces.find((candidate) => candidate.id === id);
+            if (space) space.isArchived = isArchived;
+          }
+        }));
+      }
       await beforeComplete?.();
       if (!attempt.current()) return;
       revealOnboardingWorkspace(() => {
@@ -253,16 +250,19 @@ export function useOnboarding(beforeComplete?: () => Promise<void>) {
     goBack: () => goTo(index - 1),
     goNext: () => {
       if (!canContinue) return;
-      if (step === "providers") setProviderChoice(selectedProvider);
       if (isLastStep) void finish();
       else goTo(index + 1);
     },
-    skipProvider: () => {
-      setProviderChoice(null);
-      goTo(index + 1);
+    setProviderSelected: (variant: ProviderVariant, selected: boolean) => {
+      setSelectedProviders((current) => {
+        const next = new Set(current);
+        if (selected) next.add(variant);
+        else next.delete(variant);
+        return next;
+      });
     },
-    chooseProvider: setProviderChoice,
-    selectedProvider,
+    selectedProviders,
+    startingProvider: selectedOptions[0]?.variant ?? null,
     options,
     isDetecting,
     providerError,
@@ -277,7 +277,7 @@ export function useOnboarding(beforeComplete?: () => Promise<void>) {
       void spacesQuery.refetch();
     },
     returnToProviders: () => goTo(1),
-    providerNeedsAttention: isLastStep && !providerSkipped && !selectedOption,
+    providerNeedsAttention: isLastStep && !selectionReady,
     theme,
     changeTheme,
     palettes,

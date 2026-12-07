@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { useEffect, type ReactNode } from "react";
+import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { MemoryRouter } from "react-router-dom";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -22,6 +23,7 @@ vi.mock("./mcp-app-workspace", () => ({ McpAppWorkspace: ({ registerBeforeSuspen
 } }));
 import { McpAppPanel, MCP_APP_IDLE_MS } from "./mcp-app-panel";
 import { PreviewTabLifecycleProvider, usePreviewTabLifecycle } from "@/hooks/use-preview-tab-lifecycle";
+import { toast } from "@/components/ui";
 function view() { return render(<MemoryRouter><McpAppPanel /></MemoryRouter>); }
 function rerender(v: ReturnType<typeof view>) { v.rerender(<MemoryRouter><McpAppPanel /></MemoryRouter>); }
 beforeEach(() => {
@@ -29,7 +31,7 @@ beforeEach(() => {
   Object.assign(mocks.panel.document.app, { tool: "magicpath.open_canvas" });
   Object.assign(mocks.panel, { isOpen: true, isExpanded: false, chatVisible: true, chatMode: "input" });
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); });
 describe("retained app tab content", () => {
   it("waits for the app's state save before hibernating its iframe", async () => {
     let saved!: () => void;
@@ -116,6 +118,27 @@ describe("retained app tab content", () => {
     teardown.mockResolvedValueOnce();
     await act(async () => lifecycle.prepareClose("document-1"));
     expect(teardown).toHaveBeenCalledTimes(2);
+  });
+  it("keeps a timed-out canvas live while allowing an explicit close of the same resource", async () => {
+    const showError = vi.spyOn(toast, "error");
+    const timeout = new McpError(ErrorCode.RequestTimeout, "Request timed out");
+    let rejectSave!: (error: Error) => void;
+    mocks.teardown = vi.fn(() => new Promise<void>((_resolve, reject) => { rejectSave = reject; }));
+    let lifecycle!: ReturnType<typeof usePreviewTabLifecycle>;
+    function Consumer() { lifecycle = usePreviewTabLifecycle(); return null; }
+    const ui = () => <MemoryRouter><PreviewTabLifecycleProvider><Consumer /><McpAppPanel /></PreviewTabLifecycleProvider></MemoryRouter>;
+    const v = render(ui());
+    const frame = screen.getByTitle("App canvas");
+    mocks.panel.isOpen = false;
+    v.rerender(ui());
+    act(() => vi.advanceTimersByTime(MCP_APP_IDLE_MS));
+
+    const close = lifecycle.prepareClose("document-1");
+    await act(async () => { rejectSave(timeout); await close; });
+
+    expect(mocks.teardown).toHaveBeenCalledOnce();
+    expect(document.querySelector("iframe")).toBe(frame);
+    expect(showError).not.toHaveBeenCalled();
   });
   it("ignores an old idle save after Reload replaces the canvas", async () => {
     let saved!: () => void;

@@ -9,7 +9,7 @@ import { Bot, Plus } from "@/components/ui/icons";
 import { AssistantProfileHeader } from "@/features/assistants/components/assistant-profile-header";
 import { assistantConversationOwner, visitAssistantConversation, replaceAssistantConversationDraft } from "@/lib/redux/slices/assistantsSlice";
 import { AssistantProfileForm } from "@/features/assistants/components/assistant-profile-form";
-import { AssistantInfoPanel } from "@/features/assistants/components/assistant-info-panel";
+import { ASSISTANT_INFO_TABS, AssistantInfoPanel } from "@/features/assistants/components/assistant-info-panel";
 import { AssistantChat } from "@/features/assistants/components/assistant-chat";
 import { AssistantTeamWork } from "@/features/assistants/components/assistant-team-work";
 import { AssistantRobotAvatar } from "@/features/assistants/components/assistant-robot-avatar";
@@ -23,12 +23,29 @@ import { composerOwnerKey } from "@/features/workspace/lib/ui-context";
 export default function AssistantsPage() {
   const backendId = useAppSelector(state => state.backends.activeBackendId ?? "local");
   const { data: account } = useGetAccountQuery();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const dispatch = useAppDispatch();
+  const navigate = useNavigate();
   const teamId = params.get("team");
+  const creating = params.get("new") === "1";
+  const closeCreation = useCallback(() => setParams(previous => {
+    const next = new URLSearchParams(previous);
+    next.delete("new");
+    return next;
+  }, { replace: true }), [setParams]);
   useAssistantUpdates(!!teamId);
   if (!account) return null;
-  if (teamId) return <AssistantTeamWork key={JSON.stringify([backendId, account.id, teamId])} accountId={account.id} teamId={teamId} />;
-  return <AssistantConversations key={`${backendId}:${account.id}`} accountId={account.id} backendId={backendId} />;
+  const owner = `${backendId}:${account.id}`;
+  return <>
+    {teamId
+      ? <AssistantTeamWork key={JSON.stringify([backendId, account.id, teamId])} accountId={account.id} teamId={teamId} />
+      : <AssistantConversations key={owner} accountId={account.id} backendId={backendId} />}
+    {creating && <AssistantProfileForm key={`new-mate:${owner}`} accountId={account.id} onClose={closeCreation}
+      onManagePlugins={providerId => navigate(`/plugins?provider=${providerId}`)} onCreated={(id, teamId) => {
+        dispatch(setWorkspaceGroupExpanded({ groupKey: assistantTeamGroupKey(backendId, account.id, teamId), expanded: true }));
+        navigate(assistantHref(id), { replace: true, state: { createdMateId: id } });
+      }} />}
+  </>;
 }
 
 function AssistantConversations({ accountId, backendId }: { accountId: string; backendId: string }) {
@@ -57,7 +74,7 @@ function AssistantConversations({ accountId, backendId }: { accountId: string; b
   const savedView = useAppSelector(state => state.assistants.views[ownerKey]);
   const navigateChat = useCallback((id: string, replace = false) => {
     if (!selectedId) return;
-    setParams(previous => { const next = new URLSearchParams(previous); next.set("assistant", selectedId); next.set("run", id); next.delete("new"); return next; }, { replace });
+    setParams(previous => { const next = new URLSearchParams(previous); next.set("assistant", selectedId); next.set("run", id); return next; }, { replace });
   }, [selectedId, setParams]);
   const openChat = useCallback((id: string) => {
     if (!selectedId) return;
@@ -86,17 +103,20 @@ function AssistantConversations({ accountId, backendId }: { accountId: string; b
     if (archiveSucceeded && archiveRequest?.archived && archiveRequest.id !== selectedId) resetArchive();
   }, [archiveRequest, archiveSucceeded, resetArchive, selectedId]);
   useEffect(() => {
+    // A refresh can see the new Mate before the wizard has handled the create response.
     if (!overview || creating) return;
     if (!selectedId) {
-      if (!emptyRequested && firstActiveMate) setParams({ assistant: firstActiveMate.id }, { replace: true });
+      if (!emptyRequested && firstActiveMate) {
+        setParams({ assistant: firstActiveMate.id }, { replace: true });
+      }
     } else if (setupWelcome && requestedRun !== setupWelcome.runId) {
       setParams(previous => { const next = new URLSearchParams(previous); next.set("run", setupWelcome.runId); return next; }, { replace: true });
     } else if (selected && !selected.isArchived && chats && !runParam) {
       setParams(previous => { const next = new URLSearchParams(previous); next.set("run", savedView?.activeRunId ?? chats[0]?.id ?? "new"); return next; }, { replace: true });
     }
   }, [overview, creating, emptyRequested, firstActiveMate, selectedId, selected, chats, runParam, requestedRun, setupWelcome, savedView?.activeRunId, setParams]);
-  const changeTab = useCallback((value?: string, replace = false) => setParams(previous => { const next = new URLSearchParams(previous); if (value) next.set("tab", value); else next.delete("tab"); next.delete("new"); return next; }, { replace }), [setParams]);
-  const panelRequested = !!selected && !!tab && !creating;
+  const changeTab = useCallback((value?: string, replace = false) => setParams(previous => { const next = new URLSearchParams(previous); if (value) next.set("tab", value); else next.delete("tab"); return next; }, { replace }), [setParams]);
+  const panelRequested = !!selected && !!tab;
   const panelOpen = panelRequested && !previewOpen;
   const chatOwner = selected && (!selected.isArchived || runId) ? composerOwnerKey({
     backendId, assistantId: selected.id, spaceId: selected.spaceId, providerId: selected.providerId, mode: selected.spaceSnapshot.mode,
@@ -134,15 +154,6 @@ function AssistantConversations({ accountId, backendId }: { accountId: string; b
   const liveAvatarState = reportedAvatarState?.scope === avatarScope ? reportedAvatarState.state : undefined;
   const avatarState = liveAvatarState && liveAvatarState !== "idle" ? liveAvatarState : working ? "thinking" : "idle";
   const toggleInfoPanel = useCallback(() => changeTab(panelOpen ? undefined : "profile"), [changeTab, panelOpen]);
-  const closeCreation = useCallback(() => setParams(previous => {
-    const next = new URLSearchParams(previous);
-    next.delete("new");
-    return next;
-  }), [setParams]);
-  const openCreatedMate = (id: string, teamId: string | null) => {
-    dispatch(setWorkspaceGroupExpanded({ groupKey: assistantTeamGroupKey(backendId, accountId, teamId), expanded: true }));
-    navigate(assistantHref(id), { state: { createdMateId: id } });
-  };
   const toggleArchive = async () => {
     if (!selected) return;
     const { id, isArchived } = selected;
@@ -158,11 +169,9 @@ function AssistantConversations({ accountId, backendId }: { accountId: string; b
     }
   };
   return <div className="@container/assistant-layout relative flex h-full min-h-0 overflow-hidden text-primary-900 dark:text-primary-100">
-    {!creating && <AssistantProfileHeader assistant={selected} chatColumnRef={chatColumnRef} working={working} avatarState={avatarState} isPanelOpen={panelOpen} onOpenDetails={toggleInfoPanel} pending={isLoading} />}
+    <AssistantProfileHeader assistant={selected} chatColumnRef={chatColumnRef} working={working} avatarState={avatarState} isPanelOpen={panelOpen} onOpenDetails={toggleInfoPanel} pending={isLoading} />
     <div ref={chatColumnRef} data-assistant-chat-column="" className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl bg-primary dark:bg-primary-950">
-    {creating ? <div className="scroll-bounce min-h-0 flex-1 overflow-y-auto noscrollbar">
-      <AssistantProfileForm accountId={accountId} onClose={closeCreation} onCreated={openCreatedMate} />
-    </div> : archivingSelected ? <div role="status" className="flex flex-1 items-center justify-center text-sm text-primary-500">
+    {archivingSelected ? <div role="status" className="flex flex-1 items-center justify-center text-sm text-primary-500">
       Archiving mate…
     </div> : selected ? <>
       {selected.isArchived && !runId ? (
@@ -209,13 +218,17 @@ function AssistantConversations({ accountId, backendId }: { accountId: string; b
         )}
         <h1 className="text-xl font-medium">{selectedId ? "Mate unavailable" : "Your mates"}</h1>
         <p className="max-w-sm text-sm text-primary-500">{selectedId || firstActiveMate ? "Choose a mate from the sidebar." : "Create a mate, then start a conversation. Your team can share memory and work together."}</p>
-        <Button variant="subtle" onClick={() => setParams(emptyRequested ? { empty: "1", new: "1" } : { new: "1" })}><Plus className="size-4" />New mate</Button>
+        <Button variant="subtle" onClick={() => setParams(previous => {
+          const next = new URLSearchParams(previous);
+          next.set("new", "1");
+          return next;
+        })}><Plus className="size-4" />New mate</Button>
       </>}
     </div>}
     </div>
     {selected && overview && !previewOpen && <AssistantInfoPanel key={selected.id} assistant={selected} overview={overview} avatarState={avatarState} isOpen={panelOpen}
       chats={chats} selectedRunId={runId} chatsError={chatsError} onSelectChat={openChat} onRetryChats={() => void refetchChats()}
-      tab={tab === "routines" || tab === "chats" || tab === "memory" || tab === "tasks" ? tab : "profile"} onTabChange={changeTab} onClose={closeInfoPanel}
+      tab={ASSISTANT_INFO_TABS.find(option => option.value === tab)?.value ?? "profile"} onTabChange={changeTab} onClose={closeInfoPanel}
       onToggleArchive={() => void toggleArchive()} archiving={archiveLoading || archivingSelected} error={failure}
       openAssistant={(id, chatId) => navigate(assistantHref(id, chatId))} />}
   </div>;

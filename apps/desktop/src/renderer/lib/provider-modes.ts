@@ -4,6 +4,7 @@
  * to add or rename a mode, change it here — both surfaces pick it up.
  */
 
+import type { AntigravityPermissionMode } from "@mains/contracts/run-settings";
 import type { ClaudePermissionMode } from "../../shared/claude-permission-modes";
 
 export interface ModeOption<TValue extends string = string> {
@@ -82,6 +83,13 @@ export const CURSOR_MODES: readonly ModeOption<CursorMode>[] = [
     description: "Plan before executing",
   },
 ] as const;
+
+export const ANTIGRAVITY_MODES: readonly ModeOption<AntigravityPermissionMode>[] = [
+  { value: "default", label: "Ask permissions", shortLabel: "Ask", description: "Use Antigravity’s approval prompts" },
+  { value: "accept-edits", label: "Accept edits", shortLabel: "Accept edits", description: "Approve file edits in this workspace" },
+  { value: "auto", label: "Auto", shortLabel: "Auto", description: "Approve edits and safe commands" },
+  { value: "plan", label: "Plan", shortLabel: "Plan", description: "Plan before changing files" },
+];
 
 export type OpenCodeAgent = "build" | "plan";
 

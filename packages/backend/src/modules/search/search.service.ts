@@ -175,7 +175,7 @@ export const searchService = {
     return hits.filter(hit => hit !== null);
   },
 
-  async conversations(input: ConversationSearchQuery): Promise<ConversationSearchPage> {
+  async conversations(input: ConversationSearchQuery, hiddenProviderId?: string): Promise<ConversationSearchPage> {
     if (!input || typeof input.query !== "string" || typeof input.accountId !== "string" || !input.accountId.trim() || input.accountId.length > 200) throw new Error("Choose an account and search query");
     const query = input.query.trim().normalize("NFKC").slice(0, MAX_QUERY_LENGTH);
     if (!query) return { items: [], nextCursor: null };
@@ -183,7 +183,7 @@ export const searchService = {
     if (cursor && (!Number.isSafeInteger(cursor.rank) || cursor.rank < 0 || cursor.rank > 4 ||
       !Number.isSafeInteger(cursor.createdAt) || cursor.createdAt < 0 || typeof cursor.runId !== "string" || !cursor.runId || cursor.runId.length > 200)) throw new Error("Invalid search cursor");
     const limit = Math.max(1, Math.min(MAX_LIMIT, Number.isFinite(input.limit) ? Math.floor(input.limit!) : MAX_LIMIT));
-    const rows = searchRepo.findConversations({ accountId: input.accountId.trim(), query, cursor, limit: limit + 1 });
+    const rows = searchRepo.findConversations({ accountId: input.accountId.trim(), query, cursor, limit: limit + 1, hiddenProviderId });
     const page = rows.slice(0, limit), last = page.at(-1);
     return {
       items: page.map(row => ({ runId: row.id, title: row.title?.trim() || firstMeaningfulLine(row.goal, "Untitled chat"),

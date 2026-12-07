@@ -318,7 +318,7 @@ export default function Sidebar({ collapsed }: SidebarProps) {
             : "rounded-l-xl "
         }`}
         style={{
-          top: isMobile ? 0 : "calc(var(--shell-header-height) + 0.3125rem)",
+          top: isMobile ? 0 : "var(--shell-content-top)",
           bottom: isMobile ? 0 : "0.3125rem",
           width: isMobile ? "100%" : "var(--sidebar-width)",
           left: isMobile ? 0 : "var(--nav-rail-width)",
@@ -338,7 +338,7 @@ export default function Sidebar({ collapsed }: SidebarProps) {
         {isSettingsOpen ? (
           <SettingsView onClose={handleCloseSettings} />
         ) : assistantsRoute ? (
-          <AssistantsSidebar />
+          <AssistantsSidebar hidden={panelHidden} />
         ) : atlasRoute ? (
           <AtlasSidebar />
         ) : showTasksSidebar ? (
@@ -549,6 +549,7 @@ export default function Sidebar({ collapsed }: SidebarProps) {
               onDeleteWorkspace={deleteWorkspace.handleDeleteClick}
               onArchiveWorkspace={archiveWorkspace.handleArchiveClick}
               searchQuery={searchQuery}
+              onAddProject={handleOpenAddProjectModal}
               onNewChatInCollection={handleNewChat}
               onCreateCollection={handleOpenCreateCollectionModal}
               onCloneRepository={handleOpenCloneFor}

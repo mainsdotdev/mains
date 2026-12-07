@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
 import { useNavigate } from "react-router-dom";
 import { Button, toast } from "@/components/ui";
 import { Refresh } from "@/components/ui/icons";
@@ -14,6 +15,10 @@ import { McpAppWorkspace } from "./mcp-app-workspace";
 import { createTabResourceLifecycle } from "../../../../shared/tab-resource-lifecycle";
 
 export const MCP_APP_IDLE_MS = 2 * 60 * 1000;
+
+function isTeardownTimeout(error: unknown): boolean {
+  return !!error && typeof error === "object" && "code" in error && error.code === ErrorCode.RequestTimeout;
+}
 
 export function McpAppPanel() {
   const instances = useMcpAppInstances();
@@ -49,7 +54,13 @@ function AppContent() {
   useEffect(() => documentId ? register(documentId, async () => {
     const request = prepareResource();
     if (!request) return;
-    await request.result;
+    try {
+      await request.result;
+    } catch (error) {
+      // Closing an unresponsive app still releases its tab. Hibernation keeps
+      // the live canvas so it can resume without a confirmed save.
+      if (!isTeardownTimeout(error)) throw error;
+    }
     if (!request.current()) throw new Error("App changed while saving; retry closing this tab");
   }) : undefined, [documentId, register, prepareResource]);
   const currentDocument = useRef(documentId);
@@ -76,7 +87,8 @@ function AppContent() {
         else if (!canceled) setStartedDocumentId(null);
       }, (error) => {
         // A failed state save keeps the canvas alive rather than losing work.
-        if (request.current()) toast.error(error instanceof Error ? error.message : "Could not save app state");
+        if (request.current() && !isTeardownTimeout(error))
+          toast.error(error instanceof Error ? error.message : "Could not save app state");
       });
     }, MCP_APP_IDLE_MS);
     return () => { canceled = true; clearTimeout(timer); };

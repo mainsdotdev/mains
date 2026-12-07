@@ -14,8 +14,11 @@ import type { AppsListParams } from "./generated/v2/AppsListParams";
 import type { AppsListResponse } from "./generated/v2/AppsListResponse";
 import type { AppsReadParams } from "./generated/v2/AppsReadParams";
 import type { AppsReadResponse } from "./generated/v2/AppsReadResponse";
+import type { ConfigBatchWriteParams } from "./generated/v2/ConfigBatchWriteParams";
 import type { ConfigValueWriteParams } from "./generated/v2/ConfigValueWriteParams";
 import type { ConfigWriteResponse } from "./generated/v2/ConfigWriteResponse";
+import type { HooksListParams } from "./generated/v2/HooksListParams";
+import type { HooksListResponse } from "./generated/v2/HooksListResponse";
 import type { ConsumeAccountRateLimitResetCreditParams } from "./generated/v2/ConsumeAccountRateLimitResetCreditParams";
 import type { ConsumeAccountRateLimitResetCreditResponse } from "./generated/v2/ConsumeAccountRateLimitResetCreditResponse";
 import type { ExperimentalFeatureListParams } from "./generated/v2/ExperimentalFeatureListParams";
@@ -65,6 +68,8 @@ import type { ThreadTurnsListParams } from "./generated/v2/ThreadTurnsListParams
 import type { ThreadTurnsListResponse } from "./generated/v2/ThreadTurnsListResponse";
 import type { ThreadResumeParams } from "./generated/v2/ThreadResumeParams";
 import type { ThreadResumeResponse } from "./generated/v2/ThreadResumeResponse";
+import type { ThreadSampleParams } from "./generated/v2/ThreadSampleParams";
+import type { ThreadSampleResponse } from "./generated/v2/ThreadSampleResponse";
 import type { ThreadStartParams } from "./generated/v2/ThreadStartParams";
 import type { ThreadStartResponse } from "./generated/v2/ThreadStartResponse";
 import type { ThreadUnarchiveParams } from "./generated/v2/ThreadUnarchiveParams";
@@ -100,6 +105,13 @@ export interface CodexAppServerRpc {
   "app/list": RpcMethod<AppsListParams, AppsListResponse>;
   "app/read": RpcMethod<AppsReadParams, AppsReadResponse>;
   "account/read": RpcMethod<GetAccountParams, GetAccountResponse>;
+  // Codex 0.174 moved voice selection to the account. The generated baseline
+  // still describes the legacy per-call voice field.
+  "account/voiceSettings/read": RpcMethod<
+    undefined,
+    { selected: string; voices: Array<{ voice: string; name: string }> }
+  >;
+  "account/voiceSettings/write": RpcMethod<{ voice: string }, Record<string, never>>;
   "account/rateLimits/read": RpcMethod<
     undefined,
     GetAccountRateLimitsResponse
@@ -116,12 +128,16 @@ export interface CodexAppServerRpc {
 
   "permissionProfile/list": RpcMethod<PermissionProfileListParams, PermissionProfileListResponse>;
   "configRequirements/read": RpcMethod<undefined, ConfigRequirementsReadResponse>;
+  "hooks/list": RpcMethod<HooksListParams, HooksListResponse>;
+  "config/batchWrite": RpcMethod<ConfigBatchWriteParams, ConfigWriteResponse>;
   "config/value/write": RpcMethod<ConfigValueWriteParams, ConfigWriteResponse>;
   "config/read": RpcMethod<
     { includeLayers?: boolean; cwd?: string | null },
     { config: {
       features?: { memories?: boolean } | null;
       memories?: { disable_on_external_context?: boolean } | null;
+      mcp_servers?: NonNullable<ThreadStartParams["config"]> | null;
+      apps?: NonNullable<ThreadStartParams["config"]> | null;
     } }
   >;
   "memory/reset": RpcMethod<undefined, Record<string, never>>;
@@ -167,6 +183,7 @@ export interface CodexAppServerRpc {
   "thread/realtime/list": RpcMethod<ThreadRealtimeListParams, ThreadRealtimeListResponse>;
   "thread/realtime/listVoices": RpcMethod<ThreadRealtimeListVoicesParams, ThreadRealtimeListVoicesResponse>;
   "thread/resume": RpcMethod<ThreadResumeParams, ThreadResumeResponse>;
+  "thread/sample": RpcMethod<ThreadSampleParams, ThreadSampleResponse>;
   "thread/start": RpcMethod<ThreadStartParams, ThreadStartResponse>;
   "thread/unarchive": RpcMethod<ThreadUnarchiveParams, ThreadUnarchiveResponse>;
   "thread/unsubscribe": RpcMethod<

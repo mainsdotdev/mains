@@ -34,9 +34,11 @@ display mode, callback identities or model context retains the app connection.
 | Connection failure or frame deadline | Retire callbacks and timers; expose the current document's error. |
 | Replacement or disposal | Abort this document's pending review, clear timers/listeners and close its bridge. Late receipts cannot alter the replacement. |
 
-Native teardown/save barriers remain in the existing tab resource lifecycle.
-They require an initialized standard bridge, tolerate only MethodNotFound for
-the optional teardown method, and retain a failed save for retry.
+The host attempts a graceful save through an initialized standard bridge.
+`window.openai.requestClose()` closes the requesting widget's tab through the
+same lifecycle as the tab's Close action. Closure proceeds if the app returns
+MethodNotFound or the request times out. Idle suspension retains a canvas
+after a timeout. Other save failures remain available for retry.
 
 ## Native extension sessions
 

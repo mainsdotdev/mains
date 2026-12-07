@@ -48,6 +48,18 @@ describe("PromptSuggestionChips", () => {
     expect(screen.getByRole("button", { name: "Run the tests again" })).toBeTruthy();
   });
 
+  it("shows the shortcut to the right of the follow-up caption", () => {
+    const shortcut = "⌘⇧↵";
+    render(createElement(PromptSuggestionChips, {
+      suggestions: [{ prompt: "Run the tests again" }],
+      onSelect: vi.fn(),
+      shortcutLabel: shortcut,
+    }));
+
+    expect(screen.getByText("follow-up").nextElementSibling).toBe(screen.getByText(shortcut));
+    expect(screen.getByRole("button", { name: "Run the tests again" })).toBeTruthy();
+  });
+
   it("renders nothing without a suggestion", () => {
     const { container } = render(
       createElement(PromptSuggestionChips, {

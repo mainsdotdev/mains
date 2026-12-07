@@ -28,7 +28,7 @@ export function validateConversationSettings(providerId: string, value: Conversa
   }
   // Codex and OpenCode advertise their own effort identifiers. The other
   // providers stay on the fixed vocabulary.
-  if (providerId !== PROVIDER_IDS.codex && providerId !== PROVIDER_IDS.opencode) {
+  if (providerId !== PROVIDER_IDS.codex && providerId !== PROVIDER_IDS.opencode && providerId !== PROVIDER_IDS.antigravity) {
     for (const level of [value.config.effortLevel, value.config.modelReasoningEffort]) {
       if (level && !isEffortLevel(level)) {
         throw new Error(`Unknown effort level "${level}"`);

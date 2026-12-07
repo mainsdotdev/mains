@@ -35,7 +35,7 @@ import { signLocalImage } from "@/lib/local-image-url";
 import { signLocalDocument } from "@/lib/local-document-url";
 import { atlasError } from "../hooks/use-save-to-atlas";
 import { AUTOSAVE_INTERVAL_MS, createPageSaveQueue, type PageDraft } from "../lib/page-save-queue";
-import { downloadAtlasText } from "../lib/download";
+import { downloadText } from "@/lib/download-text";
 import { pageFileData } from "../lib/page-upload";
 import { createAtlasPageLifecycle, type AtlasPageOperation } from "../lib/page-lifecycle";
 import type {
@@ -363,12 +363,13 @@ function PageEditor({
           break;
         case "export":
           if (action.format === "markdown")
-            downloadAtlasText(
+            downloadText(
               `${name || "page"}.md`,
               editor.blocksToMarkdownLossy(),
+              "text/markdown",
             );
           else
-            downloadAtlasText(
+            downloadText(
               `${name || "page"}.json`,
               JSON.stringify(editor.document, null, 2),
               "application/json",

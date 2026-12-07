@@ -202,6 +202,7 @@ export function useWorkspaceRuns(
           limit: 50,
           providerId,
           mode,
+          includePinned: mode === "developer",
         });
         if (result.success && result.data) {
           filteredRuns = result.data.filter((run: Run) => !run.assistantId && !run.isReplica && !deletedRunIds.has(run.id));
@@ -345,7 +346,7 @@ export function useWorkspaceRuns(
     for (const id of prefetchWorkspaceIds) {
       if (id === workspaceId || runLists.has(id)) continue;
       void appApi.runs
-        .getByWorkspace(id, { limit: 50, providerId, mode })
+        .getByWorkspace(id, { limit: 50, providerId, mode, includePinned: mode === "developer" })
         .then((result) => {
           if (result.success && result.data && !runLists.has(id)) {
             runLists.set(id, result.data.filter((run: Run) => !run.assistantId && !run.isReplica && !deletedRunIds.has(run.id)));

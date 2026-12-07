@@ -1,6 +1,6 @@
-import { bridgeApprovalCode, bridgeBytes, validateBridgeDeviceWrap, validateBridgeRecoveryWrap,
+import { BRIDGE_ML_DSA_PUBLIC_KEY_BYTES, BRIDGE_XWING_PUBLIC_KEY_BYTES, bridgeApprovalCode, bridgeBytes, validateBridgeDeviceWrap, validateBridgeRecoveryWrap,
   type BridgeApprovalRequest, type BridgeRegisteredBackend } from "@mains/contracts/bridge-auth";
-import { validateBridgeMembershipEntry, type BridgeMember, type BridgeMembershipEntry, type BridgeMembershipState } from "@mains/contracts/bridge-membership";
+import { bridgeMembershipEntryHash, validateBridgeMembershipEntry, type BridgeMember, type BridgeMembershipEntry, type BridgeMembershipState } from "@mains/contracts/bridge-membership";
 import { digestToken, randomToken, signedInUser, type AuthEnv } from "./identity";
 import { HttpError, identifier, json, jsonInput, rateLimit, textField } from "./auth-http";
 import { reportBridgeFailure } from "./observability";
@@ -101,9 +101,11 @@ async function approvals(env: AuthEnv, account: string): Promise<BridgeApprovalR
     ON a.account_id=b.account_id AND a.backend_id=b.backend_id AND a.public_key=b.public_key AND a.signing_public_key=b.signing_public_key
     WHERE a.account_id=? AND a.status='pending' AND b.status='pending' AND a.expires_at>? ORDER BY a.expires_at`)
     .bind(account, Date.now()).all<BackendRow & { request_id: string; expires_at: number }>();
-  return Promise.all(rows.results.map(async (row) => ({ requestId: row.request_id, backendId: row.backend_id, publicKey: row.public_key, signingPublicKey: row.signing_public_key,
-    label: row.label, platform: row.platform, code: await bridgeApprovalCode({ accountId: account, backendId: row.backend_id,
-      publicKey: row.public_key, signingPublicKey: row.signing_public_key }), expiresAt: new Date(row.expires_at).toISOString() })));
+  return Promise.all(rows.results.map(async (row) => {
+    const identity = { backendId: row.backend_id, publicKey: row.public_key, signingPublicKey: row.signing_public_key };
+    return { ...identity, requestId: row.request_id, label: row.label, platform: row.platform,
+      code: await bridgeApprovalCode({ accountId: account, ...identity }), expiresAt: new Date(row.expires_at).toISOString() };
+  }));
 }
 
 export async function handleDevices(request: Request, env: AuthEnv, control: IdentityControl): Promise<Response> {
@@ -116,15 +118,16 @@ export async function handleDevices(request: Request, env: AuthEnv, control: Ide
       await rateLimit(env, `register:${user.id}`, 20);
       await requireBridgeAccess(env, user);
       const body = await jsonInput(request), backendId = identifier(body.backendId), label = textField(body.label, "label"), platform = textField(body.platform, "platform", 32);
-      bridgeBytes(body.publicKey, 32); bridgeBytes(body.signingPublicKey, 32);
+      bridgeBytes(body.publicKey, BRIDGE_XWING_PUBLIC_KEY_BYTES); bridgeBytes(body.signingPublicKey, BRIDGE_ML_DSA_PUBLIC_KEY_BYTES);
       const publicKey = body.publicKey as string, signingPublicKey = body.signingPublicKey as string;
       // The membership log never admits a key twice, so a reused key could never become a member.
       const history = await control.membership.state(user.id), used = new Set(history?.keys.flatMap((key) => [key.publicKey, key.signingPublicKey]));
-      if (used.has(publicKey) || used.has(signingPublicKey) || history?.recoverySigningPublicKey === signingPublicKey) throw new HttpError(409, "These device keys were already used in this account");
+      if (used.has(publicKey) || used.has(signingPublicKey) || history?.recoverySigningPublicKey === signingPublicKey || history?.recoveryPublicKey === publicKey) throw new HttpError(409, "These device keys were already used in this account");
       const token = `b7_${randomToken()}`, hash = await digestToken(token), now = Date.now();
       // Live registrations cannot be replaced merely by logging into the account.
       const row = await db.prepare(`INSERT INTO bridge_backends(account_id,backend_id,public_key,signing_public_key,label,platform,status,token_hash,token_expires_at,created_at)
-        VALUES(?,?,?,?,?,?,'pending',?,?,?) ON CONFLICT(account_id,backend_id) DO UPDATE SET public_key=excluded.public_key,signing_public_key=excluded.signing_public_key,label=excluded.label,
+        VALUES(?,?,?,?,?,?,'pending',?,?,?) ON CONFLICT(account_id,backend_id) DO UPDATE SET public_key=excluded.public_key,signing_public_key=excluded.signing_public_key,
+        label=excluded.label,
         platform=excluded.platform,status='pending',token_hash=excluded.token_hash,token_expires_at=excluded.token_expires_at,created_at=excluded.created_at,
         next_token_hash=NULL,next_token_expires_at=NULL
         WHERE bridge_backends.status='revoked' OR (bridge_backends.token_expires_at<? AND coalesce(bridge_backends.next_token_expires_at,0)<?) RETURNING *`)
@@ -153,17 +156,17 @@ export async function handleDevices(request: Request, env: AuthEnv, control: Ide
       throw new HttpError(401, "Backend sign-in expired or was revoked");
     const requireApproved = () => { if (!ready) throw new HttpError(403, "Approve this backend on another device or enter its recovery code"); };
     if (path === "/v1/keys/mine" && request.method === "GET") {
-      const keys = await db.prepare("SELECT recovery_public_key FROM bridge_accounts WHERE account_id=?").bind(account).first<{ recovery_public_key: string }>();
+      const keys = await db.prepare("SELECT 1 AS initialized FROM bridge_accounts WHERE account_id=?").bind(account).first();
       const mine = ready ? await db.prepare("SELECT wrap FROM bridge_key_wraps WHERE account_id=? AND backend_id=?").bind(account, id).first<{ wrap: string }>() : null;
       const approval = await db.prepare("SELECT status,expires_at FROM bridge_approvals WHERE account_id=? AND backend_id=?").bind(account, id).first();
-      return json({ accountId: account, backend: format(backend), initialized: !!keys, recoveryPublicKey: keys?.recovery_public_key ?? null,
+      return json({ accountId: account, backend: format(backend), initialized: !!keys,
         wrap: mine ? JSON.parse(mine.wrap) : null, approval, tokenRenewal: "client-hash-v1" });
     }
     if (path === "/v1/membership" && request.method === "POST") {
       // A member appends the replay-horizon checkpoint here, or removes keys that no registration holds any
       // more (a backend that re-enrolled with new keys). Every other change goes with its registration.
       requireApproved();
-      const body = await jsonInput(request);
+      const body = await jsonInput(request, 512 * 1024);
       const entry = membershipEntry(body.entry, account, (value) => (value.kind === "checkpoint" || value.kind === "remove") && signedBy(value, backend));
       if (entry.kind === "remove") {
         const member = currentMember(await control.membership.state(account), entry.body.backendId);
@@ -181,11 +184,14 @@ export async function handleDevices(request: Request, env: AuthEnv, control: Ide
     }
     if (path === "/v1/keys/bootstrap" && request.method === "POST") {
       await requireBridgeBootstrapAccess(env, account);
-      const body = await jsonInput(request); validateBridgeDeviceWrap(body.wrap); validateBridgeRecoveryWrap(body.recovery);
+      const body = await jsonInput(request);
+      validateBridgeDeviceWrap(body.wrap); validateBridgeRecoveryWrap(body.recovery);
       if (ready) throw new HttpError(409, "This account already has keys");
       // The log arbitrates concurrent initializers before any D1 state changes.
       const genesis = membershipEntry(body.entry, account, (entry) => entry.kind === "genesis" && sameMember(entry.body.member, registeredMember(backend)));
       if (genesis.kind !== "genesis") throw new HttpError(400, "Invalid membership entry");
+      if (body.recovery.anchor.accountId !== account || body.recovery.anchor.seq !== 0 || body.recovery.anchor.hash !== await bridgeMembershipEntryHash(genesis))
+        throw new HttpError(400, "Recovery must pin this membership genesis");
       await appendMembership(control, account, genesis, "This account is initialized; use device approval or recovery");
       const now = Date.now();
       await db.batch([
@@ -219,7 +225,7 @@ export async function handleDevices(request: Request, env: AuthEnv, control: Ide
       if (!registration) throw new HttpError(404, "Backend unavailable");
       const member = currentMember(await control.membership.state(account), target);
       if (member?.signingPublicKey === registration.signing_public_key) {
-        const body = await jsonInput(request);
+        const body = await jsonInput(request, 512 * 1024);
         await appendMembership(control, account, membershipEntry(body.entry, account, (entry) => entry.kind === "remove" && entry.body.backendId === target && signedBy(entry, backend)));
       }
       const authorized = target === id ? "token_hash=? AND token_expires_at>?" : approvedSql;
@@ -244,11 +250,12 @@ export async function handleDevices(request: Request, env: AuthEnv, control: Ide
       await control.approval(account, entry); return json(entry, 201);
     }
     if (path === "/v1/keys/wraps" && request.method === "POST") {
-      requireApproved(); const body = await jsonInput(request); validateBridgeDeviceWrap(body.wrap);
-      const target = identifier(body.backendId), publicKey = textField(body.publicKey, "public key"); bridgeBytes(publicKey, 32);
-      const signingPublicKey = textField(body.signingPublicKey, "signing public key"); bridgeBytes(signingPublicKey, 32);
+      requireApproved(); const body = await jsonInput(request);
+      const target = identifier(body.backendId), publicKey = body.publicKey as string; bridgeBytes(publicKey, BRIDGE_XWING_PUBLIC_KEY_BYTES);
+      const signingPublicKey = body.signingPublicKey as string; bridgeBytes(signingPublicKey, BRIDGE_ML_DSA_PUBLIC_KEY_BYTES);
       const code = await bridgeApprovalCode({ accountId: account, backendId: target, publicKey, signingPublicKey });
       if (body.code !== code) throw new HttpError(400, "The approval codes do not match");
+      validateBridgeDeviceWrap(body.wrap);
       const requestId = textField(body.requestId, "request id");
       const pendingRequest = await db.prepare(`SELECT 1 FROM bridge_backends b JOIN bridge_approvals a ON a.account_id=b.account_id AND a.backend_id=b.backend_id
         WHERE b.account_id=? AND b.backend_id=? AND b.public_key=? AND b.signing_public_key=? AND b.status='pending'
@@ -282,19 +289,19 @@ export async function handleDevices(request: Request, env: AuthEnv, control: Ide
       if (!result.meta.changes) throw new HttpError(404, "Approval unavailable"); return json({ ok: true });
     }
     if (path === "/v1/keys/recovery" && request.method === "GET") {
+      const state = await control.membership.state(account);
+      if (state?.recoveryWrap) return json({ recoverySigningPublicKey: state.recoverySigningPublicKey, recovery: state.recoveryWrap });
       const row = await db.prepare("SELECT recovery_public_key,recovery_wrap FROM bridge_accounts WHERE account_id=?").bind(account).first<{ recovery_public_key: string; recovery_wrap: string }>();
       if (!row) throw new HttpError(404, "Account keys are not initialized");
-      return json({ recoveryPublicKey: row.recovery_public_key, recovery: JSON.parse(row.recovery_wrap) });
+      return json({ recoverySigningPublicKey: row.recovery_public_key, recovery: JSON.parse(row.recovery_wrap) });
     }
     if (path === "/v1/keys/recovery" && request.method === "PUT") {
-      // A member installs a new code's wrap together with the authority derived from that code.
-      requireApproved(); const body = await jsonInput(request); validateBridgeRecoveryWrap(body.recovery);
+      // The new code's authority, root wrap and all current-device grants commit together.
+      requireApproved(); const body = await jsonInput(request, 512 * 1024);
       const entry = membershipEntry(body.entry, account, (candidate) => candidate.kind === "recovery" && signedBy(candidate, backend));
       if (entry.kind !== "recovery") throw new HttpError(400, "Invalid membership entry");
       await appendMembership(control, account, entry);
-      const result = await db.prepare(`UPDATE bridge_accounts SET recovery_wrap=?,recovery_public_key=? WHERE account_id=? AND ${approvedSql}`)
-        .bind(JSON.stringify(body.recovery), entry.body.recoverySigningPublicKey, account, ...approvalArgs(backend)).run();
-      if (!result.meta.changes) throw new HttpError(409, "Account keys are not initialized"); return json({ ok: true });
+      return json({ ok: true });
     }
     if (path === "/v1/keys/recovery/unlock" && request.method === "POST") {
       // The proof is an addition of exactly this registration, signed by the account's recovery authority.

@@ -1,4 +1,5 @@
 import { fail, type ServiceResponse } from "@mains/contracts/service-response";
+import type { ProviderId } from "@mains/contracts/provider-ids";
 
 /**
  * Transport-agnostic registry of request/response handlers, keyed by
@@ -29,6 +30,8 @@ export interface IpcInvokeContext {
    * device token rather than the unrestricted owner token. Undefined locally.
    */
   deviceId?: string;
+  /** Provider omitted on a connection from a client that predates its support. */
+  hiddenProviderId?: ProviderId;
   /** In-memory socket lifetime; never included in a wire response. */
   connectionSignal?: AbortSignal;
 }

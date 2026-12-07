@@ -5,6 +5,7 @@ import Testing
 @Test func localFileReferencesAreDataAndResolveRelativeMarkdownWithoutOpeningHostURLs() {
     #expect(RunFileReference("file:///Users/me/report%20one.pdf#L12")?.name == "report one.pdf")
     #expect(RunFileReference("C:\\work\\notes.md:12:3")?.path == "C:/work/notes.md")
+    #expect(RunFileReference("file:///C:/work/notes.md")?.path == "C:/work/notes.md")
     #expect(RunFileReference("../notes.md", relativeTo: "docs/report.md")?.path == "notes.md")
     #expect(RunFileReference("./café.MD")?.isMarkdown == true)
     for value in ["https://example.com/a.pdf", "javascript:alert(1)", "data:text/html,hello", "#heading", "//remote/a.pdf", "file://remote/a.pdf", "../../secrets.md", "a%00.pdf", "bad%ZZ.pdf"] {
@@ -107,9 +108,10 @@ extension SessionIntegrationTests {
         let encoded = endpoint.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
         try await session.pair(PairingLink("mains://pair#code=ios-test&endpoint=\(encoded)"), deviceName: "Test iPhone")
         try await eventually { session.isConnected }
-        func fixture(_ mode: String) async throws {
+        func fixture(_ mode: String, provider: MobileProvider = .codex) async throws {
             var request = URLRequest(url: URL(string: endpoint + "/test/files")!)
-            request.httpMethod = "POST"; request.httpBody = try JSONSerialization.data(withJSONObject: ["mode": mode])
+            request.httpMethod = "POST"
+            request.httpBody = try JSONSerialization.data(withJSONObject: ["mode": mode, "providerId": provider.rawValue])
             _ = try await URLSession.shared.data(for: request)
             await session.refresh()
         }
@@ -139,9 +141,19 @@ extension SessionIntegrationTests {
         try await session.downloadAttachment(descriptor, to: directory.appendingPathComponent("report.pdf"))
         try await fixture("developer")
         await #expect(throws: MainsError.self) { try await session.resolveFileReference("docs/notes.md", runID: "fixture-run") }
+        try await fixture("developer", provider: .antigravity)
+        let planPath = "C:/Users/test/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-000000000001/implementation_plan.md"
+        guard case .markdown(let plan) = try await session.resolveFileReference("file:///\(planPath)", runID: "fixture-run") else {
+            Issue.record("Expected the Antigravity implementation plan")
+            return
+        }
+        #expect(plan.fileName == "implementation_plan.md" && plan.relativePath == plan.fileName)
+        #expect(plan.content == "# Implementation plan")
         let (data, _) = try await URLSession.shared.data(from: URL(string: endpoint + "/observations")!)
         let calls = try JSONDecoder().decode([JSONValue].self, from: data)
-        #expect(calls.filter { $0["channel"].string == "runs:readTextFile" }.count == 1)
+        let markdownReads = calls.filter { $0["channel"].string == "runs:readTextFile" }
+        #expect(markdownReads.map { $0["args"].array.first?["filePath"].string } == ["docs/notes.md", planPath])
+        #expect(markdownReads.allSatisfy { $0["args"].array.first?["runId"].string == "fixture-run" })
         #expect(!calls.contains { $0["channel"].string?.hasPrefix("fileExplorer:") == true })
         #expect(calls.filter { $0["channel"].string == "runs:readOutputFile" }.allSatisfy { $0["args"].array.first?["runId"].string == "fixture-run" && $0["args"].array.first?["path"] == .null })
     }

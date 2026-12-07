@@ -3,41 +3,53 @@ import type { IpcInvokeContext } from "../../ipc-kit";
 import { CHANNELS } from "@mains/contracts/channels";
 import { ok, fail } from "@mains/contracts/service-response";
 import { backendService, clearPairingCodes } from "./backend.service";
-import { mobileHomeCards } from "./mobile-home-cards";
+import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import { claudeHomeCards, mobileHomeCards } from "./mobile-home-cards";
 
 // Registered through the ipcMain shim (not raw Electron ipcMain) so the handler
 // lands in the registry the WS router serves: a phone or another mains reaches
 // `backend:describe` over the wire, and it is the first thing they ask.
 //
+function homeCardsFor(providerId: unknown) {
+  if (providerId === undefined || providerId === PROVIDER_IDS.codex) return mobileHomeCards;
+  if (providerId === PROVIDER_IDS.claude) return claudeHomeCards;
+  throw new Error("Unsupported Home Cards provider");
+}
+
 // Hand-written rather than `handle()`: the invoke context says whether the
 // caller is a paired device, whose descriptor lists only what it may use.
 export function registerBackendIpc() {
   mobileHomeCards.start();
+  claudeHomeCards.start();
   ipcMain.handle(CHANNELS.backend.mobileHomeCards, (ctx: IpcInvokeContext) => {
     if (!ctx?.deviceId) return fail("A paired device is required");
     return ok(mobileHomeCards.read().snapshot ?? {});
   });
-  ipcMain.handle(CHANNELS.backend.homeCardFeed, (ctx: IpcInvokeContext, revision?: unknown) => {
+  ipcMain.handle(CHANNELS.backend.homeCardFeed, (ctx: IpcInvokeContext, revision?: unknown, providerId?: unknown) => {
     if (!ctx?.deviceId) return fail("A paired device is required");
-    return ok(mobileHomeCards.read(typeof revision === "string" ? revision : undefined));
+    try { return ok(homeCardsFor(providerId).read(typeof revision === "string" ? revision : undefined)); }
+    catch (error) { return fail(error instanceof Error ? error.message : "Could not read Home Cards"); }
   });
-  ipcMain.handle(CHANNELS.backend.getHomeCardSettings, () => ok(mobileHomeCards.getSettingsSnapshot()));
-  ipcMain.handle(CHANNELS.backend.listHomeCardSources, async () => {
-    try { return ok(await mobileHomeCards.listSources()); }
+  ipcMain.handle(CHANNELS.backend.getHomeCardSettings, (_ctx: IpcInvokeContext, providerId?: unknown) => {
+    try { return ok(homeCardsFor(providerId).getSettingsSnapshot()); }
+    catch (error) { return fail(error instanceof Error ? error.message : "Could not read Home Cards settings"); }
+  });
+  ipcMain.handle(CHANNELS.backend.listHomeCardSources, async (_ctx: IpcInvokeContext, providerId?: unknown) => {
+    try { return ok(await homeCardsFor(providerId).listSources()); }
     catch { return fail("Could not check connected Home Card plugins"); }
   });
-  ipcMain.handle(CHANNELS.backend.setHomeCardSettings, (ctx: IpcInvokeContext, settings: unknown) => {
-    try { return ok(mobileHomeCards.setSettings(settings, Boolean(ctx?.deviceId))); }
+  ipcMain.handle(CHANNELS.backend.setHomeCardSettings, (ctx: IpcInvokeContext, settings: unknown, providerId?: unknown) => {
+    try { return ok(homeCardsFor(providerId).setSettings(settings, Boolean(ctx?.deviceId))); }
     catch (error) { return fail(error instanceof Error ? error.message : "Invalid Home Cards settings"); }
   });
-  ipcMain.handle(CHANNELS.backend.setHomeCardDone, (ctx: IpcInvokeContext, change: unknown) => {
+  ipcMain.handle(CHANNELS.backend.setHomeCardDone, (ctx: IpcInvokeContext, change: unknown, providerId?: unknown) => {
     if (!ctx?.deviceId) return fail("A paired device is required");
-    try { return ok(mobileHomeCards.setDone(change)); }
+    try { return ok(homeCardsFor(providerId).setDone(change)); }
     catch (error) { return fail(error instanceof Error ? error.message : "Could not update the Home Card"); }
   });
-  ipcMain.handle(CHANNELS.backend.homeCardDoneStatus, (ctx: IpcInvokeContext, change: unknown) => {
+  ipcMain.handle(CHANNELS.backend.homeCardDoneStatus, (ctx: IpcInvokeContext, change: unknown, providerId?: unknown) => {
     if (!ctx?.deviceId) return fail("A paired device is required");
-    try { return ok(mobileHomeCards.doneStatus(change)); }
+    try { return ok(homeCardsFor(providerId).doneStatus(change)); }
     catch { return fail("Invalid Home Card"); }
   });
   ipcMain.handle(CHANNELS.backend.describe, async (ctx: IpcInvokeContext) => {
@@ -52,7 +64,10 @@ export function registerBackendIpc() {
   });
 }
 
-export function resumeHomeCardSchedule() { mobileHomeCards.resume(); }
+export function resumeHomeCardSchedule() {
+  mobileHomeCards.resume();
+  claudeHomeCards.resume();
+}
 
 export async function unregisterBackendIpc() {
   clearPairingCodes();
@@ -64,5 +79,5 @@ export async function unregisterBackendIpc() {
   ipcMain.removeHandler(CHANNELS.backend.setHomeCardSettings);
   ipcMain.removeHandler(CHANNELS.backend.setHomeCardDone);
   ipcMain.removeHandler(CHANNELS.backend.homeCardDoneStatus);
-  await mobileHomeCards.stop();
+  await Promise.all([mobileHomeCards.stop(), claudeHomeCards.stop()]);
 }

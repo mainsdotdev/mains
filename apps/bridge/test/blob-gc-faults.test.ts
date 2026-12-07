@@ -17,7 +17,7 @@ export class GcProbe extends DurableObject {
     this.quota = createBlobQuota(this.ctx.storage, this.env, () => this.store.recordBytes());
     this.collector = createBlobCollector(this.ctx.storage, { get: (key) => this.env.BLOBS.get(key), delete: async (keys) => {
       this.deletes++;
-      if (this.failure === "before" || this.failure === "first" && keys.some(key => key.includes('/'+'a'.repeat(43)+'/'))) throw new Error("R2 unavailable");
+      if (this.failure === "before" || this.failure === "first" && keys.some(key => key.includes('/'+'a'.repeat(48)+'/'))) throw new Error("R2 unavailable");
       await this.env.BLOBS.delete(keys);
       if (this.failure === "after") throw new Error("crash before SQLite receipt");
     } }, { head: (key) => this.env.ARCHIVE.head(key), put: async (...args) => {
@@ -36,11 +36,11 @@ export class GcProbe extends DurableObject {
     }
     this.failure = input.failure ?? null;
     const identity = { accountId: 'test', backendId: 'A', expiresAt: Date.now()+3600000 };
-    const key = prefix + (input.id ?? "a").repeat(43) + "/0";
+    const key = prefix + (input.id ?? "a").repeat(48) + "/0";
     if (input.op === "reserve") await this.quota.reserve(identity, [{key,bytes:140}], Date.now()+600000);
     if (input.op === "put") await this.quota.put(identity, key, Date.now()+600000, new Uint8Array(140).fill(9), work => this.ctx.blockConcurrencyWhile(work));
     if (input.op === "seed") {
-      const id = (input.id ?? "a").repeat(43);
+      const id = (input.id ?? "a").repeat(48);
       const key = prefix + id + "/0";
       await this.env.BLOBS.put(key, new Uint8Array(140));
       this.ctx.storage.sql.exec("INSERT INTO quota_chunks VALUES(?,140,1,0)", key);
@@ -55,7 +55,7 @@ export class GcProbe extends DurableObject {
     }
     const inventory = this.ctx.storage.sql.exec("SELECT blob_bytes,reserved_bytes FROM quota_usage").toArray()[0];
     const objects = (await this.env.BLOBS.list()).objects.length;
-    const publishable = this.quota.hasBlobs([{ blobId: "a".repeat(43), size: 100 }]);
+    const publishable = this.quota.hasBlobs([{ blobId: "a".repeat(48), size: 100 }]);
     const copies = (await this.env.ARCHIVE.list()).objects.length;
     return Response.json({ ...inventory, objects, copies, publishable });
   }
@@ -105,7 +105,7 @@ it("keeps one failed deletion charged without blocking other due blobs in the sa
     expect(await call({ op: "collect", failure: "first" })).toEqual({ error: "R2 unavailable" });
     expect(await call({ op: "attempts" })).toBe(3);
     const bucket = await mf.getR2Bucket("BLOBS");
-    expect((await bucket.list()).objects.map((object) => object.key.split("/")[1])).toEqual(["a".repeat(43)]);
+    expect((await bucket.list()).objects.map((object) => object.key.split("/")[1])).toEqual(["a".repeat(48)]);
     expect(await call({ op: "collect" })).toEqual({ blob_bytes: 0, reserved_bytes: 0, objects: 0, copies: 2, publishable: false });
   } finally { await mf.dispose(); }
 });

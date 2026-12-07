@@ -43,9 +43,9 @@ function installCredentialRuntime(
 ): () => void {
   const secretStorage = {
     format,
-    isEncryptionAvailable: () => true,
-    encryptString: (value: string) => Buffer.from(`${prefix}${value}`, "utf8"),
-    decryptString: (value: Buffer) => {
+    isEncryptionAvailable: async () => true,
+    encryptString: async (value: string) => Buffer.from(`${prefix}${value}`, "utf8"),
+    decryptString: async (value: Buffer) => {
       const stored = value.toString("utf8");
       if (!stored.startsWith(prefix)) {
         throw new Error(`Credential does not use ${format}`);

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ToolApprovalRequest } from "../../hooks/use-tool-approval";
 
 vi.mock("../../hooks", () => ({
@@ -224,18 +224,36 @@ describe("permission prompt restrictions", () => {
 });
 
 describe("MCP form approval dialog", () => {
+  beforeEach(() => { Element.prototype.scrollIntoView = vi.fn(); });
+
   it("fills defaults, shows titled choices and sends typed values with a multiple selection", async () => {
     const user = userEvent.setup();
     const onRespond = vi.fn();
     render(<ToolApprovalDialog request={request()} onRespond={onRespond} variant="codex" />);
-    expect((screen.getByRole("combobox", { name: "Calendar" }) as HTMLSelectElement).value).toBe("work");
+    const calendar = screen.getByRole("button", { name: "Calendar" });
+    expect(calendar.textContent).toBe("Work calendar");
     expect((screen.getByRole("spinbutton", { name: "Seats" }) as HTMLInputElement).value).toBe("2");
     expect((screen.getByRole("checkbox", { name: "Okan" }) as HTMLInputElement).checked).toBe(true);
-    await user.selectOptions(screen.getByRole("combobox", { name: "Calendar" }), "home");
+    await user.click(calendar);
+    await user.click(screen.getByRole("option", { name: "Home calendar" }));
+    expect(calendar.textContent).toBe("Home calendar");
     await user.click(screen.getByRole("checkbox", { name: "Notify" }));
     await user.click(screen.getByRole("checkbox", { name: "Alex" }));
     await user.click(screen.getByRole("button", { name: "Submit" }));
     expect(onRespond).toHaveBeenCalledExactlyOnceWith("form-1", true, JSON.stringify({ calendar: "home", seats: 2, notify: false, people: ["okan", "alex"] }));
+  });
+
+  it("omits an optional choice after clearing its default in the shared menu", async () => {
+    const user = userEvent.setup();
+    const onRespond = vi.fn();
+    render(<ToolApprovalDialog request={request({ properties: { calendar: schema.properties.calendar } })} onRespond={onRespond} />);
+    const calendar = screen.getByRole("button", { name: "Calendar" });
+    await user.click(calendar);
+    await user.click(screen.getByRole("option", { name: "Clear selection" }));
+    expect(calendar.textContent).toBe("Select…");
+    expect(onRespond).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(onRespond).toHaveBeenCalledExactlyOnceWith("form-1", true, "{}");
   });
 
   it("keeps the form open and names a constraint error until the value is corrected", async () => {
@@ -287,13 +305,14 @@ describe("MCP form approval dialog", () => {
     const user = userEvent.setup();
     const onRespond = vi.fn();
     const { rerender } = render(<ToolApprovalDialog request={request()} onRespond={onRespond} />);
-    await user.selectOptions(screen.getByRole("combobox", { name: "Calendar" }), "home");
+    await user.click(screen.getByRole("button", { name: "Calendar" }));
+    await user.click(screen.getByRole("option", { name: "Home calendar" }));
     await user.clear(screen.getByRole("spinbutton", { name: "Seats" }));
     await user.click(screen.getByRole("button", { name: "Submit" }));
     expect(screen.getByRole("alert")).toBeTruthy();
     rerender(<ToolApprovalDialog request={request(schema, "form-2")} onRespond={onRespond} />);
     expect(screen.queryByRole("alert")).toBeNull();
-    expect((screen.getByRole("combobox", { name: "Calendar" }) as HTMLSelectElement).value).toBe("work");
+    expect(screen.getByRole("button", { name: "Calendar" }).textContent).toBe("Work calendar");
     await user.click(screen.getByRole("button", { name: "Submit" }));
     expect(onRespond).toHaveBeenCalledExactlyOnceWith("form-2", true, JSON.stringify({ calendar: "work", seats: 2, notify: true, people: ["okan"] }));
   });

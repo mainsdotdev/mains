@@ -448,6 +448,12 @@
   opacity: 0.55;
 }
 .onboarding-welcome-mark {
+  --glass-outline-rim: color-mix(in srgb, var(--onboarding-ink) 12%, transparent);
+  --onboarding-shadow: color-mix(
+    in oklab,
+    var(--onboarding-surface) 18%,
+    transparent
+  );
   position: relative;
   display: grid;
   place-items: center;
@@ -558,8 +564,9 @@
 .onboarding-choice:has(:disabled) {
   cursor: default;
 }
-.onboarding-provider-choice[data-unavailable] .onboarding-radio {
-  opacity: 0.45;
+.onboarding-provider-choice input[type="checkbox"]:not(:checked) + span {
+  border-color: color-mix(in oklab, var(--onboarding-ink) 27%, var(--onboarding-surface));
+  background-color: transparent;
 }
 .onboarding-provider-copy,
 .onboarding-choice-copy {
@@ -605,12 +612,19 @@ label:has(:checked) > .onboarding-radio::after {
   display: grid;
   place-items: center;
   width: 68px;
-  border-left: 1px solid var(--onboarding-border);
+  border: 1px solid var(--onboarding-border);
+  border-top-right-radius: inherit;
+  border-bottom-right-radius: inherit;
   background: var(--onboarding-tint);
+}
+.onboarding-provider-choice:has(:checked) .onboarding-provider-icon {
+  border-block-color: transparent;
+  border-right-color: transparent;
 }
 .onboarding-provider-choice {
   isolation: isolate;
-  min-height: 80px;
+  min-height: 64px;
+  padding-block: 12px;
   padding-right: 130px;
 }
 .onboarding-provider-choice::before {
@@ -982,6 +996,7 @@ label:has(:checked) > .onboarding-radio::after {
   display: inline-flex;
   flex: 0 1 144px;
   min-width: 0;
+  border: 1px solid var(--onboarding-border);
   border-radius: 9px;
   transition: box-shadow 180ms;
 }

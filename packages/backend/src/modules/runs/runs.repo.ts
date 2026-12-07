@@ -1,10 +1,11 @@
 import { getLocalBackendId } from "../../db/backend-identity";
 import { ownedHere, ownershipOf } from "../bridge";
 import { randomUUID } from "crypto";
-import { eq, desc, and, sql, asc, gt, gte, inArray, isNull, isNotNull, getTableColumns } from "drizzle-orm";
+import { eq, ne, desc, and, or, sql, asc, gt, gte, lt, inArray, isNull, isNotNull, getTableColumns } from "drizzle-orm";
 import { getDb } from "../../db/client";
 import { safeJsonParse } from "../../db/utils";
 import type { ReadRunHistoryContentPayload, ReadRunHistoryPayload, RunHistoryContentPage, RunHistoryCursor } from "@mains/contracts/runs";
+import type { ChatSection, ChatSectionChatsPage, ChatSectionChatsQuery, ChatSectionCursor, ChatSectionIdentity, SetChatSectionInput } from "@mains/contracts/chat-sections";
 import { historyEndAfter } from "@mains/contracts/run-history";
 import { historyEntryTurn } from "@mains/contracts/run-progress";
 import { readAsyncQuestions, type AsyncQuestionAnswer } from "@mains/contracts/async-questions";
@@ -12,6 +13,7 @@ import { PLAN_TOOL_NAMES } from "@mains/contracts/plan-decision";
 import { historyWindow, compareHistoryCursors as compareCursor, mobileHistoryLimits } from "./run-history";
 import type { SQLWrapper, SQL } from "drizzle-orm";
 import {
+  chatSections,
   runs,
   runContext,
   runArtifacts,
@@ -20,6 +22,7 @@ import {
   toolCalls,
   runTurns,
   runTurnChanges,
+  workspaces,
 } from "../../db/schema";
 import type {
   CreateRunPayload,
@@ -44,6 +47,32 @@ import type {
   WorkspaceRunListOptions,
 } from "./runs.dto";
 
+const CHAT_SECTION_PAGE_SIZE = 10;
+const CHAT_SECTION_SEARCH_BATCH_SIZE = 50;
+const chatSectionColumns = { id: chatSections.id, name: chatSections.name };
+
+function sectionIdentity({ accountId, sectionId }: ChatSectionIdentity) {
+  return and(eq(chatSections.accountId, accountId), eq(chatSections.id, sectionId));
+}
+
+function sectionChatScope(accountId: string, backendId: string) {
+  return and(eq(runs.accountId, accountId), eq(runs.ownerBackendId, backendId),
+    eq(runs.mode, "developer"), eq(runs.isArchived, false), isNull(runs.assistantId),
+    sql`exists (select 1 from ${workspaces} where ${workspaces.id} = ${runs.workspaceId}
+      and ${workspaces.accountId} = ${accountId} and ${workspaces.ownerBackendId} = ${backendId}
+      and ${workspaces.isArchived} = 0)`);
+}
+
+function sectionChatCursor(row: { id: string; updatedAt: Date }): ChatSectionCursor {
+  return { id: row.id, updatedAt: row.updatedAt.getTime() };
+}
+
+function beforeSectionChat(cursor: ChatSectionCursor | null) {
+  if (!cursor) return undefined;
+  const updatedAt = new Date(cursor.updatedAt);
+  return or(lt(runs.updatedAt, updatedAt), and(eq(runs.updatedAt, updatedAt), lt(runs.id, cursor.id)));
+}
+
 // ─────────────────────────────────────────────────────────────
 // Runs Repository
 // ─────────────────────────────────────────────────────────────
@@ -57,7 +86,7 @@ export const runsRepo = {
         sql`coalesce(json_extract(${runArtifacts.metadata}, '$.isFromSubagent'), 0) = 0`,
         sql`coalesce(length(trim(${runArtifacts.content})), 0) > 0`,
         sql`coalesce(json_extract(${runArtifacts.metadata}, '$.source'), '') NOT IN
-          ('codex_async_questions', 'assistant_assignment', 'assistant_welcome')`,
+          ('codex_async_questions', 'assistant_assignment', 'assistant_welcome', 'html_app_edit_welcome')`,
       );
       const firstPrompt = db.select({ text: sql<string>`substr(${runArtifacts.content}, 1, 3601)` }).from(runArtifacts)
         .where(and(foreground, sql`${runArtifacts.kind} = 'user-prompt'`))
@@ -254,12 +283,11 @@ export const runsRepo = {
   // ─────────────────────────────────────────────────────────────
   // Run Operations
   // ─────────────────────────────────────────────────────────────
-  async findAllRuns(limit = 100, includeArchived = false): Promise<RunResponse[]> {
-    const db = getDb();
-    const query = db.select().from(runs);
-    const rows = includeArchived
-      ? await query.orderBy(desc(runs.createdAt)).limit(limit)
-      : await query.where(eq(runs.isArchived, false)).orderBy(desc(runs.createdAt)).limit(limit);
+  async findAllRuns(limit = 100, includeArchived = false, hiddenProviderId?: string): Promise<RunResponse[]> {
+    const rows = await getDb().select().from(runs).where(and(
+      includeArchived ? undefined : eq(runs.isArchived, false),
+      hiddenProviderId ? ne(runs.providerId, hiddenProviderId) : undefined,
+    )).orderBy(desc(runs.createdAt)).limit(limit);
     return rows.map(mapRunRowToResponse);
   },
 
@@ -282,6 +310,81 @@ export const runsRepo = {
       isNotNull(runs.pinnedAt),
     )).orderBy(desc(runs.pinnedAt), desc(runs.updatedAt), desc(runs.id)).limit(limit);
     return rows.map(mapRunRowToResponse);
+  },
+
+  listChatSections(accountId: string): ChatSection[] {
+    return getDb().select(chatSectionColumns).from(chatSections).where(eq(chatSections.accountId, accountId))
+      .orderBy(asc(chatSections.createdAt), asc(chatSections.id)).all();
+  },
+
+  listChatSectionChats(options: ChatSectionChatsQuery, cursor: ChatSectionCursor | null): ChatSectionChatsPage<RunResponse> {
+    const db = getDb();
+    const scope = and(sectionChatScope(options.accountId, getLocalBackendId(db)),
+      eq(runs.chatSectionId, options.sectionId), eq(runs.providerId, options.providerId), isNull(runs.pinnedAt));
+    const query = options.search?.trim().toLocaleLowerCase();
+    const matchingWorkspaces = new Set(options.matchingWorkspaceIds);
+    const batchSize = query ? CHAT_SECTION_SEARCH_BATCH_SIZE : CHAT_SECTION_PAGE_SIZE + 1;
+    const matches: (typeof runs.$inferSelect)[] = [];
+    let after = cursor;
+    // Walk a bounded batch at a time so search can find older chats and use the
+    // same Unicode case folding as the desktop sidebar.
+    while (matches.length <= CHAT_SECTION_PAGE_SIZE) {
+      const rows = db.select().from(runs).where(and(scope, beforeSectionChat(after)))
+        .orderBy(desc(runs.updatedAt), desc(runs.id)).limit(batchSize).all();
+      matches.push(...rows.filter((row) => !query || matchingWorkspaces.has(row.workspaceId ?? "") ||
+        row.title?.toLocaleLowerCase().includes(query) || row.goal?.toLocaleLowerCase().includes(query)));
+      if (rows.length < batchSize) break;
+      after = sectionChatCursor(rows[rows.length - 1]);
+    }
+    const page = matches.slice(0, CHAT_SECTION_PAGE_SIZE);
+    return {
+      chats: page.map(mapRunRowToResponse),
+      nextCursor: matches.length > CHAT_SECTION_PAGE_SIZE ? sectionChatCursor(page[page.length - 1]) : null,
+    };
+  },
+
+  createChatSection(data: typeof chatSections.$inferInsert, runId: string): ChatSection {
+    const db = getDb();
+    const backendId = getLocalBackendId(db);
+    return db.transaction((tx) => {
+      const section = tx.insert(chatSections).values(data).onConflictDoNothing().returning(chatSectionColumns).get();
+      if (!section) throw new Error("A section already has this name");
+      const attached = tx.update(runs).set({ chatSectionId: section.id })
+        .where(and(eq(runs.id, runId), sectionChatScope(data.accountId, backendId))).returning({ id: runs.id }).get();
+      if (!attached) throw new Error("This chat is unavailable for sections");
+      return section;
+    });
+  },
+
+  renameChatSection(identity: ChatSectionIdentity, name: string, normalizedName: string): ChatSection {
+    return getDb().transaction((tx) => {
+      const existing = tx.select({ id: chatSections.id }).from(chatSections).where(and(
+        eq(chatSections.accountId, identity.accountId), eq(chatSections.normalizedName, normalizedName),
+      )).get();
+      if (existing && existing.id !== identity.sectionId) throw new Error("A section already has this name");
+      const section = tx.update(chatSections).set({ name, normalizedName }).where(sectionIdentity(identity))
+        .returning(chatSectionColumns).get();
+      if (!section) throw new Error("Section not found");
+      return section;
+    });
+  },
+
+  deleteChatSection(identity: ChatSectionIdentity): void {
+    const result = getDb().delete(chatSections).where(sectionIdentity(identity)).run();
+    if (!result.changes) throw new Error("Section not found");
+  },
+
+  setChatSection({ accountId, runId, sectionId }: SetChatSectionInput): void {
+    const db = getDb();
+    const backendId = getLocalBackendId(db);
+    db.transaction((tx) => {
+      if (sectionId && !tx.select(chatSectionColumns).from(chatSections).where(sectionIdentity({ accountId, sectionId })).get()) {
+        throw new Error("Section not found");
+      }
+      const attached = tx.update(runs).set({ chatSectionId: sectionId })
+        .where(and(eq(runs.id, runId), sectionChatScope(accountId, backendId))).returning({ id: runs.id }).get();
+      if (!attached) throw new Error("This chat is unavailable for sections");
+    });
   },
 
   /**
@@ -368,19 +471,25 @@ export const runsRepo = {
   async findRunsByWorkspace(
     workspaceId: string,
     options: WorkspaceRunListOptions & { includeArchived?: boolean } = {},
+    hiddenProviderId?: string,
   ): Promise<RunResponse[]> {
     const db = getDb();
     // Assistant execution may use this repo, while its conversation stays in the assistant surface.
     const conditions = [eq(runs.workspaceId, workspaceId), isNull(runs.assistantId)];
     if (!options.includeArchived) conditions.push(eq(runs.isArchived, false));
     if (options.providerId) conditions.push(eq(runs.providerId, options.providerId));
+    if (hiddenProviderId) conditions.push(ne(runs.providerId, hiddenProviderId));
     if (options.mode) conditions.push(eq(runs.mode, options.mode));
-    const rows = await db
-      .select()
-      .from(runs)
-      .where(and(...conditions))
-      .orderBy(desc(runs.createdAt))
-      .limit(options.limit ?? 100);
+    const scope = and(...conditions);
+    const limit = options.limit ?? 100;
+    const newestFirst = desc(runs.createdAt);
+    const query = db.select().from(runs);
+    const rows = options.includePinned
+      ? await query.where(and(scope, or(
+        and(ownedHere(runs.ownerBackendId), isNotNull(runs.pinnedAt)),
+        inArray(runs.id, db.select({ id: runs.id }).from(runs).where(scope).orderBy(newestFirst).limit(limit)),
+      ))).orderBy(newestFirst)
+      : await query.where(scope).orderBy(newestFirst).limit(limit);
     return rows.map(mapRunRowToResponse);
   },
 
@@ -424,9 +533,9 @@ export const runsRepo = {
     return rows.map(mapRunRowToResponse);
   },
 
-  async insertRun(payload: CreateRunPayload): Promise<string> {
+  async insertRun(payload: CreateRunPayload, initialReport?: { content: string; source: string }): Promise<string> {
     const db = getDb();
-    await db.insert(runs).values({
+    const row = {
       ownerBackendId: getLocalBackendId(db),
       id: payload.id,
       assistantId: payload.assistantId,
@@ -445,7 +554,20 @@ export const runsRepo = {
       toolPolicySnapshot: payload.toolPolicySnapshot
         ? JSON.stringify(payload.toolPolicySnapshot)
         : null,
-    });
+    };
+    if (initialReport) {
+      db.transaction((tx) => {
+        tx.insert(runs).values(row).run();
+        tx.insert(runArtifacts).values({
+          runId: payload.id,
+          kind: "report",
+          content: initialReport.content,
+          metadata: JSON.stringify({ source: initialReport.source }),
+        }).run();
+      });
+    } else {
+      await db.insert(runs).values(row);
+    }
     return payload.id;
   },
 
@@ -869,6 +991,12 @@ export const runsRepo = {
   // ─────────────────────────────────────────────────────────────
   async findTurnsByRun(runId: string): Promise<RunTurnResponse[]> {
     return selectRunTurns(runId);
+  },
+
+  async findLatestTurnByRun(runId: string) {
+    const turn = getDb().select({ id: runTurns.id, status: runTurns.status, metadata: runTurns.metadata })
+      .from(runTurns).where(eq(runTurns.runId, runId)).orderBy(desc(runTurns.turnIndex)).get();
+    return turn ? { ...turn, metadata: safeJsonParse<Record<string, unknown>>(turn.metadata) } : null;
   },
 
   async findActiveTurnByRun(runId: string): Promise<RunTurnResponse | null> {
@@ -1295,6 +1423,7 @@ function mapRunRowToResponse(row: typeof runs.$inferSelect): RunResponse {
     accountId: row.accountId,
     workspaceId: row.workspaceId,
     collectionId: row.collectionId,
+    ...(row.chatSectionId ? { chatSectionId: row.chatSectionId } : {}),
     spaceId: row.spaceId,
     providerId: row.providerId,
     mode: row.mode,

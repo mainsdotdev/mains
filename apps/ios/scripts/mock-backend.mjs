@@ -4,7 +4,7 @@ import http from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { createRequire, stripTypeScriptTypes } from 'node:module';
 import { readFile } from 'node:fs/promises';
-import { encodeWsMessage, decodeWsMessage, WS_PROTOCOL_VERSION } from '../../../packages/contracts/src/ws-protocol.ts';
+import { encodeWsMessage, decodeWsMessage, parseProtocolHeader, WS_ANTIGRAVITY_SUBPROTOCOL, WS_PROTOCOL_VERSION } from '../../../packages/contracts/src/ws-protocol.ts';
 import { CHANNELS } from '../../../packages/contracts/src/channels.ts';
 import { atlasFixture, resetAtlasFixture } from './mock-atlas.mjs';
 import { historyWindow, compareHistoryCursors } from '../../../packages/contracts/src/run-history.ts';
@@ -72,6 +72,7 @@ let mateArchived = false;
 let contextDelayMs = 0, contextInvalidRows = false;
 let forkBehavior = null;
 let fileDeliveryFixture = false;
+const fixtureAntigravityPlan = 'C:/Users/test/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-000000000001/implementation_plan.md';
 let pagedHistory = false;
 let disjointHistory = false;
 let artifacts, runs, nextID, spaces, tools;
@@ -80,6 +81,16 @@ let goalControlsFixture = false;
 let homeCardRevision = randomUUID();
 let homeCardUpdatedAt = new Date().toISOString();
 const completedHomeCards = new Set();
+let claudeHomeCardSettings, claudeHomeCardRevision;
+let claudeOutputStyle, realtimeVoice;
+const completedClaudeHomeCards = new Set();
+const claudeHomeCardSources = [
+  { id: 'plugin-' + 'a'.repeat(32), name: 'Linear' },
+  { id: 'plugin-' + 'b'.repeat(32), name: 'GitHub' },
+  { id: 'plugin-' + 'c'.repeat(32), name: 'Slack' },
+  { id: 'plugin-' + 'd'.repeat(32), name: 'Jira' },
+  { id: 'plugin-' + 'e'.repeat(32), name: 'Google Calendar' },
+];
 const fixtureCardVersion = createHash('sha256').update('fixture-home-card').digest('hex');
 function homeCardSnapshot(sources = ['linear', 'gmail']) {
   const cards = {
@@ -97,6 +108,25 @@ function homeCardSnapshot(sources = ['linear', 'gmail']) {
       ? entries.filter(card => !completedHomeCards.has(card.id)).map(card => ({ ...card, contentVersion: fixtureCardVersion }))
       : [],
   }]));
+}
+function claudeHomeCardFeed(revision) {
+  if (revision === claudeHomeCardRevision) return { revision };
+  const items = [
+    { plugin: 'linear', id: 'release', title: 'Claude release checklist', url: 'https://linear.app/team/issue/TEAM-4' },
+    { plugin: 'github', id: 'issue', title: 'GitHub follow-up', url: 'https://github.com/mains-app/fixture/issues/1' },
+    { plugin: 'slack', id: 'thread', title: 'Follow up on the launch thread', url: 'https://fixture.slack.com/archives/C123/p1796120000000000' },
+    { plugin: 'jira', id: 'work-item', title: 'Review the assigned Jira ticket', url: 'https://fixture.atlassian.net/browse/APP-7' },
+    { plugin: 'google-calendar', id: 'event', title: 'Prepare for the release meeting', url: 'https://calendar.google.com/calendar/event?eid=fixture' },
+  ];
+  const pluginSources = Object.fromEntries(claudeHomeCardSources.map(({ id }, index) => {
+    const { plugin, ...card } = items[index];
+    const cards = claudeHomeCardSettings.enabled && claudeHomeCardSettings.sources.includes(id) &&
+      !completedClaudeHomeCards.has(card.id)
+      ? [{ ...card, summary: 'Review the next step with Claude.', contentVersion: fixtureCardVersion }]
+      : [];
+    return [id, { plugin, cards, updatedAt: homeCardUpdatedAt, available: true }];
+  }));
+  return { revision: claudeHomeCardRevision, enabled: claudeHomeCardSettings.enabled, sourceLimit: 3, snapshot: {}, pluginSources };
 }
 function setFixtureGoal(runId, goal) {
   goals.set(runId, { ...goal, revision: createHash('sha256').update(randomUUID()).digest('hex') });
@@ -121,9 +151,11 @@ function reset(longHistory = false, home = false, design = false, workspaceList 
   mateMemory.clear(); matePins.clear();
   goals.clear();
   goalControlsFixture = false;
+  claudeOutputStyle = 'Explanatory'; realtimeVoice = 'marin';
   completedHomeCards.clear(); homeCardRevision = randomUUID(); homeCardUpdatedAt = new Date().toISOString();
+  completedClaudeHomeCards.clear(); claudeHomeCardSettings = null; claudeHomeCardRevision = randomUUID();
   descriptor.backendId = 'ios-fixture';
-  descriptor.capabilities = ['runs', 'space', 'workspace', 'assistants', 'mobileGoalSummary', 'mobileGoalControls'];
+  descriptor.capabilities = ['runs', 'space', 'workspace', 'assistants', 'mobileGoalSummary', 'mobileGoalControls', 'mobileProviderSettings'];
   queueProjections.clear();
   tools = new Map();
   spaces = [{ id: 'fixture-space', name: 'Codex', providerId: 'codex', icon: 'icon:codex', mode: 'chat', model: null, isArchived: false },
@@ -379,7 +411,9 @@ const server = http.createServer(async (request, response) => {
   if (request.method === 'POST' && request.url === '/test/files') {
     const body = JSON.parse(Buffer.concat(parts).toString() || '{}');
     fileDeliveryFixture = true;
-    runs.find(run => run.id === 'fixture-run').mode = body.mode === 'developer' ? 'developer' : 'chat';
+    const run = runs.find(run => run.id === 'fixture-run');
+    run.mode = body.mode === 'developer' ? 'developer' : 'chat';
+    run.providerId = body.providerId === 'antigravity' ? 'antigravity' : 'codex';
     response.end('{}'); return;
   }
   if (request.method === 'POST' && request.url === '/test/fork') {
@@ -489,13 +523,21 @@ const server = http.createServer(async (request, response) => {
   }
   if (request.method === 'POST' && request.url === '/pair') {
     const body = JSON.parse(Buffer.concat(parts).toString());
-    if (!['ios-test', 'ios-test-chat', 'ios-test-home', 'ios-test-home-cards', 'ios-test-design', 'ios-test-workspace', 'ios-test-media', 'ios-test-paging', 'ios-test-paging-disjoint', 'ios-test-archived-mate', 'ios-test-restore-mate', 'ios-test-mate-info', 'ios-test-mate-consent', 'ios-test-mate-team', 'ios-test-mate-request', 'ios-test-mate-scroll', 'ios-test-mate-voice', 'ios-test-mate-pinning', 'ios-test-mate-skills', 'ios-test-reply-interrupted', 'ios-test-goal-controls', 'ios-test-live-spacing', 'ios-test-empty-conversation', 'ios-test-large-sync'].includes(body.code) || body.platform !== 'ios' || !body.deviceName) {
+    if (!['ios-test', 'ios-test-antigravity', 'ios-test-chat', 'ios-test-home', 'ios-test-home-cards', 'ios-test-claude-home-cards', 'ios-test-design', 'ios-test-workspace', 'ios-test-media', 'ios-test-paging', 'ios-test-paging-disjoint', 'ios-test-archived-mate', 'ios-test-restore-mate', 'ios-test-mate-info', 'ios-test-mate-consent', 'ios-test-mate-team', 'ios-test-mate-request', 'ios-test-mate-scroll', 'ios-test-mate-voice', 'ios-test-mate-pinning', 'ios-test-mate-skills', 'ios-test-reply-interrupted', 'ios-test-goal-controls', 'ios-test-live-spacing', 'ios-test-empty-conversation', 'ios-test-large-sync'].includes(body.code) || body.platform !== 'ios' || !body.deviceName) {
       response.writeHead(403); response.end(JSON.stringify({ error: 'Invalid pairing code' })); return;
     }
     const paging = body.code.startsWith('ios-test-paging');
-    reset(body.code === 'ios-test-chat' || paging, ['ios-test-home', 'ios-test-home-cards'].includes(body.code), body.code === 'ios-test-design', body.code === 'ios-test-workspace', body.code === 'ios-test-media', paging, body.code === 'ios-test-paging-disjoint');
+    reset(body.code === 'ios-test-chat' || paging, ['ios-test-home', 'ios-test-home-cards', 'ios-test-claude-home-cards'].includes(body.code), body.code === 'ios-test-design', body.code === 'ios-test-workspace', body.code === 'ios-test-media', paging, body.code === 'ios-test-paging-disjoint');
     goalControlsFixture = body.code === 'ios-test-goal-controls';
+    if (body.code === 'ios-test-antigravity') {
+      spaces.push({ id: 'antigravity', name: 'Antigravity', providerId: 'antigravity', mode: 'developer', icon: 'icon:gemini', sortOrder: 5 });
+    }
     if (body.code === 'ios-test-home-cards') descriptor.capabilities.push('mobileHomeCards', 'managedHomeCardFeed');
+    if (body.code === 'ios-test-claude-home-cards') {
+      descriptor.capabilities.push('mobileHomeCards', 'managedHomeCardFeed', 'managedClaudeHomeCards');
+      claudeHomeCardSettings = { enabled: true, sources: claudeHomeCardSources.slice(2).map(({ id }) => id), model: 'fixture-balanced',
+        language: 'en', timeZone: 'Europe/Istanbul', revision: randomUUID() };
+    }
     if (body.code === 'ios-test-empty-conversation') artifacts.set(runs[0].id, []);
     if (body.code === 'ios-test-large-sync') {
       const run = runs[0], report = 'x'.repeat(5_000);
@@ -583,7 +625,8 @@ server.on('upgrade', (request, socket, head) => {
   }
   wss.handleUpgrade(request, socket, head, ws => wss.emit('connection', ws, request));
 });
-wss.on('connection', socket => {
+wss.on('connection', (socket, request) => {
+  const supportsAntigravity = parseProtocolHeader(request.headers['sec-websocket-protocol']).includes(WS_ANTIGRAVITY_SUBPROTOCOL);
   connections.add(socket);
   socket.on('close', () => connections.delete(socket));
   socket.on('message', data => {
@@ -613,7 +656,12 @@ wss.on('connection', socket => {
         }
         case CHANNELS.runs.readTextFile: {
           const input = args[0], run = runs.find(run => run.id === input.runId);
-          if (!fileDeliveryFixture || !run || run.mode === 'developer' || input.filePath !== 'docs/notes.md') throw new Error('Markdown file unavailable');
+          if (!fileDeliveryFixture || !run) throw new Error('Markdown file unavailable');
+          if (run.mode === 'developer' && run.providerId === 'antigravity' && input.filePath === fixtureAntigravityPlan) {
+            result = { fileName: 'implementation_plan.md', relativePath: 'implementation_plan.md', content: '# Implementation plan' };
+            break;
+          }
+          if (run.mode === 'developer' || input.filePath !== 'docs/notes.md') throw new Error('Markdown file unavailable');
           result = { fileName: 'notes.md', relativePath: 'docs/notes.md', content: '# Notes\n\nA run-local file with $x^2$ and [a PDF](report.pdf).' }; break;
         }
         case CHANNELS.backend.describe:
@@ -623,20 +671,42 @@ wss.on('connection', socket => {
           result = descriptor.capabilities.includes('mobileHomeCards') && args[0]?.enabled !== false ? homeCardSnapshot(args[0]?.sources) : {};
           break;
         case CHANNELS.backend.homeCardFeed:
-          result = args[0] === homeCardRevision ? { revision: homeCardRevision }
+          result = args[1] === 'claude_code' && claudeHomeCardSettings ? claudeHomeCardFeed(args[0])
+            : args[0] === homeCardRevision ? { revision: homeCardRevision }
             : { revision: homeCardRevision, sourceLimit: 2, snapshot: homeCardSnapshot() };
           break;
-        case CHANNELS.backend.setHomeCardDone: {
-          const change = args[0];
-          if (!commandId || typeof change?.done !== 'boolean' || change.contentVersion !== fixtureCardVersion) throw new Error('Invalid Home Card');
-          if (change.done) completedHomeCards.add(change.id); else completedHomeCards.delete(change.id);
-          homeCardRevision = randomUUID();
-          result = { done: change.done };
+        case CHANNELS.backend.getHomeCardSettings:
+          if (args[0] !== 'claude_code' || !claudeHomeCardSettings) throw new Error('Claude Home Cards unavailable');
+          result = claudeHomeCardSettings;
+          break;
+        case CHANNELS.backend.listHomeCardSources:
+          result = args[0] === 'claude_code' && claudeHomeCardSettings ? claudeHomeCardSources : [];
+          break;
+        case CHANNELS.backend.setHomeCardSettings: {
+          const [settings, provider] = args;
+          if (!commandId || provider !== 'claude_code' || !claudeHomeCardSettings ||
+              settings?.revision !== claudeHomeCardSettings.revision) throw new Error('Invalid Claude Home Cards settings');
+          claudeHomeCardSettings = { ...claudeHomeCardSettings, ...settings, revision: randomUUID() };
+          claudeHomeCardRevision = randomUUID();
+          result = claudeHomeCardSettings;
           receipts.set(commandId, { success: true, data: result });
-          broadcast(CHANNELS.backend.homeCardsChanged, {});
+          broadcast(CHANNELS.backend.claudeHomeCardsChanged, { settingsRevision: claudeHomeCardSettings.revision });
           break;
         }
-        case CHANNELS.backend.homeCardDoneStatus: result = { done: completedHomeCards.has(args[0]?.id) }; break;
+        case CHANNELS.backend.setHomeCardDone: {
+          const [change, provider] = args;
+          if (!commandId || typeof change?.done !== 'boolean' || change.contentVersion !== fixtureCardVersion) throw new Error('Invalid Home Card');
+          const completed = provider === 'claude_code' ? completedClaudeHomeCards : completedHomeCards;
+          if (change.done) completed.add(change.id); else completed.delete(change.id);
+          if (provider === 'claude_code') claudeHomeCardRevision = randomUUID(); else homeCardRevision = randomUUID();
+          result = { done: change.done };
+          receipts.set(commandId, { success: true, data: result });
+          broadcast(provider === 'claude_code' ? CHANNELS.backend.claudeHomeCardsChanged : CHANNELS.backend.homeCardsChanged, {});
+          break;
+        }
+        case CHANNELS.backend.homeCardDoneStatus:
+          result = { done: (args[1] === 'claude_code' ? completedClaudeHomeCards : completedHomeCards).has(args[0]?.id) };
+          break;
         case CHANNELS.providers.getMobileGoalSummary: result = goals.get(args[0]) ?? null; break;
         case CHANNELS.providers.changeMobileGoal: {
           const [runId, change] = args, current = goals.get(runId);
@@ -944,7 +1014,9 @@ wss.on('connection', socket => {
             later(delay, () => { if (socket.readyState === WebSocket.OPEN) socket.send(captured); }); return;
           }
           result = [...runs].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, args[0] ?? 100); break;
-        case CHANNELS.space.getAll: result = { spaces }; break;
+        case CHANNELS.space.getAll:
+          result = { spaces: supportsAntigravity ? spaces : spaces.filter(space => space.providerId !== 'antigravity') };
+          break;
         case CHANNELS.space.update: {
           if (!commandId) throw new Error('Missing command identity');
           const space = spaces.find(s => s.id === args[0]);
@@ -961,7 +1033,31 @@ wss.on('connection', socket => {
           result = collections; break;
         }
         case CHANNELS.projects.list: result = [{ id: 'fixture-project', name: 'Mains', icon: 'icon:folder' }]; break;
-        case CHANNELS.providers.getEnabled: result = ['codex', 'claude_code', 'copilot_cli', 'cursor'].map(id => ({ id, config: { modelReasoningEffort: 'medium', effortLevel: 'medium', permissionMode: id === 'claude_code' ? 'auto' : 'default', sandboxMode: 'workspace-write' } })); break;
+        case CHANNELS.providers.getEnabled: result = ['codex', 'claude_code', 'copilot_cli', 'cursor'].map(id => ({ id, config: { modelReasoningEffort: 'medium', effortLevel: 'medium', permissionMode: id === 'claude_code' ? 'auto' : 'default', sandboxMode: 'workspace-write', ...(id === 'codex' && { realtimeVoice }) } })); break;
+        case CHANNELS.providers.getMobileSettings: {
+          const id = args[0];
+          const versions = { claude_code: '2.3.45', codex: '0.188.0', copilot_cli: '1.0.90', cursor: '2026.11.30', opencode: '1.1.2' };
+          if (!Object.hasOwn(versions, id)) throw new Error('Unknown provider');
+          result = { id, enabled: true, cli: { installed: true, version: versions[id], updatesWithMains: id === 'claude_code' || id === 'copilot_cli' } };
+          if (id === 'claude_code') Object.assign(result, { account: { title: 'claude@example.test', plan: 'Max' }, outputStyle: claudeOutputStyle });
+          if (id === 'codex') result.account = { title: 'codex@example.test', detail: 'Fixture workspace', plan: 'Pro' };
+          if (id === 'cursor') result.account = { title: 'cursor@example.test', plan: 'Pro' };
+          if (id === 'opencode') result.account = { title: 'Signed in', detail: 'OpenAI, Anthropic' };
+          if (id === 'claude_code') result.usage = { windows: [{ label: '5 hour usage limit', usedPercent: 30 }] };
+          if (id === 'codex') result.usage = {
+            windows: [{ group: 'Advanced usage', label: 'Weekly usage limit', usedPercent: 96, resetsAt: Date.UTC(2026, 11, 9, 12) / 1000 }],
+            resetCredits: 2, resetCreditsExpireAt: Date.UTC(2026, 11, 13, 12) / 1000,
+          };
+          if (id === 'copilot_cli') result.usage = { windows: [{ label: 'Premium requests', usedPercent: 25, used: 50, total: 200 }] };
+          break;
+        }
+        case CHANNELS.providers.setMobileClaudeOutputStyle:
+          if (!commandId || ![null, 'default', 'Proactive', 'Concise', 'Explanatory', 'Learning'].includes(args[0])) throw new Error('Invalid output style');
+          claudeOutputStyle = args[0]; result = { outputStyle: claudeOutputStyle }; break;
+        case CHANNELS.providers.getRealtimeVoices: result = { voices: ['marin', 'cedar'], defaultVoice: 'marin' }; break;
+        case CHANNELS.providers.updateRunSettings:
+          if (!commandId || args[0] !== 'codex' || !['marin', 'cedar'].includes(args[1]?.realtimeVoice)) throw new Error('Invalid voice');
+          realtimeVoice = args[1].realtimeVoice; result = { config: { realtimeVoice } }; break;
         case CHANNELS.providers.getSkills:
           result = { skills: [
             { name: 'fixture-review', displayName: 'Fixture review', scope: args[1] ? 'project' : 'user', path: args[1] ? args[1] + '/.agents/skills/review/SKILL.md' : undefined, description: undefined, userInvokable: true },

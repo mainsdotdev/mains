@@ -1,6 +1,6 @@
 // @ts-expect-error jsdom is a test-runtime dependency without bundled declarations.
 import { JSDOM } from "jsdom";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   buildMcpAppContentSecurityPolicy,
   renderMcpAppDocument,
@@ -123,5 +123,27 @@ describe("MCP App document sandbox", () => {
       params: { url: "https://www.skyscanner.net/transport/flights" },
     });
     dom.window.close();
+  });
+
+  it("lets the widget request closure without waiting for an iframe reply", async () => {
+    const postMessage = vi.fn();
+    const dom = new JSDOM(renderMcpAppDocument("<main>Canva</main>"), {
+      runScripts: "dangerously",
+      pretendToBeVisual: true,
+      beforeParse(window: object) {
+        Object.assign(window, { postMessage, matchMedia: () => ({ matches: false }) });
+      },
+    });
+    try {
+      await dom.window.openai.requestClose();
+      expect(postMessage).toHaveBeenCalledWith({
+        type: "mains:mcp-app-request",
+        id: 1,
+        method: "mains/request-close",
+        params: {},
+      }, "*");
+    } finally {
+      dom.window.close();
+    }
   });
 });

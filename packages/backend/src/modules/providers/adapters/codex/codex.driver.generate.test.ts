@@ -17,7 +17,7 @@ function processFixture() {
     return child;
 }
 describe("Codex isolated one-shot generation", () => {
-    it("attaches the three bundled references and collects only the new image thread's PNG", async () => {
+    it("attaches the bundled style references and collects only the new image thread's PNG", async () => {
         vi.mocked(spawnProvider).mockClear();
         const child = processFixture();
         const home = fs.mkdtempSync(path.join(os.tmpdir(), "mains-card-native-test-"));
@@ -30,7 +30,9 @@ describe("Codex isolated one-shot generation", () => {
             const argv = args as string[];
             const cwd = String(options?.cwd);
             const inputs = argv.flatMap((value, index) => value === "--image" ? [argv[index + 1]] : []);
-            expect(inputs.map((file) => path.basename(file))).toEqual(["editor.png", "package.png", "mains.png"]);
+            expect(inputs.map((file) => path.basename(file))).toEqual([
+                "package.png", "mains.png", "alarm-clock.png", "git-branch.png",
+            ]);
             expect(inputs.every((file) => path.dirname(file) === cwd && fs.existsSync(file))).toBe(true);
             for (const flag of ["features.image_generation=true", "features.code_mode_host=true", "features.code_mode=false", "features.shell_tool=false"]) {
                 expect(argv).toContain(flag);

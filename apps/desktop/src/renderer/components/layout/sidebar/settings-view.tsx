@@ -1,7 +1,10 @@
-import { useId, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
+import fuzzysort from "fuzzysort";
 import { Button, Text } from "@/components/ui";
+import { cn } from "@/lib/cn";
 import { ProjectIcon } from "./project-icon";
+import SearchBar from "./search-bar";
 import {
   useGetAccountQuery,
   useListCollectionsQuery,
@@ -14,14 +17,25 @@ import {
   getSettingsRouteId,
   isSettingsNavItemActive,
   SETTINGS_NAV_GROUPS,
-  type SettingsNavItem,
   type SettingsRouteId,
 } from "@/features/settings/settings-sections";
+import { getSearchableSettings } from "@/features/settings/lib/settings-search";
 import { useActiveSpace } from "@/hooks/use-active-space";
 import { useKeyboardShortcut } from "@/providers/keyboard-shortcuts-provider";
 
 interface SettingsViewProps {
   onClose: () => void;
+}
+
+interface SettingsNavLink {
+  key: string;
+  sectionId: SettingsRouteId;
+  title: string;
+  subtitle: string;
+  keywords: string;
+  icon: ReactNode;
+  href: string;
+  isActive: boolean;
 }
 
 function SettingsNavGroup({ label, children }: { label: string; children: ReactNode }) {
@@ -39,6 +53,9 @@ function SettingsNavGroup({ label, children }: { label: string; children: ReactN
 
 export default function SettingsView({ onClose }: SettingsViewProps) {
   const headingId = useId();
+  const navRef = useRef<HTMLElement>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const query = searchQuery.trim();
   const navigate = useNavigate();
   const location = useLocation();
   const dispatch = useAppDispatch();
@@ -48,6 +65,10 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   useKeyboardShortcut("app.closeSettings", onClose, {
     allowInEditable: true,
   });
+
+  useLayoutEffect(() => {
+    if (navRef.current) navRef.current.scrollTop = 0;
+  }, [query]);
 
   // The settings nav lives in the sidebar; on mobile that's an overlay drawer, so
   // close it after picking a section/project to reveal the content underneath.
@@ -60,6 +81,7 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   const searchParams = new URLSearchParams(location.search);
   const activeSection = getSettingsRouteId(searchParams.get("section"));
   const activeId = searchParams.get("id");
+  const activeSetting = searchParams.get("setting");
 
   const { data: account } = useGetAccountQuery();
   const { data: codeProjects = [] } = useListProjectsQuery(undefined, {
@@ -76,35 +98,75 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
     : codeProjects.filter((project) => !project.isReplica);
   const projectKind = showCollections ? "collection" : "code";
 
-  const handleSectionClick = (sectionId: SettingsRouteId) => {
-    goTo(`/settings?section=${sectionId}`);
-  };
+  const groups = SETTINGS_NAV_GROUPS.map((group) => ({
+    id: group.id,
+    label: group.label,
+    links: group.items.map<SettingsNavLink>((item) => ({
+      key: item.id,
+      sectionId: item.id,
+      title: item.label,
+      subtitle: group.label,
+      keywords: item.id,
+      icon: item.icon
+        ? <item.icon className="size-3.5" />
+        : <span className="size-4 rounded bg-primary-300 dark:bg-primary-700" />,
+      href: `/settings?section=${item.id}`,
+      isActive: isOnSettingsPage && isSettingsNavItemActive(item, activeSection),
+    })),
+  }));
+  const projectLinks = projects.map<SettingsNavLink>((project) => ({
+    key: `project:${project.id}`,
+    sectionId: "projects",
+    title: project.name,
+    subtitle: "Projects",
+    keywords: `project ${projectKind} ${project.name}`,
+    icon: <ProjectIcon icon={project.icon} projectName={project.name} />,
+    href: `/settings?section=projects&kind=${projectKind}&id=${encodeURIComponent(project.id)}`,
+    isActive: isOnSettingsPage && activeSection === "projects" && activeId === project.id,
+  }));
 
-  const renderSectionButton = (item: SettingsNavItem) => {
-    const IconComponent = item.icon;
-    const isActive = isOnSettingsPage && isSettingsNavItemActive(item, activeSection);
-    return (
-      <Button
-        key={item.id}
-        aria-current={isActive ? "page" : undefined}
-        onClick={() => handleSectionClick(item.id)}
-        className={`w-full cursor-pointer text-left px-2.5 py-1.5 rounded-xl text-sm  transition-all flex items-center gap-2
-          ${
-            isActive
-              ? " glass-outline-soft glass-outline bg-primary/80 dark:bg-primary/5 text-primary-900 dark:text-primary-100"
-              : "text-primary-800 dark:text-primary-200 bg-transparent hover:bg-primary/50 dark:hover:bg-primary/5"
-          }
-          `}
-      >
-        {IconComponent ? (
-          <IconComponent className="size-3.5 shrink-0" />
-        ) : (
-          <div className="size-4 rounded bg-primary-300 dark:bg-primary-700" />
-        )}
-        <span>{item.label}</span>
-      </Button>
-    );
-  };
+  const results = query
+    ? fuzzysort.go(query, [
+        ...groups.flatMap((group) => group.links.flatMap((link) => [
+          { ...link, isActive: link.isActive && !activeSetting },
+          ...getSearchableSettings(link.sectionId).map<SettingsNavLink>((setting) => ({
+            ...link,
+            key: `${link.key}:${setting.searchId}`,
+            title: setting.title,
+            subtitle: link.title,
+            keywords: `${link.title} ${setting.title} ${setting.keywords}`,
+            href: `${link.href}&setting=${setting.searchId}`,
+            isActive: isOnSettingsPage && activeSection === link.sectionId && activeSetting === setting.searchId,
+          })),
+        ])),
+        ...projectLinks,
+      ], { keys: ["title", "keywords"], threshold: 0.5 }).map((result) => result.obj)
+    : [];
+
+  const renderLink = (link: SettingsNavLink) => (
+    <Button
+      key={link.key}
+      aria-label={query ? `${link.title}, ${link.subtitle}` : undefined}
+      aria-current={link.isActive ? "page" : undefined}
+      onClick={() => goTo(link.href)}
+      className={cn(
+        "flex w-full gap-2 rounded-xl px-2.5 py-1.5 text-left text-sm",
+        query ? "items-start" : "items-center",
+        link.isActive
+          ? "glass-outline bg-primary-200/50 text-primary-900 dark:bg-primary/5 dark:text-primary-100"
+          : "bg-transparent text-primary-800 hover:bg-primary/50 dark:text-primary-200 dark:hover:bg-primary/5",
+        link.isActive && link.sectionId !== "projects" && "glass-outline-soft",
+      )}
+    >
+      <span aria-hidden="true" className={cn("flex size-4 shrink-0 items-center justify-center", query && "mt-0.5")}>
+        {link.icon}
+      </span>
+      <span className="min-w-0">
+        <span className={cn("block", link.sectionId === "projects" && "truncate")}>{link.title}</span>
+        {query && <Text as="span" size="xs" tone="subtle" className="mt-0.5 block">{link.subtitle}</Text>}
+      </span>
+    </Button>
+  );
 
   return (
     <div className="flex h-full flex-col">
@@ -114,48 +176,50 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
         </Text>
       </div>
 
-      <nav
-        aria-labelledby={headingId}
-        className="scroll-bounce noscrollbar mt-2 mb-1 min-h-0 flex-1 overflow-y-auto px-3"
+      <form
+        role="search"
+        aria-label="Settings"
+        className="my-3 h-8 shrink-0 px-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (results[0]) goTo(results[0].href);
+        }}
       >
-        {SETTINGS_NAV_GROUPS.map((group) => (
-          <SettingsNavGroup key={group.id} label={group.label}>
-            {group.items.map(renderSectionButton)}
-          </SettingsNavGroup>
-        ))}
+        <SearchBar
+          persistent
+          searchQuery={searchQuery}
+          searchLabel="Search settings"
+          onSearchChange={setSearchQuery}
+          onClear={() => setSearchQuery("")}
+        />
+      </form>
 
-        {projects.length > 0 && (
-          <SettingsNavGroup label="Projects">
-            {projects.map((project) => {
-              const isActive =
-                isOnSettingsPage &&
-                activeSection === "projects" &&
-                activeId === project.id;
-              return (
-                <Button
-                  key={project.id}
-                  aria-current={isActive ? "page" : undefined}
-                  onClick={() =>
-                    goTo(
-                      `/settings?section=projects&kind=${projectKind}&id=${encodeURIComponent(project.id)}`,
-                    )
-                  }
-                  className={`w-full cursor-pointer text-left px-2.5 py-1.5 rounded-xl text-sm transition-all flex items-center gap-2
-                    ${
-                      isActive
-                        ? " glass-outline bg-primary/80 dark:bg-primary/5 text-primary-900 dark:text-primary-100"
-                        : "text-primary-800 dark:text-primary-200 bg-transparent hover:bg-primary/50 dark:hover:bg-primary/5"
-                    }
-                    `}
-                >
-                  <div className="size-4 rounded-md flex items-center justify-center text-t text-primary-900 dark:text-primary-100 shrink-0">
-                    <ProjectIcon icon={project.icon} projectName={project.name} />
-                  </div>
-                  <span className="truncate">{project.name}</span>
-                </Button>
-              );
-            })}
-          </SettingsNavGroup>
+      <nav
+        ref={navRef}
+        aria-labelledby={headingId}
+        className="scroll-bounce noscrollbar mb-1 min-h-0 flex-1 overflow-y-auto px-3"
+      >
+        {query ? (
+          results.length > 0 ? (
+            <div className="space-y-0.5">{results.map(renderLink)}</div>
+          ) : (
+            <Text size="sm" tone="subtle" role="status" className="px-2.5 py-3">
+              No settings found
+            </Text>
+          )
+        ) : (
+          <>
+            {groups.map((group) => (
+              <SettingsNavGroup key={group.id} label={group.label}>
+                {group.links.map(renderLink)}
+              </SettingsNavGroup>
+            ))}
+            {projectLinks.length > 0 && (
+              <SettingsNavGroup label="Projects">
+                {projectLinks.map(renderLink)}
+              </SettingsNavGroup>
+            )}
+          </>
         )}
       </nav>
     </div>

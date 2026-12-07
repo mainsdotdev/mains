@@ -303,9 +303,11 @@ export function groupEvents(events: RunEvent[], providerId?: string): EventGroup
     } else if (event.type === "log") {
       if (event.metadata?.isFromSubagent) continue;
       if (event.metadata?.source === "codex_runtime_status" && typeof event.metadata.statusId === "string") {
+        const { statusId, level, phase } = event.metadata;
+        // Persisted log artifacts use "log" as their kind, but retain the hook status ID.
+        if (statusId.startsWith("hook:") && level !== "warn" && level !== "error") continue;
         flushToolGroup();
-        const statusId = event.metadata.statusId;
-        const running = event.metadata.phase === "start";
+        const running = phase === "start";
         const existing = runtimeStatusGroups.get(statusId);
         if (existing) {
           if (!running || existing.isRunning || event.metadata.kind === "buffering" || event.metadata.kind === "verification") {

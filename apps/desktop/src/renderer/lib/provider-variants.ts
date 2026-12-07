@@ -14,13 +14,14 @@
 // ─────────────────────────────────────────────────────────────
 
 import type { ComponentType } from "react";
-import { CopilotStatic, Codex, Cursor, OpenCode } from "@/components/ui/icons";
+import { CopilotStatic, Codex, Cursor, Gemini, GeminiColor, OpenCode } from "@/components/ui/icons";
 import { Claude } from "@/components/ui/icons/space";
 import { DEFAULT_CLAUDE_PERMISSION_MODE } from "../../shared/claude-permission-modes";
 import { PROVIDER_IDS, type ProviderId } from "../../shared/provider-ids";
 import { PLAN_EXIT_SETTINGS, type PlanExitConfig } from "@mains/contracts/plan-decision";
+import { DEFAULT_ANTIGRAVITY_PERMISSION_MODE } from "@mains/contracts/run-settings";
 
-export type ProviderVariant = "claude" | "copilot" | "codex" | "cursor" | "opencode";
+export type ProviderVariant = "claude" | "copilot" | "codex" | "cursor" | "opencode" | "antigravity";
 
 /** Variant of the surface the user is on: a provider variant on `/code`, "default" elsewhere. */
 export type WorkspaceVariant = ProviderVariant | "default";
@@ -41,8 +42,12 @@ export interface ProviderVariantDescriptor {
   label: string;
   /** Tab/header icon for this variant. */
   icon: ComponentType<{ className?: string }>;
-  /** Accent class always applied to this variant's icon (e.g. Claude's tint). */
+  /** Brand artwork for surfaces that use provider colors. */
+  accentIcon?: ComponentType<{ className?: string }>;
+  /** Tint for a monochrome icon on those surfaces, such as Claude's orange. */
   accentClassName?: string;
+  /** Sets the provider's brand tint for user messages. */
+  userBubbleTintClassName: string;
 
   // ── config-key contract (renderer reads/writes; mirrors the drivers' reads) ──
   /** Config key holding the permission/sandbox mode. */
@@ -106,6 +111,10 @@ export interface ProviderVariantDescriptor {
    * onto the same channel.
    */
   enableSuggestions: boolean;
+  /** Allows editing and sending transcript suggestions through the desktop composer. */
+  supportsStoredSuggestionActions?: boolean;
+  /** Can sample a follow-up from a completed provider turn. */
+  supportsFollowUpSuggestions?: boolean;
 }
 
 export const PROVIDER_VARIANTS: Record<ProviderVariant, ProviderVariantDescriptor> = {
@@ -115,6 +124,7 @@ export const PROVIDER_VARIANTS: Record<ProviderVariant, ProviderVariantDescripto
     providerId: PROVIDER_IDS.claude,
     icon: Claude,
     accentClassName: "text-claude",
+    userBubbleTintClassName: "[--user-bubble-tint:var(--color-claude)]",
     permissionKey: "permissionMode",
     permissionDefault: DEFAULT_CLAUDE_PERMISSION_MODE,
     effortKey: "effortLevel",
@@ -137,12 +147,14 @@ export const PROVIDER_VARIANTS: Record<ProviderVariant, ProviderVariantDescripto
     planExit: PLAN_EXIT_SETTINGS[PROVIDER_IDS.claude],
     enableForkRun: true,
     enableSuggestions: true,
+    supportsStoredSuggestionActions: true,
   },
   copilot: {
     variant: "copilot",
     label: "Copilot",
     providerId: PROVIDER_IDS.copilot,
     icon: CopilotStatic,
+    userBubbleTintClassName: "[--user-bubble-tint:var(--color-copilot)]",
     permissionKey: "permissionMode",
     permissionDefault: "default",
     effortKey: "modelReasoningEffort",
@@ -171,6 +183,7 @@ export const PROVIDER_VARIANTS: Record<ProviderVariant, ProviderVariantDescripto
     label: "Codex",
     providerId: PROVIDER_IDS.codex,
     icon: Codex,
+    userBubbleTintClassName: "[--user-bubble-tint:var(--color-codex)]",
     permissionKey: "sandboxMode",
     permissionDefault: "workspace-write",
     effortKey: "modelReasoningEffort",
@@ -193,12 +206,14 @@ export const PROVIDER_VARIANTS: Record<ProviderVariant, ProviderVariantDescripto
     planExit: PLAN_EXIT_SETTINGS[PROVIDER_IDS.codex],
     enableForkRun: true,
     enableSuggestions: true,
+    supportsFollowUpSuggestions: true,
   },
   cursor: {
     variant: "cursor",
     label: "Cursor",
     providerId: PROVIDER_IDS.cursor,
     icon: Cursor,
+    userBubbleTintClassName: "[--user-bubble-tint:var(--color-cursor)]",
     permissionKey: "mode",
     permissionDefault: "agent",
     effortKey: "effortLevel",
@@ -227,6 +242,7 @@ export const PROVIDER_VARIANTS: Record<ProviderVariant, ProviderVariantDescripto
     label: "OpenCode",
     providerId: PROVIDER_IDS.opencode,
     icon: OpenCode,
+    userBubbleTintClassName: "[--user-bubble-tint:var(--color-opencode)]",
     permissionKey: "agent",
     permissionDefault: "build",
     effortKey: "effortLevel",
@@ -248,6 +264,36 @@ export const PROVIDER_VARIANTS: Record<ProviderVariant, ProviderVariantDescripto
     supportsRealtime: false,
     planExit: PLAN_EXIT_SETTINGS[PROVIDER_IDS.opencode],
     enableForkRun: true,
+    enableSuggestions: false,
+  },
+  antigravity: {
+    variant: "antigravity",
+    label: "Antigravity",
+    providerId: PROVIDER_IDS.antigravity,
+    icon: Gemini,
+    accentIcon: GeminiColor,
+    userBubbleTintClassName: "[--user-bubble-tint:var(--color-gemini)]",
+    permissionKey: "mode",
+    permissionDefault: DEFAULT_ANTIGRAVITY_PERMISSION_MODE,
+    effortKey: "effortLevel",
+    effortDefault: "medium",
+    thinkingCoupledToEffort: true,
+    fastMode: { kind: "boolean", key: "fastMode" },
+    authLoginCommand: "agy acp --login",
+    installCommand: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+    setupGuideUrl: "https://antigravity.google/docs/getting-started?tab=cli",
+    supportsUltracode: false,
+    supportsPlanMode: false,
+    supportsGoalMode: false,
+    supportsSkills: false,
+    supportsAdditionalDirectories: false,
+    supportsPlugins: false,
+    supportsAtlas: false,
+    supportsMcpAppExtensions: false,
+    supportsTurnSteer: true,
+    supportsRealtime: false,
+    planExit: PLAN_EXIT_SETTINGS[PROVIDER_IDS.antigravity],
+    enableForkRun: false,
     enableSuggestions: false,
   },
 };

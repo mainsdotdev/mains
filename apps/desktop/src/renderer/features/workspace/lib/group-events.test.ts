@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { groupEvents, reconcileEventGroups } from "./group-events";
+import { mapArtifactToEvent } from "./run-event-mappers";
 import type { RunEvent } from "../types";
 
 function ev(partial: Partial<RunEvent> & { id: string }): RunEvent {
@@ -58,6 +59,28 @@ describe("groupEvents", () => {
     const finished = groupEvents([start, complete, { ...start, id: "late-start" }]);
     expect(finished).toHaveLength(1);
     expect(finished[0]).toMatchObject({ id: pending[0].id, type: "info", isRunning: false, events: [complete] });
+  });
+
+  it("omits routine Codex hook statuses without splitting adjacent tool calls", () => {
+    const hook = { source: "codex_runtime_status", statusId: "hook:1", kind: "hook", level: "info" };
+    const start = ev({ id: "hook-start", type: "log", content: "Before tool use hook is running.",
+      metadata: { ...hook, phase: "start", status: "running" } });
+    const complete = mapArtifactToEvent({ id: 42, runId: "run", kind: "log",
+      content: "Before tool use hook completed. Reporting status to Orca",
+      metadata: JSON.stringify({ ...hook, phase: "complete", status: "completed" }) });
+    const first = ev({ id: "first", type: "tool_call", content: "Read: a.ts" });
+    const second = ev({ id: "second", type: "tool_call", content: "Read: b.ts" });
+
+    expect(groupEvents([first, start])).toEqual(groupEvents([first]));
+    expect(groupEvents([first, complete, second])).toEqual(groupEvents([first, second]));
+  });
+
+  it("shows Codex hook warnings from persisted logs", () => {
+    const blocked = mapArtifactToEvent({ id: 42, runId: "run", kind: "log",
+      content: "Before tool use hook blocked the action.",
+      metadata: { source: "codex_runtime_status", statusId: "hook:1", kind: "hook", phase: "complete", status: "blocked", level: "warn" } });
+
+    expect(groupEvents([blocked])).toMatchObject([{ id: "codex-status-hook:1", type: "info", events: [blocked] }]);
   });
 
   it("shows long runtime notices and can re-enter buffering after it clears", () => {

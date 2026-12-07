@@ -118,14 +118,18 @@ function showClickableNotification(
   const notification = new Notification(options);
   const release = () => {
     const index = retained.indexOf(notification);
-    if (index >= 0) retained.splice(index, 1);
+    if (index < 0) return false;
+    retained.splice(index, 1);
+    return true;
   };
   notification.on("click", () => {
     release();
     open();
   });
   notification.on("close", release);
-  notification.on("failed", release);
+  notification.on("failed", (_event, error) => {
+    if (release()) console.warn("[runs] Native notification failed:", error);
+  });
   retained.push(notification);
   if (retained.length > MAX_RETAINED_NOTIFICATIONS) retained.shift();
   notification.show();

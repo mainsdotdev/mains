@@ -168,6 +168,25 @@ describe("runsRepo", () => {
 
       expect(result.map((run) => run.id)).toEqual(["claude-work"]);
     });
+
+    it("includes older owned pins alongside the newest workspace chats when requested", async () => {
+      const workspace = createWorkspace(db);
+      const other = createWorkspace(db);
+      const base = { workspaceId: workspace.id, mode: "developer" as const };
+      const old = new Date("2026-10-01");
+      const fresh = new Date("2026-11-15");
+      createRun(db, { ...base, id: "newest", createdAt: fresh });
+      createRun(db, { ...base, id: "pin", createdAt: old, pinnedAt: fresh });
+      createRun(db, { ...base, id: "ordinary", createdAt: old });
+      createRun(db, { ...base, id: "archived-pin", createdAt: old, pinnedAt: fresh, isArchived: true });
+      createRun(db, { ...base, id: "other-workspace-pin", workspaceId: other.id, createdAt: old, pinnedAt: fresh });
+      createRun(db, { ...base, id: "other-mode-pin", mode: "work", createdAt: old, pinnedAt: fresh });
+
+      const options = { mode: base.mode, limit: 1 };
+      expect((await runsRepo.findRunsByWorkspace(workspace.id, options)).map((run) => run.id)).toEqual(["newest"]);
+      expect((await runsRepo.findRunsByWorkspace(workspace.id, { ...options, includePinned: true })).map((run) => run.id))
+        .toEqual(["newest", "pin"]);
+    });
   });
 
   describe("findRecentRunsByExperience", () => {

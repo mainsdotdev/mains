@@ -17,9 +17,14 @@ export function registerAppSettingsIpc() {
     CHANNELS.appSettings.update,
     handle((patch: unknown) => appSettingsService.updateSettings(patch)),
   );
+  ipcMain.handle(
+    CHANNELS.appSettings.completeOnboarding,
+    handle((input: unknown) => appSettingsService.completeOnboarding(input)),
+  );
 }
 
 export function unregisterAppSettingsIpc() {
   ipcMain.removeHandler(CHANNELS.appSettings.get);
   ipcMain.removeHandler(CHANNELS.appSettings.update);
+  ipcMain.removeHandler(CHANNELS.appSettings.completeOnboarding);
 }

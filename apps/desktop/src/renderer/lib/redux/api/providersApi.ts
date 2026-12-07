@@ -3,6 +3,8 @@ import { appEvents } from "@/lib/transport/events";
 import type { RootState } from "../index";
 import { providerAccountCacheKey, providerCatalogConfigKey } from "@mains/backend/shared/provider-catalog";
 import type { CodexPermissionCatalog } from "@mains/contracts/codex-permissions";
+import type { CodexHookCatalog, SetCodexHookEnabledInput } from "@mains/contracts/codex-hooks";
+import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import type { EffortLevel } from "@mains/contracts/effort-levels";
 import type { ModelServiceTier } from "@mains/contracts/run-settings";
 import type { DetectedClis } from "@mains/contracts/provider-cli";
@@ -257,6 +259,7 @@ function providerDiscoveryTags(id: string) {
   return ([
     "ProviderModels", "ProviderCommands", "ProviderSkills", "ProviderPlugins",
     "ProviderInstalledPlugins", "ProviderRateLimits", "ProviderMemory",
+    "ProviderHooks",
   ] as const).map((type) => ({ type, id }));
 }
 
@@ -378,9 +381,34 @@ export const providersApi = baseApi.injectEndpoints({
       keepUnusedDataFor: 300,
     }),
 
+    selectProviderRealtimeVoice: builder.mutation<Provider, { id: string; voice: string }>({
+      query: ({ id, voice }) => ({
+        handler: CHANNELS.providers.updateRunSettings,
+        args: [id, { realtimeVoice: voice }],
+      }),
+      invalidatesTags: (_result, _error, { id }) => [
+        { type: "Providers", id },
+        { type: "ProviderAccountInfo", id },
+      ],
+    }),
+
     getCodexPermissions: builder.query<CodexPermissionCatalog, { id: string; workspacePath?: string }>({
       query: ({ id, workspacePath }) => ({ handler: CHANNELS.providers.getCodexPermissions, args: [id, workspacePath] }),
       providesTags: (_result, _error, { id }) => [{ type: "Providers", id }],
+    }),
+    listCodexHooks: builder.query<CodexHookCatalog, string | undefined>({
+      query: (workspaceId) => ({
+        handler: CHANNELS.providers.listCodexHooks,
+        args: workspaceId === undefined ? [] : [workspaceId],
+      }),
+      providesTags: [
+        { type: "ProviderHooks", id: PROVIDER_IDS.codex },
+        { type: "ProviderInstalledPlugins", id: PROVIDER_IDS.codex },
+      ],
+    }),
+    setCodexHookEnabled: builder.mutation<void, SetCodexHookEnabledInput>({
+      query: (input) => ({ handler: CHANNELS.providers.setCodexHookEnabled, args: [input] }),
+      invalidatesTags: [{ type: "ProviderHooks", id: PROVIDER_IDS.codex }],
     }),
     getCodexMemorySettings: builder.query<CodexMemorySettings, string>({
       query: (id) => ({
@@ -655,7 +683,10 @@ export const {
   useDisableProviderMutation,
   useGetProviderModelsQuery,
   useGetProviderRealtimeVoicesQuery,
+  useSelectProviderRealtimeVoiceMutation,
   useGetCodexPermissionsQuery,
+  useListCodexHooksQuery,
+  useSetCodexHookEnabledMutation,
   useGetCodexMemorySettingsQuery,
   useSetCodexMemorySettingMutation,
   useResetCodexMemoriesMutation,

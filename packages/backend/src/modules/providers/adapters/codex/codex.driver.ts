@@ -33,6 +33,7 @@ import { getBackendRuntime } from "../../../../runtime/backend-runtime";
 import type { ResourceScope } from "../../../../runtime/resource-lifecycle";
 import { createCodexServerLifecycle } from "./codex-server-lifecycle";
 import { createCodexGoalLifecycle } from "./codex-goal-lifecycle";
+import { createCodexFollowUpSuggestions } from "./codex-follow-up-suggestions";
 export { relativizeGoalMentions } from "../../../../../shared/provider-goal-lifecycle";
 import type {
   CliUpdateResult,
@@ -56,6 +57,8 @@ import { adoptConfig, createLogger, resolveCatalogDefaultId } from "../adapter.s
 import type { CodexAppServerParams, CodexAppServerResult } from "./codex-app-server-protocol/rpc";
 import { CodexAppServer } from "./codex-app-server.client";
 import { codexMcpResourceTarget, createCodexMcpApps } from "./codex-mcp-apps";
+import { assertCodexMateMcpScope, codexMateMcpConfig, readCodexMateMcpServers } from "./codex-mate-mcp";
+import { readCodexMatePlugins, readCodexMatePluginSkills } from "./codex-mate-plugins";
 import { readCodexHomeCards } from "./codex-home-cards";
 import { generateCodexHomeCardImage, isolatedCodexConfig } from "./codex-home-card-image";
 import {
@@ -70,6 +73,7 @@ import {
   createCodexSessionAcquisition,
   isCodexMissingThreadError,
   isCodexUnavailableThreadError,
+  resumeCodexThreadWithConfig,
 } from "./codex-session-acquisition";
 import type { CodexSubAgentRunMeta } from "./codex-event-mapper";
 import { createCodexRealtime } from "./codex-realtime";
@@ -87,11 +91,12 @@ export {
 
 /** App-server schema version this driver is developed and tested against. */
 /** TODO: Move from here */
-export const CODEX_APP_SERVER_PROTOCOL_VERSION = "0.172.0";
+export const CODEX_APP_SERVER_PROTOCOL_VERSION = "0.173.0";
 /** Oldest CLI whose app-server contract Mains accepts. */
 export const CODEX_MIN_CLI_VERSION = "0.153.0";
 const CODEX_ANSWER_MODERATION_VERSION = "0.169.0";
 const CODEX_REALTIME_HISTORY_VERSION = "0.171.0";
+const CODEX_ACCOUNT_VOICE_SETTINGS_VERSION = "0.174.0";
 
 function compareCodexVersions(left: string, right: string): number | null {
   const parse = (value: string): [number, number, number] | null => {
@@ -342,6 +347,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
   let codexCompatibilityPromise: Promise<void> | null = null;
   const mcpThreadResumePromises = new Map<string, Promise<void>>();
   const serversWithRealtimeHistory = new WeakSet<CodexAppServer>();
+  const suggestFollowUp = createCodexFollowUpSuggestions();
   // One-shot generation model (titles, commit messages, PR bodies): Codex's
   // "fast and affordable agentic coding model" tier, at medium effort.
   const titleGenerationModel = "gpt-6-luna";
@@ -361,6 +367,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     warn: logWarn, error: logError, unavailable: isCodexUnavailableThreadError,
   });
   const sessionAcquisition = createCodexSessionAcquisition({
+    readMatePlugins: (server, ids) => readCodexMatePlugins(server, capabilities, ids),
     config,
     ensureServer: (cwd) => ensureServer(cwd),
     runCoordinator,
@@ -383,7 +390,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     sessions: sessionAcquisition, runs: runCoordinator,
     supportsHistory: (server) => serversWithRealtimeHistory.has(server),
     getTimeout: () => config.timeout ?? 3_600_000,
-    getVoice: () => config.realtimeVoice,
+    getVoice: (server) => capabilities.usesAccountVoicePreferences(server) ? undefined : config.realtimeVoice,
   });
   const capabilities = createCodexCapabilities({
     getDefaultModel: () => config.defaultModel,
@@ -679,11 +686,16 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     }
     // Use the running process's version when available; the CLI file can be
     // updated between the version probe and app-server startup.
-    const serverVersion = initializeResponse.userAgent.match(/^[^/\s]+\/(\d+\.\d+\.\d+)/)?.[1] ?? cliVersion;
+    const serverVersion = initializeResponse.userAgent.match(/^[^/\s]+\/(\d+\.\d+\.\d+(?:-[\w.-]+)?)/)?.[1] ?? cliVersion;
     const moderationComparison = serverVersion ? compareCodexVersions(serverVersion, CODEX_ANSWER_MODERATION_VERSION) : null;
     runCoordinator.installDispatcher(server, (moderationComparison ?? 0) >= 0);
     if (serverVersion && (compareCodexVersions(serverVersion, CODEX_REALTIME_HISTORY_VERSION) ?? -1) >= 0) {
       serversWithRealtimeHistory.add(server);
+    }
+    const voiceVersion = serverVersion ? compareCodexVersions(serverVersion, CODEX_ACCOUNT_VOICE_SETTINGS_VERSION) : null;
+    if (voiceVersion !== null && voiceVersion >= 0) {
+      const maySupportLegacyVoice = serverVersion?.startsWith(`${CODEX_ACCOUNT_VOICE_SETTINGS_VERSION}-`) ?? false;
+      capabilities.enableAccountVoicePreferences(server, maySupportLegacyVoice);
     }
     server.sendNotification("initialized");
 
@@ -774,13 +786,21 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
   async function resumeMcpThread(
     server: CodexAppServer,
     threadId: string,
+    mateMcpServers?: readonly string[],
   ): Promise<void> {
     const pending = mcpThreadResumePromises.get(threadId);
     if (pending) return pending;
 
-    const resume = server
-      .sendRequest("thread/resume", { threadId, excludeTurns: true })
-      .then(() => undefined);
+    const resume = (async () => {
+      if (!mateMcpServers) {
+        await server.sendRequest("thread/resume", { threadId, excludeTurns: true });
+        return;
+      }
+      const { thread: { cwd } } = await server.sendRequest("thread/read", { threadId, includeTurns: false });
+      const config = await codexMateMcpConfig(server, mateMcpServers, cwd);
+      await resumeCodexThreadWithConfig(server, { threadId, excludeTurns: true, cwd, config });
+      await assertCodexMateMcpScope(server, threadId, config);
+    })();
     mcpThreadResumePromises.set(threadId, resume);
     try {
       await resume;
@@ -795,6 +815,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     threadId: string,
     operation: (server: CodexAppServer) => Promise<Result>,
     readWithoutThread?: (server: CodexAppServer) => Promise<Result>,
+    mateMcpServers?: readonly string[],
   ): Promise<Result> {
     const server = await ensureServer();
     try {
@@ -804,7 +825,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
       // A hosted app's resource can be read through its explicit account target.
       // This lets old cards reload when another Codex client owns the thread writer.
       if (readWithoutThread) return readWithoutThread(server);
-      await resumeMcpThread(server, threadId);
+      await resumeMcpThread(server, threadId, mateMcpServers);
       return operation(server);
     }
   }
@@ -823,6 +844,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     abortNativeRun: (runId) => runCoordinator.abortNativeRun(getRunningServer(), runId),
 
     steerRun: (request) => runCoordinator.steerRun(getRunningServer(), request),
+    suggestFollowUp: (threadId, turnId) => suggestFollowUp(getRunningServer(), threadId, turnId),
 
     async getInputStatus(runId, clientUserMessageId, sessionId) {
       const threadId = runCoordinator.getSessionThread(runId) ?? sessionId;
@@ -924,6 +946,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     },
 
     async readMcpAppResource(request) {
+      const selection = request.mateMcpServers;
       const threadId = await findThreadIdForRun(request.runId);
       if (!threadId) {
         throw new Error(`No Codex thread found for run ${request.runId}`);
@@ -932,7 +955,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
       const targetVersionComparison = cliVersion
         ? compareCodexVersions(cliVersion, "0.157.1")
         : null;
-      const target = targetVersionComparison !== null && targetVersionComparison >= 0
+      const target = !selection && targetVersionComparison !== null && targetVersionComparison >= 0
         ? codexMcpResourceTarget(request)
         : undefined;
       const params: CodexAppServerParams<"mcpServer/resource/read"> = {
@@ -942,7 +965,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
         ...(request.originCallId
           ? { originCallId: request.originCallId }
           : {}),
-        ...(request.connectorId
+        ...(!selection && request.connectorId
           ? { connectorId: request.connectorId }
           : {}),
         ...(target ? { target } : {}),
@@ -958,6 +981,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
               target,
             })
           : undefined,
+        selection,
       );
     },
 
@@ -983,6 +1007,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
       };
       return withLoadedMcpThread(threadId, (server) =>
         server.sendRequest("mcpServer/tool/call", params, 60_000),
+        undefined, request.mateMcpServers,
       );
     },
 
@@ -1017,6 +1042,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
 
     listModels: capabilities.listModels,
     listRealtimeVoices: capabilities.listRealtimeVoices,
+    selectRealtimeVoice: capabilities.selectRealtimeVoice,
 
     getAccountInfo: capabilities.getAccountInfo,
 
@@ -1031,6 +1057,8 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
 
     getRateLimits: capabilities.getRateLimits,
     getCodexPermissions: capabilities.getCodexPermissions,
+    listCodexHooks: capabilities.listCodexHooks,
+    setCodexHookEnabled: capabilities.setCodexHookEnabled,
     getCodexMemorySettings: capabilities.getCodexMemorySettings,
     setCodexMemorySetting: capabilities.setCodexMemorySetting,
     resetCodexMemories: capabilities.resetCodexMemories,
@@ -1284,7 +1312,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
               if (code === 0 && output) {
                 resolve(output);
               } else {
-                reject(new Error(stderr.trim() || `Exit code ${code}`));
+                reject(Object.assign(new Error(stderr.trim() || `Exit code ${code}`), { cause: code }));
               }
             } catch (err) {
               cleanup();
@@ -1304,6 +1332,9 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     uninstallPlugin: capabilities.uninstallPlugin,
     setPluginEnabled: capabilities.setPluginEnabled,
     listConnectors: capabilities.listConnectors,
+    listMateMcpServers: async () => Object.keys(await readCodexMateMcpServers(await ensureServer())),
+    listMateIntegrations: async () => (await readCodexMatePlugins(await ensureServer(), capabilities)).plugins.map(plugin => plugin.option),
+    listMatePluginSkills: ids => readCodexMatePluginSkills(capabilities, ids),
     startConnectorOAuth: capabilities.startConnectorOAuth,
   };
 }

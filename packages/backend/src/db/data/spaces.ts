@@ -92,4 +92,18 @@ export const seedSpaces: SeedSpace[] = [
     mode: "developer",
     sortOrder: 4,
   },
+  {
+    id: "antigravity",
+    name: "Antigravity",
+    slug: "gemini",
+    icon: "icon:gemini",
+    systemPrompt: "",
+    themeConfig: {
+      lightBackground: "#ffffffb3",
+      darkBackground: "#00000070",
+    },
+    providerId: PROVIDER_IDS.antigravity,
+    mode: "developer",
+    sortOrder: 5,
+  },
 ];

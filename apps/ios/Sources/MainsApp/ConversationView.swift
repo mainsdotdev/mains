@@ -514,7 +514,6 @@ struct ConversationView: View {
 
     @ToolbarContentBuilder private func conversationToolbar(outputsAction: ConversationCompanionState.OutputsAction) -> some ToolbarContent {
             let hasOutputAction = (hasOutputs || companion.isOpen) && !focusedVoice && !waitsForMateConversation
-            let outputsInMenu = hasOutputAction && showsMateHeader && horizontalSizeClass != .regular
             let hasConversationActions = run.map { $0.isReplica != true } ?? false
             if showsConnectionPill {
                 ToolbarItem(placement: .principal) {
@@ -538,12 +537,9 @@ struct ConversationView: View {
                     VoiceStartButton(session: session, context: context)
                 }
                 #endif
-                if hasOutputAction && !outputsInMenu {
-                    outputsButton(outputsAction)
-                }
-                if (!focusedVoice || showsMateHeader) && !waitsForMateConversation && (outputsInMenu || hasConversationActions) {
+                if (!focusedVoice || showsMateHeader) && !waitsForMateConversation && (hasOutputAction || hasConversationActions) {
                     Menu {
-                        if outputsInMenu {
+                        if hasOutputAction {
                             outputsButton(outputsAction)
                         }
                         if let run {
@@ -563,9 +559,15 @@ struct ConversationView: View {
     }
 
     private func outputsButton(_ action: ConversationCompanionState.OutputsAction) -> some View {
-        Button(action == .showConversation ? "Show conversation" : "Outputs",
-               systemImage: action == .showConversation ? "bubble.left" : "doc.on.doc") { performOutputsAction(action) }
-            .accessibilityIdentifier("conversationOutputs")
+        let title: LocalizedStringKey = switch action {
+        case .showConversation: "Show conversation"
+        case .close: "Close outputs"
+        case .browse, .open, .showOutput: "Outputs"
+        }
+        return Button(title, systemImage: action == .showConversation ? "bubble.left" : "doc.on.doc") {
+            performOutputsAction(action)
+        }
+        .accessibilityIdentifier("conversationOutputs")
     }
 
     @ViewBuilder private func composerArea(editorExpanded: Bool) -> some View {

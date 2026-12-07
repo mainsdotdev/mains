@@ -4,6 +4,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import {
   browserPreviewUrl,
+  localHtmlRevision,
   requireHtmlPreviewPath,
   serveBrowserPreview,
 } from "./browser-preview";
@@ -28,7 +29,7 @@ describe("browser HTML preview", () => {
     const { filePath } = fixture();
     const response = serveBrowserPreview(
       new URL(browserPreviewUrl(tabId)),
-      (requestedTabId) => requestedTabId === tabId ? filePath : null,
+      (requestedTabId) => requestedTabId === tabId ? { path: filePath } : null,
     );
 
     expect(response.status).toBe(200);
@@ -41,12 +42,26 @@ describe("browser HTML preview", () => {
   it("rejects another tab, subresources, non-HTML files, and symlinks", () => {
     const { dir, filePath } = fixture();
     expect(serveBrowserPreview(new URL(browserPreviewUrl(tabId)), () => null).status).toBe(404);
-    expect(serveBrowserPreview(new URL(`${browserPreviewUrl(tabId)}secret.txt`), () => filePath).status).toBe(400);
+    expect(serveBrowserPreview(new URL(`${browserPreviewUrl(tabId)}secret.txt`), () => ({ path: filePath })).status).toBe(400);
     const textFile = join(dir, "secret.txt");
     writeFileSync(textFile, "secret");
     expect(() => requireHtmlPreviewPath(textFile)).toThrow(".html and .htm");
     const symlink = join(dir, "linked.html");
     symlinkSync(filePath, symlink);
     expect(() => requireHtmlPreviewPath(symlink)).toThrow("regular file");
+  });
+
+  it("refuses to load file contents that differ from the registered app", async () => {
+    const { filePath } = fixture();
+    const original = "<h1>Original app</h1>";
+    writeFileSync(filePath, original);
+    const file = { path: filePath, expectedRevision: localHtmlRevision(Buffer.from(original)) };
+    const url = new URL(browserPreviewUrl(tabId));
+    expect(await serveBrowserPreview(url, () => file).text()).toBe(original);
+
+    writeFileSync(filePath, "<h1>Unregistered changes</h1>");
+    const response = serveBrowserPreview(url, () => file);
+    expect(response.status).toBe(409);
+    expect(await response.text()).toContain("register the current version");
   });
 });

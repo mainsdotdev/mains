@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
-import { AsciiSpinner, Button, CopyButton, Text, UsageTicks, toast } from "@/components/ui";
+import { AsciiSpinner, Button, CopyButton, Text, Toggle, UsageTicks, toast } from "@/components/ui";
+import { useAgentSpaces } from "@/features/onboarding/hooks/use-agent-spaces";
 import {
   SettingsPageShell,
   SettingsSection,
@@ -8,44 +8,27 @@ import {
   SettingsDivider,
 } from "./settings-layout";
 import {
-  useArchiveSpaceMutation,
   useDetectInstalledClisQuery,
   useGetProviderAccountInfoQuery,
   useGetProviderByIdQuery,
-  useGetSpacesQuery,
-  useSetActiveSpaceMutation,
-  useUnarchiveSpaceMutation,
   useUpdateProviderMutation,
   useUpdateProviderCliMutation,
 } from "@/lib/redux/api";
 import type { AccountInfo } from "@/lib/redux/api/providersApi";
-import { getProviderVariantById } from "@/lib/provider-variants";
-import { getSpaceDefaultRoute } from "@/lib/route-utils";
+import { getProviderVariantById, type ProviderVariant } from "@/lib/provider-variants";
 import { extractErrorMessage } from "@/lib/extract-error-message";
 
 type ProviderData = ReturnType<typeof useGetProviderByIdQuery>["data"];
 
 export function useProviderSettings<TConfig extends object = Record<string, unknown>>(
   providerId: string,
-  seededSpaceId: string,
 ) {
-  const navigate = useNavigate();
   const {
     data: provider,
     isLoading,
     error,
   } = useGetProviderByIdQuery(providerId);
   const [updateProvider, { isLoading: updating }] = useUpdateProviderMutation();
-  const { data: spaces = [] } = useGetSpacesQuery();
-  const [archiveSpace] = useArchiveSpaceMutation();
-  const [unarchiveSpace] = useUnarchiveSpaceMutation();
-  const [setActiveSpace] = useSetActiveSpaceMutation();
-
-  const space = spaces.find((s) => s.id === seededSpaceId);
-  const otherVisibleSpaces = spaces.filter(
-    (s) => s.id !== seededSpaceId && !s.isArchived,
-  );
-  const canHide = otherVisibleSpaces.length > 0;
   const config = (provider?.config ?? {}) as TConfig;
 
   const updateConfig = async (patch: Partial<TConfig>) => {
@@ -62,38 +45,13 @@ export function useProviderSettings<TConfig extends object = Record<string, unkn
     }
   };
 
-  const setSpaceVisible = async (visible: boolean) => {
-    if (!space) return;
-
-    try {
-      if (visible) {
-        await unarchiveSpace(space.id).unwrap();
-        toast.success("Space is now visible");
-      } else {
-        await archiveSpace(space.id).unwrap();
-        const target = otherVisibleSpaces[0];
-        if (target) {
-          await setActiveSpace(target.id).unwrap();
-          const route = getSpaceDefaultRoute(target);
-          setTimeout(() => navigate(route, { replace: true }), 0);
-        }
-        toast.success("Space hidden");
-      }
-    } catch (err: any) {
-      toast.error(extractErrorMessage(err, "Failed to update space visibility"));
-    }
-  };
-
   return {
     provider,
     isLoading,
     error,
     updating,
     config,
-    space,
-    canHide,
     updateConfig,
-    setSpaceVisible,
   };
 }
 
@@ -274,17 +232,21 @@ export function ProviderCliSection({
 export function ProviderAccountSection({
   providerId,
   isLoading,
+  isUnavailable = false,
   signedIn,
   isApiKey = false,
   notSignedInDescription,
+  action,
 }: {
   providerId: string;
   isLoading: boolean;
+  isUnavailable?: boolean;
   /** Resolved row content when the provider-specific account type matched. */
-  signedIn: { title: string; description: string; plan: string } | null;
+  signedIn: { title: string; description: string; plan?: string } | null;
   /** Providers that support API-key auth (Claude, Codex) pass this branch. */
   isApiKey?: boolean;
   notSignedInDescription: string;
+  action?: ReactNode;
 }) {
   const { installed, installCommand, label } = useProviderCliInstallation(providerId);
   return (
@@ -310,11 +272,18 @@ export function ProviderAccountSection({
           </div>
           <div className="h-4 w-12 rounded bg-primary-200/50 dark:bg-primary-700/30 animate-pulse" />
         </div>
+      ) : isUnavailable ? (
+        <SettingsRow title="Account unavailable" description="Could not check the account on this computer.">
+          {action}
+        </SettingsRow>
       ) : signedIn ? (
         <SettingsRow title={signedIn.title} description={signedIn.description}>
-          <Text as="span" weight="medium">
-            {signedIn.plan}
-          </Text>
+          {(signedIn.plan || action) && (
+            <div className="flex items-center gap-3">
+              {signedIn.plan && <Text as="span" weight="medium">{signedIn.plan}</Text>}
+              {action}
+            </div>
+          )}
         </SettingsRow>
       ) : isApiKey ? (
         <SettingsRow title="Authentication" description="Connected via API key">
@@ -324,9 +293,9 @@ export function ProviderAccountSection({
         </SettingsRow>
       ) : (
         <SettingsRow title="Not signed in" description={notSignedInDescription}>
-          <Text as="span" size="xs" tone="subtle">
+          {action ?? <Text as="span" size="xs" tone="subtle">
             No account
-          </Text>
+          </Text>}
         </SettingsRow>
       )}
     </SettingsSection>
@@ -551,6 +520,35 @@ export function selectedSchemaLabel(config: {
   return config.structuredOutputs?.[id]?.name ?? "Off";
 }
 
+function ActiveAgentSection({ variant, label }: { variant: ProviderVariant; label: string }) {
+  const { spacesById, visibleAgentCount, isUpdating, toggleAgent } = useAgentSpaces();
+  const space = spacesById.get(variant);
+  const enabled = !!space && !space.isArchived;
+  const isLastActiveAgent = enabled && visibleAgentCount === 1;
+
+  return (
+    <SettingsSection>
+      <SettingsRow
+        title="Active agent"
+        description={isLastActiveAgent ? "At least one agent must stay active." : `Show ${label} in the agent picker.`}
+      >
+        <Toggle
+          enabled={enabled}
+          disabled={!space || isLastActiveAgent || isUpdating}
+          aria-label="Active agent"
+          onChange={async () => {
+            try {
+              await toggleAgent(variant);
+            } catch (error) {
+              toast.error(extractErrorMessage(error, "Failed to update active agent"));
+            }
+          }}
+        />
+      </SettingsRow>
+    </SettingsSection>
+  );
+}
+
 export function ProviderSettingsLayout({
   title,
   provider,
@@ -567,6 +565,7 @@ export function ProviderSettingsLayout({
   className?: string;
 }) {
   const missingProvider = !isLoading && !error && !provider;
+  const agent = provider && getProviderVariantById(provider.id);
 
   return (
     <SettingsPageShell
@@ -576,6 +575,7 @@ export function ProviderSettingsLayout({
       errorMessage={`${title} provider not found. Make sure it is configured in the database.`}
       className={className}
     >
+      {agent && <ActiveAgentSection variant={agent.variant} label={agent.label} />}
       {children}
     </SettingsPageShell>
   );

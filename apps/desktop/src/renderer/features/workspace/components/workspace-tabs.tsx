@@ -1,4 +1,4 @@
-import { Plus, Note, Picture, Review, Page } from "@/components/ui/icons";
+import { Plus, Note, Picture, Review, Page, PinFilled } from "@/components/ui/icons";
 import { RunTab, getTabTitle } from "./run-tab";
 import { EditorTab } from "./editor-tab";
 import { IssueTab } from "./issue-tab";
@@ -34,6 +34,7 @@ interface WorkspaceTabsProps {
   onSelectEditorTab: () => void;
   onSelectRunTab: (runId: string) => void;
   onCloseTab: (runId: string) => void;
+  onToggleRunPin?: (run: Run) => void;
   onArchiveRun?: (runId: string) => void;
   onRenameRun: (runId: string, newTitle: string) => void;
   onNewRun: () => void;
@@ -66,6 +67,7 @@ export function WorkspaceTabs({
   onSelectEditorTab,
   onSelectRunTab,
   onCloseTab,
+  onToggleRunPin,
   onArchiveRun,
   onRenameRun,
   onNewRun,
@@ -86,7 +88,7 @@ export function WorkspaceTabs({
   const visibleRuns = showConversationTabs ? runs : [];
   const showDraftTab = showConversationTabs && showNewRunTab;
   const conversation = showNewRunTab ? undefined : runs[0];
-  const conversationTab = !showConversationTabs && <ConversationTab
+  const conversationTab = !showConversationTabs && <ConversationTab key="conversation"
     title={conversation ? getTabTitle(conversation) : "New run"}
     run={conversation}
     variant={variant ?? "codex"}
@@ -97,7 +99,8 @@ export function WorkspaceTabs({
 
   if (isMobile && (showConversationTabs || hasWorkspaceTabs)) {
     // Mirrors the previous ternary's final fallback (undefined → Codex).
-    const { icon: MobileProviderIcon, accentClassName } = getProviderVariant(variant ?? "codex");
+    const { icon, accentIcon, accentClassName } = getProviderVariant(variant ?? "codex");
+    const MobileProviderIcon = accentIcon ?? icon;
     const providerIcon = (
       <MobileProviderIcon className={cn("size-4", accentClassName)} />
     );
@@ -152,12 +155,15 @@ export function WorkspaceTabs({
       onSelect: () => onSelectReviewTab?.(), onClose: onCloseReviewTab });
     const mobileRuns = showConversationTabs ? runs : conversation ? [conversation] : [];
     mobileRuns.forEach((r) => {
+      const isPinned = showConversationTabs && r.pinnedAt != null;
       mobileTabs.push({
         id: r.id,
         label: getTabTitle(r),
-        icon: providerIcon,
+        icon: isPinned ? <PinFilled className="size-4" /> : providerIcon,
         group: "Runs",
         onSelect: () => onSelectRunTab(r.id),
+        isPinned,
+        onTogglePin: showConversationTabs && onToggleRunPin && !r.isReplica ? () => onToggleRunPin(r) : undefined,
         onClose: showConversationTabs ? () => onCloseTab(r.id) : undefined,
       });
     });
@@ -180,8 +186,20 @@ export function WorkspaceTabs({
     );
   }
 
+  const pinnedRuns = visibleRuns.filter((run) => run.pinnedAt != null);
+  const unpinnedRuns = visibleRuns.filter((run) => run.pinnedAt == null);
+  const hasLeadingPins = pinnedRuns.length > 0;
+  const renderRunTab = (run: Run, isFirst: boolean) => (
+    <RunTab key={run.id} variant={variant} run={run} isActive={run.id === activeTab} isFirst={isFirst}
+      onClick={() => onSelectRunTab(run.id)} onClose={() => onCloseTab(run.id)}
+      onTogglePin={onToggleRunPin && !run.isReplica ? () => onToggleRunPin(run) : undefined}
+      onArchive={onArchiveRun ? () => onArchiveRun(run.id) : undefined}
+      onRename={(newTitle) => onRenameRun(run.id, newTitle)} title={getTabTitle(run)} />
+  );
+
   return (
     <TabStrip activeKey={activeTab}
+      className={showConversationTabs ? "mr-6" : undefined}
       role={showConversationTabs ? undefined : "tablist"}
       aria-label={showConversationTabs ? undefined : "Workspace tabs"}
       createAction={showConversationTabs &&
@@ -189,90 +207,81 @@ export function WorkspaceTabs({
         <Plus className="size-4.5" />
       </Button>
     }>
-        {hasSelectedFile && (
+      {[
+        ...pinnedRuns.map((run, index) => renderRunTab(run, index === 0)),
+        hasSelectedFile && (
           <EditorTab
+            key="editor"
             isActive={activeTab === "editor"}
-            isFirst
+            isFirst={!hasLeadingPins}
             onClick={onSelectEditorTab}
             hasFile={hasSelectedFile}
             fileName={fileName}
             onClose={onCloseEditorTab}
           />
-        )}
+        ),
 
-        {issueTabs.map((issue, i) => {
+        ...issueTabs.map((issue, i) => {
           const tabId = `issue:${issue.issue.entityId}`;
           return (
             <IssueTab
               key={tabId}
               issue={issue}
               isActive={activeTab === tabId}
-              isFirst={!hasSelectedFile && i === 0}
+              isFirst={!hasLeadingPins && !hasSelectedFile && i === 0}
               onClick={() => onSelectIssueTab(issue.issue.entityId)}
               onClose={(e) => onCloseIssueTab(issue.issue.entityId, e)}
             />
           );
-        })}
+        }),
 
-        {signalTabs.map((signal, i) => {
+        ...signalTabs.map((signal, i) => {
           const tabId = `signal:${signal.signal.entityId}`;
           return (
             <SignalTab
               key={tabId}
               signal={signal}
               isActive={activeTab === tabId}
-              isFirst={!hasSelectedFile && issueTabs.length === 0 && i === 0}
+              isFirst={!hasLeadingPins && !hasSelectedFile && issueTabs.length === 0 && i === 0}
               onClick={() => onSelectSignalTab?.(signal.signal.entityId)}
               onClose={(e) => onCloseSignalTab?.(signal.signal.entityId, e)}
             />
           );
-        })}
+        }),
 
-        {noteTabs.map((note, i) => {
+        ...noteTabs.map((note, i) => {
           const tabId = `note:${note.id}`;
           return (
             <NoteTab
               key={tabId}
               review={note}
               isActive={activeTab === tabId}
-              isFirst={!hasSelectedFile && issueTabs.length === 0 && signalTabs.length === 0 && i === 0}
+              isFirst={!hasLeadingPins && !hasSelectedFile && issueTabs.length === 0 && signalTabs.length === 0 && i === 0}
               onClick={() => onSelectNoteTab?.(note.id)}
               onClose={(e) => onCloseNoteTab?.(note.id, e)}
             />
           );
-        })}
+        }),
 
-        {reviewTabOpen && <BaseTab isActive={activeTab === "review"}
-          isFirst={!hasSelectedFile && !issueTabs.length && !signalTabs.length && !noteTabs.length}
+        reviewTabOpen && <BaseTab key="review" isActive={activeTab === "review"}
+          isFirst={!hasLeadingPins && !hasSelectedFile && !issueTabs.length && !signalTabs.length && !noteTabs.length}
           role="tab" ariaLabel="Review" label="Review" icon={<Review className="size-4" />}
-          onClick={() => onSelectReviewTab?.()} onClose={onCloseReviewTab} closeLabel="Close Review tab" />}
+          onClick={() => onSelectReviewTab?.()} onClose={onCloseReviewTab} closeLabel="Close Review tab" />,
 
-        {conversationTab}
-        {visibleRuns.map((run, i) => (
-          <RunTab
-            variant={variant}
-            key={run.id}
-            run={run}
-            isActive={run.id === activeTab}
-            isFirst={!hasSelectedFile && issueTabs.length === 0 && signalTabs.length === 0 && noteTabs.length === 0 && !reviewTabOpen && i === 0}
-            onClick={() => onSelectRunTab(run.id)}
-            onClose={() => onCloseTab(run.id)}
-            onArchive={onArchiveRun ? () => onArchiveRun(run.id) : undefined}
-            onRename={(newTitle) => onRenameRun(run.id, newTitle)}
-            title={getTabTitle(run)}
-          />
-        ))}
-        {showDraftTab && (
-          <div className="animate-slide-in-left flex shrink basis-(--shell-tab-width) min-w-(--shell-tab-min-width)">
+        conversationTab,
+        ...unpinnedRuns.map((run, index) => renderRunTab(run, !hasLeadingPins && !hasWorkspaceTabs && index === 0)),
+        showDraftTab && (
+          <div key="new-run" className="animate-slide-in-left flex shrink basis-(--shell-tab-width) min-w-(--shell-tab-min-width)">
             <NewRunTab
               variant={variant!}
               isActive={activeTab === "new-run"}
-              isFirst={!hasSelectedFile && issueTabs.length === 0 && signalTabs.length === 0 && noteTabs.length === 0 && !reviewTabOpen && runs.length === 0}
+              isFirst={!hasWorkspaceTabs && visibleRuns.length === 0}
               onClick={() => onSelectNewRunTab?.()}
               onClose={(e) => onCloseNewRunTab?.(e)}
             />
           </div>
-        )}
+        ),
+      ]}
     </TabStrip>
   );
 }
@@ -290,7 +299,8 @@ function NewRunTab({
   onClick: () => void;
   onClose: (e: React.MouseEvent) => void;
 }) {
-  const { icon: ProviderIcon, accentClassName } = getProviderVariant(variant);
+  const { icon, accentIcon, accentClassName } = getProviderVariant(variant);
+  const ProviderIcon = accentIcon ?? icon;
 
   return (
     <BaseTab

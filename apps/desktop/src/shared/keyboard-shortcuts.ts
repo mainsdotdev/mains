@@ -1,6 +1,6 @@
 import { getRuntimeOS } from "./runtime-platform";
 
-export type KeyboardShortcutScope = "app" | "browser" | "editor" | "settings";
+export type KeyboardShortcutScope = "app" | "browser" | "composer" | "editor" | "settings";
 
 export type KeyboardShortcutCategory =
   | "General"
@@ -57,6 +57,14 @@ export const KEYBOARD_SHORTCUTS = [
     category: "General",
     scope: "app",
     defaultBinding: "Command+Shift+P",
+  },
+  {
+    id: "composer.sendFollowUp",
+    title: "Send follow-up suggestion",
+    description: "Send the suggested next message in the conversation",
+    category: "General",
+    scope: "composer",
+    defaultBinding: "Command+Shift+Enter",
   },
   {
     id: "app.toggleSidebar",
@@ -504,11 +512,16 @@ export function resolveKeyboardShortcut(
   overrides: KeyboardShortcutOverrides,
   platform = getRuntimeOS(),
 ): string | null {
-  return Object.prototype.hasOwnProperty.call(overrides, id)
-    ? overrides[id] ?? null
-    : normalizeKeyboardShortcut(platform === "darwin"
-      ? getKeyboardShortcutDefinition(id).defaultBinding
-      : getKeyboardShortcutDefinition(id).defaultBinding.replace(/Command/g, "Control"));
+  if (Object.prototype.hasOwnProperty.call(overrides, id)) return overrides[id] ?? null;
+
+  const shortcut = getKeyboardShortcutDefinition(id);
+  const binding = normalizeKeyboardShortcut(platform === "darwin"
+    ? shortcut.defaultBinding
+    : shortcut.defaultBinding.replace(/Command/g, "Control"));
+  // A new default must yield to a shortcut the user already assigned.
+  const assigned = KEYBOARD_SHORTCUTS.some((other) => other.id !== id &&
+    overrides[other.id] === binding && scopesOverlap(shortcut.scope, other.scope));
+  return assigned ? null : binding;
 }
 
 export function isReservedKeyboardShortcut(binding: string, platform = getRuntimeOS()): boolean {
@@ -526,7 +539,7 @@ function scopesOverlap(
   left: KeyboardShortcutScope,
   right: KeyboardShortcutScope,
 ): boolean {
-  return left === "app" || right === "app" || left === right;
+  return left === "app" || right === "app" || left === "composer" || right === "composer" || left === right;
 }
 
 export function findKeyboardShortcutConflict(

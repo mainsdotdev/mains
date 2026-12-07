@@ -21,12 +21,24 @@ if (process.argv.includes("--version")) {
 const logPath = process.env.MAINS_CODEX_FIXTURE_LOG;
 let nextThreadId = 1;
 const activeThreads = new Set();
+const configuredMcpServers = JSON.parse(process.env.MAINS_CODEX_FIXTURE_MCP_SERVERS ?? "{}");
+const projectMcp = JSON.parse(process.env.MAINS_CODEX_FIXTURE_PROJECT_MCP ?? "null");
+const threadMcpServers = new Map();
+const threadApps = new Set();
+const githubAppId = "connector_76869538009648d5b282a4bb21c3d157";
+const mateGitHub = process.env.MAINS_CODEX_FIXTURE_MATE_GITHUB === "1";
+const matePluginPath = process.env.MAINS_CODEX_FIXTURE_MATE_PLUGIN;
 let nextDynamicToolId = 1000;
 const pendingDynamicTools = new Map();
 const memoryConfig = { features: { memories: false }, memories: null };
+let selectedAccountVoice = process.env.MAINS_CODEX_FIXTURE_ACCOUNT_VOICE;
 const threadGoals = new Map();
 let nextOAuthLoginId = 1;
 let appRuntimeCallable = false;
+
+function effectiveMcpServers(cwd, overrides) {
+  return { ...configuredMcpServers, ...(projectMcp?.cwd === cwd && projectMcp?.servers), ...overrides };
+}
 
 function log(message) {
   if (!logPath) return;
@@ -63,7 +75,7 @@ function fixturePluginSummary(overrides = {}) {
     localVersion: null,
     name: "fixture-plugin",
     shareContext: null,
-    source: { type: "remote", path: "" },
+    source: matePluginPath ? { type: "local", path: matePluginPath } : { type: "remote", path: "" },
     installed: false,
     installedAt: null,
     enabled: false,
@@ -110,7 +122,7 @@ function fixturePluginCatalog() {
   return {
     marketplaces: [{
       name: "fixture-remote",
-      path: null,
+      path: matePluginPath ? `${matePluginPath}/marketplace.json` : null,
       interface: { displayName: "Fixture Marketplace" },
       plugins: [fixturePluginSummary()],
     }],
@@ -181,6 +193,17 @@ input.on("line", (line) => {
       break;
     }
 
+    case "thread/sample":
+      if (Number(fixtureCliVersion.split(".")[1]) < 164) {
+        respondError(id, -32600, "Invalid request: unknown variant `thread/sample`, expected `initialize` or `thread/start`");
+      } else if (params.expectedTurnId !== `turn-${params.threadId}`) {
+        respondError(id, -32602, "Sample source turn must be the latest finished turn");
+      } else {
+        respond(id, { sourceTurnId: params.expectedTurnId, responseId: "sample-response", text: "Run the focused tests.",
+          inputTokens: 100, cachedInputTokens: 90, outputTokens: 5 });
+      }
+      break;
+
     case "configRequirements/read":
       respond(id, { requirements: process.env.MAINS_CODEX_FIXTURE_REQUIREMENTS ? JSON.parse(process.env.MAINS_CODEX_FIXTURE_REQUIREMENTS) : null });
       break;
@@ -190,6 +213,8 @@ input.on("line", (line) => {
     case "thread/start": {
       const threadId = `thread-${nextThreadId++}`;
       activeThreads.add(threadId);
+      threadMcpServers.set(threadId, effectiveMcpServers(params.cwd, params.config?.mcp_servers));
+      if (params.config?.["features.apps"]) threadApps.add(threadId);
       respond(id, {
         model: fixtureResponseModel(params),
         thread: {
@@ -225,6 +250,11 @@ input.on("line", (line) => {
         respondError(id, -32600, `thread ${params.threadId} already has an active writer`);
         break;
       }
+      if (!activeThreads.has(params.threadId)) {
+        threadMcpServers.set(params.threadId, effectiveMcpServers(params.cwd, params.config?.mcp_servers));
+        if (params.config?.["features.apps"]) threadApps.add(params.threadId);
+        else threadApps.delete(params.threadId);
+      }
       activeThreads.add(params.threadId);
       respond(id, {
         model: fixtureResponseModel(params),
@@ -254,6 +284,8 @@ input.on("line", (line) => {
     case "thread/fork": {
       const threadId = `${params.threadId}-fork`;
       activeThreads.add(threadId);
+      threadMcpServers.set(threadId, effectiveMcpServers(params.cwd, params.config?.mcp_servers));
+      if (params.config?.["features.apps"]) threadApps.add(threadId);
       // Opt-in scenario: the provider returns an inherited goal on the fork.
       if (process.env.MAINS_CODEX_FIXTURE_FORK_GOAL === "1" && threadGoals.has(params.threadId)) {
         threadGoals.set(threadId, { ...threadGoals.get(params.threadId), threadId });
@@ -767,6 +799,22 @@ input.on("line", (line) => {
       break;
     }
 
+    case "account/voiceSettings/read":
+      if (selectedAccountVoice === undefined) {
+        respondError(id, -32601, "Method not found: account/voiceSettings/read");
+      } else {
+        respond(id, {
+          selected: selectedAccountVoice,
+          voices: [{ voice: "rio", name: "Rio" }, { voice: "maple", name: "Maple" }],
+        });
+      }
+      break;
+
+    case "account/voiceSettings/write":
+      selectedAccountVoice = params.voice;
+      respond(id, {});
+      break;
+
     case "thread/realtime/listVoices":
       respond(id, { voices: process.env.MAINS_CODEX_FIXTURE_VOICES
         ? JSON.parse(process.env.MAINS_CODEX_FIXTURE_VOICES) : {
@@ -981,17 +1029,49 @@ input.on("line", (line) => {
       });
       break;
 
-    case "mcpServerStatus/list":
-      respond(id, { data: [], nextCursor: null });
+    case "mcpServerStatus/list": {
+      const servers = threadMcpServers.get(params.threadId) ?? configuredMcpServers;
+      const data = Object.entries(servers).map(([name, server]) => ({ name, tools: {}, runtimeStatus: server.enabled === false ? "disabled" : "connected" }));
+      if ((mateGitHub || matePluginPath) && threadApps.has(params.threadId)) data.push({ name: "codex_apps", tools: {}, runtimeStatus: "connected" });
+      if (matePluginPath && !params.threadId) data.push({ name: "fixture-mcp", pluginId: "fixture-plugin@fixture-remote",
+        runtimeStatus: "connected", tools: { read_record: { name: "read_record", annotations: { readOnlyHint: true } } } });
+      respond(id, { data, nextCursor: null });
       break;
+    }
 
     case "app/installed":
+      if (matePluginPath) {
+        respond(id, { apps: [
+          { id: "fixture-app", runtimeName: "Fixture App", enabled: true, callable: true },
+          { id: "other-app", runtimeName: "Other App", enabled: true, callable: true },
+        ] });
+        break;
+      }
+      if (mateGitHub) {
+        respond(id, { apps: [
+          { id: githubAppId, runtimeName: "GitHub", enabled: true, callable: true },
+          { id: "fixture-linear", runtimeName: "Linear", enabled: true, callable: true },
+        ] });
+        break;
+      }
       if (params.forceRefresh && process.env.MAINS_CODEX_FIXTURE_APP_AUTH_CONNECTED === "1") {
         appRuntimeCallable = true;
       }
       respond(id, { apps: [{
         id: "fixture-app", runtimeName: "Fixture App", enabled: true, callable: appRuntimeCallable,
       }] });
+      break;
+
+    case "app/read":
+      if (matePluginPath && params.appIds.includes("fixture-app")) {
+        respond(id, { apps: [{ id: "fixture-app", toolSummaries: [
+          { name: "search", isEnabled: true, isReadOnly: true }, { name: "update-record", isEnabled: true, isReadOnly: false },
+        ] }], missingAppIds: [] });
+        break;
+      }
+      respond(id, { apps: mateGitHub && params.appIds.includes(githubAppId) ? [{ id: githubAppId,
+        toolSummaries: ["fetch", "get_pr_diff", "fetch_pr_comments", "merge_pull_request"].map(name => ({ name, isEnabled: true, isReadOnly: name !== "merge_pull_request" })),
+      }] : [], missingAppIds: [] });
       break;
 
     case "plugin/list":
@@ -1060,7 +1140,7 @@ input.on("line", (line) => {
               displayName: "Fixture Plugin Skill",
               shortDescription: "Plugin skill",
             },
-            path: null,
+            path: matePluginPath ? `${matePluginPath}/SKILL.md` : null,
             enabled: true,
           }],
           hooks: [],
@@ -1094,7 +1174,10 @@ input.on("line", (line) => {
         respondError(id, -32601, "Method not found: config/read");
         break;
       }
-      respond(id, { config: memoryConfig, origins: {} });
+      respond(id, { config: { ...memoryConfig, mcp_servers: effectiveMcpServers(params.cwd),
+        ...(mateGitHub && { apps: { [githubAppId]: { tools: { merge_pull_request: { enabled: true } } }, "fixture-linear": { enabled: true } } }),
+        ...(matePluginPath && { apps: { "fixture-app": { tools: { update_record: { approval_mode: "prompt" } } } } }),
+      }, origins: {} });
       break;
 
     case "config/value/write":

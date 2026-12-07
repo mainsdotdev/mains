@@ -1,5 +1,6 @@
 import { CAPTURE_PAGE_STATE, restorePageStateScript, type BrowserPageState } from "./browser-page-state";
 import { closeBrowserView } from "./browser-view-close";
+import { createBrowserOverlayFrame } from "./browser-overlay-frame";
 import { createTabResourceLifecycle } from "../../../shared/tab-resource-lifecycle";
 import {
   app,
@@ -19,7 +20,10 @@ import { randomUUID } from "crypto";
 import * as fs from "fs";
 import * as path from "path";
 import { CHANNELS } from "@mains/contracts/channels";
+import { htmlAppUpdateTarget, isHtmlAppRevision, type HtmlAppUpdateTarget } from "@mains/contracts/html-apps";
 import { getMainWindow } from "../../windows/mainWindow";
+import { htmlAppsService } from "../html-apps/html-apps.service";
+import type { HtmlAppSource, HtmlAppSourceIdentity } from "../html-apps/html-apps.store";
 import { isRunOwnerKey, isWorkspaceDraftOwnerKey, workspaceBrowserExpansionKey } from "../../../shared/ui-state-keys";
 import {
   buildInspectorScript,
@@ -35,6 +39,9 @@ import {
 import {
   browserPreviewUrl,
   isBrowserPreviewUrlForTab,
+  localHtmlRevision,
+  readLocalHtml,
+  REGISTERED_APP_CHANGED_MESSAGE,
   requireHtmlPreviewPath,
 } from "./browser-preview";
 import {
@@ -105,11 +112,19 @@ interface BrowserHistorySnapshot {
   index: number;
 }
 
+interface RegisteredAppPreview {
+  name: string;
+  revision: string;
+  update?: HtmlAppUpdateTarget;
+}
+
 interface BrowserTabRecord {
   id: string;
   ownerKey: string;
   url: string;
   htmlPreviewPath: string | null;
+  htmlPreviewRevision: string | null;
+  registeredApp?: RegisteredAppPreview;
   title: string;
   faviconUrl: string | null;
   canGoBack: boolean;
@@ -137,6 +152,7 @@ interface PersistedBrowserTab {
   ownerKey?: string;
   url: string;
   htmlPreviewPath?: string;
+  registeredApp?: RegisteredAppPreview;
   title: string;
   faviconUrl: string | null;
   zoomFactor: number;
@@ -186,6 +202,7 @@ function createTabRecord(
     ownerKey,
     url,
     htmlPreviewPath: null,
+    htmlPreviewRevision: null,
     title,
     faviconUrl: null,
     canGoBack: false,
@@ -359,6 +376,8 @@ export const browserService = {
   attached: false,
   visible: false,
   suppressionLeases: new Set<string>(),
+  overlayFrame: createBrowserOverlayFrame(),
+  pendingSuppression: null as Promise<null> | null,
   selectMode: false,
   restored: false,
   sessionConfigured: false,
@@ -624,9 +643,10 @@ export const browserService = {
     // to the app shell even while that child has keyboard focus.
     const main = getMainWindow();
     if (main && !main.isDestroyed()) return main;
+    const focused = BrowserWindow.getFocusedWindow();
     return (
-      BrowserWindow.getFocusedWindow() ||
-      BrowserWindow.getAllWindows().find((window) => !window.isDestroyed()) ||
+      (focused && !htmlAppsService.ownsWindow(focused) ? focused : null) ||
+      BrowserWindow.getAllWindows().find((window) => !window.isDestroyed() && !htmlAppsService.ownsWindow(window)) ||
       null
     );
   },
@@ -675,6 +695,12 @@ export const browserService = {
               : DEFAULT_OWNER_KEY,
         );
         record.htmlPreviewPath = htmlPreviewPath;
+        if (htmlPreviewPath && saved.registeredApp) {
+          const { name, revision, update: rawUpdate } = saved.registeredApp;
+          const update = htmlAppUpdateTarget(rawUpdate);
+          if (typeof name !== "string" || !isHtmlAppRevision(revision) || (rawUpdate !== undefined && !update)) continue;
+          record.registeredApp = { name, revision, ...(update ? { update } : {}) };
+        }
         record.faviconUrl =
           typeof saved.faviconUrl === "string" ? saved.faviconUrl : null;
         record.zoomFactor = clampZoom(Number(saved.zoomFactor) || 1);
@@ -820,7 +846,11 @@ export const browserService = {
           download: (url) => {
             if (!contents.isDestroyed()) contents.downloadURL(url);
           },
-          copyText: (value) => clipboard.writeText(value),
+          copyText: (value) => {
+            void clipboard.writeText(value).catch((error) => {
+              console.warn("[browser] Failed to copy address to the clipboard:", error);
+            });
+          },
           copyImage: (x, y) => {
             if (!contents.isDestroyed()) contents.copyImageAt(x, y);
           },
@@ -964,8 +994,9 @@ export const browserService = {
     };
     on(
       "did-start-navigation",
-      (_event, _url, _isSameDocument, isMainFrame) => {
+      (_event, _url, isSameDocument, isMainFrame) => {
         if (!isMainFrame) return;
+        if (!isSameDocument) record.htmlPreviewRevision = null;
         this.presentationLifecycle.retire(`capture:${record.id}`);
         if (record.id === this.activeTabId) this.presentationLifecycle.retire("inspection");
         if (record.id === this.activeTabId && this.selectMode) {
@@ -1226,6 +1257,9 @@ export const browserService = {
       isCrashed: record.isCrashed,
       zoomFactor: record.zoomFactor,
       deviceEmulation: { ...record.deviceEmulation },
+      ...(record.htmlPreviewPath && isBrowserPreviewUrlForTab(record.id, record.url)
+        ? { isHtmlPreview: true, ...(record.registeredApp?.update ? { isHtmlAppUpdate: true } : {}) }
+        : {}),
     };
   },
 
@@ -1276,7 +1310,7 @@ export const browserService = {
         ownerKey: record.ownerKey,
         url: record.url,
         ...(record.htmlPreviewPath && isBrowserPreviewUrlForTab(record.id, record.url)
-          ? { htmlPreviewPath: record.htmlPreviewPath }
+          ? { htmlPreviewPath: record.htmlPreviewPath, registeredApp: record.registeredApp }
           : {}),
         title: record.title,
         faviconUrl: record.faviconUrl,
@@ -1671,6 +1705,8 @@ export const browserService = {
     this.presentationLifecycle.retire();
     // A late overlay cleanup cannot reattach a panel that has since closed.
     this.attached = false;
+    this.pendingSuppression = null;
+    this.overlayFrame.clear();
     const activeRecord = this.activeTabId
       ? this.tabs.get(this.activeTabId)
       : null;
@@ -1692,6 +1728,8 @@ export const browserService = {
 
   destroy(): null {
     this.presentationLifecycle.retire();
+    this.pendingSuppression = null;
+    this.overlayFrame.clear();
     this._clearIdleTimer();
     if (this.persistTimer) {
       clearTimeout(this.persistTimer);
@@ -2107,16 +2145,20 @@ export const browserService = {
     return this.getState();
   },
 
-  async createHtmlPreviewTab(rawPath: string, ownerKey?: string): Promise<BrowserState> {
+  async createHtmlPreviewTab(rawPath: string, ownerKey?: string, registeredApp?: RegisteredAppPreview): Promise<BrowserState> {
     const htmlPreviewPath = requireHtmlPreviewPath(rawPath);
+    if (registeredApp && localHtmlRevision(readLocalHtml(htmlPreviewPath)) !== registeredApp.revision) {
+      throw new Error(REGISTERED_APP_CHANGED_MESSAGE);
+    }
     this._loadPersistedTabs();
     const targetOwnerKey = ownerKey ?? this.activeOwnerKey;
     if (Array.from(this.tabs.values()).filter((tab) => tab.ownerKey === targetOwnerKey).length >= MAX_TABS_PER_CONTEXT) {
       throw new Error(`You can open up to ${MAX_TABS_PER_CONTEXT} browser tabs in one chat`);
     }
     const id = randomUUID();
-    const record = createTabRecord(browserPreviewUrl(id), path.basename(htmlPreviewPath), id, targetOwnerKey);
+    const record = createTabRecord(browserPreviewUrl(id), registeredApp?.name ?? path.basename(htmlPreviewPath), id, targetOwnerKey);
     record.htmlPreviewPath = htmlPreviewPath;
+    record.registeredApp = registeredApp;
     this.tabs.set(id, record);
     if (targetOwnerKey === this.activeOwnerKey) await this.activateTab(id);
     else {
@@ -2126,9 +2168,57 @@ export const browserService = {
     return this.getState();
   },
 
-  getHtmlPreviewPath(tabId: string): string | null {
+  getHtmlPreviewFile(tabId: string): { path: string; expectedRevision?: string } | null {
     this._loadPersistedTabs();
-    return this.tabs.get(tabId)?.htmlPreviewPath ?? null;
+    const record = this.tabs.get(tabId);
+    return record?.htmlPreviewPath
+      ? { path: record.htmlPreviewPath, expectedRevision: record.registeredApp?.revision }
+      : null;
+  },
+
+  recordHtmlPreviewRevision(tabId: string, revision: string | null): void {
+    const record = this.tabs.get(tabId);
+    const contents = record?.view?.webContents;
+    if (record?.htmlPreviewPath && contents && !contents.isDestroyed() && contents.isLoadingMainFrame()) {
+      record.htmlPreviewRevision = revision;
+    }
+  },
+
+  getHtmlAppIconSource(tabId: string): HtmlAppSourceIdentity | null {
+    const record = this.tabs.get(tabId);
+    if (!record?.htmlPreviewPath || !isBrowserPreviewUrlForTab(tabId, record.url)) return null;
+    const revision = record.registeredApp?.revision ?? record.htmlPreviewRevision;
+    return revision ? { ...record.registeredApp, fileName: path.basename(record.htmlPreviewPath), revision } : null;
+  },
+
+  getHtmlAppSource(tabId: string, approvedRevision?: string): HtmlAppSource {
+    const record = this.tabs.get(tabId);
+    const contents = record?.view?.webContents;
+    if (
+      !record?.htmlPreviewPath ||
+      record.id !== this.activeTabId ||
+      record.ownerKey !== this.activeOwnerKey ||
+      record.isClosing ||
+      record.isCrashed ||
+      !contents ||
+      contents.isDestroyed() ||
+      contents.isLoading() ||
+      !isBrowserPreviewUrlForTab(tabId, contents.getURL())
+    ) {
+      throw new Error("Select a loaded local HTML preview to set up an app.");
+    }
+    const html = readLocalHtml(record.htmlPreviewPath);
+    const revision = localHtmlRevision(html);
+    if (record.registeredApp && record.registeredApp.revision !== revision) {
+      throw new Error(REGISTERED_APP_CHANGED_MESSAGE);
+    }
+    if (revision !== record.htmlPreviewRevision) {
+      throw new Error("Reload the HTML preview to review the current file before continuing.");
+    }
+    if (approvedRevision !== undefined && revision !== approvedRevision) {
+      throw new Error("The HTML preview changed. Review it again before continuing.");
+    }
+    return { ...record.registeredApp, fileName: path.basename(record.htmlPreviewPath), html, revision };
   },
 
   async closeTab(tabId: string): Promise<BrowserState> {
@@ -2254,6 +2344,7 @@ export const browserService = {
       width: Math.max(1, Math.floor(bounds.width)),
       height: Math.max(1, Math.floor(bounds.height)),
     };
+    const sizeChanged = this.bounds?.width !== rect.width || this.bounds?.height !== rect.height;
     this.bounds = rect;
     // Bounds may arrive during the panel's closing transition. Updating its
     // geometry must not recreate the final tab that was just closed.
@@ -2261,7 +2352,7 @@ export const browserService = {
     const view = record?.view;
     if (record && view && !view.webContents.isDestroyed()) {
       view.setBounds(rect);
-      this._scheduleDeviceEmulation(record);
+      if (sizeChanged) this._scheduleDeviceEmulation(record);
     }
     return null;
   },
@@ -2294,16 +2385,47 @@ export const browserService = {
     return canPresentBrowserView(this.attached, this.visible, this.suppressionLeases.size);
   },
 
-  /** Overlays release only their own lease; panel visibility remains its owner's choice. */
-  setSuppressed(lease: string, suppressed: boolean): null {
-    if (suppressed) this.suppressionLeases.add(lease);
-    else this.suppressionLeases.delete(lease);
-    if (this._canShowView()) {
-      void this._mountActiveView().catch((error) => console.warn("[browser] failed to present view:", error));
-    } else {
-      for (const record of this.tabs.values()) record.view?.setVisible(false);
-    }
+  _hideSuppressedViews(): null {
+    for (const record of this.tabs.values()) record.view?.setVisible(false);
     return null;
+  },
+
+  /** Overlays release only their own lease; panel visibility remains its owner's choice. */
+  setSuppressed(lease: string, suppressed: boolean): Promise<null> | null {
+    if (suppressed) {
+      const first = this.suppressionLeases.size === 0;
+      this.suppressionLeases.add(lease);
+      const host = this.host;
+      const record = this.activeTabId ? this.tabs.get(this.activeTabId) : undefined;
+      const view = record?.view;
+      if (first && this.attached && this.visible && host && !host.isDestroyed() &&
+          record && record.url !== BLANK_URL && view && !view.webContents.isDestroyed() && view.getVisible()) {
+        const { id, url } = record;
+        const pending: Promise<null> = this.overlayFrame.prepare(host.webContents, view.webContents, id, url, () =>
+          this.host === host && this.attached && this.visible && this.activeTabId === id &&
+          record.url === url && record.view === view,
+        ).then(() => {
+          if (this.pendingSuppression !== pending) return null;
+          this.pendingSuppression = null;
+          return this._hideSuppressedViews();
+        });
+        this.pendingSuppression = pending;
+      }
+      return this.pendingSuppression ?? this._hideSuppressedViews();
+    }
+
+    if (!this.suppressionLeases.delete(lease) || this.suppressionLeases.size > 0) return null;
+    this.pendingSuppression = null;
+    const frameId = this.overlayFrame.endPreparation();
+    if (!this._canShowView()) {
+      if (frameId) this.overlayFrame.clear(frameId);
+      return null;
+    }
+    return this._mountActiveView().catch((error) => console.warn("[browser] failed to present view:", error)).then(() => {
+      // A menu can hand off to a dialog while the native view is restoring.
+      if (frameId && this.suppressionLeases.size === 0) this.overlayFrame.clear(frameId);
+      return null;
+    });
   },
 
   async navigate(rawInput: string): Promise<null> {

@@ -240,6 +240,30 @@ describe("native browser chat window", () => {
     }) as { success: boolean }).success).toBe(false);
   });
 
+  it("accepts a Mate chat without a workspace Space and relays its input to the parent", () => {
+    registerBrowserChatWindowIpc();
+    const publish = harness.handlers.get(CHANNELS.browser.chatPublishContext)!;
+    const sender = harness.parent.webContents;
+    const context = {
+      route: "/assistants", ownerKey: "mate-owner", selectedRunId: "mate-run",
+      assistant: { id: "mate", accountId: "account", name: "Release", providerId: "codex", model: "m",
+        conversationSettings: { model: "m", config: {} } },
+      mode: "details", draft: "", draftRevision: 0, contextItems: [], uploads: [], uploadsVersion: 0,
+      submitting: false, pendingMessage: null, failure: "", dark: false, rootStyle: "", themeCss: "",
+    };
+    expect(publish({ sender }, context)).toMatchObject({ success: true });
+    expect(publish({ sender }, { ...context, route: "/code" })).toMatchObject({ success: false });
+    browserChatWindow.update({ visible: true, bounds: { x: 0, y: 0, width: 900, height: 500 }, card: { x: 0, y: 0, width: 40, height: 40 } });
+    const child = harness.child!.webContents;
+    const post = harness.handlers.get(CHANNELS.browser.chatPostAction)!;
+    const input = { type: "assistantSubmit", ownerKey: "mate-owner", draft: "Check this", items: [] };
+    expect(post({ sender: child }, input)).toMatchObject({ success: true });
+    expect(sender.send).toHaveBeenCalledWith(CHANNELS.browser.chatAction, input);
+    expect(post({ sender: child }, { ...input, items: null })).toMatchObject({ success: false });
+    expect(publish({ sender }, null)).toMatchObject({ success: true });
+    expect(browserChatWindow.context).toBeNull();
+  });
+
   it("restores pointer hit testing when the child is recreated and follows fullscreen", () => {
     browserChatWindow.update({
       visible: true,

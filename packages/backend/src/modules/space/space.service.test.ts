@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { createTestDb } from "../../../test/setup-db";
-import { createAccount, createSpace } from "../../../test/factories";
+import { createAccount, createAppSettings, createSpace } from "../../../test/factories";
 import type { DatabaseInstance } from "../../db/types";
 import type Database from "better-sqlite3";
 
@@ -226,6 +226,27 @@ describe("spaceService", () => {
         "Space not found",
       );
     });
+
+    it("keeps the last agent active when archive requests overlap", async () => {
+      createSpace(db, { id: "codex", providerId: "codex" });
+      createSpace(db, { id: "claude", providerId: "claude_code" });
+      createSpace(db, { id: "custom" });
+      createAppSettings(db, { activeSpaceId: "codex" });
+
+      const results = await Promise.allSettled([
+        spaceService.archive("codex"),
+        spaceService.archive("claude"),
+      ]);
+
+      expect(results).toEqual([
+        { status: "fulfilled", value: undefined },
+        { status: "rejected", reason: new Error("At least one agent must stay active.") },
+      ]);
+      expect(await spaceService.getById("codex")).toMatchObject({ isArchived: true });
+      expect(await spaceService.getById("claude")).toMatchObject({ isArchived: false });
+      expect(await db.query.appSettings.findFirst()).toMatchObject({ activeSpaceId: "claude" });
+      await expect(spaceService.archive("codex")).resolves.toBeUndefined();
+    });
   });
 
   // ─────────────────────────────────────────────────────────────
@@ -430,6 +451,7 @@ describe("Bridge-compatible Space identity", () => {
   });
   it("archives a seeded id even after its name and slug change", async () => {
     createSpace(db, { id: "codex", name: "My Agent", slug: "renamed" });
+    createSpace(db, { id: "claude" });
     await spaceService.delete("codex");
     expect(await spaceService.getById("codex")).toMatchObject({ id: "codex", isArchived: true });
   });

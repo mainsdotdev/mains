@@ -87,7 +87,7 @@ try {
         'model-deepseek': require('./src/renderer/components/ui/icons/deep-seek.tsx').default,
         'model-gpt': require('./src/renderer/components/ui/icons/gpt.tsx').default,
         'model-meta': require('./src/renderer/components/ui/icons/meta.tsx').default,
-        'model-gemini': require('./src/renderer/components/ui/icons/gemini.tsx').default,
+        'model-gemini': require('./src/renderer/components/ui/icons/gemini.tsx').GeminiColor,
         'model-grok': require('./src/renderer/components/ui/icons/grok.tsx').default,
         'model-kimi': require('./src/renderer/components/ui/icons/kimi.tsx').default,
         'model-zai': require('./src/renderer/components/ui/icons/zai.tsx').default,

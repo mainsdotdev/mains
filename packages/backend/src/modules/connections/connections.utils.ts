@@ -80,13 +80,13 @@ function fallbackDecrypt(buffer: Buffer): string {
 // ─────────────────────────────────────────────────────────────
 // Encryption Helpers
 // ─────────────────────────────────────────────────────────────
-function encryptToken(token: string): Buffer {
+async function encryptToken(token: string): Promise<Buffer> {
   // Fail closed: only persist secrets through the active host's secure store
   // (Electron safeStorage on desktop, a protected file key on the standalone
   // server). The legacy AES fallback derived its key from public machine
   // identifiers, so it remains decrypt-only.
   const secretStorage = getBackendRuntime().secretStorage;
-  if (!secretStorage.isEncryptionAvailable()) {
+  if (!await secretStorage.isEncryptionAvailable()) {
     throw new Error(
       "Secure credential storage is unavailable (OS keychain/safeStorage not ready); refusing to store credentials.",
     );
@@ -94,11 +94,11 @@ function encryptToken(token: string): Buffer {
   return secretStorage.encryptString(token);
 }
 
-function decryptToken(buffer: Buffer, reportFailures = true): string {
+async function decryptToken(buffer: Buffer, reportFailures = true): Promise<string> {
   const secretStorage = getBackendRuntime().secretStorage;
-  if (secretStorage.isEncryptionAvailable()) {
+  if (await secretStorage.isEncryptionAvailable()) {
     try {
-      return secretStorage.decryptString(buffer);
+      return await secretStorage.decryptString(buffer);
     } catch (err) {
       if (reportFailures) {
         console.error(
@@ -118,12 +118,12 @@ function decryptToken(buffer: Buffer, reportFailures = true): string {
   }
 }
 
-export function encryptSecrets(secrets: Record<string, string>): Buffer {
+export function encryptSecrets(secrets: Record<string, string>): Promise<Buffer> {
   return encryptToken(JSON.stringify(secrets));
 }
 
-export function decryptSecrets(buffer: Buffer): Record<string, string> {
-  const raw = decryptToken(buffer);
+export async function decryptSecrets(buffer: Buffer): Promise<Record<string, string>> {
+  const raw = await decryptToken(buffer);
   try {
     return JSON.parse(raw);
   } catch (err) {
@@ -136,9 +136,9 @@ export function decryptSecrets(buffer: Buffer): Record<string, string> {
  * Probe an unversioned credential without reporting an expected cross-runtime
  * decryption failure as corruption. Used only while migrating pre-format rows.
  */
-export function tryDecryptSecrets(buffer: Buffer): Record<string, string> | null {
+export async function tryDecryptSecrets(buffer: Buffer): Promise<Record<string, string> | null> {
   try {
-    return JSON.parse(decryptToken(buffer, false)) as Record<string, string>;
+    return JSON.parse(await decryptToken(buffer, false)) as Record<string, string>;
   } catch {
     return null;
   }

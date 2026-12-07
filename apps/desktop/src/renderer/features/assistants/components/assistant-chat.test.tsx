@@ -2,7 +2,8 @@
 import type { ReactNode } from "react";
 import { configureStore } from "@reduxjs/toolkit";
 import { Provider } from "react-redux";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Assistant, AssistantWelcome } from "@mains/contracts/assistants";
@@ -16,6 +17,10 @@ import { AVATAR_COLORS } from "./assistant-avatar";
 import type { AssistantAvatarState } from "../lib/assistant-avatar-activity";
 import type { StreamingEvent } from "@/features/workspace/hooks/use-streaming-events";
 import { voiceChatPresence } from "@/features/workspace/lib/voice-chat-presence";
+import { BrowserChatWindowProvider, BrowserPanelProvider, useBrowserPanel } from "@/hooks/use-browser-panel";
+import previewReducer, { openPreviewTab, setPreviewExpanded } from "@/lib/redux/slices/previewSlice";
+import { runOwnerKey } from "../../../../shared/ui-state-keys";
+import type { AssistantBrowserChatContext, BrowserChatAction } from "../../../../shared/browser-chat-window";
 
 const mocks = vi.hoisted(() => ({
   send: vi.fn(), respond: vi.fn(), refetch: vi.fn(), load: vi.fn(),
@@ -32,6 +37,11 @@ vi.mock("@/lib/redux/api", () => ({
   useGetWorkspaceQuery: () => ({ currentData: mocks.workspace }),
   useAbortRunMutation: () => [vi.fn()],
 }));
+vi.mock("@/hooks/use-mode-config", () => ({ useModeConfig: () => ({ mode: "developer" }) }));
+vi.mock("@/lib/platform", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/platform")>(),
+  get isElectron() { return !!window.api?.browserChat; },
+}));
 vi.mock("@/lib/redux/api/assistantsApi", () => ({
   useSendAssistantMessageMutation: () => [mocks.send, { isLoading: false }],
   useRespondAssistantWelcomeMutation: () => [mocks.respond, { isLoading: false }],
@@ -47,7 +57,6 @@ vi.mock("@/features/workspace/hooks/use-tool-approval", () => ({ useToolApproval
   pendingApprovals: mocks.approval ? [{ runId: "existing" }] : [], respond: vi.fn(),
 }) }));
 vi.mock("@/features/workspace/hooks/use-composer-context", () => ({ useComposerContext: () => mocks.context }));
-vi.mock("@/features/workspace/hooks/use-transient-uploads", () => ({ useTransientUploads: () => [[], vi.fn()] }));
 vi.mock("@/features/workspace/hooks/use-plugin-logos", () => ({ PluginLogoProvider: ({ children }: { children: ReactNode }) => children }));
 vi.mock("@/features/workspace/components/tools/async-question-dialog", () => ({
   AsyncQuestionDialogProvider: ({ children }: { children: ReactNode }) => children,
@@ -59,7 +68,7 @@ vi.mock("@/features/workspace/components/workspace-input", () => ({ WorkspaceInp
   goal: string; onGoalChange(text: string): void; onSubmit(): void; disabled: boolean; sendDisabled: boolean; allowVoice: boolean; workspacePath?: string; mode: string;
 }) => <div data-testid="mate-composer" data-allow-voice={allowVoice}>
   <Textarea aria-label="Message" value={goal} onChange={event => onGoalChange(event.target.value)} disabled={disabled} />
-  <button disabled={disabled || sendDisabled} onClick={onSubmit}>Send</button>
+  <button disabled={disabled || sendDisabled} onClick={() => onSubmit()}>Send</button>
   <output data-testid="composer-workspace">{workspacePath ?? ""}</output><output data-testid="composer-mode">{mode}</output>
 </div> }));
 vi.mock("./assistant-welcome-card", () => ({ AssistantWelcomeCard: ({ onAnswer }: { onAnswer(answer: string | null): Promise<void> }) => <div><button onClick={() => void onAnswer("Review the project")}>Start welcome</button><button onClick={() => void onAnswer(null)}>Skip welcome</button></div> }));
@@ -79,15 +88,109 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); if (originalScrollIntoView) HTMLElement.prototype.scrollIntoView = originalScrollIntoView; else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); });
 
-function setup(options: { selectedRunId?: string; welcome?: AssistantWelcome; seedWorkspaceId?: string; archived?: boolean; onAvatarState?: (state: AssistantAvatarState | undefined) => void } = {}) {
+function ChatStage() {
+  const { isExpanded, setChatHost } = useBrowserPanel();
+  return isExpanded && <div data-testid="chat-stage" ref={setChatHost} />;
+}
+
+function setup(options: { selectedRunId?: string; welcome?: AssistantWelcome; seedWorkspaceId?: string; archived?: boolean; onAvatarState?: (state: AssistantAvatarState | undefined) => void; browser?: boolean; browserWindow?: AssistantBrowserChatContext } = {}) {
   const legacyState = { ...assistantsReducer(undefined, { type: "init" }), draftExecutionByOwner: options.seedWorkspaceId ? { [ownerKey]: { mode: "developer", workspaceId: options.seedWorkspaceId } } : {} };
-  const store = configureStore({ reducer: { assistants: assistantsReducer, workspace: workspaceReducer, appSettings: appSettingsReducer, backends: () => ({ activeBackendId: "local" }) }, preloadedState: { assistants: legacyState } });
+  const store = configureStore({ reducer: { assistants: assistantsReducer, workspace: workspaceReducer, appSettings: appSettingsReducer, preview: previewReducer, backends: () => ({ activeBackendId: "local" }) }, preloadedState: { assistants: legacyState } });
   const selected = vi.fn();
   const openChats = vi.fn();
-  const tree = () => <Provider store={store}><AssistantChat assistant={{ ...assistant, isArchived: options.archived === true }} selectedRunId={options.selectedRunId ?? null} welcome={options.welcome} onSelectRun={selected} onOpenDetails={vi.fn()} onOpenChats={openChats} onAvatarState={options.onAvatarState} /></Provider>;
+  const tree = () => {
+    const chat = <AssistantChat assistant={{ ...assistant, isArchived: options.archived === true }} selectedRunId={options.selectedRunId ?? null} welcome={options.welcome} onSelectRun={selected} onOpenDetails={vi.fn()} onOpenChats={openChats} onAvatarState={options.onAvatarState} browserWindow={options.browserWindow} />;
+    return <Provider store={store}><MemoryRouter initialEntries={["/assistants?assistant=assistant"]}>
+      {options.browserWindow ? <BrowserChatWindowProvider context={options.browserWindow}><ChatStage />{chat}</BrowserChatWindowProvider>
+        : options.browser ? <BrowserPanelProvider><ChatStage />{chat}</BrowserPanelProvider> : chat}
+    </MemoryRouter></Provider>;
+  };
   const view = render(tree());
   return { store, selected, openChats, ...view, update: () => view.rerender(tree()) };
 }
+
+function expandBrowser(view: ReturnType<typeof setup>) {
+  const ownerKey = view.store.getState().workspace.composerContextKey;
+  act(() => {
+    view.store.dispatch(openPreviewTab({ ownerKey, tab: { kind: "browser", id: "page", title: "Page", faviconUrl: null, isLoading: false, isCrashed: false } }));
+    view.store.dispatch(setPreviewExpanded({ ownerKey, expanded: true }));
+  });
+  return ownerKey;
+}
+
+it("moves the selected Mate chat into the browser overlay and restores its draft on collapse", async () => {
+  mocks.run = { id: "existing", assistantId: assistant.id, status: "succeeded", createdAt: new Date() };
+  const user = userEvent.setup();
+  const view = setup({ selectedRunId: "existing", browser: true });
+  const ownerKey = expandBrowser(view);
+  const stage = within(screen.getByTestId("chat-stage"));
+  expect(stage.getByRole("region", { name: "Selected chat" }).textContent).toContain("Existing transcript");
+  await user.click(stage.getByRole("button", { name: "Minimize chat" }));
+  await user.click(stage.getByRole("button", { name: "Show chat" }));
+  await user.type(stage.getByLabelText("Message"), "Look at this page");
+  act(() => { view.store.dispatch(setPreviewExpanded({ ownerKey, expanded: false })); });
+  expect(screen.queryByTestId("floating-chat-surface")).toBeNull();
+  expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe("Look at this page");
+});
+
+it("targets the Mate from the native overlay and keeps its expanded browser when the draft becomes a run", async () => {
+  let onAction!: (action: BrowserChatAction) => void;
+  const publishContext = vi.fn();
+  const reassignTabs = vi.fn().mockResolvedValue({ success: true });
+  const postAction = vi.fn(async (action: BrowserChatAction) => { onAction(action); return { success: true }; });
+  vi.stubGlobal("api", { browser: { reassignTabs }, browserChat: { publishContext, postAction,
+    onAction: (callback: typeof onAction) => { onAction = callback; return vi.fn(); } } });
+  try {
+    const parent = setup({ browser: true });
+    const ownerKey = expandBrowser(parent);
+    await waitFor(() => expect(publishContext).toHaveBeenCalledWith(expect.objectContaining({
+      route: "/assistants", assistant: expect.objectContaining({ id: assistant.id }), selectedRunId: null, ownerKey, mode: "input",
+    })));
+    expect(screen.queryByTestId("mate-composer")).toBeNull();
+    act(() => onAction({ type: "assistantSubmit", ownerKey: "a different chat", draft: "stale", items: [] }));
+    expect(mocks.send).not.toHaveBeenCalled();
+    setup({ browserWindow: publishContext.mock.lastCall![0] });
+    const user = userEvent.setup();
+    const stage = within(screen.getByTestId("floating-chat-surface"));
+    await user.type(stage.getByLabelText("Message"), "Review this page");
+    expect(parent.store.getState().workspace.draftTextByKey[ownerKey]).toBe("Review this page");
+    const upload = { name: "notes.txt", type: "document", mimeType: "text/plain", data: btoa("Release notes") };
+    act(() => onAction({ type: "uploads", ownerKey, uploads: [upload] }));
+    await user.click(stage.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(parent.selected).toHaveBeenCalledWith("new-run"));
+    expect(mocks.send).toHaveBeenCalledOnce();
+    expect(mocks.send).toHaveBeenCalledWith(expect.objectContaining({ assistantId: assistant.id, message: "Review this page",
+      execution: { mode: "work" }, context: expect.objectContaining({ attachments: [upload] }) }));
+    const nextOwner = runOwnerKey("local", "new-run");
+    expect(reassignTabs).toHaveBeenCalledWith(ownerKey, nextOwner);
+    expect(parent.store.getState().preview.byOwner[nextOwner]).toMatchObject({ open: true, expanded: true, activeTabId: "page" });
+  } finally { cleanup(); vi.unstubAllGlobals(); }
+});
+
+it("retries a floating message in the docked Mate chat with its original run and request ID", async () => {
+  let onAction!: (action: BrowserChatAction) => void;
+  const publishContext = vi.fn();
+  vi.stubGlobal("api", { browserChat: { publishContext, onAction: (callback: typeof onAction) => { onAction = callback; return vi.fn(); } } });
+  try {
+    mocks.run = { id: "existing", assistantId: assistant.id, status: "succeeded", createdAt: new Date() };
+    mocks.send.mockReturnValueOnce({ unwrap: async () => { throw new Error("Lost response"); } });
+    const view = setup({ selectedRunId: "existing", browser: true });
+    const ownerKey = expandBrowser(view);
+    act(() => {
+      onAction({ type: "draft", ownerKey, draft: "Continue" });
+      onAction({ type: "assistantSubmit", ownerKey, draft: "Continue", items: [] });
+    });
+    await waitFor(() => expect(publishContext).toHaveBeenCalledWith(expect.objectContaining({
+      selectedRunId: "existing", mode: "details", pendingMessage: "Continue", failure: "Lost response",
+    })));
+    act(() => { view.store.dispatch(setPreviewExpanded({ ownerKey, expanded: false })); });
+    await userEvent.setup().click(screen.getByRole("button", { name: "Check delivery" }));
+    expect(mocks.send).toHaveBeenCalledTimes(2);
+    const [first, retry] = mocks.send.mock.calls;
+    expect(first[0]).toMatchObject({ assistantId: assistant.id, runId: "existing", message: "Continue" });
+    expect(retry[0]).toEqual(first[0]);
+  } finally { cleanup(); vi.unstubAllGlobals(); }
+});
 
 it("stops loading when the selected conversation no longer exists", async () => {
   const user = userEvent.setup();

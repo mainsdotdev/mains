@@ -136,9 +136,9 @@ export const bridgeService = {
                     createHash("sha256").update(next.signingPrivateKey).digest("hex") !== writerFingerprint)
                   throw new Error("Bridge account or backend configuration changed; restart this backend");
                 return next.token;
-              } finally { next.accountKey.fill(0); next.signingPrivateKey.fill(0); }
+              } finally { next.accountKey.fill(0); next.signingPrivateKey.fill(0); next.recipientPrivateKey.fill(0); }
           });
-        } finally { config.accountKey.fill(0); config.signingPrivateKey.fill(0); }
+        } finally { config.accountKey.fill(0); config.signingPrivateKey.fill(0); config.recipientPrivateKey.fill(0); }
       });
     } catch (error) {
       if (lifecycle.closing) throw error;

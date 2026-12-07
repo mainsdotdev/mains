@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { Button, TabStrip } from "@/components/ui";
-import { Plus, Web } from "@/components/ui/icons";
+import { AppWindow, Plus, Web } from "@/components/ui/icons";
 import { PreviewPanelControls } from "@/components/layout/preview-panel-controls";
 import { ShellHeader } from "@/components/layout/shell-header";
 import { useShellHeaderChrome } from "@/hooks/use-shell-header-chrome";
+import { useHtmlAppIcon } from "@/hooks/use-html-app-icon";
 import { proxiedImageSrc } from "@/lib/proxied-image-src";
 import { useMainHeader } from "@/hooks/use-main-header";
 import { BaseTab } from "./base-tab";
@@ -17,6 +18,8 @@ export interface BrowserTabViewModel {
   canGoForward: boolean;
   isLoading: boolean;
   isCrashed: boolean;
+  isHtmlPreview?: true;
+  isHtmlAppUpdate?: true;
   zoomFactor: number;
   deviceEmulation: BrowserDeviceEmulationViewModel;
 }
@@ -59,37 +62,36 @@ interface BrowserTabStripProps {
 }
 
 export function BrowserTabIcon({
+  tabId,
   faviconUrl,
   isLoading,
   isCrashed,
-}: Pick<BrowserTabViewModel, "faviconUrl" | "isLoading" | "isCrashed">) {
-  const src = proxiedImageSrc(faviconUrl);
+  isHtmlPreview,
+}: Pick<BrowserTabViewModel, "tabId" | "faviconUrl" | "isLoading" | "isCrashed" | "isHtmlPreview">) {
+  const appIcon = useHtmlAppIcon(isHtmlPreview ? { tabId } : null, !isLoading);
+  const src = isHtmlPreview ? appIcon : proxiedImageSrc(faviconUrl);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const showFavicon = Boolean(src && failedSrc !== src);
 
-  if (showFavicon) {
+  if (src && failedSrc !== src) {
     return (
       <img
         src={src}
         alt=""
         aria-hidden="true"
         draggable={false}
-        onError={() => setFailedSrc(src ?? null)}
-        className={`size-3.5 shrink-0 rounded-[3px] object-contain ${
+        onError={() => setFailedSrc(src)}
+        className={`size-4 shrink-0 rounded-[3px] object-contain ${
           isLoading ? "animate-pulse opacity-60" : ""
         }`}
       />
     );
   }
 
+  const Icon = isHtmlPreview ? AppWindow : Web;
   return (
-    <Web
+    <Icon
       aria-hidden="true"
-      className={`size-3.5 shrink-0 ${
-        isCrashed
-          ? "text-danger"
-          : "text-primary-400 dark:text-primary-500"
-      } ${isLoading ? "animate-pulse" : ""}`}
+      className={`size-4 shrink-0 ${isCrashed ? "text-danger" : ""} ${isLoading ? "animate-pulse" : ""}`}
     />
   );
 }
@@ -131,7 +133,7 @@ export function BrowserTabStrip({
         role="tablist"
         aria-label="Browser tabs"
         createAction={<Button variant="icon" onClick={onCreate} tooltip="New tab" tooltipShortcut={newTabShortcutLabel}
-          tooltipPosition="bottom-left" aria-label="New browser tab"><Plus className="size-4" /></Button>}
+          tooltipPosition="bottom-left" aria-label="New browser tab" className="p-1! rounded-lg hover:bg-primary/5!"><Plus className="size-4" /></Button>}
       >
         {tabs.map((tab, index) => {
           const active = tab.tabId === activeTabId;
@@ -145,7 +147,7 @@ export function BrowserTabStrip({
               role="tab"
               ariaLabel={title}
               onClick={() => onActivate(tab.tabId)}
-              icon={<BrowserTabIcon faviconUrl={tab.faviconUrl} isLoading={tab.isLoading} isCrashed={tab.isCrashed} />}
+              icon={<BrowserTabIcon {...tab} />}
               label={title}
               tooltip={title}
               closeLabel={`Close ${title}`}

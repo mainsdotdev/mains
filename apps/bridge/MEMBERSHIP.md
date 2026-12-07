@@ -1,10 +1,6 @@
 # Bridge membership and revocation (stage 3 design)
 
-Status: **accepted design**; slices 1, 2 and 4 are implemented (§13); slice 3 is not. Decisions are recorded in §12. It refines stage 3 of
-[Authenticated writers](AUTHENTICATED-WRITERS.md) and borrows one piece of stage 4
-(recovery signing authority), because stage 3 is not sound without it. Bridge has
-not shipped; staging and production are reset before this lands, so there is no
-migration or compatibility path.
+This document records the original stage 3 design and its implementation history. The current wire format uses ML-DSA-65, a removal fence covering account and run streams, and a new content key on every removal. Recovery pins a membership checkpoint. The current protocol is described in [Bridge content keys and device removal](KEY-EPOCHS.md).
 
 ## 1. What stages 1–2 leave open
 

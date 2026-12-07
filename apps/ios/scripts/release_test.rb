@@ -87,11 +87,12 @@ class ReleaseTest < Minitest::Test
     FileUtils.remove_entry(@root)
   end
 
-  def run_lane(name = :beta, identities: '"Apple Distribution: Offline Test"')
+  def run_lane(name = :beta, identities: '"Apple Distribution: Offline Test"', swift_version: '6.4.2')
     local_command = lambda do |*args|
       status = Struct.new(:success?).new(true)
       case args
       when ['xcodebuild', '-version'] then ["Xcode 27.2\n", status]
+      when ['xcrun', 'swift', '--version'] then ["Apple Swift version #{swift_version}\n", status]
       when ['security', 'find-identity', '-v', '-p', 'codesigning'] then [identities, status]
       else raise "Unexpected local command: #{args.inspect}"
       end
@@ -121,6 +122,12 @@ class ReleaseTest < Minitest::Test
     assert_empty @harness.actions
   end
 
+  def test_old_xcode_swift_blocks_release
+    error = assert_raises(ArgumentError) { run_lane(swift_version: '5.6.3') }
+    assert_includes error.message, 'Swift 6+ from Xcode'
+    assert_empty @harness.actions
+  end
+
   def test_doctor_does_not_execute_release_actions
     run_lane(:doctor)
     assert_empty @harness.actions
@@ -140,7 +147,7 @@ class ReleaseTest < Minitest::Test
     before = File.read(File.join(@root, 'Version.xcconfig'))
     run_lane
     assert_equal [:sh, :api_key, :latest_build, :profile, :archive, :upload], @harness.actions.map(&:first)
-    assert_equal ['swift', 'test'], @harness.actions.first.last
+    assert_equal ['xcrun', 'swift', 'test'], @harness.actions.first.last
     archive = @harness.actions.assoc(:archive).last
     upload = @harness.actions.assoc(:upload).last
     assert_equal 'Release', archive.fetch(:configuration)
@@ -228,7 +235,7 @@ class ReleaseTest < Minitest::Test
     end
   end
 
-  def test_privacy_manifest_is_a_shipped_resource_with_required_api_reasons
+  def test_privacy_manifest_ships_required_api_reasons_and_audio_data
     project = Xcodeproj::Project.open(File.join(MainsRelease::ROOT, 'Mains.xcodeproj'))
     app = project.targets.find { |target| target.name == 'Mains' }
     reference = app.resources_build_phase.files_references.find { |file| file.path == 'PrivacyInfo.xcprivacy' }
@@ -240,51 +247,61 @@ class ReleaseTest < Minitest::Test
     assert_includes reasons.fetch('NSPrivacyAccessedAPICategoryUserDefaults'), 'CA92.1'
     assert_includes reasons.fetch('NSPrivacyAccessedAPICategoryFileTimestamp'), 'C617.1'
     assert_includes reasons.fetch('NSPrivacyAccessedAPICategoryFileTimestamp'), '3B52.1'
+
+    audio = manifest.fetch('NSPrivacyCollectedDataTypes').find do |entry|
+      entry.fetch('NSPrivacyCollectedDataType') == 'NSPrivacyCollectedDataTypeAudioData'
+    end
+    refute_nil audio
+    assert_equal true, audio.fetch('NSPrivacyCollectedDataTypeLinked')
+    assert_equal false, audio.fetch('NSPrivacyCollectedDataTypeTracking')
+    assert_equal ['NSPrivacyCollectedDataTypePurposeAppFunctionality'], audio.fetch('NSPrivacyCollectedDataTypePurposes')
   end
 
-  def test_voice_profile_sources_packages_resources_and_permissions_agree
+  def test_gpt_live_ships_in_all_configurations_without_voice_previews
     project = Xcodeproj::Project.open(File.join(MainsRelease::ROOT, 'Mains.xcodeproj'))
     app = project.targets.find { |target| target.name == 'Mains' }
-    release = app.build_configurations.find { |config| config.name == 'Release' }
-    voice_flag = 'MAINS_GPT_LIVE'
-    voice_enabled = release.build_settings.fetch('SWIFT_ACTIVE_COMPILATION_CONDITIONS').split.include?(voice_flag)
 
     voice_sources = %w[NativeRealtimeVoiceMedia.swift RealtimeVoiceControls.swift VoiceSettingsView.swift VoiceAppearancePreview.swift VoiceWater.metal]
     sources = app.source_build_phase.files_references.map(&:path)
-    assert_equal(voice_enabled ? voice_sources : [], voice_sources & sources)
+    assert_empty voice_sources - sources
 
-    voice_resources = %w[VoicePreviews VoiceSounds WebRTC-LICENSE.txt]
     resources = app.resources_build_phase.files_references.map(&:path)
-    assert_equal(voice_enabled ? voice_resources : [], voice_resources & resources)
+    assert_includes resources, 'VoiceSounds'
+    assert_includes resources, 'WebRTC-LICENSE.txt'
+    refute_includes resources, 'VoicePreviews'
+    refute resources.any? { |path| path.end_with?('.en.wav') }
 
     products = app.package_product_dependencies
     packages = project.root_object.package_references
     webrtc_url = 'https://github.com/stasel/WebRTC.git'
-    assert_equal(voice_enabled ? ['WebRTC'] : [], products.map(&:product_name))
-    assert_equal(voice_enabled ? [webrtc_url] : [], packages.map(&:repositoryURL))
-    if voice_enabled
-      product = products.first
-      package = packages.first
-      assert_equal package, product.package
-      assert_includes app.frameworks_build_phase.files.map(&:product_ref), product
+    assert_equal ['WebRTC'], products.map(&:product_name)
+    assert_equal [webrtc_url], packages.map(&:repositoryURL)
+    product = products.first
+    package = packages.first
+    assert_equal package, product.package
+    assert_includes app.frameworks_build_phase.files.map(&:product_ref), product
 
-      lockfile = project.path.join('project.xcworkspace/xcshareddata/swiftpm/Package.resolved')
-      pin = JSON.parse(lockfile.read).fetch('pins').find { |entry| entry.fetch('location') == webrtc_url }
-      refute_nil pin, 'Package.resolved must pin WebRTC'
-      assert_equal({ 'kind' => 'exactVersion', 'version' => pin.fetch('state').fetch('version') }, package.requirement)
+    lockfile = project.path.join('project.xcworkspace/xcshareddata/swiftpm/Package.resolved')
+    pin = JSON.parse(lockfile.read).fetch('pins').find { |entry| entry.fetch('location') == webrtc_url }
+    refute_nil pin, 'Package.resolved must pin WebRTC'
+    assert_equal({ 'kind' => 'exactVersion', 'version' => pin.fetch('state').fetch('version') }, package.requirement)
+
+    project.targets.each do |target|
+      target.build_configurations.each do |config|
+        conditions = config.build_settings.fetch('SWIFT_ACTIVE_COMPILATION_CONDITIONS').split
+        assert_includes conditions, 'MAINS_GPT_LIVE', "#{target.name} #{config.name}"
+      end
     end
 
     app.build_configurations.each do |config|
-      conditions = config.build_settings.fetch('SWIFT_ACTIVE_COMPILATION_CONDITIONS').split
-      assert_equal voice_enabled, conditions.include?(voice_flag), config.name
       plist_name = config.build_settings.fetch('INFOPLIST_FILE')
-      expected_plist = ['Info', ('Voice' if voice_enabled), ('Debug' if config.name == 'Debug'), 'plist'].compact.join('.')
+      expected_plist = config.name == 'Debug' ? 'Info.Debug.plist' : 'Info.plist'
       assert_equal expected_plist, plist_name
       plist = Xcodeproj::Plist.read_from_path(File.join(MainsRelease::ROOT, plist_name))
       assert_match(/Save an image/, plist.fetch('NSPhotoLibraryAddUsageDescription'))
       assert_match(/dictate messages/i, plist.fetch('NSMicrophoneUsageDescription'), plist_name)
-      assert_equal voice_enabled, plist['NSMicrophoneUsageDescription'].include?('OpenAI'), plist_name
-      assert_equal voice_enabled, Array(plist['UIBackgroundModes']).include?('audio'), plist_name
+      assert_includes plist.fetch('NSMicrophoneUsageDescription'), 'OpenAI', plist_name
+      assert_includes plist.fetch('UIBackgroundModes'), 'audio', plist_name
     end
   end
 

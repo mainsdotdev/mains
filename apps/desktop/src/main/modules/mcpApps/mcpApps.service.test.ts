@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@mains/backend/modules/bridge", () => ({ assertOwnedRecord: vi.fn() }));
 
 const harness = vi.hoisted(() => ({
+  requireAssistant: vi.fn(),
   findRunById: vi.fn(),
   getProviderById: vi.fn(),
   readResource: vi.fn(),
@@ -21,6 +22,7 @@ vi.mock("@mains/backend/modules/runs", () => ({
     continueRun: harness.continueRun,
   },
 }));
+vi.mock("@mains/backend/modules/assistants", () => ({ assistantsService: { require: harness.requireAssistant } }));
 vi.mock("@mains/backend/modules/providers", () => ({
   providersService: { getById: harness.getProviderById },
   createWorkAdapter: harness.createAdapter,
@@ -52,6 +54,19 @@ describe("mcpAppsService", () => {
     harness.registerDocument.mockReturnValue(
       "mains-mcp-app://resource/token/index.html",
     );
+  });
+
+  it("enforces the current Mate MCP selection for an existing chat’s app calls", async () => {
+    harness.findRunById.mockResolvedValue({ id: "run-1", accountId: "account-1", providerId: "codex", assistantId: "github-mate" });
+    harness.requireAssistant.mockReturnValueOnce({ mcpServers: ["github"] }).mockReturnValue({ mcpServers: [] });
+    harness.callTool.mockResolvedValue({ content: [{ type: "text", text: "Fixture PR" }] });
+    const request = { runId: "run-1", server: "github", tool: "read_pull_request" };
+    await expect(mcpAppsService.callTool(request)).resolves.toEqual({ content: [{ type: "text", text: "Fixture PR" }] });
+    expect(harness.callTool).toHaveBeenCalledExactlyOnceWith({ ...request, mateMcpServers: ["github"], arguments: undefined, meta: undefined });
+    await expect(mcpAppsService.callTool(request)).rejects.toThrow("unavailable to this Mate");
+    await expect(mcpAppsService.readResource({ runId: "run-1", server: "github", resourceUri: "ui://github/pull-request" })).rejects.toThrow("unavailable to this Mate");
+    expect(harness.callTool).toHaveBeenCalledTimes(1);
+    expect(harness.readResource).not.toHaveBeenCalled();
   });
 
   it("reads app HTML and normalizes standard plus compatibility resource metadata", async () => {

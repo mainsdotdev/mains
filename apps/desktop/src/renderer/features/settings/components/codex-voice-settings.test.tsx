@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
 import { CodexVoiceSettings } from "./codex-voice-settings";
@@ -55,7 +55,7 @@ function props(): ComponentProps<typeof CodexVoiceSettings> {
     config: {},
     catalog: { voices: ["cove", "maple", "juniper"], defaultVoice: "cove" },
     loading: false, updating: false,
-    onUpdate: vi.fn(async () => true), onRetry: vi.fn(),
+    onUpdate: vi.fn(async () => true), onSelectVoice: vi.fn(async () => true), onRetry: vi.fn(),
   };
 }
 
@@ -90,18 +90,35 @@ describe("Codex voice preview", () => {
     view.rerender(<CodexVoiceSettings {...options} config={{ realtimeVoice: "maple", voiceOrbColor: "rose" }} />);
     expect(audio).toHaveLength(0);
     expect(options.onUpdate).not.toHaveBeenCalled();
+    expect(options.onSelectVoice).not.toHaveBeenCalled();
+  });
+
+  it("shows the ChatGPT voice over an older local preference and only saves on selection", async () => {
+    const options = props();
+    options.config = { realtimeVoice: "cove" };
+    options.catalog = {
+      voices: ["cove", "maple", "juniper"], defaultVoice: "maple",
+      accountPreference: { selectedVoice: "maple", voiceNames: { maple: "Maple (ChatGPT)" } },
+    };
+    render(<CodexVoiceSettings {...options} />);
+    expect(screen.getByRole("button", { name: "Preview Maple (ChatGPT) voice" })).toBeTruthy();
+    expect(screen.getByText(/Saved to your ChatGPT account/)).toBeTruthy();
+    expect(options.onSelectVoice).not.toHaveBeenCalled();
+    await chooseVoice("Juniper");
+    expect(options.onSelectVoice).toHaveBeenCalledExactlyOnceWith("juniper");
+    expect(options.onUpdate).not.toHaveBeenCalled();
   });
 
   it("plays a selected voice immediately while its preference is still being saved", async () => {
     let save!: (saved: boolean) => void;
     const options = props();
-    options.onUpdate = vi.fn(() => new Promise<boolean>((resolve) => { save = resolve; }));
+    options.onSelectVoice = vi.fn(() => new Promise<boolean>((resolve) => { save = resolve; }));
     const view = render(<CodexVoiceSettings {...options} />);
     await chooseVoice("Maple");
     expect(audio).toHaveLength(1);
     expect(audio[0].src).toContain("maple.en.wav");
     expect(audio[0].play).toHaveBeenCalledOnce();
-    expect(options.onUpdate).toHaveBeenCalledWith({ realtimeVoice: "maple" });
+    expect(options.onSelectVoice).toHaveBeenCalledWith("maple");
     expect(screen.getByRole("button", { name: "Stop voice preview" })).toBeTruthy();
     await act(async () => save(true));
     view.rerender(<CodexVoiceSettings {...options} config={{ realtimeVoice: "maple" }} />);
@@ -170,7 +187,7 @@ describe("Codex voice preview", () => {
 
   it("stops the selected sample if saving the preference fails", async () => {
     const options = props();
-    options.onUpdate = vi.fn(async () => false);
+    options.onSelectVoice = vi.fn(async () => false);
     render(<CodexVoiceSettings {...options} />);
     await chooseVoice("Maple");
     expect(audio[0].play).toHaveBeenCalledOnce();
@@ -178,22 +195,28 @@ describe("Codex voice preview", () => {
     expect(screen.getByRole("button", { name: "Preview Cove voice" })).toBeTruthy();
   });
 
-  it("prioritizes voices with previews and still saves voices without them", async () => {
+  it("groups the available voices by language inside the select and still saves unclassified voices", async () => {
     const options = props();
-    options.catalog!.voices = ["future", "cove", "aube", "maple", "juniper"];
+    options.catalog!.voices = ["future", "tinta", "faro", "rindo-account", "cove", "vale", "aube", "maple", "rivage", "arbor"];
+    options.catalog!.accountPreference = { selectedVoice: "cove", voiceNames: { "rindo-account": "Rindō" } };
     const view = render(<CodexVoiceSettings {...options} />);
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Voice" })); });
-    expect(screen.getAllByRole("option")).toEqual([
-      screen.getByRole("option", { name: "Cove" }),
-      screen.getByRole("option", { name: "Maple" }),
-      screen.getByRole("option", { name: "Juniper" }),
-      screen.getByRole("option", { name: /^Future\s*No preview$/ }),
-      screen.getByRole("option", { name: /^Aube\s*No preview$/ }),
+    const groups = within(screen.getByRole("listbox")).getAllByRole("group");
+    expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual([
+      "French", "English (United Kingdom)", "English (United States)", "Japanese",
+      "Spanish (Argentina)", "Spanish (Mexico)", "Other voices",
     ]);
+    expect(within(groups[0]).getAllByRole("option").map((option) => option.textContent)).toEqual(["AubeNo preview", "RivageNo preview"]);
+    expect(within(groups[1]).getAllByRole("option").map((option) => option.textContent)).toEqual(["Arbor", "Vale"]);
+    expect(within(groups[2]).getAllByRole("option").map((option) => option.textContent)).toEqual(["Maple", "Cove"]);
+    expect(within(groups[3]).getByRole("option", { name: /Rindō/ })).toBeTruthy();
+    expect(within(groups[4]).getByRole("option", { name: /Faro/ })).toBeTruthy();
+    expect(within(groups[5]).getByRole("option", { name: /Tinta/ })).toBeTruthy();
     await act(async () => { fireEvent.click(screen.getByRole("option", { name: /^Future\s*No preview$/ })); });
-    expect(options.onUpdate).toHaveBeenCalledWith({ realtimeVoice: "future" });
+    expect(options.onSelectVoice).toHaveBeenCalledWith("future");
     expect(audio).toHaveLength(0);
-    view.rerender(<CodexVoiceSettings {...options} config={{ realtimeVoice: "future" }} />);
+    options.catalog!.accountPreference.selectedVoice = "future";
+    view.rerender(<CodexVoiceSettings {...options} />);
     expect((screen.getByRole("button", { name: "Preview Future voice" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("No preview is available for this voice.")).toBeTruthy();
   });
@@ -234,7 +257,7 @@ describe("Codex voice preview", () => {
 it("does not stop a replacement sample when an earlier voice-preference save fails late", async () => {
   let complete!: (saved: boolean) => void;
   const options = props();
-  options.onUpdate = vi.fn().mockReturnValueOnce(new Promise<boolean>((resolve) => { complete = resolve; })).mockResolvedValue(true);
+  options.onSelectVoice = vi.fn().mockReturnValueOnce(new Promise<boolean>((resolve) => { complete = resolve; })).mockResolvedValue(true);
   render(<CodexVoiceSettings {...options} />);
   await chooseVoice("Maple"); await chooseVoice("Juniper");
   expect(audio[0].pause).toHaveBeenCalledOnce(); expect(audio[1].play).toHaveBeenCalledOnce();
@@ -245,13 +268,13 @@ it("does not stop a replacement sample when an earlier voice-preference save fai
 
 it("does not stop replay started after a pending voice preference was manually stopped", async () => {
   let complete!: (saved: boolean) => void; const options = props();
-  options.onUpdate = vi.fn(() => new Promise<boolean>((resolve) => { complete = resolve; }));
+  options.onSelectVoice = vi.fn(() => new Promise<boolean>((resolve) => { complete = resolve; }));
   render(<CodexVoiceSettings {...options} />); await chooseVoice("Maple");
   fireEvent.click(screen.getByRole("button", { name: "Stop voice preview" })); fireEvent.click(screen.getByRole("button", { name: "Preview Cove voice" }));
   await act(async () => { complete(false); }); expect(audio[1].pause).not.toHaveBeenCalled();
 });
 it.each(["rejected", "thrown"])("settles preview ownership when saving a voice is %s", async (failure) => {
-  const options = props(); options.onUpdate = vi.fn(() => { if (failure === "thrown") throw new Error("Save failed"); return Promise.reject(new Error("Save failed")); });
+  const options = props(); options.onSelectVoice = vi.fn(() => { if (failure === "thrown") throw new Error("Save failed"); return Promise.reject(new Error("Save failed")); });
   render(<CodexVoiceSettings {...options} />); await chooseVoice("Maple");
   expect(audio[0].pause).toHaveBeenCalledOnce(); expect(screen.getByRole("button", { name: "Preview Cove voice" })).toBeTruthy();
 });

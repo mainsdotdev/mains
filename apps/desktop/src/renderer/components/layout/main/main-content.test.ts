@@ -8,6 +8,7 @@ import { MainContent, getCollapsedHeaderPaddingLeft } from "./main-content";
 
 vi.mock("@/lib/platform", () => ({
   useCapabilities: () => ({ windowChrome: true }),
+  useIsMobile: () => false,
 }));
 
 type MainContentProps = ComponentProps<typeof MainContent>;
@@ -122,13 +123,18 @@ describe("MainContent during sidebar navigation", () => {
 });
 
 describe("getCollapsedHeaderPaddingLeft", () => {
-  it("reserves only the toggle after the mode picker moved into the sidebar", () => {
-    expect(getCollapsedHeaderPaddingLeft(true, true, false)).toBe("4.5rem");
-    expect(getCollapsedHeaderPaddingLeft(true, false, false)).toBe("3rem");
-    expect(getCollapsedHeaderPaddingLeft(true, true, true)).toBe("3rem");
+  it("keeps a tab corner gutter when the rail clears the toggle in fullscreen", () => {
+    expect(getCollapsedHeaderPaddingLeft(true, true, true, false)).toBe("0.75rem");
+    expect(getCollapsedHeaderPaddingLeft(true, false, true, false)).toBe("0.75rem");
+  });
+
+  it("reserves space for the toggle in windowed and narrow fullscreen layouts", () => {
+    expect(getCollapsedHeaderPaddingLeft(true, true, false, false)).toBe("4.5rem");
+    expect(getCollapsedHeaderPaddingLeft(true, false, false, false)).toBe("3rem");
+    expect(getCollapsedHeaderPaddingLeft(true, true, true, true)).toBe("3rem");
   });
 
   it("adds no header inset while the sidebar is open", () => {
-    expect(getCollapsedHeaderPaddingLeft(false, true, false)).toBeUndefined();
+    expect(getCollapsedHeaderPaddingLeft(false, true, false, false)).toBeUndefined();
   });
 });

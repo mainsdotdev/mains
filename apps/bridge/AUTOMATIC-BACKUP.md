@@ -151,8 +151,8 @@ Generate a **separate key pair per environment**, once, in private ignored stora
 
 ```sh
 mkdir -m 700 -p .wrangler/backup-keys
-npm run backup -- keygen --output .wrangler/backup-keys/staging
-npm run backup -- keygen --output .wrangler/backup-keys/production
+npm run backup -- keygen --output .wrangler/backup-keys/staging-xwing
+npm run backup -- keygen --output .wrangler/backup-keys/production-xwing
 ```
 
 Save `private-key.pem` offline/in the operator password manager and retain an
@@ -162,11 +162,19 @@ This operator key is separate from every user's Bridge recovery code. A hub
 backup still does not contain users' plaintext account keys; users need their
 approved device or recovery code to decrypt synchronized content after recovery.
 
-Each object uses an ephemeral X25519 key agreement, HKDF-SHA256 and a fresh
-AES-256-GCM nonce. The object path/environment and header are authenticated. A
-different private key, path or changed ciphertext is rejected. Key fingerprints
-and source resource IDs isolate object pools. Retain old private keys when
-rotating; old-key pools need deliberate retirement after their recovery window.
+Each stored file and the snapshot manifest use a fresh X-Wing encapsulation
+(ML-KEM-768 and X25519). HKDF-SHA256 derives an AES-256-GCM key for the R2
+object path. The authenticated header contains the `MBK2` format identifier,
+the 1,120-byte encapsulation and a fresh 12-byte nonce. A 16-byte GCM tag
+protects the header, the full R2 path and the ciphertext.
+
+The public SPKI and private PKCS#8 PEM files use the X-Wing key encoding.
+New captures, freshness checks and retention use the `v2/` pool for the
+environment, source resources and recipient fingerprint. For each environment,
+switch the scheduled capture and freshness check together after verifying
+a capture and local restore with its new key. Keep the previous key and tool
+version for any retained `v1/` snapshots until their retirement.
+See the [X-Wing key format](https://datatracker.ietf.org/doc/html/draft-connolly-cfrg-xwing-kem-11#section-5.8).
 Worker secrets and Cloudflare credentials are not exported; preserve them
 independently. Checksums and encryption do not defend against an operator with
 permission to delete the entire destination account.
@@ -234,18 +242,20 @@ Manual capture/check use the same code and environment lease:
 
 ```sh
 mkdir -m 700 -p .wrangler/automatic-backups
-npm run backup -- run --environment staging --public-key .wrangler/backup-keys/staging/public-key.pem --output .wrangler/automatic-backups/staging-first
-npm run backup -- check --environment staging --public-key .wrangler/backup-keys/staging/public-key.pem
+npm run backup -- run --environment staging --public-key .wrangler/backup-keys/staging-xwing/public-key.pem --output .wrangler/automatic-backups/staging-first
+npm run backup -- check --environment staging --public-key .wrangler/backup-keys/staging-xwing/public-key.pem
 ```
 
 The private local receipt contains the `index` object key. Download the chosen
 completed snapshot with the offline key, then restore into a **new local directory**:
 
 ```sh
-npm run backup -- download --environment staging --private-key .wrangler/backup-keys/staging/private-key.pem --index INDEX_FROM_RECEIPT --output .wrangler/automatic-backups/staging-download
+npm run backup -- download --environment staging --private-key .wrangler/backup-keys/staging-xwing/private-key.pem --index INDEX_FROM_RECEIPT --output .wrangler/automatic-backups/staging-download
 npm run backup -- restore-local --environment staging --backup .wrangler/automatic-backups/staging-download --output .wrangler/automatic-backups/staging-drill
 ```
 
+The freshness check and download read the backup bucket directly through the
+Cloudflare R2 HTTP API using the selected environment's Wrangler credentials.
 Download verifies encrypted and decrypted checksums. The local restore verifies
 private files/paths again, imports the actual D1 SQL using `--local`, recreates
 the hub's SQL rows **before** installing its indexes/triggers (to avoid double

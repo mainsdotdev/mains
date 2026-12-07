@@ -1,5 +1,8 @@
 import fs from "node:fs";
 import { readCodexPermissions } from "./codex-permissions";
+import { listCodexHooks, setCodexHookEnabled } from "./codex-hooks";
+import { createCodexVoicePreferences } from "./codex-voice-preferences";
+import type { SetCodexHookEnabledInput } from "@mains/contracts/codex-hooks";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import os from "node:os";
 import path from "node:path";
@@ -29,11 +32,10 @@ import {
 } from "../adapter.shared";
 import type { CodexAppServer } from "./codex-app-server.client";
 import type { CodexAppServerResult } from "./codex-app-server-protocol/rpc";
-import type { RealtimeVoiceCatalog } from "@mains/contracts/realtime";
 import { awaitResourceResult, createAsyncResourceLifecycle, type ResourceReadContext } from "../../../../runtime/async-resource-lifecycle";
 import type { McpServerStatus } from "./codex-app-server-protocol/generated/v2/McpServerStatus";
 import { discoverMcpAppEntrypoints, installedMcpAppEntrypoints, type McpAppPluginSource } from "./codex-mcp-apps";
-import { connectedHomeCardTargets } from "./codex-home-cards";
+import { connectedHomeCardTargets, isAtlassianHomeCardPlugin } from "./codex-home-cards";
 import { HOME_CARD_SUPPORTED_PLUGINS } from "@mains/contracts/mobile-home-cards";
 
 interface CodexCapabilitiesOptions {
@@ -437,6 +439,7 @@ export function mapCodexPluginList(
               } | undefined) ?? { type: "local", path: "" },
             installed: (plugin.installed as boolean) ?? false,
             enabled: (plugin.enabled as boolean) ?? false,
+            ...(typeof plugin.localVersion === "string" && { localVersion: plugin.localVersion }),
             installPolicy:
               (plugin.installPolicy as PluginInfo["installPolicy"]) ??
               "AVAILABLE",
@@ -658,6 +661,7 @@ export function createCodexCapabilities(
 ) {
   const logger =
     options.logger ?? createLogger("[CodexCapabilities]");
+  const voicePreferences = createCodexVoicePreferences(options.ensureServer);
   let catalogRevision = 0;
   let discoveryScope = new AbortController();
 
@@ -728,12 +732,12 @@ export function createCodexCapabilities(
     ttlMs: INSTALLED_PLUGINS_TTL_MS,
     load: (workspacePath, context) => fetchPluginList("plugin/installed", workspacePath || undefined, context),
   });
-  const mcpAppPluginSources = createAsyncResourceLifecycle<Pick<McpAppPluginSource, "connectorIds" | "mcpServers">>({
+  const mcpAppPluginSources = createAsyncResourceLifecycle<Pick<McpAppPluginSource, "connectorIds" | "mcpServers"> & { skills: PluginDetail["skills"] }>({
     ttlMs: Infinity,
     async load(key, context) {
       const [name, marketplacePath] = JSON.parse(key) as [string, string];
       const detail = await readPluginMetadata(name, marketplacePath, context); context.assertCurrent();
-      return { connectorIds: detail.apps.map((app) => app.id), mcpServers: detail.mcpServers };
+      return { connectorIds: detail.apps.map((app) => app.id), mcpServers: detail.mcpServers, skills: detail.skills };
     },
   });
   const mcpInventory = createAsyncResourceLifecycle<McpServerStatus[]>({ load: loadMcpInventory });
@@ -923,21 +927,6 @@ export function createCodexCapabilities(
     catalogRevision++;
     pluginCatalog.invalidate(); rawCatalog.invalidate(); installedPlugins.invalidate();
     mcpAppPluginSources.invalidate(); mcpInventory.invalidate();
-  }
-
-  async function listRealtimeVoices(): Promise<RealtimeVoiceCatalog> {
-    const server = await options.ensureServer();
-    const { voices } = await server.sendRequest("thread/realtime/listVoices", {});
-    // Codex 0.163 adds a dedicated v3 catalog; older servers use v1 for v3 calls.
-    const availableVoices = voices?.v3?.length ? voices.v3 : voices?.v1;
-    if (!Array.isArray(availableVoices) || availableVoices.length === 0
-      || !availableVoices.every((voice) => typeof voice === "string" && voice.length > 0)) {
-      throw new Error("Codex returned an invalid voice list.");
-    }
-    // There is no defaultV3 field. Preserve defaultV1 when this catalog has it.
-    const defaultVoice = availableVoices.includes(voices.defaultV1)
-      ? voices.defaultV1 : availableVoices[0];
-    return { voices: [...new Set(availableVoices)], defaultVoice };
   }
 
   async function listModels(): Promise<ModelInfo[]> {
@@ -1623,6 +1612,26 @@ export function createCodexCapabilities(
     return readCurrentDiscovery(() => mcpInventory.read()).then((snapshot) => snapshot.value);
   }
 
+  async function listMatePluginSources(ids?: ReadonlySet<string>) {
+    return readCurrentDiscovery(async () => {
+      const installed = await listInstalledPlugins(!ids);
+      if (installed.remoteSyncError) throw new Error(installed.remoteSyncError);
+      const plugins = new Map(installed.marketplaces.flatMap(marketplace => marketplace.plugins
+        .filter(plugin => plugin.installed && plugin.enabled && (!ids || ids.has(plugin.id)))
+        .map(plugin => [plugin.id, { plugin, marketplacePath: marketplace.path }] as const)));
+      const sources: Array<McpAppPluginSource & { inspected: boolean; skills: PluginDetail["skills"] }> = [];
+      const entries = [...plugins.values()];
+      for (let i = 0; i < entries.length; i += 8) {
+        sources.push(...await Promise.all(entries.slice(i, i + 8).map(async ({ plugin, marketplacePath }) => {
+          const key = JSON.stringify([marketplacePath ? plugin.name : plugin.id, marketplacePath, plugin.localVersion]);
+          try { return { plugin, ...(await mcpAppPluginSources.read(key)).value, inspected: true }; }
+          catch { return { plugin, connectorIds: [], mcpServers: [], skills: [], inspected: false }; }
+        })));
+      }
+      return sources;
+    });
+  }
+
   async function loadMcpInventory(_key: string, context: ResourceReadContext): Promise<McpServerStatus[]> {
     const server = await options.ensureServer(); context.assertCurrent();
     const inventory: McpServerStatus[] = [];
@@ -1653,7 +1662,8 @@ export function createCodexCapabilities(
       if (installed.remoteSyncError) throw new Error(installed.remoteSyncError);
       const callable = new Set(apps.apps.filter(app => app.enabled && app.callable).map(app => app.id));
       const plugins = installed.marketplaces.flatMap(marketplace => marketplace.plugins
-        .filter(plugin => plugin.installed && plugin.enabled && HOME_CARD_SUPPORTED_PLUGINS.some(name => name === plugin.name))
+        .filter(plugin => plugin.installed && plugin.enabled &&
+          (HOME_CARD_SUPPORTED_PLUGINS.some(name => name === plugin.name) || isAtlassianHomeCardPlugin(plugin.name)))
         .map(plugin => ({ plugin, path: marketplace.path })));
       const owners: McpAppPluginSource[] = [];
       for (let offset = 0; offset < plugins.length; offset += 6) {
@@ -1704,10 +1714,16 @@ export function createCodexCapabilities(
   return {
     listModels,
     invalidateCatalogs: invalidatePluginCaches,
-    listRealtimeVoices,
+    listRealtimeVoices: voicePreferences.list,
+    selectRealtimeVoice: voicePreferences.select,
+    enableAccountVoicePreferences: voicePreferences.enableAccountPreferences,
+    usesAccountVoicePreferences: voicePreferences.usesAccountPreferences,
     getAccountInfo,
     getRateLimits,
     getCodexPermissions: async (cwd?: string) => readCodexPermissions(await options.ensureServer(cwd), cwd),
+    listCodexHooks: async (cwd?: string) => listCodexHooks(await options.ensureServer(), cwd),
+    setCodexHookEnabled: async (input: SetCodexHookEnabledInput, cwd?: string) =>
+      setCodexHookEnabled(await options.ensureServer(), input, cwd),
     getCodexMemorySettings,
     setCodexMemorySetting,
     resetCodexMemories,
@@ -1722,6 +1738,7 @@ export function createCodexCapabilities(
     listConnectors,
     startConnectorOAuth,
     readMcpInventory,
+    listMatePluginSources,
     listMcpAppEntrypoints,
     readHomeCardTargets,
     onServerClosed(): void {

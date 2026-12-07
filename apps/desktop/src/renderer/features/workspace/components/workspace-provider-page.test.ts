@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { createElement, type ComponentProps } from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MainHeaderProvider, useMainHeader } from "@/hooks/use-main-header";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -47,10 +47,12 @@ const page = vi.hoisted(() => ({
   mode: "developer" as "developer" | "work" | "chat",
   runQueryReady: true,
   realTabs: false,
+  toggleChatPin: vi.fn(),
   isMobile: false,
   workspaceLoading: false,
   workspaceView: {} as { activeTab?: string; workspaceViewKey?: string; workspaceViews?: Record<string, { activeTab: string }> },
 }));
+vi.mock("../hooks/use-chat-actions", () => ({ useChatActions: () => ({ toggleChatPin: page.toggleChatPin }) }));
 const browser = vi.hoisted(() => ({
   isExpanded: false,
   nativeOverlay: false,
@@ -87,6 +89,7 @@ vi.mock("@/hooks/use-active-space", () => ({
 
 vi.mock("@/features/workspace/hooks", () => ({
   useWorkspacePage: () => ({ runsLoaded: true,
+    currentTurns: [], history: { historical: false },
     tabRuns: page.state.runs ?? [], contextParts: { spaceId: "space-codex" }, useProjectChats: false,
     conversationSettings: { model: "", config: {} }, conversationSettingsReady: true,
     setConversationSettings: vi.fn(), handleSettingsConfigChange: vi.fn(), ...page.state }),
@@ -103,7 +106,7 @@ vi.mock("@/features/workspace/components", () => ({
     createElement("div", {
       "data-testid": layout === "centered" ? "centered-input" : layout === "floating" ? "browser-input" : "pinned-input",
       "data-status-placeholder": floatingStatusPlaceholder ?? "",
-      onClick: onSubmit,
+      onClick: () => onSubmit(),
     }),
   WorkspaceTabs: (props: ComponentProps<typeof WorkspaceTabs>) =>
     createElement("div", { "data-testid": "tabs" }, page.realTabs && createElement(WorkspaceTabs, props)),
@@ -125,7 +128,7 @@ vi.mock("@/lib/provider-variants", () => ({
   }),
 }));
 
-vi.mock("@/lib/platform", () => ({ useIsMobile: () => page.isMobile }));
+vi.mock("@/lib/platform", () => ({ isElectron: true, useIsMobile: () => page.isMobile }));
 
 vi.mock("@/lib/redux/api", () => ({
   useAbortRunMutation: () => [vi.fn()],
@@ -179,8 +182,8 @@ vi.mock("./new-conversation-context-select", () => ({
 }));
 
 function Header() {
-  const { header } = useMainHeader();
-  return createElement("header", null, header);
+  const { header, firstTabActive } = useMainHeader();
+  return createElement("header", { "data-first-tab-active": String(firstTabActive) }, header);
 }
 function AssistantLocation() {
   return createElement("output", { "data-testid": "assistant-route" }, useLocation().search);
@@ -559,6 +562,38 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     page.state = { ...page.state, activeTab: nextRun.id, activeRunId: nextRun.id, activeRun: nextRun };
     view.rerender(content());
     expect(screen.getByText("Next run").closest('[role="button"]')).toBe(nextTab);
+  });
+
+  it("moves a pinned Code tab before workspace tools and retains its selection and node", () => {
+    page.realTabs = true;
+    const ordinary = { id: "regular-chat", title: "Regular chat", goal: "", status: "succeeded" };
+    const chat = { ...ordinary, id: "pinnable-chat", title: "Pinnable chat", pinnedAt: null };
+    page.state = {
+      runs: [ordinary, chat], runsLoaded: true, activeTab: chat.id, activeRunId: chat.id, activeRun: chat,
+      selectedFile: { name: "readme.md" }, openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
+      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
+      currentWorkspace: null, currentEvents: [], currentTurns: [], goal: "", uploadedFiles: [],
+    };
+    const content = () => createElement(MemoryRouter, null, createElement(MainHeaderProvider, null,
+      createElement(Header), createElement(WorkspaceProviderPage, { providerId: "codex", variant: "codex" })));
+    const view = render(content());
+    const tab = screen.getByText(chat.title).closest<HTMLElement>('[role="button"]')!;
+    const viewport = tab.closest("[data-tab-viewport]")!;
+    expect(viewport.firstElementChild).not.toBe(tab);
+    fireEvent.click(within(tab).getByRole("button", { name: "Chat options" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Pin" }));
+    expect(page.toggleChatPin).toHaveBeenLastCalledWith(chat);
+
+    const pinned = { ...chat, pinnedAt: Date.now() };
+    page.state = { ...page.state, runs: [pinned, ordinary], activeRun: pinned };
+    view.rerender(content());
+    expect(viewport.firstElementChild).toBe(tab);
+    expect(tab.getAttribute("data-tab-active")).toBe("true");
+    expect(within(tab).getByRole("img", { name: "Pinned chat" })).toBeTruthy();
+    expect(tab.closest("header")?.getAttribute("data-first-tab-active")).toBe("true");
+    fireEvent.click(within(tab).getByRole("button", { name: "Chat options" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Unpin" }));
+    expect(page.toggleChatPin).toHaveBeenLastCalledWith(pinned);
   });
 
   it.each([false, true])("uses one project-chat tab without New run or close controls (mobile=%s)", async (mobile) => {

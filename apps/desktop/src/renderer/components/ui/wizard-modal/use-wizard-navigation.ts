@@ -81,7 +81,7 @@ export function useWizardNavigation<TData extends Record<string, any>>({
       if (result === false) return;
     }
 
-    dispatch({ type: "INC_STEP" });
+    dispatch({ type: "SET_STEP", index: stepIndex + 1 });
   }, [stepIndex, steps, data, onComplete, buildCtx, dispatch]);
 
   const goBack = useCallback(async () => {
@@ -97,7 +97,7 @@ export function useWizardNavigation<TData extends Record<string, any>>({
       if (result === false) return;
     }
 
-    dispatch({ type: "DEC_STEP" });
+    dispatch({ type: "SET_STEP", index: stepIndex - 1 });
   }, [stepIndex, steps, buildCtx, dispatch]);
 
   const contextValue = useMemo<WizardContextValue<TData>>(

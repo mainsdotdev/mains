@@ -27,7 +27,7 @@ vi.mock("@/features/workspace/components/tools/mcp-app-display", () => ({ McpApp
 import { McpAppPanelProvider, useMcpAppPanel, useMcpAppInstances, McpAppInstanceProvider } from "./use-mcp-app-panel";
 import { McpAppWorkspace } from "@/features/workspace/components/mcp-app-workspace";
 import workspaceReducer, { setComposerContextKey, setSelectedCollectionId, setMcpAppRunId, activateWorkspaceView } from "@/lib/redux/slices/workspaceSlice";
-import previewReducer, { closePreviewTab, openPreviewTab, selectPreviewTab } from "@/lib/redux/slices/previewSlice";
+import previewReducer, { openPreviewTab, selectPreviewTab } from "@/lib/redux/slices/previewSlice";
 import settingsReducer from "@/lib/redux/slices/appSettingsSlice";
 import { composerOwnerKey, mcpAppConversationKey } from "@/features/workspace/lib/ui-context";
 import { buildRunContextPayload } from "@/features/workspace/lib/run-context-payload";
@@ -184,17 +184,19 @@ describe("shared MCP App panel", () => {
     h.unmount();
     expect(mocks.closeExtension).toHaveBeenCalledExactlyOnceWith({ sessionId: "session-1" });
   });
-  it("releases only a closed tab's session and context, retaining the other app until unmount", async () => {
+  it("lets a widget close its own tab, session and context while another app is selected", async () => {
     const h = harness("/code/ws-1", undefined, true);
     await openDraft(h);
     const firstId = h.result.current.document!.id;
+    const closeFirstTab = h.result.current.closeTab;
     const key = Object.keys(h.state.getState().preview.byOwner)[0];
     await act(async () => h.result.current.updateModelContext({ content: [{ type: "text", text: "Selection" }] }));
     const other = { ...app, id: "other", resourceUri: "ui://other", name: "Other" };
     mocks.openExtension.mockResolvedValue({ success: true, data: { sessionId: "session-2", app: other, output: { content: [] } } });
     await act(async () => h.result.current.openGlobal(other));
     expect(mocks.closeExtension).not.toHaveBeenCalled();
-    act(() => h.state.dispatch(closePreviewTab({ ownerKey: key, id: firstId })));
+    await act(async () => closeFirstTab());
+    expect(h.state.getState().preview.byOwner[key].tabs.map((tab) => tab.id)).not.toContain(firstId);
     expect(mocks.closeExtension).toHaveBeenCalledExactlyOnceWith({ sessionId: "session-1" });
     expect(h.state.getState().workspace.contextItems).toEqual([]);
     expect(h.result.current.document?.sessionId).toBe("session-2");

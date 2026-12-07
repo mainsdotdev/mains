@@ -25,6 +25,12 @@ export const RegisterDeliverableSchema = z.object({
   role: z.enum(["deliverable", "working", "preview"]).optional().describe("Defaults to deliverable. Working material and render previews are excluded from final outputs."),
 });
 
+export const RegisterAppSchema = z.object({
+  name: z.string().trim().min(1).max(120).describe("Short display name for the app"),
+  entry: z.string().trim().min(1).max(4096)
+    .describe("Path to the finished, self-contained HTML file in this conversation's working directory"),
+}).strict();
+
 const atlasContentFields = {
   blocksJson: z.string().max(2 * 1024 * 1024).optional().describe("Lossless BlockNote block array encoded as JSON; preserve unchanged IDs, properties and atlas-file:// references from AtlasReadPage"),
   markdown: z.string().max(2 * 1024 * 1024).optional().describe("Alternative Markdown input. Lossy for advanced formatting; prefer blocksJson when updating rich content. Supply exactly one content field."),

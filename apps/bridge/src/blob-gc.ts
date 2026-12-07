@@ -45,13 +45,13 @@ export function installBlobInventory(storage: DurableObjectStorage) {
   const sql = storage.sql;
   storage.transactionSync(() => {
     sql.exec(`CREATE TRIGGER IF NOT EXISTS quota_chunks_gc_insert AFTER INSERT ON quota_chunks
-      WHEN length(NEW.key)>=110 AND substr(NEW.key,65,1)='/' AND substr(NEW.key,109,1)='/' BEGIN
-        INSERT INTO blob_objects VALUES(substr(NEW.key,66,43),0,${deadlineSql}) ON CONFLICT(blob_id) DO NOTHING;
+      WHEN length(NEW.key)>=115 AND substr(NEW.key,65,1)='/' AND substr(NEW.key,114,1)='/' BEGIN
+        INSERT INTO blob_objects VALUES(substr(NEW.key,66,48),0,${deadlineSql}) ON CONFLICT(blob_id) DO NOTHING;
       END;`);
     if (!sql.exec("SELECT 1 FROM blob_gc_state WHERE id=1 AND chunks_initialized=1").toArray().length) {
-      sql.exec(`INSERT INTO blob_objects SELECT DISTINCT substr(key,66,43),0,${deadlineSql} FROM quota_chunks
-        WHERE length(key)>=110 AND substr(key,65,1)='/' AND substr(key,109,1)='/' ON CONFLICT(blob_id) DO NOTHING;
-        UPDATE blob_gc_state SET chunks_initialized=1,account_prefix=(SELECT substr(key,1,65) FROM quota_chunks WHERE length(key)>=110 LIMIT 1) WHERE id=1;`);
+      sql.exec(`INSERT INTO blob_objects SELECT DISTINCT substr(key,66,48),0,${deadlineSql} FROM quota_chunks
+        WHERE length(key)>=115 AND substr(key,65,1)='/' AND substr(key,114,1)='/' ON CONFLICT(blob_id) DO NOTHING;
+        UPDATE blob_gc_state SET chunks_initialized=1,account_prefix=(SELECT substr(key,1,65) FROM quota_chunks WHERE length(key)>=115 LIMIT 1) WHERE id=1;`);
     }
   });
 }

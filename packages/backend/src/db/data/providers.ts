@@ -1,6 +1,7 @@
 import type { CreateProviderPayload } from "../../modules/providers/providers.dto";
 import { DEFAULT_CLAUDE_PERMISSION_MODE } from "@mains/contracts/claude-permission-modes";
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import { DEFAULT_ANTIGRAVITY_PERMISSION_MODE } from "@mains/contracts/run-settings";
 
 // `defaultModel` is deliberately unset on every provider below. It is a *user*
 // preference (an id the user pinned), not a catalog fact: each agent CLI rotates
@@ -115,6 +116,21 @@ export const seedProviders: CreateProviderPayload[] = [
       workspaceAware: true,
       artifacts: ["patch", "file", "log", "command_result"],
       notes: "OpenCode 2 adapter using ACP over stdio (`opencode acp`)",
+    },
+  },
+  {
+    id: PROVIDER_IDS.antigravity,
+    kind: "agent_runtime",
+    displayName: "Antigravity",
+    isEnabled: true,
+    config: { mode: DEFAULT_ANTIGRAVITY_PERMISSION_MODE },
+    capabilities: {
+      mode: ["run"],
+      tools: true,
+      streaming: true,
+      workspaceAware: true,
+      artifacts: ["patch", "file", "log", "command_result"],
+      notes: "Google Antigravity CLI over ACP",
     },
   },
 ];

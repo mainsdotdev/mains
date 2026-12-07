@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Body, Input, Button, Select } from "@/components/ui";
 import { Trash, Asterisk } from "@/components/ui/icons";
 
@@ -26,7 +27,8 @@ function PropertyRow({
   onUpdate: (updates: Partial<SchemaProperty>) => void;
   onRemove: () => void;
 }) {
-  const isNameEmpty = property.name.trim() === "";
+  const [nameTouched, setNameTouched] = useState(false);
+  const hasNameError = nameTouched && property.name.trim() === "";
 
   return (
     <div className="flex items-center gap-3">
@@ -35,8 +37,9 @@ function PropertyRow({
           type="text"
           value={property.name}
           onChange={(e) => onUpdate({ name: e.target.value })}
+          onBlur={() => setNameTouched(true)}
           placeholder="Property name"
-          hasError={isNameEmpty}
+          hasError={hasNameError}
           className="py-2.5 "
         />
       </div>
@@ -51,7 +54,7 @@ function PropertyRow({
       </div>
       <Button
         onClick={() => onUpdate({ isArray: !property.isArray })}
-        className={`shrink-0 px-2.5 py-2 border  border-primary-950/10 dark:border-primary/10 rounded-xl text-sm transition-all  ${
+        className={`shrink-0 px-2.75 py-2 rounded-xl text-sm transition-all  ${
           property.isArray
             ? "bg-primary-950/10 dark:bg-primary/20 text-primary-800 dark:text-primary-200"
             : "bg-primary-950/5 dark:bg-primary/5 text-primary-600 dark:text-primary-400"
@@ -62,7 +65,7 @@ function PropertyRow({
       </Button>
       <Button
         onClick={() => onUpdate({ isRequired: !property.isRequired })}
-        className={`shrink-0 py-2.5 px-2 border border-primary-950/10 dark:border-primary/10 rounded-xl text-sm transition-all ${
+        className={`shrink-0 py-2.5 px-2.5 rounded-xl text-sm transition-all ${
           property.isRequired
             ? "bg-primary-950/10 dark:bg-primary/20 text-primary-800 dark:text-primary-200"
             : "bg-primary-950/5 dark:bg-primary/5 text-primary-600 dark:text-primary-400"
@@ -74,7 +77,7 @@ function PropertyRow({
       <Button
         variant="icon"
         onClick={onRemove}
-        className="enabled:hover:text-danger dark:enabled:hover:text-danger"
+        className="enabled:hover:text-danger dark:enabled:hover:text-danger hover:bg-transparent"
         tooltip="Remove"
       >
         <Trash className="w-4 h-4" />

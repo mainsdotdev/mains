@@ -30,11 +30,11 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-function strip(active: number, count = 3, onCreate = () => {}) {
+function strip(active: number, count = 3, onCreate = () => {}, order = Array.from({ length: count }, (_, index) => index)) {
   return createElement(TabStrip, { activeKey: String(active), role: "tablist", "aria-label": "Example tabs",
     createAction: createElement("button", { onClick: onCreate }, "New tab") },
-    Array.from({ length: count }, (_, index) => createElement("button", { key: index, role: "tab", "data-index": index,
-      "data-tab-active": index === active ? "true" : undefined }, `Tab ${index}`)));
+    order.map((key, index) => createElement("button", { key, role: "tab", "data-index": index,
+      "data-tab-active": key === active ? "true" : undefined }, `Tab ${key}`)));
 }
 
 describe("TabStrip", () => {
@@ -54,6 +54,14 @@ describe("TabStrip", () => {
     viewportWidth = 120;
     act(() => notifyResize());
     expect(viewport.scrollLeft).toBe(216);
+  });
+
+  it("reveals the selected tab when the same tabs are reordered", () => {
+    const view = render(strip(0));
+    const viewport = screen.getByRole("tablist");
+    expect(viewport.scrollLeft).toBe(0);
+    view.rerender(strip(0, 3, undefined, [1, 2, 0]));
+    expect(viewport.scrollLeft).toBe(156);
   });
 
   it("keeps the leading edge stable when the lane is narrower than one tab", () => {

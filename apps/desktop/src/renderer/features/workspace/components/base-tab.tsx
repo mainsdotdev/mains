@@ -1,6 +1,6 @@
 import { Button, Text, Tooltip } from "@/components/ui";
 import { Close } from "@/components/ui/icons";
-
+import { cn } from "@/lib/cn";
 
 interface BaseTabProps {
   id?: string;
@@ -52,11 +52,11 @@ export function BaseTab({
   const title = (
     <Text
       as="span"
-      size="inherit"
-      className="relative min-w-0 flex-1 mb-0.5 truncate transition-colors duration-150"
+      size="s"
+      className="relative min-w-0 flex-1 mb-0.5 truncate leading-4 transition-colors duration-150"
     >
       {typeof label === "string" ? (
-        <Text as="span" size="xs" tone="inherit" weight="medium" className="tracking-tight">{label}</Text>
+        <Text as="span" size="inherit" tone="inherit" weight="medium" className="tracking-tight">{label}</Text>
       ) : label}
     </Text>
   );
@@ -79,29 +79,17 @@ export function BaseTab({
         }
       }}
       // A shared basis makes every tab shrink equally, including the active one.
-      className={`group relative flex shrink items-center gap-1 pl-2.5 ${trailingAction ? "pr-1.5" : "pr-6"} py-1.5 cursor-pointer basis-(--shell-tab-width) min-w-(--shell-tab-min-width) min-h-10`}
+      className={`group relative flex shrink items-center gap-1 pl-2.5 ${trailingAction ? "pr-1.5" : "pr-6 rectangular-tabs:pr-7"} py-1.5 cursor-pointer basis-(--shell-tab-width) min-w-(--shell-tab-min-width) min-h-10`}
     >
-      {/* Active background layer — always rendered, opacity transitions */}
-      <div
-        className={` bg-primary dark:bg-primary-950 absolute inset-0 rounded-t-2xl transition-opacity duration-150 ease-out ${isActive ? "opacity-100" : "opacity-0"}`}
-
+      <TabBackground
+        isActive={isActive}
+        leadingCornerOpacity={showLeadingCorner === undefined
+          ? isFirst ? "var(--tab-leading-corner-opacity, 0)" : 1
+          : showLeadingCorner ? 1 : 0}
       />
-      <div
-        className={`absolute inset-0 rounded-t-2xl transition-opacity duration-150 ease-out hidden dark:block ${isActive ? "opacity-100" : "opacity-0"}`}
-        style={{
-          backgroundColor: COLORS.dark,
-          boxShadow: "inset 0 1px 0 color-mix(in srgb, var(--color-primary) 15%, transparent)",
-        }}
-      />
-
-      {/* Inverted corners — always rendered, opacity transitions */}
-      <InvertedCorner side="left" visible={isActive} opacity={showLeadingCorner === undefined
-        ? isFirst ? "var(--tab-leading-corner-opacity, 0)" : 1
-        : showLeadingCorner ? 1 : 0} />
-      <InvertedCorner side="right" visible={isActive} />
 
       {/* Content */}
-      <span className={`relative flex items-center justify-center size-4 shrink-0 transition-colors duration-150 ${
+      <span className={`relative me-[3px] flex items-center justify-center size-4 shrink-0 transition-colors duration-150 ${
         isActive ? "text-primary-900 dark:text-primary-100" : "text-primary-900 dark:text-primary-100 hover:text-primary-900 dark:hover:text-primary-100"
       }`}>
         {icon}
@@ -131,6 +119,34 @@ export function BaseTab({
         <CloseOverlay isActive={isActive} onClose={onClose} closeIcon={closeIcon} closeLabel={closeLabel} closeShortcut={closeShortcut} />
       )}
     </div>
+  );
+}
+
+export function TabBackground({ isActive, leadingCornerOpacity }: {
+  isActive: boolean;
+  leadingCornerOpacity?: string | number;
+}) {
+  return (
+    <>
+      <div
+        aria-hidden="true"
+        className={cn(
+          "pointer-events-none absolute inset-0 rounded-t-2xl transition-opacity duration-150 ease-out",
+          "rectangular-tabs:inset-0.5 rectangular-tabs:rounded-[10px]",
+          isActive
+            ? [
+                "bg-primary opacity-100 dark:bg-primary-950",
+                "dark:shadow-[inset_0_1px_0_color-mix(in_srgb,var(--color-primary)_15%,transparent)]",
+                "rectangular-tabs:bg-primary-200/45 rectangular-tabs:dark:bg-primary-800 rectangular-tabs:dark:shadow-none",
+              ]
+            : "opacity-0 rectangular-tabs:bg-primary-200/20 rectangular-tabs:dark:bg-primary/6 rectangular-tabs:group-hover:opacity-100",
+        )}
+      />
+      <div aria-hidden="true" className="contents rectangular-tabs:hidden">
+        <InvertedCorner side="left" visible={isActive} opacity={leadingCornerOpacity} />
+        <InvertedCorner side="right" visible={isActive} />
+      </div>
+    </>
   );
 }
 
@@ -172,10 +188,10 @@ function CloseOverlay({
 }) {
   return (
     <div
-      className="absolute right-0 top-0.5 bottom-0 flex items-center pr-1.5 pl-6.5 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none"
+      className="absolute right-0 top-0.5 bottom-0 flex items-center pr-1.5 pl-6.5 opacity-0 group-hover:opacity-100 rectangular-tabs:group-focus-within:opacity-100 transition-opacity pointer-events-none"
     >
       {isActive && (
-        <>
+        <div aria-hidden="true" className="contents rectangular-tabs:hidden">
           <div
             className="absolute inset-0 block dark:hidden rounded-r-2xl"
             style={{ background: `linear-gradient(to left, ${COLORS.light} 60%, transparent)` }}
@@ -184,7 +200,7 @@ function CloseOverlay({
             className="absolute inset-0 hidden dark:block rounded-r-2xl"
             style={{ background: `linear-gradient(to left, ${COLORS.dark} 60%, transparent)` }}
           />
-        </>
+        </div>
       )}
       <Button
         onClick={onClose}

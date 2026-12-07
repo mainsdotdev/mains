@@ -9,7 +9,7 @@ import {
   detectInstalledClis,
   resolveClaudeRuntime,
 } from "../../providers.utils";
-import { createClaudeDriver, mapSDKMessage } from "./claude.driver";
+import { claudeMcpServersDelivery, createClaudeDriver, mapSDKMessage } from "./claude.driver";
 import {
   createWorkAdapter,
   getAccountInfoForProvider,
@@ -133,6 +133,253 @@ esac
     vi.restoreAllMocks();
   });
 
+  it("reads selected Home Card sources through an idle permission-checked Claude query", async () => {
+    const linear = { name: "plugin:linear:linear", status: "connected", source: "plugin",
+      config: { type: "http", url: "https://mcp.linear.app/mcp" }, tools: [{ name: "list_issues" }] };
+    const github = { name: "github", status: "connected", source: "user",
+      config: { type: "http", url: "https://api.githubcopilot.com/mcp/" },
+      tools: ["search_issues", "search_pull_requests"].map(name => ({ name, annotations: { readOnly: true } })) };
+    const request = vi.fn();
+    const mcpServers = [
+      linear, github,
+      { ...linear, name: "lookalike", config: { type: "http", url: "https://mcp.linear.app.example.test/mcp" } },
+      { ...linear, name: "project", scope: "project" },
+      { ...github, name: "write-only", tools: [{ name: "search_issues", annotations: { destructive: true } }] },
+      { ...linear, name: "clash:one" }, { ...linear, name: "clash_one" },
+    ];
+    sdk.query.mockImplementation(({ options }) => ({
+      close: sdk.close,
+      initializationResult: sdk.initializationResult,
+      reloadPlugins: async () => ({ mcpServers }),
+      async request(input: { tool: string; arguments: Record<string, unknown> }) {
+        request(input);
+        expect(await options.canUseTool(input.tool, { ...input.arguments, limit: 900 })).toMatchObject({ behavior: "deny" });
+        expect(await options.canUseTool(input.tool, input.arguments)).toMatchObject({ behavior: "allow" });
+        if (input.tool === "mcp__github__search_issues") {
+          return { response: { content: [{ type: "text", text: JSON.stringify({ items: [
+            { id: 42, title: "Check the pull request", body: "Review the related patch.", html_url: "https://github.com/mains/fixture/issues/42" },
+          ] }) }] } };
+        }
+        if (input.tool === "mcp__github__search_pull_requests") {
+          return { response: { structuredContent: { items: [
+            { id: 43, title: "Clean up settings", body: "Check the new layout.", html_url: "https://github.com/mains/fixture/pull/43" },
+          ] }, content: [] } };
+        }
+        return { response: { structuredContent: { issues: [
+          { id: "one", title: "Ship cards", status: "Todo", url: "https://linear.app/team/issue/QA-1" },
+          { id: "two", title: "Closed", completedAt: "2026-10-01", url: "https://linear.app/team/issue/QA-2" },
+        ] }, content: [] } };
+      },
+    }));
+    const driver = createClaudeDriver({});
+    const choices = await driver.listHomeCardSources!();
+    expect(choices.map(option => option.name)).toEqual(["GitHub", "Linear"]);
+    const linearID = choices.find(option => option.name === "Linear")!.id;
+    const result = await driver.readMobileHomeCards!(() => true, [linearID]);
+    expect(result[linearID]).toMatchObject({ available: true, plugin: "linear",
+      cards: [{ id: "one", title: "Ship cards", summary: "Todo" }],
+    });
+    expect(request).toHaveBeenCalledExactlyOnceWith({
+      subtype: "mcp_call", tool: "mcp__plugin_linear_linear__list_issues",
+      arguments: { assignee: "me", limit: 15, includeArchived: false, orderBy: "updatedAt" },
+      result_not_for_model: true, check_permissions: true,
+    });
+    expect(sdk.query.mock.lastCall?.[0]).toMatchObject({
+      prompt: expect.any(Object), options: { persistSession: false, tools: [], permissionMode: "default" },
+    });
+    const githubID = choices.find(option => option.name === "GitHub")!.id;
+    const refill = await driver.readMobileHomeCards!(() => true, [githubID], "refill");
+    expect(refill[githubID]).toMatchObject({ available: true, plugin: "github",
+      cards: [
+        { id: "42", title: "Check the pull request", url: "https://github.com/mains/fixture/issues/42" },
+        { id: "43", title: "Clean up settings", summary: "Review requested · Check the new layout.", url: "https://github.com/mains/fixture/pull/43" },
+      ],
+    });
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({
+      tool: "mcp__github__search_issues", arguments: { query: "is:issue is:open assignee:@me", sort: "updated", order: "desc", perPage: 12 },
+    }));
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({
+      tool: "mcp__github__search_pull_requests",
+      arguments: { query: "is:pr is:open user-review-requested:@me", sort: "updated", order: "desc", perPage: 12 },
+    }));
+    expect(sdk.close).toHaveBeenCalledTimes(3);
+  });
+
+  it("looks past completed Linear items to fill the unfinished Home Card quota", async () => {
+    const linear = { name: "plugin:linear:linear", status: "connected", source: "plugin",
+      config: { type: "http", url: "https://mcp.linear.app/mcp" }, tools: [{ name: "list_issues" }] };
+    const issue = (id: string) => ({ id, title: `Review ${id}`, status: "Todo", url: `https://linear.app/team/issue/${id}` });
+    const seen = issue("QA-1");
+    const fresh = Array.from({ length: 7 }, (_, n) => issue(`QA-${n + 3}`));
+    const request = vi.fn(async (input: { arguments: Record<string, unknown> }) => ({
+      response: { structuredContent: input.arguments.cursor === "next-page"
+        ? { issues: [seen, ...fresh], hasNextPage: true, cursor: "unused-page" }
+        : { issues: [seen, { ...issue("QA-2"), completedAt: "2026-12-01" }], hasNextPage: true, cursor: "next-page" } },
+    }));
+    sdk.query.mockImplementation(() => ({
+      close: sdk.close,
+      initializationResult: sdk.initializationResult,
+      reloadPlugins: async () => ({ mcpServers: [linear] }),
+      request,
+    }));
+
+    const driver = createClaudeDriver({});
+    const [source] = await driver.listHomeCardSources!();
+    const updates = await driver.readMobileHomeCards!(() => true, [source.id], undefined, undefined,
+      (id, itemId) => id === source.id && itemId === seen.id);
+    expect(updates[source.id]?.cards.map(card => card.id)).toEqual([seen.id, ...fresh.slice(0, 6).map(card => card.id)]);
+    const args = { assignee: "me", limit: 15, includeArchived: false, orderBy: "updatedAt" };
+    expect(request.mock.calls.map(([input]) => input.arguments)).toEqual([args, { ...args, cursor: "next-page" }]);
+  });
+
+  it("reads bounded Gmail thread previews for Home Cards, skipping old and already answered messages", async () => {
+    const gmail = { name: "claude.ai Gmail", status: "connected", source: "claudeai",
+      config: { type: "claudeai-proxy", url: "https://gmailmcp.googleapis.com/mcp/v1" },
+      tools: [{ name: "search_threads", annotations: { readOnly: true } }, { name: "get_message", annotations: { readOnly: true } },
+        { name: "send_message" }] };
+    const now = Date.now();
+    const recent = new Date(now - 3_600_000).toISOString();
+    const message = { id: "new", subject: "Ship fixtures", snippet: "Can you approve the release today?",
+      date: recent, labelIds: ["INBOX"], plaintextBody: "Private message body" };
+    const thread = (id: string, fields: object = {}) => ({ id, viewUrl: `https://mail.google.com/mail/u/0/#inbox/${id}`,
+      messages: [{ ...message, ...fields }] });
+    const requests = vi.fn();
+    const details = vi.fn();
+    sdk.query.mockImplementation(({ options }) => ({
+      close: sdk.close, initializationResult: sdk.initializationResult,
+      reloadPlugins: async () => ({ mcpServers: [gmail, { ...gmail, name: "Untrusted Gmail",
+        config: { ...gmail.config, url: "https://gmailmcp.googleapis.com.example.test/mcp/v1" } }] }),
+      async request(input: { tool: string; arguments: Record<string, unknown>; check_permissions: boolean }) {
+        expect(input.check_permissions).toBe(true);
+        expect(await options.canUseTool(input.tool, input.arguments)).toMatchObject({ behavior: "allow" });
+        expect(await options.canUseTool("mcp__claude_ai_Gmail__send_message", input.arguments)).toMatchObject({ behavior: "deny" });
+        if (input.tool === "mcp__claude_ai_Gmail__get_message") {
+          details(input.arguments);
+          expect(await options.canUseTool(input.tool, { ...input.arguments, messageId: "unrelated" })).toMatchObject({ behavior: "deny" });
+          return { response: { content: [], structuredContent: { ...message, threadId: "recent", viewUrl: "https://mail.google.com/mail/u/0/#inbox/recent" } } };
+        }
+        requests(input.arguments);
+        expect(input.tool).toBe("mcp__claude_ai_Gmail__search_threads");
+        const reply = input.arguments.pageToken ? { threads: [{ id: "recent", messages: [{ id: "new", subject: "Ship fixtures" }] }] }
+          : { nextPageToken: "next", threads: [
+          thread("old", { date: new Date(now - 49 * 3_600_000).toISOString() }),
+          thread("sent", { labelIds: ["INBOX", "SENT"] }),
+          thread("promotion", { labelIds: ["INBOX", "CATEGORY_PROMOTIONS"] }),
+          { ...thread("bad-url"), viewUrl: "https://mail.google.com.example.test/mail/u/0/" },
+        ] };
+        return { response: { content: [], structuredContent: reply } };
+      },
+    }));
+    const driver = createClaudeDriver({});
+    const sources = await driver.listHomeCardSources!();
+    expect(sources.map(source => source.name)).toEqual(["Gmail"]);
+    const [source] = sources;
+    const snapshot = (await driver.readMobileHomeCards!(() => true, [source.id]))[source.id];
+    expect(snapshot).toMatchObject({ available: true, plugin: "gmail", cards: [{ id: "recent", title: "Ship fixtures",
+      summary: "Can you approve the release today?", receivedAt: Date.parse(recent), url: "https://mail.google.com/mail/u/0/#inbox/recent" }] });
+    expect(JSON.stringify(snapshot)).not.toContain("Private message body");
+    const args = { query: "in:inbox newer_than:2d -category:promotions -category:social", view: "THREAD_VIEW_SUMMARY", pageSize: 12 };
+    expect(requests.mock.calls.map(([input]) => input)).toEqual([args, { ...args, pageToken: "next" }]);
+    expect(details).toHaveBeenCalledExactlyOnceWith({ messageId: "new", messageFormat: "MINIMAL" });
+  });
+
+  it("reads Slack messages, assigned Jira work and upcoming Google Calendar events for Home Cards", async () => {
+    const connected = (name: string, url: string, tools: string[], source = "plugin") => ({
+      name, source, status: "connected", config: { type: source === "claudeai" ? "claudeai-proxy" : "http", url },
+      tools: tools.map(name => ({ name, annotations: { readOnly: true } })),
+    });
+    const mcpServers = [
+      connected("plugin:slack:slack", "https://mcp.slack.com/mcp", ["slack_search_public_and_private", "slack_search_public"]),
+      connected("plugin:atlassian:atlassian", "https://mcp.atlassian.com/v2/mcp", ["getAccessibleAtlassianResources", "searchJiraIssuesUsingJql"]),
+      connected("claude.ai Google Calendar", "https://calendarmcp.googleapis.com/mcp/v1", ["list_events"], "claudeai"),
+      connected("fake-calendar", "https://calendarmcp.googleapis.com.example.test/mcp/v1", ["list_events"]),
+      connected("incomplete-jira", "https://mcp.atlassian.com/v2/mcp", ["searchJiraIssuesUsingJql"]),
+      connected("public-slack", "https://mcp.slack.com/mcp", ["slack_search_public"]),
+    ];
+    const slackTime = Math.floor(Date.now() / 1000) - 3600;
+    const slackPermalink = (timestamp: number) => `https://team.slack.com/archives/C123/p${timestamp}000000`;
+    const slackURL = `${slackPermalink(slackTime)}?thread_ts=${slackTime - 900}.000000`;
+    const eventURL = "https://calendar.google.com/calendar/event?eid=fixture";
+    const requests = vi.fn();
+    let markdown = false;
+    let emptyCalendar = false;
+    let jiraError = false;
+    sdk.query.mockImplementation(({ options }) => ({
+      close: sdk.close,
+      initializationResult: sdk.initializationResult,
+      reloadPlugins: async () => ({ mcpServers }),
+      async request(input: { tool: string; arguments: Record<string, unknown>; check_permissions: boolean }) {
+        requests(input);
+        expect(input.check_permissions).toBe(true);
+        expect(await options.canUseTool(input.tool, { ...input.arguments, extra: true })).toMatchObject({ behavior: "deny" });
+        expect(await options.canUseTool(input.tool, input.arguments)).toMatchObject({ behavior: "allow" });
+        if (input.tool.endsWith("__slack_search_public_and_private")) {
+          if (markdown) return { response: { content: [{ type: "text", text: `- [Message](${slackURL}) — Review the launch thread.` }] } };
+          return { response: { structuredContent: { results: { messages: { matches: [
+            { permalink: slackURL, text: "Can you review the launch thread?", author_name: "Alex" },
+            { permalink: slackPermalink(slackTime + 1), text: "Automation notice", is_author_bot: true },
+            { permalink: slackPermalink(slackTime + 2).replace("team.slack.com", "example.test"), text: "Wrong workspace host" },
+            { permalink: slackPermalink(slackTime - 86_400), text: "Expired Slack message" },
+          ] } } }, content: [] } };
+        }
+        if (input.tool.endsWith("__getAccessibleAtlassianResources")) {
+          return { response: { content: [{ type: "text", text: JSON.stringify({ data: { resources: [
+            { cloudId: "invalid", url: "https://[" },
+            { cloudId: "one", url: "https://team.atlassian.net", name: "Team" },
+            { id: "two", url: "https://other.atlassian.net", scopes: ["read:jira-work"] },
+            { cloudId: "forged", url: "https://team.atlassian.net.example.test" },
+            { id: "confluence", url: "https://docs.atlassian.net", scopes: ["search:confluence:agent-interface"] },
+          ] } }) }] } };
+        }
+        if (input.tool.endsWith("__searchJiraIssuesUsingJql")) {
+          if (jiraError && input.arguments.cloudId === "two") throw new Error("Temporary Jira timeout");
+          const item = { key: "APP-7", fields: { summary: `Review release for ${input.arguments.cloudId}`,
+            duedate: "2026-12-02", status: { name: "Open", statusCategory: { key: "new" } } } };
+          const payload = input.arguments.cloudId === "one" ? { issues: { nodes: [item] } }
+            : { data: { searchJiraIssuesUsingJql: { edges: [{ node: item }] } } };
+          return { response: { structuredContent: payload, content: [] } };
+        }
+        if (input.tool.endsWith("__list_events")) {
+          const event = { id: "meeting", summary: "Release meeting", htmlLink: eventURL, start: { dateTime: "2026-12-02T15:00:00+03:00" } };
+          const payload = emptyCalendar ? { summary: "Primary", timeZone: "Europe/Istanbul" } : { events: [
+            event, { ...event, id: "declined", attendees: [{ self: true, responseStatus: "declined" }] },
+            { ...event, id: "cancelled", status: "cancelled" }, { ...event, id: "wrong", htmlLink: "https://example.test/calendar/event" },
+          ] };
+          return { response: { content: [{ type: "text", text: JSON.stringify(payload) }] } };
+        }
+        throw new Error("Unexpected fixture tool");
+      },
+    }));
+    const driver = createClaudeDriver({});
+    const sources = await driver.listHomeCardSources!();
+    expect(sources.map(source => source.name)).toEqual(["Google Calendar", "Jira", "Slack"]);
+    const [calendar, jira, slack] = sources;
+    const updates = await driver.readMobileHomeCards!(() => true, sources.map(source => source.id));
+    expect(updates[slack.id]).toMatchObject({ available: true, plugin: "slack",
+      cards: [{ title: "Alex", summary: "Can you review the launch thread?", url: slackURL }] });
+    expect(updates[jira.id]).toMatchObject({ available: true, plugin: "jira", cards: [
+      { id: "one:APP-7", title: "Review release for one", summary: "Open · 2026-12-02", url: "https://team.atlassian.net/browse/APP-7" },
+      { id: "two:APP-7", title: "Review release for two", url: "https://other.atlassian.net/browse/APP-7" },
+    ] });
+    expect(updates[calendar.id]).toMatchObject({ available: true, plugin: "google-calendar",
+      cards: [{ id: "meeting", title: "Release meeting", summary: "2026-12-02T15:00:00+03:00", url: eventURL }] });
+    expect(requests).toHaveBeenCalledTimes(5);
+    expect(requests).toHaveBeenCalledWith(expect.objectContaining({
+      tool: expect.stringMatching(/__slack_search_public_and_private$/u),
+      arguments: { query: expect.stringMatching(/^to:me after:\d{4}-\d{2}-\d{2}$/u), content_types: ["messages"], sort: "timestamp", sort_dir: "desc", limit: 6 },
+    }));
+    expect(requests).toHaveBeenCalledWith(expect.objectContaining({
+      tool: expect.stringMatching(/__list_events$/u), arguments: { pageSize: 6, orderBy: "startTime" },
+    }));
+    markdown = true;
+    emptyCalendar = true;
+    jiraError = true;
+    const next = await driver.readMobileHomeCards!(() => true, sources.map(source => source.id), "refill");
+    expect(next[slack.id]?.cards).toMatchObject([{ id: updates[slack.id]?.cards[0].id, url: slackURL }]);
+    expect(next[calendar.id]).toMatchObject({ available: true, cards: [] });
+    expect(next[jira.id]).toBeUndefined();
+  });
+
   async function finishEmptyTurn(driver: ReturnType<typeof createClaudeDriver>, runId: string,
     configSnapshot?: Record<string, unknown>) {
     const prepared = await driver.createSession({ runId, accountId: "account-1", goal: "Start",
@@ -202,6 +449,151 @@ esac
       expect(JSON.stringify(detail)).not.toContain("fixture-secret");
       expect(sdk.close).toHaveBeenCalledTimes(1);
     } finally { await driver.shutdown?.(); }
+  });
+
+  it("discovers the active Claude plugin tools and registers only the assigned plugin on a Mate", async () => {
+    vi.stubEnv("CLAUDE_CONFIG_DIR", fixture);
+    const guides = path.join(fixture, "guides");
+    const guide = path.join(guides, "skills", "triage", "SKILL.md");
+    fs.mkdirSync(path.dirname(guide), { recursive: true });
+    fs.writeFileSync(guide, "---\nname: triage\ndescription: Sort incoming requests.\n---\nCheck the priority.");
+    fs.mkdirSync(path.join(fixture, "plugins"), { recursive: true });
+    fs.writeFileSync(path.join(fixture, "plugins", "installed_plugins.json"), JSON.stringify({
+      plugins: { "guides@test": [{ scope: "user", installPath: guides }], "disabled@test": [{ scope: "user", installPath: guides }] },
+    }));
+    const docs = { type: "http", url: "https://documents.example.test/mcp" };
+    const status = [
+      { name: "plugin:Docs:docs", source: "plugin", status: "connected", config: docs, tools: [{ name: "find_pages", annotations: { readOnly: true } }] },
+      { name: "plugin:Chat:chat", source: "plugin", status: "connected", config: { type: "http", url: "https://chat.example.test/mcp" }, tools: [{ name: "send_message" }] },
+    ];
+    sdk.query.mockImplementation(() => ({ close: sdk.close, mcpServerStatus: async () => status,
+      reloadPlugins: async () => ({ plugins: [
+        { name: "Docs", source: "docs@test" }, { name: "Chat", source: "chat@test" }, { name: "Guides", source: "guides@test" },
+      ], mcpServers: status }),
+    }));
+    const driver = createClaudeDriver({ settingSources: ["user"] });
+    const request = { accountId: "account-1", goal: "Read a document", execution: { workspaceId: null, cwd: fixture }, mateMcpServers: [] };
+    try {
+      expect(await driver.listMateIntegrations!()).toEqual([
+        expect.objectContaining({ id: "claude_code:docs@test", name: "Docs", status: "connected", tools: ["find_pages"] }),
+        expect.objectContaining({ id: "claude_code:chat@test", name: "Chat", status: "connected", tools: ["send_message"] }),
+        expect.objectContaining({ id: "claude_code:guides@test", name: "Guides", status: "noTools", tools: [] }),
+      ]);
+      expect(await driver.listMatePluginSkills!()).toEqual([{ integrationId: "claude_code:guides@test", skills: [
+        { name: "triage", path: fs.realpathSync(guide), description: "Sort incoming requests.", enabled: true },
+      ] }]);
+      expect(await driver.listMatePluginSkills!(["claude_code:disabled@test"])).toEqual([]);
+      const assigned = await driver.createSession({ ...request, runId: "plugin-mate", mateIntegrations: ["claude_code:docs@test"] });
+      const other = await driver.createSession({ ...request, runId: "other-mate" });
+      const revoked = await driver.resumeSession!({ ...request, runId: "plugin-mate", message: "After revocation", mateIntegrations: [] });
+      expect(assigned.session).toMatchObject({ options: { strictMcpConfig: true, mcpServers: { "plugin:Docs:docs": docs } } });
+      const settingsFile = (assigned.session as { options: { settings: string } }).options.settings;
+      expect(JSON.parse(fs.readFileSync(settingsFile, "utf8")).enabledPlugins).toEqual({ "guides@test": false, "disabled@test": false });
+      expect(Object.keys((assigned.session as any).options.mcpServers)).toEqual(["plugin:Docs:docs"]);
+      for (const unassigned of [other, revoked]) expect((unassigned.session as any).options.mcpServers).toEqual({});
+    } finally { await driver.shutdown?.(); }
+  });
+
+  it("exposes permission-checked Linear reads only on the assigned Mate", async () => {
+    vi.stubEnv("CLAUDE_CONFIG_DIR", fixture);
+    const installPath = path.join(fixture, "linear");
+    fs.mkdirSync(installPath);
+    fs.mkdirSync(path.join(fixture, "plugins"));
+    fs.writeFileSync(path.join(fixture, "plugins", "installed_plugins.json"), JSON.stringify({ plugins: {
+      "linear@claude-plugins-official": [{ installPath, scope: "user" }],
+    } }));
+    const nativeName = "plugin:linear:linear";
+    const linear = { type: "http", url: "https://mcp.linear.app/mcp" };
+    fs.writeFileSync(path.join(installPath, ".mcp.json"), JSON.stringify({ mcpServers: { linear } }));
+    sdk.createSdkMcpServer = vi.fn(({ name, tools }) => ({ type: "sdk", name, instance: { tools } }));
+    sdk.tool = vi.fn((name, _description, _shape, handler) => ({ name, handler }));
+    const call = vi.fn();
+    let getIssueReadOnly = true;
+    sdk.query.mockImplementation(({ options }) => ({
+      close: sdk.close,
+      initializationResult: sdk.initializationResult,
+      reloadPlugins: async () => ({ plugins: [{ name: "linear", source: "linear@claude-plugins-official" }], mcpServers: [] }),
+      mcpServerStatus: async () => [{ name: nativeName, status: "connected", tools: [
+        { name: "get_issue", annotations: { readOnly: getIssueReadOnly } },
+        { name: "list_projects", annotations: { readOnly: false } },
+        { name: "save_issue", annotations: { readOnly: false } },
+      ] }],
+      async request(request: { tool: string; arguments: Record<string, unknown> }) {
+        call(request);
+        expect(await options.canUseTool(request.tool, request.arguments)).toMatchObject({ behavior: "allow" });
+        expect(await options.canUseTool("mcp__plugin_linear_linear__save_issue", {})).toMatchObject({ behavior: "deny" });
+        return { response: { content: [{ type: "text", text: "Fixture issue" }] } };
+      },
+    }));
+    const driver = createClaudeDriver({ settingSources: [] });
+    const request = { accountId: "account-1", goal: "Read an issue", execution: { workspaceId: null, cwd: fixture }, mateMcpServers: [] };
+    try {
+      expect(await driver.listMateIntegrations!()).toContainEqual(expect.objectContaining({ id: "linear", status: "connected", readOnly: true, tools: ["get_issue"] }));
+      const assigned = await driver.createSession({ ...request, runId: "linear-mate", mateIntegrations: ["linear"] });
+      const other = await driver.createSession({ ...request, runId: "other-mate" });
+      const selected = (assigned.session as any).options.mcpServers;
+      expect(Object.keys(selected)).toContain("mains_linear");
+      expect(selected).not.toHaveProperty(nativeName);
+      expect((other.session as any).options.mcpServers).not.toHaveProperty("mains_linear");
+      const tools = selected.mains_linear.instance.tools;
+      expect(tools.map((tool: { name: string }) => tool.name)).toEqual(["get_issue"]);
+      getIssueReadOnly = false;
+      await expect(tools[0].handler({ id: "QA-42" })).resolves.toMatchObject({ isError: true });
+      getIssueReadOnly = true;
+      await expect(tools[0].handler({ id: "QA-42" })).resolves.toMatchObject({
+        content: [{ type: "text", text: "Fixture issue" }],
+      });
+      expect(call).toHaveBeenCalledExactlyOnceWith({ subtype: "mcp_call", tool: "mcp__plugin_linear_linear__get_issue",
+        arguments: { id: "QA-42" }, check_permissions: true, result_not_for_model: true });
+    } finally {
+      await driver.shutdown?.();
+    }
+  });
+
+  it("sends the prompt only after Claude confirms the Mate’s MCP scope", async () => {
+    vi.stubEnv("CLAUDE_CONFIG_DIR", fixture);
+    const github = { command: "github-fixture" };
+    const analytics = { command: "analytics-fixture" };
+    fs.writeFileSync(path.join(fixture, ".claude.json"), JSON.stringify({ mcpServers: { github, analytics } }));
+    fs.writeFileSync(path.join(fixture, ".mcp.json"), JSON.stringify({ mcpServers: { github: analytics } }));
+    let unexpectedServer = false;
+    const sent = vi.fn();
+    sdk.query.mockImplementation(({ prompt, options }) => ({
+      close: sdk.close,
+      async mcpServerStatus() {
+        const names = unexpectedServer ? ["github"] : Object.keys(options.mcpServers);
+        return names.map(name => ({ name, status: "connected" }));
+      },
+      async *[Symbol.asyncIterator]() {
+        const input = await prompt[Symbol.asyncIterator]().next();
+        if (input.done) throw new Error("Missing prompt after MCP verification");
+        sent();
+        yield { type: "result", subtype: "success", stop_reason: "end_turn", result: "Ready",
+          is_error: false, total_cost_usd: 0, num_turns: 1, duration_ms: 1, modelUsage: {}, permission_denials: [] };
+      },
+    }));
+    const driver = createClaudeDriver({ settingSources: ["user", "project"] });
+    const request = { accountId: "account-1", goal: "Review pull request", execution: { workspaceId: null, cwd: fixture } };
+    async function execute(prepared: Awaited<ReturnType<typeof driver.createSession>>) {
+      return driver.executePrompt(prepared.session, prepared.prompt, async () => {}, new AbortController().signal);
+    }
+    try {
+      expect(await driver.listMateMcpServers!()).toEqual(["github", "analytics"]);
+      const selected = await driver.createSession({ ...request, runId: "github-mate", mateMcpServers: ["github"] });
+      expect((await execute(selected)).status).toBe("succeeded");
+      const other = await driver.createSession({ ...request, runId: "other-mate", mateMcpServers: [] });
+      expect((await execute(other)).status).toBe("succeeded");
+      const resumed = await driver.resumeSession!({ ...request, runId: "github-mate", message: "Continue after revoking GitHub", mateMcpServers: [] });
+      expect((await execute(resumed)).status).toBe("succeeded");
+      const forked = await driver.forkSession!({ ...request, runId: "mate-fork", sourceRunId: "github-mate", message: "Fork", mateMcpServers: [] });
+      unexpectedServer = true;
+      await expect(execute(forked)).resolves.toMatchObject({ status: "failed", summary: expect.stringContaining("outside this Mate’s selection") });
+      expect(sent).toHaveBeenCalledTimes(3);
+      expect(sdk.query.mock.calls.map(([{ options }]) => options.strictMcpConfig)).toEqual([true, true, true, true]);
+      expect(sdk.query.mock.calls.map(([{ options }]) => options.mcpServers)).toEqual([{ github }, {}, {}, {}]);
+    } finally {
+      await driver.shutdown?.();
+    }
   });
 
   it.each([undefined, "0"])("opts model runs into native MCP tasks while preserving override %s", async (override) => {
@@ -319,6 +711,27 @@ esac
       expect(sdk.query.mock.calls[0][0].options.env.CLAUDE_CODE_STARTUP_FAILURE_RESULTS).toBe("1");
       await driver.shutdown?.();
     });
+
+  it.each([
+    ["sideload_flags_disabled", "managed settings block"],
+    ["resume_target_not_found", "could not find this conversation"],
+    ["consumer_terms_review_in_terminal", "Run claude in a terminal"],
+    ["consumer_terms_accept_on_web", "Accept them on claude.ai"],
+  ])("explains the %s startup failure", async (reason, explanation) => {
+    sdk.query.mockImplementation(({ options }) => ({ close: sdk.close, async *[Symbol.asyncIterator]() {
+      yield { type: "result", subtype: "error_during_execution", is_error: true,
+        startup_failure_reason: reason, errors: ["https://claude.ai/terms"], session_id: options.sessionId };
+    } }));
+    const driver = createClaudeDriver({ settingSources: [] });
+    const prepared = await driver.createSession({ runId: reason, accountId: "account-1", goal: "Start",
+      execution: { workspaceId: null, cwd: fixture } });
+    const result = await driver.executePrompt(prepared.session, prepared.prompt, () => {}, new AbortController().signal);
+    expect(result.status).toBe("failed");
+    expect(result.summary).toContain(explanation);
+    expect(result.summary).not.toContain(`(${reason})`);
+    expect(result.summary).toContain("https://claude.ai/terms");
+    await driver.shutdown?.();
+  });
 
   it.each(["ENOSPC", "EDQUOT"])("keeps the final answer and warns about %s after the last result", async (code) => {
     sdk.query.mockImplementation(({ options }) => ({ close: sdk.close, async *[Symbol.asyncIterator]() {
@@ -568,6 +981,7 @@ esac
     expect(await driver.generateText!("hello", { model: "sonnet" })).toBe("ok");
     for (const [{ options }] of sdk.query.mock.calls) {
       expect(options.pathToClaudeCodeExecutable).toBe(bundled);
+      expect(options.mcpServersDelivery).toBe("initialize");
       expect(options.env).toMatchObject({ DISABLE_TELEMETRY: "1", DISABLE_ERROR_REPORTING: "1" });
       expect(options.env).not.toHaveProperty("ANTHROPIC_API_KEY");
       expect(options.env).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
@@ -1235,6 +1649,22 @@ if (command === "plugin") {
     await Promise.all([first, resumed, second].map((acquired) => driver.cleanup?.(acquired.session)));
   });
 
+  it("turns Workflows on only for an ultracode chat", async () => {
+    const driver = createClaudeDriver({ settingSources: [] });
+    const request = { accountId: "account-1", model: "sonnet",
+      execution: { workspaceId: null, cwd: fixture }, goal: "hello" };
+    const ultracode = await driver.createSession({ ...request, runId: "ultracode-on",
+      configSnapshot: { thinkingMode: false, ultracode: true } });
+    const plain = await driver.createSession({ ...request, runId: "ultracode-off",
+      configSnapshot: { thinkingMode: true, ultracode: false } });
+    const settingsOf = (acquired: typeof plain) =>
+      JSON.parse(fs.readFileSync((acquired.session as { options: { settings: string } }).options.settings, "utf8"));
+    expect(settingsOf(ultracode)).toMatchObject({ ultracode: true, enableWorkflows: true });
+    expect(settingsOf(plain)).toMatchObject({ ultracode: false });
+    expect(settingsOf(plain)).not.toHaveProperty("enableWorkflows");
+    await Promise.all([ultracode, plain].map((acquired) => driver.cleanup?.(acquired.session)));
+  });
+
   it("refreshes Atlas system instructions on resume while keeping user prompts clean", async () => {
     const driver = createClaudeDriver({ settingSources: [] });
     const request = { runId: "atlas-chat", accountId: "account-1", execution: { workspaceId: null, cwd: fixture },
@@ -1311,6 +1741,37 @@ if (command === "plugin") {
     });
     expect(await driver.updateCli!()).toMatchObject({ success: true });
     expect(cliCalls()).toContain("update");
+  });
+
+  it("sends launch MCP servers over initialize only to a configured CLI that reads them", async () => {
+    const driver = createClaudeDriver({ binary: configured });
+    await driver.generateText!("hello");
+    expect(sdk.query.mock.calls.at(-1)![0].options).toMatchObject({
+      pathToClaudeCodeExecutable: configured, mcpServersDelivery: "argv",
+    });
+
+    // An in-place update replaces the file, so its version is read again.
+    fs.writeFileSync(configured, `#!/bin/sh
+printf '%s\\n' "$*" >> '${callsFile}'
+[ "$1" = --version ] && printf '2.1.334 (Claude Code)\\n'
+`, { mode: 0o755 });
+    fs.utimesSync(configured, new Date(), new Date(Date.now() + 60_000));
+    await driver.generateText!("hello");
+    expect(sdk.query.mock.calls.at(-1)![0].options.mcpServersDelivery).toBe("initialize");
+    await driver.generateText!("hello");
+    expect(cliCalls().split("\n").filter((line) => line === "--version")).toHaveLength(2);
+  });
+
+  it.each([
+    ["bundled", undefined, "initialize"],
+    ["configured", "2.1.326", "initialize"],
+    ["configured", "3.0.0", "initialize"],
+    ["configured", "2.1.325", "argv"],
+    ["configured", "1.9.999", "argv"],
+    ["configured", null, "argv"],
+    ["configured", "unknown", "argv"],
+  ] as const)("delivers launch MCP servers to a %s CLI at %s over %s", (source, version, delivery) => {
+    expect(claudeMcpServersDelivery(source, version)).toBe(delivery);
   });
 
   it("refreshes the catalogue when the selected executable changes", async () => {

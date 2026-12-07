@@ -75,6 +75,7 @@ interface RegisterRunParams {
 interface TurnCompletion {
   status: "succeeded" | "failed" | "canceled";
   error?: string;
+  providerTurnId?: string;
 }
 
 interface CodexRunSink {
@@ -794,6 +795,7 @@ export function createCodexRunCoordinator(
               resolvedStatus === "failed"
                 ? timeoutError ?? formatCodexError(turn?.error, "Turn failed")
                 : undefined,
+            providerTurnId: status === "completed" && resolvedStatus === "succeeded" ? sink.turnId : undefined,
           });
         } else if (method === "error") {
           const errorThreadId = requestThreadId(params);
@@ -928,6 +930,7 @@ export function createCodexRunCoordinator(
         status: result.status,
         summary: result.error,
         usage: eventMapper.flushUsage(session.runId),
+        ...(result.providerTurnId ? { providerTurnId: result.providerTurnId } : {}),
       };
     } catch (error) {
       const message = formatCodexError(error, error instanceof Error ? error.message : String(error));

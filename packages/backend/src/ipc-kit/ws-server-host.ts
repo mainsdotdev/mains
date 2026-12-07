@@ -11,7 +11,10 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
 import { createAuthFence } from "@mains/contracts/auth-lifecycle";
+import type { PairedDevicePlatform } from "@mains/contracts/backend";
+import { PROVIDER_IDS, type ProviderId } from "@mains/contracts/provider-ids";
 import {
+  WS_ANTIGRAVITY_SUBPROTOCOL,
   WS_SUBPROTOCOL,
   extractToken,
   parseProtocolHeader,
@@ -35,6 +38,7 @@ import {
 /** A device token the host accepted at the handshake. */
 export interface VerifiedDevice {
   deviceId: string;
+  platform?: PairedDevicePlatform;
   /** Channels the device may invoke; undefined = everything the owner token can. */
   channels?: ReadonlySet<string>;
   /** Mutations the device may issue, each only with a `commandId`. */
@@ -698,19 +702,22 @@ export function startWsHost(options: WsHostOptions): Promise<WsHost> {
 
   // Device identity survives from the handshake to the `connection` event via
   // the request object, which `ws` hands to both.
-  const authenticatedDevices = new WeakMap<IncomingMessage, VerifiedDevice>();
+  const authenticatedDevices = new WeakMap<IncomingMessage, VerifiedDevice & { hiddenProviderId?: ProviderId }>();
   const authenticatedRequests = new WeakMap<IncomingMessage, () => boolean>();
   const authenticatedWebSessions = new WeakMap<IncomingMessage, WebSessionLease>();
   const authorize = async (req: IncomingMessage): Promise<boolean> => {
     const raw = req.headers["sec-websocket-protocol"];
     const header = Array.isArray(raw) ? raw.join(",") : raw;
-    const presented = extractToken(parseProtocolHeader(header));
+    const protocols = parseProtocolHeader(header);
+    const presented = extractToken(protocols);
     if (tokensMatch(token, presented)) return true;
     if (presented && options.verifyDeviceToken) {
       const current = deviceAuth.observe();
       const device = await options.verifyDeviceToken(presented).catch(() => null);
       if (device && current(device.deviceId)) {
-        authenticatedDevices.set(req, device);
+        const hiddenProviderId = device.platform === "ios" && !protocols.includes(WS_ANTIGRAVITY_SUBPROTOCOL)
+          ? PROVIDER_IDS.antigravity : undefined;
+        authenticatedDevices.set(req, { ...device, hiddenProviderId });
         authenticatedRequests.set(req, () => current(device.deviceId));
         return true;
       }
@@ -782,6 +789,7 @@ export function startWsHost(options: WsHostOptions): Promise<WsHost> {
     const authorized = () => !closing && (authenticatedRequests.get(req)?.() ?? true);
     serveConnection(adaptSocket(socket, device, authorized), sink, {
       commandReceipts: options.commandReceipts,
+      hiddenProviderId: device?.hiddenProviderId,
       accepting: () => !closing && (authenticatedRequests.get(req)?.() ?? true),
       track,
     });

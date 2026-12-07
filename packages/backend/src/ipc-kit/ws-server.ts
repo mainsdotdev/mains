@@ -34,6 +34,7 @@ export interface WsConnection extends WsClientConnection {
 
 export interface ServeConnectionOptions {
   commandReceipts?: CommandReceiptStore;
+  hiddenProviderId?: IpcInvokeContext["hiddenProviderId"];
   accepting?: () => boolean;
   track?: (work: Promise<void>) => void;
 }
@@ -127,6 +128,7 @@ async function routeMessage(
   const ctx: IpcInvokeContext = conn.deviceId
     ? { clientId: conn.id, deviceId: conn.deviceId }
     : { clientId: conn.id };
+  if (conn.deviceId && options.hiddenProviderId) ctx.hiddenProviderId = options.hiddenProviderId;
   Object.defineProperty(ctx, "connectionSignal", { value: connectionSignal });
 
   const receipts = options.commandReceipts;

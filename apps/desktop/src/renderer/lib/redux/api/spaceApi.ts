@@ -85,7 +85,7 @@ export const spaceApi = baseApi.injectEndpoints({
         handler: CHANNELS.space.archive,
         args: [spaceId],
       }),
-      invalidatesTags: ["Spaces"],
+      invalidatesTags: ["Spaces", "AppSettings"],
     }),
 
     unarchiveSpace: builder.mutation<void, string>({

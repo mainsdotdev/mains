@@ -13,6 +13,7 @@ export const PROVIDER_IDS = {
   codex: "codex",
   cursor: "cursor",
   opencode: "opencode",
+  antigravity: "antigravity",
 } as const;
 
 export type ProviderId = (typeof PROVIDER_IDS)[keyof typeof PROVIDER_IDS];
@@ -20,7 +21,7 @@ export type ProviderId = (typeof PROVIDER_IDS)[keyof typeof PROVIDER_IDS];
 /**
  * Ordered tuple of all known provider IDs.
  * Order matters for some legacy callers (adapter factory iteration, settings
- * default selection); preserve copilot → claude → codex → cursor → opencode.
+ * default selection); preserve copilot → claude → codex → cursor → opencode, then appended providers.
  */
 export const SUPPORTED_PROVIDER_IDS = [
   PROVIDER_IDS.copilot,
@@ -28,6 +29,7 @@ export const SUPPORTED_PROVIDER_IDS = [
   PROVIDER_IDS.codex,
   PROVIDER_IDS.cursor,
   PROVIDER_IDS.opencode,
+  PROVIDER_IDS.antigravity,
 ] as const satisfies readonly ProviderId[];
 
 const PROVIDER_ID_SET: ReadonlySet<string> = new Set(SUPPORTED_PROVIDER_IDS);

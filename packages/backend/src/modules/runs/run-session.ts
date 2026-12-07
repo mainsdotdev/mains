@@ -791,7 +791,11 @@ export function createRunSession(ctx: RunSessionContext): RunSession {
 
       try {
         await turns.ready.catch(() => {});
+        const turnId = turns.id;
         await turns.finish(result.usage, result.status);
+        if (turnId !== null && result.status === "succeeded" && result.providerTurnId) {
+          await runsRepo.patchTurnMetadata(turnId, { providerTurnId: result.providerTurnId });
+        }
       } finally {
         await toolProjection.settle(result.status);
       }

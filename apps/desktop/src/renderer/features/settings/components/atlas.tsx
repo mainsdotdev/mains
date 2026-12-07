@@ -8,6 +8,7 @@ import { getTransport } from "@/lib/transport";
 import { getProviderVariantById } from "@/lib/provider-variants";
 import { atlasError } from "@/features/atlas/hooks/use-save-to-atlas";
 import { SettingsDivider, SettingsPageShell, SettingsRow, SettingsSection } from "./settings-layout";
+import { SETTINGS_SEARCH } from "../lib/settings-search";
 
 export default function AtlasSettings() {
   const account = useGetAccountQuery();
@@ -59,13 +60,13 @@ function AtlasSettingsForm({ accountId, initial }: { accountId: string; initial:
   return (
     <form aria-label="Atlas settings" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
       <SettingsSection title="Bookmarks">
-        <SettingsRow title="Automatic tagging"
+        <SettingsRow {...SETTINGS_SEARCH.atlas.autoTag}
           description="Use AI to add relevant tags and recognize the type of each new bookmark.">
           <Toggle aria-label="Automatically tag bookmarks" enabled={config.enabled} disabled={saving.isLoading}
             onChange={(enabled) => setConfig({ ...config, enabled })} />
         </SettingsRow>
         <SettingsDivider />
-        <SettingsRow title="Provider" description="Choose the provider Atlas uses to organize your bookmarks.">
+        <SettingsRow {...SETTINGS_SEARCH.atlas.provider} description="Choose the provider Atlas uses to organize your bookmarks.">
           <div className="w-full md:w-64">
             <Select aria-label="Atlas provider" value={config.providerId}
               options={enabledProviders.map((provider) => ({ value: provider.id, label: getProviderVariantById(provider.id)?.label ?? provider.displayName }))}
@@ -79,7 +80,7 @@ function AtlasSettingsForm({ accountId, initial }: { accountId: string; initial:
           <Button type="button" variant="ghost" onClick={() => void providers.refetch()}>Retry providers</Button>
         </div>}
         <SettingsDivider />
-        <SettingsRow title="Model" description="A small, economical model is enough. This is independent of your chat model.">
+        <SettingsRow {...SETTINGS_SEARCH.atlas.model} description="A small, economical model is enough. This is independent of your chat model.">
           <div className="w-full md:w-64">
             <Select aria-label="Atlas model" value={config.model} options={modelOptions}
               placeholder={models.isFetching ? "Loading models…" : "Choose a model"}

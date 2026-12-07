@@ -2,12 +2,9 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_APP_THEME_SETTINGS } from "@/lib/app-themes";
 import type { Space } from "@/lib/redux/api/spaceApi";
 import type { Provider } from "@/lib/redux/api/providersApi";
-import type { AppSettings } from "@/lib/redux/api/appSettingsApi";
 import {
   chooseOnboardingPreset,
-  initialProvider,
   onboardingProviders,
-  onboardingSettingsPatch,
 } from "./onboarding-state";
 
 const spaces = [
@@ -26,10 +23,17 @@ const spaces = [
     isArchived: false,
   },
   {
-    id: "archived",
+    id: "cursor",
     providerId: "cursor",
     mode: "developer",
     sortOrder: 2,
+    isArchived: true,
+  },
+  {
+    id: "archived",
+    providerId: "opencode",
+    mode: "developer",
+    sortOrder: 3,
     isArchived: true,
   },
 ] as Space[];
@@ -37,24 +41,21 @@ const providers = [
   { id: "claude_code", kind: "agent_runtime", isEnabled: true },
   { id: "codex", kind: "agent_runtime", isEnabled: true },
   { id: "cursor", kind: "agent_runtime", isEnabled: true },
+  { id: "opencode", kind: "agent_runtime", isEnabled: true },
 ] as Provider[];
-const detected = { claude: true, codex: true, cursor: true, copilot: false, opencode: false };
+const detected = { claude: true, codex: true, cursor: true, copilot: false, opencode: true };
 
 describe("onboarding choices", () => {
-  it("offers only detected, enabled providers with a visible space and prefers the current one", () => {
+  it("offers detected, enabled providers with a visible or restorable seeded space", () => {
     const options = onboardingProviders(providers, spaces, detected, "codex");
-    expect(initialProvider(options, "codex")).toBe("codex");
     expect(
       options
         .filter((option) => option.available)
         .map((option) => option.variant),
-    ).toEqual(["claude", "codex"]);
+    ).toEqual(["claude", "codex", "cursor"]);
     expect(
-      initialProvider(
-        onboardingProviders(providers, spaces, undefined, "codex"),
-        "codex",
-      ),
-    ).toBeNull();
+      onboardingProviders(providers, spaces, undefined, "codex").some((option) => option.available),
+    ).toBe(false);
     expect(spaces[2].isArchived).toBe(true);
   });
 
@@ -77,39 +78,6 @@ describe("onboarding choices", () => {
         "codex",
       ).some((option) => option.available),
     ).toBe(false);
-  });
-
-  it("writes the three backend preferences together, preserving the current space when skipped", () => {
-    const settings = { activeSpaceId: "claude" } as AppSettings;
-    const preferences = { enableWorktrees: false, notifyOnRunComplete: true };
-    const codex = onboardingProviders(
-      providers,
-      spaces,
-      detected,
-      "claude",
-    ).find((option) => option.variant === "codex")!;
-    expect(
-      onboardingSettingsPatch(settings, spaces, codex, preferences),
-    ).toEqual({ activeSpaceId: "codex", ...preferences });
-    expect(
-      onboardingSettingsPatch(settings, spaces, null, preferences),
-    ).toEqual({ activeSpaceId: "claude", ...preferences });
-    expect(() =>
-      onboardingSettingsPatch(
-        settings,
-        spaces,
-        { ...codex, available: false },
-        preferences,
-      ),
-    ).toThrow("Choose an available provider");
-    expect(
-      onboardingSettingsPatch(
-        { activeSpaceId: "archived" } as AppSettings,
-        spaces,
-        null,
-        preferences,
-      ).activeSpaceId,
-    ).toBe("claude");
   });
 
   it("applies a preset to its supported modes without losing the other appearance", () => {

@@ -149,6 +149,7 @@ export function createWorkRunAdapter(driver: ProviderDriver): WorkRunAdapter {
         stopReason: outcome.stopReason,
         artifacts: collected,
         usage: outcome.usage,
+        ...(outcome.status === "succeeded" && outcome.providerTurnId ? { providerTurnId: outcome.providerTurnId } : {}),
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -218,6 +219,7 @@ export function createWorkRunAdapter(driver: ProviderDriver): WorkRunAdapter {
 
   if (driver.steerRun) adapter.steerRun = driver.steerRun.bind(driver);
   if (driver.getInputStatus) adapter.getInputStatus = driver.getInputStatus.bind(driver);
+  if (driver.suggestFollowUp) adapter.suggestFollowUp = driver.suggestFollowUp.bind(driver);
   if (driver.startRealtime) adapter.startRealtime = driver.startRealtime.bind(driver);
   if (driver.stopRealtime) adapter.stopRealtime = driver.stopRealtime.bind(driver);
 
@@ -247,6 +249,8 @@ export function createWorkRunAdapter(driver: ProviderDriver): WorkRunAdapter {
   if (driver.getRateLimits)
     adapter.getRateLimits = driver.getRateLimits.bind(driver);
   if (driver.getCodexPermissions) adapter.getCodexPermissions = driver.getCodexPermissions.bind(driver);
+  if (driver.listCodexHooks) adapter.listCodexHooks = driver.listCodexHooks.bind(driver);
+  if (driver.setCodexHookEnabled) adapter.setCodexHookEnabled = driver.setCodexHookEnabled.bind(driver);
   if (driver.getCodexMemorySettings)
     adapter.getCodexMemorySettings = driver.getCodexMemorySettings.bind(driver);
   if (driver.setCodexMemorySetting)
@@ -255,6 +259,8 @@ export function createWorkRunAdapter(driver: ProviderDriver): WorkRunAdapter {
     adapter.resetCodexMemories = driver.resetCodexMemories.bind(driver);
   if (driver.listRealtimeVoices)
     adapter.listRealtimeVoices = driver.listRealtimeVoices.bind(driver);
+  if (driver.selectRealtimeVoice)
+    adapter.selectRealtimeVoice = driver.selectRealtimeVoice.bind(driver);
   if (driver.consumeRateLimitResetCredit)
     adapter.consumeRateLimitResetCredit =
       driver.consumeRateLimitResetCredit.bind(driver);
@@ -278,6 +284,12 @@ export function createWorkRunAdapter(driver: ProviderDriver): WorkRunAdapter {
     adapter.updatePlugin = driver.updatePlugin.bind(driver);
   if (driver.listConnectors)
     adapter.listConnectors = driver.listConnectors.bind(driver);
+  if (driver.listMateMcpServers)
+    adapter.listMateMcpServers = driver.listMateMcpServers.bind(driver);
+  if (driver.listMateIntegrations)
+    adapter.listMateIntegrations = driver.listMateIntegrations.bind(driver);
+  if (driver.listMatePluginSkills)
+    adapter.listMatePluginSkills = driver.listMatePluginSkills.bind(driver);
   if (driver.startConnectorOAuth)
     adapter.startConnectorOAuth = driver.startConnectorOAuth.bind(driver);
   if (driver.readMobileHomeCards)

@@ -16,6 +16,8 @@ import {
   setFontFamily,
   setGlassEffects,
   setInterfaceFontSize,
+  setTabStyle,
+  type TabStyle,
 } from "@/lib/redux/slices/appSettingsSlice";
 import {
   CODE_FONT_OPTIONS,
@@ -52,12 +54,14 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settings-layout";
+import { SETTINGS_SEARCH } from "../lib/settings-search";
 import { ThemePicker, ThemeSelect, type ThemeValue } from "./theme-picker";
 import { ThemePresetStrip, type ThemePresetOption } from "./theme-preset-strip";
 import { ColorField } from "./color-field";
 import { AppIconPicker } from "./app-icon-picker";
 
 const ALL_PROVIDERS = "all";
+const search = SETTINGS_SEARCH.appearance;
 /** The "Default (…)" entry of a provider scope: follow the default. */
 const INHERIT = "inherit";
 
@@ -73,7 +77,11 @@ const APPEARANCE_TABS: { value: ThemeAppearance; label: string }[] = [
 const APPEARANCE_TABS_ID = "appearance-colors-tabs";
 const APPEARANCE_PANEL_ID = "appearance-colors-panel";
 const COLORS_TAB_LIST_CLASS = "bg-primary-50 dark:bg-primary/6";
-const COLORS_TAB_INDICATOR_CLASS = "bg-primary-200 dark:bg-primary/14";
+const COLORS_TAB_INDICATOR_CLASS = "bg-primary-200/50 dark:bg-primary/14";
+const TAB_STYLE_OPTIONS: { value: TabStyle; label: string }[] = [
+  { value: "rectangular", label: "Rectangular" },
+  { value: "rounded", label: "Rounded" },
+];
 
 /** A small reset beside a field that holds an edit. */
 function ResetButton({ label, onClick }: { label: string; onClick: () => void }) {
@@ -154,7 +162,7 @@ function AppearanceCard({
 
   return (
     <SettingsSection
-      title="Colors"
+      {...search.colors}
       titleActions={scopePicker}
       actions={
         <SegmentedTabs
@@ -198,7 +206,7 @@ function AppearanceCard({
 
         <SettingsDivider />
         <SettingsRow
-          title="Accent"
+          {...search.accent}
           description="Buttons, links and focus"
         >
           <div className="flex items-center gap-2">
@@ -227,7 +235,7 @@ function AppearanceCard({
           <Fragment key={key}>
             <SettingsDivider />
             <SettingsRow
-              title={key === "background" ? "Background" : "Foreground"}
+              {...search[key]}
               description={
                 key === "background"
                   ? "The content surface; the frame and panels derive from it"
@@ -253,7 +261,7 @@ function AppearanceCard({
 
         <SettingsDivider />
         <SettingsRow
-          title="Contrast"
+          {...search.contrast}
           description="Pulls secondary text toward the foreground; surfaces stay put"
         >
           <div className="flex items-center gap-2">
@@ -276,7 +284,7 @@ function AppearanceCard({
 
         <SettingsDivider />
         <SettingsRow
-          title="Translucent sidebar"
+          {...search.translucentSidebar}
           description="Let the desktop show through the frame around the content"
         >
           <Toggle
@@ -371,12 +379,12 @@ function CodeFontSizeSlider() {
 /**
  * Settings › Appearance: the colour mode, the app theme per appearance —
  * for every provider, or one provider's own (`lib/app-themes.ts`) — and the
- * fonts, which are app-wide: a font that changed with the active provider
- * would reflow the layout on every switch.
+ * app-wide tab style and fonts.
  */
 export default function AppearanceSettings() {
   const dispatch = useAppDispatch();
   const glassEffects = useAppSelector((s) => s.appSettings.glassEffects === true);
+  const tabStyle = useAppSelector((s) => s.appSettings.tabStyle);
   const isMobile = useIsMobile();
   const { dockIcon } = useCapabilities();
   const { spaces } = useActiveSpace();
@@ -413,7 +421,7 @@ export default function AppearanceSettings() {
   return (
     <SettingsPageShell title="Appearance">
       <SettingsSection title="Theme">
-        <SettingsRow title="Mode" description="Choose your preferred color mode">
+        <SettingsRow {...search.mode} description="Choose your preferred color mode">
           {isMobile ? (
             <ThemeSelect onChange={handleModeChange} />
           ) : (
@@ -422,10 +430,20 @@ export default function AppearanceSettings() {
         </SettingsRow>
         {GLASS_EFFECTS_AVAILABLE && <>
           <SettingsDivider />
-          <SettingsRow title="Glass effects" description="Adds highlights and background blur to interface surfaces">
+          <SettingsRow {...search.glassEffects} description="Adds highlights and background blur to interface surfaces">
             <Toggle enabled={glassEffects} aria-label="Glass effects" onChange={(enabled) => dispatch(setGlassEffects(enabled))} />
           </SettingsRow>
         </>}
+        <SettingsDivider />
+        <SettingsRow {...search.tabStyle}>
+          <SegmentedTabs
+            semantics="radiogroup"
+            aria-label="Tab style"
+            value={tabStyle}
+            options={TAB_STYLE_OPTIONS}
+            onChange={(style) => dispatch(setTabStyle(style))}
+          />
+        </SettingsRow>
       </SettingsSection>
 
       <AppearanceCard
@@ -456,26 +474,26 @@ export default function AppearanceSettings() {
       />
 
       <SettingsSection title="Fonts">
-        <SettingsRow title="UI font" description="Menus, labels, and messages">
+        <SettingsRow {...search.uiFont} description="Menus, labels, and messages">
           <FontFamilySelect target="ui" />
         </SettingsRow>
         <SettingsDivider />
         <SettingsRow
-          title="Code font"
+          {...search.codeFont}
           description="Diffs, file previews, code blocks, and the terminal"
         >
           <FontFamilySelect target="code" />
         </SettingsRow>
         <SettingsDivider />
         <SettingsRow
-          title="Interface Size"
+          {...search.interfaceSize}
           description="Scales the whole interface — text, spacing, and controls"
         >
           <InterfaceFontSizeSlider />
         </SettingsRow>
         <SettingsDivider />
         <SettingsRow
-          title="Code Size"
+          {...search.codeSize}
           description="Size of diffs, file previews, and code blocks"
         >
           <CodeFontSizeSlider />

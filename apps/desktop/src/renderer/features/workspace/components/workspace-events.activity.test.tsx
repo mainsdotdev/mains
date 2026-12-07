@@ -9,6 +9,7 @@ import { ok } from "@mains/contracts/service-response";
 import { baseApi } from "@/lib/redux/api/baseApi";
 import { resetTransport, setTransport } from "@/lib/transport";
 import type { Run, RunEvent } from "../types";
+import type { FollowUpAnchor } from "./follow-up-suggestion";
 import { WorkspaceEvents } from "./workspace-events";
 
 const settings = vi.hoisted(() => ({ showToolCalls: true, showTurnChanges: false }));
@@ -44,6 +45,48 @@ const image: RunEvent = { id: "view", type: "tool_call", content: "ImageView:", 
 } };
 const props = { runs: [run], activeTab: run.id, currentEvents: [prompt, read, command], currentWorkspace: null,
   eventsEndRef: createRef<HTMLDivElement>() as RefObject<HTMLDivElement>, issueTabs: [], variant: "codex" as const };
+
+it("mounts the follow-up anchor after the latest reply inside the scrolling transcript", () => {
+  const reply: RunEvent = { id: "reply", type: "artifact", content: "The tests are configured.", timestamp: new Date(4000),
+    metadata: { kind: "report", messagePhase: "final_answer" } };
+  const finished: Run = { ...run, status: "succeeded" };
+  const onFollowUpAnchorChange = vi.fn<(anchor: FollowUpAnchor | null) => void>();
+  const view = render(<WorkspaceEvents {...props} runs={[finished]} currentEvents={[prompt, read, reply]} onFollowUpAnchorChange={onFollowUpAnchorChange} />);
+  const anchor = onFollowUpAnchorChange.mock.lastCall![0]!;
+  const lastReply = view.getByText(reply.content);
+  expect(anchor.runId).toBe(run.id);
+  expect(anchor.element.closest("[data-transcript-list]")).toBe(lastReply.closest("[data-transcript-list]"));
+  expect(lastReply.compareDocumentPosition(anchor.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  view.rerender(<WorkspaceEvents {...props} runs={[finished]} currentEvents={[prompt]} onFollowUpAnchorChange={onFollowUpAnchorChange} />);
+  expect(onFollowUpAnchorChange).toHaveBeenLastCalledWith(null);
+});
+
+it("anchors Claude's stored suggestion after the reply until the next user message", () => {
+  const finished: Run = { ...run, providerId: "claude_code", status: "succeeded" };
+  const reply: RunEvent = { id: "reply", type: "artifact", content: "The tests are configured.", timestamp: new Date(4000),
+    metadata: { kind: "report" } };
+  const suggestion: RunEvent = { id: "suggestion", type: "artifact", content: "Run the unit tests for this package.", timestamp: new Date(5000),
+    metadata: { kind: "prompt_suggestion", label: "Run the unit tests" } };
+  const eventProps = { ...props, runs: [finished], currentEvents: [prompt, read, reply, suggestion], variant: "claude" as const };
+  const onFollowUpAnchorChange = vi.fn<(anchor: FollowUpAnchor | null) => void>();
+  const onSuggestionSelect = vi.fn();
+  const view = render(<WorkspaceEvents {...eventProps} onSuggestionSelect={onSuggestionSelect} />);
+  const bubble = view.getByRole("button", { name: "Run the unit tests" });
+  expect(bubble.classList.contains("[--user-bubble-tint:var(--color-claude)]")).toBe(true);
+
+  view.rerender(<WorkspaceEvents {...eventProps} onSuggestionSelect={onSuggestionSelect} onFollowUpAnchorChange={onFollowUpAnchorChange} />);
+  const anchor = onFollowUpAnchorChange.mock.lastCall![0]!;
+  expect(anchor.runId).toBe(finished.id);
+  expect(anchor.suggestions).toEqual([{ prompt: suggestion.content, label: suggestion.metadata?.label }]);
+  expect(view.getByText(reply.content).compareDocumentPosition(anchor.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(view.queryByRole("button", { name: "Run the unit tests" })).toBeNull();
+
+  const nextPrompt = { ...prompt, id: "next-prompt", content: "Check a different package.", timestamp: new Date(6000) };
+  view.rerender(<WorkspaceEvents {...eventProps} currentEvents={[...eventProps.currentEvents, nextPrompt]}
+    onSuggestionSelect={onSuggestionSelect} onFollowUpAnchorChange={onFollowUpAnchorChange} />);
+  expect(onFollowUpAnchorChange).toHaveBeenLastCalledWith(null);
+});
 
 it("labels the handoff with the source provider and opens that chat", async () => {
   const source: Run = { ...run, id: "source-run", providerId: "claude_code", status: "succeeded" };

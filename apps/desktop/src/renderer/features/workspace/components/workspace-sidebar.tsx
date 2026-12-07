@@ -51,7 +51,7 @@ export function WorkspaceSidebar() {
   const openDiffInEditor = useOpenDiffInEditor();
 
   // Get workspace data from the selected workspace ID
-  const { data: workspace } = useGetWorkspaceQuery(workspaceId || "", {
+  const { currentData: workspace } = useGetWorkspaceQuery(workspaceId || "", {
     skip: !workspaceId,
   });
 

@@ -1,4 +1,4 @@
-import { Archive, Close, Option, Edit, OpenWith } from "@/components/ui/icons";
+import { Archive, Close, Option, Edit, OpenWith, Pin, PinFilled } from "@/components/ui/icons";
 import type { Run } from "../types";
 import { cn } from "@/lib/cn";
 import { PROVIDER_VARIANTS, type ProviderVariant } from "@/lib/provider-variants";
@@ -20,6 +20,7 @@ interface RunTabProps {
   isFirst?: boolean;
   onClick: () => void;
   onClose: () => void;
+  onTogglePin?: () => void;
   onArchive?: () => void;
   onRename: (newTitle: string) => void;
   title: string;
@@ -31,7 +32,7 @@ function VariantIcon({ variant }: { variant: string; isActive: boolean }) {
 
   const descriptor = PROVIDER_VARIANTS[variant as ProviderVariant];
   if (!descriptor) return null;
-  const Icon = descriptor.icon;
+  const Icon = descriptor.accentIcon ?? descriptor.icon;
   return <Icon className={cn("size-4", descriptor.accentClassName)} />;
 }
 
@@ -49,12 +50,14 @@ export function TabIcon({ run, variant, isActive, live }: { run: Pick<Run, "stat
   );
 }
 
-export function RunTab({ run, isActive, isFirst, onClick, onClose, onArchive, onRename, title, variant = "copilot" }: RunTabProps) {
+export function RunTab({ run, isActive, isFirst, onClick, onClose, onTogglePin, onArchive, onRename, title, variant = "copilot" }: RunTabProps) {
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [isHandoffOpen, setIsHandoffOpen] = useState(false);
   const closeHandoff = useCallback(() => setIsHandoffOpen(false), []);
   const canHandoff = run.mode === "developer" && !!run.workspaceId && !run.isReplica;
-  const menuWidth = canHandoff ? 220 : 140;
+  const isPinned = run.pinnedAt != null;
+  const isLive = run.status === "running" || run.status === "queued";
+  const menuWidth = 140;
   const [isRenaming, setIsRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const [dropdownPosition, setDropdownPosition] = useState({ x: 0, y: 0 });
@@ -121,11 +124,11 @@ export function RunTab({ run, isActive, isFirst, onClick, onClose, onArchive, on
       onKeyDown={handleRenameKeyDown}
       onClick={(e) => e.stopPropagation()}
       aria-label="Run title"
-      className="text-xs font-medium text-primary-900 dark:text-primary-100 bg-transparent outline-none border-b border-primary-400 dark:border-primary-600 w-full"
+      className="font-medium text-primary-900 dark:text-primary-100 bg-transparent outline-none border-b border-primary-400 dark:border-primary-600 w-full"
       maxLength={50}
     />
   ) : (
-    <AnimatedTitle title={title} className="text-xs font-medium tracking-tight text-primary-900 dark:text-primary-100 hover:text-primary-900 dark:hover:text-primary-100 truncate flex-1" />
+    <AnimatedTitle title={title} className="font-medium tracking-tight text-primary-900 dark:text-primary-100 hover:text-primary-900 dark:hover:text-primary-100 truncate flex-1" />
   );
 
   return (
@@ -136,7 +139,12 @@ export function RunTab({ run, isActive, isFirst, onClick, onClose, onArchive, on
         onClick={onClick}
         onClose={handleOptionsClick}
         closeLabel="Chat options"
-        icon={<TabIcon run={run} variant={variant} isActive={isActive} />}
+        icon={isPinned ? (
+          <span className="relative" role="img" aria-label={isLive ? "Pinned chat in progress" : "Pinned chat"}>
+            <PinFilled className="size-3.5" aria-hidden="true" />
+            {isLive && <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-accent motion-safe:animate-pulse" aria-hidden="true" />}
+          </span>
+        ) : <TabIcon run={run} variant={variant} isActive={isActive} />}
         label={label}
         tooltip={isRenaming ? undefined : run.title || run.goal || title}
         closeIcon={<Option className="size-3.5 text-primary-900 dark:text-primary-100 hover:text-primary-900 dark:hover:text-primary-100" />}
@@ -157,12 +165,19 @@ export function RunTab({ run, isActive, isFirst, onClick, onClose, onArchive, on
           <Edit className="size-3.5" />
           <span>Rename</span>
         </DropdownMenuItem>
-        {canHandoff && <DropdownMenuItem disabled={run.status === "running" || run.status === "queued"} onClick={() => {
+        {onTogglePin && <DropdownMenuItem onClick={() => {
+          setIsDropdownOpen(false);
+          onTogglePin();
+        }}>
+          {isPinned ? <PinFilled className="size-3.5" /> : <Pin className="size-3.5" />}
+          <span>{isPinned ? "Unpin" : "Pin"}</span>
+        </DropdownMenuItem>}
+        {canHandoff && <DropdownMenuItem disabled={isLive} onClick={() => {
           setIsDropdownOpen(false);
           setIsHandoffOpen(true);
         }}>
           <OpenWith className="size-3.5" />
-          <span>Continue with another agent</span>
+          <span>Handoff</span>
         </DropdownMenuItem>}
         <DropdownMenuItem onClick={handleArchive}>
           <Archive className="size-3.5" />

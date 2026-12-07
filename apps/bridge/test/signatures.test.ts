@@ -1,3 +1,7 @@
+import { fixtureAccountKey } from "./record-signing.mjs";
+import { createBridgeRotation } from "../../../packages/backend/src/modules/bridge/bridge.epochs";
+import { verifyBridgeSignature } from "../../../packages/backend/src/modules/bridge/bridge.membership";
+import { verifyBridgeMembershipLog } from "@mains/contracts/bridge-membership";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import WebSocket from "ws";
@@ -111,7 +115,10 @@ describe("Bridge publication signature admission", () => {
     const b = await client(account, "B"), head = await hub.admit(account, "C"), token = await hub.token(account, "A");
     const written = [record(account), record(account, "delete")].map((value) => { value.header.origin = "B"; delete value.auth; return signFixture(value, account, "B"); });
     await b(written);
-    const remove = (fence: ReturnType<typeof fixtureFence>) => fixtureMembershipEntry(account, head, "remove", { backendId: "B", account: fence.account }, "A");
+    const reply = await fetch(new URL("/v1/membership", hub.url), { headers: { Authorization: "Bearer " + token } });
+    const { entries } = await reply.json() as { entries: unknown[] };
+    const rotation = createBridgeRotation(await verifyBridgeMembershipLog(entries, verifyBridgeSignature), { removedBackendId: "B" }, fixtureAccountKey(account));
+    const remove = (fence: ReturnType<typeof fixtureFence>) => fixtureMembershipEntry(account, head, "remove", { backendId: "B", account: fence.account, rotation }, "A");
     const post = (entry: unknown) => fetch(new URL("/v1/membership", hub.url), { method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ entry }) });
     // The hub derives the list from what B stored: a fence that omits a record must be read again.

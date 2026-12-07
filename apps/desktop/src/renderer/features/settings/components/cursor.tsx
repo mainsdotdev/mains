@@ -1,5 +1,6 @@
 import { Select, Text } from "@/components/ui";
 import { SettingsSection, SettingsRow } from "./settings-layout";
+import { SETTINGS_SEARCH } from "../lib/settings-search";
 import {
   ProviderAccountSection,
   ProviderCliSection,
@@ -20,7 +21,7 @@ export default function CursorSettings(
     error,
     config,
     updateConfig,
-  } = useProviderSettings<CursorAdapterConfig>(PROVIDER_IDS.cursor, "cursor");
+  } = useProviderSettings<CursorAdapterConfig>(PROVIDER_IDS.cursor);
   const mode = config.mode ?? "agent";
 
   const { data: accountInfo, isLoading: isLoadingAccount } =
@@ -71,7 +72,7 @@ export default function CursorSettings(
       </ProviderCliSection>
 
       <SettingsSection title="Configuration">
-        <SettingsRow title="Mode" description="How Cursor operates during runs">
+        <SettingsRow {...SETTINGS_SEARCH.cursor.mode} description="How Cursor operates during runs">
           <Select
             value={mode}
             aria-label="Cursor mode"

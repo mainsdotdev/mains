@@ -85,6 +85,13 @@ func mateChatProfileAcceptsUndefinedApprovalOverrides(provider: String) throws {
     #expect(Set(groups.flatMap(\.models).map(\.id)) == Set(models.map(\.id)))
 }
 
+@Test func geminiComposerDefaultsToAutoAndPreservesAsk() {
+    let provider = "antigravity"
+    #expect(ComposerSettings.defaults(provider: provider, model: "", config: [:]).permission(provider: provider) == "auto")
+    let ask = ComposerSettings.defaults(provider: provider, model: "", config: ["mode": .string("default")])
+    #expect(ask.permission(provider: provider) == "default")
+}
+
 @Test func claudeModelLabelsMatchDesktopCatalogueFormats() throws {
     let cases: [(String, String, String?, String)] = [
         ("fable", "Fable", "Fable 5.2 · Best for complex work", "Fable 5.2"),
@@ -104,6 +111,29 @@ func mateChatProfileAcceptsUndefinedApprovalOverrides(provider: String) throws {
         settings.select(model, provider: "claude_code")
         #expect(settings.model == id)
     }
+}
+
+@Test func homeCardModelsPreferTheAvailableFamiliesForEachProvider() throws {
+    func model(_ id: String, _ label: String) throws -> ModelChoice {
+        try JSONValue.object(["id": .string(id), "displayName": .string(label)]).decode(ModelChoice.self)
+    }
+    let opus = try model("opus[1m]", "Opus 5.5")
+    let fable = try model("claude-fable-5-2[1m]", "Fable 5.2")
+    let sonnet = try model("claude-sonnet-5-5[1m]", "Sonnet 5.5")
+    let haiku = try model("custom-small-model", "Claude Haiku 5.5")
+    let catalog = [opus, sonnet, fable, haiku]
+    #expect(HomeCardProvider.claude.generationModels(from: catalog) == [sonnet, haiku])
+    #expect(HomeCardProvider.claude.generationModels(from: [opus, haiku, fable]) == [haiku])
+    #expect(HomeCardProvider.claude.generationModels(from: [fable, opus]) == [fable, opus])
+    #expect(HomeCardProvider.codex.generationModels(from: catalog) == catalog)
+
+    let sol = try model("gpt-5.6-sol", "GPT-5.6-Sol")
+    let mini = try model("gpt-5.4-mini", "GPT-5.4-Mini")
+    let luna = try model("gpt-5.6-luna", "GPT-5.6-Luna")
+    let terra = try model("catalogue-model", "GPT 5.6 Terra")
+    #expect(HomeCardProvider.codex.generationModels(from: [sol, terra, mini, luna]) == [terra, luna])
+    #expect(HomeCardProvider.codex.generationModels(from: [sol, luna, mini]) == [luna])
+    #expect(HomeCardProvider.codex.generationModels(from: [sol, mini]) == [sol, mini])
 }
 
 @Test func pairingLinkPreservesEncodedEndpointsAndAcceptsVariants() throws {
@@ -227,11 +257,14 @@ func delta(_ text: String, id: String = "answer-1") -> JSONValue {
     let descriptor = BackendDescriptor(backendId: "my-computer", name: "My Mac", appVersion: "1.0", protocolVersion: 1,
                                        capabilities: [], serverTime: "2026-11-10T10:00:00Z")
     storage.pairing = PairedBackend(descriptor: descriptor, endpoints: [URL(string: "https://mac.example")!], deviceId: "phone", deviceToken: "secret")
-    storage.grantConsent(backendID: "my-computer", providerID: "codex")
+    storage.consents.insert(Data(#"["my-computer","codex"]"#.utf8).base64EncodedString())
     storage.grantConsent(backendID: "my-computer", providerID: "claude_code")
     storage.grantConsent(backendID: "other-computer", providerID: "codex")
+    storage.grantConsent(backendID: "other-computer", providerID: "codex", scope: .microphoneAudio)
     let session = BackendSession(storage: storage)
     await session.restore()
+    #expect(!session.hasConsent(providerID: "codex", scope: .microphoneAudio))
+    session.grantConsent(providerID: "codex", backendID: "my-computer", scope: .microphoneAudio)
     session.revokeConsent(providerID: "codex", backendID: "other-computer")
     session.revokeAllConsents(backendID: "other-computer")
     #expect(session.hasConsent(providerID: "codex"))
@@ -242,9 +275,12 @@ func delta(_ text: String, id: String = "answer-1") -> JSONValue {
     let restored = BackendSession(storage: storage)
     await restored.restore()
     #expect(!restored.hasConsent(providerID: "codex"))
+    #expect(restored.hasConsent(providerID: "codex", scope: .microphoneAudio))
     restored.revokeAllConsents(backendID: "my-computer")
     #expect(!restored.hasConsent(providerID: "claude_code"))
+    #expect(!restored.hasConsent(providerID: "codex", scope: .microphoneAudio))
     #expect(storage.hasConsent(backendID: "other-computer", providerID: "codex"))
+    #expect(storage.hasConsent(backendID: "other-computer", providerID: "codex", scope: .microphoneAudio))
     restored.grantConsent(providerID: "codex", backendID: "my-computer")
     #expect(restored.hasConsent(providerID: "codex"))
 }

@@ -40,6 +40,26 @@ it("offers retry after a failed request", async () => {
   expect(screen.getByText("Loaded: RECOVERED")).toBeTruthy();
 });
 
+const registrationResult = '{"artifactId":42,"name":"Stillwater"}';
+
+it.each([
+  { toolName: "RegisterApp", output: [{ type: "inputText", text: registrationResult }] },
+  { toolName: "mcp__mains__RegisterApp", output: { content: [{ type: "text", text: registrationResult }] } },
+])("expands $toolName with the common input and output panel", ({ toolName, output }) => {
+  const input = { name: "Stillwater", entry: "stillwater.html" };
+  render(<ToolCallItem isCompact={false} event={{ ...event, content: `${toolName}: Stillwater`,
+    metadata: { ...event.metadata, toolName, input, output } }} />);
+
+  const toggle = screen.getByRole("button", { name: /^RegisterApp\s*Stillwater$/ });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByText("Input")).toBeNull();
+  expect(screen.queryByText("Output")).toBeNull();
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByText("Input").nextElementSibling?.textContent).toBe(JSON.stringify(input, null, 2));
+  expect(screen.getByText("Output").nextElementSibling?.textContent).toBe(registrationResult);
+});
+
 it("keeps the Mate tool row while its full result loads", async () => {
   const assignment = { title: "Check TestFlight", prompt: "Check the release", status: "completed" };
   getOutput.mockResolvedValue({ success: true, data: { output: JSON.stringify(assignment) } });

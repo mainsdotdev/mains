@@ -1,5 +1,22 @@
-import type { ReactNode } from "react";
+import { createContext, useCallback, useContext, type ReactNode } from "react";
 import { Body, Caption, Heading3, Muted } from "@/components/ui";
+
+export const SettingsSearchTarget = createContext<{ id: string; navigationKey: string } | null>(null);
+
+const searchFocusClass = "scroll-mt-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+
+function useSearchTarget(searchId?: string, title?: string) {
+  const target = useContext(SettingsSearchTarget);
+  const ref = useCallback((element: HTMLDivElement | null) => {
+    if (element && target?.id === searchId) {
+      element.focus({ preventScroll: true });
+      element.scrollIntoView?.({ block: "start" });
+    }
+  }, [searchId, target]);
+
+  if (!target || target.id !== searchId) return;
+  return { ref, tabIndex: -1, role: "group", "aria-label": title };
+}
 
 export function SettingsPageShell({
   title,
@@ -63,19 +80,22 @@ export function PlaceholderSection({ title }: { title: string }) {
 
 export function SettingsSection({
   title,
+  searchId,
   titleActions,
   actions,
   children,
 }: {
   title?: string;
+  searchId?: string;
   /** Controls immediately after the title, e.g. the scope being edited. */
   titleActions?: ReactNode;
   /** Controls beside the title, e.g. a section-wide picker or copy button. */
   actions?: React.ReactNode;
   children: React.ReactNode;
 }) {
+  const target = useSearchTarget(searchId, title);
   return (
-    <div className="mb-10">
+    <div {...target} className={`mb-10 ${searchFocusClass}`}>
       {actions || titleActions ? (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-center gap-3">
@@ -100,20 +120,23 @@ export function SettingsSection({
 
 export function SettingsRow({
   title,
+  searchId,
   description,
   children,
   variant = "default",
 }: {
   title: string;
+  searchId?: string;
   description?: React.ReactNode;
   children: React.ReactNode;
   variant?: "default" | "detail";
 }) {
+  const target = useSearchTarget(searchId, title);
   if (variant === "detail") {
     // Stack on mobile — the fixed w-120 (480px) title block overflows narrow
     // screens; side-by-side only from md up.
     return (
-      <div className="flex flex-col gap-3 py-5 md:flex-row md:items-start md:justify-between md:gap-8">
+      <div {...target} className={`flex flex-col gap-3 py-5 md:flex-row md:items-start md:justify-between md:gap-8 ${searchFocusClass}`}>
         <div className="md:w-120 md:shrink-0">
           <Body className=" mb-1">
             {title}
@@ -130,7 +153,7 @@ export function SettingsRow({
   }
 
   return (
-    <div className="flex flex-col gap-2 py-3 md:flex-row md:items-center md:justify-between">
+    <div {...target} className={`flex flex-col gap-2 py-3 md:flex-row md:items-center md:justify-between ${searchFocusClass}`}>
       <div className="md:flex-1 md:pr-8">
         <Body className=" mb-1">
           {title}

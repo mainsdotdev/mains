@@ -21,6 +21,8 @@ export interface DetectedClis {
   codex: boolean;
   cursor: boolean;
   opencode: boolean;
+  /** Missing on hosts that predate the provider. */
+  antigravity?: boolean;
   claudeSource?: ProviderCliSource;
   copilotSource?: ProviderCliSource;
 }

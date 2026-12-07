@@ -26,6 +26,8 @@ export interface TooltipProps {
   /** Hide after this many milliseconds, even while the trigger remains hovered. */
   autoHideAfter?: number;
   className?: string;
+  /** Use "bare" for cards that supply their own surface styles. */
+  surface?: "glass" | "bare";
   disabled?: boolean;
   /** Keyboard shortcut to display (e.g., "⌘," or "Ctrl+S") */
   shortcut?: string;
@@ -46,6 +48,7 @@ export default function Tooltip({
   delay = 20,
   autoHideAfter,
   className,
+  surface = "glass",
   disabled = false,
   shortcut,
   hideOnClick = false,
@@ -234,8 +237,9 @@ export default function Tooltip({
             zIndex: "var(--z-tooltip)",
           }}
           className={cn(
-            "px-2 py-1 whitespace-nowrap rounded-[10px] pointer-events-none glass-surface",
-            "shadow-lg shadow-primary-950/10 ",
+            "whitespace-nowrap pointer-events-none",
+            surface === "glass" &&
+              "px-2 py-1 rounded-[10px] glass-surface border-primary-950/8 dark:border-primary/10 shadow-lg shadow-primary-950/10",
             "transition-all duration-50 ease-out",
             "flex items-center gap-2",
             interactive && "pointer-events-auto",

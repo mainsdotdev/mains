@@ -1,3 +1,4 @@
+import { isSeededSpaceId, type OnboardingSpaceSelection } from "@mains/contracts/spaces";
 import type { AppSettingsPatch } from "./appSettings.dto";
 
 // ─────────────────────────────────────────────────────────────
@@ -28,4 +29,26 @@ export function sanitizeAppSettingsPatch(
     }
   }
   return out;
+}
+
+export function validateOnboardingSelection(input: unknown): OnboardingSpaceSelection {
+  if (!input || typeof input !== "object") throw new Error("Missing onboarding choices");
+  const { providerSpaces, enableWorktrees, notifyOnRunComplete } =
+    input as Partial<OnboardingSpaceSelection>;
+  if (
+    !providerSpaces ||
+    typeof providerSpaces !== "object" ||
+    Array.isArray(providerSpaces) ||
+    typeof enableWorktrees !== "boolean" ||
+    typeof notifyOnRunComplete !== "boolean"
+  ) {
+    throw new Error("Invalid onboarding choices");
+  }
+  const entries = Object.entries(providerSpaces);
+  if (!entries.length || entries.some(([provider, spaceId]) =>
+    !isSeededSpaceId(provider) || typeof spaceId !== "string" || !spaceId
+  )) {
+    throw new Error("Choose at least one available provider");
+  }
+  return { providerSpaces: Object.fromEntries(entries), enableWorktrees, notifyOnRunComplete };
 }

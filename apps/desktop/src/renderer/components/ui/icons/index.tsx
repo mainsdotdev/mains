@@ -1,6 +1,7 @@
 export { default as About } from "./about";
 export { default as Agent } from "./agent";
 export { default as Apps } from "./apps";
+export { default as AppWindow } from "./app-window";
 export { default as Archive } from "./archive";
 export { default as ArrowUp } from "./arrow-up";
 export { default as BookOpen } from "./book-open";
@@ -59,7 +60,7 @@ export { default as Layers } from "./layers";
 export { default as CopilotStatic } from "./copilot";
 export { default as Success } from "./success";
 export { default as Error } from "./error";
-export { default as Gemini } from "./gemini";
+export { default as Gemini, GeminiColor } from "./gemini";
 export { default as Chart } from "./chart";
 export { default as Connect } from "./connect";
 export { default as Github } from "./github";

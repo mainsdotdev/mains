@@ -7,12 +7,15 @@ import {
   type MouseEvent,
 } from "react";
 import { useGetAccountQuery } from "@/lib/redux/api";
+import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
+import { consumePendingAppEditWelcome } from "@/lib/redux/slices/workspaceSlice";
 import { useAssistantOverviewQuery } from "@/lib/redux/api/assistantsApi";
 import { AssistantProfileSetupHistory, AssistantSetupMessage } from "@/features/assistants/components/assistant-profile-setup";
 import { AssistantTaskCard } from "@/features/assistants/components/assistant-task-card";
 import { readAssistantTaskInput, type AssistantWelcomeQuestion } from "@mains/contracts/assistants";
 import { readAtlasPageMentions } from "@mains/contracts/atlas";
 import { AgentMarkdown } from "@/components/agent-markdown";
+import { getProviderVariantById } from "@/lib/provider-variants";
 import type { EventGroup } from "../../lib/group-events";
 import { Code, Globe } from "@/components/ui/icons/space";
 import {
@@ -45,6 +48,8 @@ import { useSaveToAtlas } from "@/features/atlas/hooks/use-save-to-atlas";
 import { DocumentArtifact } from "@/features/workspace/components/tools/document-artifact";
 import { ImageGenerationLoader } from "@/features/workspace/components/tools/image-generation-loader";
 import { VisualizationArtifact } from "@/features/workspace/components/tools/visualization-artifact";
+import { HtmlAppArtifact } from "./html-app-artifact";
+import { HTML_APP_ARTIFACT_SOURCE } from "@mains/contracts/html-apps";
 import { classifyDocType, type DocType } from "@/lib/document-viewer";
 import { useSmoothText } from "../../hooks/use-smooth-text";
 import {
@@ -224,6 +229,12 @@ function InfoGroupImpl({
   const event = group.events[0];
   const [previewAtt, setPreviewAtt] = useState<PromptPreview | null>(null);
   if (!event) return null;
+  if (event.type === "artifact" && event.metadata?.source === HTML_APP_ARTIFACT_SOURCE &&
+    typeof event.metadata.appName === "string") {
+    const artifactId = Number(/^artifact-(\d+)$/.exec(event.id)?.[1]);
+    return <HtmlAppArtifact name={event.metadata.appName} replica={!!replica}
+      app={runId && Number.isSafeInteger(artifactId) && artifactId > 0 ? { runId, artifactId } : null} />;
+  }
   if (bubble && isUserQuestionTool(event)) {
     const entries = readQuestionToolEntries(event);
     return entries.length ? <MateQuestionBubble entries={entries} /> : null;
@@ -265,7 +276,12 @@ function InfoGroupImpl({
     const message = (event.content ?? "").trim();
     const isAsyncQuestionReply =
       readAsyncQuestionReply(event.metadata.asyncQuestionReply) !== null;
-    const promptBubbleBackground = bubble ? "bg-mate-user-bubble" : `${floatingChat ? "bg-primary-200/70" : "bg-primary-50"} dark:bg-primary/5`;
+    const providerTint = providerId && getProviderVariantById(providerId)?.userBubbleTintClassName;
+    const promptBubbleStyle = bubble
+      ? "rounded-2xl bg-mate-user-bubble"
+      : providerTint
+        ? `rounded-transcript-bubble bg-provider-user-bubble ${providerTint}`
+        : `rounded-2xl ${floatingChat ? "bg-primary-200/70" : "bg-primary-50"} dark:bg-primary/5`;
     const isReview = event.metadata?.isReview === true;
     const issues = (event.metadata?.issues ?? []) as Array<{
       provider: string;
@@ -400,12 +416,12 @@ function InfoGroupImpl({
             )}
             {message && (
               <div
-                className={`min-w-0 max-w-full ${isAsyncQuestionReply ? "px-3 py-1.5" : "px-3.5 py-2"} rounded-2xl ${promptBubbleBackground}`}
+                className={`min-w-0 max-w-full ${isAsyncQuestionReply ? "px-3 py-1.5" : "px-3.5 py-2"} ${promptBubbleStyle}`}
               >
                 <div
                   className={`prose prose-sm dark:prose-invert max-w-none text-left ${
                     isAsyncQuestionReply
-                      ? "[&_.document-paragraph]:text-sm [&_.document-paragraph]:leading-5 [&_.document-paragraph]:my-0.5 [&_.document-divider]:my-2 [&>p:is(:first-child,hr+p)]:text-s [&>p:is(:first-child,hr+p)]:text-primary-400 dark:[&>p:is(:first-child,hr+p)]:text-primary-600"
+                      ? "[&_.document-paragraph]:text-sm [&_.document-paragraph]:leading-5 [&_.document-paragraph]:my-0.5 [&_.document-divider]:my-2 [&>p:is(:first-child,hr+p)]:text-s [&>p:is(:first-child,hr+p)]:text-primary-700 dark:[&>p:is(:first-child,hr+p)]:text-primary-200"
                       : ""
                   }`}
                 >
@@ -569,6 +585,10 @@ function InfoGroupImpl({
     return (
       <VisualizationArtifact absPath={absPath} title={title} mode={mode} />
     );
+  }
+
+  if (event.type === "artifact" && event.metadata?.source === "html_app_edit_welcome" && runId && !replica) {
+    return <HtmlAppEditWelcome key={event.id} runId={runId} content={event.content} bubble={bubble} />;
   }
 
   if (event.type === "artifact" && event.metadata?.source === "assistant_welcome") {
@@ -1040,6 +1060,29 @@ function ImageArtifact({
       {menu}
     </div>
   );
+}
+
+function HtmlAppEditWelcome({ runId, content, bubble }: { runId: string; content: string; bubble: boolean }) {
+  const dispatch = useAppDispatch();
+  const pending = useAppSelector((state) => state.workspace.pendingAppEditWelcomeRunId === runId);
+  const [animateIntro] = useState(pending);
+  const displayed = useSmoothText(content, animateIntro);
+  const revealing = displayed !== content;
+
+  useEffect(() => {
+    if (animateIntro) dispatch(consumePendingAppEditWelcome(runId));
+  }, [animateIntro, dispatch, runId]);
+
+  return <div className={`overflow-hidden ${bubble ? MESSAGE_BUBBLE : ""}`}>
+    <div className="prose prose-sm dark:prose-invert max-w-none relative grid">
+      {revealing && <div aria-hidden className="invisible select-none col-start-1 row-start-1">
+        <AgentMarkdown>{content}</AgentMarkdown>
+      </div>}
+      <div aria-hidden={revealing || undefined} className="col-start-1 row-start-1 self-start">
+        <AgentMarkdown isStreaming={revealing} className={revealing ? "streaming-text" : undefined}>{displayed}</AgentMarkdown>
+      </div>
+    </div>
+  </div>;
 }
 
 function ArtifactBody({

@@ -1,3 +1,5 @@
+import { bridgeBytes } from "./bridge-auth";
+
 /** Shared bounds; neither the hub nor R2 receives filenames or plaintext hashes. */
 export const BRIDGE_BLOB_CHUNK_BYTES = 4 * 1024 * 1024;
 export const BRIDGE_BLOB_MAX_BYTES = 50 * 1024 * 1024;
@@ -5,6 +7,10 @@ export const BRIDGE_BLOB_CIPHER_OVERHEAD = 24 + 16;
 /** Lets in-flight pulls and uploads finish before unreferenced ciphertext is reclaimed. */
 export const BRIDGE_BLOB_GC_GRACE_MS = 24 * 60 * 60 * 1000;
 export interface BridgeBlobIdentity { blobId: string; size: number }
+export function bridgeBlobEpoch(blobId: string): number {
+  const bytes = bridgeBytes(blobId, 36);
+  return new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0);
+}
 export function bridgeBlobRoots(refs: readonly BridgeBlobIdentity[]): BridgeBlobIdentity[] {
   const roots = new Map<string, number>();
   for (const ref of refs) {
@@ -30,7 +36,7 @@ export interface BridgeBlobChunkUrl { index: number; url: string; exists: boolea
 export interface BridgeBlobPresignResult { blobs: Array<BridgeBlobIdentity & { chunks: BridgeBlobChunkUrl[] }> }
 export function validateBridgeBlobIdentity(value: unknown): asserts value is BridgeBlobIdentity {
   const ref = value as BridgeBlobIdentity | null;
-  if (!ref || typeof ref.blobId !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(ref.blobId) ||
+  if (!ref || typeof ref.blobId !== "string" || !/^[A-Za-z0-9_-]{48}$/.test(ref.blobId) || bridgeBlobEpoch(ref.blobId) === 0 ||
       !Number.isSafeInteger(ref.size) || ref.size < 0 || ref.size > BRIDGE_BLOB_MAX_BYTES)
     throw new Error("Invalid Bridge blob identity");
 }

@@ -140,6 +140,8 @@ export interface WorkspaceState {
    * background-runs dock — and consumed once by the run hook.
    */
   pendingRunId: string | null;
+  /** One-time welcome animation for a freshly opened installed-app edit. */
+  pendingAppEditWelcomeRunId: string | null;
   /** Work/Chat: Collection assigned to the next new run; null is standalone. */
   selectedCollectionId: string | null;
 }
@@ -185,6 +187,7 @@ const initialState: WorkspaceState = {
   providerAuthTerminal: null,
   pendingReviewTarget: null,
   pendingRunId: null,
+  pendingAppEditWelcomeRunId: null,
   selectedCollectionId: null,
 };
 
@@ -676,6 +679,12 @@ const workspaceSlice = createSlice({
     clearPendingRunId: (state) => {
       state.pendingRunId = null;
     },
+    setPendingAppEditWelcome: (state, action: PayloadAction<string>) => {
+      state.pendingAppEditWelcomeRunId = action.payload;
+    },
+    consumePendingAppEditWelcome: (state, action: PayloadAction<string>) => {
+      if (state.pendingAppEditWelcomeRunId === action.payload) state.pendingAppEditWelcomeRunId = null;
+    },
     setSelectedCollectionId: (state, action: PayloadAction<string | null>) => {
       state.selectedCollectionId = action.payload;
     },
@@ -744,6 +753,8 @@ export const {
   clearPendingReviewTarget,
   setPendingRunId,
   clearPendingRunId,
+  setPendingAppEditWelcome,
+  consumePendingAppEditWelcome,
   setSelectedCollectionId,
 } = workspaceSlice.actions;
 

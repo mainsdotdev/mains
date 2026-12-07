@@ -10,17 +10,12 @@ const mocks = vi.hoisted(() => ({
   ],
   archive: vi.fn(() => ({ unwrap: async () => undefined })),
   unarchive: vi.fn(() => ({ unwrap: async () => undefined })),
-  setActive: vi.fn(() => ({ unwrap: async () => undefined })),
-  navigate: vi.fn(),
 }));
 
-vi.mock("react-router-dom", () => ({ useNavigate: () => mocks.navigate }));
 vi.mock("@/lib/redux/api", () => ({
-  useGetSpacesQuery: () => ({ data: mocks.spaces }),
-  useGetAppSettingsQuery: () => ({ data: { activeSpaceId: "claude" } }),
-  useArchiveSpaceMutation: () => [mocks.archive],
-  useUnarchiveSpaceMutation: () => [mocks.unarchive],
-  useSetActiveSpaceMutation: () => [mocks.setActive],
+  useGetSpacesQuery: () => ({ data: mocks.spaces, isFetching: false }),
+  useArchiveSpaceMutation: () => [mocks.archive, { isLoading: false }],
+  useUnarchiveSpaceMutation: () => [mocks.unarchive, { isLoading: false }],
 }));
 
 import { useAgentSpaces } from "./use-agent-spaces";
@@ -30,7 +25,7 @@ describe("seeded Space identity", () => {
   afterEach(cleanup);
   it("keeps a renamed seeded Space and excludes a custom Space with its old slug", () => {
     const { result } = renderHook(() => useAgentSpaces());
-    expect(result.current.agentSpaces.map((space) => space.id)).toEqual(["codex", "claude"]);
+    expect([...result.current.spacesById.keys()]).toEqual(["codex", "claude"]);
     expect(result.current.spacesById.get("codex")?.id).toBe("codex");
     expect(result.current.visibleAgentCount).toBe(2);
   });

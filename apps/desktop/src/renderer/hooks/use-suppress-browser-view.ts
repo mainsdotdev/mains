@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 /**
  * The browser panel is a native Electron `WebContentsView`, which always paints
@@ -13,10 +13,6 @@ import { useEffect } from "react";
  */
 let suppressors = 0;
 
-function browserApi(): { setSuppressed?: (lease: string, suppressed: boolean) => unknown } | null {
-  return (window as any).api?.browser ?? null;
-}
-
 function setBrowserChatOverlayInteractive(interactive: boolean): void {
   if (!new URLSearchParams(window.location.search).has("browserChatOverlay")) return;
   // The ignored native child cannot discover pointer entry into a body-level
@@ -24,22 +20,34 @@ function setBrowserChatOverlayInteractive(interactive: boolean): void {
   void window.api?.browserChat?.setOverlayInteractive?.(interactive);
 }
 
-export function useSuppressBrowserView(active: boolean): void {
+export function useSuppressBrowserView(active: boolean, waitForFrame = false): boolean {
+  const [ready, setReady] = useState(false);
+  const wait = waitForFrame && typeof window !== "undefined" && typeof window.api?.browser?.onOverlayFrame === "function";
+  if (!active && ready) setReady(false);
+
   useEffect(() => {
     if (!active) return;
     const lease = crypto.randomUUID();
-    const api = browserApi();
-    api?.setSuppressed?.(lease, true);
+    const api = window.api?.browser;
+    const request = api?.setSuppressed?.(lease, true);
+    let current = true;
+    if (wait) {
+      const finish = () => { if (current) setReady(true); };
+      void Promise.resolve(request).then(finish, finish);
+    }
     suppressors += 1;
     if (suppressors === 1) {
       setBrowserChatOverlayInteractive(true);
     }
     return () => {
+      current = false;
       suppressors -= 1;
       api?.setSuppressed?.(lease, false);
       if (suppressors === 0) {
         setBrowserChatOverlayInteractive(false);
       }
     };
-  }, [active]);
+  }, [active, wait]);
+
+  return !wait || ready;
 }

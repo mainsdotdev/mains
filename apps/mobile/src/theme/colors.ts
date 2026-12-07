@@ -83,6 +83,7 @@ const providerAccents = {
   codex: "#0169CC",
   cursor: "#727272",
   opencode: "#5B6CFF",
+  antigravity: "#4285F4",
 } as const;
 
 /** A provider's brand color, falling back to the app's own accent. */

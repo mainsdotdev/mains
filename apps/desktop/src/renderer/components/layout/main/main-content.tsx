@@ -44,18 +44,16 @@ export function MainContent({
   const { header, firstTabActive, pending, setBrowserTabsHost } = useMainHeader();
   const { headerInsetLeft: headerPaddingLeft } = useShellHeaderChrome(sidebarCollapsed);
 
-  // When header exists and the first tab is active, the content's top-left corner
-  // must be sharp so it connects seamlessly with the active tab above it.
-  // Exception: when sidebar is collapsed, always round top-left since there's no sidebar edge.
+  // A leading rounded tab joins the surface when it sits at the sidebar edge.
   const contentRounding = header && firstTabActive && !sidebarCollapsed
-    ? "rounded-2xl rounded-tl-none"
+    ? "rounded-2xl rounded-tl-none rectangular-tabs:rounded-tl-2xl"
     : "rounded-2xl";
 
   return (
     // Clip the tab corner gutter at the main area's edge as tabs scroll.
     // The collapsed-sidebar inset still leaves room for the leading curve.
     <main
-      className="flex-1 min-w-0 overflow-hidden mx-1.25 my-1.25 flex flex-col"
+      className="flex-1 min-w-0 overflow-hidden mx-1.25 mt-(--shell-header-top) mb-1.25 flex flex-col"
       style={{
         marginLeft,
         marginRight,
@@ -64,7 +62,7 @@ export function MainContent({
         "--tab-leading-corner-opacity": sidebarCollapsed ? 1 : 0,
         // Content margins track the panels as they slide — same duration so the
         // two edges never drift apart mid-animation.
-        transition: `margin ${LAYOUT_PANEL_ANIM_MS}ms ease-out`,
+        transition: `margin-left ${LAYOUT_PANEL_ANIM_MS}ms ease-out, margin-right ${LAYOUT_PANEL_ANIM_MS}ms ease-out`,
       } as CSSProperties}
     >
       {(header || browserTabsInHeader || headerActions) && (

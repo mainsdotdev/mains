@@ -13,8 +13,14 @@ public struct VoiceTaskLink: Equatable, Sendable {
 
 #if MAINS_GPT_LIVE || SWIFT_PACKAGE
 public struct RealtimeVoiceCatalog: Decodable, Sendable {
+    public struct AccountPreference: Decodable, Sendable {
+        public let selectedVoice: String
+        public let voiceNames: [String: String]
+    }
+
     public let voices: [String]
     public let defaultVoice: String
+    public let accountPreference: AccountPreference?
 }
 
 public enum RealtimeVoicePhase: String, Sendable {

@@ -1,5 +1,6 @@
 import { ipcMain } from "../../ipc-kit/ipc-main";
 import { handle } from "../../ipc-kit/handle";
+import type { IpcInvokeContext } from "../../ipc-kit/handler-registry";
 import { spaceService } from "./space.service";
 import { CHANNELS } from "@mains/contracts/channels";
 
@@ -9,7 +10,10 @@ import { CHANNELS } from "@mains/contracts/channels";
 export function registerSpaceIpc() {
   ipcMain.handle(
     CHANNELS.space.getAll,
-    handle(() => spaceService.getAll()),
+    (ctx: IpcInvokeContext) => handle(async () => {
+      const spaces = await spaceService.getAll();
+      return ctx?.hiddenProviderId ? spaces.filter((space) => space.providerId !== ctx.hiddenProviderId) : spaces;
+    })(ctx),
   );
 
   ipcMain.handle(

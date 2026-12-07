@@ -23,8 +23,8 @@ beforeEach(() => {
   fixture.projects = []; fixture.sync = undefined; fixture.scope.mockResolvedValue({ success: true }); fixture.include.mockResolvedValue({ success: true });
   fixture.approve.mockResolvedValue({ success: true }); fixture.revoke.mockResolvedValue({ success: true }); fixture.recover.mockResolvedValue({ success: false, error: "Recovery code does not match" });
   fixture.confirmKey.mockResolvedValue({ success: true });
-  fixture.take.mockResolvedValue({ success: true, data: "AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH" });
-  fixture.regenerate.mockResolvedValue({ success: true, data: "JJJJ-KKKK-LLLL-MMMM-NNNN-PPPP-QQQQ-RRRR" });
+  fixture.take.mockResolvedValue({ success: true, data: "AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH-JJJJ-KKKK-LLLL-MMMM-NNNN" });
+  fixture.regenerate.mockResolvedValue({ success: true, data: "JJJJ-KKKK-LLLL-MMMM-NNNN-PPPP-QQQQ-RRRR-SSSS-TTTT-UUUU-VVVV-WWWW" });
   fixture.signIn.mockResolvedValue({ success: true }); fixture.signOut.mockResolvedValue({ success: true }); fixture.syncNow.mockImplementation(() => ({ unwrap: () => Promise.resolve(true) }));
   fixture.status = { state: "ready", backendId: "A", hubUrl: "https://bridge.example", accountId: "account", email: "owner@example.com", label: "A", verificationCode: null, joinCodes: [], login: null,
     approvals: [{ requestId: "request", backendId: "B", publicKey: "key", signingPublicKey: "signing-key", label: "New laptop", platform: "darwin", code: "ABCD-EFGH-JKLM", expiresAt: "2026-10-15T20:00:00Z" }], backends: [], recoveryCodeAvailable: true, existing: { runs: 2, pages: 3 }, error: null };
@@ -348,8 +348,8 @@ describe("Bridge key management", () => {
     expect(fixture.approve).toHaveBeenCalledExactlyOnceWith({ ...fixture.status.approvals[0], code: "ABCD-EFGH-JKLM" });
   });
   it.each([
-    { flow: "setup", code: "AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH" },
-    { flow: "new", code: "JJJJ-KKKK-LLLL-MMMM-NNNN-PPPP-QQQQ-RRRR" },
+    { flow: "setup", code: "AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH-JJJJ-KKKK-LLLL-MMMM-NNNN" },
+    { flow: "new", code: "JJJJ-KKKK-LLLL-MMMM-NNNN-PPPP-QQQQ-RRRR-SSSS-TTTT-UUUU-VVVV-WWWW" },
   ])("reveals the $flow recovery code on request, copies it only on click and removes it when hidden", async ({ flow, code }) => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("navigator", { clipboard: { writeText } });
@@ -382,9 +382,9 @@ describe("Bridge key management", () => {
   it("hides a revealed code when the selected backend changes", async () => {
     const view = render(<BridgeSettings />);
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Show recovery code" })); });
-    expect(screen.getByDisplayValue("AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH")).toBeTruthy();
+    expect(screen.getByDisplayValue("AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH-JJJJ-KKKK-LLLL-MMMM-NNNN")).toBeTruthy();
     fixture.status = { ...fixture.status, backendId: "B" }; view.rerender(<BridgeSettings />);
-    expect(screen.queryByDisplayValue("AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH")).toBeNull();
+    expect(screen.queryByDisplayValue("AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH-JJJJ-KKKK-LLLL-MMMM-NNNN")).toBeNull();
     expect(screen.queryByRole("button", { name: "Copy recovery code" })).toBeNull();
   });
   it("copies the verification code without unlocking, confirms disconnect and clears a failed recovery attempt", async () => {
@@ -401,7 +401,7 @@ describe("Bridge key management", () => {
     expect(fixture.recover).not.toHaveBeenCalled(); expect(fixture.signOut).not.toHaveBeenCalled();
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
     const input = screen.getByLabelText("Recovery code") as HTMLInputElement;
-    fireEvent.change(input, { target: { value: "AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH" } });
+    fireEvent.change(input, { target: { value: "AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH-JJJJ-KKKK-LLLL-MMMM-NNNN" } });
     await act(async () => { fireEvent.submit(input.closest("form")!); });
     expect(fixture.recover).toHaveBeenCalledOnce(); expect(input.value).toBe("");
     expect(screen.getByRole("alert").textContent).toContain("does not match");

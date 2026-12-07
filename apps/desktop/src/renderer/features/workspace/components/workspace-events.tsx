@@ -43,6 +43,7 @@ import {
   matchTurnsToGroups,
   matchModelChangesToPromptGroups,
   isUserPromptGroup,
+  hasLatestAssistantReply,
   lastPromptSuggestionIndex,
   type SessionInfo,
 } from "../lib/transcript-rows";
@@ -68,6 +69,7 @@ import { Button, Text, Tooltip } from "@/components/ui";
 import { formatCostFromMicros, formatDurationMs } from "@/lib/format";
 import { ResponseFooter } from "./response-footer";
 import { RunHandoffSource } from "./run-handoff-source";
+import type { FollowUpAnchor } from "./follow-up-suggestion";
 import { PromptSuggestionChips } from "./prompt-suggestion-chips";
 import { TurnChangesCard } from "./turn-changes-card";
 import { TranscriptList, type TranscriptListRow } from "./transcript-list";
@@ -416,6 +418,7 @@ interface WorkspaceEventsProps {
   variant?: ProviderVariant;
   onForkRun?: (sourceRunId: string, message: string) => Promise<string | null>;
   onSuggestionSelect?: (suggestion: string) => void;
+  onFollowUpAnchorChange?: (anchor: FollowUpAnchor | null) => void;
   onApplyPlan?: (toolCallId: number) => Promise<PlanDecisionResult>;
   onDismissPlan?: (toolCallId: number) => Promise<PlanDecisionResult>;
   hasPendingPlanApproval?: boolean;
@@ -442,6 +445,7 @@ export function WorkspaceEvents({
   variant = "copilot",
   onForkRun,
   onSuggestionSelect,
+  onFollowUpAnchorChange,
   onApplyPlan,
   onDismissPlan,
   hasPendingPlanApproval = false,
@@ -449,6 +453,7 @@ export function WorkspaceEvents({
   history,
 }: WorkspaceEventsProps) {
   const replica = useReplicaView();
+  const descriptor = getProviderVariant(variant);
   const isEditorActive = activeTab === "editor" && !isSubmitting;
   const isIssueActive = isIssueTab(activeTab);
   const isSignalActive = isSignalTab(activeTab);
@@ -466,6 +471,7 @@ export function WorkspaceEvents({
 
   // Check if current run is still running
   const activeRun = runs.find((r) => r.id === activeTab);
+  const transcriptProviderId = activeRun?.providerId ?? descriptor.providerId;
   const sourceRunId = runHandoffSourceId(activeRun?.configSnapshot);
   const [viewCache] = useState(createTranscriptViewCache);
   const transcriptView = useMemo(() => isRunTabActive ? viewCache.get(activeTab) : null, [isRunTabActive, activeTab, viewCache]);
@@ -480,7 +486,7 @@ export function WorkspaceEvents({
   // the account still reads as signed in. Same query as the composer's, so RTK
   // Query serves it from cache rather than probing twice.
   const { data: providerAccountInfo } = useGetProviderAccountInfoQuery(
-    getProviderVariant(variant).providerId,
+    descriptor.providerId,
     { refetchOnFocus: false, skip: !!replica },
   );
   const providerSignedOut =
@@ -546,7 +552,7 @@ export function WorkspaceEvents({
   // their object identity across streamed tokens — that's what lets the memoized
   // InfoGroup / ToolCallGroup rows skip re-rendering while only the live
   // (changing) group updates.
-  const allEventGroups = useReconciledGroups(displayEvents, activeRun?.providerId ?? getProviderVariant(variant).providerId);
+  const allEventGroups = useReconciledGroups(displayEvents, activeRun?.providerId ?? descriptor.providerId);
 
   // Filter out tool_calls groups when setting is off — except plan groups, which stay visible
   // so Apply / Dismiss remain accessible regardless of the toggle.
@@ -577,6 +583,13 @@ export function WorkspaceEvents({
   }, [sessionTimes]);
 
   const lastSuggestionIndex = useMemo(() => lastPromptSuggestionIndex(eventGroups), [eventGroups]);
+  const lastSuggestionGroup = eventGroups[lastSuggestionIndex];
+  const storedSuggestions = useMemo(() => lastSuggestionGroup?.events
+    .filter((event) => !!event.content)
+    .map((event) => ({
+      prompt: event.content,
+      label: typeof event.metadata?.label === "string" ? event.metadata.label : undefined,
+    })) ?? [], [lastSuggestionGroup]);
 
   const handleFork = useCallback(
     (_responseContent: string) => {
@@ -594,6 +607,16 @@ export function WorkspaceEvents({
   );
   const hasTranscript = turnRenderRows.length > 0 || isRunning || Boolean(history?.error);
   const hasRunContent = isRunTabActive && hasTranscript;
+  const canAttachFollowUp = onFollowUpAnchorChange && !replica && !isRunning && !history?.historical;
+  const storedFollowUp = canAttachFollowUp && descriptor.supportsStoredSuggestionActions && isRunCompleted && storedSuggestions.length
+    ? storedSuggestions : undefined;
+  const showSampledFollowUp = canAttachFollowUp && descriptor.supportsFollowUpSuggestions && activeRun?.status === "succeeded" &&
+    hasLatestAssistantReply(eventGroups);
+  const activeRunId = activeRun?.id;
+  const attachFollowUp = useCallback((element: HTMLDivElement | null) => {
+    // The composer renders the controls at this transcript position.
+    onFollowUpAnchorChange?.(element && activeRunId ? { element, runId: activeRunId, suggestions: storedFollowUp } : null);
+  }, [activeRunId, onFollowUpAnchorChange, storedFollowUp]);
 
   // Left-edge navigator: one tick per user message. Built from the same groups
   // the transcript renders, so it can address a turn by group index.
@@ -631,11 +654,6 @@ export function WorkspaceEvents({
       const group = eventGroups[index];
       if (!group) return null;
       const modelChange = modelChanges.get(index);
-      const isLastSuggestion =
-        group.type === "prompt_suggestion" &&
-        onSuggestionSelect &&
-        isRunCompleted &&
-        index === lastSuggestionIndex;
       const firstEvent = group.events[0];
       const isMateWelcome = appearance === "assistant" && firstEvent?.metadata?.source === "assistant_welcome";
       const sessionBarForThis = isMateWelcome ? undefined : sessionTimes.get(index);
@@ -679,20 +697,10 @@ export function WorkspaceEvents({
                   onFork={index === lastSessionIndex && isRunCompleted && onForkRun ? handleFork : undefined}
                 />
               )}
-              {isLastSuggestion ? (
-                <PromptSuggestionChips
-                  suggestions={group.events
-                    .filter((e) => Boolean(e.content))
-                    .map((e) => ({
-                      prompt: e.content,
-                      label:
-                        typeof e.metadata?.label === "string"
-                          ? e.metadata.label
-                          : undefined,
-                    }))}
-                  onSelect={onSuggestionSelect}
-                />
-              ) : null}
+              {isRunCompleted && index === lastSuggestionIndex && (storedFollowUp
+                ? <div ref={attachFollowUp} className="empty:hidden" />
+                : onSuggestionSelect && <PromptSuggestionChips suggestions={storedSuggestions} providerId={transcriptProviderId}
+                    mateBubble={appearance === "assistant"} onSelect={onSuggestionSelect} />)}
             </>
           ) : group.type === "context_compaction" ? (
             group.isRunning ? (
@@ -730,7 +738,7 @@ export function WorkspaceEvents({
               group={group}
               bubble={appearance === "assistant"}
               runId={activeRun?.id}
-              providerId={activeRun?.providerId ?? getProviderVariant(variant).providerId}
+              providerId={transcriptProviderId}
               floatingChat={floatingChat}
             />
           )}
@@ -749,10 +757,14 @@ export function WorkspaceEvents({
       appearance,
       showTurnChanges,
       activeRun,
+      transcriptProviderId,
       eventGroups,
       onSuggestionSelect,
       isRunCompleted,
       lastSuggestionIndex,
+      attachFollowUp,
+      storedFollowUp,
+      storedSuggestions,
       sessionTimes,
       lastSessionIndex,
       onForkRun,
@@ -847,7 +859,10 @@ export function WorkspaceEvents({
                   {history.loading ? "Loading earlier messages…" : history.error ? "Retry loading messages" : "Load earlier messages"}
                 </button>
               )}
-              <TranscriptList key={activeTab} rows={transcriptRows} onResize={onTranscriptResize} />
+              <TranscriptList key={activeTab} rows={transcriptRows} onResize={onTranscriptResize}
+                tail={showSampledFollowUp
+                  ? <div ref={attachFollowUp} className="empty:hidden" />
+                  : undefined} />
               {!replica && activeRunFailedOnAuth && !providerSignedOut && (
                 <ProviderAuthNotice
                   variant={variant}

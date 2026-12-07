@@ -2,18 +2,21 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { BrowserWindow, BrowserWindowConstructorOptions, Rectangle } from "electron";
+import type { BaseWindowConstructorOptions, BrowserWindow, BrowserWindowConstructorOptions, Rectangle } from "electron";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHANNELS } from "@mains/contracts/channels";
 
 const mocks = vi.hoisted(() => ({
   userData: "",
   workArea: { x: 1440, y: 24, width: 1280, height: 776 },
+  nativeBounds: undefined as Rectangle | undefined,
+  placementWindows: [] as { options: BaseWindowConstructorOptions; window: ReturnType<typeof fakeWindow> }[],
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   reducedMotion: false,
   deferResize: false,
   createSplashWindow: vi.fn(),
   closeSplashWindow: vi.fn(),
+  setActivationPolicy: vi.fn(),
 }));
 
 function fakeWindow(options: BrowserWindowConstructorOptions) {
@@ -72,10 +75,16 @@ function fakeWindow(options: BrowserWindowConstructorOptions) {
 }
 
 vi.mock("electron", () => ({
-  app: { getPath: () => mocks.userData, isPackaged: false },
+  app: { getPath: () => mocks.userData, isPackaged: false, setActivationPolicy: mocks.setActivationPolicy },
+  BaseWindow: vi.fn(function (options: BaseWindowConstructorOptions) {
+    const window = fakeWindow({ ...options, ...mocks.nativeBounds });
+    mocks.placementWindows.push({ options, window });
+    window.once("closed", () => { mocks.nativeBounds = window.getBounds(); });
+    return window;
+  }),
   BrowserWindow: vi.fn(function (options: BrowserWindowConstructorOptions) { return fakeWindow(options); }),
   screen: {
-    getPrimaryDisplay: () => ({ workAreaSize: mocks.workArea }),
+    getPrimaryDisplay: () => ({ workAreaSize: { width: mocks.workArea.width, height: mocks.workArea.height } }),
     getAllDisplays: () => [{ bounds: { x: 0, y: 0, width: 3000, height: 1200 } }],
     getDisplayMatching: () => ({ workArea: mocks.workArea }),
   },
@@ -91,7 +100,7 @@ vi.mock("./window-appearance", () => ({ attachWindowAppearance: vi.fn(), windows
 vi.mock("./dock-icon", () => ({ getAppIconPath: () => "icon.png", getSavedDockIcon: () => "default" }));
 vi.mock("./splashWindow", () => ({ createSplashWindow: mocks.createSplashWindow, closeSplashWindow: mocks.closeSplashWindow }));
 
-import { createMainWindow, getMainWindow, setMainWindowOnboarding } from "./mainWindow";
+import { createMainWindow, enterInstalledAppHostMode, getMainWindow, reopenMainWindow, setMainWindowOnboarding } from "./mainWindow";
 import { registerOnboardingWindowIpc, unregisterOnboardingWindowIpc } from "./onboarding-window.ipc";
 
 const workspaceBounds = { x: 100, y: 80, width: 1280, height: 880 };
@@ -107,10 +116,13 @@ beforeEach(() => {
   Object.defineProperty(process, "platform", { ...hostPlatform, value: "darwin" });
   mocks.userData = fs.mkdtempSync(path.join(os.tmpdir(), "mains-onboarding-window-"));
   mocks.workArea = { x: 1440, y: 24, width: 1280, height: 776 };
+  mocks.nativeBounds = undefined;
+  mocks.placementWindows = [];
   mocks.reducedMotion = false;
   mocks.deferResize = false;
   mocks.createSplashWindow.mockClear();
   mocks.closeSplashWindow.mockReset();
+  mocks.setActivationPolicy.mockClear();
   fs.writeFileSync(statePath(), JSON.stringify(savedState));
 });
 afterEach(() => {
@@ -123,6 +135,17 @@ afterEach(() => {
 });
 
 describe("native onboarding window", () => {
+  it("reveals the main Dock entry when the user opens Mains from an installed-app session", () => {
+    enterInstalledAppHostMode();
+    expect(getMainWindow()).toBeNull();
+    expect(mocks.setActivationPolicy.mock.calls).toEqual([["accessory"]]);
+
+    const window = reopenMainWindow();
+    expect(window).not.toBeNull();
+    expect(window).toBe(getMainWindow());
+    expect(mocks.setActivationPolicy.mock.calls).toEqual([["accessory"], ["regular"]]);
+  });
+
   it.each(["fullscreen", "resize"])("releases native %s waiters when the OS operation throws", async (operation) => {
     const window = createWindow();
     if (operation === "fullscreen") {
@@ -253,19 +276,44 @@ describe("native onboarding window", () => {
     expect(window.getBounds()).toEqual(workspaceBounds);
   });
 
-  it("preserves saved workspace bounds while compact and resumes persistence after finishing", async () => {
+  it("seeds Electron from the legacy bounds and persists only workspace geometry across opens", async () => {
     const window = createWindow();
-    window.emit("move"); // Initial native positioning must not overwrite saved state.
-    expect(readState()).toEqual(savedState);
+    const [placement] = mocks.placementWindows;
+    expect(placement.options).toMatchObject({
+      ...workspaceBounds, name: "mains-main-window", show: false,
+      windowStatePersistence: { bounds: true, displayMode: false },
+    });
     await setMainWindowOnboarding(true);
     window.setBounds({ ...window.getBounds(), x: 1500 });
-    expect(readState()).toEqual(savedState);
+    expect(placement.window.getBounds()).toEqual(workspaceBounds);
     await setMainWindowOnboarding(false);
     expect(window.getBounds()).toEqual(workspaceBounds);
     expect(window.isResizable()).toBe(true);
     expect(window.isFullScreenable()).toBe(true);
-    window.setBounds({ ...workspaceBounds, width: 1400 });
-    expect(readState()).toEqual({ ...savedState, width: 1400 });
+    const resized = { ...workspaceBounds, x: 130, width: 1400 };
+    window.setBounds(resized);
+    expect(placement.window.getBounds()).toEqual(resized);
+    expect(readState()).toEqual(savedState);
+
+    await setMainWindowOnboarding(true);
+    window.destroy();
+    expect(placement.window.isDestroyed()).toBe(true);
+    expect(createWindow().getBounds()).toEqual(resized);
+  });
+
+  it("preserves workspace maximization when closing during onboarding", async () => {
+    const window = createWindow();
+    await setMainWindowOnboarding(false);
+    window.maximize();
+    expect(readState().isMaximized).toBe(true);
+    expect(mocks.placementWindows[0].window.getBounds()).toEqual(workspaceBounds);
+
+    await setMainWindowOnboarding(true);
+    window.destroy();
+    const reopened = createWindow();
+    await setMainWindowOnboarding(false);
+    expect(reopened.isMaximized()).toBe(true);
+    expect(reopened.getNormalBounds()).toEqual(workspaceBounds);
   });
 
   it("keeps the original snapshot through duplicate requests and renderer reloads", async () => {

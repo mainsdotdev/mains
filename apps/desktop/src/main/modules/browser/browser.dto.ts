@@ -47,6 +47,8 @@ export interface BrowserNavState {
 
 export interface BrowserTabSummary extends BrowserNavState {
   isCrashed: boolean;
+  isHtmlPreview?: true;
+  isHtmlAppUpdate?: true;
 }
 
 export interface BrowserState {

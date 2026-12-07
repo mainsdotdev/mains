@@ -566,6 +566,18 @@ export const collectionSources = sqliteTable(
    RUNS (terminal/code-writing flow)
 ------------------------------ */
 
+export const chatSections = sqliteTable(
+  "chat_sections",
+  {
+    id: text("id").primaryKey(),
+    accountId: text("account_id").notNull().references(() => accounts.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    normalizedName: text("normalized_name").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [uniqueIndex("uniq_chat_sections_account_name").on(t.accountId, t.normalizedName)],
+);
+
 export const runs = sqliteTable(
   "runs",
   {
@@ -580,6 +592,10 @@ export const runs = sqliteTable(
     }),
 
     collectionId: text("collection_id").references(() => collections.id, {
+      onDelete: "set null",
+    }),
+
+    chatSectionId: text("chat_section_id").references(() => chatSections.id, {
       onDelete: "set null",
     }),
 
@@ -637,6 +653,7 @@ export const runs = sqliteTable(
   },
   (t) => [
     index("idx_runs_account_created").on(t.accountId, t.createdAt),
+    index("idx_runs_chat_section_activity").on(t.chatSectionId, t.providerId, t.updatedAt, t.id),
     index("idx_runs_account_status").on(t.accountId, t.status),
     index("idx_runs_provider").on(t.providerId),
     index("idx_runs_mode").on(t.mode),

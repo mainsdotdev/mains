@@ -7,6 +7,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settings-layout";
+import { SETTINGS_SEARCH } from "../lib/settings-search";
 import {
   APPSHOT_SHORTCUTS,
   type AppshotShortcut,
@@ -146,7 +147,7 @@ export default function LensSettings() {
     >
       <SettingsSection title="Capture">
         <SettingsRow
-          title="Window Capture"
+          {...SETTINGS_SEARCH.lens.windowCapture}
           description={
             status && !supported
               ? "Lens is currently available on macOS only"
@@ -162,7 +163,7 @@ export default function LensSettings() {
         </SettingsRow>
         <SettingsDivider />
         <SettingsRow
-          title="Keyboard Shortcut"
+          {...SETTINGS_SEARCH.lens.shortcut}
           description={
             registrationProblem ? (
               <Text as="span" size="xs" tone="danger">
@@ -185,7 +186,7 @@ export default function LensSettings() {
 
       <SettingsSection title="Permissions">
         <SettingsRow
-          title="Screen Recording"
+          {...SETTINGS_SEARCH.lens.screenRecording}
           description="Required to capture the pixels of the selected window. macOS may require an app restart after granting access."
         >
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2 md:justify-end">
@@ -206,7 +207,7 @@ export default function LensSettings() {
         </SettingsRow>
         <SettingsDivider />
         <SettingsRow
-          title="Accessibility"
+          {...SETTINGS_SEARCH.lens.accessibility}
           description="Optional; adds readable interface text so agents can understand the capture more precisely."
         >
           <div className="flex flex-wrap items-center gap-2 md:justify-end">

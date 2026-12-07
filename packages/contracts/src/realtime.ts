@@ -5,6 +5,10 @@ import type { ModeId } from "./modes";
 export interface RealtimeVoiceCatalog {
   voices: string[];
   defaultVoice: string;
+  accountPreference?: {
+    selectedVoice: string;
+    voiceNames: Record<string, string>;
+  };
 }
 
 /** Native provider turn ids linking delegated work to the request that caused it. */

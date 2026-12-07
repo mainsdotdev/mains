@@ -2,17 +2,20 @@ import { codexPermissionValue, codexPermissionPatch, codexPermissionBlockReason 
 import { codexPermissionOptions } from "@/lib/codex-permission-options";
 import { useEffect, useState } from "react";
 import { appEvents } from "@/lib/transport";
+import { getTransport } from "@/lib/transport/registry";
 import { Alert, Button, FullAccessConfirmationModal, Select, Text, Toggle, toast } from "@/components/ui";
 import {
   SettingsSection,
   SettingsRow,
   SettingsDivider,
 } from "./settings-layout";
+import { SETTINGS_SEARCH } from "../lib/settings-search";
 import {
   useGetProviderRateLimitsQuery,
   useGetProviderAccountInfoQuery,
   useConsumeProviderRateLimitResetCreditMutation,
   useGetProviderRealtimeVoicesQuery,
+  useSelectProviderRealtimeVoiceMutation,
   useGetCodexPermissionsQuery,
   useGetCodexMemorySettingsQuery,
   useSetCodexMemorySettingMutation,
@@ -22,8 +25,9 @@ import { providersApi } from "@/lib/redux/api/providersApi";
 import { useAppDispatch } from "@/lib/redux/hooks";
 import type { RateLimitInfo } from "../../../../shared/adapter.types";
 import { StructuredOutputsModal } from "./structured-outputs-modal";
-import { CodexHomeCardSettings } from "./codex-home-card-settings";
+import { HomeCardSettings } from "./home-card-settings";
 import { CodexVoiceSettings } from "./codex-voice-settings";
+import { CodexHooksSettings } from "./codex-hooks-settings";
 import type { CodexAdapterConfig } from "../../../../shared/adapter.types";
 import type { CodexMemorySetting } from "../../../../shared/adapter.types";
 
@@ -102,7 +106,7 @@ function CodexMemorySection({ providerEnabled }: { providerEnabled: boolean }) {
 
   return (
     <SettingsSection
-      title="Conversation memory"
+      {...SETTINGS_SEARCH.codex.memory}
       titleActions={<Text as="span" size="xs" tone="subtle" className="self-end">Local</Text>}
     >
       {!providerEnabled ? (
@@ -213,7 +217,7 @@ function CodexMemorySection({ providerEnabled }: { providerEnabled: boolean }) {
 
 export default function CodexSettings() {
   const { provider, isLoading, error, config, updateConfig, updating } =
-    useProviderSettings<CodexAdapterConfig>(PROVIDER_IDS.codex, "codex");
+    useProviderSettings<CodexAdapterConfig>(PROVIDER_IDS.codex);
   const permissions = useGetCodexPermissionsQuery({ id: PROVIDER_IDS.codex }, { skip: !provider?.isEnabled, refetchOnMountOrArgChange: true });
   const permissionValue = codexPermissionValue(config);
   const permissionOptions = codexPermissionOptions(permissions.currentData, !!permissions.error, permissionValue);
@@ -224,6 +228,18 @@ export default function CodexSettings() {
     skip: !provider?.isEnabled,
     refetchOnMountOrArgChange: true,
   });
+  const [selectVoice, { isLoading: selectingVoice }] = useSelectProviderRealtimeVoiceMutation();
+  const saveVoice = async (voice: string): Promise<boolean> => {
+    if (!provider?.isEnabled || selectingVoice) return false;
+    const transport = getTransport();
+    try {
+      await selectVoice({ id: PROVIDER_IDS.codex, voice }).unwrap();
+      return transport === getTransport();
+    } catch (error) {
+      if (transport === getTransport()) toast.error(extractErrorMessage(error, "Could not save the Codex voice."));
+      return false;
+    }
+  };
   const { data: rateLimits, isLoading: isLoadingRateLimits } =
     useGetProviderRateLimitsQuery(PROVIDER_IDS.codex, {
       pollingInterval: 60000,
@@ -271,7 +287,6 @@ export default function CodexSettings() {
     : permissions.currentData ? codexPermissionBlockReason(permissions.currentData, permissionValue) ?? "Choose a sandbox mode or a named Codex permission profile"
     : "Loading Codex permissions…";
   const networkAccessEnabled = config.networkAccessEnabled ?? true;
-  const webSearchMode = config.webSearchMode ?? "live";
   const skipGitRepoCheck = config.skipGitRepoCheck ?? false;
 
   const selectedSchemaName = selectedSchemaLabel(config);
@@ -431,18 +446,33 @@ export default function CodexSettings() {
         catalog={voices.data}
         loading={voices.isFetching}
         error={voices.error}
-        updating={updating}
+        updating={updating || selectingVoice}
         onUpdate={updateConfig}
+        onSelectVoice={saveVoice}
         onRetry={() => { void voices.refetch(); }}
       />
 
-      <CodexHomeCardSettings providerEnabled={provider?.isEnabled === true} />
+      <HomeCardSettings providerId={PROVIDER_IDS.codex} providerEnabled={provider?.isEnabled === true} />
 
       <CodexMemorySection providerEnabled={provider?.isEnabled === true} />
 
+      <CodexHooksSettings providerEnabled={provider?.isEnabled === true} />
+
       <SettingsSection title="Configuration">
         <SettingsRow
-          title="Approval Policy"
+          {...SETTINGS_SEARCH.codex.followUpSuggestions}
+          description="Suggest a draft after a reply in the desktop app. Each suggestion uses one additional Codex request."
+        >
+          <Toggle
+            aria-label="Follow-up suggestions"
+            enabled={config.followUpSuggestions !== false}
+            disabled={!provider?.isEnabled || updating}
+            onChange={(enabled) => { void updateConfig({ followUpSuggestions: enabled }); }}
+          />
+        </SettingsRow>
+        <SettingsDivider />
+        <SettingsRow
+          {...SETTINGS_SEARCH.codex.approvalPolicy}
           description="Choose when Codex asks for approval"
         >
           <Select
@@ -460,7 +490,7 @@ export default function CodexSettings() {
         </SettingsRow>
         <SettingsDivider />
         <SettingsRow
-          title="Permissions"
+          {...SETTINGS_SEARCH.codex.permissions}
           description={permissionDescription}
         >
           <Select
@@ -484,7 +514,7 @@ export default function CodexSettings() {
         </SettingsRow>
         <SettingsDivider />
         <SettingsRow
-          title="Network Access"
+          {...SETTINGS_SEARCH.codex.networkAccess}
           description={config.permissionProfile ? "Network access is controlled by the selected permission profile" : "Allow network access within workspace-write sandbox mode"}
         >
           {config.permissionProfile ? <Text size="s">Defined by profile</Text> : <Toggle
@@ -500,23 +530,23 @@ export default function CodexSettings() {
         </SettingsRow>
         <SettingsDivider />
         <SettingsRow
-          title="Web Search"
-          description="Allow the agent to search the web during runs"
+          {...SETTINGS_SEARCH.codex.webSearch}
+          description="Allow Codex to search the web during new responses"
         >
           <Toggle
-            enabled={webSearchMode === "live"}
+            enabled={config.webSearchMode !== "disabled"}
+            disabled={updating}
             aria-label="Allow web search"
-            onChange={(enabled) => {
-              updateConfig({ webSearchMode: enabled ? "live" : "disabled" });
-              toast.success(
-                enabled ? "Web search enabled" : "Web search disabled",
-              );
+            onChange={async (enabled) => {
+              const transport = getTransport();
+              const saved = await updateConfig({ webSearchMode: enabled ? "live" : "disabled" });
+              if (saved && transport === getTransport()) toast.success("Web search preference saved");
             }}
           />
         </SettingsRow>
         <SettingsDivider />
         <SettingsRow
-          title="Skip Git Check"
+          {...SETTINGS_SEARCH.codex.skipGitCheck}
           description="Allow running in non-git directories"
         >
           <Toggle
@@ -532,7 +562,7 @@ export default function CodexSettings() {
         </SettingsRow>
         <SettingsDivider />
         <SettingsRow
-          title="Structured Output"
+          {...SETTINGS_SEARCH.codex.structuredOutput}
           description="Define JSON Schemas to constrain the agent's output format"
         >
           <div className="flex items-center gap-3">

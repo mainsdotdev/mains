@@ -14,7 +14,7 @@ it("resets only the armed staging account and preserves its login and every othe
     for (const id of [accountId, other]) {
       await db.prepare('INSERT INTO user(id,name,email,emailVerified,createdAt,updatedAt) VALUES(?,?,?,1,?,?)').bind(id, id, `${id}@example.test`, Date.now(), Date.now()).run();
       await db.prepare("INSERT INTO bridge_accounts VALUES(?,?,?,?,?,?)").bind(id, "old-backend", "old-hash", "old-public-key", "old-wrap", Date.now()).run();
-      await bucket.put(`${prefix(id)}${"a".repeat(43)}/0`, new Uint8Array([1, 2, 3]));
+      await bucket.put(`${prefix(id)}${"a".repeat(48)}/0`, new Uint8Array([1, 2, 3]));
     }
     expect((await post(accountId, "wrong")).status).toBe(403);
     expect((await post(other)).status).toBe(403);
@@ -34,7 +34,7 @@ it("resets only the armed staging account and preserves its login and every othe
     expect(await hub.inspect(accountId)).toHaveLength(1);
     expect((await bucket.list({ prefix: prefix(accountId) })).objects).toHaveLength(1);
     await db.prepare("UPDATE bridge_backends SET status='revoked' WHERE account_id=?").bind(accountId).run();
-    await hub.quotaSql(accountId, `INSERT INTO blob_uploads VALUES('${prefix(accountId)}${"a".repeat(43)}/0','${"a".repeat(43)}','pending-upload')`);
+    await hub.quotaSql(accountId, `INSERT INTO blob_uploads VALUES('${prefix(accountId)}${"a".repeat(48)}/0','${"a".repeat(48)}','pending-upload')`);
     expect((await post(accountId, token, true)).status).toBe(409);
     expect((await bucket.list({ prefix: prefix(accountId) })).objects).toHaveLength(1);
     await hub.quotaSql(accountId, "DELETE FROM blob_uploads");

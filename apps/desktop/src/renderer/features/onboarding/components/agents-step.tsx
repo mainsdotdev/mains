@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Button, CopyButton, Input } from "@/components/ui";
+import { Button, Checkbox, CopyButton } from "@/components/ui";
 import { ChevronUp, Refresh } from "@/components/ui/icons";
 import {
   getProviderVariant,
@@ -12,8 +12,8 @@ import { TerminalSection } from "@/features/workspace/components/terminal-sectio
 
 interface AgentsStepProps {
   options: OnboardingProvider[];
-  value: ProviderVariant | null;
-  onChange: (value: ProviderVariant) => void;
+  selectedProviders: ReadonlySet<ProviderVariant>;
+  onChange: (variant: ProviderVariant, selected: boolean) => void;
   isDetecting: boolean;
   hasError: boolean;
   onRecheck: () => void;
@@ -21,7 +21,7 @@ interface AgentsStepProps {
 
 export function AgentsStep({
   options,
-  value,
+  selectedProviders,
   onChange,
   isDetecting,
   hasError,
@@ -30,8 +30,10 @@ export function AgentsStep({
   const [setup, setSetup] = useState<ProviderVariant | null>(null);
   const claude = getProviderVariant("claude");
   const copilot = getProviderVariant("copilot");
+  const antigravity = getProviderVariant("antigravity");
   const claudeOption = options.find((option) => option.variant === claude.variant);
   const copilotOption = options.find((option) => option.variant === copilot.variant);
+  const antigravityOption = options.find((option) => option.variant === antigravity.variant);
   const claudeAccountQuery = useGetProviderAccountInfoQuery(claude.providerId, {
     skip: !claudeOption?.available,
     refetchOnFocus: true,
@@ -42,9 +44,15 @@ export function AgentsStep({
     refetchOnFocus: true,
     refetchOnMountOrArgChange: true,
   });
+  const antigravityAccountQuery = useGetProviderAccountInfoQuery(antigravity.providerId, {
+    skip: !antigravityOption?.available,
+    refetchOnFocus: true,
+    refetchOnMountOrArgChange: true,
+  });
   const accountQueries: Partial<Record<ProviderVariant, typeof claudeAccountQuery>> = {
     claude: claudeAccountQuery,
     copilot: copilotAccountQuery,
+    antigravity: antigravityAccountQuery,
   };
   const setupProvider = setup ? getProviderVariant(setup) : null;
   const setupOption = options.find((option) => option.variant === setup);
@@ -100,12 +108,11 @@ export function AgentsStep({
 
   if (setup) {
     const provider = getProviderVariant(setup);
-    const Icon = provider.icon;
+    const Icon = provider.accentIcon ?? provider.icon;
     const option = options.find((option) => option.variant === setup);
-    const loginCommand =
-      provider.installCommand === null
-        ? setupQuery?.data?.cli?.authLoginCommand
-        : provider.authLoginCommand;
+    const installCommand = !option?.installed ? provider.installCommand : null;
+    const loginCommand = setupQuery?.data?.cli?.authLoginCommand ??
+      (provider.installCommand === null ? undefined : provider.authLoginCommand);
     const activeTerminal = authTerminal.session?.providerId === provider.providerId
       ? authTerminal.session
       : null;
@@ -140,24 +147,26 @@ export function AgentsStep({
               : connectedAccount?.type === "copilot" && connectedAccount.login
                 ? `Signed in as ${connectedAccount.login}.`
                 : `${provider.label} is ready to use.`
-            : provider.installCommand
+            : installCommand
               ? "Install the CLI in your terminal, then sign in to your account."
               : option?.installed
-                ? `Sign in to connect your ${provider.label} account. No separate installation is needed.`
+                ? provider.installCommand
+                  ? `Sign in to connect your ${provider.label} account.`
+                  : `Sign in to connect your ${provider.label} account. No separate installation is needed.`
                 : `${provider.label} is included with Mains. Reinstall Mains to restore it, then recheck.`}
         </p>
-        {provider.installCommand && (
+        {installCommand && (
           <div className="onboarding-command glass-outline">
-            <code>{provider.installCommand}</code>
+            <code>{installCommand}</code>
             <CopyButton
               variant="icon"
               tooltip="Copy install command"
-              text={provider.installCommand}
+              text={installCommand}
             />
           </div>
         )}
-        {provider.installCommand && <span className="onboarding-command-label">Sign in</span>}
-        {provider.installCommand && (
+        {installCommand && <span className="onboarding-command-label">Sign in</span>}
+        {provider.installCommand && !isSignedIn && (
           <div className="onboarding-command glass-outline">
             <code>{loginCommand ?? provider.authLoginCommand}</code>
             <CopyButton
@@ -173,7 +182,7 @@ export function AgentsStep({
               <Button
                 variant="primary"
                 onClick={() => {
-                  onChange(provider.variant);
+                  onChange(provider.variant, true);
                   closeSetup();
                 }}
               >
@@ -226,8 +235,8 @@ export function AgentsStep({
           {isSignedIn
             ? "Your account is connected. You can continue setup."
             : option?.installed
-              ? option.active
-                ? "Go back to choose your provider. You can also sign in from your first chat."
+              ? option.enabled
+                ? "Go back to choose your providers. You can also sign in from your first chat."
                 : "You can enable this provider in Settings after setup."
               : "Mains checks for the CLI here. Account access is checked when you start an agent."}
         </p>
@@ -251,40 +260,39 @@ export function AgentsStep({
         </Button>
       </div>
       <fieldset className="onboarding-provider-list">
-        <legend className="sr-only">Starting provider</legend>
+        <legend className="sr-only">Providers to use</legend>
         {options.map((option) => {
           const provider = getProviderVariant(option.variant);
-          const Icon = provider.icon;
+          const Icon = provider.accentIcon ?? provider.icon;
           const needsSignIn = option.available &&
             accountQueries[option.variant]?.data?.account === null;
+          const selected = selectedProviders.has(option.variant);
+          const disabled = !option.available && !selected;
           return (
             <div className="onboarding-provider-row" key={option.variant}>
               <label
                 className="onboarding-provider-choice glass-outline"
-                data-unavailable={!option.available || undefined}
+                data-unavailable={disabled || undefined}
               >
-                <Input
-                  variant="bare"
+                <Checkbox
                   ref={(node) => {
                     providerChoices.current[option.variant] = node;
                   }}
-                  type="radio"
-                  className="sr-only"
-                  name="starting-provider"
+                  className="shrink-0"
+                  name="onboarding-provider"
                   value={option.variant}
                   aria-label={provider.label}
-                  checked={value === option.variant && option.available}
-                  disabled={!option.available}
-                  onChange={() => onChange(option.variant)}
+                  checked={selected}
+                  disabled={disabled}
+                  onChange={(checked) => onChange(option.variant, checked)}
                 />
-                <span className="onboarding-radio" aria-hidden="true" />
                 <span className="onboarding-provider-copy">
                   <span className="onboarding-choice-title">
                     {provider.label}
                   </span>
                   <span className="onboarding-choice-description">
-                    {!option.active
-                      ? "Not active in Mains"
+                    {!option.enabled
+                      ? "Unavailable in Mains"
                       : option.installed === undefined
                         ? "Waiting for CLI detection"
                         : option.installed
@@ -320,10 +328,12 @@ export function AgentsStep({
       </fieldset>
       <p className="onboarding-panel-note" role="status">
         {hasError
-          ? "Couldn’t check your providers. Recheck, or set up later."
-          : !isDetecting && !options.some((option) => option.available)
-            ? "No active CLI found. Set one up, recheck, or continue with Set up later."
-            : "Pick the agent you’ll start with. You can sign in now or from your first chat."}
+          ? "Couldn’t check your providers. Recheck to try again."
+          : !isDetecting && options.some((option) => selectedProviders.has(option.variant) && !option.available)
+            ? "Set up or uncheck unavailable providers to continue."
+            : !isDetecting && !options.some((option) => option.available)
+              ? "No active CLI found. Set one up, then recheck to continue."
+              : "You can sign in here or from your first chat."}
       </p>
     </div>
   );

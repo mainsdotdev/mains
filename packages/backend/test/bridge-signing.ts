@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { ed25519 } from "@noble/curves/ed25519.js";
+import { signBridgeMessage } from "../src/modules/bridge/bridge.keys";
 import { bridgeBase64 } from "@mains/contracts/bridge-auth";
 import type { BridgeMembershipHead } from "@mains/contracts/bridge-membership";
 import type { BridgeEnvelope } from "@mains/contracts/bridge-protocol";
@@ -11,6 +11,9 @@ import type { BridgeCodec } from "../src/modules/bridge/bridge.crypto";
 
 export function fixtureSigningKey(accountId: string, backendId: string): Uint8Array {
   return createHash("sha256").update("mains.bridge/test-device-key\0").update(JSON.stringify([accountId, backendId])).digest();
+}
+export function fixtureRecipientSeed(accountId: string, backendId: string): Uint8Array {
+  return createHash("sha256").update("mains.bridge/test-device-box\0").update(JSON.stringify([accountId, backendId])).digest();
 }
 /** Mirrors apps/bridge/test/record-signing.mjs: the key a fixture account's genesis commits to by default. */
 export function fixtureAccountKey(accountId: string): Uint8Array {
@@ -40,6 +43,6 @@ export function fixtureSigningCodec(accountId: string, backendId: string, codec:
 /** Deliberately author a bad AEAD/body for receiver rejection tests. */
 export function signFixtureEnvelope(accountId: string, envelope: BridgeEnvelope, membership: BridgeMembershipHead): BridgeEnvelope {
   const secret = fixtureSigningKey(accountId, envelope.header.origin);
-  const auth = { v: 2 as const, epoch: 1 as const, accountId, membership, publicationId: randomBytes(32).toString("base64url"), signingPublicKey: bridgeBase64(ed25519.getPublicKey(secret)) };
-  return { ...envelope, auth: { ...auth, signature: bridgeBase64(ed25519.sign(bridgeSigningMessage(envelope, auth), secret)) } };
+  const auth = { v: 3 as const, epoch: 1 as const, accountId, membership, publicationId: randomBytes(32).toString("base64url") };
+  return { ...envelope, auth: { ...auth, signature: bridgeBase64(signBridgeMessage(bridgeSigningMessage(envelope, auth), secret)) } };
 }

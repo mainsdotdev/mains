@@ -4,8 +4,9 @@ struct ConsentContext: Identifiable {
     let backendID: String
     let providerID: String
     var isDemo = false
-    var isVoice = false
-    var id: String { backendID + ":" + providerID }
+    var scope: AIDataConsentScope = .messages
+    var isVoice: Bool { scope == .microphoneAudio }
+    var id: String { backendID + ":" + providerID + ":" + scope.rawValue }
 }
 
 struct MateConsentRequest: Identifiable {
@@ -67,6 +68,7 @@ struct ConsentView: View {
         case "copilot_cli": "GitHub Copilot"
         case "cursor": "Cursor"
         case "opencode": "the model provider selected in OpenCode"
+        case "antigravity": "Google Antigravity"
         default: Provider.recipient(context.providerID)
         }
     }
@@ -76,6 +78,7 @@ struct ConsentView: View {
         case "claude_code": "Anthropic processes the data through Claude Code."
         case "copilot_cli": "GitHub processes the data through Copilot and may route it to the model provider selected by Copilot."
         case "cursor": "Anysphere processes the data through Cursor and may route it to the model provider selected by Cursor."
+        case "antigravity": "Antigravity sends prompts to Google and may route them to the selected partner model."
         case "opencode": "OpenCode runs locally and sends prompts to the model provider you signed in with, such as Anthropic, OpenAI, or OpenCode Zen."
         default: "Your computer uses \(Provider.name(context.providerID)) to complete your request."
         }

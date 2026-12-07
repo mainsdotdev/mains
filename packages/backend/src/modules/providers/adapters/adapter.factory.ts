@@ -15,6 +15,7 @@ import type {
   CodexAdapterConfig,
   CursorAdapterConfig,
   OpenCodeAdapterConfig,
+  AntigravityAdapterConfig,
   ModelInfo,
   CommandInfo,
   SkillInfo,
@@ -31,6 +32,7 @@ import { createClaudeDriver } from "./claude/claude.driver";
 import { createCodexDriver } from "./codex/codex.driver";
 import { createCopilotDriver } from "./copilot/copilot.driver";
 import { createCursorDriver } from "./cursor/cursor.driver";
+import { createAntigravityDriver } from "./antigravity/antigravity.driver";
 import { createOpenCodeDriver } from "./opencode/opencode.driver";
 import { createWorkRunAdapter } from "./work-run-core";
 import {
@@ -97,6 +99,12 @@ function buildAdapterConfig(provider: ProviderResponse): AdapterConfig {
         ...(provider.config as CursorAdapterConfig | null),
         defaultModel: provider.defaultModel ?? undefined,
       } satisfies CursorAdapterConfig;
+
+    case PROVIDER_IDS.antigravity:
+      return {
+        ...(provider.config as AntigravityAdapterConfig | null),
+        defaultModel: provider.defaultModel ?? undefined,
+      } satisfies AntigravityAdapterConfig;
 
     case PROVIDER_IDS.opencode:
       return {
@@ -215,6 +223,12 @@ export function createWorkAdapter(provider: ProviderResponse): WorkRunAdapter {
     case PROVIDER_IDS.cursor:
       adapter = createWorkRunAdapter(
         createCursorDriver(config as CursorAdapterConfig),
+      );
+      break;
+
+    case PROVIDER_IDS.antigravity:
+      adapter = createWorkRunAdapter(
+        createAntigravityDriver(config as AntigravityAdapterConfig),
       );
       break;
 
@@ -478,6 +492,22 @@ export async function getCodexPermissionsForProvider(provider: ProviderResponse,
   return adapter.getCodexPermissions(cwd);
 }
 
+export async function listCodexHooksForProvider(provider: ProviderResponse, cwd?: string) {
+  const adapter = createWorkAdapter(provider);
+  if (!adapter.listCodexHooks) throw new Error("Codex hooks are unavailable.");
+  return adapter.listCodexHooks(cwd);
+}
+
+export async function setCodexHookEnabledForProvider(
+  provider: ProviderResponse,
+  input: import("@mains/contracts/codex-hooks").SetCodexHookEnabledInput,
+  cwd?: string,
+): Promise<void> {
+  const adapter = createWorkAdapter(provider);
+  if (!adapter.setCodexHookEnabled) throw new Error("Codex hook settings are unavailable.");
+  await adapter.setCodexHookEnabled(input, cwd);
+}
+
 export async function getCodexMemorySettingsForProvider(provider: ProviderResponse) {
   const adapter = createWorkAdapter(provider);
   if (!adapter.getCodexMemorySettings) throw new Error("Codex memory settings are unavailable.");
@@ -542,6 +572,17 @@ export async function listRealtimeVoicesForProvider(
   const adapter = createWorkAdapter(provider);
   if (!adapter.listRealtimeVoices) return null;
   return adapter.listRealtimeVoices();
+}
+
+export async function selectRealtimeVoiceForProvider(
+  provider: ProviderResponse,
+  voice: string,
+): Promise<"account" | "local"> {
+  const adapter = createWorkAdapter(provider);
+  if (!adapter.selectRealtimeVoice) {
+    throw new Error(`Provider "${provider.displayName}" does not support voice selection.`);
+  }
+  return adapter.selectRealtimeVoice(voice);
 }
 
 export async function consumeRateLimitResetCreditForProvider(

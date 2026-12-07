@@ -14,7 +14,7 @@ import { useIsDarkMode } from "@/hooks/use-is-dark-mode";
 import { useBrowserPanel } from "@/hooks/use-browser-panel";
 import { useSuppressBrowserView } from "@/hooks/use-suppress-browser-view";
 import { useCapabilities } from "@/lib/platform";
-import { useDialogFocus } from "@/components/ui";
+import { toast, useDialogFocus } from "@/components/ui";
 import { Maximize, Minimize } from "@/components/ui/icons";
 import type { ServiceResponse } from "@mains/contracts/service-response";
 import type { McpAppToolMetadata } from "@mains/contracts/mcp-apps";
@@ -94,6 +94,7 @@ interface McpAppDisplayProps {
   onDisplayModeChange?: (mode: McpAppDisplayMode) => void;
   isActive?: boolean;
   registerBeforeSuspend?: (callback: () => Promise<void>) => () => void;
+  onRequestClose?: () => Promise<void>;
   /** Host compatibility failures that apps can handle through their own fallback. */
   unsupportedTools?: Readonly<Record<string, string>>;
   app: McpAppToolMetadata;
@@ -255,6 +256,7 @@ function McpAppRuntime({
   onDisplayModeChange,
   isActive = true,
   registerBeforeSuspend,
+  onRequestClose,
   unsupportedTools,
   app,
   input,
@@ -295,8 +297,8 @@ function McpAppRuntime({
         try {
           await bridge.teardownResource({}, { timeout: 1_500 });
         } catch (error) {
-          // The optional method can be absent. A save failure or timeout must
-          // preserve this live resource and block suspend/close for retry.
+          // The optional method can be absent. The panel decides whether a
+          // failed response allows closing or hibernating the resource.
           if (!error || typeof error !== "object" || !("code" in error) || error.code !== ErrorCode.MethodNotFound) throw error;
         }
         if (bridgeRef.current !== bridge) throw new Error("App changed while saving; retry closing this tab");
@@ -314,6 +316,7 @@ function McpAppRuntime({
     onMessage,
     onModelContextChange,
     modelContext,
+    onRequestClose,
     unsupportedTools,
   });
   const browserOpenRef = useRef(openBrowserUrl);
@@ -326,6 +329,7 @@ function McpAppRuntime({
       onMessage,
       onModelContextChange,
       modelContext,
+      onRequestClose,
       unsupportedTools,
     };
     if (onModelContextChange) latestContextRef.current = modelContext ?? null;
@@ -338,6 +342,7 @@ function McpAppRuntime({
     onMessage,
     onModelContextChange,
     modelContext,
+    onRequestClose,
     unsupportedTools,
     openBrowserUrl,
     onDisplayModeChange,
@@ -823,6 +828,11 @@ function McpAppRuntime({
         case "ui/request-display-mode":
           task = Promise.resolve({ mode: requestDisplayMode(params.mode) });
           break;
+        case "mains/request-close":
+          void conversationRef.current.onRequestClose?.().catch((reason: unknown) => {
+            if (lifecycle.active) toast.error(reason instanceof Error ? reason.message : String(reason));
+          });
+          return;
         case "mains/set-widget-state":
           task = Promise.resolve().then(() => {
             try {

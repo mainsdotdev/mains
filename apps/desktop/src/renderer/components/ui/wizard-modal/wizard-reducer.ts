@@ -11,8 +11,6 @@ export interface WizardState<TData> {
 export type WizardAction<TData> =
   | { type: "RESET"; stepIndex: number; data: TData }
   | { type: "SET_STEP"; index: number }
-  | { type: "INC_STEP" }
-  | { type: "DEC_STEP" }
   | { type: "SET_DATA"; data: Partial<TData> }
   | { type: "REPLACE_DATA"; data: TData }
   | { type: "SET_ERRORS"; errors: Record<string, string> }
@@ -35,10 +33,6 @@ export function wizardReducer<TData extends Record<string, any>>(
       };
     case "SET_STEP":
       return { ...state, stepIndex: action.index };
-    case "INC_STEP":
-      return { ...state, stepIndex: state.stepIndex + 1 };
-    case "DEC_STEP":
-      return { ...state, stepIndex: state.stepIndex - 1 };
     case "SET_DATA":
       return { ...state, data: { ...state.data, ...action.data } };
     case "REPLACE_DATA":

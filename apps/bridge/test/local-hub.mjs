@@ -2,7 +2,7 @@ import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { SignJWT } from "jose";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,8 +57,9 @@ export async function startLocalBridgeHub(settings = {}) {
   catch (error) { await mf.dispose().catch(() => {}); await rm(dir, { recursive: true, force: true }); throw error; }
   if (settings.auth) {
     const db = await mf.getD1Database("AUTH_DB");
-    for (const file of ["0001_auth.sql", "0002_bridge_identity.sql", "0003_bridge_quotas.sql", "0004_account_entitlements.sql", "0005_closed_beta.sql", "0006_backend_token_handover.sql", "0007_beta_invite_mail.sql"]) {
-      const sql = await readFile(new URL(`../migrations/${file}`, import.meta.url), "utf8");
+    const migrations = new URL("../migrations/", import.meta.url);
+    for (const file of (await readdir(migrations)).filter((name) => name.endsWith(".sql")).sort()) {
+      const sql = await readFile(new URL(file, migrations), "utf8");
       await db.batch(sql.split(";").filter((part) => part.trim()).map((part) => db.prepare(part)));
     }
   }
@@ -108,9 +109,14 @@ export async function startLocalBridgeHub(settings = {}) {
         await storage.exec("CREATE TABLE IF NOT EXISTS membership(seq INTEGER PRIMARY KEY,hash TEXT NOT NULL,entry TEXT NOT NULL,appended_at INTEGER NOT NULL)");
         entries = [...await storage.exec("SELECT entry FROM membership ORDER BY seq")].map((row) => JSON.parse(String(row.entry)));
       } else {
-        const response = await fetch(new URL("/v1/membership?after=-1", address), { headers: authorization });
-        if (!response.ok) throw new Error(`Fixture membership read failed (${response.status})`);
-        entries = (await response.json()).entries;
+        entries = [];
+        for (;;) {
+          const response = await fetch(new URL(`/v1/membership?after=${entries.length - 1}`, address), { headers: authorization });
+          if (!response.ok) throw new Error(`Fixture membership read failed (${response.status})`);
+          const page = (await response.json()).entries;
+          if (!page.length) break;
+          entries.push(...page);
+        }
       }
       /** @param {any} entry */
       const append = async (entry) => {

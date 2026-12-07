@@ -2,17 +2,23 @@ import { createHash } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { HomeCardFeedSettings, HomeCardSource, MobileHomeCards } from "@mains/contracts/mobile-home-cards";
 import { encodeWireValue } from "@mains/contracts/ws-protocol";
+import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import type { HomeCardCompletionCheck } from "../../../shared/adapter.types";
 import { createTestDb } from "../../../test/setup-db";
 import type { DatabaseInstance } from "../../db/types";
 import { homeCardWindow } from "./home-card-schedule";
-import { homeCardStore } from "./home-card-store";
-import { mobileHomeCards } from "./mobile-home-cards";
+import { createHomeCardStore } from "./home-card-store";
+import { claudeHomeCards, mobileHomeCards } from "./mobile-home-cards";
+
+const homeCardStore = createHomeCardStore(PROVIDER_IDS.codex);
+const fableModel = "claude-fable-5-2[1m]";
 
 let db: DatabaseInstance;
 let closeDb: () => void;
 
 const fixture = vi.hoisted(() => ({
-  read: vi.fn<(_current: () => boolean, sources: HomeCardSource[], mode?: "refill") => Promise<MobileHomeCards>>(),
+  read: vi.fn<(_current: () => boolean, sources: HomeCardSource[], mode?: "refill", signal?: AbortSignal,
+    isCompleted?: HomeCardCompletionCheck) => Promise<MobileHomeCards>>(),
   generate: vi.fn(),
   image: vi.fn<(subject: string, model: string, signal: AbortSignal) => Promise<Buffer>>(),
   emit: vi.fn(),
@@ -21,7 +27,7 @@ const fixture = vi.hoisted(() => ({
 vi.mock("../../db/client", () => ({ getDb: () => db }));
 vi.mock("../providers/adapters", () => ({ createWorkAdapter: () => ({
   readMobileHomeCards: fixture.read, generateText: fixture.generate, generateHomeCardImage: fixture.image,
-  listModels: async () => [{ id: "test-model", isDefault: true }],
+  listModels: async () => [{ id: "test-model", isDefault: true }, { id: fableModel }],
 }) }));
 vi.mock("../providers/adapters/codex/codex-home-card-image", () => ({ homeCardArtworkStyleDigest: async () => "fixture-style" }));
 vi.mock("../providers/providers.repo", () => ({ providersRepo: { findById: async () => ({ isEnabled: true }) } }));
@@ -58,11 +64,44 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await mobileHomeCards.stop();
+  await Promise.all([mobileHomeCards.stop(), claudeHomeCards.stop()]);
   closeDb();
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.resetAllMocks();
+});
+
+it("keeps Claude settings, cards and Done state separate and prepares no Claude artwork", async () => {
+  mobileHomeCards.start();
+  claudeHomeCards.start();
+  const initial = claudeHomeCards.getSettingsSnapshot()!;
+  const codex = mobileHomeCards.getSettingsSnapshot()!;
+  expect(initial).toMatchObject({ enabled: false, sources: [] });
+  expect(() => claudeHomeCards.setSettings({ ...settings, revision: codex.revision }, true)).toThrow("Reload");
+  fixture.generate.mockResolvedValue(JSON.stringify({ cards: [
+    { key: 0, title: "Review the release", summary: "Check the next step.", action: "Review", artworkSubject: "a folder" },
+  ] }));
+  claudeHomeCards.setSettings({ ...settings, sources: ["linear"], revision: initial.revision }, true);
+  await vi.waitFor(() => expect(claudeHomeCards.read().snapshot?.linear?.cards).toHaveLength(1));
+  expect(fixture.image).not.toHaveBeenCalled();
+  expect(fixture.generate.mock.calls[0][1].system).not.toContain("artworkSubject");
+  expect(mobileHomeCards.getSettings()?.enabled).toBe(false);
+  expect(fixture.emit.mock.calls.every(([channel]) => channel === "backend:claudeHomeCardsChanged")).toBe(true);
+
+  mobileHomeCards.setSettings(settings);
+  await vi.waitFor(() => expect(list("linear")).toHaveLength(1));
+  const card = claudeHomeCards.read().snapshot!.linear!.cards[0];
+  const change = { source: "linear" as const, id: card.id, contentVersion: card.contentVersion!, done: true };
+  expect(claudeHomeCards.setDone(change).done).toBe(true);
+  expect(claudeHomeCards.read().snapshot?.linear?.cards).toHaveLength(0);
+  expect(mobileHomeCards.doneStatus(change).done).toBe(false);
+  expect(list("linear")).toHaveLength(1);
+
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(fixture.read).toHaveBeenLastCalledWith(expect.any(Function), ["linear"], "refill", expect.any(AbortSignal), expect.any(Function));
+  const isCompleted = fixture.read.mock.lastCall?.[4];
+  expect(isCompleted?.("linear", card.id)).toBe(true);
+  expect(isCompleted?.("gmail", card.id)).toBe(false);
 });
 
 it("detects the host time zone and checks the current window after it changes", async () => {
@@ -110,6 +149,24 @@ it("checks only the current window, keeps the deck through restart, and reads by
   await vi.waitFor(() => expect(fixture.generate).toHaveBeenCalledTimes(3));
 });
 
+it.each(["slack", "gmail"] as const)("excludes expired %s cards when a scan falls back to saved source data", async (plugin) => {
+  const id = "plugin-0123456789abcdef0123456789abcdef";
+  const now = Math.floor(Date.now() / 1000);
+  const expired = now - (plugin === "slack" ? 86_401 : 172_801);
+  const cards = [expired, now - 3600].map((sentAt, index) => {
+    const id = index === 0 ? "expired" : "recent";
+    return { id, title: "Message", summary: "Check the handoff", ...(plugin === "slack"
+      ? { url: `https://team.slack.com/archives/D1/p${sentAt}000000` }
+      : { url: `https://mail.google.com/mail/u/0/#inbox/${id}`, receivedAt: sentAt * 1000 }) };
+  });
+  homeCardStore.save("default", { ...settings, sources: [id] }, { revision: "saved", slot: "2026-11-28@19",
+    raw: { [id]: { plugin, available: true, updatedAt: new Date().toISOString(), cards } } });
+  fixture.read.mockResolvedValue({});
+  mobileHomeCards.start();
+  await vi.waitFor(() => expect(list(id).map(card => card.id)).toEqual(["recent"]));
+  expect(fixture.read).toHaveBeenCalledTimes(1);
+});
+
 it("shares the enabled setting and rejects writes based on older settings", () => {
   const initial = mobileHomeCards.getSettingsSnapshot()!;
   expect(() => mobileHomeCards.setSettings(settings, true)).toThrow("Reload them before saving");
@@ -120,6 +177,16 @@ it("shares the enabled setting and rejects writes based on older settings", () =
   const disabled = mobileHomeCards.setSettings({ ...enabled, enabled: false }, true);
   expect(mobileHomeCards.getSettingsSnapshot()).toEqual(disabled);
   expect(mobileHomeCards.read()).toMatchObject({ enabled: false });
+});
+
+it("saves and uses the Claude model ID with its long-context suffix", async () => {
+  claudeHomeCards.start();
+  const revision = claudeHomeCards.getSettingsSnapshot()!.revision;
+  const preferences = { ...settings, sources: ["linear"], revision, model: fableModel };
+  expect(() => claudeHomeCards.setSettings({ ...preferences, model: "claude-fable-5-2[extra]" }, true)).toThrow("Invalid Home Cards settings");
+  expect(claudeHomeCards.setSettings(preferences, true)).toMatchObject({ enabled: true, model: fableModel });
+  expect(claudeHomeCards.getSettingsSnapshot()).toMatchObject({ enabled: true, model: fableModel });
+  await vi.waitFor(() => expect(fixture.generate).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ model: fableModel })));
 });
 
 it.each([undefined, "previews", "automatic"])("requires a model and clears the cached feed for a legacy selection of %s", async (model) => {
@@ -143,6 +210,31 @@ it.each([undefined, "previews", "automatic"])("requires a model and clears the c
   expect(fixture.read).not.toHaveBeenCalled();
   expect(mobileHomeCards.setSettings({ ...legacy, model: settings.model }).enabled).toBe(true);
   await vi.waitFor(() => expect(fixture.generate).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ model: "test-model" })));
+});
+
+it("records why Codex used previews without saving provider output and keeps the failure after recovery", async () => {
+  const privateOutput = "Private source preview from provider stderr";
+  fixture.generate.mockRejectedValueOnce(Object.assign(new Error(privateOutput), { cause: 1 }));
+  mobileHomeCards.start();
+  mobileHomeCards.setSettings({ ...settings, sources: ["linear"] });
+  const stored = () => homeCardStore.load("default")!.state;
+
+  await vi.waitFor(() => expect(stored().lastPreparation).toMatchObject({ stage: "text_generation", visibleWithoutArtworkSubject: 1 }));
+  const failure = stored().lastPreparationFailure;
+  expect(failure).toMatchObject({ stage: "text_generation", reason: "process_exit", exitCode: 1,
+    startedAt: expect.any(Number), elapsedMs: expect.any(Number), model: "test-model", candidateCount: 1 });
+  expect(JSON.stringify(stored())).not.toContain(privateOutput);
+  expect(fixture.image).not.toHaveBeenCalled();
+
+  fixture.generate.mockResolvedValue(JSON.stringify({ cards: [
+    { key: 0, title: "Review the release", summary: "Check the next step.", action: "Review", artworkSubject: "a folder" },
+  ] }));
+  mobileHomeCards.setSettings({ ...settings, sources: ["linear"], enabled: false });
+  mobileHomeCards.setSettings({ ...settings, sources: ["linear"] });
+
+  await vi.waitFor(() => expect(stored().lastPreparation).toMatchObject({ stage: "complete", visibleWithoutArtworkSubject: 0 }));
+  expect(stored().lastPreparationFailure).toEqual(failure);
+  await vi.waitFor(() => expect(fixture.image).toHaveBeenCalledTimes(1));
 });
 
 it("shows the three highest ranked cards from one plugin and publishes each image as it completes", async () => {
@@ -297,7 +389,7 @@ it("reads only newly selected plugins during the existing window and admits at m
   expect(() => mobileHomeCards.setSettings({ ...settings, sources: [...settings.sources, ...plugins] })).toThrow("Invalid Home Cards settings");
   mobileHomeCards.setSettings({ ...settings, sources: [...settings.sources, calendar] });
   await vi.waitFor(() => expect(list(calendar)).toHaveLength(1));
-  expect(fixture.read).toHaveBeenLastCalledWith(expect.any(Function), [calendar]);
+  expect(fixture.read).toHaveBeenLastCalledWith(expect.any(Function), [calendar], undefined, expect.any(AbortSignal), expect.any(Function));
   expect([list("linear").length, list("gmail").length, list(calendar).length]).toEqual([2, 0, 1]);
   const card = list(calendar)[0];
   expect(mobileHomeCards.setDone({ source: calendar, id: card.id, contentVersion: card.contentVersion!, done: true })).toEqual({ done: true });
@@ -314,7 +406,7 @@ it("retries a missing source once after restart while preserving confirmed empty
   await mobileHomeCards.stop();
   mobileHomeCards.start();
   await vi.waitFor(() => expect(fixture.read).toHaveBeenCalledTimes(2));
-  expect(fixture.read).toHaveBeenLastCalledWith(expect.any(Function), [missing]);
+  expect(fixture.read).toHaveBeenLastCalledWith(expect.any(Function), [missing], undefined, expect.any(AbortSignal), expect.any(Function));
   await mobileHomeCards.stop();
   mobileHomeCards.start();
   await vi.advanceTimersByTimeAsync(1000);
@@ -349,7 +441,7 @@ it("uses saved candidates first and refills at two cards once per window, exclud
   complete(second, true);
   await vi.advanceTimersByTimeAsync(6000);
   expect(fixture.read).toHaveBeenCalledTimes(2);
-  expect(fixture.read).toHaveBeenLastCalledWith(expect.any(Function), ["linear"], "refill");
+  expect(fixture.read).toHaveBeenLastCalledWith(expect.any(Function), ["linear"], "refill", expect.any(AbortSignal), expect.any(Function));
   expect(list("linear").map(card => card.id)).toEqual(["L3", "L4", "L5"]);
 
   complete(list("linear")[0], true);
@@ -361,7 +453,7 @@ it("uses saved candidates first and refills at two cards once per window, exclud
   complete(list("linear")[0], true);
   await vi.advanceTimersByTimeAsync(6000);
   expect(fixture.read).toHaveBeenCalledTimes(4);
-  expect(fixture.read).toHaveBeenLastCalledWith(expect.any(Function), ["linear"], "refill");
+  expect(fixture.read).toHaveBeenLastCalledWith(expect.any(Function), ["linear"], "refill", expect.any(AbortSignal), expect.any(Function));
   expect(list("linear").map(card => card.id)).toEqual(["L7", "L8"]);
 });
 

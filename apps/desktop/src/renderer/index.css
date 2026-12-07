@@ -26,6 +26,7 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 @custom-variant glass-effects (&:not(:where(.glass-effects-off, .glass-effects-off *)));
+@custom-variant rectangular-tabs (&:where([data-tab-style="rectangular"] *));
 
 /* Suppress all animations/transitions until the app signals readiness, so
    opens/closes during the launch churn are instant instead of stuttery.
@@ -105,6 +106,7 @@ html:not(.app-ready) *::after {
   --color-codex: #0169CC;
   --color-cursor: #727272;
   --color-opencode: #5B6CFF;
+  --color-gemini: #4285F4;
 
   /* Z-index layers */
   --z-base: 10;
@@ -123,10 +125,9 @@ html:not(.app-ready) *::after {
   --nav-rail-width: 3rem;
   --sidebar-width: 18rem;
   --shell-header-height: 2.5rem;
-  /* Match the 1.25-spacing frame inset used by main and preview headers. */
   --shell-header-top: calc(var(--spacing) * 1.25);
   --shell-tab-width: 11rem;
-  --shell-tab-min-width: 7rem;
+  --shell-tab-min-width: 8rem;
   --panel-width: 22rem;
   --browser-panel-width: 38rem;
   --mcp-app-panel-width: 38rem;
@@ -148,11 +149,39 @@ html:not(.app-ready) *::after {
   z-index: var(--z-modal);
 }
 
+.app-root {
+  --shell-header-bottom: 0px;
+  --shell-content-top: calc(var(--shell-header-top) + var(--shell-header-height) + var(--shell-header-bottom));
+}
+
+@media (width >= 48rem) {
+  .app-root[data-tab-style="rectangular"] {
+    /* Split one frame inset around the header, including when its tabs are absent. */
+    --shell-header-top: calc(var(--spacing) * 0.625);
+    --shell-header-bottom: var(--shell-header-top);
+  }
+}
+
+@media (width < 48rem) {
+  .app-root[data-tab-style="rectangular"]:has(main > [data-shell-header] :is([data-tab-strip], [data-assistant-header-track])) {
+    --shell-header-bottom: var(--shell-header-top);
+  }
+}
+
+[data-main-content-surface] {
+  margin-block-start: var(--shell-header-bottom, 0px);
+}
+
+/* Preview headers repeat their top inset below the row. */
+[data-tab-style="rectangular"] [data-shell-header] + :is(#preview-content, [data-browser-content]) {
+  margin-block-start: var(--shell-header-top);
+}
+
 /* A first active browser tab at the panel edge joins the content surface.
    Portaled Work/Chat tabs also square the underlying clipping layers in the
    same frame, before the browser panel finishes expanding over them. */
-[data-browser-flush-tab-active="true"] + [data-browser-content],
-.app-root:has([data-browser-tabs-host] [data-browser-flush-tab-active="true"])
+.app-root:not([data-tab-style="rectangular"]) [data-browser-flush-tab-active="true"] + [data-browser-content],
+.app-root:not([data-tab-style="rectangular"]):has([data-browser-tabs-host] [data-browser-flush-tab-active="true"])
   :is([data-browser-content], [data-main-content-surface], [data-workspace-route]) {
   border-top-left-radius: 0;
 }
@@ -1197,6 +1226,20 @@ html.mains-web.dark #root {
   transition: padding-right 150ms ease-out;
 }
 
+@utility bg-provider-user-bubble {
+  background-color: color-mix(in srgb, var(--user-bubble-tint) 14%, var(--color-primary));
+  --color-accent: color-mix(in srgb, var(--user-bubble-tint) 40%, var(--color-primary-950));
+
+  .dark & {
+    background-color: color-mix(in srgb, var(--user-bubble-tint) 46%, var(--color-primary-900));
+    --color-accent: color-mix(in srgb, var(--user-bubble-tint) 22%, var(--color-primary));
+  }
+
+  & .document-link {
+    text-decoration-line: underline;
+  }
+}
+
 @utility bg-mate-user-bubble {
   --mate-bubble-tint: var(--mate-color, var(--color-primary-200));
   background-color: color-mix(in srgb, var(--mate-bubble-tint) 16%, var(--color-primary));
@@ -1369,20 +1412,7 @@ html.mains-web.dark #root {
   position: absolute;
   inset: 1px;
   border-radius: inherit;
-  background: var(--color-primary-50);
-  transition: background 0.2s;
-}
-
-.dark .shooting-star-border .spark-backdrop {
-  background: var(--color-primary-900);
-}
-
-.shooting-star-border:hover .spark-backdrop {
-  background: var(--color-primary-100);
-}
-
-.dark .shooting-star-border:hover .spark-backdrop {
-  background: var(--color-primary-900);
+  background-color: inherit;
 }
 
 /* ── Streaming text ── */

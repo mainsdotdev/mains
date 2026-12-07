@@ -27,5 +27,6 @@ export function McpAppTabIcon({ app, providerId }: { app: McpAppEntrypoint; prov
       ?? logos.get(normalizeSlug(namespace));
     return plugin?.logo ? [{ src: plugin.logo } satisfies IconMetadata] : undefined;
   }, [app.icons, app.pluginId, app.connectorId, app.server, app.tool, needsPluginIcon, currentData]);
-  return <McpAppIcon icons={icons} isDarkMode={dark} className="size-3.5" />;
+  return <McpAppIcon icons={icons} isDarkMode={dark} className="size-4"
+    monochrome={dark && app.tool.startsWith("canva.")} tool={app.tool} />;
 }

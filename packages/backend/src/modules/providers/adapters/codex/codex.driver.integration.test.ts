@@ -148,6 +148,136 @@ afterEach(async () => {
 });
 
 describe("codex.driver / app-server protocol", () => {
+  it.each(["0.173.0", "0.153.0"])("requests at most one follow-up per completed turn with Codex %s", async (version) => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-follow-up-"));
+    tempDirs.push(tempDir);
+    const logPath = path.join(tempDir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", version);
+    const driver = createCodexDriver({ binary: fixtureBinary, timeout: 2000 });
+    drivers.push(driver);
+
+    const acquired = await driver.createSession(request("follow-up"));
+    const result = await driver.executePrompt(acquired.session, acquired.prompt, () => {}, new AbortController().signal);
+    await driver.cleanup?.(acquired.session);
+    expect(result).toMatchObject({ status: "succeeded", providerTurnId: `turn-${acquired.sessionId}` });
+
+    const expected = version === "0.153.0" ? null : "Run the focused tests.";
+    const sample = () => driver.suggestFollowUp!(acquired.sessionId!, result.providerTurnId!);
+    await expect(Promise.all([sample(), sample()])).resolves.toEqual([expected, expected]);
+    await expect(sample()).resolves.toBe(expected);
+    if (expected === null) await expect(driver.suggestFollowUp!("thread-2", "turn-thread-2")).resolves.toBeNull();
+
+    const calls = readProtocolLog(logPath);
+    expect(calls.filter(({ method }) => method === "thread/sample")).toEqual([expect.objectContaining({
+      params: expect.objectContaining({ threadId: acquired.sessionId, expectedTurnId: result.providerTurnId }),
+    })]);
+    expect(calls.filter(({ method }) => method === "turn/start")).toHaveLength(1);
+  });
+
+  it("grants only GitHub pull request reads to the assigned Mate", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-mate-github-"));
+    tempDirs.push(tempDir);
+    const logPath = path.join(tempDir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_MATE_GITHUB", "1");
+    const driver = createCodexDriver({ binary: fixtureBinary, timeout: 2000 });
+    drivers.push(driver);
+    expect(await driver.listMateIntegrations!()).toContainEqual(expect.objectContaining({ id: "github", status: "connected", readOnly: true, tools: ["fetch", "get_pr_diff", "fetch_pr_comments"] }));
+    const assigned = request("github-integration");
+    const first = await driver.createSession({ ...assigned, mateMcpServers: [], mateIntegrations: ["github"] });
+    await driver.executePrompt(first.session, first.prompt, async () => {}, new AbortController().signal);
+    await driver.cleanup?.(first.session);
+    await driver.createSession({ ...request("other-mate"), mateMcpServers: [] });
+    await driver.resumeSession!({ ...assigned, message: "Continue after revocation", mateMcpServers: [], mateIntegrations: [] });
+    const calls = readProtocolLog(logPath);
+    const [allowed, other, revoked] = calls.filter(({ method }) => method === "thread/start" || method === "thread/resume").map(({ params }) => params);
+    expect(allowed).toMatchObject({ config: { "features.apps": true, "features.plugins": false,
+      apps: { _default: { enabled: false }, "fixture-linear": { enabled: false },
+        connector_76869538009648d5b282a4bb21c3d157: { enabled: true, default_tools_enabled: false,
+          tools: { fetch: { enabled: true }, get_pr_diff: { enabled: true }, fetch_pr_comments: { enabled: true }, merge_pull_request: { enabled: false } },
+        },
+      },
+    } });
+    expect(other).toMatchObject({ config: { "features.apps": false } });
+    expect(revoked).toMatchObject({ config: { "features.apps": false } });
+    expect(calls.some(({ method }) => method === "config/value/write")).toBe(false);
+  });
+
+  it("discovers a plugin’s hosted tools and bundled MCP and scopes both to the assigned Mate", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-mate-plugin-"));
+    tempDirs.push(tempDir);
+    const logPath = path.join(tempDir, "protocol.jsonl");
+    fs.writeFileSync(path.join(tempDir, ".mcp.json"), JSON.stringify({ mcpServers: {
+      "fixture-mcp": { command: "node", args: ["${CODEX_PLUGIN_ROOT}/server.js"] },
+    } }));
+    fs.writeFileSync(path.join(tempDir, "SKILL.md"), "Use the assigned tools to find records.");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_MATE_PLUGIN", tempDir);
+    const driver = createCodexDriver({ binary: fixtureBinary, timeout: 2000 });
+    drivers.push(driver);
+    const pluginId = "codex:fixture-plugin@fixture-remote" as const;
+    expect(await driver.listMateIntegrations!()).toEqual([expect.objectContaining({ id: pluginId,
+      name: "Fixture Plugin", status: "connected", tools: ["read_record", "search", "update-record"], readOnly: false,
+    })]);
+    expect(await driver.listMatePluginSkills!([pluginId])).toEqual([{ integrationId: pluginId, skills: [
+      expect.objectContaining({ name: "fixture-plugin-skill", enabled: true, path: path.join(tempDir, "SKILL.md") }),
+    ] }]);
+    expect(await driver.listMatePluginSkills!(["codex:other-plugin@fixture-remote"])).toEqual([]);
+    const assigned = await driver.createSession({ ...request("plugin-mate"), mateMcpServers: [], mateIntegrations: [pluginId] });
+    await driver.executePrompt(assigned.session, assigned.prompt, async () => {}, new AbortController().signal);
+    await driver.cleanup?.(assigned.session);
+    await driver.createSession({ ...request("other-mate"), mateMcpServers: [] });
+    await driver.resumeSession!({ ...request("plugin-mate"), message: "After revocation", mateMcpServers: [], mateIntegrations: [] });
+    const [first, other, resumed] = readProtocolLog(logPath).filter(({ method }) => method === "thread/start" || method === "thread/resume");
+    expect(first.params).toMatchObject({ config: {
+      "features.plugins": false, "features.apps": true,
+      mcp_servers: { "fixture-mcp": { command: "node", args: [`${fs.realpathSync(tempDir)}/server.js`] } },
+    } });
+    expect((first.params as { config: { apps: unknown } }).config.apps).toEqual({
+      _default: { enabled: false }, "other-app": { enabled: false },
+      "fixture-app": { enabled: true, tools: { update_record: { approval_mode: "prompt" } } },
+    });
+    for (const unassigned of [other, resumed]) expect(unassigned.params).toMatchObject({ config: { "features.apps": false, mcp_servers: {} } });
+  });
+
+  it("loads only the Mate’s assigned MCP servers on start, resume, and fork", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-mate-mcp-"));
+    tempDirs.push(tempDir);
+    const logPath = path.join(tempDir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    const github = { command: "github-fixture" };
+    vi.stubEnv("MAINS_CODEX_FIXTURE_MCP_SERVERS", JSON.stringify({
+      github, analytics: { command: "analytics-fixture" }, disabled: { ...github, enabled: false },
+    }));
+    const allowed = request("github-mate");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_PROJECT_MCP", JSON.stringify({ cwd: allowed.execution.cwd, servers: { workspace: { command: "workspace-fixture" } } }));
+    const driver = createCodexDriver({ binary: fixtureBinary, timeout: 2000 });
+    drivers.push(driver);
+    expect(await driver.listMateMcpServers!()).toEqual(["github", "analytics"]);
+    const selected = await driver.createSession({ ...allowed, mateMcpServers: ["github"] });
+    await driver.executePrompt(selected.session, selected.prompt, async () => {}, new AbortController().signal);
+    await driver.cleanup?.(selected.session);
+    // A resource panel can leave the native thread subscribed between turns.
+    await driver.resumeSession!({ ...allowed, message: "Reload the tools", mateMcpServers: ["github"] });
+    await driver.createSession({ ...request("other-mate"), mateMcpServers: [] });
+    await driver.createSession(request("ordinary-chat"));
+    const resumed = await driver.resumeSession!({ ...allowed, message: "Continue after revoking GitHub", mateMcpServers: [] });
+    await driver.cleanup?.(resumed.session);
+    await driver.forkSession!({ ...allowed, runId: "mate-fork", sourceRunId: allowed.runId, message: "Fork", mateMcpServers: [] });
+    const calls = readProtocolLog(logPath);
+    const threads = calls.filter(({ method }) => ["thread/start", "thread/resume", "thread/fork"].includes(String(method)));
+    const scopes = threads.map(({ params }) => (params as { config: Record<string, unknown> }).config);
+    const disabled = { enabled: false };
+    const unassigned = { github: disabled, analytics: disabled, disabled, workspace: disabled };
+    const githubOnly = { ...unassigned, github };
+    expect(scopes.map(config => config.mcp_servers)).toEqual([githubOnly, githubOnly, unassigned, undefined, unassigned, unassigned]);
+    expect(scopes.filter(config => config.mcp_servers).every(config => config["features.apps"] === false && config["features.plugins"] === false)).toBe(true);
+    expect(calls.filter(({ method }) => method === "mcpServerStatus/list").map(({ params }) => (params as { threadId: string }).threadId))
+      .toEqual(["thread-1", "thread-1", "thread-2", "thread-1", "thread-1-fork"]);
+    expect(calls.some(({ method }) => method === "config/value/write")).toBe(false);
+  });
+
   it("explains another client's writer lock without starting a turn or replacing the thread", async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-writer-lock-"));
     tempDirs.push(tempDir);
@@ -189,6 +319,35 @@ describe("codex.driver / app-server protocol", () => {
       expect((entry.params as any).config).not.toHaveProperty("sandbox_workspace_write");
     }
     expect(readProtocolLog(logPath).find((entry) => entry.method === "permissionProfile/list")?.params).toMatchObject({ cwd: request("profile-source").execution.cwd });
+  });
+
+  it("applies the current Web Search preference on start, resume, and fork", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-web-search-"));
+    tempDirs.push(tempDir);
+    const logPath = path.join(tempDir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    const config = { binary: fixtureBinary, timeout: 2000 };
+    const driver = createCodexDriver({ ...config });
+    drivers.push(driver);
+
+    const source = request("web-search-source");
+    const created = await driver.createSession(source);
+    await driver.executePrompt(created.session, created.prompt, async () => {}, new AbortController().signal);
+    driver.updateConfig!({ ...config, webSearchMode: "disabled" });
+    const resumed = await driver.resumeSession!({ ...source, message: "Continue" });
+    expect(resumed.sessionId).toBe(created.sessionId);
+
+    driver.updateConfig!({ ...config, webSearchMode: "cached" });
+    await driver.forkSession!({ ...request("web-search-fork"), sourceRunId: source.runId, message: "Fork" });
+
+    const threadMethods = ["thread/start", "thread/unsubscribe", "thread/resume", "thread/fork"];
+    const calls = readProtocolLog(logPath).filter((entry) => threadMethods.includes(String(entry.method)));
+    expect(calls).toMatchObject([
+      { method: "thread/start", params: { config: { web_search: "live" } } },
+      { method: "thread/unsubscribe", params: { threadId: created.sessionId } },
+      { method: "thread/resume", params: { threadId: created.sessionId, config: { web_search: "disabled" } } },
+      { method: "thread/fork", params: { threadId: created.sessionId, config: { web_search: "cached" } } },
+    ]);
   });
 
   it("blocks forbidden permissions before a native thread is created", async () => {
@@ -707,6 +866,74 @@ describe("codex.driver / app-server protocol", () => {
     expect(fs.existsSync(bridgeScript)).toBe(false);
     expect(events).toContainEqual(expect.objectContaining({ type: "closed", reason: "ended" }));
   });
+  it("reads and writes the Codex 0.174 account voice without passing the old override to the call", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-account-voice-"));
+    tempDirs.push(tempDir);
+    const logPath = path.join(tempDir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.174.0");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_ACCOUNT_VOICE", "rio");
+
+    const driver = createCodexDriver({ binary: fixtureBinary, realtimeVoice: "cove" });
+    drivers.push(driver);
+    await expect(driver.listRealtimeVoices!()).resolves.toEqual({
+      voices: ["rio", "maple"], defaultVoice: "rio",
+      accountPreference: { selectedVoice: "rio", voiceNames: { rio: "Rio", maple: "Maple" } },
+    });
+    expect(readProtocolLog(logPath).map(({ method }) => method)).not.toContain("account/voiceSettings/write");
+    await expect(driver.selectRealtimeVoice!("maple")).resolves.toBe("account");
+    const preferenceRequests = readProtocolLog(logPath).filter(({ method }) => String(method).startsWith("account/voiceSettings/"));
+    expect(preferenceRequests.map(({ method }) => method)).toEqual([
+      "account/voiceSettings/read", "account/voiceSettings/read",
+      "account/voiceSettings/write", "account/voiceSettings/read",
+    ]);
+    expect(preferenceRequests[2].params).toEqual({ voice: "maple" });
+
+    const base = request("account-voice-run");
+    const acquired = await driver.createSession(base);
+    await driver.cleanup?.(acquired.session);
+    await driver.startRealtime!({
+      runId: base.runId, accountId: base.accountId, execution: base.execution,
+      connectionId: "account-voice-attempt", sdp: "fixture-offer",
+    }, vi.fn(), { onTurnStarted: async () => {}, onEvent: vi.fn(), onCompleted: async () => {} });
+    const started = readProtocolLog(logPath).find(({ method }) => method === "thread/realtime/start");
+    expect(started?.params).toMatchObject({ version: "v3", transport: { type: "webrtc" } });
+    expect(started?.params).not.toHaveProperty("voice");
+    await driver.stopRealtime!(base.runId, "account-voice-attempt");
+  });
+
+  it.each([
+    { version: "0.173.0", readError: null },
+    { version: "0.174.0-alpha.1", readError: "Invalid request: unknown variant `account/voiceSettings/read`" },
+  ])("keeps local voice selection on $version when the account RPC is unavailable", async ({ version, readError }) => {
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", version);
+    if (readError) vi.stubEnv("MAINS_CODEX_FIXTURE_RPC_ERROR", JSON.stringify({
+      method: "account/voiceSettings/read", code: -32600, message: readError,
+    }));
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+
+    await expect(driver.listRealtimeVoices!()).resolves.toMatchObject({ defaultVoice: "cove" });
+    await expect(driver.selectRealtimeVoice!("maple")).resolves.toBe("local");
+  });
+
+  it("requires ChatGPT sign-in for an account voice instead of accepting a local selection", async () => {
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.174.0");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_RPC_ERROR", JSON.stringify({
+      method: "account/voiceSettings/read", code: -32600, message: "ChatGPT authentication required for voice settings",
+    }));
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+    await expect(driver.selectRealtimeVoice!("maple")).rejects.toThrow("Sign in to Codex with your ChatGPT account");
+  });
+
+  it("reports an unavailable account voice RPC on released builds where the local override was removed", async () => {
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.174.0");
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+    await expect(driver.selectRealtimeVoice!("maple")).rejects.toThrow("This Codex build cannot load ChatGPT voice settings.");
+  });
+
   it("steers the parent with typed input and projects a single prompt before a delayed ACK/completion", async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-steer-"));
     tempDirs.push(tempDir);

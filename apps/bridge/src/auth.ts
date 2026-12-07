@@ -1,3 +1,4 @@
+import { bridgeBytes, BRIDGE_ML_DSA_PUBLIC_KEY_BYTES } from "@mains/contracts/bridge-auth";
 import { jwtVerify } from "jose";
 import type { AuthEnv } from "./identity";
 import { backendIdentity, backendStillApproved, type CredentialRotated } from "./devices";
@@ -19,7 +20,8 @@ export async function authenticate(request: Request, env: DevAuthEnv, rotated?: 
     });
     const identifier = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value);
     if (!identifier(payload.sub) || !identifier(payload.accountId) || typeof payload.exp !== "number" ||
-        typeof payload.signingPublicKey !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(payload.signingPublicKey)) return null;
+        typeof payload.signingPublicKey !== "string") return null;
+    bridgeBytes(payload.signingPublicKey, BRIDGE_ML_DSA_PUBLIC_KEY_BYTES);
     return { accountId: payload.accountId, backendId: payload.sub, signingPublicKey: payload.signingPublicKey, expiresAt: payload.exp * 1000 };
   } catch { return null; }
 }
