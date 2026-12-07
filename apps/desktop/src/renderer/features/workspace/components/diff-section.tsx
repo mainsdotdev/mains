@@ -1,10 +1,11 @@
-import { useAppDispatch } from "@/lib/redux/hooks";
+import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { openReviewTab } from "@/lib/redux/slices/workspaceSlice";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useGetLatestWorkspaceDiffQuery,
   useListReviewFindingsByWorkspaceQuery,
   useDiscardWorkspacePathsMutation,
+  useResyncWorkspaceDiffMutation,
   type WorkspaceDiff,
   type FindingSeverity,
 } from "@/lib/redux/api";
@@ -81,13 +82,23 @@ export function DiffSection({
   onSelectDiffFile,
 }: DiffSectionProps) {
   const dispatch = useAppDispatch();
-  // const variant = useWorkspaceVariant();
   const [selectedDiffFile, setSelectedDiffFile] = useState<string | null>(null);
+  const panelOpen = useAppSelector((state) => state.appSettings.rightPanelOpen);
 
   const { currentData: diff, isFetching } = useGetLatestWorkspaceDiffQuery(
     workspaceId,
     { skip: !workspaceId },
   );
+  const [resyncWorkspaceDiff, { isLoading: isRefreshing }] = useResyncWorkspaceDiffMutation();
+  const refreshWorkspaceId = panelOpen ? workspaceId : null;
+  const lastRefreshWorkspaceId = useRef<string | null>(null);
+
+  useEffect(() => {
+    // Strict Mode replays mount effects, and the panel stays mounted during its exit.
+    if (lastRefreshWorkspaceId.current === refreshWorkspaceId) return;
+    lastRefreshWorkspaceId.current = refreshWorkspaceId;
+    if (refreshWorkspaceId) void resyncWorkspaceDiff(refreshWorkspaceId);
+  }, [refreshWorkspaceId, resyncWorkspaceDiff]);
 
   const diffText = diff?.diffText;
   const untrackedFiles = diff?.untrackedFiles;
@@ -155,7 +166,7 @@ export function DiffSection({
     [workspaceId, discarding, discardWorkspacePaths],
   );
 
-  if (isFetching) {
+  if (isFetching || isRefreshing) {
     return (
       <div className="flex-1 flex items-center justify-center">
         <Text as="span" size="xs" tone="subtle">

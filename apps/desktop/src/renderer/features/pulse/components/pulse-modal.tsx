@@ -39,6 +39,7 @@ import { PulseWebhookSettings, PulseWebhookSetup } from "./pulse-webhook-setting
 import { PulseTriggerPicker } from "./pulse-trigger-picker";
 import { useCreatePulseWebhook } from "../hooks/use-create-pulse-webhook";
 import { appApi, getTransport } from "@/lib/transport";
+import { cn } from "@/lib/cn";
 import { extractErrorMessage } from "@/lib/extract-error-message";
 import { useJumpToRun } from "@/features/workspace/hooks/use-jump-to-run";
 
@@ -108,22 +109,26 @@ function PulseStep({ pulseId, accountId, onOpenChat }: { pulseId?: string; accou
   const error = isWebhookCreation || !setup.sameBackend ? setup.error : failure;
 
   return (
-    <div className="-m-2">
-      {/* Title */}
-      <Input
-        variant="bare"
-        type="text"
-        value={data.title}
-        disabled={ctx.isSubmitting}
-        onChange={(e) => setData({ title: e.target.value })}
-        placeholder="Automation title"
-        aria-label="Automation title"
-        className="mb-3 w-full bg-transparent not-dark:rounded-xl not-dark:bg-primary-200/60 not-dark:px-3 not-dark:py-2 not-dark:placeholder:text-primary-600"
-      />
-
-      {!pulseId && <div className="mb-3">
-        <PulseTriggerPicker scheduleEnabled={data.scheduleEnabled} disabled={ctx.isSubmitting} onChange={(scheduleEnabled) => setData({ scheduleEnabled })} />
-      </div>}
+    <div className={cn("-m-2", !pulseId && "flex min-h-108 flex-col not-dark:min-h-110")}>
+      {/* Reserve room for the trigger picker to wrap without shifting the form. */}
+      <div className={cn("mb-3", !pulseId && "flex min-h-17 flex-wrap content-start items-center gap-x-3 gap-y-1.5 not-dark:min-h-19")}>
+        <Input
+          variant="bare"
+          type="text"
+          value={data.title}
+          disabled={ctx.isSubmitting}
+          onChange={(e) => setData({ title: e.target.value })}
+          placeholder="Automation title"
+          aria-label="Automation title"
+          className={cn(
+            "bg-transparent not-dark:rounded-xl not-dark:bg-primary-200/60 not-dark:px-3 not-dark:py-2 not-dark:placeholder:text-primary-600",
+            pulseId ? "w-full" : "min-h-8 max-w-full grow field-sizing-content",
+          )}
+        />
+        {!pulseId && (
+          <PulseTriggerPicker scheduleEnabled={data.scheduleEnabled} disabled={ctx.isSubmitting} onChange={(scheduleEnabled) => setData({ scheduleEnabled })} />
+        )}
+      </div>
 
       {/* Selection pills — developer pulses target a workspace, work/chat
           pulses an optional collection (sources travel with it). */}
@@ -194,7 +199,10 @@ function PulseStep({ pulseId, accountId, onOpenChat }: { pulseId?: string; accou
         onChange={(e) => setData({ prompt: e.target.value })}
         placeholder="Add prompt e.g. look for crashes in $sentry"
         aria-label="Automation prompt"
-        className={`w-full ${pulseId || isWebhookCreation ? "h-36" : "h-64"} resize-none bg-transparent py-4 text-sm placeholder-primary-400 dark:placeholder-primary-700 not-dark:rounded-xl not-dark:bg-primary-200/60 not-dark:px-3 not-dark:placeholder:text-primary-600`}
+        className={cn(
+          "w-full resize-none bg-transparent py-4 text-sm placeholder-primary-400 dark:placeholder-primary-700 not-dark:rounded-xl not-dark:bg-primary-200/60 not-dark:px-3 not-dark:placeholder:text-primary-600",
+          pulseId ? "h-36" : "min-h-36 flex-1",
+        )}
       />
       {pulseId && <>
         <Toggle label="Scheduled runs" enabled={data.scheduleEnabled} disabled={ctx.isSubmitting} onChange={(scheduleEnabled) => setData({ scheduleEnabled })} />

@@ -239,7 +239,7 @@ export default function Tooltip({
           className={cn(
             "whitespace-nowrap pointer-events-none",
             surface === "glass" &&
-              "px-2 py-1 rounded-[10px] glass-surface shadow-lg shadow-primary-950/10",
+              "px-2 py-1 rounded-[10px] glass-surface border-primary-950/8 dark:border-primary/10 shadow-lg shadow-primary-950/10",
             "transition-all duration-50 ease-out",
             "flex items-center gap-2",
             interactive && "pointer-events-auto",
