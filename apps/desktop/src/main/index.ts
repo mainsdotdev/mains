@@ -2,9 +2,6 @@ import { registerAssistantsIpc, unregisterAssistantsIpc, assistantWork } from "@
 import { shutdownUserDecisions } from "@mains/backend/modules/runs";
 import { createResourceLifecycle, type ResourceScope } from "@mains/backend/runtime/resource-lifecycle";
 import { shutdownRecordLifecycles } from "@mains/backend/runtime/record-lifecycle";
-if (process.platform === "win32") {
-  if (require("electron-squirrel-startup")) process.exit(0);
-}
 
 import { app, BrowserWindow, dialog, ipcMain, Menu, powerMonitor, shell } from "electron";
 

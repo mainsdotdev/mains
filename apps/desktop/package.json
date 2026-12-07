@@ -4,7 +4,7 @@
   "productName": "Mains",
   "version": "1.0.0",
   "description": "AI-powered developer workspace",
-  "main": ".vite/build/main.cjs",
+  "main": ".vite/build/bootstrap.cjs",
   "publish": {
     "provider": "github",
     "owner": "mainsdotdev",

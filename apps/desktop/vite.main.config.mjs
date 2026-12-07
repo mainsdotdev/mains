@@ -4,10 +4,14 @@ import path from 'path';
 import { copyFileSync, mkdirSync, readdirSync, existsSync, cpSync } from 'fs';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const bootstrapPath = fileURLToPath(new URL('./src/main/bootstrap.cjs', import.meta.url));
 
 // JSDOM resolves its worker file at runtime. Keep the server converter as real
 // packages rather than flattening it into main.cjs, including nested versions.
-function copyPageConverterDependencies(destinationRoot) {
+// The unbundled Electron entry also resolves its Squirrel handler at runtime.
+function copyRuntimePackages(destinationRoot) {
   const sourceRoot = path.resolve('node_modules');
   const visited = new Set();
   function copyPackage(name, fromFile, optional = false) {
@@ -23,7 +27,7 @@ function copyPageConverterDependencies(destinationRoot) {
           .find(manifest => existsSync(manifest));
         if (!entry) {
           if (optional) return;
-          throw new Error(`Missing Page converter dependency: ${name}`);
+          throw new Error(`Missing runtime dependency: ${name}`);
         }
       }
     }
@@ -48,7 +52,7 @@ function copyPageConverterDependencies(destinationRoot) {
       directory = parent;
     }
   }
-  for (const name of ['@blocknote/server-util', 'y-prosemirror'])
+  for (const name of ['@blocknote/server-util', 'y-prosemirror', 'electron-squirrel-startup'])
     copyPackage(name, path.resolve('package.json'));
 }
 
@@ -122,11 +126,24 @@ export default defineConfig(({ command }) => {
   // must be ready in writeBundle, before that hook can launch Electron.
   plugins: [
     {
+      name: 'main-bootstrap',
+      buildStart() {
+        this.addWatchFile(bootstrapPath);
+      },
+      generateBundle() {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'bootstrap.cjs',
+          source: readFileSync(bootstrapPath),
+        });
+      },
+    },
+    {
       name: 'copy-native-modules',
       writeBundle() {
         const destNodeModules = '.vite/build/node_modules';
         mkdirSync(destNodeModules, { recursive: true });
-        copyPageConverterDependencies(destNodeModules);
+        copyRuntimePackages(destNodeModules);
 
         // Native modules and their dependencies that must be available at runtime
         const modulesToCopy = [
