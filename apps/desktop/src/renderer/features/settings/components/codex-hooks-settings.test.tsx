@@ -30,7 +30,7 @@ it("shows source details and toggles the selected hook on the Codex backend", as
     handler: { type: "command", command: "/usr/bin/true", background: false },
   };
   const invoke = vi.fn(async (channel: string, args?: unknown[]) => {
-    if (channel === CHANNELS.workspace.list) return ok([]);
+    if (channel === CHANNELS.workspace.list) return ok([{ id: "fixture-workspace", name: "Fixture workspace" }]);
     if (channel === CHANNELS.providers.listCodexHooks) return ok({ supported: true, hooks: [hook], notices: [] });
     if (channel === CHANNELS.providers.setCodexHookEnabled) {
       hook = { ...hook, enabled: (args?.[0] as SetCodexHookEnabledInput).enabled };
@@ -51,6 +51,7 @@ it("shows source details and toggles the selected hook on the Codex backend", as
   });
   const view = render(<Provider store={store}><CodexHooksSettings providerEnabled /></Provider>);
   try {
+    expect((await screen.findByRole("button", { name: "Hook scope" })).textContent).toBe("Global");
     const source = await screen.findByRole("button", { name: "User config 1 hook" });
     expect(source.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(source);

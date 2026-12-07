@@ -179,7 +179,7 @@ export function CodexHooksSettings({ providerEnabled }: { providerEnabled: boole
           className="min-w-28"
           value={workspaceId ?? ""}
           aria-label="Hook scope"
-          options={[{ value: "", label: "All projects" }, ...workspaces.map(({ id, name }) => ({ value: id, label: name }))]}
+          options={[{ value: "", label: "Global" }, ...workspaces.map(({ id, name }) => ({ value: id, label: name }))]}
           disabled={mutation.isLoading}
           onChange={setScope}
         />
