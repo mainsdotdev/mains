@@ -33,6 +33,7 @@ import { getBackendRuntime } from "../../../../runtime/backend-runtime";
 import type { ResourceScope } from "../../../../runtime/resource-lifecycle";
 import { createCodexServerLifecycle } from "./codex-server-lifecycle";
 import { createCodexGoalLifecycle } from "./codex-goal-lifecycle";
+import { createCodexFollowUpSuggestions } from "./codex-follow-up-suggestions";
 export { relativizeGoalMentions } from "../../../../../shared/provider-goal-lifecycle";
 import type {
   CliUpdateResult,
@@ -345,6 +346,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
   let codexCompatibilityPromise: Promise<void> | null = null;
   const mcpThreadResumePromises = new Map<string, Promise<void>>();
   const serversWithRealtimeHistory = new WeakSet<CodexAppServer>();
+  const suggestFollowUp = createCodexFollowUpSuggestions();
   // One-shot generation model (titles, commit messages, PR bodies): Codex's
   // "fast and affordable agentic coding model" tier, at medium effort.
   const titleGenerationModel = "gpt-6-luna";
@@ -841,6 +843,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     abortNativeRun: (runId) => runCoordinator.abortNativeRun(getRunningServer(), runId),
 
     steerRun: (request) => runCoordinator.steerRun(getRunningServer(), request),
+    suggestFollowUp: (threadId, turnId) => suggestFollowUp(getRunningServer(), threadId, turnId),
 
     async getInputStatus(runId, clientUserMessageId, sessionId) {
       const threadId = runCoordinator.getSessionThread(runId) ?? sessionId;

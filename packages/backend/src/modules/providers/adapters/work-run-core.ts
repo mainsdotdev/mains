@@ -149,6 +149,7 @@ export function createWorkRunAdapter(driver: ProviderDriver): WorkRunAdapter {
         stopReason: outcome.stopReason,
         artifacts: collected,
         usage: outcome.usage,
+        ...(outcome.status === "succeeded" && outcome.providerTurnId ? { providerTurnId: outcome.providerTurnId } : {}),
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -218,6 +219,7 @@ export function createWorkRunAdapter(driver: ProviderDriver): WorkRunAdapter {
 
   if (driver.steerRun) adapter.steerRun = driver.steerRun.bind(driver);
   if (driver.getInputStatus) adapter.getInputStatus = driver.getInputStatus.bind(driver);
+  if (driver.suggestFollowUp) adapter.suggestFollowUp = driver.suggestFollowUp.bind(driver);
   if (driver.startRealtime) adapter.startRealtime = driver.startRealtime.bind(driver);
   if (driver.stopRealtime) adapter.stopRealtime = driver.stopRealtime.bind(driver);
 

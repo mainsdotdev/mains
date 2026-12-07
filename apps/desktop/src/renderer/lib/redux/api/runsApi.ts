@@ -568,6 +568,13 @@ export const runsApi = baseApi.injectEndpoints({
       ],
     }),
 
+    getRunFollowUpSuggestion: builder.query<string | null, RunTurnRef>({
+      query: ({ runId, turnId }) => ({
+        handler: CHANNELS.runs.getFollowUpSuggestion,
+        args: [runId, turnId],
+      }),
+    }),
+
     getRunTurnChangesDiff: builder.query<RunTurnChangesDiff | null, RunTurnRef>({
       query: ({ runId, turnId }) => ({
         handler: CHANNELS.runTurns.getChangesDiff,
@@ -628,6 +635,7 @@ export const {
   useAddRunArtifactMutation,
   useRemoveRunArtifactMutation,
   useGetRunTurnsQuery,
+  useGetRunFollowUpSuggestionQuery,
   useLazyGetRunTurnsQuery,
   useGetRunTurnChangesDiffQuery,
   useUndoRunTurnChangesMutation,

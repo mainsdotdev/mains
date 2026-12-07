@@ -68,7 +68,7 @@ vi.mock("@/features/workspace/components/workspace-input", () => ({ WorkspaceInp
   goal: string; onGoalChange(text: string): void; onSubmit(): void; disabled: boolean; sendDisabled: boolean; allowVoice: boolean; workspacePath?: string; mode: string;
 }) => <div data-testid="mate-composer" data-allow-voice={allowVoice}>
   <Textarea aria-label="Message" value={goal} onChange={event => onGoalChange(event.target.value)} disabled={disabled} />
-  <button disabled={disabled || sendDisabled} onClick={onSubmit}>Send</button>
+  <button disabled={disabled || sendDisabled} onClick={() => onSubmit()}>Send</button>
   <output data-testid="composer-workspace">{workspacePath ?? ""}</output><output data-testid="composer-mode">{mode}</output>
 </div> }));
 vi.mock("./assistant-welcome-card", () => ({ AssistantWelcomeCard: ({ onAnswer }: { onAnswer(answer: string | null): Promise<void> }) => <div><button onClick={() => void onAnswer("Review the project")}>Start welcome</button><button onClick={() => void onAnswer(null)}>Skip welcome</button></div> }));

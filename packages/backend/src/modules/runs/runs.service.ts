@@ -626,6 +626,16 @@ function broadcastStatusChangedPreSession(runId: string, status: string): void {
   emit("runs:statusChanged", { runId, status, ts: Date.now() });
 }
 
+async function findFollowUpSource(runId: string, turnId: number) {
+  const run = await runsRepo.findRunById(runId);
+  if (run?.providerId !== PROVIDER_IDS.codex || run.isArchived || run.isReplica || run.status !== "succeeded" || !run.sessionId) return null;
+  const turn = await runsRepo.findLatestTurnByRun(runId);
+  const providerTurnId = turn?.metadata?.providerTurnId;
+  if (turn?.id !== turnId || turn.status !== "completed" || typeof providerTurnId !== "string" ||
+      turn.metadata?.inputSource === "voice" || isRunResponseStarting(runId) || realtimeConnections.has(runId)) return null;
+  return { threadId: run.sessionId, providerTurnId };
+}
+
 /** Wire an adapter run promise to session.finalize. Idempotent on both sides. */
 function wireSessionCompletion(
   runPromise: Promise<WorkRunResult>,
@@ -644,6 +654,7 @@ function wireSessionCompletion(
         summary: result.status === "failed" ? result.summary : undefined,
         stopReason: result.stopReason,
         usage: result.usage,
+        providerTurnId: result.providerTurnId,
       });
     })
     .catch((err) =>
@@ -3110,6 +3121,18 @@ export const runsService = {
   dismissAsyncQuestions(payload: DismissAsyncQuestionsPayload) {
     assertOwnedRecord("runs", payload.runId);
     return dismissAsyncQuestions(payload);
+  },
+
+  async getFollowUpSuggestion(runId: string, turnId: number): Promise<string | null> {
+    if (typeof runId !== "string" || !Number.isSafeInteger(turnId) || turnId <= 0) return null;
+    const source = await findFollowUpSource(runId, turnId);
+    if (!source) return null;
+    const provider = await providersService.getById(PROVIDER_IDS.codex);
+    if (!provider?.isEnabled || provider.config?.followUpSuggestions === false) return null;
+    const suggestion = await createWorkAdapter(provider).suggestFollowUp?.(source.threadId, source.providerTurnId);
+    if (!suggestion) return null;
+    const current = await findFollowUpSource(runId, turnId);
+    return current?.threadId === source.threadId && current.providerTurnId === source.providerTurnId ? suggestion : null;
   },
 
   async getInputStatus(

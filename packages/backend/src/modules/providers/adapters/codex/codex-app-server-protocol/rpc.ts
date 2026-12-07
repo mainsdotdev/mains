@@ -68,6 +68,8 @@ import type { ThreadTurnsListParams } from "./generated/v2/ThreadTurnsListParams
 import type { ThreadTurnsListResponse } from "./generated/v2/ThreadTurnsListResponse";
 import type { ThreadResumeParams } from "./generated/v2/ThreadResumeParams";
 import type { ThreadResumeResponse } from "./generated/v2/ThreadResumeResponse";
+import type { ThreadSampleParams } from "./generated/v2/ThreadSampleParams";
+import type { ThreadSampleResponse } from "./generated/v2/ThreadSampleResponse";
 import type { ThreadStartParams } from "./generated/v2/ThreadStartParams";
 import type { ThreadStartResponse } from "./generated/v2/ThreadStartResponse";
 import type { ThreadUnarchiveParams } from "./generated/v2/ThreadUnarchiveParams";
@@ -181,6 +183,7 @@ export interface CodexAppServerRpc {
   "thread/realtime/list": RpcMethod<ThreadRealtimeListParams, ThreadRealtimeListResponse>;
   "thread/realtime/listVoices": RpcMethod<ThreadRealtimeListVoicesParams, ThreadRealtimeListVoicesResponse>;
   "thread/resume": RpcMethod<ThreadResumeParams, ThreadResumeResponse>;
+  "thread/sample": RpcMethod<ThreadSampleParams, ThreadSampleResponse>;
   "thread/start": RpcMethod<ThreadStartParams, ThreadStartResponse>;
   "thread/unarchive": RpcMethod<ThreadUnarchiveParams, ThreadUnarchiveResponse>;
   "thread/unsubscribe": RpcMethod<

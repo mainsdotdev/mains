@@ -1226,6 +1226,20 @@ html.mains-web.dark #root {
   transition: padding-right 150ms ease-out;
 }
 
+@utility bg-provider-user-bubble {
+  background-color: color-mix(in srgb, var(--user-bubble-tint) 14%, var(--color-primary));
+  --color-accent: color-mix(in srgb, var(--user-bubble-tint) 40%, var(--color-primary-950));
+
+  .dark & {
+    background-color: color-mix(in srgb, var(--user-bubble-tint) 46%, var(--color-primary-900));
+    --color-accent: color-mix(in srgb, var(--user-bubble-tint) 22%, var(--color-primary));
+  }
+
+  & .document-link {
+    text-decoration-line: underline;
+  }
+}
+
 @utility bg-mate-user-bubble {
   --mate-bubble-tint: var(--mate-color, var(--color-primary-200));
   background-color: color-mix(in srgb, var(--mate-bubble-tint) 16%, var(--color-primary));
@@ -1398,20 +1412,7 @@ html.mains-web.dark #root {
   position: absolute;
   inset: 1px;
   border-radius: inherit;
-  background: var(--color-primary-50);
-  transition: background 0.2s;
-}
-
-.dark .shooting-star-border .spark-backdrop {
-  background: var(--color-primary-900);
-}
-
-.shooting-star-border:hover .spark-backdrop {
-  background: var(--color-primary-100);
-}
-
-.dark .shooting-star-border:hover .spark-backdrop {
-  background: var(--color-primary-900);
+  background-color: inherit;
 }
 
 /* ── Streaming text ── */

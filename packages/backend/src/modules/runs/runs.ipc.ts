@@ -251,6 +251,7 @@ export function registerRunsIpc(): void {
   ipcMain.handle(CHANNELS.runs.steer, (ctx: IpcInvokeContext, payload: RunSteerPayload) =>
     handle(() => runsService.steerRun(payload, ctx?.hiddenProviderId))(ctx));
   ipcMain.handle(CHANNELS.runs.inputStatus, handle((payload: RunInputStatusPayload) => runsService.getInputStatus(payload)));
+  ipcMain.handle(CHANNELS.runs.getFollowUpSuggestion, handle((runId: string, turnId: number) => runsService.getFollowUpSuggestion(runId, turnId)));
   ipcMain.handle(CHANNELS.runs.decidePlan, handle((payload: PlanDecisionPayload) => runsService.decidePlan(payload)));
   ipcMain.handle(CHANNELS.runs.answerAsyncQuestions, handle((payload: AnswerAsyncQuestionsPayload) => runsService.answerAsyncQuestions(payload)));
   ipcMain.handle(CHANNELS.runs.dismissAsyncQuestions, handle((payload: DismissAsyncQuestionsPayload) => runsService.dismissAsyncQuestions(payload)));
@@ -368,6 +369,7 @@ export function unregisterRunsIpc(): void {
   ipcMain.removeHandler(CHANNELS.runs.getQueue);
   ipcMain.removeHandler(CHANNELS.runs.steer);
   ipcMain.removeHandler(CHANNELS.runs.inputStatus);
+  ipcMain.removeHandler(CHANNELS.runs.getFollowUpSuggestion);
   ipcMain.removeHandler(CHANNELS.runs.decidePlan);
   ipcMain.removeHandler(CHANNELS.runs.answerAsyncQuestions);
   ipcMain.removeHandler(CHANNELS.runs.dismissAsyncQuestions);

@@ -9,6 +9,7 @@ export interface RunSessionResult {
   summary?: string;
   stopReason?: StopReason | null;
   usage?: WorkRunUsage;
+  providerTurnId?: string;
 }
 
 const startingResponses = new Set<string>();

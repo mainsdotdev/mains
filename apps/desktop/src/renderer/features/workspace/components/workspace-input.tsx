@@ -8,6 +8,7 @@ import { useOpenAtlasPage } from "@/features/atlas/hooks/use-open-atlas-page";
 import { AssistantAvatar, assistantMentionTextColor } from "@/features/assistants/components/assistant-avatar";
 import { cn } from "@/lib/cn";
 import { isAbsoluteFilePath } from "@/lib/file-path";
+import { createPortal } from "react-dom";
 
 import {
   useReducer,
@@ -20,6 +21,7 @@ import {
   type RefObject,
 } from "react";
 import type { CommandInfo, SkillInfo } from "@/lib/redux/api/providersApi";
+import type { RunTurn } from "@/lib/redux/api/runsApi";
 import type { Run } from "../types";
 import type { FileNode } from "@/features/workspace/types/file-explorer";
 import type { ContextCodeSelection } from "@/features/workspace/lib/composer-context";
@@ -56,6 +58,7 @@ import type { ComposerRunQueue } from "../hooks/use-composer-run-queue";
 import { hasComposerMessage } from "../lib/composer-message";
 import { composerControls, stopComposerActivity } from "../lib/composer-controls";
 import { ComposerAttachments } from "./composer-attachments";
+import { FollowUpSuggestion, type FollowUpAnchor } from "./follow-up-suggestion";
 import { InputToolbar } from "./input-toolbar";
 import { ContextUsageRing } from "./context-usage-meter";
 import {
@@ -162,7 +165,7 @@ interface WorkspaceInputProps {
   runQueue?: ComposerRunQueue;
   goal: string;
   onGoalChange: (value: string) => void;
-  onSubmit: () => void;
+  onSubmit: (message?: string) => void | Promise<unknown>;
   disabled?: boolean;
   /** A blocking approval card is covering this composer. Keep the draft, ignore focus. */
   suspended?: boolean;
@@ -175,6 +178,8 @@ interface WorkspaceInputProps {
   onCreateVoiceConversation?: () => Promise<string | null>;
   isLoading: boolean;
   activeRun: Run | undefined;
+  followUpTurn?: Pick<RunTurn, "id" | "runId" | "status" | "endedAt" | "metadata">;
+  followUpAnchor?: FollowUpAnchor | null;
   canResume?: boolean;
   providerId?: string;
   selectedModel?: string;
@@ -226,6 +231,8 @@ export function WorkspaceInput({
   onCreateVoiceConversation,
   isLoading,
   activeRun,
+  followUpTurn,
+  followUpAnchor,
   canResume = false,
   providerId,
   selectedModel: externalSelectedModel,
@@ -269,6 +276,7 @@ export function WorkspaceInput({
   const denseFloating = layout === "floating" && !compactFloating;
   const voice = useRealtimeVoice();
   const inputRef = useRef<RichInputFormHandle>(null);
+  const sendingFollowUp = useRef(false);
   useEffect(() => {
     if (suspended || layout !== "floating" || !floatingAutoFocus) return;
     const frame = requestAnimationFrame(() => inputRef.current?.focus({ caret: "end" }));
@@ -997,10 +1005,24 @@ export function WorkspaceInput({
     }
   };
   const isRunning = !isNewRunTabActive && (activeRun?.status === "running" || activeRun?.status === "queued");
+  const canShowSampledFollowUp = activeDescriptor.supportsFollowUpSuggestions && activeRun?.status === "succeeded" &&
+    followUpTurn?.runId === activeRun.id && followUpTurn.status === "completed" &&
+    (!activeRun.endedAt || new Date(followUpTurn.endedAt ?? 0) >= new Date(activeRun.endedAt)) &&
+    typeof followUpTurn.metadata?.providerTurnId === "string" && followUpTurn.metadata?.inputSource !== "voice" &&
+    !hasMessage;
+  const followUpSource = followUpAnchor?.suggestions && activeDescriptor.supportsStoredSuggestionActions
+    ? { suggestions: followUpAnchor.suggestions }
+    : canShowSampledFollowUp ? { runId: followUpTurn.runId, turnId: followUpTurn.id } : undefined;
+  const showFollowUp = isElectron && !!activeRun && !activeRun.isReplica && !isRunning &&
+    !isLoading && !disabled && !suspended && (layout !== "floating" || floatingChatMode === "details") &&
+    !voiceForThisRun && !voiceStarting &&
+    !runQueue?.editing && !runQueue?.queue?.messages.length;
   const canSendDuringRun = activeDescriptor.supportsTurnSteer && !!runQueue;
   const steerPending = runQueue?.queue?.mode === "steer" && runQueue.queue.messages.some((message) => message.status === "sending");
-  const submitDisabled = disabled || isLoading || voiceStarting || voiceForThisRun || !!steerPending || !hasMessage || (isRunning && !canSendDuringRun);
-  const sendDisabled = externalSendDisabled || !settingsReady || submitDisabled || !!authErrorMessage || (!isLoadingModels && modelDisplayNames.length === 0);
+  const sendBlocked = disabled || isLoading || voiceStarting || voiceForThisRun || !!steerPending ||
+    (isRunning && !canSendDuringRun) || externalSendDisabled || !settingsReady || !!authErrorMessage ||
+    (!isLoadingModels && modelDisplayNames.length === 0);
+  const sendDisabled = sendBlocked || !hasMessage;
   const controls = composerControls({
     state: voice.state, runId: activeRun?.id, isNewRun: !activeRun || isNewRunTabActive,
     isRunning, canSendDuringRun, voiceEnabled, sendDisabled,
@@ -1012,6 +1034,13 @@ export function WorkspaceInput({
       !!runQueue?.queue?.messages.length || !!providerSignedOut || cliUnsupported || !!authErrorMessage,
   });
   const reportActionError = (error: unknown) => toast.error(error instanceof Error ? error.message : String(error));
+  const sendFollowUp = async (text: string) => {
+    if (sendingFollowUp.current) return;
+    sendingFollowUp.current = true;
+    try { await onSubmit(text); }
+    catch (error) { reportActionError(error); }
+    finally { sendingFollowUp.current = false; }
+  };
   const handlePrimaryAction = controls.primary.kind === "stop"
     ? () => { void stopComposerActivity({ stopVoice: controls.voiceActive ? voice.stop : undefined,
         stopRun: isRunning ? onStop : undefined }).catch(reportActionError); }
@@ -1093,6 +1122,22 @@ export function WorkspaceInput({
       )}
 
       {layout !== "floating" && runQueue && <ComposerQueueCard controls={runQueue} isRunning={isRunning} />}
+      {showFollowUp && followUpSource && followUpAnchor?.element.isConnected && followUpAnchor.runId === activeRun?.id && createPortal(
+        <FollowUpSuggestion
+          source={followUpSource}
+          providerId={activeRun.providerId}
+          mateBubble={assistantComposer}
+          sendDisabled={sendBlocked || !canResume || unifiedMenu.visible || providerSignedOut || cliUnsupported}
+          shortcutEnabled={!hasMessage}
+          selectEditsDraft={assistantComposer && !!followUpAnchor.suggestions}
+          onSend={sendFollowUp}
+          onEdit={(text) => {
+            onGoalChange(goal.trim() ? `${goal.trimEnd()}\n\n${text}` : text);
+            requestAnimationFrame(() => inputRef.current?.focus({ caret: "end" }));
+          }}
+        />,
+        followUpAnchor.element,
+      )}
       <div
         className={`@container/composer relative flex min-w-0 w-full ${CONTENT_COLUMN_WIDTH} flex-col cursor-pointer transition-all
         ${layout === "floating"

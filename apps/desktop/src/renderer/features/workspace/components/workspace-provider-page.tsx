@@ -7,6 +7,7 @@ import { Document, Picture } from "@/components/ui/icons";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { assistantHref } from "@/features/assistants/lib/assistant-navigation";
 import { atlasPageHref } from "@mains/contracts/atlas";
+import { isElectron } from "@/lib/platform";
 import { getProviderVariant } from "@/lib/provider-variants";
 import type { ProviderVariant } from "@/lib/provider-variants";
 import type { RefObject } from "react";
@@ -63,6 +64,7 @@ import { WorkspaceReview } from "./workspace-review";
 import { useSuppressBrowserView } from "@/hooks/use-suppress-browser-view";
 import type { FloatingChatMode } from "../../../../shared/floating-chat";
 import { FloatingChatOverlay } from "./floating-chat-overlay";
+import type { FollowUpAnchor } from "./follow-up-suggestion";
 import { ComposerSendTargetSelect } from "./composer-send-target-select";
 import { ComposerQueueCard } from "./composer-run-queue";
 import { ChatHeader } from "./chat-header";
@@ -141,6 +143,8 @@ function InteractiveWorkspaceProviderPage({
     planExit: planExitConfig,
     enableForkRun,
     enableSuggestions,
+    supportsStoredSuggestionActions,
+    supportsFollowUpSuggestions,
     label: providerLabel,
   } = getProviderVariant(variant);
   const modeConfig = useModeConfig();
@@ -621,13 +625,13 @@ function InteractiveWorkspaceProviderPage({
     setChatDirectories(directories);
     if (browserChatOnly) void window.api.browserChat.postAction({ type: "directories", ownerKey: browserOwnerKey, directories });
   }, [browserChatOnly, browserOwnerKey, setChatDirectories]);
-  const handleBrowserSubmit = useCallback(async () => {
+  const handleBrowserSubmit = useCallback(async (message?: string) => {
     if (browserChatOnly && ws.runQueue && (ws.composerRun?.status === "running" || ws.composerRun?.status === "queued" || ws.runQueue.queue?.messages.length)) {
       if (browserQueueSubmitRef.current) return;
       browserQueueSubmitRef.current = true;
       setBrowserQueueSubmitting(true);
       const state = store.getState().workspace;
-      const draft = state.draftTextByKey[browserOwnerKey] ?? "";
+      const draft = message ?? state.draftTextByKey[browserOwnerKey] ?? "";
       const items = state.composerContextKey === browserOwnerKey ? state.contextItems : state.contextItemsByKey[browserOwnerKey] ?? [];
       const files = getTransientUploadsForOwner(browserOwnerKey);
       const editingId = ws.runQueue.queue?.editingId;
@@ -641,7 +645,7 @@ function InteractiveWorkspaceProviderPage({
         if (result.success && !editingId) {
           // Parent enqueues the frozen snapshot without replacing newer typing.
           const current = store.getState().workspace;
-          if ((current.draftTextByKey[browserOwnerKey] ?? "") === draft) handleBrowserDraftChange("");
+          if (message === undefined && (current.draftTextByKey[browserOwnerKey] ?? "") === draft) handleBrowserDraftChange("");
           const currentItems = current.composerContextKey === browserOwnerKey ? current.contextItems : current.contextItemsByKey[browserOwnerKey] ?? [];
           dispatch(setContextItemsForKey({ key: browserOwnerKey, items: withoutSubmittedContext(currentItems, items) }));
           void window.api.browserChat.postAction({ type: "contextSubmitted", ownerKey: browserOwnerKey, items });
@@ -658,7 +662,7 @@ function InteractiveWorkspaceProviderPage({
     const before = store.getState().workspace;
     const submittedContext = before.composerContextKey === browserOwnerKey
       ? before.contextItems : before.contextItemsByKey[browserOwnerKey] ?? [];
-    const submittedRunId = await executeChat();
+    const submittedRunId = await executeChat(message);
     if (!browserChatOnly) return;
     if (submittedRunId && submittedContext.length) {
       // The child clears its own composer, but the parent is the authoritative
@@ -700,6 +704,12 @@ function InteractiveWorkspaceProviderPage({
     onReorder: (orderedIds: string[]) => { void window.api.browserChat.postAction({ type: "queueReorder", ownerKey: browserOwnerKey, orderedIds }); },
   } : ws.runQueue;
   const [isChatFileDragOver, setIsChatFileDragOver] = useState(false);
+  const [followUpAnchor, setFollowUpAnchor] = useState<FollowUpAnchor | null>(null);
+  const canShowFollowUp = isElectron && ws.composerRun?.id === ws.activeTab && !ws.history.historical && !currentPlanApproval;
+  const followUpTurn = canShowFollowUp && supportsFollowUpSuggestions
+    ? ws.currentTurns.at(-1) : undefined;
+  const onFollowUpAnchorChange = canShowFollowUp && (supportsStoredSuggestionActions || followUpTurn)
+    ? setFollowUpAnchor : undefined;
   const chatFileDragDepth = useRef(0);
   const chatDropEnabled = !reviewVisible && !floatingPanel.isExpanded && !ws.isEmptyStatePending &&
     (useCenteredPromptLayout || (!!ws.activeRunId && ws.activeTab === ws.activeRunId));
@@ -711,6 +721,8 @@ function InteractiveWorkspaceProviderPage({
       onSubmit={handleBrowserSubmit}
       isLoading={ws.isLoading || browserQueueSubmitting}
       activeRun={ws.composerRun}
+      followUpTurn={followUpTurn}
+      followUpAnchor={followUpAnchor}
       canResume={ws.canResume ?? false}
       providerId={providerId}
       selectedModel={ws.selectedModel}
@@ -789,6 +801,7 @@ function InteractiveWorkspaceProviderPage({
                   variant={variant}
                   onForkRun={enableForkRun ? ws.handleForkRun : undefined}
                   onSuggestionSelect={enableSuggestions ? handleSuggestionSelect : undefined}
+                  onFollowUpAnchorChange={browserComposer && floatingPanel.chatMode === "details" ? onFollowUpAnchorChange : undefined}
                   onApplyPlan={handleApplyPlan}
                   onDismissPlan={handleDismissPlan}
                   hasPendingPlanApproval={!!currentPlanApproval}
@@ -947,6 +960,7 @@ function InteractiveWorkspaceProviderPage({
             onSuggestionSelect={
               enableSuggestions ? handleSuggestionSelect : undefined
             }
+            onFollowUpAnchorChange={dockedComposer ? onFollowUpAnchorChange : undefined}
             onApplyPlan={handleApplyPlan}
             onDismissPlan={handleDismissPlan}
             hasPendingPlanApproval={!!currentPlanApproval}
@@ -1004,6 +1018,8 @@ function InteractiveWorkspaceProviderPage({
               onCreateVoiceConversation={ws.handleCreateVoiceConversation}
               isLoading={ws.isLoading}
               activeRun={ws.composerRun}
+              followUpTurn={followUpTurn}
+              followUpAnchor={followUpAnchor}
               canResume={ws.canResume ?? false}
               providerId={providerId}
               selectedModel={ws.selectedModel}

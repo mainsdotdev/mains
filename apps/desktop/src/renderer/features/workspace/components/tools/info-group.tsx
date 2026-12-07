@@ -15,6 +15,7 @@ import { AssistantTaskCard } from "@/features/assistants/components/assistant-ta
 import { readAssistantTaskInput, type AssistantWelcomeQuestion } from "@mains/contracts/assistants";
 import { readAtlasPageMentions } from "@mains/contracts/atlas";
 import { AgentMarkdown } from "@/components/agent-markdown";
+import { getProviderVariantById } from "@/lib/provider-variants";
 import type { EventGroup } from "../../lib/group-events";
 import { Code, Globe } from "@/components/ui/icons/space";
 import {
@@ -275,7 +276,12 @@ function InfoGroupImpl({
     const message = (event.content ?? "").trim();
     const isAsyncQuestionReply =
       readAsyncQuestionReply(event.metadata.asyncQuestionReply) !== null;
-    const promptBubbleBackground = bubble ? "bg-mate-user-bubble" : `${floatingChat ? "bg-primary-200/70" : "bg-primary-50"} dark:bg-primary/5`;
+    const providerTint = providerId && getProviderVariantById(providerId)?.userBubbleTintClassName;
+    const promptBubbleStyle = bubble
+      ? "rounded-2xl bg-mate-user-bubble"
+      : providerTint
+        ? `rounded-transcript-bubble bg-provider-user-bubble ${providerTint}`
+        : `rounded-2xl ${floatingChat ? "bg-primary-200/70" : "bg-primary-50"} dark:bg-primary/5`;
     const isReview = event.metadata?.isReview === true;
     const issues = (event.metadata?.issues ?? []) as Array<{
       provider: string;
@@ -410,12 +416,12 @@ function InfoGroupImpl({
             )}
             {message && (
               <div
-                className={`min-w-0 max-w-full ${isAsyncQuestionReply ? "px-3 py-1.5" : "px-3.5 py-2"} rounded-2xl ${promptBubbleBackground}`}
+                className={`min-w-0 max-w-full ${isAsyncQuestionReply ? "px-3 py-1.5" : "px-3.5 py-2"} ${promptBubbleStyle}`}
               >
                 <div
                   className={`prose prose-sm dark:prose-invert max-w-none text-left ${
                     isAsyncQuestionReply
-                      ? "[&_.document-paragraph]:text-sm [&_.document-paragraph]:leading-5 [&_.document-paragraph]:my-0.5 [&_.document-divider]:my-2 [&>p:is(:first-child,hr+p)]:text-s [&>p:is(:first-child,hr+p)]:text-primary-400 dark:[&>p:is(:first-child,hr+p)]:text-primary-600"
+                      ? "[&_.document-paragraph]:text-sm [&_.document-paragraph]:leading-5 [&_.document-paragraph]:my-0.5 [&_.document-divider]:my-2 [&>p:is(:first-child,hr+p)]:text-s [&>p:is(:first-child,hr+p)]:text-primary-700 dark:[&>p:is(:first-child,hr+p)]:text-primary-200"
                       : ""
                   }`}
                 >

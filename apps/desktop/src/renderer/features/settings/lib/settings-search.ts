@@ -68,6 +68,7 @@ export const SETTINGS_SEARCH = {
   },
   codex: {
     voice: setting("voice", "Voice", "realtime preview audio"),
+    followUpSuggestions: setting("follow-up-suggestions", "Follow-up suggestions", "next prompt draft"),
     orbStyle: setting("orb-style", "Orb style", "voice animation"),
     orbColor: setting("orb-color", "Orb color", "voice palette"),
     memory: setting("memory", "Conversation memory", "saved memories"),

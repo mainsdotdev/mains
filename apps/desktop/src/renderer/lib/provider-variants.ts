@@ -46,6 +46,8 @@ export interface ProviderVariantDescriptor {
   accentIcon?: ComponentType<{ className?: string }>;
   /** Tint for a monochrome icon on those surfaces, such as Claude's orange. */
   accentClassName?: string;
+  /** Sets the provider's brand tint for user messages. */
+  userBubbleTintClassName: string;
 
   // ── config-key contract (renderer reads/writes; mirrors the drivers' reads) ──
   /** Config key holding the permission/sandbox mode. */
@@ -109,6 +111,10 @@ export interface ProviderVariantDescriptor {
    * onto the same channel.
    */
   enableSuggestions: boolean;
+  /** Allows editing and sending transcript suggestions through the desktop composer. */
+  supportsStoredSuggestionActions?: boolean;
+  /** Can sample a follow-up from a completed provider turn. */
+  supportsFollowUpSuggestions?: boolean;
 }
 
 export const PROVIDER_VARIANTS: Record<ProviderVariant, ProviderVariantDescriptor> = {
@@ -118,6 +124,7 @@ export const PROVIDER_VARIANTS: Record<ProviderVariant, ProviderVariantDescripto
     providerId: PROVIDER_IDS.claude,
     icon: Claude,
     accentClassName: "text-claude",
+    userBubbleTintClassName: "[--user-bubble-tint:var(--color-claude)]",
     permissionKey: "permissionMode",
     permissionDefault: DEFAULT_CLAUDE_PERMISSION_MODE,
     effortKey: "effortLevel",
@@ -140,12 +147,14 @@ export const PROVIDER_VARIANTS: Record<ProviderVariant, ProviderVariantDescripto
     planExit: PLAN_EXIT_SETTINGS[PROVIDER_IDS.claude],
     enableForkRun: true,
     enableSuggestions: true,
+    supportsStoredSuggestionActions: true,
   },
   copilot: {
     variant: "copilot",
     label: "Copilot",
     providerId: PROVIDER_IDS.copilot,
     icon: CopilotStatic,
+    userBubbleTintClassName: "[--user-bubble-tint:var(--color-copilot)]",
     permissionKey: "permissionMode",
     permissionDefault: "default",
     effortKey: "modelReasoningEffort",
@@ -174,6 +183,7 @@ export const PROVIDER_VARIANTS: Record<ProviderVariant, ProviderVariantDescripto
     label: "Codex",
     providerId: PROVIDER_IDS.codex,
     icon: Codex,
+    userBubbleTintClassName: "[--user-bubble-tint:var(--color-codex)]",
     permissionKey: "sandboxMode",
     permissionDefault: "workspace-write",
     effortKey: "modelReasoningEffort",
@@ -196,12 +206,14 @@ export const PROVIDER_VARIANTS: Record<ProviderVariant, ProviderVariantDescripto
     planExit: PLAN_EXIT_SETTINGS[PROVIDER_IDS.codex],
     enableForkRun: true,
     enableSuggestions: true,
+    supportsFollowUpSuggestions: true,
   },
   cursor: {
     variant: "cursor",
     label: "Cursor",
     providerId: PROVIDER_IDS.cursor,
     icon: Cursor,
+    userBubbleTintClassName: "[--user-bubble-tint:var(--color-cursor)]",
     permissionKey: "mode",
     permissionDefault: "agent",
     effortKey: "effortLevel",
@@ -230,6 +242,7 @@ export const PROVIDER_VARIANTS: Record<ProviderVariant, ProviderVariantDescripto
     label: "OpenCode",
     providerId: PROVIDER_IDS.opencode,
     icon: OpenCode,
+    userBubbleTintClassName: "[--user-bubble-tint:var(--color-opencode)]",
     permissionKey: "agent",
     permissionDefault: "build",
     effortKey: "effortLevel",
@@ -259,6 +272,7 @@ export const PROVIDER_VARIANTS: Record<ProviderVariant, ProviderVariantDescripto
     providerId: PROVIDER_IDS.antigravity,
     icon: Gemini,
     accentIcon: GeminiColor,
+    userBubbleTintClassName: "[--user-bubble-tint:var(--color-gemini)]",
     permissionKey: "mode",
     permissionDefault: DEFAULT_ANTIGRAVITY_PERMISSION_MODE,
     effortKey: "effortLevel",

@@ -271,6 +271,15 @@ export function isUserPromptGroup(g: EventGroup): boolean {
   return g.type === "info" && g.events[0]?.metadata?.kind === "user-prompt";
 }
 
+export function hasLatestAssistantReply(groups: EventGroup[]): boolean {
+  for (let index = groups.length - 1; index >= 0; index--) {
+    const group = groups[index];
+    if (isUserPromptGroup(group)) return false;
+    if (group.type === "response") return true;
+  }
+  return false;
+}
+
 /** Later assistant content does not consume an offered follow-up; a user message does. */
 export function lastPromptSuggestionIndex(groups: EventGroup[]): number {
   for (let index = groups.length - 1; index >= 0; index--) {

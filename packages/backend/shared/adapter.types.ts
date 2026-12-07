@@ -448,6 +448,8 @@ export interface WorkRunResult {
   stopReason?: StopReason;
   artifacts?: WorkRunArtifactSummary[];
   usage?: WorkRunUsage;
+  /** Native identity of the successful main turn, when reported by the provider. */
+  providerTurnId?: string;
 }
 
 /**
@@ -662,6 +664,7 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
   continueRun?(request: WorkRunContinueRequest, onEvent: WorkRunEventHandler): Promise<WorkRunResult>;
   steerRun?(request: WorkRunSteerRequest): Promise<{ turnId: string }>;
   getInputStatus?(runId: string, clientUserMessageId: string, sessionId?: string): Promise<{ accepted: boolean; turnId?: string; delivery?: "queue" | "steer" }>;
+  suggestFollowUp?(threadId: string, turnId: string): Promise<string | null>;
 
   /**
    * Fork an existing run's session into a new run.
@@ -919,6 +922,7 @@ export interface DriverOutcome {
   status: "succeeded" | "failed" | "canceled";
   stopReason?: string;
   usage?: WorkRunUsage;
+  providerTurnId?: string;
   /** Error message when status is "failed" or "canceled" with a reason. */
   summary?: string;
 }
@@ -973,6 +977,7 @@ export interface ProviderDriver extends RealtimeAdapterControls {
   resumeSession?(request: WorkRunContinueRequest): Promise<AcquiredSession>;
   steerRun?(request: WorkRunSteerRequest): Promise<{ turnId: string }>;
   getInputStatus?(runId: string, clientUserMessageId: string, sessionId?: string): Promise<{ accepted: boolean; turnId?: string; delivery?: "queue" | "steer" }>;
+  suggestFollowUp?(threadId: string, turnId: string): Promise<string | null>;
 
   /** Fork an existing session into a new run and build the prompt. */
   forkSession?(request: WorkRunForkRequest): Promise<AcquiredSession>;
@@ -1194,6 +1199,8 @@ export interface CodexAdapterConfig {
   defaultModel?: string;
   /** Native voice identifier advertised by thread/realtime/listVoices. */
   realtimeVoice?: string;
+  /** Whether to offer draft follow-ups after completed Codex turns. Defaults to on. */
+  followUpSuggestions?: boolean;
   /** Artwork preference; independent of the selected speaker. */
   voiceOrbColor?: VoiceOrbColor;
   /** Optional orb rendering style; existing preferences default to clouds. */

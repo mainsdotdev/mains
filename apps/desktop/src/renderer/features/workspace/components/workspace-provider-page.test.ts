@@ -89,6 +89,7 @@ vi.mock("@/hooks/use-active-space", () => ({
 
 vi.mock("@/features/workspace/hooks", () => ({
   useWorkspacePage: () => ({ runsLoaded: true,
+    currentTurns: [], history: { historical: false },
     tabRuns: page.state.runs ?? [], contextParts: { spaceId: "space-codex" }, useProjectChats: false,
     conversationSettings: { model: "", config: {} }, conversationSettingsReady: true,
     setConversationSettings: vi.fn(), handleSettingsConfigChange: vi.fn(), ...page.state }),
@@ -105,7 +106,7 @@ vi.mock("@/features/workspace/components", () => ({
     createElement("div", {
       "data-testid": layout === "centered" ? "centered-input" : layout === "floating" ? "browser-input" : "pinned-input",
       "data-status-placeholder": floatingStatusPlaceholder ?? "",
-      onClick: onSubmit,
+      onClick: () => onSubmit(),
     }),
   WorkspaceTabs: (props: ComponentProps<typeof WorkspaceTabs>) =>
     createElement("div", { "data-testid": "tabs" }, page.realTabs && createElement(WorkspaceTabs, props)),
@@ -127,7 +128,7 @@ vi.mock("@/lib/provider-variants", () => ({
   }),
 }));
 
-vi.mock("@/lib/platform", () => ({ useIsMobile: () => page.isMobile }));
+vi.mock("@/lib/platform", () => ({ isElectron: true, useIsMobile: () => page.isMobile }));
 
 vi.mock("@/lib/redux/api", () => ({
   useAbortRunMutation: () => [vi.fn()],

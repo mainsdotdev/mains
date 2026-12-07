@@ -7,8 +7,9 @@ export interface TranscriptListRow {
 }
 
 /** Loaded rows stay mounted and take their natural height while scrolling. */
-export function TranscriptList({ rows, onResize }: {
+export function TranscriptList({ rows, tail, onResize }: {
   rows: TranscriptListRow[];
+  tail?: ReactNode;
   onResize(): void;
 }) {
   const list = useRef<HTMLDivElement>(null);
@@ -20,8 +21,9 @@ export function TranscriptList({ rows, onResize }: {
     return () => observer?.disconnect();
   }, [onResize]);
 
-  return <div ref={list} className="space-y-4" data-transcript-list="">
+  return <div ref={list} className={tail ? "flex flex-col gap-4" : "space-y-4"} data-transcript-list="">
     {rows.map((row) => <div key={row.id} data-history-id={row.id} data-group-index={row.groupIndex}
       className="flow-root space-y-4">{row.render()}</div>)}
+    {tail}
   </div>;
 }

@@ -154,13 +154,12 @@ export function CodexHooksSettings({ providerEnabled }: { providerEnabled: boole
     body = <Caption className="py-3">Update the Codex CLI to manage hooks.</Caption>;
   } else {
     body = <>
-      <Caption className="py-3">Hook changes apply to Codex on this backend.</Caption>
       {catalog.notices.map((notice, index) => (
         <Text key={`${index}-${notice}`} size="s" tone="warning" className="break-words pb-3">{notice}</Text>
       ))}
       {catalog.hooks.length === 0 && <Caption className="pb-3">No hooks found for this scope.</Caption>}
       {[...groupHooks(catalog.hooks)].map(([key, group]) => (
-        <div key={key} className="border-t border-primary-200/60 py-1 dark:border-primary-800/40">
+        <div key={key} className="border-t border-primary-200/60 py-1 first:border-t-0 dark:border-primary-800/40">
           <HookDisclosure title={group.title} description={`${group.hooks.length} ${group.hooks.length === 1 ? "hook" : "hooks"}`}>
             <div className="divide-y divide-primary-200/60 dark:divide-primary-800/40">
               {group.hooks.map((hook) => <HookRow key={hook.key} hook={hook} busy={busy} onChange={update} />)}

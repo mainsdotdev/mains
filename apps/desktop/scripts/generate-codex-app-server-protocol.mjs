@@ -117,6 +117,8 @@ const roots = [
   "v2/ThreadRealtimeTranscriptDoneNotification.ts",
   "v2/ThreadResumeParams.ts",
   "v2/ThreadResumeResponse.ts",
+  "v2/ThreadSampleParams.ts",
+  "v2/ThreadSampleResponse.ts",
   "v2/ThreadStartParams.ts",
   "v2/ThreadStartResponse.ts",
   "v2/ThreadUnarchiveParams.ts",

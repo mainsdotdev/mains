@@ -172,6 +172,39 @@ describe("runsService", () => {
   // ─────────────────────────────────────────────────────────────
   // Run Operations
   // ─────────────────────────────────────────────────────────────
+  it("uses the latest completed Codex turn for a draft and drops a result overtaken by a send", async () => {
+    const run = createRun(db, { providerId: "codex", status: "succeeded", sessionId: "native-thread" });
+    const session = createRunSession({
+      runId: run.id, accountId: run.accountId, providerId: run.providerId,
+      execution: { workspaceId: null, cwd: tmpdir() }, initialPromptContent: "Check the tests",
+    });
+    await session.finalize({ status: "succeeded", providerTurnId: "native-turn" });
+    const turn = await runsRepo.findLatestTurnByRun(run.id);
+    expect(turn).toMatchObject({ status: "completed", metadata: { providerTurnId: "native-turn" } });
+
+    let reply!: (text: string) => void;
+    const suggestFollowUp = vi.fn(() => new Promise<string>((resolve) => { reply = resolve; }));
+    vi.mocked(createWorkAdapter).mockReturnValue({ suggestFollowUp } as unknown as WorkRunAdapter);
+    await expect(runsService.getFollowUpSuggestion(run.id, turn!.id + 1)).resolves.toBeNull();
+    expect(suggestFollowUp).not.toHaveBeenCalled();
+
+    const suggestion = runsService.getFollowUpSuggestion(run.id, turn!.id);
+    await vi.waitFor(() => expect(suggestFollowUp).toHaveBeenCalledExactlyOnceWith("native-thread", "native-turn"));
+    reply("Run the focused tests.");
+    await expect(suggestion).resolves.toBe("Run the focused tests.");
+
+    const late = runsService.getFollowUpSuggestion(run.id, turn!.id);
+    await vi.waitFor(() => expect(suggestFollowUp).toHaveBeenCalledTimes(2));
+    await runsRepo.updateRun(run.id, { status: "running" });
+    reply("Run the focused tests.");
+    await expect(late).resolves.toBeNull();
+
+    await runsRepo.updateRun(run.id, { status: "succeeded" });
+    db.update(providers).set({ config: JSON.stringify({ followUpSuggestions: false }) }).where(eq(providers.id, "codex")).run();
+    await expect(runsService.getFollowUpSuggestion(run.id, turn!.id)).resolves.toBeNull();
+    expect(suggestFollowUp).toHaveBeenCalledTimes(2);
+  });
+
   describe("native Codex voice", () => {
     function voiceFixture(fresh = false, spaceId?: string) {
       const run = createRun(db, { providerId: "codex", spaceId, mode: "chat", status: "succeeded", sessionId: fresh ? null : "native-thread", goal: fresh ? null : "Existing conversation" });

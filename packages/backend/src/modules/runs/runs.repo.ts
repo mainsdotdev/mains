@@ -993,6 +993,12 @@ export const runsRepo = {
     return selectRunTurns(runId);
   },
 
+  async findLatestTurnByRun(runId: string) {
+    const turn = getDb().select({ id: runTurns.id, status: runTurns.status, metadata: runTurns.metadata })
+      .from(runTurns).where(eq(runTurns.runId, runId)).orderBy(desc(runTurns.turnIndex)).get();
+    return turn ? { ...turn, metadata: safeJsonParse<Record<string, unknown>>(turn.metadata) } : null;
+  },
+
   async findActiveTurnByRun(runId: string): Promise<RunTurnResponse | null> {
     const db = getDb();
     const rows = await db

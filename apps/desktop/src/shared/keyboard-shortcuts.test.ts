@@ -88,6 +88,14 @@ describe("keyboard shortcuts", () => {
       .toBe("Control+Shift+J");
   });
 
+  it("offers the composer chord without taking a user's existing binding", () => {
+    expect(resolveKeyboardShortcut("composer.sendFollowUp", {}, "darwin")).toBe("Command+Shift+Enter");
+    expect(resolveKeyboardShortcut("composer.sendFollowUp", {}, "win32")).toBe("Control+Shift+Enter");
+    const overrides = { "browser.find": "Command+Shift+Enter" };
+    expect(resolveKeyboardShortcut("composer.sendFollowUp", overrides, "darwin")).toBeNull();
+    expect(resolveKeyboardShortcut("browser.find", overrides, "darwin")).toBe("Command+Shift+Enter");
+  });
+
   it("reserves Windows system chords and finds conflicts against Windows defaults", () => {
     expect(isReservedKeyboardShortcut("Option+F4", "win32")).toBe(true);
     expect(isReservedKeyboardShortcut("Control+C", "win32")).toBe(true);

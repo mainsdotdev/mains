@@ -502,6 +502,7 @@ export const CHANNELS = {
     continue: "runs:continue",
     steer: "runs:steer",
     inputStatus: "runs:inputStatus",
+    getFollowUpSuggestion: "runs:getFollowUpSuggestion",
     publishQueue: "runs:publishQueue",
     getQueue: "runs:getQueue",
     queueChanged: "runs:queueChanged",

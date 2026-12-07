@@ -461,6 +461,18 @@ export default function CodexSettings() {
 
       <SettingsSection title="Configuration">
         <SettingsRow
+          {...SETTINGS_SEARCH.codex.followUpSuggestions}
+          description="Suggest a draft after a reply in the desktop app. Each suggestion uses one additional Codex request."
+        >
+          <Toggle
+            aria-label="Follow-up suggestions"
+            enabled={config.followUpSuggestions !== false}
+            disabled={!provider?.isEnabled || updating}
+            onChange={(enabled) => { void updateConfig({ followUpSuggestions: enabled }); }}
+          />
+        </SettingsRow>
+        <SettingsDivider />
+        <SettingsRow
           {...SETTINGS_SEARCH.codex.approvalPolicy}
           description="Choose when Codex asks for approval"
         >

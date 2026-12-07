@@ -193,6 +193,17 @@ input.on("line", (line) => {
       break;
     }
 
+    case "thread/sample":
+      if (Number(fixtureCliVersion.split(".")[1]) < 164) {
+        respondError(id, -32600, "Invalid request: unknown variant `thread/sample`, expected `initialize` or `thread/start`");
+      } else if (params.expectedTurnId !== `turn-${params.threadId}`) {
+        respondError(id, -32602, "Sample source turn must be the latest finished turn");
+      } else {
+        respond(id, { sourceTurnId: params.expectedTurnId, responseId: "sample-response", text: "Run the focused tests.",
+          inputTokens: 100, cachedInputTokens: 90, outputTokens: 5 });
+      }
+      break;
+
     case "configRequirements/read":
       respond(id, { requirements: process.env.MAINS_CODEX_FIXTURE_REQUIREMENTS ? JSON.parse(process.env.MAINS_CODEX_FIXTURE_REQUIREMENTS) : null });
       break;

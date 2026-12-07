@@ -6,6 +6,8 @@ import type { RunStatus } from "@mains/contracts/runs";
 import { useSendAssistantMessageMutation, useRespondAssistantWelcomeMutation, usePrepareAssistantWelcomeMutation } from "@/lib/redux/api/assistantsApi";
 import { useGetRunByIdQuery, useAbortRunMutation, useGetWorkspaceQuery } from "@/lib/redux/api";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
+import { isElectron } from "@/lib/platform";
+import { getProviderVariant } from "@/lib/provider-variants";
 import { setComposerContextKey, setContextItemsForKey, setDraftText } from "@/lib/redux/slices/workspaceSlice";
 import { useRunHistory } from "@/features/workspace/hooks/use-run-history";
 import { useStreamingEvents } from "@/features/workspace/hooks/use-streaming-events";
@@ -17,6 +19,7 @@ import { WorkspaceEvents } from "@/features/workspace/components/workspace-event
 import { AssistantProfileSetupCard } from "./assistant-profile-setup";
 import { AssistantWelcomeCard } from "./assistant-welcome-card";
 import { WorkspaceInput } from "@/features/workspace/components/workspace-input";
+import type { FollowUpAnchor } from "@/features/workspace/components/follow-up-suggestion";
 import { AsyncQuestionDialogProvider, ComposerSlot, useAsyncQuestionDialog } from "@/features/workspace/components/tools/async-question-dialog";
 import { isAssistantReplyStreaming } from "@/features/workspace/lib/assistant-transcript-view";
 import { buildRunContextPayload } from "@/features/workspace/lib/run-context-payload";
@@ -139,6 +142,7 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
   const approval = pendingApprovals.find(item => item.runId === chatRunId);
   const bound = useRef(true);
   const eventsEndRef = useRef<HTMLDivElement>(null!);
+  const [followUpAnchor, setFollowUpAnchor] = useState<FollowUpAnchor | null>(null);
   useEffect(() => { bound.current = true; return () => { bound.current = false; }; }, []);
   useEffect(() => { if (belongs && chatRunId) void load(chatRunId, "latest"); }, [belongs, chatRunId, load]);
   useEffect(() => { if (run && run.status !== "running" && run.status !== "queued") clearTurnStreams(run.status !== "succeeded"); }, [run, clearTurnStreams]);
@@ -242,9 +246,10 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
     });
     void uploadWrite.current.catch(error => { if (bound.current) setFailure(errorText(error)); });
   };
-  const submitComposer = async () => {
+  const submitComposer = async (followUp?: string) => {
+    const draft = followUp ?? message;
     if (!inBrowserWindow) {
-      await submit();
+      await submit(undefined, undefined, followUp === undefined ? undefined : { draft, items: context.items });
       return;
     }
     if (sendingRef.current || busy) return;
@@ -253,7 +258,7 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
     setFailure("");
     try {
       await uploadWrite.current;
-      const result = await window.api.browserChat.postAction({ type: "assistantSubmit", ownerKey, draft: message, items: context.items });
+      const result = await window.api.browserChat.postAction({ type: "assistantSubmit", ownerKey, draft, items: context.items });
       if (!result.success) throw new Error(result.error);
     } catch (error) { if (bound.current) setFailure(errorText(error)); }
     finally { sendingRef.current = false; if (bound.current) setPreparing(false); }
@@ -264,8 +269,15 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
       {pendingMessage != null && <Button variant="ghost" className="shrink-0" disabled={busy} onClick={() => void submitComposer()}>Check delivery</Button>}
     </div>
   );
-  const composer = <WorkspaceInput assistantComposer goal={pendingMessage ?? message} onGoalChange={setMessage} onSubmit={() => void submitComposer()} onStop={stop}
+  const { supportsFollowUpSuggestions, supportsStoredSuggestionActions } = getProviderVariant(variant);
+  const canShowFollowUp = isElectron && !archived && !run?.isArchived && !history.historical &&
+    (!expanded || chatMode === "details") && (!waitingWelcome || waitingWelcome.state === "skipped");
+  const followUpTurn = canShowFollowUp && supportsFollowUpSuggestions ? turns.at(-1) : undefined;
+  const onFollowUpAnchorChange = canShowFollowUp && (supportsStoredSuggestionActions || followUpTurn)
+    ? setFollowUpAnchor : undefined;
+  const composer = <WorkspaceInput assistantComposer goal={pendingMessage ?? message} onGoalChange={setMessage} onSubmit={submitComposer} onStop={stop}
     isLoading={busy} disabled={pendingMessage != null || !belongs} sendDisabled={pendingMessage != null} activeRun={visibleRun}
+    followUpTurn={followUpTurn} followUpAnchor={followUpAnchor}
     canResume={!!chatRunId} providerId={assistant.providerId} mode={run?.mode ?? "work"} selectedModel={assistant.model}
     onModelChange={keepProfile} settingsConfig={assistant.conversationSettings.config} onSettingsConfigChange={keepProfile}
     allowVoice={!!voiceRunId} showGoalButton={false}
@@ -282,7 +294,7 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
           onAnswer={answerWelcome} onRetry={retryWelcome} />}
   </div>;
   const transcript = chatRunId && <div className="min-h-0 flex-1 overflow-hidden">
-    {belongs ? <WorkspaceEvents appearance="assistant" assistant={assistant} hideTurnChanges hasPendingUserInput={!!approval} mode={run?.mode ?? "work"} runs={visibleRun ? [visibleRun] : []} activeTab={chatRunId} currentEvents={events} currentWorkspace={workspace ?? null} eventsEndRef={eventsEndRef} history={history} issueTabs={[]} turns={turns} variant={variant} onSuggestionSelect={archived ? undefined : setMessage} floatingChat={expanded} /> : <div className="flex flex-wrap items-center gap-x-3 gap-y-1 p-6 text-sm text-primary-500">
+    {belongs ? <WorkspaceEvents appearance="assistant" assistant={assistant} hideTurnChanges hasPendingUserInput={!!approval} mode={run?.mode ?? "work"} runs={visibleRun ? [visibleRun] : []} activeTab={chatRunId} currentEvents={events} currentWorkspace={workspace ?? null} eventsEndRef={eventsEndRef} history={history} issueTabs={[]} turns={turns} variant={variant} onSuggestionSelect={archived ? undefined : setMessage} onFollowUpAnchorChange={onFollowUpAnchorChange} floatingChat={expanded} /> : <div className="flex flex-wrap items-center gap-x-3 gap-y-1 p-6 text-sm text-primary-500">
       {runProblem ? <>
         <p role="alert" className="text-danger">{runProblem}</p>
         {runError ? <Button variant="ghost" disabled={loadingRun} onClick={() => void refreshRun()}>Retry</Button>

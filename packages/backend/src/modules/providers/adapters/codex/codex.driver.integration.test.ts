@@ -148,6 +148,33 @@ afterEach(async () => {
 });
 
 describe("codex.driver / app-server protocol", () => {
+  it.each(["0.173.0", "0.153.0"])("requests at most one follow-up per completed turn with Codex %s", async (version) => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-follow-up-"));
+    tempDirs.push(tempDir);
+    const logPath = path.join(tempDir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", version);
+    const driver = createCodexDriver({ binary: fixtureBinary, timeout: 2000 });
+    drivers.push(driver);
+
+    const acquired = await driver.createSession(request("follow-up"));
+    const result = await driver.executePrompt(acquired.session, acquired.prompt, () => {}, new AbortController().signal);
+    await driver.cleanup?.(acquired.session);
+    expect(result).toMatchObject({ status: "succeeded", providerTurnId: `turn-${acquired.sessionId}` });
+
+    const expected = version === "0.153.0" ? null : "Run the focused tests.";
+    const sample = () => driver.suggestFollowUp!(acquired.sessionId!, result.providerTurnId!);
+    await expect(Promise.all([sample(), sample()])).resolves.toEqual([expected, expected]);
+    await expect(sample()).resolves.toBe(expected);
+    if (expected === null) await expect(driver.suggestFollowUp!("thread-2", "turn-thread-2")).resolves.toBeNull();
+
+    const calls = readProtocolLog(logPath);
+    expect(calls.filter(({ method }) => method === "thread/sample")).toEqual([expect.objectContaining({
+      params: expect.objectContaining({ threadId: acquired.sessionId, expectedTurnId: result.providerTurnId }),
+    })]);
+    expect(calls.filter(({ method }) => method === "turn/start")).toHaveLength(1);
+  });
+
   it("grants only GitHub pull request reads to the assigned Mate", async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-mate-github-"));
     tempDirs.push(tempDir);
