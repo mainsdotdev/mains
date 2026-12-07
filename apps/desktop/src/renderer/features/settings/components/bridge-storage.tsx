@@ -86,28 +86,46 @@ export function BridgeStorage({ retainedBytes = 0 }: { retainedBytes?: number })
               <div
                 role="region"
                 aria-label="Synced items"
-                tabIndex={0}
-                className="min-h-0 overflow-auto overscroll-contain rounded-lg scroll-pt-9 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+                className="flex min-h-0 overflow-x-auto overflow-y-hidden overscroll-none rounded-lg"
               >
-                <Text as="table" size="s" className="w-full border-separate border-spacing-0 text-left">
-                  <Muted as="thead" size="xs" className="sticky top-0 z-10 bg-primary-200 dark:bg-primary-800">
-                    <tr className="whitespace-nowrap *:px-2.5 *:py-2 *:font-medium">
-                      <th scope="col">Item</th>
-                      <th scope="col" className="text-right">Synced size</th>
-                      <th scope="col" className="text-right">Est. space freed</th>
-                      <th scope="col"><span className="sr-only">Actions</span></th>
+                <Text
+                  as="table"
+                  role="table"
+                  size="s"
+                  className="grid min-w-min flex-1 grid-cols-[minmax(8rem,1fr)_max-content_max-content_max-content] grid-rows-[auto_minmax(0,1fr)] text-left"
+                >
+                  <Muted
+                    as="thead"
+                    role="rowgroup"
+                    size="xs"
+                    className="col-span-full grid grid-cols-subgrid overflow-hidden scrollbar-gutter-stable bg-primary-200 dark:bg-primary-800"
+                  >
+                    <tr role="row" className="col-span-full grid grid-cols-subgrid whitespace-nowrap *:px-2.5 *:py-2 *:font-medium">
+                      <th role="columnheader" scope="col">Item</th>
+                      <th role="columnheader" scope="col" className="text-right">Synced size</th>
+                      <th role="columnheader" scope="col" className="text-right">Est. space freed</th>
+                      <th role="columnheader" scope="col"><span className="sr-only">Actions</span></th>
                     </tr>
                   </Muted>
-                  <tbody>
+                  {/* Keep the column headers outside the area that bounces on macOS. */}
+                  <tbody
+                    role="rowgroup"
+                    tabIndex={0}
+                    className="scroll-bounce col-span-full grid grid-cols-subgrid overflow-y-auto scrollbar-gutter-stable focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+                  >
                     {overview.items.map(item => (
-                      <tr key={`${item.kind}:${item.id}`} className="align-middle *:border-b *:border-primary-500/15 *:px-2.5 *:py-1.5">
-                        <th scope="row" className="min-w-32 wrap-anywhere font-normal">
+                      <tr
+                        key={`${item.kind}:${item.id}`}
+                        role="row"
+                        className="col-span-full grid grid-cols-subgrid items-center border-b border-primary-500/15 *:px-2.5 *:py-1.5"
+                      >
+                        <th role="rowheader" scope="row" className="wrap-anywhere font-normal">
                           <div>{item.title}</div>
                           <Muted as="span" size="xs">{item.kind === "account" ? "Account file" : [item.ownerLabel, item.ownerRetired && "Removed device"].filter(Boolean).join(" · ") || "Conversation"}</Muted>
                         </th>
-                        <td className="whitespace-nowrap text-right tabular-nums">{storageSize(item.recordBytes + item.blobBytes)}</td>
-                        <td className="whitespace-nowrap text-right tabular-nums">{storageSize(reclaimable(item))}</td>
-                        <td className="text-right">
+                        <td role="cell" className="whitespace-nowrap text-right tabular-nums">{storageSize(item.recordBytes + item.blobBytes)}</td>
+                        <td role="cell" className="whitespace-nowrap text-right tabular-nums">{storageSize(reclaimable(item))}</td>
+                        <td role="cell" className="text-right">
                           {item.canDelete && <Button variant="ghost" disabled={busy} aria-label={`Delete ${item.title}`} onClick={() => setSelected(item)}>Delete</Button>}
                         </td>
                       </tr>

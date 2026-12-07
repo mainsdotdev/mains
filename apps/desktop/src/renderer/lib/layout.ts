@@ -77,7 +77,7 @@ export const PANEL_WIDTH_DEFAULT = 352; // 22rem
 export const PANEL_WIDTH_MIN = 300;
 export const PANEL_WIDTH_MAX = 500;
 
-export const ASSISTANT_INFO_PANEL_WIDTH_DEFAULT = 416; // 26rem
+export const ASSISTANT_INFO_PANEL_WIDTH_DEFAULT = 480; // 30rem
 export const ASSISTANT_INFO_PANEL_WIDTH_MIN = 320;
 export const ASSISTANT_INFO_PANEL_WIDTH_MAX = 640;
 

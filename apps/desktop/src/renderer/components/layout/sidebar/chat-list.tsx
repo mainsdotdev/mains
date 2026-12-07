@@ -312,7 +312,7 @@ export function SidebarChatList({
           groupKey="pinned"
           label="Pinned"
           labelWeight="medium"
-          labelTint="text-primary-700 dark:text-primary-300"
+          labelTint="text-primary-500"
           count={pinnedRuns.length}
         >
           <div className="flex flex-col space-y-0.5 mt">
@@ -323,7 +323,7 @@ export function SidebarChatList({
       {(collectionRows.length > 0 || !query) && (
         <div>
           <div className="flex items-center px-2 py-1">
-            <Text as="span" size="s" tone="muted" weight="medium">
+            <Text as="span" size="s" tone="faint" weight="medium">
               Projects
             </Text>
             <div className="ml-auto flex items-center">
@@ -385,7 +385,7 @@ export function SidebarChatList({
                           collectionRuns.map((run) => renderChat(run, true))
                         ) : (
                           <div className={`flex items-center ${SIDEBAR_PROJECT_CHILD_ROW_CLASS}`}>
-                            <Text as="span" size="xxs" tone="muted">
+                            <Text as="span" size="xs" tone="muted">
                               No chats
                             </Text>
                           </div>
@@ -405,7 +405,7 @@ export function SidebarChatList({
           groupKey="recents"
           label="Recents"
           labelWeight="medium"
-          labelTint="text-primary-700 dark:text-primary-300"
+          labelTint="text-primary-500"
           // What the section actually lists: the tail past RECENTS_LIMIT is not
           // reachable from here, so counting it would promise rows that never
           // arrive.

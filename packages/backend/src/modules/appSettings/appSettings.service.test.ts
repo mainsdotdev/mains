@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { createTestDb } from "../../../test/setup-db";
-import { createAccount, createSpace } from "../../../test/factories";
+import { createAccount, createProvider, createSpace } from "../../../test/factories";
+import { spaces } from "../../db/schema";
 import type { DatabaseInstance } from "../../db/types";
 import type Database from "better-sqlite3";
 
@@ -95,6 +96,60 @@ describe("appSettingsService", () => {
 
       const settings = await appSettingsService.getSettings();
       expect(settings.keepAwakeForRemoteAccess).toBe(true);
+    });
+  });
+
+  describe("completeOnboarding", () => {
+    it("keeps the selected providers visible and opens the earliest one in onboarding order", async () => {
+      createProvider(db, { id: "claude_code", isEnabled: true });
+      createProvider(db, { id: "codex", isEnabled: true });
+      createProvider(db, { id: "copilot_cli", isEnabled: true });
+      createSpace(db, { id: "codex", providerId: "codex", sortOrder: 0 });
+      createSpace(db, { id: "claude", providerId: "claude_code", sortOrder: 1, isArchived: true });
+      createSpace(db, { id: "copilot", providerId: "copilot_cli" });
+      createSpace(db, { id: "custom", providerId: "copilot_cli" });
+
+      const result = await appSettingsService.completeOnboarding({
+        providerSpaces: { codex: "codex", claude: "claude" },
+        enableWorktrees: true,
+        notifyOnRunComplete: false,
+      });
+
+      expect(result.settings).toMatchObject({
+        activeSpaceId: "claude",
+        enableWorktrees: true,
+        notifyOnRunComplete: false,
+      });
+      expect(db.select({ id: spaces.id, isArchived: spaces.isArchived })
+        .from(spaces).orderBy(spaces.id).all()).toEqual([
+        { id: "claude", isArchived: false },
+        { id: "codex", isArchived: false },
+        { id: "copilot", isArchived: true },
+        { id: "custom", isArchived: false },
+      ]);
+    });
+
+    it("rolls back Space visibility if the starting Space cannot be saved", async () => {
+      createProvider(db, { id: "claude_code", isEnabled: true });
+      createProvider(db, { id: "codex", isEnabled: true });
+      createSpace(db, { id: "claude", providerId: "claude_code" });
+      createSpace(db, { id: "codex", providerId: "codex", isArchived: true });
+      await appSettingsService.updateSettings({ activeSpaceId: "claude" });
+      _sqlite.exec(`CREATE TRIGGER fail_onboarding_settings BEFORE UPDATE ON app_settings
+        BEGIN SELECT RAISE(ABORT, 'settings unavailable'); END`);
+
+      await expect(appSettingsService.completeOnboarding({
+        providerSpaces: { codex: "codex" },
+        enableWorktrees: true,
+        notifyOnRunComplete: false,
+      })).rejects.toThrow();
+
+      expect((await appSettingsService.getSettings()).activeSpaceId).toBe("claude");
+      expect(db.select({ id: spaces.id, isArchived: spaces.isArchived })
+        .from(spaces).orderBy(spaces.id).all()).toEqual([
+        { id: "claude", isArchived: false },
+        { id: "codex", isArchived: true },
+      ]);
     });
   });
 

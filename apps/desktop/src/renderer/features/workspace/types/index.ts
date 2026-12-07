@@ -29,6 +29,7 @@ export interface Run {
   endedAt?: Date;
   lastError?: string;
   createdAt?: Date;
+  pinnedAt?: Date | number | string | null;
 }
 
 export interface ToolCall {

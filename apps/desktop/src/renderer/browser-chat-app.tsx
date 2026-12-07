@@ -8,6 +8,7 @@ import { ActiveSpaceOverrideProvider } from "@/hooks/use-active-space";
 import { McpAppToolOpenerProvider } from "@/hooks/use-mcp-app-tool-opener";
 import type { McpAppToolOpen } from "@mains/contracts/mcp-apps";
 import { WorkspaceProviderPage } from "@/features/workspace/components/workspace-provider-page";
+import { AssistantChat } from "@/features/assistants/components/assistant-chat";
 import { getProviderVariantById } from "@/lib/provider-variants";
 import { applyGlassEffects } from "@/lib/app-themes";
 import { useAppDispatch } from "@/lib/redux/hooks";
@@ -50,18 +51,15 @@ function SyncContext({ context }: { context: BrowserChatContext }) {
 
   useLayoutEffect(() => {
     if (location.pathname !== context.route) return;
-    dispatch(setActiveTab(context.activeTab));
-    dispatch(setWorkspaceModel({ providerId: context.providerId, model: context.selectedModel }));
-    if (context.conversationSettings) dispatch(setConversationSettings({ key: context.ownerKey, settings: context.conversationSettings }));
-    dispatch(setSelectedCollectionId(context.selectedCollectionId));
+    if (!context.assistant) {
+      dispatch(setActiveTab(context.activeTab));
+      dispatch(setWorkspaceModel({ providerId: context.providerId, model: context.selectedModel }));
+      if (context.conversationSettings) dispatch(setConversationSettings({ key: context.ownerKey, settings: context.conversationSettings }));
+      dispatch(setSelectedCollectionId(context.selectedCollectionId));
+      dispatch(mirrorRunQueue({ ownerKey: context.ownerKey, queue: context.runQueue as ConversationQueue | undefined }));
+    }
     dispatch(setContextItemsForKey({ key: context.ownerKey, items: context.contextItems as ContextItem[] }));
-    dispatch(mirrorRunQueue({ ownerKey: context.ownerKey, queue: context.runQueue as ConversationQueue | undefined }));
-  }, [
-    context.activeTab, context.contextItems, context.ownerKey, context.providerId,
-    context.route, context.selectedCollectionId, context.selectedModel,
-    context.conversationSettings,
-    dispatch, location.pathname, context.runQueue,
-  ]);
+  }, [context, dispatch, location.pathname]);
 
   // The child owns live typing. Parent context messages echo the previous
   // keystroke asynchronously, so applying each echo would undo fast typing.
@@ -81,15 +79,22 @@ function SyncContext({ context }: { context: BrowserChatContext }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [context.ownerKey, context.uploadsVersion]);
 
-  const variant = getProviderVariantById(context.providerId)?.variant;
-  if (!variant) return null;
+  const variant = context.assistant ? null : getProviderVariantById(context.providerId)?.variant;
   return (
     <BrowserChatWindowProvider context={context}>
       <ChatHost />
       <McpAppToolOpenerProvider openTool={openTool}><Routes>
-        <Route path="/code" element={<WorkspaceProviderPage providerId={context.providerId} variant={variant} browserChatOnly />} />
-        <Route path="/code/runs/:runId" element={<WorkspaceProviderPage providerId={context.providerId} variant={variant} browserChatOnly />} />
-        <Route path="/code/:workspaceId" element={<WorkspaceProviderPage providerId={context.providerId} variant={variant} browserChatOnly />} />
+        {context.assistant ? <Route path="/assistants" element={
+          <AssistantChat key={context.ownerKey} assistant={context.assistant} welcome={context.welcome}
+            selectedRunId={context.selectedRunId} browserWindow={context}
+            onSelectRun={runId => { if (runId) void window.api.browserChat.postAction({ type: "selectRun", ownerKey: context.ownerKey, runId }); }}
+            onOpenDetails={() => { void window.api.browserChat.postAction({ type: "assistantPanel", ownerKey: context.ownerKey, tab: "profile" }); }}
+            onOpenChats={() => { void window.api.browserChat.postAction({ type: "assistantPanel", ownerKey: context.ownerKey, tab: "chats" }); }} />
+        } /> : variant && <>
+          <Route path="/code" element={<WorkspaceProviderPage providerId={context.providerId} variant={variant} browserChatOnly />} />
+          <Route path="/code/runs/:runId" element={<WorkspaceProviderPage providerId={context.providerId} variant={variant} browserChatOnly />} />
+          <Route path="/code/:workspaceId" element={<WorkspaceProviderPage providerId={context.providerId} variant={variant} browserChatOnly />} />
+        </>}
       </Routes></McpAppToolOpenerProvider>
     </BrowserChatWindowProvider>
   );
@@ -170,7 +175,7 @@ export default function BrowserChatApp() {
   return (
     <ErrorBoundary level="app">
       <ReduxProvider>
-        <ActiveSpaceOverrideProvider space={context.activeSpace}>
+        <ActiveSpaceOverrideProvider space={context.assistant ? null : context.activeSpace}>
           <MemoryRouter initialEntries={[context.route]}>
             <KeyboardShortcutsProvider>
               <SyncContext context={context} />

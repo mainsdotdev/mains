@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ToolApprovalRequest } from "@mains/contracts/runs";
 import { useBackgroundRuns } from "../../hooks/use-background-runs";
+import { useToolApproval } from "../../hooks/use-tool-approval";
 import { BackgroundRunCard } from "./background-run-card";
 
 /** How long the stack stays open after the pointer leaves it entirely. */
@@ -10,14 +12,15 @@ const STACK_PEEK_PX = 5;
 const STACK_INSET_PX = 5;
 /** Edges drawn behind the front card, however many runs there are. */
 const MAX_STACK_LAYERS = 2;
+const STACK_OUTLINE = "inset-ring-[0.5px] inset-ring-primary-950/12 dark:inset-ring-primary/15";
 
 /**
  * Runs still working somewhere the user isn't looking, above the sidebar
  * footer — the app's answer to "I started this in Codex, then switched to
  * Claude". Renders nothing when everything live is already on screen.
  *
- * Collapsed, they read as a deck: the newest run face-up, the rest as edges
- * peeking above it. Hovering fans the deck upward; leaving it re-stacks after a
+ * Collapsed, the newest run waiting for input (or newest run overall) is
+ * face-up. Hovering fans the deck upward; leaving it re-stacks after a
  * pause, so crossing the sidebar on the way somewhere else doesn't snap the
  * list shut mid-read. The face-up card keeps its screen position in both
  * states — expanding grows upward from it, so nothing moves under the pointer.
@@ -25,6 +28,18 @@ const MAX_STACK_LAYERS = 2;
 export function BackgroundRunsDock() {
   const { runs, activityByRunId, jumpToRun, stopRun, stoppingRunIds } =
     useBackgroundRuns();
+  const { pendingApprovals } = useToolApproval(runs);
+  const approvalsByRun = useMemo(() => {
+    const byRun = new Map<string, ToolApprovalRequest>();
+    // The chat also shows the oldest pending request first.
+    for (const approval of pendingApprovals) {
+      if (!byRun.has(approval.runId)) byRun.set(approval.runId, approval);
+    }
+    return byRun;
+  }, [pendingApprovals]);
+  const orderedRuns = useMemo(() => [...runs].sort(
+    (a, b) => Number(approvalsByRun.has(a.id)) - Number(approvalsByRun.has(b.id)),
+  ), [runs, approvalsByRun]);
   const [isOpen, setIsOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const collapseTimerRef = useRef<number | null>(null);
@@ -69,23 +84,6 @@ export function BackgroundRunsDock() {
   const isFanned = isOpen && isStackable;
   const layers = Math.min(runs.length - 1, MAX_STACK_LAYERS);
 
-  // Oldest first, so the newest run is last — the bottom of the fan and the
-  // face of the deck, at the same y in both states.
-  const faceRun = runs[runs.length - 1];
-  const behindRuns = runs.slice(0, -1);
-
-  const renderCard = (run: (typeof runs)[number]) => (
-    <BackgroundRunCard
-      key={run.id}
-      run={run}
-      activity={activityByRunId[run.id]}
-      nowMs={nowMs}
-      isStopping={stoppingRunIds.includes(run.id)}
-      onOpen={() => void jumpToRun(run)}
-      onStop={() => void stopRun(run)}
-    />
-  );
-
   return (
     <div
       className="px-2 pb-1"
@@ -120,7 +118,7 @@ export function BackgroundRunsDock() {
             <div
               key={`edge-${depth}`}
               aria-hidden
-              className="absolute h-10 rounded-2xl glass-outline bg-primary-100 dark:bg-primary-900 transition-opacity duration-200 ease-out"
+              className={`absolute h-10 rounded-2xl ${STACK_OUTLINE} bg-primary-100 dark:bg-primary-900 transition-opacity duration-200 ease-out`}
               style={{
                 top: (layers - depth) * STACK_PEEK_PX,
                 left: depth * STACK_INSET_PX,
@@ -138,26 +136,37 @@ export function BackgroundRunsDock() {
             half would need the element to survive its own unmount.
             `inert` keeps the collapsed cards out of the tab order and the
             accessibility tree while they stay mounted. */}
-        {behindRuns.map((run) => (
-          <div
-            key={run.id}
-            inert={!isFanned}
-            className="grid transition-[grid-template-rows,opacity] duration-200 ease-out"
-            style={{
-              gridTemplateRows: isFanned ? "1fr" : "0fr",
-              opacity: isFanned ? 1 : 0,
-            }}
-          >
-            {/* The gap lives inside the clipped box, not on it: `min-height: 0`
-                zeroes a grid item's content, but its padding would still hold
-                the row open (6px per card). `space-y` on the parent has the
-                same problem — the gaps outlive the rows they separate. */}
-            <div className="min-h-0 overflow-hidden">
-              <div className="pb-1.5">{renderCard(run)}</div>
+        {orderedRuns.map((run, index) => {
+          const isFace = index === orderedRuns.length - 1;
+          const isVisible = isFace || isFanned;
+          return (
+            <div
+              key={run.id}
+              inert={!isVisible}
+              className="relative grid grid-cols-1 transition-[grid-template-rows,opacity] duration-200 ease-out"
+              style={{
+                gridTemplateRows: isVisible ? "1fr" : "0fr",
+                opacity: isVisible ? 1 : 0,
+              }}
+            >
+              {/* The gap lives inside the clipped box so it collapses with the row. */}
+              <div className={isFace ? undefined : "min-h-0 overflow-hidden"}>
+                <div className={isFace ? undefined : "pb-1.5"}>
+                  <BackgroundRunCard
+                    run={run}
+                    approval={approvalsByRun.get(run.id)}
+                    activity={activityByRunId[run.id]}
+                    nowMs={nowMs}
+                    isStopping={stoppingRunIds.includes(run.id)}
+                    outlineClassName={isStackable ? STACK_OUTLINE : undefined}
+                    onOpen={() => void jumpToRun(run)}
+                    onStop={() => void stopRun(run)}
+                  />
+                </div>
+              </div>
             </div>
-          </div>
-        ))}
-        <div className="relative">{renderCard(faceRun)}</div>
+          );
+        })}
       </div>
     </div>
   );

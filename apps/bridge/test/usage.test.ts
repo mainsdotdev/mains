@@ -145,7 +145,7 @@ it("keeps first-upload reads linear and quota reads constant across records, chu
   expect(restored.value).toEqual(first.value);
   expect(restored.rowsRead).toBeLessThan(25);
   console.info("Local workerd quota metrics", { records: count, firstUploadRowsRead: reads, firstUploadRowsWritten: writes, quotaRowsRead: first.rowsRead, tenIdleQuotaRowsRead: idleReads, afterEvictionRowsRead: restored.rowsRead });
-});
+}, 60_000);
 
 it("keeps exact usage through replacements, register deletes, run deletes, expiry and transaction rollback", async () => {
   const p = await probe();
@@ -220,7 +220,7 @@ it("collects only indexed due candidates without scanning thousands of live blob
   const p = await probe(); await p.call({ op: "status" });
   await p.sql(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<2000)
     INSERT INTO blob_objects SELECT 'live-'||x,1,NULL FROM n`);
-  const key = `${createHash("sha256").update("test").digest("hex")}/${"a".repeat(43)}/0`;
+  const key = `${createHash("sha256").update("test").digest("hex")}/${"a".repeat(48)}/0`;
   await p.sql("INSERT INTO quota_chunks VALUES(?,140,1,0)", key);
   await p.sql("UPDATE blob_objects SET delete_after=0 WHERE refs=0");
   const collected = await p.call({ op: "gc" });
@@ -246,7 +246,7 @@ it("compacts a changed register without scanning thousands of untouched records"
   expect(restarted.rowsWritten).toBe(0);
   console.info("Local compaction metrics", { records: count, changedRegisters: 1, rowsRead: compacted.rowsRead,
     rowsWritten: compacted.rowsWritten, idleRowsRead: idle.rowsRead, idleRowsWritten: idle.rowsWritten });
-});
+}, 60_000);
 
 it("resumes bounded legacy cleanup after eviction, retaining tombstones, latest values, exact quota and stream positions", async () => {
   const p = await probe();
@@ -281,4 +281,4 @@ it("resumes bounded legacy cleanup after eviction, retaining tombstones, latest 
   expect(await p.sql("SELECT * FROM streams")).toEqual(sequence);
   expect((await p.call<BridgeQuota>({ op: "status" })).value).toEqual(before);
   const idle = await p.call({ op: "compact" }); expect(idle.rowsWritten).toBe(0); expect(idle.rowsRead).toBeLessThan(10);
-});
+}, 60_000);

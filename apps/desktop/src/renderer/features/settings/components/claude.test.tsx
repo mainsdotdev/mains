@@ -6,7 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RateLimitInfo } from "../../../../shared/adapter.types";
 import { PROVIDER_IDS } from "../../../../shared/provider-ids";
 
-const mocks = vi.hoisted(() => ({ rateLimits: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  rateLimits: vi.fn(),
+  homeCards: vi.fn((_props: { providerId: string; providerEnabled: boolean }) => null),
+}));
 
 vi.mock("@/lib/redux/api", () => ({
   useGetProviderRateLimitsQuery: mocks.rateLimits,
@@ -29,17 +32,24 @@ vi.mock("./provider-settings-shared", async (importOriginal) => ({
   selectedSchemaLabel: () => "None",
 }));
 vi.mock("./structured-outputs-modal", () => ({ StructuredOutputsModal: () => null }));
+vi.mock("./home-card-settings", () => ({ HomeCardSettings: mocks.homeCards }));
 
 import ClaudeSettings from "./claude";
 
 beforeEach(() => {
   mocks.rateLimits.mockReset().mockReturnValue({ data: null, isLoading: false });
+  mocks.homeCards.mockClear();
   vi.stubGlobal("api", { platform: { homedir: "/tmp/mains-test" } });
 });
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+it("opens the iOS Home Cards panel for Claude", () => {
+  render(<ClaudeSettings />);
+  expect(mocks.homeCards.mock.calls.at(-1)?.[0]).toEqual({ providerId: PROVIDER_IDS.claude, providerEnabled: true });
 });
 
 describe("Claude usage settings", () => {

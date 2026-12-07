@@ -13,7 +13,9 @@ import type { BridgeBlobRef } from "@mains/contracts/bridge-blobs";
 
 export const networkMode = process.env.MAINS_BRIDGE_TEST_TRANSPORT === "ws";
 export const bridgeTestAccountKey = new Uint8Array(32).fill(17);
-export const bridgeTestCodec = networkMode ? createBridgeSealingCodec(bridgeTestAccountKey) : bridgePassThroughCodec;
+const inspectionCodec = networkMode ? createBridgeSealingCodec(bridgeTestAccountKey) : bridgePassThroughCodec;
+// Inspectors and instrumented fixtures share these methods across engine restarts.
+export const bridgeTestCodec = { seal: inspectionCodec.seal, open: inspectionCodec.open };
 export const bridgeTestRecordKey = networkMode ? deriveBridgeKeys(bridgeTestAccountKey).recordKey : bridgeTestAccountKey;
 export interface BridgeTestHub {
   sign(envelope: import("@mains/contracts/bridge-protocol").BridgeEnvelope): import("@mains/contracts/bridge-protocol").BridgeEnvelope;
@@ -58,7 +60,7 @@ export async function createBridgeTestHub(): Promise<BridgeTestHub> {
   };
   return {
     sign: (envelope) => signFixtureEnvelope(accountId, envelope, fixtureHead(membership)),
-    codec: (backendId, base = bridgeTestCodec) => fixtureSigningCodec(accountId, backendId, base, membership),
+    codec: (backendId, base = createBridgeSealingCodec(bridgeTestAccountKey)) => fixtureSigningCodec(accountId, backendId, base, membership),
     connect,
     async inspect(stream) {
       const result: BridgeLogRecord[] = []; let after = 0;

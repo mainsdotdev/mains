@@ -7,18 +7,19 @@ import { deriveBridgeKeys, generateBridgeAccountKey, generateBridgeDeviceKeyPair
 
 const vectors = JSON.parse(readFileSync(new URL("../../../test/fixtures/bridge/crypto-v1.json", import.meta.url), "utf8"));
 const accountKey = hexToBytes(vectors.accountKeyHex);
+const context = { accountId: "account", backendId: "B" };
 const codec = createBridgeSealingCodec(accountKey);
 const fixture = vectors.delete.envelope as BridgeEnvelope;
 const clone = () => structuredClone(fixture);
 
 describe("Bridge E2EE", () => {
-  it("matches independently generated HKDF, encrypted envelope and sealed-box known answers", () => {
+  it("matches independently generated HKDF, encrypted envelope known answers and rejects the old sealed box", () => {
     const keys = deriveBridgeKeys(accountKey);
     expect(bytesToHex(keys.bodyKey)).toBe(vectors.derivedHex.body);
     expect(bytesToHex(keys.recordKey)).toBe(vectors.derivedHex.record);
     expect(bytesToHex(keys.blobIdKey)).toBe(vectors.derivedHex["blob-id"]);
     expect(codec.open(fixture).body).toEqual(vectors.delete.body);
-    expect(bytesToHex(openBridgeAccountKey(vectors.wrap.sealed as any, hexToBytes(vectors.wrap.recipientSecretKeyHex)))).toBe(vectors.accountKeyHex);
+    expect(() => openBridgeAccountKey(vectors.wrap.sealed, hexToBytes(vectors.wrap.recipientSecretKeyHex), context)).toThrow();
   });
   it("uses fresh 24-byte nonces and roundtrips without exposing table, pk or data in the ciphertext", () => {
     const first = codec.seal(fixture.header, vectors.delete.body), second = codec.seal(fixture.header, vectors.delete.body);
@@ -67,11 +68,11 @@ describe("Bridge E2EE", () => {
   });
   it("seals an account key only to the intended device and authenticates the ephemeral key", () => {
     const device = generateBridgeDeviceKeyPair(), other = generateBridgeDeviceKeyPair();
-    const wrap = sealBridgeAccountKey(accountKey, device.publicKey);
-    expect(openBridgeAccountKey(wrap, device.secretKey)).toEqual(accountKey);
-    expect(() => openBridgeAccountKey(wrap, other.secretKey)).toThrow();
-    expect(() => openBridgeAccountKey({ ...wrap, ephemeralPublicKey: vectors.wrap.sealed.ephemeralPublicKey }, device.secretKey)).toThrow();
-    expect(() => sealBridgeAccountKey(accountKey, new Uint8Array(32))).toThrow();
-    expect(sealBridgeAccountKey(accountKey, device.publicKey)).not.toEqual(wrap);
+    const wrap = sealBridgeAccountKey(accountKey, device.publicKey, context);
+    expect(openBridgeAccountKey(wrap, device.secretKey, context)).toEqual(accountKey);
+    expect(() => openBridgeAccountKey(wrap, other.secretKey, context)).toThrow();
+    expect(() => openBridgeAccountKey(wrap, device.secretKey, { ...context, backendId: "another" })).toThrow();
+    expect(() => sealBridgeAccountKey(accountKey, new Uint8Array(32), context)).toThrow();
+    expect(sealBridgeAccountKey(accountKey, device.publicKey, context)).not.toEqual(wrap);
   });
 });

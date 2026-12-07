@@ -25,7 +25,7 @@ function harness() {
 }
 beforeEach(() => {
   vi.clearAllMocks(); mock.mode = "developer";
-  mock.setContext.mockResolvedValue({ success: true });
+  mock.setContext.mockResolvedValue({ success: true, data: { activeTabId: "", tabs: [] } });
   let count = 0;
   const created = () => ({ success: true, data: { activeTabId: `page-${++count}`, tabs: Array.from({ length: count }, (_, i) => ({ tabId: `page-${i + 1}`, title: `Page ${i + 1}`, faviconUrl: null, isLoading: false, isCrashed: false })) } });
   mock.createTab.mockImplementation(async () => created());
@@ -51,6 +51,42 @@ describe("browser preview integration", () => {
     await act(async () => h.result.current.openHtmlFile("/tmp/preview.html"));
     expect(mock.createHtmlPreviewTab).toHaveBeenCalledWith("/tmp/preview.html", workspaceBrowserExpansionKey(null, "ws-1"));
     expect(mock.createTab).not.toHaveBeenCalled();
+  });
+  it("reopens the selected browser tab without creating another", async () => {
+    const h = harness();
+    await act(async () => h.result.current.newTab());
+    await act(async () => h.result.current.openUrl("https://example.com"));
+    act(() => h.result.current.close());
+    act(() => h.result.current.open());
+
+    const group = h.state.getState().preview.byOwner[h.result.current.tabOwnerKey];
+    expect(group.open).toBe(true);
+    expect(group.activeTabId).toBe("page-2");
+    expect(group.tabs.map((tab) => tab.id)).toEqual(["page-1", "page-2"]);
+    expect(mock.createTab).toHaveBeenCalledTimes(2);
+  });
+  it("opens the saved active native tab before the preview catalog is restored", async () => {
+    const h = harness();
+    const tabs = ["page-1", "page-2"].map((tabId) => ({
+      tabId, title: "New tab", faviconUrl: null, isLoading: false, isCrashed: false,
+    }));
+    mock.setContext.mockResolvedValue({ success: true, data: { activeTabId: "page-2", tabs } });
+    await act(async () => h.result.current.open());
+
+    const group = h.state.getState().preview.byOwner[h.result.current.tabOwnerKey];
+    expect(group.open).toBe(true);
+    expect(group.activeTabId).toBe("page-2");
+    expect(mock.createTab).not.toHaveBeenCalled();
+  });
+  it("shares the first blank tab across repeated open requests", async () => {
+    const h = harness();
+    await act(async () => {
+      h.result.current.open();
+      h.result.current.open();
+    });
+
+    expect(mock.createTab).toHaveBeenCalledExactlyOnceWith(undefined, h.result.current.tabOwnerKey);
+    expect(h.result.current.isOpen).toBe(true);
   });
   it("hides previews on Settings and restores selection on return without closing tabs", async () => {
     const h = harness(); await act(async () => h.result.current.newTab());

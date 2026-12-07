@@ -15,11 +15,6 @@ import { useAutoUpdate } from "@/hooks/use-auto-update";
 import { useCapabilities } from "@/lib/platform";
 import { getRuntimeOS } from "../../../../shared/runtime-platform";
 import { Refresh } from "@/components/ui/icons";
-import {
-  AgentCard,
-  AGENT_CHOICES,
-} from "./agent-card";
-import { useAgentSpaces } from "@/features/onboarding/hooks/use-agent-spaces";
 
 function UpdateButton({
   state,
@@ -151,32 +146,6 @@ function MenuBarIconToggle() {
   );
 }
 
-function AgentsSection() {
-  const { visibleAgentCount, spacesById, toggleAgent } = useAgentSpaces({
-    navigateOnSwitch: false,
-  });
-
-  return (
-    <div className="flex flex-col gap-3 md:flex-row">
-      {AGENT_CHOICES.map(({ slug, label, Icon }) => {
-        const space = spacesById.get(slug);
-        const isSelected = !!space && !space.isArchived;
-        const cannotArchiveLast = isSelected && visibleAgentCount <= 1;
-        return (
-          <AgentCard
-            key={slug}
-            label={label}
-            Icon={Icon}
-            isSelected={isSelected}
-            disabled={!space || cannotArchiveLast}
-            onClick={() => toggleAgent(slug)}
-          />
-        );
-      })}
-    </div>
-  );
-}
-
 export default function GeneralSettings() {
   const {
     state: updateState,
@@ -205,15 +174,6 @@ export default function GeneralSettings() {
             </SettingsRow>
           </>
         )}
-      </SettingsSection>
-
-      <SettingsSection title="Agents">
-        <SettingsRow
-          title="Active agents"
-          description="Enable or disable agent runtimes"
-        >
-          <AgentsSection />
-        </SettingsRow>
       </SettingsSection>
 
       {caps.windowChrome && (

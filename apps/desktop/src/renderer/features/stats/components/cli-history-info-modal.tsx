@@ -38,7 +38,7 @@ export default function CliHistoryInfoModal({ data, isOpen, onClose, returnFocus
           {data.sources.length > 0 && <div className="divide-y divide-primary-200/60 dark:divide-primary/10 rounded-xl bg-primary-100/60 dark:bg-primary/5 px-3">
             {data.sources.map((source) => {
               const provider = providerDescriptor(source.providerId);
-              const Icon = provider?.icon;
+              const Icon = provider?.accentIcon ?? provider?.icon;
               const status = SOURCE_STATUS[source.status];
               return (
                 <div key={source.providerId} className="py-3">

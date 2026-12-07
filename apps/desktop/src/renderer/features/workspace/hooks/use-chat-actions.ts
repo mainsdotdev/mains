@@ -1,5 +1,5 @@
 /**
- * What a chat (a work/chat run) can have done to it, wherever it is listed:
+ * What a chat can have done to it, wherever it is listed:
  * the sidebar row's ⋯ menu and the header menu over the open chat. One home so
  * the two cannot drift — the sidebar's Archive and the header's Archive have
  * to mean the same thing, down to the toast and the tab they leave behind.
@@ -37,9 +37,11 @@ import { useJumpToRun } from "./use-jump-to-run";
  */
 const FORK_MESSAGE = "Continue from where this session left off.";
 
+type PinnableChat = { id: string; pinnedAt?: Date | number | string | null };
+
 export interface ChatActions {
   renameChat: (run: Run, title: string) => Promise<void>;
-  toggleChatPin: (run: Run) => Promise<void>;
+  toggleChatPin: (run: PinnableChat) => Promise<void>;
   moveChat: (run: Run, collectionId: string | null) => Promise<void>;
   /** Resumes the session in a new chat and opens it. */
   forkChat: (run: Run) => Promise<void>;
@@ -90,9 +92,9 @@ export function useChatActions(): ChatActions {
   );
 
   const toggleChatPin = useCallback(
-    async (run: Run) => {
+    async (run: PinnableChat) => {
       if (!account) return;
-      const pinned = !run.pinnedAt;
+      const pinned = run.pinnedAt == null;
       try {
         await setRunPinned({
           runId: run.id,

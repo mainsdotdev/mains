@@ -148,6 +148,109 @@ afterEach(async () => {
 });
 
 describe("codex.driver / app-server protocol", () => {
+  it("grants only GitHub pull request reads to the assigned Mate", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-mate-github-"));
+    tempDirs.push(tempDir);
+    const logPath = path.join(tempDir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_MATE_GITHUB", "1");
+    const driver = createCodexDriver({ binary: fixtureBinary, timeout: 2000 });
+    drivers.push(driver);
+    expect(await driver.listMateIntegrations!()).toContainEqual(expect.objectContaining({ id: "github", status: "connected", readOnly: true, tools: ["fetch", "get_pr_diff", "fetch_pr_comments"] }));
+    const assigned = request("github-integration");
+    const first = await driver.createSession({ ...assigned, mateMcpServers: [], mateIntegrations: ["github"] });
+    await driver.executePrompt(first.session, first.prompt, async () => {}, new AbortController().signal);
+    await driver.cleanup?.(first.session);
+    await driver.createSession({ ...request("other-mate"), mateMcpServers: [] });
+    await driver.resumeSession!({ ...assigned, message: "Continue after revocation", mateMcpServers: [], mateIntegrations: [] });
+    const calls = readProtocolLog(logPath);
+    const [allowed, other, revoked] = calls.filter(({ method }) => method === "thread/start" || method === "thread/resume").map(({ params }) => params);
+    expect(allowed).toMatchObject({ config: { "features.apps": true, "features.plugins": false,
+      apps: { _default: { enabled: false }, "fixture-linear": { enabled: false },
+        connector_76869538009648d5b282a4bb21c3d157: { enabled: true, default_tools_enabled: false,
+          tools: { fetch: { enabled: true }, get_pr_diff: { enabled: true }, fetch_pr_comments: { enabled: true }, merge_pull_request: { enabled: false } },
+        },
+      },
+    } });
+    expect(other).toMatchObject({ config: { "features.apps": false } });
+    expect(revoked).toMatchObject({ config: { "features.apps": false } });
+    expect(calls.some(({ method }) => method === "config/value/write")).toBe(false);
+  });
+
+  it("discovers a plugin’s hosted tools and bundled MCP and scopes both to the assigned Mate", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-mate-plugin-"));
+    tempDirs.push(tempDir);
+    const logPath = path.join(tempDir, "protocol.jsonl");
+    fs.writeFileSync(path.join(tempDir, ".mcp.json"), JSON.stringify({ mcpServers: {
+      "fixture-mcp": { command: "node", args: ["${CODEX_PLUGIN_ROOT}/server.js"] },
+    } }));
+    fs.writeFileSync(path.join(tempDir, "SKILL.md"), "Use the assigned tools to find records.");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_MATE_PLUGIN", tempDir);
+    const driver = createCodexDriver({ binary: fixtureBinary, timeout: 2000 });
+    drivers.push(driver);
+    const pluginId = "codex:fixture-plugin@fixture-remote" as const;
+    expect(await driver.listMateIntegrations!()).toEqual([expect.objectContaining({ id: pluginId,
+      name: "Fixture Plugin", status: "connected", tools: ["read_record", "search", "update-record"], readOnly: false,
+    })]);
+    expect(await driver.listMatePluginSkills!([pluginId])).toEqual([{ integrationId: pluginId, skills: [
+      expect.objectContaining({ name: "fixture-plugin-skill", enabled: true, path: path.join(tempDir, "SKILL.md") }),
+    ] }]);
+    expect(await driver.listMatePluginSkills!(["codex:other-plugin@fixture-remote"])).toEqual([]);
+    const assigned = await driver.createSession({ ...request("plugin-mate"), mateMcpServers: [], mateIntegrations: [pluginId] });
+    await driver.executePrompt(assigned.session, assigned.prompt, async () => {}, new AbortController().signal);
+    await driver.cleanup?.(assigned.session);
+    await driver.createSession({ ...request("other-mate"), mateMcpServers: [] });
+    await driver.resumeSession!({ ...request("plugin-mate"), message: "After revocation", mateMcpServers: [], mateIntegrations: [] });
+    const [first, other, resumed] = readProtocolLog(logPath).filter(({ method }) => method === "thread/start" || method === "thread/resume");
+    expect(first.params).toMatchObject({ config: {
+      "features.plugins": false, "features.apps": true,
+      mcp_servers: { "fixture-mcp": { command: "node", args: [`${fs.realpathSync(tempDir)}/server.js`] } },
+    } });
+    expect((first.params as { config: { apps: unknown } }).config.apps).toEqual({
+      _default: { enabled: false }, "other-app": { enabled: false },
+      "fixture-app": { enabled: true, tools: { update_record: { approval_mode: "prompt" } } },
+    });
+    for (const unassigned of [other, resumed]) expect(unassigned.params).toMatchObject({ config: { "features.apps": false, mcp_servers: {} } });
+  });
+
+  it("loads only the Mate’s assigned MCP servers on start, resume, and fork", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-mate-mcp-"));
+    tempDirs.push(tempDir);
+    const logPath = path.join(tempDir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    const github = { command: "github-fixture" };
+    vi.stubEnv("MAINS_CODEX_FIXTURE_MCP_SERVERS", JSON.stringify({
+      github, analytics: { command: "analytics-fixture" }, disabled: { ...github, enabled: false },
+    }));
+    const allowed = request("github-mate");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_PROJECT_MCP", JSON.stringify({ cwd: allowed.execution.cwd, servers: { workspace: { command: "workspace-fixture" } } }));
+    const driver = createCodexDriver({ binary: fixtureBinary, timeout: 2000 });
+    drivers.push(driver);
+    expect(await driver.listMateMcpServers!()).toEqual(["github", "analytics"]);
+    const selected = await driver.createSession({ ...allowed, mateMcpServers: ["github"] });
+    await driver.executePrompt(selected.session, selected.prompt, async () => {}, new AbortController().signal);
+    await driver.cleanup?.(selected.session);
+    // A resource panel can leave the native thread subscribed between turns.
+    await driver.resumeSession!({ ...allowed, message: "Reload the tools", mateMcpServers: ["github"] });
+    await driver.createSession({ ...request("other-mate"), mateMcpServers: [] });
+    await driver.createSession(request("ordinary-chat"));
+    const resumed = await driver.resumeSession!({ ...allowed, message: "Continue after revoking GitHub", mateMcpServers: [] });
+    await driver.cleanup?.(resumed.session);
+    await driver.forkSession!({ ...allowed, runId: "mate-fork", sourceRunId: allowed.runId, message: "Fork", mateMcpServers: [] });
+    const calls = readProtocolLog(logPath);
+    const threads = calls.filter(({ method }) => ["thread/start", "thread/resume", "thread/fork"].includes(String(method)));
+    const scopes = threads.map(({ params }) => (params as { config: Record<string, unknown> }).config);
+    const disabled = { enabled: false };
+    const unassigned = { github: disabled, analytics: disabled, disabled, workspace: disabled };
+    const githubOnly = { ...unassigned, github };
+    expect(scopes.map(config => config.mcp_servers)).toEqual([githubOnly, githubOnly, unassigned, undefined, unassigned, unassigned]);
+    expect(scopes.filter(config => config.mcp_servers).every(config => config["features.apps"] === false && config["features.plugins"] === false)).toBe(true);
+    expect(calls.filter(({ method }) => method === "mcpServerStatus/list").map(({ params }) => (params as { threadId: string }).threadId))
+      .toEqual(["thread-1", "thread-1", "thread-2", "thread-1", "thread-1-fork"]);
+    expect(calls.some(({ method }) => method === "config/value/write")).toBe(false);
+  });
+
   it("explains another client's writer lock without starting a turn or replacing the thread", async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-writer-lock-"));
     tempDirs.push(tempDir);

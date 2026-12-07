@@ -84,7 +84,7 @@ function ToastItem({ toast, onDismiss }: ToastItemProps) {
       data-exiting={exiting ? "" : undefined}
       data-toast-type={toast.type}
       className="pointer-events-auto inline-flex items-center gap-3 px-5 py-3
-        rounded-full max-w-[calc(100vw-24px)] bg-primary dark:bg-primary-800/50
+        rounded-full max-w-[calc(100vw-24px)] bg-primary dark:bg-primary-800/80
         shadow-lg shadow-primary-950/20
         text-primary-950 dark:text-primary toast-item"
     >

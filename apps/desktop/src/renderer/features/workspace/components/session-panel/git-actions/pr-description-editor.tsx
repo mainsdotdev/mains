@@ -21,12 +21,13 @@ const tools: { action: PrMarkdownAction; label: string; glyph: ReactNode }[] = [
   { action: "checklist", label: "Task list", glyph: <span className="text-xs">☑</span> },
 ];
 export function PrDescriptionEditor({ value, onChange, expanded, disabled, generating, onGenerate,
-  assets, onAddFiles, onRemoveFile, mode, onModeChange, selectionRef }: {
+  assets, onAddFiles, onRemoveFile, mode, onModeChange, selectionRef, tabAction }: {
   value: string; onChange: (value: string) => void; expanded: boolean; disabled: boolean;
   generating: boolean; onGenerate: () => void; assets: PrMediaAsset[];
   onAddFiles: (files: File[]) => PrMediaAsset[]; onRemoveFile: (id: string) => void;
   mode: "write" | "preview"; onModeChange: (mode: "write" | "preview") => void;
   selectionRef: RefObject<PrEditorSelection>;
+  tabAction?: ReactNode;
 }) {
   const textarea = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -63,14 +64,17 @@ export function PrDescriptionEditor({ value, onChange, expanded, disabled, gener
         add(Array.from(event.dataTransfer.files));
       }}>
       <div className="flex flex-wrap items-center gap-1 border-b border-primary-200/50 px-2 pt-1 dark:border-primary-800/50">
-        <div role="tablist" aria-label="Description view" className="mr-auto flex gap-1">
-          {(["write", "preview"] as const).map((tab) => (
-            <Button key={tab} role="tab" id={`${id}-${tab}`} aria-controls={`${id}-content`} aria-selected={mode === tab}
-              onClick={() => onModeChange(tab)} className={cn("border-b-2 px-2 py-2 text-xs focus-visible:ring-2 focus-visible:ring-accent/40",
-                mode === tab ? "border-accent text-primary-900 dark:text-primary-100" : "border-transparent text-primary-500")}>
-              {tab === "write" ? "Write" : "Preview"}
-            </Button>
-          ))}
+        <div className={cn("mr-auto flex items-center justify-between gap-1", Boolean(tabAction) && "w-full")}>
+          <div role="tablist" aria-label="Description view" className="flex gap-1">
+            {(["write", "preview"] as const).map((tab) => (
+              <Button key={tab} role="tab" id={`${id}-${tab}`} aria-controls={`${id}-content`} aria-selected={mode === tab}
+                onClick={() => onModeChange(tab)} className={cn("border-b-2 px-2 py-2 text-xs focus-visible:ring-2 focus-visible:ring-accent/40",
+                  mode === tab ? "border-accent text-primary-900 dark:text-primary-100" : "border-transparent text-primary-500")}>
+                {tab === "write" ? "Write" : "Preview"}
+              </Button>
+            ))}
+          </div>
+          {tabAction}
         </div>
         {mode === "write" && <div role="toolbar" aria-label="Markdown formatting" className="flex flex-wrap gap-0.5 pb-1">
           {tools.map((tool) => <Button key={tool.action} variant="icon" iconSize="sm" aria-label={tool.label} tooltip={tool.label}

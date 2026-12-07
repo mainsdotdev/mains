@@ -135,11 +135,9 @@ export default tseslint.config(
     },
   },
 
-  // Repository scripts run under Node rather than a browser. Keeping this as
-  // a directory-level environment prevents every .mjs utility from having to
-  // redeclare process, Buffer, timers, and console individually.
+  // Repository scripts and the unbundled Electron entry use Node globals.
   {
-    files: ['scripts/**/*.{mjs,cjs}'],
+    files: ['scripts/**/*.{mjs,cjs}', 'src/main/bootstrap.cjs'],
     languageOptions: {
       globals: {
         ...globals.node,

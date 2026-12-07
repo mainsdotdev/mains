@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { configureStore } from "@reduxjs/toolkit";
+import { Provider } from "react-redux";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BrowserAnnotation } from "@mains/contracts/browser-annotations";
 import { asyncQuestionMessageId } from "@mains/contracts/async-questions";
@@ -7,6 +9,7 @@ import { groupEvents, type EventGroup } from "../../lib/group-events";
 import { mapArtifactToEvent } from "../../lib/run-event-mappers";
 import { assistantTranscriptGroups } from "../../lib/assistant-transcript-view";
 import { appApi } from "@/lib/transport";
+import workspaceReducer, { setPendingAppEditWelcome } from "@/lib/redux/slices/workspaceSlice";
 
 const documentViewer = vi.hoisted(() => ({ open: vi.fn() }));
 const { openFile } = vi.hoisted(() => ({ openFile: vi.fn() }));
@@ -59,6 +62,49 @@ function prompt(metadata: Record<string, unknown> = {}): EventGroup {
   }] };
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(); });
+
+it("reveals a fresh app edit welcome character by character and opens it settled later", () => {
+  let frameId = 0;
+  let now = 0;
+  const frames = new Map<number, FrameRequestCallback>();
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frames.set(++frameId, callback);
+    return frameId;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
+  const advance = (count: number) => act(() => {
+    for (let i = 0; i < count; i++) {
+      const pending = [...frames.values()];
+      frames.clear();
+      now += 1000 / 60;
+      pending.forEach((callback) => callback(now));
+    }
+  });
+
+  const runId = "app-edit";
+  const content = "What would you like to change in Pomodoro?";
+  const group = groupEvents([mapArtifactToEvent({ id: 181, runId, kind: "report", content,
+    metadata: { source: "html_app_edit_welcome" },
+  })])[0];
+  const store = configureStore({ reducer: { workspace: workspaceReducer } });
+  store.dispatch(setPendingAppEditWelcome(runId));
+  const chat = <Provider store={store}><InfoGroup group={group} runId={runId} /></Provider>;
+  const view = render(chat);
+  const revealingText = () => view.container.querySelector(".streaming-text");
+  expect(revealingText()?.textContent).toBe("");
+  expect(store.getState().workspace.pendingAppEditWelcomeRunId).toBeNull();
+  advance(18);
+  expect(revealingText()?.textContent).toMatch(/^What/);
+  expect(revealingText()?.textContent).not.toBe(content);
+  advance(60);
+  expect(revealingText()).toBeNull();
+  expect(screen.getByText(content)).toBeTruthy();
+
+  view.unmount();
+  const reopened = render(chat);
+  expect(screen.getByText(content)).toBeTruthy();
+  expect(reopened.container.querySelector(".streaming-text")).toBeNull();
+});
 
 it("gives each saved Mate setup message its own time and copy action", async () => {
   const question = "Hi, I’m Travel. What would you like help with?";

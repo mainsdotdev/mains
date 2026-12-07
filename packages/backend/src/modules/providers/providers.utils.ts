@@ -765,6 +765,17 @@ export function findOpenCodeBinaryPath(): string | null {
   return firstExecutable(candidates);
 }
 
+/** Official Antigravity CLI installer locations, including desktop hosts launched without shell PATH. */
+export function findAntigravityBinaryPath(): string | null {
+  return whichBinary("agy") ?? firstExecutable(isWindowsPlatform ? [
+    path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local"), "agy", "bin", "agy.exe"),
+  ] : [
+    path.join(os.homedir(), ".local", "bin", "agy"),
+    "/usr/local/bin/agy",
+    "/opt/homebrew/bin/agy",
+  ]);
+}
+
 export type { DetectedClis } from "@mains/contracts/provider-cli";
 
 /**
@@ -781,7 +792,7 @@ function configuredBinaryExists(binary: string): boolean {
  * settings pages to tell a missing CLI apart from a signed-out one.
  */
 export function detectInstalledClis(
-  binaries: Partial<Record<"claude" | "copilot" | "codex" | "cursor" | "opencode", string>> = {},
+  binaries: Partial<Record<"claude" | "copilot" | "codex" | "cursor" | "opencode" | "antigravity", string>> = {},
 ): DetectedClis {
   const claude = resolveClaudeRuntime(binaries.claude);
   const copilot = resolveCopilotRuntime(binaries.copilot);
@@ -793,5 +804,8 @@ export function detectInstalledClis(
     codex: binaries.codex ? configuredBinaryExists(binaries.codex) : findCodexBinaryPath() !== null,
     cursor: binaries.cursor ? configuredBinaryExists(binaries.cursor) : findCursorBinaryPath() !== null,
     opencode: binaries.opencode ? configuredBinaryExists(binaries.opencode) : findOpenCodeBinaryPath() !== null,
+    antigravity: binaries.antigravity
+      ? configuredBinaryExists(binaries.antigravity)
+      : findAntigravityBinaryPath() !== null,
   };
 }

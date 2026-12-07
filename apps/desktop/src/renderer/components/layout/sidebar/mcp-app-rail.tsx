@@ -64,8 +64,8 @@ export function McpAppRail({ entries, buttonClass }: {
       }}>
       <Ellipsis className="size-5" aria-hidden />
     </Button>
-    <DropdownMenu isOpen={isMenuOpen} aria-labelledby={triggerId}
-      position={menu?.position ?? { x: 0, y: 0 }} onClose={() => setMenu(null)} minWidth={256}
+    <DropdownMenu isOpen={isMenuOpen} aria-labelledby={triggerId} surface="solid"
+      position={menu?.position ?? { x: 0, y: 0 }} onClose={() => setMenu(null)} minWidth={255}
       className={`max-w-[calc(100vw-1rem)] ${panel?.isOpen ? "z-(--z-modal-critical)" : ""}`}>
       <div className="flex items-center justify-between gap-4 px-2 py-1.5 text-xs text-primary-500">
         <span>Apps</span><span>{pinnedApps.length}/{MAX_PINNED_MCP_APPS} pinned</span>
@@ -75,18 +75,19 @@ export function McpAppRail({ entries, buttonClass }: {
           const pinned = pinnedApps.some((entry) => mcpAppPinKey(entry) === mcpAppPinKey(app));
           const PinIcon = pinned ? PinFilled : Pin;
           const pinLabel = `${pinned ? "Unpin" : "Pin"} ${app.name}`;
-          return <div key={app.id} role="none" className="flex items-center gap-0.5">
+          return <div key={app.id} role="none" className="flex items-center gap-1">
             <DropdownMenuItem className="min-w-0 flex-1" onClick={() => {
               setMenu(null);
               navigate(mcpAppPath(app));
             }}>
-              <McpAppIcon icons={app.icons} isDarkMode={isDarkMode} tool={app.tool} monochrome className="size-4" />
+              <McpAppIcon icons={app.icons} isDarkMode={isDarkMode} tool={app.tool} monochrome className="size-5 shrink-0" />
               <span className="min-w-0 flex-1 truncate text-left">{app.name}</span>
             </DropdownMenuItem>
             <Button variant="bare" role="menuitemcheckbox" tabIndex={-1}
               aria-label={pinLabel} aria-checked={pinned} disabled={!pinned && atLimit}
               tooltip={!pinned && atLimit ? `You can pin up to ${MAX_PINNED_MCP_APPS} apps` : pinLabel}
-              tooltipPosition="right" className="mr-1 flex size-7 shrink-0 items-center justify-center rounded-lg text-primary-500 hover:bg-primary-200/40 hover:text-primary-900 dark:hover:bg-primary/5 dark:hover:text-primary-100"
+              tooltipPosition="right"
+              className="flex size-7 shrink-0 items-center justify-center rounded-[10px] text-primary-700 transition-colors enabled:hover:bg-primary-200/40 enabled:hover:text-primary-900 dark:text-primary-300 dark:enabled:hover:bg-primary/5 dark:enabled:hover:text-primary-100"
               onClick={() => dispatch(setMcpAppPinned({ providerId, pinKey: mcpAppPinKey(app), pinned: !pinned,
                 availablePinKeys: [...new Set(entries.map(mcpAppPinKey))] }))}>
               <PinIcon className="size-3.5" aria-hidden />

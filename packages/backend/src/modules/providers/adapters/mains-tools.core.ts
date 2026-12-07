@@ -22,6 +22,7 @@ import {
   StartVoiceTaskSchema, ListVoiceTasksSchema, ReadVoiceTaskSchema, WaitVoiceTaskSchema,
   SendVoiceTaskMessageSchema, StopVoiceTaskSchema, EndVoiceChatSchema,
   RegisterDeliverableSchema,
+  RegisterAppSchema,
 } from "./mains-tools.schemas";
 
 /**
@@ -44,6 +45,7 @@ export const TOOL_DESCRIPTIONS = {
   AtlasUpdatePage: "Update an Atlas Page after AtlasReadPage. Preserve existing block formatting, IDs and atlas-file:// references. Supply expectedVersion; stale updates fail without overwriting user changes. Creates a Page revision attributed to this conversation. To change only the icon or cover (null removes either), supply icon and/or coverPreset without content; that creates no revision. Link to the Page using the returned pageHref as the Markdown destination; never prepend a localhost or web origin.",
   AtlasListCovers: "List the bundled Atlas Page covers as `id: description` lines. Call it before setting coverPreset on AtlasCreatePage or AtlasUpdatePage, then pick the cover whose mood fits the Page's topic.",
   RegisterDeliverable: "Before your final reply, register each completed document, presentation, spreadsheet or image you are delivering to the user. This makes the file visible even without a Markdown link. Register the actual saved path; do not register project source files merely read or edited. Use working or preview for intermediate files. Final reply links take precedence over registered fallback outputs. The conversation and turn are automatically scoped by Mains; never supply another conversation's files.",
+  RegisterApp: "When the user asks for a small standalone app such as a timer, calculator or tracker, build one HTML file with inline CSS and JavaScript that works offline. Call this tool with the finished file and a short name before replying. Mains shows a card where the user can preview the app and choose to install it. For requested desktop notifications, use the browser Notification API in the installed app while its window is open. Check Notification.permission before sending and keep the app usable without permission. The user can enable notifications in the installed app's App settings.",
   SaveReview:
     "Create a new review record. Returns the generated review ID. Workspace and run are automatically set from the current session.",
   SaveFinding:
@@ -65,6 +67,14 @@ export async function handleRegisterDeliverable(input: unknown, ctx: MainsToolCo
   const { runsService } = await import("../../runs");
   const output = await runsService.registerDeliverable(ctx.runId, args.path, args.role ?? "deliverable");
   return { content: [{ type: "text" as const, text: JSON.stringify(output) }] };
+}
+
+export async function handleRegisterApp(input: unknown, ctx: MainsToolContext) {
+  const { name, entry } = RegisterAppSchema.parse(input);
+  if (!ctx.runId) throw new Error("Registering an app requires an active conversation");
+  const { runsService } = await import("../../runs");
+  const app = await runsService.registerApp(ctx.runId, name, entry);
+  return { content: [{ type: "text" as const, text: JSON.stringify(app) }] };
 }
 
 async function voiceResult(ctx: MainsToolContext, call: (tools: VoiceTaskTools) => Promise<unknown>) {

@@ -34,6 +34,7 @@ export const BRIDGE_TABLES: Readonly<Record<string, BridgeTableDefinition>> = {
     tool_calls: ["id"], workspace_diffs: ["id"],
     assistant_welcomes: ["assistant_id"], assistants: ["id"], assistant_teams: ["id"], assistant_memories: ["id"], assistant_assignments: ["id"], assistant_messages: ["id"],
     atlas_source_removals: ["id"],
+    chat_sections: ["id"],
     home_card_feeds: ["account_id", "provider_id"],
     home_card_completions: ["account_id", "provider_id", "source", "item_id", "content_version"],
     home_card_artwork: ["account_id", "provider_id", "key"],
@@ -291,7 +292,7 @@ export const BRIDGE_TABLES: Readonly<Record<string, BridgeTableDefinition>> = {
     class: "backend-owned", primaryKey: ["id"], idKind: "text", stream: "account",
     ownerRoot: "runs", primaryRegister: "row",
     registers: {"row": ["id", "owner_backend_id", "account_id", "workspace_id", "collection_id", "space_id", "provider_id", "mode", "model", "title", "goal", "status", "system_prompt", "config_snapshot", "tool_policy_snapshot", "started_at", "ended_at", "last_error", "stop_reason", "session_id", "is_archived", "pinned_at", "created_at", "updated_at"]},
-    localColumns: ["assistant_id"], references: {"account_id": {"table": "accounts", "class": "required"}, "workspace_id": {"table": "workspaces", "class": "required"}, "collection_id": {"table": "collections", "class": "required"}, "space_id": {"table": "spaces", "class": "required"}, "provider_id": {"table": "providers", "class": "seeded"}},
+    localColumns: ["assistant_id", "chat_section_id"], references: {"account_id": {"table": "accounts", "class": "required"}, "workspace_id": {"table": "workspaces", "class": "required"}, "collection_id": {"table": "collections", "class": "required"}, "space_id": {"table": "spaces", "class": "required"}, "provider_id": {"table": "providers", "class": "seeded"}, "chat_section_id": {"table": "chat_sections", "class": "local"}},
     uniqueIndexes: {}, blobColumns: [],
   },
   "signals": {

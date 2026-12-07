@@ -8,7 +8,7 @@ import { createTestDb } from "../../../test/setup-db";
 import { createAccount, createProject, createProvider, createSpace, createRun, createWorkspace } from "../../../test/factories";
 import { installTestBackendRuntime } from "../../../test/backend-runtime";
 import type { DatabaseInstance } from "../../db/types";
-import { spaces, providers, appSettings, assistants as assistantProfiles, runs, pulses, pulseWebhookReceipts, pulseWebhooks, workspaces } from "../../db/schema";
+import { spaces, providers, appSettings, assistants as assistantProfiles, runs, runArtifacts, pulses, pulseWebhookReceipts, pulseWebhooks, workspaces } from "../../db/schema";
 let db: DatabaseInstance;
 vi.mock("../../db/client", () => ({ getDb: () => db }));
 vi.mock("../providers/adapters", async () => ({
@@ -30,6 +30,7 @@ import { createFakeDriver } from "../providers/adapters/fake.driver";
 import { createWorkRunAdapter } from "../providers/adapters/work-run-core";
 import { auditBridgeSchema } from "../bridge/bridge.records";
 import { ASSISTANT_ROBOT_AVATARS, type Assistant, type AssistantAssignment } from "@mains/contracts/assistants";
+import { PR_REVIEWER_PROFILE, makeMatePackage } from "@mains/contracts/mate-packages";
 import { createCodexRequestBroker } from "../providers/adapters/codex/codex-request-broker";
 import { pulseService } from "../pulse";
 import { pulseWebhookService } from "../pulse/pulse-webhooks";
@@ -149,6 +150,144 @@ describe("Mate voice conversations", () => {
 });
 
 describe("Mate runtime settings", () => {
+    it.each([["codex", "github"], ["claude_code", "linear"]] as const)(
+        "validates and saves initial access for created and imported %s Mates",
+        async (providerId, integration) => {
+            vi.spyOn(providersService, "getSkills").mockResolvedValue([]);
+            const other = await makeAssistant("Unassigned Mate", providerId);
+            const accountId = other.accountId;
+            const skill = await assistantsService.saveSkill(other.id, accountId, { draft: {
+                name: "check-summary", title: "Check summary", description: "Check coverage",
+                markdown: "Summarize the available evidence.",
+            } }, false, () => {});
+            const document = join(root, "SKILL.md");
+            writeFileSync(document, "Summarize the plugin results.");
+            const pluginId = `${providerId}:reports@fixture` as const;
+            driver.driver.listMateMcpServers = async () => ["analytics"];
+            driver.driver.listMateIntegrations = async () => [
+                { id: integration, status: "connected", tools: ["read_fixture"] },
+                { id: pluginId, status: "noTools", tools: [] },
+            ];
+            driver.driver.listMatePluginSkills = async () => [{ integrationId: pluginId, skills: [
+                { name: "review-report", path: document, enabled: true },
+            ] }];
+            vi.mocked(createWorkAdapter).mockReturnValue(createWorkRunAdapter(driver.driver));
+            const catalog = await assistantsService.creationCatalog(accountId, other.spaceId);
+            expect(catalog).toMatchObject({ skills: [skill], tools: {
+                available: ["analytics"], integrations: [{ id: integration }, { id: pluginId, skills: [{ name: "Review report" }] }],
+            } });
+            expect(JSON.stringify(catalog)).not.toContain(document);
+            await expect(assistantsService.creationCatalog("other-account", other.spaceId)).rejects.toThrow("Space is unavailable");
+
+            const access = { skillIds: [skill.id], servers: ["analytics"], integrations: [integration], skillPlugins: [pluginId] };
+            const target = { accountId, spaceId: other.spaceId, model: other.model, effort: other.effort };
+            const fresh = { ...target, name: "Selected Mate", profileSetup: true };
+            await expect(assistantsService.create({ ...fresh, access: { ...access, servers: ["missing"] } })).rejects.toThrow("MCP server is unavailable");
+            await expect(assistantsService.create({ ...fresh, access: { ...access, integrations: [integration === "github" ? "linear" : "github"] } }))
+                .rejects.toThrow("provider does not support");
+            expect(assistantsService.overview(accountId).assistants.map(mate => mate.id)).toEqual([other.id]);
+
+            const mate = await assistantsService.create({ ...fresh, access });
+            const savedAccess = { skills: [skill], mcpServers: ["analytics"], integrationIds: [integration], skillPluginIds: [pluginId] };
+            expect(assistantsService.get(mate.id, accountId)).toMatchObject(savedAccess);
+            expect(assistantsService.welcome(mate.id, accountId)).not.toBeNull();
+            expect(assistantsService.get(other.id, accountId)?.integrationIds).toBeUndefined();
+            expect(assistantsService.get(other.id, accountId)?.skills).toBeUndefined();
+
+            const payload = { ...target, access, requestId: randomUUID(), package: makeMatePackage(PR_REVIEWER_PROFILE, [integration]) };
+            const imported = await assistantsService.importPackage(payload);
+            expect(imported).toMatchObject({ ...savedAccess, requiredIntegrations: [integration] });
+            expect((await assistantsService.importPackage(payload)).id).toBe(imported.id);
+            assistantWork.start();
+            const { runId } = await assistantWork.sendChat(accountId, imported.id, "Summarize the review", "initial-access");
+            await settled(runId);
+            expect(driver.calls.createSession.find(call => call.runId === runId)).toMatchObject({
+                mateMcpServers: ["analytics"], mateIntegrations: [integration], extraInstructions: expect.stringContaining(skill.id),
+            });
+        },
+    );
+
+    it.each(["codex", "claude_code"] as const)("saves and revokes integration and MCP access for only the selected %s Mate", async providerId => {
+        assistantWork.start();
+        const mate = await makeAssistant("GitHub reviewer", providerId);
+        const other = await makeAssistant("Other reviewer", providerId);
+        driver.driver.listMateMcpServers = async () => ["github", "analytics"];
+        const integration = { id: providerId === "codex" ? "codex:fixture@catalog" : "claude_code:fixture@catalog", status: "connected", tools: ["read_fixture"] } as const;
+        driver.driver.listMateIntegrations = async () => [{ ...integration, tools: [...integration.tools] }];
+        vi.mocked(createWorkAdapter).mockReturnValue(createWorkRunAdapter(driver.driver));
+        const { id, accountId, name, description, instructions, avatar } = mate;
+        const selection = { id, accountId, servers: ["github"], expectedServers: [], integrationChange: { ids: [integration.id], expectedIds: [] } };
+        const guard = assistantWork.guard();
+        await expect(assistantsService.setMcpServers({ ...selection, servers: ["missing"] }, guard)).rejects.toThrow("unavailable");
+        await expect(assistantsService.setMcpServers({ ...selection,
+            integrationChange: { ids: [`${providerId}:missing@catalog`], expectedIds: [] } }, guard)).rejects.toThrow("Connect the selected integration");
+        await expect(assistantsService.setMcpServers(selection, guard)).resolves.toEqual(["github"]);
+        await expect(assistantsService.setMcpServers(selection, guard)).resolves.toEqual(["github"]);
+        await expect(assistantsService.mcpCatalog(id, accountId)).resolves.toEqual({ available: ["analytics", "github"], selected: ["github"], integrations: [integration], assignedIntegrations: [integration.id], assignedSkillPlugins: [] });
+        await expect(assistantsService.mcpCatalog(other.id, accountId)).resolves.toEqual({ available: ["analytics", "github"], selected: [], integrations: [integration], assignedIntegrations: [], assignedSkillPlugins: [] });
+        const profile = { name, description, instructions, avatar };
+        await assistantsService.updateProfile({ id, accountId, profile, expectedProfile: profile,
+            modelChange: { model: mate.model, effort: "low", expectedModel: mate.model, expectedEffort: mate.effort } });
+        const first = await assistantWork.sendChat(accountId, id, "Review the PR", "github-allowed");
+        await settled(first.runId);
+        const second = await assistantWork.sendChat(accountId, other.id, "Review the PR", "github-unassigned");
+        await settled(second.runId);
+        expect(driver.calls.createSession.map(call => call.mateMcpServers)).toEqual([["github"], []]);
+        expect(driver.calls.createSession.map(call => call.mateIntegrations)).toEqual([[integration.id], []]);
+        await expect(assistantsService.setMcpServers({ ...selection, servers: [], expectedServers: ["github"],
+            integrationChange: { ids: [], expectedIds: [integration.id] } }, guard)).resolves.toEqual([]);
+        await assistantWork.sendChat(accountId, id, "Check again", "github-revoked", first.runId);
+        await settled(first.runId);
+        expect(driver.calls.resumeSession[0]).toMatchObject({ runId: first.runId, mateMcpServers: [], mateIntegrations: [] });
+    });
+
+    it.each(["codex", "claude_code"] as const)("assigns a skill-only plugin independently to one %s Mate", async providerId => {
+        assistantWork.start();
+        const mate = await makeAssistant("Computer helper", providerId);
+        const other = await makeAssistant("Unassigned helper", providerId);
+        const document = join(root, "SKILL.md");
+        const body = "Verify the result with the user’s assigned tools.\n" + "Check the selected scope.\n".repeat(2700);
+        writeFileSync(document, body);
+        const integrationId = `${providerId}:computer-use@fixture` as const;
+        const option = { id: integrationId, status: "noTools" as const, tools: [] };
+        driver.driver.listMateMcpServers = async () => [];
+        driver.driver.listMateIntegrations = async () => [option];
+        driver.driver.listMatePluginSkills = async () => [{ integrationId, skills: [
+            { name: "computer-use", displayName: "Computer Use", path: document, enabled: true },
+            { name: "disabled-skill", path: document, enabled: false },
+        ] }];
+        vi.mocked(createWorkAdapter).mockReturnValue(createWorkRunAdapter(driver.driver));
+        const { id, accountId, name, description, instructions, avatar } = mate;
+        const catalog = await assistantsService.mcpCatalog(id, accountId);
+        const [skill] = catalog.integrations[0].skills!;
+        expect(catalog.integrations[0].skills).toEqual([{ id: skill.id, name: "Computer Use", description: "" }]);
+        expect(JSON.stringify(catalog)).not.toContain(document);
+        const data = { id, accountId, servers: [], expectedServers: [] };
+        const guard = assistantWork.guard();
+        await expect(assistantsService.setMcpServers({ ...data,
+            integrationChange: { ids: [integrationId], expectedIds: [] } }, guard)).rejects.toThrow("Connect the selected integration");
+        await expect(assistantsService.setMcpServers({ ...data,
+            skillPluginChange: { ids: [`${providerId}:missing@fixture`], expectedIds: [] } }, guard)).rejects.toThrow("no available skills");
+        await assistantsService.setMcpServers({ ...data, skillPluginChange: { ids: [integrationId], expectedIds: [] } }, guard);
+        const profile = { name, description, instructions, avatar };
+        await assistantsService.updateProfile({ id, accountId, profile, expectedProfile: profile,
+            modelChange: { model: mate.model, effort: "low", expectedModel: mate.model, expectedEffort: mate.effort } });
+        expect(assistantsService.require(id, accountId)).toMatchObject({ integrationIds: [], skillPluginIds: [integrationId] });
+        expect((await assistantsService.mcpCatalog(id, accountId)).assignedSkillPlugins).toEqual([integrationId]);
+        await expect(assistantsService.readSkill(other.id, accountId, skill.id)).rejects.toThrow("not assigned");
+        const skillDocument = await assistantsService.readSkill(id, accountId, skill.id);
+        expect(skillDocument.instructions).toHaveLength(body.length);
+        expect(skillDocument.instructions.startsWith("Verify the result")).toBe(true);
+        const first = await assistantWork.sendChat(accountId, id, "Check the result", "plugin-skill-assigned");
+        await settled(first.runId);
+        expect(driver.calls.createSession[0]).toMatchObject({ mateIntegrations: [], mateMcpServers: [], extraInstructions: expect.stringContaining(skill.id) });
+        await assistantsService.setMcpServers({ ...data, skillPluginChange: { ids: [], expectedIds: [integrationId] } }, guard);
+        await assistantWork.sendChat(accountId, id, "Check again", "plugin-skill-revoked", first.runId);
+        await settled(first.runId);
+        expect(driver.calls.resumeSession[0].extraInstructions).not.toContain(skill.id);
+        await expect(assistantsService.readSkill(id, accountId, skill.id)).rejects.toThrow("not assigned");
+    });
+
     it("applies saved instructions, assigned skills and Codex permissions when resuming a chat", async () => {
         assistantWork.start();
         const mate = await makeAssistant("Travel");
@@ -260,8 +399,17 @@ describe("Mate pull request reviews", () => {
     const revision = { baseOid: "a".repeat(40), headOid: "b".repeat(40) };
     const diffText = "diff --git a/index.ts b/index.ts\n+export const answer = 42;\n";
 
-    it("runs one Work assignment per revision and retains the report and exact review files", async () => {
-        const mate = await makeIndependentAssistant("Reviewer");
+    it("imports a ready PR Reviewer once and runs one Work assignment per revision", async () => {
+        const imported = { accountId: "default", spaceId: "codex", teamId, model: "test-model", effort: "high",
+            requestId: randomUUID(), package: makeMatePackage(PR_REVIEWER_PROFILE, ["github"]) };
+        const [mate, repeatedImport] = await Promise.all([
+            assistantsService.importPackage(imported), assistantsService.importPackage(imported),
+        ]);
+        expect(repeatedImport.id).toBe(mate.id);
+        expect(assistantsService.overview("default").assistants).toHaveLength(1);
+        expect(assistantsService.welcome(mate.id, mate.accountId)).toBeNull();
+        expect(assistantsService.requireForWork(mate.id, "default")).toMatchObject({ ...PR_REVIEWER_PROFILE, teamId, model: "test-model", requiredIntegrations: ["github"] });
+        expect(mate.integrationIds).toBeUndefined();
         const readSnapshot = vi.spyOn(pullRequestsService, "getReviewSnapshot").mockImplementation(async (_pr, requested) =>
             ({ title: "Check changes", body: "Context about the change", state: "open", revision: requested, diffText, truncated: true }));
         assistantWork.start();
@@ -279,6 +427,7 @@ describe("Mate pull request reviews", () => {
         expect(assistantsService.pullRequestReviews("other-account", pr)).toEqual([]);
         expect(assistantsService.pullRequestReviews("default", { ...pr, number: 13 })).toEqual([]);
         await settled(assignment.workerRunId!);
+        expect(driver.calls.createSession[0].extraInstructions).toContain(PR_REVIEWER_PROFILE.instructions);
         const attachments = driver.calls.createSession[0].attachments!;
         expect(attachments.map(attachment => attachment.name)).toEqual(["pr-12.diff", "pr-12-description.md"]);
         expect(readFileSync(attachments[0].sourcePath!, "utf8")).toBe(diffText);
@@ -299,6 +448,18 @@ describe("Mate pull request reviews", () => {
         await settled(next.workerRunId!);
         expect(assistantsService.pullRequestReviews("default", pr).map(review => review.revision)).toEqual([nextRevision, revision]);
         expect(assistantsService.pullRequestReviews("default", pr, assignment.id)[0].assignment.id).toBe(assignment.id);
+    });
+
+    it("rejects package runtime settings and another account's space before creating a Mate", async () => {
+        const input = { accountId: "default", spaceId: "codex", model: "test-model", effort: "high", requestId: randomUUID() };
+        const matePackage = makeMatePackage(PR_REVIEWER_PROFILE);
+        await expect(assistantsService.importPackage({ ...input, package: {
+            ...matePackage, profile: { ...matePackage.profile, conversationSettings: { config: { sandboxMode: "danger-full-access" } } },
+        } })).rejects.toThrow("invalid profile");
+        createAccount(db, { id: "other-account" });
+        await expect(assistantsService.importPackage({ ...input, accountId: "other-account", package: matePackage })).rejects.toThrow("Space is unavailable");
+        expect(assistantsService.overview("default").assistants).toEqual([]);
+        expect(assistantsService.overview("other-account").assistants).toEqual([]);
     });
 
     it("leaves the queue unchanged when PR preparation fails or the Mate belongs to another account", async () => {
@@ -457,7 +618,7 @@ describe("scheduled assistant routines", () => {
         });
         vi.spyOn(globalThis, "fetch").mockImplementation(request);
         assistantWork.start();
-        expect(pulseWebhookService.settings(pulse.id)).toMatchObject({ available: true, webhook: null });
+        expect(await pulseWebhookService.settings(pulse.id)).toMatchObject({ available: true, webhook: null });
         await expect(pulseWebhookService.sendTestEvent(pulse.id)).rejects.toThrow("Register the webhook");
         const [normalSettings, mateSettings] = await Promise.all([pulseWebhookService.configure(pulse.id, true), pulseWebhookService.configure(mateRoutine.id, true)]);
         expect(normalSettings.webhook).toMatchObject({ url: expect.stringMatching(/^https:\/\/hooks\.example\.test\/hooks\/pulse\//), secret: expect.stringMatching(/^[\w-]{43}$/), registered: true });
@@ -469,12 +630,12 @@ describe("scheduled assistant routines", () => {
         expect(new Set(deviceHeaders).size).toBe(1);
         expect(deviceHeaders).not.toContain(`Bearer ${normalSettings.webhook?.secret}`);
         expect(deviceHeaders).not.toContain(`Bearer ${mateSettings.webhook?.secret}`);
-        await vi.waitFor(() => {
-            expect(pulseWebhookService.settings(pulse.id).lastDelivery?.status).toBe("started");
-            expect(pulseWebhookService.settings(mateRoutine.id).lastDelivery?.status).toBe("started");
+        await vi.waitFor(async () => {
+            expect((await pulseWebhookService.settings(pulse.id)).lastDelivery?.status).toBe("started");
+            expect((await pulseWebhookService.settings(mateRoutine.id)).lastDelivery?.status).toBe("started");
         }, { timeout: 5_000 });
-        const pulseRun = pulseWebhookService.settings(pulse.id).lastDelivery!.runId!;
-        const mateRun = pulseWebhookService.settings(mateRoutine.id).lastDelivery!.runId!;
+        const pulseRun = (await pulseWebhookService.settings(pulse.id)).lastDelivery!.runId!;
+        const mateRun = (await pulseWebhookService.settings(mateRoutine.id)).lastDelivery!.runId!;
         await Promise.all([settled(pulseRun), settled(mateRun)]);
         expect(pulseService.getById(pulse.id)?.nextRunAt).toEqual(pulse.nextRunAt);
         expect(pulseService.getById(mateRoutine.id)?.nextRunAt).toBeNull();
@@ -492,18 +653,18 @@ describe("scheduled assistant routines", () => {
         expect(driver.calls.createSession.filter((call) => [pulseRun, mateRun].includes(call.runId))).toHaveLength(2);
         expect(assistantsRepo.assignments("default").filter((item) => item.toAssistantId === mate.id)).toHaveLength(1);
 
-        const external = pulseWebhookService.settings(pulse.id).recentDeliveries![0];
+        const external = (await pulseWebhookService.settings(pulse.id)).recentDeliveries![0];
         const hookId = new URL(normalSettings.webhook!.url).pathname.split("/").at(-1)!;
         db.insert(pulseWebhookReceipts).values(Array.from({ length: 10 }, (_, offset) => ({
             id: `older-${offset}`, hookId, status: "skipped" as const, receivedAt: external.receivedAt - offset - 1,
         }))).run();
         const { deliveryId } = await pulseWebhookService.sendTestEvent(pulse.id);
-        await vi.waitFor(() => expect(pulseWebhookService.settings(pulse.id).recentDeliveries?.[0])
+        await vi.waitFor(async () => expect((await pulseWebhookService.settings(pulse.id)).recentDeliveries?.[0])
             .toMatchObject({ id: deliveryId, status: "started", runId: expect.any(String) }), { timeout: 5_000 });
-        const history = pulseWebhookService.settings(pulse.id).recentDeliveries!;
+        const history = (await pulseWebhookService.settings(pulse.id)).recentDeliveries!;
         expect(history).toHaveLength(10);
         expect(history.slice(1).map(({ id }) => id)).toEqual([external.id, ...Array.from({ length: 8 }, (_, offset) => `older-${offset}`)]);
-        expect(pulseWebhookService.settings(mateRoutine.id).recentDeliveries).toHaveLength(1);
+        expect((await pulseWebhookService.settings(mateRoutine.id)).recentDeliveries).toHaveLength(1);
         const testRun = history[0].runId!;
         await settled(testRun);
         expect(driver.calls.createSession.find((call) => call.runId === testRun)?.context).toEqual(expect.arrayContaining([
@@ -511,7 +672,7 @@ describe("scheduled assistant routines", () => {
         ]));
         expect(pulseService.getById(pulse.id)?.nextRunAt).toEqual(pulse.nextRunAt);
         pulseService.toggle(pulse.id, false);
-        expect(pulseWebhookService.settings(pulse.id).canSendTest).toBe(false);
+        expect((await pulseWebhookService.settings(pulse.id)).canSendTest).toBe(false);
         await expect(pulseWebhookService.sendTestEvent(pulse.id)).rejects.toThrow("Resume the automation");
         expect(request.mock.calls.filter(([url]) => new URL(String(url)).pathname.startsWith("/hooks/pulse/"))).toHaveLength(1);
     }, 15_000);
@@ -530,7 +691,7 @@ describe("scheduled assistant routines", () => {
         });
         vi.spyOn(globalThis, "fetch").mockImplementation(request);
         vi.stubEnv("MAINS_WEBHOOK_RELAY_URL", "https://hooks.example.test");
-        expect(pulseWebhookService.settings(pulse.id).webhook?.registered).toBe(false);
+        expect((await pulseWebhookService.settings(pulse.id)).webhook?.registered).toBe(false);
         const first = await pulseWebhookService.configure(pulse.id, true);
         expect(first.webhook).toEqual({ url: `https://hooks.example.test/hooks/pulse/${hookId}`, secret, registered: true });
         vi.stubEnv("MAINS_WEBHOOK_RELAY_URL", "https://self-hosted.example.test");
@@ -957,6 +1118,39 @@ describe("archived Mate deletion", () => {
 });
 
 describe("assistant profiles and shared knowledge", () => {
+    it("finds the latest sidebar reply for each Mate by message time", async () => {
+        const release = await makeAssistant("Release manager");
+        const trip = await makeAssistant("Trip planner");
+        const recentTurn = createRun(db, { assistantId: release.id, updatedAt: new Date(3000) });
+        const laterActivity = createRun(db, { assistantId: release.id, updatedAt: new Date(8000) });
+        const otherMate = createRun(db, { assistantId: trip.id });
+        const archived = createRun(db, { assistantId: release.id, isArchived: true });
+        const foreign = createRun(db, { assistantId: release.id, accountId: "other" });
+        const reply = (runId: string, content: string, time: number, metadata?: object) => ({
+            runId, kind: "report" as const, content, createdAt: new Date(time), metadata: metadata && JSON.stringify(metadata),
+        });
+        const longReply = `Release ready. ${"a".repeat(250)}`;
+        db.insert(runArtifacts).values([
+            reply(laterActivity.id, "Older response", 1000),
+            reply(recentTurn.id, "First response in the same second", 3000),
+            reply(recentTurn.id, `\n ${longReply}`, 3000, { messagePhase: "final_answer" }),
+            reply(laterActivity.id, "Still working", 4000, { messagePhase: "commentary" }),
+            reply(laterActivity.id, "Partial answer", 5000, { messagePhase: "partial_answer" }),
+            reply(laterActivity.id, "Child response", 6000, { isFromSubagent: true }),
+            reply(recentTurn.id, "Set up this Mate", 7000, { source: "assistant_welcome" }),
+            reply(recentTurn.id, "\n\t ", 8000),
+            reply(archived.id, "Archived answer", 9000),
+            reply(foreign.id, "Other account answer", 10000),
+            reply(otherMate.id, "Found two routes", 2000),
+        ]).run();
+
+        expect(assistantsService.overview("default").lastReplyByAssistantId).toEqual({
+            [release.id]: longReply.slice(0, 240),
+            [trip.id]: "Found two routes",
+        });
+        expect(assistantsService.overview("other").lastReplyByAssistantId).toEqual({});
+    });
+
     it("keeps insertion order for assistants created in the same second across teams", async () => {
         const first = await makeAssistant("Release manager");
         const second = await makeIndependentAssistant("Trip planner");

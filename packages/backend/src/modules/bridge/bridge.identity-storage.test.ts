@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createNodeBackendRuntime } from "../../runtime/node-backend-runtime";
 import { createBridgeIdentityStorage, type BridgeSavedIdentity } from "./bridge.identity-storage";
 import { generateBridgeDeviceKeyPair, generateBridgeSigningKeyPair } from "./bridge.keys";
-import { ed25519 } from "@noble/curves/ed25519.js";
+import { bridgeSigningPublicKey } from "./bridge.keys";
 import { bridgeBase64, bridgeBytes } from "@mains/contracts/bridge-auth";
 
 const dirs: string[] = [];
@@ -14,7 +14,7 @@ async function fixture() {
   const dir = await mkdtemp(join(tmpdir(), "mains-bridge-vault-")); dirs.push(dir);
   const storage = createNodeBackendRuntime({ dataDir: dir, appVersion: "test" }).secretStorage;
   const vault = createBridgeIdentityStorage(dir, storage), pair = generateBridgeDeviceKeyPair(), signing = generateBridgeSigningKeyPair();
-  const identity: BridgeSavedIdentity = { v: 3, backendId: "B", hubUrl: "https://bridge.example", label: "B", accountId: "account", email: "owner@example.com",
+  const identity: BridgeSavedIdentity = { v: 4, backendId: "B", hubUrl: "https://bridge.example", label: "B", accountId: "account", email: "owner@example.com",
     signingPublicKey: bridgeBase64(signing.publicKey), signingPrivateKey: bridgeBase64(signing.secretKey),
     publicKey: bridgeBase64(pair.publicKey), privateKey: bridgeBase64(pair.secretKey), token: `b7_${"a".repeat(64)}`, expiresAt: Date.now() + 60_000,
     accountKey: bridgeBase64(new Uint8Array(32).fill(42)), includeExisting: true, activationPending: false,
@@ -28,7 +28,7 @@ describe("Bridge identity vault", () => {
       { signingPublicKey: undefined }, { signingPrivateKey: undefined },
       { signingPublicKey: bridgeBase64(generateBridgeSigningKeyPair().publicKey) },
       { publicKey: bridgeBase64(generateBridgeDeviceKeyPair().publicKey) },
-      { signingPrivateKey: f.identity.privateKey, signingPublicKey: bridgeBase64(ed25519.getPublicKey(bridgeBytes(f.identity.privateKey, 32))) },
+      { signingPrivateKey: f.identity.privateKey, signingPublicKey: bridgeBase64(bridgeSigningPublicKey(bridgeBytes(f.identity.privateKey, 32))) },
     ]) {
       await f.vault.write({ ...f.identity, ...change } as BridgeSavedIdentity);
       await expect(f.vault.read()).rejects.toThrow();
@@ -37,13 +37,13 @@ describe("Bridge identity vault", () => {
     const raw = await readFile(f.file, "utf8");
     expect(raw).not.toContain(f.identity.signingPrivateKey); expect(raw).not.toContain("signingPrivateKey");
     expect(await createBridgeIdentityStorage(f.dir, f.storage).read()).toEqual(f.identity);
-    const envelope = JSON.parse(raw); envelope.v = 4;
+    const envelope = JSON.parse(raw); envelope.v = 5;
     await writeFile(f.file, JSON.stringify(envelope));
     await expect(f.vault.read()).rejects.toThrow("unsupported storage format");
   });
-  it.each([1, 2])("sets aside a vault %i identity from before the membership log, whose account the hub reset, instead of failing to start", async (version) => {
+  it.each([1, 2, 3])("sets aside a vault %i identity from before the membership log, whose account the hub reset, instead of failing to start", async (version) => {
     const f = await fixture();
-    const sealed = f.storage.encryptString(JSON.stringify({ ...f.identity, v: version, membership: undefined }));
+    const sealed = await f.storage.encryptString(JSON.stringify({ ...f.identity, v: version, membership: undefined }));
     await mkdir(join(f.dir, "bridge"), { recursive: true });
     await writeFile(f.file, JSON.stringify({ v: version, format: f.storage.format, sealed: sealed.toString("base64") }));
     const vault = createBridgeIdentityStorage(f.dir, f.storage);
@@ -95,7 +95,7 @@ describe("Bridge identity vault", () => {
   it("fails closed for unavailable secure storage, wrong storage keys, corruption and format mismatches", async () => {
     const f = await fixture(), other = await fixture(); await f.vault.write(f.identity);
     await expect(createBridgeIdentityStorage(f.dir, other.storage).read()).rejects.toThrow();
-    const unavailable = { ...f.storage, isEncryptionAvailable: () => false };
+    const unavailable = { ...f.storage, isEncryptionAvailable: async () => false };
     await expect(createBridgeIdentityStorage(f.dir, unavailable).write(f.identity)).rejects.toThrow("Secure key storage");
     const raw = JSON.parse(await readFile(f.file, "utf8")); raw.format = "plaintext";
     await writeFile(f.file, JSON.stringify(raw)); await expect(f.vault.read()).rejects.toThrow("unsupported storage format");

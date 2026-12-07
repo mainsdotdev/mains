@@ -131,17 +131,15 @@ describe("ChatItem hover card", () => {
 });
 
 describe("ChatItem quick actions", () => {
-  it("omits pinning from developer rows, hover cards and menus", async () => {
+  it("offers pinning for developer conversations in the row, hover card and menu", async () => {
     const { row, user, onTogglePin } = setup({ mode: "developer" });
-    expect(screen.queryByRole("button", { name: /^(Unpin|Pin) chat$/ })).toBeNull();
+    expect(within(row).getByRole("button", { name: "Pin chat" })).toBeTruthy();
     const card = openCard(row);
-    expect(within(card).queryByRole("button", { name: /^(Unpin|Pin) chat$/ })).toBeNull();
-    expect(within(card).getByRole("button", { name: "Archive chat" })).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Pin chat" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Chat options" }));
     const menu = screen.getByRole("menu", { name: "Chat actions" });
-    expect(within(menu).queryByRole("menuitem", { name: /^(Unpin|Pin)$/ })).toBeNull();
-    expect(within(menu).getByRole("menuitem", { name: "Rename" })).toBeTruthy();
-    expect(onTogglePin).not.toHaveBeenCalled();
+    await user.click(within(menu).getByRole("menuitem", { name: "Pin" }));
+    expect(onTogglePin).toHaveBeenCalledOnce();
   });
 
   it.each(["work", "chat"] as const)("keeps pinning available for %s conversations", async (mode) => {

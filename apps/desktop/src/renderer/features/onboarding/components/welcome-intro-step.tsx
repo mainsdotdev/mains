@@ -1,12 +1,25 @@
+import type { CSSProperties } from "react";
+import {
+  paintedPalette,
+  resolveAppearance,
+  type AppearanceChoice,
+} from "@/lib/app-themes";
 import { getProviderVariant } from "@/lib/provider-variants";
 import { ONBOARDING_AGENT_IDS } from "../onboarding-agents";
 import { RisoBackdrop } from "./riso-backdrop";
 
-export function WelcomeIntroStep() {
+export function WelcomeIntroStep({ darkAppearance }: { darkAppearance: AppearanceChoice }) {
+  const palette = paintedPalette(resolveAppearance(darkAppearance, "dark"), "dark");
+  const markStyle = {
+    "--onboarding-surface": palette.background,
+    "--onboarding-accent": palette.accent,
+    "--onboarding-ink": palette.foreground,
+  } as CSSProperties;
+
   return (
     <div className="onboarding-welcome" aria-hidden="true">
       <RisoBackdrop className="onboarding-welcome-riso" />
-      <div className="onboarding-welcome-mark glass-outline">
+      <div className="onboarding-welcome-mark glass-outline" style={markStyle}>
         <img
           src={"./icon-no-bg.png"}
           alt={"Mains"}

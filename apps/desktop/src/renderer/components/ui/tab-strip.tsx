@@ -1,4 +1,4 @@
-import { Children, useLayoutEffect, useRef, type HTMLAttributes, type ReactNode } from "react";
+import { Children, isValidElement, useLayoutEffect, useRef, type HTMLAttributes, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
 interface TabStripProps extends HTMLAttributes<HTMLDivElement> {
@@ -9,7 +9,7 @@ interface TabStripProps extends HTMLAttributes<HTMLDivElement> {
 /** Equal-width tabs own scrolling; the create action always stays reachable. */
 export function TabStrip({ children, activeKey, createAction, className, role, "aria-label": label, onKeyDown, ...props }: TabStripProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
-  const tabCount = Children.toArray(children).length;
+  const tabOrder = JSON.stringify(Children.toArray(children).map((child) => isValidElement(child) ? child.key : null));
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
@@ -37,7 +37,7 @@ export function TabStrip({ children, activeKey, createAction, className, role, "
     const observer = new ResizeObserver(revealSelection);
     observer.observe(viewport);
     return () => observer.disconnect();
-  }, [activeKey, tabCount]);
+  }, [activeKey, tabOrder]);
 
   return (
     // Offset the corner gutter so the first tab's face stays flush. The owning
@@ -47,7 +47,7 @@ export function TabStrip({ children, activeKey, createAction, className, role, "
         className="relative flex min-w-0 items-end overflow-x-auto px-3 noscrollbar">
         {children}
       </div>
-      {createAction && <div data-tab-create="" className="-ml-1.5 mb-1.5 flex shrink-0 items-center">{createAction}</div>}
+      {createAction && <div data-tab-create="" className="-ml-1.5 flex shrink-0 items-center self-center">{createAction}</div>}
     </div>
   );
 }

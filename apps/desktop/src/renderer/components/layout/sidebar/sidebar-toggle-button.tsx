@@ -15,7 +15,7 @@ export function SidebarToggleButton({
   browserExpanded,
   onClick,
 }: SidebarToggleButtonProps) {
-  const { sidebarToggleLeft } = useShellHeaderChrome();
+  const { sidebarToggleLeft, sidebarToggleTop } = useShellHeaderChrome();
   const shortcut = keyboardShortcutLabel(
     useKeyboardShortcutBinding("app.toggleSidebar"),
   );
@@ -25,9 +25,9 @@ export function SidebarToggleButton({
 
   return (
     <div
-      className={`fixed flex h-(--shell-header-height) items-center gap-1 transition-all duration-150 ease-out ${browserExpanded ? "z-10000" : "z-(--z-panel-toggle)"}`}
+      className={`fixed flex h-(--shell-header-height) items-center gap-1 transition-[left] duration-150 ease-out ${browserExpanded ? "z-10000" : "z-(--z-panel-toggle)"}`}
       style={{
-        top: "calc(var(--shell-header-top) + env(safe-area-inset-top))",
+        top: sidebarToggleTop,
         left: sidebarToggleLeft,
       }}
     >

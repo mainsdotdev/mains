@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 
 import { configureStore } from "@reduxjs/toolkit";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { Provider } from "react-redux";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MainHeaderProvider, useMainHeader } from "@/hooks/use-main-header";
 import type { Run, Workspace } from "@/lib/redux/api";
-import workspaceReducer from "@/lib/redux/slices/workspaceSlice";
+import workspaceReducer, { setPendingRunId } from "@/lib/redux/slices/workspaceSlice";
 import { ReplicaWorkspaceView } from "./replica-workspace-view";
 
 const fixture = vi.hoisted(() => ({ runs: [] as Run[], list: vi.fn() }));
@@ -55,21 +55,20 @@ function open(mode: "developer" | "work", initialRun?: Run) {
       </MainHeaderProvider>
     </MemoryRouter>
   </Provider>);
+  return store;
 }
 
 afterEach(() => { cleanup(); fixture.list.mockClear(); });
 
 describe("Bridge conversation navigation", () => {
-  it("keeps Code replicas out of the main header and lets users switch via the workspace picker", () => {
-    fixture.runs = [chat("one", "First Code chat", "developer"), chat("two", "Second Code chat", "developer"), chat("work", "Work chat", "work")];
-    open("developer");
+  it("follows the sidebar's Code chat selection without rendering a workspace picker", () => {
+    fixture.runs = [chat("work", "Work chat", "work"), chat("one", "First Code chat", "developer"), chat("two", "Second Code chat", "developer")];
+    const store = open("developer");
     expect(screen.getByRole("banner", { name: "Main header" }).textContent).toBe("");
     expect(screen.getByLabelText("Transcript").textContent).toBe("one");
+    expect(screen.queryByRole("button", { name: "Workspace conversations" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Workspace conversations" }));
-    const list = screen.getByRole("listbox");
-    expect(within(list).queryByRole("option", { name: "Work chat" })).toBeNull();
-    fireEvent.click(within(list).getByRole("option", { name: "Second Code chat" }));
+    act(() => { store.dispatch(setPendingRunId("two")); });
     expect(screen.getByLabelText("Transcript").textContent).toBe("two");
   });
 

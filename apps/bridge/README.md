@@ -1,18 +1,12 @@
 # Bridge hub
 
-Unreleased writer-authentication work is tracked in
-[Authenticated writers](AUTHENTICATED-WRITERS.md).
-Stage 1 requires independent X25519 encryption and Ed25519 signing identities.
-Comparison codes bind the account, backend and both public keys; approval and
-recovery proofs cannot substitute either recipient key. Identity vault format 2
-is mandatory. The initial D1 identity schema now includes required signing keys;
-use fresh disposable Bridge profiles and D1 stores for this work. No old-vault
-conversion or unsigned-data migration is provided. Stage 2 requires a device
-signature on every record and tombstone, a durable publication journal, and
-publication-bound ACKs. Stage 3 adds the signed, hash-chained membership log,
-join codes, records bound to membership, account-stream removal fences and the
-replay horizon ([Membership and revocation](MEMBERSHIP.md)); run-stream fences
-and revocation key epochs remain, required before release.
+Bridge devices use independent X-Wing encryption and ML-DSA-65 signing keys.
+Every write and permanent delete binds the author's verified membership history
+and content-key epoch. Removing a device rotates the content key for records
+and files. The remaining devices and the current recovery code retain access.
+Start with fresh Bridge account storage and profiles for the version-4 identity
+vault. The protocol and its acceptance tests are documented in
+[Bridge content keys and device removal](KEY-EPOCHS.md).
 
 Production/staging error tracking, verified backup commands, local restore drills
 and code/data rollback procedures: [Operations runbook](OPERATIONS.md).
@@ -146,14 +140,14 @@ In another terminal, generate a token for each backend in the same demo account:
 
 ```sh
 cd apps/bridge
-npm run dev:token -- --account demo --backend A --signing-public-key <A-Ed25519-public-key>
-npm run dev:token -- --account demo --backend B --signing-public-key <B-Ed25519-public-key>
+npm run dev:token -- --account demo --backend A --signing-public-key <A-ML-DSA-65-public-key>
+npm run dev:token -- --account demo --backend B --signing-public-key <B-ML-DSA-65-public-key>
 ```
 
 Clients send the token in `Authorization: Bearer <token>` during the WebSocket
 handshake. A token alone can read; publishing also needs the backend's key in the
 account's membership log, which `dev:client` (below) appends. These development
-JWTs bind `accountId`, backend id and the independent Ed25519 signing public key, expire after
+JWTs bind `accountId`, backend id and the independent ML-DSA-65 signing public key, expire after
 24 hours, and are accepted only with `BRIDGE_DEV_AUTH=true` and a configured
 signing secret. These are development credentials only; normal sign-in and approval are described below. The dev token and the E2EE account key are separate credentials.
 
@@ -187,11 +181,11 @@ the Bridge recovery code or approve a new device. Passwords are submitted only
 on the hub's secure browser page, never through renderer IPC, Redux or local
 storage. A reset page removes its token from the address bar after loading.
 
-The first backend creates the random 256-bit account key. It uploads an X25519
+The first backend creates the random 256-bit account key. It uploads an X-Wing
 wrap for its own public key plus an Argon2id recovery wrap. The recovery code
-has 160 random bits, is shown once, and is never sent to the hub. Save it before
+has 52 random base32 characters in 13 groups of four. It is shown once and stays on the backend. Save it before
 closing Mains; if the setup code was not saved, an approved backend can generate
-a replacement in Settings. Replacing it invalidates the previous recovery code.
+a replacement in Settings. Replacing it rotates the content key and invalidates the previous recovery code.
 The fixed recovery KDF uses 64 MiB, three iterations and one lane. The key, the
 code and the exact bootstrap request are saved in the protected identity before
 they are first sent: a lost reply is resent unchanged, or found accepted, so the
@@ -219,7 +213,7 @@ only on the current head (a moved head is a 409 the client re-signs on) and
 broadcasts the new sequence to open sockets. The hub checks signatures and
 authority, but every backend verifies the whole chain itself. Genesis commits to
 the account key (HKDF-SHA256, `mains.bridge.v3`, `account-commitment`) and to the
-recovery signing key. Only current members may admit or remove members; only the
+recovery signing and encryption keys. Only current members may approve or remove devices; only the
 recovery key may admit by recovery, and only a member may rotate it. Removal and
 sign-out are signed removals, so a removed backend cannot re-admit itself with
 the account key alone. Verified entries are cached in `bridge/membership.json`;
@@ -254,8 +248,8 @@ rejected and its pending registration is revoked with the issued device token.
 Revocation closes open Bridge sockets and blocks later frames and existing blob
 URLs. It cannot remove plaintext already downloaded by the revoked backend.
 Removal is a signed `remove` entry carrying a **fence**: the remover reads the
-whole account stream and commits to the signatures of every record the removed
-backend wrote there; only the entry is sent. The hub derives the same list from the
+account stream and the retiring writer's run streams and commits to the signature
+digests of the records it wrote. The hub derives the same list from the
 records it stores and appends the removal only if it matches, and refuses later
 publications from a backend that is no longer a member. Revoking a backend revokes
 its registration: a registration holding a member's keys needs that signed
@@ -275,11 +269,11 @@ code is entered is the same signed, fenced self-removal, signed on the hub's log
 verified from the entry that admitted the backend. A hub that refuses the backend or
 serves another history cannot take that removal, so sign-out then completes locally.
 After learning of a removal, other backends accept the removed writer's
-account records only if their signatures are in its fence, so a hub cannot later
-insert backdated ones. Its run-stream records are fenced in a later slice.
+account and run records only if their signature digests are in its fence.
 Approving a backend that re-enrolled with new keys while its old keys are still in
 the log first removes the old keys the same way.
-Account-key rotation is a later feature. Sign-out revokes this backend before
+Every removal generates a new content key and distributes it to the remaining
+devices and the recovery recipient in the same signed entry. Sign-out revokes this backend before
 removing its keys and replicas; it therefore needs the hub reachable (an already
 revoked credential can be cleared offline). Own chats and account objects stay
 local by default. The Settings confirmation can also remove synced account
@@ -308,7 +302,7 @@ Settings in a browser manages the backend that browser is connected to; Safari
 never receives a private account key or stores an independent SQLite database.
 
 Device approval uses two local comparisons. A derives B's 60-bit device code
-from the account id, backend id, X25519 public key and Ed25519 signing public key;
+from the account id, backend id, X-Wing recipient key and ML-DSA-65 signing public key;
 it never displays or validates against the hub's supplied
 `code` field. Codes are twelve base32 characters grouped as `ABCD-EFGH-JKLM`.
 After A approves, B decrypts the offered account key into protected **pending**
@@ -330,18 +324,14 @@ codes, one per device admitted by approval; pending backends cannot provide thei
 own confirmation value.
 Neither a hub-supplied recovery verifier nor an HTTP approval response establishes
 trust. Pending keys stay pending across restarts and cannot be silently replaced
-by a different hub wrap. Recovery instead trusts the key decrypted locally by
-the user-held recovery code, provided the code's signing key is the log's current
-recovery authority (a replaced code is rejected). The first backend trusts its
-locally generated key. Previously stored active keys remain pinned and are not
-replaced by hub data; every activation checks the key against the genesis
-commitment.
+by a different hub wrap. Recovery authenticates the account and a verified
+membership checkpoint with the user-held code. The new backend verifies the
+chain through that checkpoint, checks the current recovery signing and encryption
+keys, and opens the current epoch. The first backend trusts its locally generated
+key. Every activation checks the account key against the genesis commitment.
 
-Update the hub and both backends together: six-character approval codes are
-rejected, with no automatic downgrade. This changes the approval ceremony and
-local status/API only; it does not rotate account keys or change existing
-record/blob ciphertext, D1 data or R2 objects. Comparisons must use trusted Mains
-clients, not two values shown by the hub's sign-in page.
+Update the hub and both backends together and enroll devices with fresh
+Bridge storage. Compare codes directly on the two trusted Mains clients.
 
 ### Configure an authentication hub
 
@@ -502,6 +492,10 @@ Check `/health` and `/sign-in` at the resulting Worker URL. Anonymous calls to
 `/v1/log`, `/v1/quota` and `/v1/blobs/presign` must return 401. A usable sign-in
 requires a configured provider; the staging infrastructure alone does not
 authorize a backend.
+
+### Device keys, revocation and recovery
+
+Start a fresh Bridge account store and enroll devices on matching backend and Worker builds. Each registration carries an X-Wing encryption key and an independent ML-DSA-65 signing key in the existing D1 key columns. Each signed removal creates a new content key for the remaining members and recovery recipient. The recovery code authenticates a membership checkpoint and opens the account history. See [Bridge content keys and device removal](KEY-EPOCHS.md).
 
 Use persistent isolated A/B profiles without a development config. Sign in from
 Bridge with the staging HTTPS origin. A creates the account key and
@@ -1062,7 +1056,7 @@ development mechanism; production sign-in and secure key storage remain B7.
 The public `@mains/backend/modules/bridge` seam also exports:
 
 - `generateBridgeAccountKey`, `deriveBridgeKeys` and `createBridgeSealingCodec`;
-- X25519 device key generation and account-key sealing/opening;
+- X-Wing device key generation and account-key sealing/opening;
 - `createBridgeWebSocketTransport` and the existing `createBridgeEngine`.
 
 Give both demo backends the same account key through the test setup. Each uses
@@ -1104,7 +1098,8 @@ row changes and the current application schema. Compaction therefore invalidates
 a paginated capture even when it leaves stream sequence numbers unchanged.
 
 Records use XChaCha20-Poly1305 with fresh 24-byte nonces. HKDF-SHA256 derives
-separate body, record-id and blob-id keys from the account key. A fixed-order
+stable record addressing from the account key and separate record-body and
+blob-identity keys from each epoch's content key. A fixed-order
 encoding of the complete routing header is AEAD associated data; the receiver
 also verifies the opaque HMAC record identity against the decrypted body.
 Independent PyNaCl/libsodium known answers live under
@@ -1112,9 +1107,9 @@ Independent PyNaCl/libsodium known answers live under
 opaque ids, origin/owner and sizes) is visible to the hub. File bytes use the
 encrypted B5 blob transport; the Atlas revision graph remains B6.
 
-Every network envelope carries an Ed25519 signature over the account id, epoch,
-random 256-bit publication id, signing public key, complete routing header, nonce
-and ciphertext. Epoch 1 is mandatory until membership/key rotation is implemented.
+Every network envelope carries an ML-DSA-65 signature over the account, content epoch,
+verified membership head, random publication ID, routing header, nonce and ciphertext.
+The receiver resolves the writer's key from the signed log at that head.
 The hub checks the entire batch against the authenticated backend's registered
 key before any LWW, tombstone, ownership, quota or retention mutation. A bearer
 token without that private key cannot publish a new envelope or retimestamp one.
@@ -1157,11 +1152,9 @@ a membership conflict and applies nothing. Membership is otherwise re-read at
 start, after reconnects, on the hub's `membership` hint and with the safety read.
 The hub refuses a push bound to a head outside its log or to a seq at which the
 session's key was not the writer's, or from a backend that is no longer a member.
-A removed writer's account records verify only through its removal fence; its
-run-stream records are fenced in a later slice
-([Membership and revocation](MEMBERSHIP.md) slice 3). Run-stream fences and
-[content-key epochs](KEY-EPOCHS.md) are deferred hardening for the initial
-personal-device release.
+A removed writer's account and run records verify only if the corresponding signature
+digest belongs to its signed removal fence. The same entry rotates the content key
+for records and blobs. See [Bridge content keys and device removal](KEY-EPOCHS.md).
 
 A signed writer can still author invalid encrypted bodies. A pulled record
 that fails authentication or validation is therefore never applied and never
@@ -1196,7 +1189,8 @@ terminal, then open the image on B. The source backend need not stay online
 once its encrypted upload completed. The browser still uses B's backend and
 SQLite; verified original files are cached on B, not in browser SQLite.
 
-Files have account-private HMAC identities and use 4 MiB XChaCha20-Poly1305
+File identities carry a four-byte epoch and an HMAC under that epoch's key.
+Files use 4 MiB XChaCha20-Poly1305
 chunks with fresh nonces, a separate HKDF key per blob, and authenticated
 identity/position/size. Each download verifies all chunks and the complete
 file identity before exposing an atomic, read-only original. Interrupted

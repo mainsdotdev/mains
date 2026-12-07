@@ -16,12 +16,14 @@ import { useResolvedAppTheme } from "@/hooks/use-app-theme";
 import { useIsDarkMode } from "@/hooks/use-is-dark-mode";
 import type { Space } from "@/lib/redux/api";
 import { isSettingsRoute, isWorkspaceRoute } from "@/lib/layout";
+import { isElectron } from "@/lib/platform";
 import { useKeyboardShortcutBinding } from "@/providers/keyboard-shortcuts-provider";
 import { keyboardShortcutLabel } from "../../../../shared/keyboard-shortcuts";
 import SpaceSelector from "./space-selector";
 import { useMcpAppExtensions } from "@/hooks/use-mcp-app-extensions";
 import { useMcpAppPanel } from "@/hooks/use-mcp-app-panel";
 import { McpAppRail } from "./mcp-app-rail";
+import { InstalledAppsMenu } from "./installed-apps-menu";
 
 
 interface NavigationRailProps {
@@ -86,7 +88,7 @@ export function NavigationRail({
 
   return (
     <aside
-      className={`fixed inset-y-0 left-0 z-(--z-panel) flex flex-col items-center overflow-hidden overscroll-none mt-11 mb-1.25 mx-1.25 p-1.5 rounded-2xl ${translucent ? "bg-transparent" : "dark:bg-primary-950 bg-primary"}`}
+      className={`fixed inset-y-0 left-0 z-(--z-panel) flex flex-col items-center overflow-hidden overscroll-none mt-(--shell-content-top) mb-1.25 mx-1.25 p-1.5 rounded-2xl ${translucent ? "bg-transparent" : "dark:bg-primary-950 bg-primary"}`}
       style={
         {
           width: "var(--nav-rail-width)",
@@ -136,6 +138,7 @@ export function NavigationRail({
             </Button>
           );
         })}
+        {isElectron && <InstalledAppsMenu buttonClass={buttonClass} />}
         {appExtensions.length > 0 && <McpAppRail entries={appExtensions} buttonClass={buttonClass} />}
       </nav>
 

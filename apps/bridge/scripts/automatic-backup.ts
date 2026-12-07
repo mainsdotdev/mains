@@ -4,9 +4,10 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { backupFile, createPrivateDirectory, loadOperationsTarget, OperationsError, restoreLocalObjects, sha256, verifyBackupFiles, type OperationsTarget } from "./operations-lib";
-import { runWrangler, withRemoteBindings } from "./operations";
-import { backupErrorDetails, backupKeyPair, backupLease, backupPool, backupRoot, captureAccount, checkFreshness, downloadSnapshot, listObjects,
+import { backupFile, createPrivateDirectory, loadOperationsTarget, OperationsError, restoreLocalObjects, sameTarget, sha256, verifyBackupFiles, type OperationsTarget } from "./operations-lib";
+import { runWrangler, withRemoteBindings, wranglerAccessToken } from "./operations";
+import { createBackupReader } from "./backup-reader";
+import { backupErrorDetails, backupKeyPair, backupLease, backupPool, backupPublicKey, backupRoot, captureAccount, checkFreshness, downloadSnapshot, listObjects,
   pruneSnapshots, publishSnapshot, r2Request, readBackupKey, RETENTION_DAYS, snapshotIndexes, storeSealed,
   type AutomaticManifest, type ObjectReceipt, type SealedFile } from "./automatic-backup-lib";
 import type { HubPage, HubSnapshot } from "../src/hub-backup";
@@ -19,6 +20,10 @@ async function destination(target: OperationsTarget) {
   if (!bucket || !/^[a-z0-9-]{3,63}$/.test(bucket) || [target.blobs, target.archive].includes(bucket) || config.staging?.bucket === config.production?.bucket) throw new OperationsError("Backup destination must be separate from live storage and the other environment");
   return bucket as string;
 }
+async function readOnlyBackups(target: OperationsTarget, root: string) {
+  return createBackupReader(target.accountId, await destination(target), root, await wranglerAccessToken(target));
+}
+
 export async function runBackup(target: OperationsTarget, publicKey: string, output: string,
   dependencies = { runWrangler, withRemoteBindings, destination }) {
   const startedAt = new Date().toISOString(), started = performance.now();
@@ -136,7 +141,10 @@ export async function runBackup(target: OperationsTarget, publicKey: string, out
 export async function restoreLocal(target: OperationsTarget, source: string, output: string) {
   const manifest = JSON.parse(await readFile(join(source, "manifest.json"), "utf8")) as AutomaticManifest;
   // Recheck every private local file before importing any SQL or ciphertext.
-  if (manifest.version !== 2 || backupRoot(manifest.target, await readFile(join(source, "public-key.pem"), "utf8")) !== backupRoot(target, await readFile(join(source, "public-key.pem"), "utf8"))) throw new OperationsError("Restore environment mismatch");
+  const root = backupRoot(target, await readFile(join(source, "public-key.pem"), "utf8"));
+  const objectKey = new RegExp(`^${root}/objects/[a-f0-9]{64}$`);
+  if (manifest.version !== 2 || !manifest.target || !sameTarget(manifest.target, target) || !Array.isArray(manifest.files) ||
+      !manifest.files.every((file) => objectKey.test(file?.key))) throw new OperationsError("Restore environment or backup key mismatch");
   await verifyBackupFiles(source, manifest.files);
   const paths = new Set(manifest.files.map((file) => file.path));
   if (!["auth.sql", "deployments.json", "d1-time-travel.json"].every((path) => paths.has(path)) || !Array.isArray(manifest.accounts) ||
@@ -208,19 +216,16 @@ if (import.meta.url === pathToFileURL(resolve(process.argv[1] ?? "")).href) try 
     if (command === "restore-local") await restoreLocal(target, resolve(value("--backup")), value("--output"));
     else if (command === "run") await runBackup(target, await readBackupKey(value("--public-key")), value("--output"));
     else if (command === "check") {
-      const publicKey = await readBackupKey(value("--public-key"));
-      await withRemoteBindings(target, false, async (env) => {
-        const completedAt = await checkFreshness(env.BACKUPS, backupRoot(target, publicKey));
-        console.log(`${target.environment} backup is fresh (completed at ${completedAt}).`);
-      }, await destination(target));
+      const root = backupRoot(target, await readBackupKey(value("--public-key")));
+      const completedAt = await checkFreshness(await readOnlyBackups(target, root), root);
+      console.log(`${target.environment} backup is fresh (completed at ${completedAt}).`);
     } else if (command === "download") {
-      const dir = await createPrivateDirectory(value("--output")), privateKey = await readBackupKey(value("--private-key"));
-      await withRemoteBindings(target, false, async (env) => {
-        const manifest = await downloadSnapshot(env.BACKUPS, value("--index"), target, privateKey, async (path, bytes) => { await backupFile(dir, path, bytes); });
-        await backupFile(dir, "manifest.json", JSON.stringify(manifest));
-        const { createPublicKey } = await import("node:crypto");
-        await backupFile(dir, "public-key.pem", createPublicKey(privateKey).export({ type: "spki", format: "pem" }).toString());
-      }, await destination(target));
+      const privateKey = await readBackupKey(value("--private-key")), publicKey = backupPublicKey(privateKey);
+      const bucket = await readOnlyBackups(target, backupRoot(target, publicKey));
+      const dir = await createPrivateDirectory(value("--output"));
+      const manifest = await downloadSnapshot(bucket, value("--index"), target, privateKey, async (path, bytes) => { await backupFile(dir, path, bytes); });
+      await backupFile(dir, "manifest.json", JSON.stringify(manifest));
+      await backupFile(dir, "public-key.pem", publicKey);
       console.log("Backup decrypted and checksum-verified into the private local directory. No live data was restored.");
     } else throw new OperationsError("Choose keygen, run, check, download or restore-local");
   }

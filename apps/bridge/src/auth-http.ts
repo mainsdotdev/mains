@@ -1,12 +1,12 @@
 import type { AuthEnv } from "./identity";
 import { countUse } from "./limit-count";
 export class HttpError extends Error { constructor(readonly status: number, message: string) { super(message); } }
-export async function jsonInput(request: Request): Promise<Record<string, unknown>> {
-  if (Number(request.headers.get("content-length") ?? 0) > 32 * 1024) throw new HttpError(413, "Request too large");
+export async function jsonInput(request: Request, maxBytes = 32 * 1024): Promise<Record<string, unknown>> {
+  if (Number(request.headers.get("content-length") ?? 0) > maxBytes) throw new HttpError(413, "Request too large");
   const reader = request.body?.getReader(), chunks: Uint8Array[] = []; let size = 0;
   if (reader) try { for (;;) {
     const part = await reader.read(); if (part.done) break;
-    size += part.value.length; if (size > 32 * 1024) { await reader.cancel(); throw new HttpError(413, "Request too large"); }
+    size += part.value.length; if (size > maxBytes) { await reader.cancel(); throw new HttpError(413, "Request too large"); }
     chunks.push(part.value);
   } } finally { reader.releaseLock(); }
   try {

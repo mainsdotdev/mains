@@ -111,21 +111,22 @@ final class NativeStorage: SessionStorage {
         cache.removeAll()
         try? FileManager.default.removeItem(at: legacySnapshot)
     }
-    private func consentKey(_ backendID: String, _ providerID: String) -> String {
-        // Encode a tuple rather than joining user-controlled identities with a delimiter.
-        let data = try? JSONEncoder().encode([backendID, providerID])
+    private func consentKey(_ backendID: String, _ providerID: String, _ scope: AIDataConsentScope) -> String {
+        // Keep the existing message key. Audio grants have a distinct tuple.
+        let identity = scope == .messages ? [backendID, providerID] : [backendID, providerID, scope.rawValue]
+        let data = try? JSONEncoder().encode(identity)
         return data?.base64EncodedString() ?? ""
     }
-    func hasConsent(backendID: String, providerID: String) -> Bool {
-        (defaults.stringArray(forKey: "ai-data-consents-v1") ?? []).contains(consentKey(backendID, providerID))
+    func hasConsent(backendID: String, providerID: String, scope: AIDataConsentScope) -> Bool {
+        (defaults.stringArray(forKey: "ai-data-consents-v1") ?? []).contains(consentKey(backendID, providerID, scope))
     }
-    func grantConsent(backendID: String, providerID: String) {
+    func grantConsent(backendID: String, providerID: String, scope: AIDataConsentScope) {
         var values = Set(defaults.stringArray(forKey: "ai-data-consents-v1") ?? [])
-        values.insert(consentKey(backendID, providerID))
+        values.insert(consentKey(backendID, providerID, scope))
         defaults.set(Array(values), forKey: "ai-data-consents-v1")
     }
-    func revokeConsent(backendID: String, providerID: String) {
-        let key = consentKey(backendID, providerID)
+    func revokeConsent(backendID: String, providerID: String, scope: AIDataConsentScope) {
+        let key = consentKey(backendID, providerID, scope)
         let values = (defaults.stringArray(forKey: "ai-data-consents-v1") ?? []).filter { $0 != key }
         defaults.set(values, forKey: "ai-data-consents-v1")
     }

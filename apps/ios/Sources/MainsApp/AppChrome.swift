@@ -634,6 +634,7 @@ extension Provider {
         case "copilot_cli": Color(red: 0.52, green: 0.20, blue: 0.95)
         case "cursor": Color(white: 0.45)
         case "opencode": Color(red: 0.36, green: 0.42, blue: 1)
+        case "antigravity": Color(red: 0.26, green: 0.52, blue: 0.96)
         default: .blue
         }
     }

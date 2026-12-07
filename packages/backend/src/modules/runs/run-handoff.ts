@@ -26,6 +26,7 @@ const CONTEXT_LIMIT = 32_000;
 const INSTALLED_CLI_KEYS = {
   [PROVIDER_IDS.claude]: "claude", [PROVIDER_IDS.copilot]: "copilot", [PROVIDER_IDS.codex]: "codex",
   [PROVIDER_IDS.cursor]: "cursor", [PROVIDER_IDS.opencode]: "opencode",
+  [PROVIDER_IDS.antigravity]: "antigravity",
 } as const satisfies Record<ProviderId, keyof DetectedClis>;
 type ExecuteRun = (input: StartRunPayload) => Promise<StartRunResponse>;
 type HandoffHistory = ReturnType<typeof runsRepo.readHandoffContext>;
@@ -85,7 +86,8 @@ async function listTargets(run: RunResponse, targetSpaceId?: string): Promise<Ru
   const checked = await Promise.all(candidates.map(async ({ target, cursorKey }) => {
     try {
       const status = await providersService.getAccountInfo(target.providerId);
-      if (status.requiresOpenaiAuth || status.cli?.compatibility === "unsupported") return null;
+      // Codex reports the model provider's auth requirement even for signed-in accounts.
+      if (status.cli?.compatibility === "unsupported" || (status.requiresOpenaiAuth && !status.account)) return null;
       if (status.account || target.providerId === PROVIDER_IDS.codex) return target;
       // OpenCode has local/free models. Cursor's account reader can lack a user
       // email on API-key installs. In either case require a live model catalog.

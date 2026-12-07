@@ -5,15 +5,6 @@ extension EnvironmentValues {
     @Entry var launchIntroVisible = false
 }
 
-enum AppFeatures {
-    // The v1 target never compiles or links the live voice module.
-    #if MAINS_GPT_LIVE
-    static let gptLiveEnabled = true
-    #else
-    static let gptLiveEnabled = false
-    #endif
-}
-
 @main
 struct MainsApp: App {
     @State private var session = BackendSession(storage: NativeStorage())
@@ -37,11 +28,9 @@ struct MainsApp: App {
             .tint(.primary)
             .task {
 #if MAINS_GPT_LIVE
-                if AppFeatures.gptLiveEnabled {
-                    session.voice.makeMedia = { NativeRealtimeVoiceMedia() }
-                    session.voice.onConnectedFeedback = VoiceCallSounds.playOpening
-                    session.voice.onClosing = VoiceCallSounds.playClosing
-                }
+                session.voice.makeMedia = { NativeRealtimeVoiceMedia() }
+                session.voice.onConnectedFeedback = VoiceCallSounds.playOpening
+                session.voice.onClosing = VoiceCallSounds.playClosing
 #endif
 
                 session.setActive(scenePhase == .active)

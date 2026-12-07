@@ -1,5 +1,40 @@
 import Foundation
 
+public enum HomeCardProvider: String, CaseIterable, Codable, Sendable {
+    case codex
+    case claude = "claude_code"
+
+    var cacheKey: String {
+        self == .codex ? HomeCardSnapshot.cacheKey : HomeCardSnapshot.cacheKey + ":" + rawValue
+    }
+
+    func arguments(_ values: [JSONValue] = []) -> [JSONValue] {
+        self == .codex ? values : values + [.string(rawValue)]
+    }
+
+    public func generationModels(from catalog: [ModelChoice]) -> [ModelChoice] {
+        let models = catalog.filter { $0.id != "automatic" && $0.id != "previews" }
+
+        // Match the catalogue family lookup in desktop's model-display.ts.
+        func tokens(_ value: String) -> [Substring] {
+            value.lowercased().split { $0.isWhitespace || "-_[]".contains($0) }
+        }
+        func family(_ value: String) -> String? {
+            let parts = tokens(value)
+            return ["fable", "sonnet", "opus", "haiku"].first { parts.contains(Substring($0)) }
+        }
+        let preferred = models.filter { model in
+            if self == .codex {
+                let parts = tokens(model.id + " " + model.displayName)
+                return parts.contains("luna") || parts.contains("terra")
+            }
+            let name = family(model.id) ?? family(model.displayName)
+            return name == "haiku" || name == "sonnet"
+        }
+        return preferred.isEmpty ? models : preferred
+    }
+}
+
 public struct HomeCard: Identifiable, Equatable, Sendable {
     public struct Source: RawRepresentable, Codable, Hashable, CaseIterable, Sendable {
         public static let linear = Source(legacy: "linear")
@@ -71,10 +106,13 @@ public struct HomeCardChange: Codable, Equatable, Sendable {
     var commandID = UUID().uuidString
     let key: HomeCardCompletionKey
     let done: Bool
+    var provider: HomeCardProvider?
+
+    var effectiveProvider: HomeCardProvider { provider ?? .codex }
 
     var args: [JSONValue] {
-        [.object(["source": .string(key.source.rawValue), "id": .string(key.id),
-                  "contentVersion": .string(key.contentVersion), "done": .bool(done)])]
+        effectiveProvider.arguments([.object(["source": .string(key.source.rawValue), "id": .string(key.id),
+                                              "contentVersion": .string(key.contentVersion), "done": .bool(done)])])
     }
 }
 
@@ -313,7 +351,7 @@ public enum Experience {
     }
     // packages/contracts/src/modes.ts — provider and experience are independent.
     public static func modes(for provider: String) -> [String] {
-        ["copilot_cli", "cursor", "opencode"].contains(provider) ? ["developer"] : ["developer", "work", "chat"]
+        ["copilot_cli", "cursor", "opencode", "antigravity"].contains(provider) ? ["developer"] : ["developer", "work", "chat"]
     }
 
     // Mirrors the backend's assistant mention modes and Code workspace requirement.
@@ -358,11 +396,11 @@ public struct ComposerSettings: Codable, Equatable, Sendable {
 
     public static let allowedKeys = Set(["effortLevel", "modelReasoningEffort", "thinkingMode", "ultracode", "permissionMode", "sandboxMode", "permissionProfile", "mode", "fastMode", "serviceTier", "goalMode", "planMode", "agent"])
     public static func permissionKey(_ provider: String) -> String {
-        switch provider { case "codex": "sandboxMode"; case "cursor": "mode"; case "opencode": "agent"; default: "permissionMode" }
+        switch provider { case "codex": "sandboxMode"; case "cursor", "antigravity": "mode"; case "opencode": "agent"; default: "permissionMode" }
     }
     public static func defaults(provider: String, model: String, config: [String: JSONValue]) -> Self {
         let permission: String = switch provider {
-        case "claude_code": "auto"; case "codex": "workspace-write"; case "cursor": "agent"; case "opencode": "build"; default: "default"
+        case "claude_code", "antigravity": "auto"; case "codex": "workspace-write"; case "cursor": "agent"; case "opencode": "build"; default: "default"
         }
         var result = Self(model: model, config: [
             "effortLevel": .string(""), "modelReasoningEffort": .string(""),
@@ -584,6 +622,12 @@ public struct PermissionChoice: Identifiable, Equatable, Sendable {
             Self(id: "ask", title: "Ask", detail: "Ask before changes"),
             Self(id: "agent", title: "Agent", detail: "Autonomous agent mode"),
             Self(id: "plan", title: "Plan", detail: "Plan before executing"),
+        ]
+        case "antigravity": [
+            Self(id: "default", title: "Ask permissions", detail: "Use Antigravity’s approval prompts", shortTitle: "Ask"),
+            Self(id: "accept-edits", title: "Accept edits", detail: "Approve file edits in this workspace"),
+            Self(id: "auto", title: "Auto", detail: "Approve edits and safe commands"),
+            Self(id: "plan", title: "Plan", detail: "Plan before changing files"),
         ]
         case "opencode": [
             Self(id: "build", title: "Build", detail: "Default coding agent"),

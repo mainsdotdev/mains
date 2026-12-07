@@ -49,7 +49,9 @@ export function registerProvidersIpc(): void {
   ipcMain.handle(CHANNELS.providers.getEnabled, async (ctx: IpcInvokeContext) => {
     try {
       const list = await providersService.getEnabled();
-      return ok(ctx?.deviceId ? list.map(providerForPairedDevice) : list);
+      return ok(ctx?.deviceId
+        ? list.filter((provider) => provider.id !== ctx.hiddenProviderId).map(providerForPairedDevice)
+        : list);
     } catch (error) {
       return fail(error instanceof Error ? error.message : "Failed to list providers");
     }
@@ -115,6 +117,9 @@ export function registerProvidersIpc(): void {
     CHANNELS.providers.getRateLimits,
     handle((id: string) => providersService.getRateLimits(id)),
   );
+
+  ipcMain.handle(CHANNELS.providers.getMobileSettings, handle((id: unknown) => providersService.getMobileSettings(id)));
+  ipcMain.handle(CHANNELS.providers.setMobileClaudeOutputStyle, handle((style: unknown) => providersService.setMobileClaudeOutputStyle(style)));
 
   ipcMain.handle(
     CHANNELS.providers.getRealtimeVoices,
@@ -281,6 +286,8 @@ export function unregisterProvidersIpc(): void {
     CHANNELS.providers.getCommands,
     CHANNELS.providers.getSkills,
     CHANNELS.providers.getRateLimits,
+  CHANNELS.providers.getMobileSettings,
+  CHANNELS.providers.setMobileClaudeOutputStyle,
     CHANNELS.providers.consumeRateLimitResetCredit,
     CHANNELS.providers.getRealtimeVoices,
     CHANNELS.providers.getCodexPermissions,

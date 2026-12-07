@@ -20,6 +20,7 @@ import workspace, { activateWorkspaceView, setComposerContextKey } from "@/lib/r
 import preview, { openPreviewTab, setPreviewOpen, setPreviewExpanded, type PreviewTab } from "@/lib/redux/slices/previewSlice";
 import { workspaceBrowserExpansionKey } from "../../../../shared/ui-state-keys";
 import { PreviewPanel } from "./preview-panel";
+import { browserPreviewTab } from "../lib/preview-tabs";
 import { PreviewTabLifecycleProvider, usePreviewTabLifecycle } from "@/hooks/use-preview-tab-lifecycle";
 const key = workspaceBrowserExpansionKey(null, "ws");
 const file: PreviewTab = { kind: "document", id: "pdf", doc: { path: "/tmp/a.pdf", fileName: "Report.pdf", docType: "pdf" } };
@@ -36,6 +37,20 @@ function harness(tabs: PreviewTab[] = [file], skipCloseAnimation = false) {
 beforeEach(() => { vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} }); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe("shared preview shell", () => {
+  it("shows the registered icon in the shared preview strip", async () => {
+    const icon = "data:image/png;base64,aWNvbg==";
+    const getIcon = vi.fn().mockResolvedValue({ success: true, data: icon });
+    vi.stubGlobal("api", { ...window.api, htmlApps: { getIcon, onIconsChanged: () => () => {} } });
+    const appTab = browserPreviewTab({
+      tabId: "planting", title: "Planting", faviconUrl: null, isLoading: false, isCrashed: false, isHtmlPreview: true,
+    });
+    harness([file, appTab]);
+    const tab = screen.getByRole("tab", { name: "Planting" });
+    expect(tab.querySelector('svg path[d^="M20.5001 12V17"]')).not.toBeNull();
+    expect((await within(tab).findByAltText("")).getAttribute("src")).toBe(icon);
+    expect(getIcon).toHaveBeenCalledExactlyOnceWith({ tabId: "planting" });
+  });
+
   it("renders PR tabs alongside files and keeps their draft while switching or hiding", async () => {
     const pr: PreviewTab = { kind: "pull-request", id: "pr", title: "PR #176",
       prRef: { provider: "github", owner: "acme", repo: "widget", number: 176 }, url: "https://github.com/acme/widget/pull/176" };

@@ -40,7 +40,7 @@ export function createBlobLifecycle(storage: DurableObjectStorage, bucket: R2Buc
       // The receipt, grace renewal and intent release are one transition,
       // including recovery. A SQL failure preserves both charge and GC pin.
       sql.exec("UPDATE quota_chunks SET bytes=?,stored=1,expires_at=0 WHERE key=?", bytes, key);
-      collector.protect(key.slice(65,108));
+      collector.protect(key.split("/")[1]);
       if (uploadId) sql.exec("DELETE FROM blob_uploads WHERE key=? AND upload_id=?", key, uploadId);
     });
   }
@@ -102,7 +102,7 @@ export function createBlobLifecycle(storage: DurableObjectStorage, bucket: R2Buc
       storage.transactionSync(() => {
         for (const entry of unique.values()) sql.exec(`INSERT INTO quota_chunks(key,bytes,stored,expires_at) VALUES(?,?,0,?)
           ON CONFLICT(key) DO UPDATE SET expires_at=max(expires_at,excluded.expires_at)`, entry.key, entry.bytes, expiresAt);
-        for (const id of new Set(entries.map((entry) => entry.key.slice(65,108)))) collector.protect(id);
+        for (const id of new Set(entries.map((entry) => entry.key.split("/")[1]))) collector.protect(id);
       });
     },
     async collect() { await recoverUploads(); await collector.collect(); },
@@ -121,26 +121,27 @@ export function createBlobLifecycle(storage: DurableObjectStorage, bucket: R2Buc
       if (blobs.some((blob) => collector.isDeleting(blob.blobId))) throw new BridgeQuotaError(404, "Blob not found");
       storage.transactionSync(() => { for (const blob of blobs) collector.protectRead(blob.blobId, expiresAt); });
     },
-    async put(identity: BridgeIdentity, key: string, expiresAt: number, bytes: Uint8Array, gate: AccountGate): Promise<void> {
+    async put(identity: BridgeIdentity, key: string, expiresAt: number, bytes: Uint8Array, gate: AccountGate, checkEpoch?: () => Promise<void>): Promise<void> {
       const previous = inFlight.get(key);
-      if (previous) { await previous.catch(() => {}); return api.put(identity, key, expiresAt, bytes, gate); }
+      if (previous) { await previous.catch(() => {}); return api.put(identity, key, expiresAt, bytes, gate, checkEpoch); }
       if (inFlight.size >= 8) throw new BridgeQuotaError(429, "Too many blob uploads in flight; retry shortly");
       let uploadId: string | undefined;
       const validate = async () => {
         if (expiresAt <= Date.now() || !await options.authorize(identity)) throw new BridgeQuotaError(403, "Blob capability expired or revoked");
+        await checkEpoch?.();
       };
       const work = (async () => {
         await gate(async () => {
           await validate();
           if (!key.startsWith(await bridgeAccountPrefix(identity.accountId))) throw new BridgeQuotaError(403, "Invalid account prefix");
-          if (collector.isDeleting(key.slice(65,108))) throw new BridgeQuotaError(403, "Blob cleanup is pending; request a new upload capability");
+          if (collector.isDeleting(key.split("/")[1])) throw new BridgeQuotaError(403, "Blob cleanup is pending; request a new upload capability");
           await recoverUploads(key);
           const reservation = sql.exec<{ bytes: number; stored: number; expires_at: number }>("SELECT bytes,stored,expires_at FROM quota_chunks WHERE key=?", key).toArray()[0];
           if (!reservation || reservation.bytes !== bytes.length || !reservation.stored && reservation.expires_at <= Date.now()) throw new BridgeQuotaError(403, "Blob reservation expired");
           if (reservation.stored) return;
           if (!(await options.canUpload(identity.accountId))) throw new BridgeQuotaError(403, "Bridge subscription required; local changes remain queued");
           uploadId = crypto.randomUUID();
-          sql.exec("INSERT INTO blob_uploads VALUES(?,?,?)", key, key.slice(65,108), uploadId);
+          sql.exec("INSERT INTO blob_uploads VALUES(?,?,?)", key, key.split("/")[1], uploadId);
           activeUploads.add(uploadId);
         });
         if (!uploadId) return;

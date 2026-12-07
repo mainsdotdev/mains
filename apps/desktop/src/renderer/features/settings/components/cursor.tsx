@@ -20,7 +20,7 @@ export default function CursorSettings(
     error,
     config,
     updateConfig,
-  } = useProviderSettings<CursorAdapterConfig>(PROVIDER_IDS.cursor, "cursor");
+  } = useProviderSettings<CursorAdapterConfig>(PROVIDER_IDS.cursor);
   const mode = config.mode ?? "agent";
 
   const { data: accountInfo, isLoading: isLoadingAccount } =

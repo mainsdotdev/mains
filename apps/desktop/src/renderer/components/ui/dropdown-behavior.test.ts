@@ -157,6 +157,23 @@ describe("DropdownMenu focus handoff", () => {
 });
 
 describe("DropdownMenu viewport placement", () => {
+  it.each([
+    { left: 16, right: 276, expectedX: 280, origin: "top left" },
+    { left: 900, right: 1_160, expectedX: 616, origin: "top right" },
+  ])("keeps a side menu beside its anchor and inside the viewport at x=$left", ({ left, right, expectedX, origin }) => {
+    vi.stubGlobal("innerWidth", 1_200);
+    vi.stubGlobal("innerHeight", 800);
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(280);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(220);
+    render(createElement(DropdownMenu, {
+      isOpen: true, position: { sideAnchor: { left, right, top: 749 } }, onClose() {}, "aria-label": "Side menu",
+    }));
+    const menu = screen.getByRole("menu", { name: "Side menu" });
+    expect(menu.style.left).toBe(`${expectedX}px`);
+    expect(menu.style.top).toBe("572px");
+    expect(menu.style.transformOrigin).toBe(origin);
+  });
+
   it.each([80, 850])("keeps right-anchored animation at x=%s while allowing an upward flip", (x) => {
     vi.stubGlobal("innerWidth", 1_200);
     vi.stubGlobal("innerHeight", 800);
@@ -217,9 +234,10 @@ describe("DropdownMenu viewport placement", () => {
   });
 
   it.each([
-    { anchorLeft: 200, submenuLeft: "304px", transformOrigin: "top left" },
-    { anchorLeft: 950, submenuLeft: "766px", transformOrigin: "top right" },
-  ])("keeps a tall submenu visible and animates from its anchor at x=$anchorLeft", async ({ anchorLeft, submenuLeft, transformOrigin }) => {
+    { anchorTop: 180, anchorLeft: 200, submenuTop: "173px", submenuLeft: "304px", transformOrigin: "top left" },
+    { anchorTop: 520, anchorLeft: 200, submenuTop: "332px", submenuLeft: "304px", transformOrigin: "top left" },
+    { anchorTop: 520, anchorLeft: 950, submenuTop: "332px", submenuLeft: "766px", transformOrigin: "top right" },
+  ])("aligns submenu rows and clamps the surface at ($anchorLeft, $anchorTop)", async ({ anchorTop, anchorLeft, submenuTop, submenuLeft, transformOrigin }) => {
     vi.stubGlobal("innerWidth", 1_200);
     vi.stubGlobal("innerHeight", 600);
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(
@@ -237,10 +255,10 @@ describe("DropdownMenu viewport placement", () => {
         if (this.getAttribute("role") === "menuitem") {
           return {
             x: anchorLeft,
-            y: 520,
-            top: 520,
+            y: anchorTop,
+            top: anchorTop,
             right: anchorLeft + 100,
-            bottom: 550,
+            bottom: anchorTop + 30,
             left: anchorLeft,
             width: 100,
             height: 30,
@@ -261,6 +279,7 @@ describe("DropdownMenu viewport placement", () => {
       },
     );
 
+    render(createElement("style", null, '[role="menu"][aria-labelledby] { padding-top: 6px; border-top: 1px solid; }'));
     render(
       createElement(
         DropdownMenu,
@@ -297,14 +316,14 @@ describe("DropdownMenu viewport placement", () => {
     await user.hover(trigger);
 
     const submenu = screen.getByRole("menu", { name: "Move" });
-    await waitFor(() => expect(submenu.style.top).toBe("332px"));
+    await waitFor(() => expect(submenu.style.top).toBe(submenuTop));
     expect(submenu.style.left).toBe(submenuLeft);
     expect(submenu.style.transformOrigin).toBe(transformOrigin);
 
     // Clicking an already-open hover submenu must not reset it to the initial
     // 160px height estimate.
     await user.click(trigger);
-    await waitFor(() => expect(submenu.style.top).toBe("332px"));
+    await waitFor(() => expect(submenu.style.top).toBe(submenuTop));
     expect(submenu.style.left).toBe(submenuLeft);
     expect(submenu.style.transformOrigin).toBe(transformOrigin);
   });

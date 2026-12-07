@@ -1,3 +1,5 @@
+import type { HomeCardProviderId } from "@mains/contracts/mobile-home-cards";
+import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import type { ProviderVariant } from "./provider-variants";
 
 const CLAUDE_MODEL_FAMILIES = ["fable", "sonnet", "opus", "haiku"] as const;
@@ -165,9 +167,25 @@ type ModelDisplayInfo = {
   description?: string;
 };
 
+function modelNameTokens(model: string): string[] {
+  return model.toLowerCase().split(/[-_\s[\]]+/);
+}
+
 function claudeModelFamily(model: string): string | undefined {
-  const tokens = model.toLowerCase().split(/[-_\s[\]]+/).filter(Boolean);
+  const tokens = modelNameTokens(model);
   return CLAUDE_MODEL_FAMILIES.find((family) => tokens.includes(family));
+}
+
+export function homeCardGenerationModels<T extends ModelDisplayInfo>(models: T[], providerId: HomeCardProviderId): T[] {
+  const preferred = models.filter(({ id, displayName }) => {
+    if (providerId === PROVIDER_IDS.codex) {
+      const tokens = modelNameTokens(`${id} ${displayName}`);
+      return tokens.includes("luna") || tokens.includes("terra");
+    }
+    const family = claudeModelFamily(id) ?? claudeModelFamily(displayName);
+    return family === "haiku" || family === "sonnet";
+  });
+  return preferred.length ? preferred : models;
 }
 
 /**

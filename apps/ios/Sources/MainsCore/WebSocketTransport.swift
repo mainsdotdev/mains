@@ -42,7 +42,8 @@ public final class WebSocketTransport: BackendTransport {
 
     public func open(endpoint: URL, token: String) throws {
         close()
-        let task = session.webSocketTask(with: try Wire.webSocketURL(endpoint), protocols: ["mains.v1", "mains.token." + token])
+        let task = session.webSocketTask(with: try Wire.webSocketURL(endpoint),
+                                         protocols: ["mains.v1", "mains.token." + token, "mains.provider.antigravity"])
         task.maximumMessageSize = Wire.maxMessageBytes
         socket = task
         task.resume()

@@ -14,9 +14,9 @@ configureBackendRuntime({
   openExternal: async () => {},
   secretStorage: {
     format: "mns1-aes-gcm-v1",
-    isEncryptionAvailable: () => true,
-    encryptString: (value) => Buffer.from(value, "utf8"),
-    decryptString: (value) => value.toString("utf8"),
+    isEncryptionAvailable: async () => true,
+    encryptString: async (value) => Buffer.from(value, "utf8"),
+    decryptString: async (value) => value.toString("utf8"),
   },
   powerInhibitor: {
     start: () => {

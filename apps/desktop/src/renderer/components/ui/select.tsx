@@ -1,4 +1,5 @@
 import {
+  type AriaAttributes,
   ReactNode,
   useCallback,
   useEffect,
@@ -63,12 +64,15 @@ const OPTION_SIZE: Record<SelectSize, string> = {
 const FIELD_FILL = "bg-[color:color-mix(in_srgb,currentColor_6%,transparent)]";
 const VIEWPORT_PADDING = 8;
 
-interface SelectBaseProps<T extends string = string> {
+interface SelectBaseProps<T extends string = string>
+  extends Pick<AriaAttributes, "aria-describedby" | "aria-invalid"> {
   id?: string;
   /** Classes for the trigger button. */
   className?: string;
   /** Classes for the portaled dropdown surface. */
   dropdownClassName?: string;
+  /** Maximum dropdown height in rem, capped by the available viewport space. */
+  dropdownMaxHeight?: number;
   options: SelectOption<T>[];
   placeholder?: string;
   title?: string;
@@ -114,6 +118,7 @@ export default function Select<T extends string = string>(
     id,
     className = "",
     dropdownClassName,
+    dropdownMaxHeight = props.multiple ? 18 : 15,
     options,
     placeholder = "Select an option",
     title,
@@ -128,6 +133,8 @@ export default function Select<T extends string = string>(
     emptyMessage = "No matching options",
     "aria-label": ariaLabel,
     "aria-labelledby": ariaLabelledBy,
+    "aria-describedby": ariaDescribedBy,
+    "aria-invalid": ariaInvalid,
   } = props;
   const generatedId = useId();
   const triggerId = id ?? `${generatedId}-trigger`;
@@ -208,9 +215,8 @@ export default function Select<T extends string = string>(
     if (!triggerRef.current) return;
     const rect = triggerRef.current.getBoundingClientRect();
     const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-    // Multiple selection gets more room for its taller rows. Use the full
-    // scroll height so a constrained list still has a chance to flip later.
-    const heightLimit = (props.multiple ? 18 : 15) * rootFontSize;
+    const heightLimit = dropdownMaxHeight * rootFontSize;
+    // Use the full scroll height so a constrained list can still flip later.
     const contentHeight = listboxRef.current
       ? listboxRef.current.scrollHeight + (searchRef.current?.parentElement?.offsetHeight ?? 0) + 1
       : heightLimit;
@@ -225,7 +231,7 @@ export default function Select<T extends string = string>(
       maxHeight: Math.max(0, Math.min(heightLimit, opensUpward ? spaceAbove : spaceBelow)),
       opensUpward,
     });
-  }, [props.multiple]);
+  }, [dropdownMaxHeight]);
 
   const openMenu = (preferredIndex: number, focusSearch = searchable) => {
     setQuery("");
@@ -479,6 +485,8 @@ export default function Select<T extends string = string>(
         variant="bare"
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
+        aria-describedby={ariaDescribedBy}
+        aria-invalid={ariaInvalid}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         aria-controls={listboxId}
@@ -498,6 +506,7 @@ export default function Select<T extends string = string>(
           flex items-center justify-between gap-3
           transition-[color,background-color,border-radius,box-shadow]
           focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2
+          aria-[invalid=true]:inset-ring-1 aria-[invalid=true]:inset-ring-danger
           ${isOpen ? cn("shadow-lg", opensUpward ? "rounded-b-xl" : "rounded-t-xl") : "rounded-xl"}
           ${className}
         `}

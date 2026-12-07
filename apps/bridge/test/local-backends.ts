@@ -1,4 +1,4 @@
-import { fixtureSigningKey } from "./record-signing.mjs";
+import { fixtureRecipientSeed, fixtureSigningKey } from "./record-signing.mjs";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -126,9 +126,16 @@ export async function startLocalBackends(settings: { auth?: boolean; lan?: boole
   const { subscriptionInterval, ...hubSettings } = settings;
   const hub = await startLocalBridgeHub({ ...hubSettings, ...(settings.auth && subscriptionInterval !== null ? { subscriptionInterval: subscriptionInterval ?? "monthly" } : {}) });
   const a = await createHost(join(dir, "A"), "Computer A"), b = await createHost(join(dir, "B"), "Computer B", settings.lan);
+  const hosts = [a, b];
+  const createPeer = async () => {
+    const peer = await createHost(join(dir, String(hosts.length)), "Computer " + (hosts.length + 1));
+    hosts.push(peer);
+    await peer.start();
+    return peer;
+  };
   const dispose = async () => {
-    await Promise.allSettled([a.stop(), b.stop()]); await hub.dispose();
-    const locks = await Promise.all([a, b].map((host) => access(join(host.dir, "mains.db.backend.lock")).then(() => true, () => false)));
+    await Promise.allSettled(hosts.map(host => host.stop())); await hub.dispose();
+    const locks = await Promise.all(hosts.map((host) => access(join(host.dir, "mains.db.backend.lock")).then(() => true, () => false)));
     if (locks.some(Boolean)) console.warn(`A backend still owns a demo profile; preserved ${dir}`);
     else await rm(dir, { recursive: true, force: true });
   };
@@ -136,17 +143,17 @@ export async function startLocalBackends(settings: { auth?: boolean; lan?: boole
     await a.start(); await b.start();
     const disabled = await a.client.call(CHANNELS.bridge.getStatus);
     if (disabled.enabled || disabled.state !== "disabled") throw new Error("Bridge must be disabled without explicit config");
-    if (settings.auth) return { dir, hub, a, b, dispose };
+    if (settings.auth) return { dir, hub, a, b, createPeer, dispose };
     await a.stop(); await b.stop();
     const accountId = randomUUID(), accountKey = randomBytes(32).toString("base64url");
     for (const host of [a, b]) {
       // Development tokens have no enrollment; A's genesis commits to the shared account key replication verifies.
       await hub.admit(accountId, host.backendId, Buffer.from(accountKey, "base64url"));
       await mkdir(join(host.dir, "bridge"), { recursive: true });
-      await writeFile(host.configFile, JSON.stringify({ version: 1, backendId: host.backendId, url: hub.wsUrl, token: await hub.token(accountId, host.backendId), accountId, signingPrivateKey: fixtureSigningKey(accountId, host.backendId).toString("base64url"), accountKey, label: host.label }), { mode: 0o600, flag: "wx" });
+      await writeFile(host.configFile, JSON.stringify({ version: 1, backendId: host.backendId, url: hub.wsUrl, token: await hub.token(accountId, host.backendId), accountId, signingPrivateKey: fixtureSigningKey(accountId, host.backendId).toString("base64url"), recipientPrivateKey: fixtureRecipientSeed(accountId, host.backendId).toString("base64url"), accountKey, label: host.label }), { mode: 0o600, flag: "wx" });
       await host.start();
     }
-    return { dir, hub, a, b, dispose };
+    return { dir, hub, a, b, createPeer, dispose };
   } catch (error) { await dispose(); throw error; }
 }
 

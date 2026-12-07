@@ -151,7 +151,9 @@ agents use their normal host authentication.
 |------|------------|
 | `apps/desktop` | The Electron desktop app (React 19 renderer, SQLite + Drizzle ORM) |
 | `apps/server` | The standalone server: Node entrypoint, `mains` CLI, npm packaging |
-| `apps/mobile` | The iPhone app (Expo / React Native), the desktop's remote control |
+| `apps/ios` | The native iPhone app (SwiftUI, iOS 26+) |
+| `apps/mobile` | The Expo / React Native client for iOS and Android |
+| `apps/bridge` | The Bridge hub for encrypted sync (Cloudflare Worker and SQLite Durable Objects) |
 | `packages/backend` | The Electron-free backend shared by desktop and server: database, domains, agent runtimes, transport |
 | `packages/contracts` | The wire contract shared by every app: IPC channels, WebSocket protocol, provider ids, modes |
 | `packages/icons` | The desktop icon registry as data (SVG shapes + tint helpers), so the iPhone app draws space and project icons the same way |
@@ -209,7 +211,10 @@ npm run lint
 npm test
 ```
 
-For the iPhone app, see [apps/mobile/README.md](./apps/mobile/README.md).
+For iPhone setup and pairing, see the [native iOS README](./apps/ios/README.md).
+
+The Expo app in `apps/mobile` will be removed soon. When you switch to the
+native app, pair your iPhone with your computer again.
 
 ### Database
 

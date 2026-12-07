@@ -1,4 +1,4 @@
-import { signFixture, fixturePublicKey } from "./record-signing.mjs";
+import { fixtureBlobId, signFixture, fixturePublicKey } from "./record-signing.mjs";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import WebSocket from "ws";
 import { afterEach, expect, it } from "vitest";
@@ -64,7 +64,7 @@ it("requires a subscription for uploads, preserves read access and cannot be sel
   expect(status.plans).toMatchObject([{ id: "standard", storageLimitBytes: 1024 ** 3, billingIntervals: ["monthly", "yearly"] }]);
   expect(await socket.rpc({ type: "push", stream: "account", records: [record()] })).toMatchObject({ results: [{ error: "subscriptionRequired" }] });
   expect(await socket.rpc({ type: "pull", stream: "account", after: 0, limit: 100 })).toMatchObject({ type: "records", records: [] });
-  expect((await http(hub, a, "/v1/blobs/presign", { op: "put", blobs: [{ blobId: randomBytes(32).toString("base64url"), size: 3 }] })).status).toBe(403);
+  expect((await http(hub, a, "/v1/blobs/presign", { op: "put", blobs: [{ blobId: fixtureBlobId(), size: 3 }] })).status).toBe(403);
   expect((await http(hub, a, "/v1/subscription", { planId: "standard", billingInterval: "yearly", status: "active" })).status).toBe(405);
   expect(await (await hub.database()).prepare("SELECT count(*) n FROM account_entitlements").first()).toMatchObject({ n: 0 });
 });
@@ -85,7 +85,7 @@ it.each(["monthly", "yearly"])("shares the %s account entitlement across approve
 it("enforces exact period expiry on an existing socket and old PUT capability while retaining downloads and tombstones", async () => {
   const hub = await fixture(), a = await backend(hub), x = await connect(hub, a);
   const end = Date.now() + 3000; await grant(hub, a, "monthly", Date.now() - 1000, end);
-  const one = { blobId: randomBytes(32).toString("base64url"), size: 3 }, two = { ...one, blobId: randomBytes(32).toString("base64url") };
+  const one = { blobId: fixtureBlobId(), size: 3 }, two = { ...one, blobId: fixtureBlobId() };
   const sign = async (op: string, blob = one) => {
     const response = await http(hub, a, "/v1/blobs/presign", { op, blobs: [blob] }); expect(response.status).toBe(200);
     return (await response.json() as BridgeBlobPresignResult).blobs[0].chunks[0].url;

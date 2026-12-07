@@ -56,6 +56,8 @@ import { adoptConfig, createLogger, resolveCatalogDefaultId } from "../adapter.s
 import type { CodexAppServerParams, CodexAppServerResult } from "./codex-app-server-protocol/rpc";
 import { CodexAppServer } from "./codex-app-server.client";
 import { codexMcpResourceTarget, createCodexMcpApps } from "./codex-mcp-apps";
+import { assertCodexMateMcpScope, codexMateMcpConfig, readCodexMateMcpServers, resumeCodexThreadWithMcpScope } from "./codex-mate-mcp";
+import { readCodexMatePlugins, readCodexMatePluginSkills } from "./codex-mate-plugins";
 import { readCodexHomeCards } from "./codex-home-cards";
 import { generateCodexHomeCardImage, isolatedCodexConfig } from "./codex-home-card-image";
 import {
@@ -87,7 +89,7 @@ export {
 
 /** App-server schema version this driver is developed and tested against. */
 /** TODO: Move from here */
-export const CODEX_APP_SERVER_PROTOCOL_VERSION = "0.172.0";
+export const CODEX_APP_SERVER_PROTOCOL_VERSION = "0.173.0";
 /** Oldest CLI whose app-server contract Mains accepts. */
 export const CODEX_MIN_CLI_VERSION = "0.153.0";
 const CODEX_ANSWER_MODERATION_VERSION = "0.169.0";
@@ -361,6 +363,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     warn: logWarn, error: logError, unavailable: isCodexUnavailableThreadError,
   });
   const sessionAcquisition = createCodexSessionAcquisition({
+    readMatePlugins: (server, ids) => readCodexMatePlugins(server, capabilities, ids),
     config,
     ensureServer: (cwd) => ensureServer(cwd),
     runCoordinator,
@@ -774,13 +777,21 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
   async function resumeMcpThread(
     server: CodexAppServer,
     threadId: string,
+    mateMcpServers?: readonly string[],
   ): Promise<void> {
     const pending = mcpThreadResumePromises.get(threadId);
     if (pending) return pending;
 
-    const resume = server
-      .sendRequest("thread/resume", { threadId, excludeTurns: true })
-      .then(() => undefined);
+    const resume = (async () => {
+      if (!mateMcpServers) {
+        await server.sendRequest("thread/resume", { threadId, excludeTurns: true });
+        return;
+      }
+      const { thread: { cwd } } = await server.sendRequest("thread/read", { threadId, includeTurns: false });
+      const config = await codexMateMcpConfig(server, mateMcpServers, cwd);
+      await resumeCodexThreadWithMcpScope(server, { threadId, excludeTurns: true, cwd, config });
+      await assertCodexMateMcpScope(server, threadId, config);
+    })();
     mcpThreadResumePromises.set(threadId, resume);
     try {
       await resume;
@@ -795,6 +806,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     threadId: string,
     operation: (server: CodexAppServer) => Promise<Result>,
     readWithoutThread?: (server: CodexAppServer) => Promise<Result>,
+    mateMcpServers?: readonly string[],
   ): Promise<Result> {
     const server = await ensureServer();
     try {
@@ -804,7 +816,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
       // A hosted app's resource can be read through its explicit account target.
       // This lets old cards reload when another Codex client owns the thread writer.
       if (readWithoutThread) return readWithoutThread(server);
-      await resumeMcpThread(server, threadId);
+      await resumeMcpThread(server, threadId, mateMcpServers);
       return operation(server);
     }
   }
@@ -924,6 +936,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     },
 
     async readMcpAppResource(request) {
+      const selection = request.mateMcpServers;
       const threadId = await findThreadIdForRun(request.runId);
       if (!threadId) {
         throw new Error(`No Codex thread found for run ${request.runId}`);
@@ -932,7 +945,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
       const targetVersionComparison = cliVersion
         ? compareCodexVersions(cliVersion, "0.157.1")
         : null;
-      const target = targetVersionComparison !== null && targetVersionComparison >= 0
+      const target = !selection && targetVersionComparison !== null && targetVersionComparison >= 0
         ? codexMcpResourceTarget(request)
         : undefined;
       const params: CodexAppServerParams<"mcpServer/resource/read"> = {
@@ -942,7 +955,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
         ...(request.originCallId
           ? { originCallId: request.originCallId }
           : {}),
-        ...(request.connectorId
+        ...(!selection && request.connectorId
           ? { connectorId: request.connectorId }
           : {}),
         ...(target ? { target } : {}),
@@ -958,6 +971,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
               target,
             })
           : undefined,
+        selection,
       );
     },
 
@@ -983,6 +997,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
       };
       return withLoadedMcpThread(threadId, (server) =>
         server.sendRequest("mcpServer/tool/call", params, 60_000),
+        undefined, request.mateMcpServers,
       );
     },
 
@@ -1284,7 +1299,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
               if (code === 0 && output) {
                 resolve(output);
               } else {
-                reject(new Error(stderr.trim() || `Exit code ${code}`));
+                reject(Object.assign(new Error(stderr.trim() || `Exit code ${code}`), { cause: code }));
               }
             } catch (err) {
               cleanup();
@@ -1304,6 +1319,9 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     uninstallPlugin: capabilities.uninstallPlugin,
     setPluginEnabled: capabilities.setPluginEnabled,
     listConnectors: capabilities.listConnectors,
+    listMateMcpServers: async () => Object.keys(await readCodexMateMcpServers(await ensureServer())),
+    listMateIntegrations: async () => (await readCodexMatePlugins(await ensureServer(), capabilities)).plugins.map(plugin => plugin.option),
+    listMatePluginSkills: ids => readCodexMatePluginSkills(capabilities, ids),
     startConnectorOAuth: capabilities.startConnectorOAuth,
   };
 }

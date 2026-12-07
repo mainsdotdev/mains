@@ -1,13 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants, promises as fs } from "node:fs";
 import path from "node:path";
-import type { AssistantSkill, AssistantSkillDraft } from "@mains/contracts/assistants";
+import type { AssistantIntegrationId, AssistantSkill, AssistantSkillDraft } from "@mains/contracts/assistants";
+import type { WorkRunAdapter } from "../../../shared/adapter.types";
 import { getBackendRuntime } from "../../runtime/backend-runtime";
 import { providersService } from "../providers";
 import { parseSimpleYaml } from "../providers/skill-frontmatter";
+import { MAX_PLUGIN_SKILL_DOCUMENT_BYTES, MAX_SKILL_DOCUMENT_BYTES as MAX_SKILL_BYTES, resolveReadableSkillDocument } from "../providers/skill-document-paths";
 import { object, onlyKeys, text } from "./assistants.validation";
 
-const MAX_SKILL_BYTES = 64 * 1024;
 const SKILL_ID = /^[a-f0-9]{64}$/;
 const hash = (...parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 const localSkillId = (accountId: string, name: string) => hash("local-skill", accountId, name);
@@ -97,13 +98,9 @@ export async function assistantSkillCatalog(accountId: string, providerId: strin
             if (id) pluginSkillIds.push(id);
             continue;
         }
-        if (!candidate.path || candidate.enabled === false || candidate.modelInvocable === false ||
-            !path.isAbsolute(candidate.path) || path.basename(candidate.path).toLowerCase() !== "skill.md") continue;
-        const resolved = await fs.realpath(candidate.path).catch(() => null);
-        if (!resolved || path.basename(resolved).toLowerCase() !== "skill.md") continue;
-        const info = await fs.stat(resolved).catch(() => null);
-        if (!info?.isFile() || info.size > MAX_SKILL_BYTES) continue;
-        if (!id) continue;
+        if (!id || candidate.enabled === false || candidate.modelInvocable === false) continue;
+        const resolved = await resolveReadableSkillDocument(candidate.path);
+        if (!resolved) continue;
         entries.set(id, {
             path: resolved,
             skill: { id, name: (candidate.displayName || skillTitle(candidate.name)).slice(0, 200), description: (candidate.description || "").slice(0, 1024) },
@@ -112,19 +109,37 @@ export async function assistantSkillCatalog(accountId: string, providerId: strin
     return { entries, pluginSkillIds };
 }
 
-export async function readAssistantSkillDocument(filePath: string) {
+export async function matePluginSkillDocuments(adapter: Pick<WorkRunAdapter, "listMatePluginSkills">, selected?: readonly AssistantIntegrationId[]) {
+    const sources = await adapter.listMatePluginSkills?.(selected) ?? [];
+    const results = await Promise.all(sources.flatMap(({ integrationId, skills }) => {
+        if (selected && !selected.includes(integrationId)) return [];
+        return skills.filter(skill => skill.enabled && typeof skill.name === "string" && skill.name.trim()).map(async candidate => {
+            const file = await resolveReadableSkillDocument(candidate.path, MAX_PLUGIN_SKILL_DOCUMENT_BYTES);
+            if (!file) return null;
+            const skill: AssistantSkill = {
+                id: hash("mate-plugin-skill", integrationId, candidate.name),
+                name: (candidate.displayName || skillTitle(candidate.name)).slice(0, 200),
+                description: (candidate.shortDescription || candidate.description || "").slice(0, 1024),
+            };
+            return { integrationId, skill, path: file };
+        });
+    }));
+    return [...new Map(results.flatMap(entry => entry ? [[entry.skill.id, entry] as const] : [])).values()];
+}
+
+export async function readAssistantSkillDocument(filePath: string, maxBytes = MAX_SKILL_BYTES) {
     const file = await fs.open(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     try {
         const info = await file.stat();
-        if (!info.isFile() || info.size > MAX_SKILL_BYTES) throw new Error("This skill document is unavailable or too large.");
-        const buffer = Buffer.alloc(MAX_SKILL_BYTES + 1);
+        if (!info.isFile() || info.size > maxBytes) throw new Error("This skill document is unavailable or too large.");
+        const buffer = Buffer.alloc(maxBytes + 1);
         let offset = 0;
         while (offset < buffer.length) {
             const { bytesRead } = await file.read(buffer, offset, buffer.length - offset, offset);
             if (!bytesRead) break;
             offset += bytesRead;
         }
-        if (offset > MAX_SKILL_BYTES) throw new Error("This skill document is too large.");
+        if (offset > maxBytes) throw new Error("This skill document is too large.");
         return buffer.toString("utf8", 0, offset);
     } finally {
         await file.close();

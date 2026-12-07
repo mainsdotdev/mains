@@ -29,6 +29,20 @@ const VIEWPORT_PADDING = 8;
 const SUBMENU_GAP = 4;
 const SUBMENU_WIDTH_ESTIMATE = 180;
 const SUBMENU_HEIGHT_ESTIMATE = 160;
+const MENU_SURFACE_CLASSES = {
+  glass: "glass-menu shadow-lg",
+  solid: "bg-primary-50 dark:bg-primary-950",
+} as const;
+
+type DropdownMenuSurface = keyof typeof MENU_SURFACE_CLASSES;
+type DropdownMenuOrigin = "top-left" | "top-right" | "bottom-left" | "bottom-right" | "right" | "auto";
+type MenuSideAnchor = Pick<DOMRect, "top" | "right" | "left">;
+type MenuPoint = {
+  x: number;
+  y: number;
+  /** Top edge of the trigger, used when the menu needs to open upward. */
+  anchorTop?: number;
+};
 
 function clampToViewport(value: number, size: number, viewportSize: number) {
   return Math.max(
@@ -38,8 +52,8 @@ function clampToViewport(value: number, size: number, viewportSize: number) {
 }
 
 function placeSubmenu(
-  anchor: Pick<DOMRect, "top" | "right" | "left">,
-  size: { width: number; height: number },
+  anchor: MenuSideAnchor,
+  size: { width: number; height: number; insetTop: number },
   viewport: { width: number; height: number },
 ) {
   const spaceRight =
@@ -53,9 +67,33 @@ function placeSubmenu(
     : anchor.left - size.width - SUBMENU_GAP;
 
   return {
-    top: clampToViewport(anchor.top, size.height, viewport.height),
+    top: clampToViewport(anchor.top - size.insetTop, size.height, viewport.height),
     left: clampToViewport(desiredLeft, size.width, viewport.width),
     transformOrigin: opensRight ? "top left" : "top right",
+  };
+}
+
+function placeDropdown(
+  position: MenuPoint,
+  size: { width: number; height: number; placementHeight: number },
+  viewport: { width: number; height: number },
+  origin: DropdownMenuOrigin,
+  openUpward: boolean,
+) {
+  const spaceBelow = viewport.height - VIEWPORT_PADDING - position.y;
+  const upwardAnchor = position.anchorTop ?? position.y;
+  const spaceAbove = upwardAnchor - VIEWPORT_PADDING;
+  const opensUpward = openUpward || (size.placementHeight > spaceBelow && spaceAbove > spaceBelow);
+  const desiredTop = opensUpward ? upwardAnchor - size.height : position.y;
+  const verticalOrigin = opensUpward ? "bottom" : "top";
+  const horizontalOrigin = origin === "right" || position.x > viewport.width / 2 ? "right" : "left";
+
+  return {
+    left: clampToViewport(position.x, size.width, viewport.width),
+    top: clampToViewport(desiredTop, size.height, viewport.height),
+    transformOrigin: origin === "auto" || origin === "right"
+      ? `${verticalOrigin} ${horizontalOrigin}`
+      : origin.replace("-", " "),
   };
 }
 
@@ -109,29 +147,29 @@ function moveMenuFocus(
 // Parent menus register portaled submenus so clicks inside either surface do
 // not count as outside clicks.
 const DropdownContext = createContext<{
+  surface: DropdownMenuSurface;
   registerSubmenu: (element: HTMLElement) => void;
   unregisterSubmenu: (element: HTMLElement) => void;
 }>({
+  surface: "glass",
   registerSubmenu: () => undefined,
   unregisterSubmenu: () => undefined,
 });
 
 interface DropdownMenuBaseProps {
+  id?: string;
   isOpen: boolean;
-  position: {
-    x: number;
-    y: number;
-    /** Top edge of the trigger, used when the menu needs to open upward. */
-    anchorTop?: number;
-  };
+  /** Side anchors prefer the right edge and stay beside the trigger as space allows. */
+  position: MenuPoint | { sideAnchor: MenuSideAnchor };
   onClose: () => void;
   // Optional like its siblings (DropdownMenuSub, DropdownMenuItem): a menu
   // whose every row is conditional can legitimately render none of them.
   children?: ReactNode;
   minWidth?: number;
   className?: string;
+  surface?: DropdownMenuSurface;
   /** `right` keeps the horizontal animation anchor while allowing upward placement. */
-  origin?: "top-left" | "top-right" | "bottom-left" | "bottom-right" | "right" | "auto";
+  origin?: DropdownMenuOrigin;
   /** `none` lets hover previews preserve the user's current input focus. */
   initialFocus?: "first" | "selected" | "none";
   onMouseEnter?: React.MouseEventHandler<HTMLDivElement>;
@@ -152,12 +190,14 @@ export type DropdownMenuProps = DropdownMenuBaseProps &
   );
 
 export function DropdownMenu({
+  id,
   isOpen,
   position,
   onClose,
   children,
   minWidth = 144,
   className = "",
+  surface = "glass",
   origin = "auto",
   initialFocus = "first",
   initialFocusRef,
@@ -338,46 +378,15 @@ export function DropdownMenu({
   // Keep the previous estimate for the first render. The layout effect above
   // replaces it with the real size before the browser paints.
   const menuHeight = menuSize?.height ?? 125;
-  const spaceBelow = window.innerHeight - viewportPadding - position.y;
-  const upwardAnchor = position.anchorTop ?? position.y;
-  const spaceAbove = upwardAnchor - viewportPadding;
   // Async menus choose their side using the eventual height so loading apps
   // does not flip the menu across its trigger halfway through opening.
   const placementHeight = scrollable
     ? Math.min(maxHeight, window.innerHeight - viewportPadding * 2)
     : menuHeight;
-  const opensUpward = openUpward || (placementHeight > spaceBelow && spaceAbove > spaceBelow);
-  const desiredY = opensUpward ? upwardAnchor - menuHeight : position.y;
-  const adjustedPosition = {
-    x: Math.max(
-      viewportPadding,
-      Math.min(position.x, window.innerWidth - menuWidth - viewportPadding),
-    ),
-    y: Math.max(
-      viewportPadding,
-      Math.min(desiredY, window.innerHeight - menuHeight - viewportPadding),
-    ),
-  };
-
-  const getTransformOrigin = () => {
-    if (origin === "right") return opensUpward ? "bottom right" : "top right";
-    if (origin !== "auto") {
-      const originMap = {
-        "top-left": "top left",
-        "top-right": "top right",
-        "bottom-left": "bottom left",
-        "bottom-right": "bottom right",
-      };
-      return originMap[origin];
-    }
-
-    const isRight = position.x > window.innerWidth / 2;
-
-    if (opensUpward && isRight) return "bottom right";
-    if (opensUpward) return "bottom left";
-    if (isRight) return "top right";
-    return "top left";
-  };
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  const placement = "sideAnchor" in position
+    ? placeSubmenu(position.sideAnchor, { width: menuWidth, height: menuHeight, insetTop: 0 }, viewport)
+    : placeDropdown(position, { width: menuWidth, height: menuHeight, placementHeight }, viewport, origin, openUpward);
 
   const scrollArrow = (direction: "up" | "down") => (
     <div className={cn("pointer-events-none absolute inset-x-0 z-10 flex h-5 items-center justify-center", direction === "up" ? "top-0" : "bottom-0")}>
@@ -407,9 +416,10 @@ export function DropdownMenu({
   }, ${scrollOverflow && scrollEdges.down ? "black calc(100% - 1.5rem), transparent" : "black"})`;
 
   return createPortal(
-    <DropdownContext.Provider value={{ registerSubmenu, unregisterSubmenu }}>
+    <DropdownContext.Provider value={{ surface, registerSubmenu, unregisterSubmenu }}>
       <div
         ref={menuRef}
+        id={id}
         role="menu"
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
@@ -417,20 +427,19 @@ export function DropdownMenu({
         onMouseEnter={onMouseEnter}
         onMouseLeave={onMouseLeave}
         className={cn(
-          "fixed z-(--z-dropdown) overflow-hidden rounded-2xl glass-menu shadow-lg animate-dropdown-in",
+          "fixed z-(--z-dropdown) overflow-hidden rounded-2xl animate-dropdown-in",
+          MENU_SURFACE_CLASSES[surface],
           scrollable ? "dropdown-scroll-menu" : "p-1.25 space-y-0.5",
           className,
         )}
         style={{
-          left: adjustedPosition.x,
-          top: adjustedPosition.y,
+          ...placement,
           minWidth: scrollable ? Math.min(minWidth, window.innerWidth - viewportPadding * 2) : minWidth,
           ...(scrollable ? {
             height: menuSize?.height,
             maxHeight: Math.min(maxHeight, window.innerHeight - viewportPadding * 2),
             maxWidth: window.innerWidth - viewportPadding * 2,
           } : {}),
-          transformOrigin: getTransformOrigin(),
         }}
       >
         {scrollable ? (
@@ -454,14 +463,16 @@ export interface DropdownMenuSubProps {
   label: ReactNode;
   children?: ReactNode;
   className?: string;
+  showChevron?: boolean;
 }
 
 export function DropdownMenuSub({
   label,
   children,
   className = "",
+  showChevron = true,
 }: DropdownMenuSubProps) {
-  const { registerSubmenu, unregisterSubmenu } = useContext(DropdownContext);
+  const { surface, registerSubmenu, unregisterSubmenu } = useContext(DropdownContext);
   const generatedId = useId();
   const triggerId = `${generatedId}-trigger`;
   const submenuId = `${generatedId}-menu`;
@@ -479,9 +490,12 @@ export function DropdownMenuSub({
     const submenu = submenuElementRef.current;
     const width = submenu?.offsetWidth || SUBMENU_WIDTH_ESTIMATE;
     const height = submenu?.offsetHeight || SUBMENU_HEIGHT_ESTIMATE;
+    // Align the first row with the trigger by accounting for the menu frame.
+    const style = submenu ? getComputedStyle(submenu) : undefined;
+    const insetTop = style ? (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.borderTopWidth) || 0) : 0;
     const next = placeSubmenu(
       trigger.getBoundingClientRect(),
-      { width, height },
+      { width, height, insetTop },
       { width: window.innerWidth, height: window.innerHeight },
     );
     setSubmenuPosition((current) =>
@@ -580,7 +594,7 @@ export function DropdownMenuSub({
         )}
       >
         {label}
-        <ArrowUp aria-hidden="true" className="ml-auto size-3 rotate-90" />
+        {showChevron && <ArrowUp aria-hidden="true" className="ml-auto size-3 rotate-90" />}
       </Button>
       {isOpen &&
         createPortal(
@@ -592,7 +606,11 @@ export function DropdownMenuSub({
             onKeyDown={handleSubmenuKeyDown}
             onMouseEnter={() => overlay.open({ immediate: true })}
             onMouseLeave={startCloseTimer}
-            className="fixed z-(--z-dropdown-sub) overflow-x-hidden overflow-y-auto p-1.5 rounded-2xl glass-menu shadow-lg animate-dropdown-sub-in space-y-0.5"
+            className={cn(
+              "fixed z-(--z-dropdown-sub) overflow-x-hidden overflow-y-auto p-1.5 rounded-2xl animate-dropdown-sub-in space-y-0.5",
+              MENU_SURFACE_CLASSES[surface],
+              surface === "solid" && "border border-primary-200/50 dark:border-primary-800/50",
+            )}
             style={{
               top: submenuPosition.top,
               left: submenuPosition.left,

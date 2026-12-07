@@ -15,6 +15,7 @@ import type {
   CodexAdapterConfig,
   CursorAdapterConfig,
   OpenCodeAdapterConfig,
+  AntigravityAdapterConfig,
   ModelInfo,
   CommandInfo,
   SkillInfo,
@@ -31,6 +32,7 @@ import { createClaudeDriver } from "./claude/claude.driver";
 import { createCodexDriver } from "./codex/codex.driver";
 import { createCopilotDriver } from "./copilot/copilot.driver";
 import { createCursorDriver } from "./cursor/cursor.driver";
+import { createAntigravityDriver } from "./antigravity/antigravity.driver";
 import { createOpenCodeDriver } from "./opencode/opencode.driver";
 import { createWorkRunAdapter } from "./work-run-core";
 import {
@@ -97,6 +99,12 @@ function buildAdapterConfig(provider: ProviderResponse): AdapterConfig {
         ...(provider.config as CursorAdapterConfig | null),
         defaultModel: provider.defaultModel ?? undefined,
       } satisfies CursorAdapterConfig;
+
+    case PROVIDER_IDS.antigravity:
+      return {
+        ...(provider.config as AntigravityAdapterConfig | null),
+        defaultModel: provider.defaultModel ?? undefined,
+      } satisfies AntigravityAdapterConfig;
 
     case PROVIDER_IDS.opencode:
       return {
@@ -215,6 +223,12 @@ export function createWorkAdapter(provider: ProviderResponse): WorkRunAdapter {
     case PROVIDER_IDS.cursor:
       adapter = createWorkRunAdapter(
         createCursorDriver(config as CursorAdapterConfig),
+      );
+      break;
+
+    case PROVIDER_IDS.antigravity:
+      adapter = createWorkRunAdapter(
+        createAntigravityDriver(config as AntigravityAdapterConfig),
       );
       break;
 

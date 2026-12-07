@@ -58,7 +58,7 @@ function createFileSecretStorage(dataDir: string): SecretStorageAdapter {
 
   return {
     format: "mns1-aes-gcm-v1",
-    isEncryptionAvailable() {
+    async isEncryptionAvailable() {
       try {
         readOrCreateKey();
         return true;
@@ -66,7 +66,7 @@ function createFileSecretStorage(dataDir: string): SecretStorageAdapter {
         return false;
       }
     },
-    encryptString(value) {
+    async encryptString(value) {
       const nonce = crypto.randomBytes(SECRET_NONCE_BYTES);
       const cipher = crypto.createCipheriv("aes-256-gcm", readOrCreateKey(), nonce);
       const encrypted = Buffer.concat([
@@ -80,7 +80,7 @@ function createFileSecretStorage(dataDir: string): SecretStorageAdapter {
         encrypted,
       ]);
     },
-    decryptString(value) {
+    async decryptString(value) {
       if (
         value.length <
           SECRET_MAGIC.length + SECRET_NONCE_BYTES + SECRET_TAG_BYTES ||

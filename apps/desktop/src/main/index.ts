@@ -2,9 +2,6 @@ import { registerAssistantsIpc, unregisterAssistantsIpc, assistantWork } from "@
 import { shutdownUserDecisions } from "@mains/backend/modules/runs";
 import { createResourceLifecycle, type ResourceScope } from "@mains/backend/runtime/resource-lifecycle";
 import { shutdownRecordLifecycles } from "@mains/backend/runtime/record-lifecycle";
-if (process.platform === "win32") {
-  if (require("electron-squirrel-startup")) process.exit(0);
-}
 
 import { app, BrowserWindow, dialog, ipcMain, Menu, powerMonitor, shell } from "electron";
 
@@ -101,6 +98,8 @@ import {
 import { registerStatsIpc, unregisterStatsIpc } from "@mains/backend/modules/stats";
 import {
   createMainWindow,
+  enterInstalledAppHostMode,
+  getMainWindow,
   closeSplashWindow,
   openAboutWindow,
   registerWindowRequestIpc,
@@ -124,6 +123,10 @@ import {
   registerImageProxyHandler,
 } from "./modules/imageProxy/imageProxy.protocol";
 import { registerBrowserPreviewHandler } from "./modules/browser/browser-preview.protocol";
+import { registerHtmlAppsIpc, unregisterHtmlAppsIpc } from "./modules/html-apps/html-apps.ipc";
+import { htmlAppsService } from "./modules/html-apps/html-apps.service";
+import { createHtmlAppLaunches } from "./modules/html-apps/html-app-launches";
+import { HTML_APP_LAUNCH_SWITCH, HTML_APP_SHIM_SWITCH, installedHtmlAppId } from "../shared/html-apps";
 import {
   registerImageProxyIpc,
   unregisterImageProxyIpc,
@@ -807,6 +810,20 @@ function parseServeOptions(): {
 }
 
 const SERVE = parseServeOptions();
+const initialHtmlAppId = process.platform === "darwin" && !SERVE.serve && !SMOKE_TEST
+  ? installedHtmlAppId(app.commandLine.getSwitchValue(HTML_APP_LAUNCH_SWITCH))
+  : null;
+const launchedByHtmlAppShim = process.platform === "darwin" && !app.isPackaged && !SERVE.serve && !SMOKE_TEST &&
+  app.commandLine.hasSwitch(HTML_APP_SHIM_SWITCH);
+// Finder can start Electron outside the project directory. Development uses
+// the desktop package's working directory for its default SQLite database.
+if ((initialHtmlAppId || launchedByHtmlAppShim) && !app.isPackaged) process.chdir(app.getAppPath());
+const htmlAppLaunches = createHtmlAppLaunches(initialHtmlAppId, (id) => {
+  if (isShuttingDown) return;
+  void htmlAppsService.open(id).catch((error) => {
+    dialog.showErrorBox("Could not open installed app", error instanceof Error ? error.message : String(error));
+  });
+}, launchedByHtmlAppShim);
 
 /**
  * Initialize the application
@@ -924,6 +941,7 @@ async function initializeAppResources(scope: ResourceScope) {
     registerPulseIpc();
     registerPullRequestsIpc();
     registerBrowserIpc();
+    registerHtmlAppsIpc();
     registerBrowserChatWindowIpc();
     registerAppshotsIpc();
     registerKeyboardShortcutsIpc();
@@ -1194,34 +1212,35 @@ async function initializeAppResources(scope: ResourceScope) {
       }
     });
 
-    // Create main window (hidden until ready)
-    createMainWindow({
-      show: false,
-      // The renderer's early storage read permits this only for completed users.
-      showStartupSplash: !SMOKE_TEST,
-      onReadyToShow: (window) => {
-        if (SMOKE_TEST) {
-          void runPackageSmoke(window).then(() => finishPackageSmoke(), finishPackageSmoke);
-          return;
-        }
-        window.show();
+    if (htmlAppLaunches.shouldOpenMainWindow()) {
+      createMainWindow({
+        show: false,
+        // The renderer's early storage read permits this only for completed users.
+        showStartupSplash: !SMOKE_TEST,
+        onReadyToShow: (window) => {
+          if (SMOKE_TEST) {
+            void runPackageSmoke(window).then(() => finishPackageSmoke(), finishPackageSmoke);
+            return;
+          }
+          window.show();
 
-        // Warm the installed-app cache off the critical path so the workspace
-        // "Open with" submenu is already populated the first time it opens.
-        if (process.platform === "darwin" || process.platform === "win32") {
+          // Warm the installed-app cache off the critical path so the workspace
+          // "Open with" submenu is already populated the first time it opens.
+          if (process.platform === "darwin" || process.platform === "win32") {
+            setTimeout(() => {
+              void detectInstalledApps().catch((err) =>
+                console.warn("Installed-apps warmup failed:", err),
+              );
+            }, 1500);
+          }
+
+          // Check for updates after a short delay
           setTimeout(() => {
-            void detectInstalledApps().catch((err) =>
-              console.warn("Installed-apps warmup failed:", err),
-            );
-          }, 1500);
-        }
-
-        // Check for updates after a short delay
-        setTimeout(() => {
-          updatesService.checkForUpdates();
-        }, 3000);
-      },
-    });
+            updatesService.checkForUpdates();
+          }, 3000);
+        },
+      });
+    }
 
     await step(appshotsService.start());
 
@@ -1247,6 +1266,8 @@ function cleanupApp(): Promise<void> { return appLifecycle.close(); }
 async function cleanupAppResources() {
   try {
     console.log("Cleaning up application...");
+    unregisterHtmlAppsIpc();
+    htmlAppsService.closeWindows();
     await assistantWork.stop();
     await Promise.all([automationsService.stop(), pulseService.stop(), pullRequestWatchService.stop(), sshService.closeAllTunnels(), shutdownAtlasBookmarks(), appshotsService.stop(), keyboardShortcutsService.stop()]);
 
@@ -1346,19 +1367,30 @@ async function cleanupAppResources() {
 // Skip the single-instance lock in headless --serve mode so a backend can run
 // alongside a local GUI instance (e.g. for testing).
 if (!SERVE.serve && !SMOKE_TEST) {
-  const gotTheLock = app.requestSingleInstanceLock();
+  const gotTheLock = app.requestSingleInstanceLock({ htmlAppId: initialHtmlAppId, htmlAppShim: launchedByHtmlAppShim });
 
   if (!gotTheLock) {
     // Another instance is already running, quit this one
     app.quit();
   } else {
-    app.on("second-instance", () => {
-      // Someone tried to open a second instance — focus the existing window
-      const allWindows = BrowserWindow.getAllWindows();
+    app.on("second-instance", (_event, _argv, _cwd, data) => {
+      if (isShuttingDown) return;
+      const htmlAppId = process.platform === "darwin" && typeof data === "object" && data !== null && "htmlAppId" in data
+        ? installedHtmlAppId(data.htmlAppId)
+        : null;
+      if (htmlAppId) {
+        htmlAppLaunches.request(htmlAppId);
+        return;
+      }
+      if (process.platform === "darwin" && data && typeof data === "object" && "htmlAppShim" in data && data.htmlAppShim === true) return;
+      htmlAppLaunches.requestMainWindow();
+      const allWindows = BrowserWindow.getAllWindows().filter((window) => !htmlAppsService.ownsWindow(window));
       if (allWindows.length > 0) {
         const win = allWindows[0];
         if (win.isMinimized()) win.restore();
         win.focus();
+      } else if (appLifecycle.ready && !isShuttingDown) {
+        createMainWindow({ show: true });
       }
     });
   }
@@ -1380,12 +1412,29 @@ app.setAboutPanelOptions({
 registerImageProxyScheme();
 
 // App lifecycle events
-app.whenReady().then(initializeApp).catch((error) => { console.error("Application startup failed:", error); app.quit(); });
+app.whenReady().then(async () => {
+  if (!SERVE.serve && !SMOKE_TEST && !isShuttingDown && app.hasSingleInstanceLock()) {
+    const hasAppShims = htmlAppsService.startMacAppShims();
+    if (hasAppShims && !htmlAppLaunches.shouldOpenMainWindow()) enterInstalledAppHostMode();
+  }
+  await initializeApp();
+  if (SERVE.serve || SMOKE_TEST || isShuttingDown) return;
+  if (htmlAppLaunches.shouldOpenMainWindow() && !getMainWindow()) createMainWindow({ show: true });
+  htmlAppLaunches.start();
+  setImmediate(() => {
+    if (isShuttingDown) return;
+    try {
+      htmlAppsService.syncLaunchers();
+    } catch (error) {
+      console.warn("[html-apps] Could not refresh macOS launchers:", error);
+    }
+  });
+}).catch((error) => { console.error("Application startup failed:", error); app.quit(); });
 
 app.on("activate", () => {
   if (SERVE.serve || isShuttingDown || !appLifecycle.ready) return; // no window creation during teardown
   // On macOS it's common to re-create a window when dock icon is clicked
-  const allWindows = BrowserWindow.getAllWindows();
+  const allWindows = BrowserWindow.getAllWindows().filter((window) => !htmlAppsService.ownsWindow(window));
   if (allWindows.length === 0) {
     createMainWindow({ show: true });
   } else {
@@ -1428,7 +1477,7 @@ app.on("before-quit", async (event) => {
 
     if (response === 0) {
       // Save & Quit — notify renderer to flush, then quit
-      const win = BrowserWindow.getAllWindows()[0];
+      const win = getMainWindow();
       if (win && !win.isDestroyed()) {
         win.webContents.send(CHANNELS.app.flushAndQuit);
         // Give renderer time to save

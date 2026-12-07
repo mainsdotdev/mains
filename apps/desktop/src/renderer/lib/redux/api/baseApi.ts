@@ -98,6 +98,7 @@ export const baseApi = createApi({
     'WorkspaceGitStates',
     'Runs',
     'RunsRecent',
+    'ChatSections',
     'RunContext',
     'RunArtifacts',
     'RunOutputs',

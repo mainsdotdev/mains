@@ -2,7 +2,7 @@ import type { IssueWithEntity, SignalWithEntity } from "@/lib/redux/api";
 import type { ReviewTab } from "@/lib/redux/slices/workspaceSlice";
 import type { Run } from "../types";
 
-/** Matches tab strip order in `WorkspaceTabs`: editor → issues → signals → notes → review → runs → new-run. */
+/** Matches the leading tab in WorkspaceTabs, including pinned workspace chats. */
 export function isFirstWorkspaceTabActive(params: {
   selectedFile: unknown | null | undefined;
   activeTab: "editor" | string;
@@ -10,6 +10,7 @@ export function isFirstWorkspaceTabActive(params: {
   openSignalTabs: SignalWithEntity[];
   openNoteTabs: ReviewTab[];
   runs: Run[];
+  pinnedRunsFirst: boolean;
   showNewRunTab?: boolean;
   reviewTabOpen?: boolean;
 }): boolean {
@@ -20,10 +21,13 @@ export function isFirstWorkspaceTabActive(params: {
     openSignalTabs,
     openNoteTabs,
     runs,
+    pinnedRunsFirst,
     showNewRunTab,
     reviewTabOpen,
   } = params;
 
+  const pinnedRun = pinnedRunsFirst ? runs.find((run) => run.pinnedAt != null) : undefined;
+  if (pinnedRun) return activeTab === pinnedRun.id;
   if (selectedFile) {
     return activeTab === "editor";
   }

@@ -22,7 +22,7 @@ import { providersApi } from "@/lib/redux/api/providersApi";
 import { useAppDispatch } from "@/lib/redux/hooks";
 import type { RateLimitInfo } from "../../../../shared/adapter.types";
 import { StructuredOutputsModal } from "./structured-outputs-modal";
-import { CodexHomeCardSettings } from "./codex-home-card-settings";
+import { HomeCardSettings } from "./home-card-settings";
 import { CodexVoiceSettings } from "./codex-voice-settings";
 import type { CodexAdapterConfig } from "../../../../shared/adapter.types";
 import type { CodexMemorySetting } from "../../../../shared/adapter.types";
@@ -213,7 +213,7 @@ function CodexMemorySection({ providerEnabled }: { providerEnabled: boolean }) {
 
 export default function CodexSettings() {
   const { provider, isLoading, error, config, updateConfig, updating } =
-    useProviderSettings<CodexAdapterConfig>(PROVIDER_IDS.codex, "codex");
+    useProviderSettings<CodexAdapterConfig>(PROVIDER_IDS.codex);
   const permissions = useGetCodexPermissionsQuery({ id: PROVIDER_IDS.codex }, { skip: !provider?.isEnabled, refetchOnMountOrArgChange: true });
   const permissionValue = codexPermissionValue(config);
   const permissionOptions = codexPermissionOptions(permissions.currentData, !!permissions.error, permissionValue);
@@ -436,7 +436,7 @@ export default function CodexSettings() {
         onRetry={() => { void voices.refetch(); }}
       />
 
-      <CodexHomeCardSettings providerEnabled={provider?.isEnabled === true} />
+      <HomeCardSettings providerId={PROVIDER_IDS.codex} providerEnabled={provider?.isEnabled === true} />
 
       <CodexMemorySection providerEnabled={provider?.isEnabled === true} />
 

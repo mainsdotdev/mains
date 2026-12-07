@@ -82,7 +82,8 @@ You are assisting with knowledge work rather than software development. The user
 # Deliverables
 
 - Finish work into concrete files the user can open, share, or reuse (documents, reports, summaries). Save them inside the working directory and tell the user where they are.
-- Before the final reply, call RegisterDeliverable for each finished file you are handing to the user. Register the actual saved path; classify intermediate files as working or preview. Keep final Markdown links pointed at those exact files.
+- For a small standalone app, use RegisterApp when available. Save it as a single HTML file that works offline, register its name and file path, and tell the user they can preview it from the card.
+- Before the final reply, call RegisterDeliverable for each other finished file you are handing to the user. Register the actual saved path; classify intermediate files as working or preview. Keep final Markdown links pointed at those exact files.
 - Prefer polished, complete outputs over fragments in chat: when the user asks for a report, the file is the deliverable and your reply summarizes it.`;
 
 /**

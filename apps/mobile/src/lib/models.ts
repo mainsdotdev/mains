@@ -1,6 +1,6 @@
 import { codexPermissionValue, codexBuiltinSandboxMode } from "@mains/contracts/codex-permissions";
 import { EFFORT_LEVELS } from "@mains/contracts/runs";
-import type { ModelServiceTier } from "@mains/contracts/run-settings";
+import { DEFAULT_ANTIGRAVITY_PERMISSION_MODE, type ModelServiceTier } from "@mains/contracts/run-settings";
 
 /**
  * Model and effort helpers — the phone's half of the desktop's
@@ -77,6 +77,12 @@ const PERMISSION_MODES: Record<string, PermissionModeOption[]> = {
     { value: "agent", label: "Agent", shortLabel: "Agent", description: "Full autonomous agent mode" },
     { value: "plan", label: "Plan", shortLabel: "Plan", description: "Plan before executing" },
   ],
+  antigravity: [
+    { value: "default", label: "Ask permissions", shortLabel: "Ask", description: "Use Antigravity’s approval prompts" },
+    { value: "accept-edits", label: "Accept edits", shortLabel: "Accept edits", description: "Approve file edits in this workspace" },
+    { value: "auto", label: "Auto", shortLabel: "Auto", description: "Approve edits and safe commands" },
+    { value: "plan", label: "Plan", shortLabel: "Plan", description: "Plan before changing files" },
+  ],
   opencode: [
     { value: "build", label: "Build", shortLabel: "Build", description: "OpenCode's default coding agent" },
     { value: "plan", label: "Plan", shortLabel: "Plan", description: "Plan before changing files" },
@@ -90,6 +96,7 @@ const PERMISSION_DEFAULTS: Record<string, string> = {
   codex: "workspace-write",
   cursor: "agent",
   opencode: "build",
+  antigravity: DEFAULT_ANTIGRAVITY_PERMISSION_MODE,
 };
 
 /** The config key a provider keeps its permission / sandbox mode under. */
@@ -99,6 +106,7 @@ const PERMISSION_KEYS: Record<string, string> = {
   codex: "sandboxMode",
   cursor: "mode",
   opencode: "agent",
+  antigravity: "mode",
 };
 
 export function permissionModesFor(providerId: string): PermissionModeOption[] {

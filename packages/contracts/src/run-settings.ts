@@ -1,6 +1,10 @@
 import { CLAUDE_PERMISSION_MODE_IDS, DEFAULT_CLAUDE_PERMISSION_MODE } from "./claude-permission-modes";
 import { PROVIDER_IDS, type ProviderId } from "./provider-ids";
 
+export const ANTIGRAVITY_PERMISSION_MODE_IDS = ["default", "accept-edits", "auto", "plan"] as const;
+export type AntigravityPermissionMode = (typeof ANTIGRAVITY_PERMISSION_MODE_IDS)[number];
+export const DEFAULT_ANTIGRAVITY_PERMISSION_MODE = "auto" satisfies AntigravityPermissionMode;
+
 /**
  * The permission / sandbox mode each provider accepts, and the config key it
  * lives under. Ids only — labels are a renderer concern
@@ -13,6 +17,7 @@ export const PERMISSION_MODE_IDS: Record<ProviderId, readonly string[]> = {
   [PROVIDER_IDS.codex]: ["read-only", "workspace-write", "danger-full-access"],
   [PROVIDER_IDS.cursor]: ["ask", "agent", "plan"],
   [PROVIDER_IDS.opencode]: ["build", "plan"],
+  [PROVIDER_IDS.antigravity]: ANTIGRAVITY_PERMISSION_MODE_IDS,
 };
 
 export const PERMISSION_CONFIG_KEY: Record<ProviderId, string> = {
@@ -21,6 +26,7 @@ export const PERMISSION_CONFIG_KEY: Record<ProviderId, string> = {
   [PROVIDER_IDS.codex]: "sandboxMode",
   [PROVIDER_IDS.cursor]: "mode",
   [PROVIDER_IDS.opencode]: "agent",
+  [PROVIDER_IDS.antigravity]: "mode",
 };
 
 export function permissionModeIdsFor(providerId: string): readonly string[] {
@@ -102,6 +108,7 @@ export function snapshotRunSettingConfig(providerId: string, config: Record<stri
     [PROVIDER_IDS.codex]: "workspace-write",
     [PROVIDER_IDS.cursor]: "agent",
     [PROVIDER_IDS.opencode]: "build",
+    [PROVIDER_IDS.antigravity]: DEFAULT_ANTIGRAVITY_PERMISSION_MODE,
   };
   const permissionKey = permissionConfigKeyFor(providerId);
   const coupledThinking = providerId === PROVIDER_IDS.codex || providerId === PROVIDER_IDS.copilot;

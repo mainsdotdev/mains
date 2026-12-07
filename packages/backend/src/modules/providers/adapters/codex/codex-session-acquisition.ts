@@ -28,6 +28,9 @@ import type {
 } from "./codex-run-coordinator";
 import type { CodexSubAgentRunMeta } from "./codex-event-mapper";
 import { readCodexPermissions, validateCodexPermissions } from "./codex-permissions";
+import { assertCodexMateMcpScope, codexMateMcpConfig, resumeCodexThreadWithMcpScope } from "./codex-mate-mcp";
+import type { CodexMatePluginCatalog } from "./codex-mate-plugins";
+import type { AssistantIntegrationId } from "@mains/contracts/assistants";
 import { formatCodexError } from "./codex-event-mapper";
 
 export const CODEX_ARCHIVED_CHAT_MESSAGE =
@@ -54,6 +57,7 @@ type CodexTurnStartParams = CodexAppServerParams<"turn/start">;
 interface CodexSessionAcquisitionOptions {
   config: CodexAdapterConfig;
   ensureServer: (cwd?: string) => Promise<CodexAppServer>;
+  readMatePlugins?: (server: CodexAppServer, ids: readonly AssistantIntegrationId[]) => Promise<CodexMatePluginCatalog>;
   runCoordinator: CodexRunCoordinator;
   findPersistedSession: (
     runId: string,
@@ -331,7 +335,8 @@ export function createCodexSessionAcquisition(
    * each call site — create, resume, and fork all need it, and three copies is
    * how `sandbox` ended up re-derived after every spread.
    */
-  async function threadSettingsFor(overrides: Record<string, unknown> = {}, cwd?: string, mode?: string, mateApprovalMode?: WorkRunRequest["mateApprovalMode"]) {
+  async function threadSettingsFor(overrides: Record<string, unknown> = {}, cwd?: string, mode?: string,
+    mateApprovalMode?: WorkRunRequest["mateApprovalMode"], mateMcpServers?: readonly string[], mateIntegrations?: WorkRunRequest["mateIntegrations"]) {
     const sandboxMode =
       typeof overrides.sandboxMode === "string"
         ? (overrides.sandboxMode as CodexAdapterConfig["sandboxMode"])
@@ -341,18 +346,21 @@ export function createCodexSessionAcquisition(
       : config.additionalDirectories ?? [];
     let permissionProfile = typeof overrides.permissionProfile === "string" ? overrides.permissionProfile : config.permissionProfile ?? "";
     const approvalPolicy = mateApprovalMode ?? config.approvalMode ?? "on-request";
-    const catalog = await readCodexPermissions(await ensureServer(cwd), cwd);
+    const server = await ensureServer(cwd);
+    const catalog = await readCodexPermissions(server, cwd);
     if (mode === "chat") permissionProfile = catalog.profiles.some((profile) => profile.id === ":read-only" && profile.allowed) ? ":read-only" : "";
     const sandbox = mode === "chat" ? "read-only" : mapSandboxMode(sandboxMode);
     validateCodexPermissions(catalog, { sandboxMode: sandbox, permissionProfile }, approvalPolicy);
     if (permissionProfile && additionalDirectories.length) throw new Error("Named permission profiles control writable directories. Remove additional directory overrides or choose a legacy sandbox mode.");
+    const nativeConfig = permissionProfile ? { model_reasoning_summary: "auto" } : buildCodexConfigOverrides(
+      config.networkAccessEnabled !== false,
+      additionalDirectories,
+    );
+    const plugins = mateIntegrations?.length ? await options.readMatePlugins?.(server, mateIntegrations) : undefined;
     return {
       approvalPolicy,
       ...(permissionProfile ? { permissions: permissionProfile } : { sandbox }),
-      config: permissionProfile ? { model_reasoning_summary: "auto" } : buildCodexConfigOverrides(
-        config.networkAccessEnabled !== false,
-        additionalDirectories,
-      ),
+      config: { ...nativeConfig, ...(mateMcpServers && await codexMateMcpConfig(server, mateMcpServers, cwd, plugins)) },
     };
   }
 
@@ -409,7 +417,7 @@ export function createCodexSessionAcquisition(
       request.configSnapshot ?? {}
     ) as Record<string, unknown>;
     const toggles = runTogglesFor(overrides);
-    const settings = await threadSettingsFor(overrides, request.execution.cwd, request.mode, request.mateApprovalMode);
+    const settings = await threadSettingsFor(overrides, request.execution.cwd, request.mode, request.mateApprovalMode, request.mateMcpServers, request.mateIntegrations);
     const threadStartParams: CodexThreadStartParams = {
       cwd: request.execution.cwd,
       ...settings,
@@ -428,6 +436,7 @@ export function createCodexSessionAcquisition(
     model = resolveSessionModel(model, threadResult.model, "thread/start");
     const threadId = threadResult.thread.id;
     if (threadId) {
+      await assertCodexMateMcpScope(server, threadId, settings.config);
       runCoordinator.attachThread(runId, threadId);
     }
 
@@ -498,9 +507,9 @@ export function createCodexSessionAcquisition(
     const resumeOverrides = (
       request.configSnapshot ?? {}
     ) as Record<string, unknown>;
-    const settings = await threadSettingsFor(resumeOverrides, request.execution.cwd, request.mode, request.mateApprovalMode);
+    const settings = await threadSettingsFor(resumeOverrides, request.execution.cwd, request.mode, request.mateApprovalMode, request.mateMcpServers, request.mateIntegrations);
     try {
-      const resumeResult = await server.sendRequest("thread/resume", {
+      const resumeResult = await resumeCodexThreadWithMcpScope(server, {
         threadId,
         excludeTurns: true,
         cwd: request.execution.cwd,
@@ -542,6 +551,7 @@ export function createCodexSessionAcquisition(
       threadId = threadResult.thread.id;
       runCoordinator.attachThread(runId, threadId);
     }
+    await assertCodexMateMcpScope(server, threadId, settings.config);
 
     const persistedSubAgents =
       !runCoordinator.hasSessionSubAgentState(runId) && findPersistedSubAgents
@@ -636,7 +646,7 @@ export function createCodexSessionAcquisition(
     const forkOverrides = (
       request.configSnapshot ?? {}
     ) as Record<string, unknown>;
-    const settings = await threadSettingsFor(forkOverrides, request.execution.cwd, request.mode, request.mateApprovalMode);
+    const settings = await threadSettingsFor(forkOverrides, request.execution.cwd, request.mode, request.mateApprovalMode, request.mateMcpServers, request.mateIntegrations);
     const forkResult = await server.sendRequest("thread/fork", {
       threadId: sourceThreadId,
       excludeTurns: true,
@@ -647,6 +657,7 @@ export function createCodexSessionAcquisition(
     });
     model = resolveSessionModel(model, forkResult.model, "thread/fork");
     const forkedThreadId = forkResult.thread.id;
+    await assertCodexMateMcpScope(server, forkedThreadId, settings.config);
     runCoordinator.attachThread(runId, forkedThreadId);
     const forkToggles = runTogglesFor(forkOverrides);
     await establishGoal(
@@ -784,35 +795,39 @@ export function createCodexSessionAcquisition(
       await bridge?.start();
       let model = await effectiveModel(request.model);
       const overrides = request.configSnapshot ?? {};
-      const settings = await threadSettingsFor(overrides, request.execution.cwd, request.mode, request.mateApprovalMode);
+      const settings = await threadSettingsFor(overrides, request.execution.cwd, request.mode, request.mateApprovalMode, request.mateMcpServers, request.mateIntegrations);
       const turn = turnSettingsFor(overrides);
+      const voiceServer = bridge ? {
+        command: bridge.mcpConfig.command, args: bridge.mcpConfig.args,
+        env: Object.fromEntries(bridge.mcpConfig.env.map(({ name, value }) => [name, value])),
+        enabled: true, startup_timeout_sec: 10, tool_timeout_sec: 60,
+        // The voice tools use the owning run's Mains services.
+        default_tools_approval_mode: "approve",
+      } : undefined;
       const params = {
         cwd: request.execution.cwd, ...settings,
         config: { ...settings.config,
           ...(turn.effort ? { model_reasoning_effort: turn.effort } : {}),
           ...(turn.serviceTier ? { service_tier: turn.serviceTier } : {}),
-          ...(bridge ? { "mcp_servers.mains_voice": {
-            command: bridge.mcpConfig.command, args: bridge.mcpConfig.args,
-            env: Object.fromEntries(bridge.mcpConfig.env.map(({ name, value }) => [name, value])),
-            enabled: true, startup_timeout_sec: 10, tool_timeout_sec: 60,
-            // These session-local tools call Mains' own scoped run services.
-            // Worker permissions and other MCP servers keep their native policies.
-            default_tools_approval_mode: "approve",
-          } } : {}),
+          ...(voiceServer && (request.mateMcpServers
+            ? { mcp_servers: { ...settings.config.mcp_servers, mains_voice: voiceServer } }
+            : { "mcp_servers.mains_voice": voiceServer })),
         },
         ...(model ? { model } : {}),
         ...buildDeveloperInstructionsParam(request.extraInstructions),
       };
       if (threadId) {
         try {
-          const resumed = await server.sendRequest("thread/resume", { threadId, excludeTurns: true, ...params });
+          const resumed = await resumeCodexThreadWithMcpScope(server, { threadId, excludeTurns: true, ...params });
           model = resolveSessionModel(model, resumed.model, "thread/resume");
         } catch (error) { throw normalizeCodexResumeError(error); }
+        await assertCodexMateMcpScope(server, threadId, params.config);
       } else {
         const started = await server.sendRequest("thread/start", { ...params, dynamicTools: toCodexDynamicTools(request.mode, !!request.configSnapshot?.assistantId) });
         model = resolveSessionModel(model, started.model, "thread/start");
         threadId = started.thread.id;
         if (!threadId) throw new Error("Codex did not create a conversation for voice chat.");
+        await assertCodexMateMcpScope(server, threadId, params.config);
         await persistSession(request.runId, threadId);
       }
       runCoordinator.attachThread(request.runId, threadId);

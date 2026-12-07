@@ -3,6 +3,8 @@ import { eq } from "drizzle-orm";
 import { createTestDb } from "../../../test/setup-db";
 import { appSettings } from "../../db/schema";
 import { clearHandlers, registerHandler } from "../../ipc-kit";
+import { CHANNELS } from "@mains/contracts/channels";
+import { MANAGED_CLAUDE_HOME_CARDS_CAPABILITY } from "@mains/contracts/mobile-home-cards";
 import { WS_PROTOCOL_VERSION } from "@mains/contracts/ws-protocol";
 import { PENDING_COMMAND_RESULT } from "../../ipc-kit/command-delivery";
 import type { DatabaseInstance } from "../../db/types";
@@ -119,12 +121,36 @@ describe("backendService", () => {
       expect(descriptor.capabilities).toEqual([]);
     });
 
+    it("advertises Claude Home Cards to desktop when settings are reachable and to phones with the full feed", async () => {
+      const { getHomeCardSettings, listHomeCardSources, setHomeCardSettings, homeCardFeed, setHomeCardDone, homeCardDoneStatus } = CHANNELS.backend;
+      registerHandler(getHomeCardSettings, async () => ok(null));
+      registerHandler(listHomeCardSources, async () => ok([]));
+      expect((await backendService.describe()).capabilities).not.toContain(MANAGED_CLAUDE_HOME_CARDS_CAPABILITY);
+      registerHandler(setHomeCardSettings, async () => ok(null));
+      expect((await backendService.describe()).capabilities).toContain(MANAGED_CLAUDE_HOME_CARDS_CAPABILITY);
+      expect((await backendService.describe({ pairedDevice: true })).capabilities).not.toContain(MANAGED_CLAUDE_HOME_CARDS_CAPABILITY);
+
+      for (const channel of [homeCardFeed, setHomeCardDone, homeCardDoneStatus]) registerHandler(channel, async () => ok(null));
+      expect((await backendService.describe({ pairedDevice: true })).capabilities).toContain(MANAGED_CLAUDE_HOME_CARDS_CAPABILITY);
+    });
+
     it("advertises the mobile goal summary when the reader is registered", async () => {
       registerHandler("providers:getMobileGoalSummary", async () => ok(null));
       expect((await backendService.describe({ pairedDevice: true })).capabilities).toContain("mobileGoalSummary");
       expect((await backendService.describe({ pairedDevice: true })).capabilities).not.toContain("mobileGoalControls");
       registerHandler("providers:changeMobileGoal", async () => ok({ applied: true }));
       expect((await backendService.describe({ pairedDevice: true })).capabilities).toContain("mobileGoalControls");
+    });
+
+    it("advertises mobile provider settings with a read and a receipt-backed style command", async () => {
+      const { getMobileSettings, setMobileClaudeOutputStyle, getAccountInfo, updateCli } = CHANNELS.providers;
+      registerHandler(getMobileSettings, async () => ok(null));
+      expect((await backendService.describe({ pairedDevice: true })).capabilities).not.toContain("mobileProviderSettings");
+      registerHandler(setMobileClaudeOutputStyle, async () => ok(null));
+      expect((await backendService.describe({ pairedDevice: true })).capabilities).toContain("mobileProviderSettings");
+      expect(PAIRED_DEVICE_CHANNELS.has(getMobileSettings)).toBe(true);
+      expect(PAIRED_DEVICE_CHANNELS.has(getAccountInfo)).toBe(false);
+      expect(PAIRED_DEVICE_COMMANDS.has(updateCli)).toBe(false);
     });
 
     it("shows a paired device only the namespaces it may reach", async () => {
@@ -207,6 +233,7 @@ describe("backendService", () => {
         "backend:setHomeCardDone",
         "backend:setHomeCardSettings",
         "providers:changeMobileGoal",
+        "providers:setMobileClaudeOutputStyle",
         "providers:updateRunSettings",
         "runs:abort",
         "runs:answerAsyncQuestions",
@@ -523,6 +550,7 @@ describe("PAIRED_DEVICE_EVENTS", () => {
     expect([...PAIRED_DEVICE_EVENTS].sort()).toEqual([
       "assistants:changed",
       "atlas:changed",
+      "backend:claudeHomeCardsChanged",
       "backend:homeCardsChanged",
       "providers:mobileGoalChanged",
       "providers:modelsUpdated",

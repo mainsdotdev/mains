@@ -25,7 +25,7 @@ async function node(hub: Hub, id: string, extra: Partial<BridgeEngineOptions> = 
   sqlite.exec(`INSERT INTO accounts(id) VALUES('default'); INSERT INTO app_settings(id,account_id,backend_id) VALUES('default','default','${id}');
     INSERT INTO providers(id,kind,display_name) VALUES('claude_code','agent_runtime','Claude');`);
   const transport = extra.transport ?? hub.connect(id);
-  const engine = createBridgeEngine({ sqlite, backendId: id, recordKey: key, transport, experimentalAtlas: true, ...extra, codec: hub.codec(id, extra.codec ?? bridgeTestCodec) });
+  const engine = createBridgeEngine({ sqlite, backendId: id, recordKey: key, transport, experimentalAtlas: true, ...extra, codec: hub.codec(id, extra.codec) });
   await engine.bootstrap();
   return { sqlite, engine, id, hub, transport };
 }

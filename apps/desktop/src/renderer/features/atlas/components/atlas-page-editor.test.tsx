@@ -42,7 +42,7 @@ vi.mock("@/lib/redux/api/atlasApi", () => ({
 }));
 vi.mock("@/lib/transport", () => ({ getTransport: () => mocks.transport, appApi: {} }));
 vi.mock("@/hooks/use-copy-to-clipboard", () => ({ useCopyToClipboard: () => ({ copy: mocks.copy }) }));
-vi.mock("../lib/download", () => ({ downloadAtlasText: mocks.download }));
+vi.mock("@/lib/download-text", () => ({ downloadText: mocks.download }));
 vi.mock("./atlas-page-header", () => ({ AtlasPageHeader: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock("./atlas-page-chat", () => ({ AtlasPageChat: ({ beforeSend }: { beforeSend: () => Promise<boolean> }) => {
   mocks.beforeSend = beforeSend;
@@ -116,7 +116,7 @@ describe("Atlas Page menu actions", () => {
       await ref.current!.performAction({ type: "export", format: "json" });
     });
     expect(mocks.copy).toHaveBeenCalledWith("# Draft title\n\nExisting content");
-    expect(mocks.download).toHaveBeenCalledWith("Draft title.md", "Existing content");
+    expect(mocks.download).toHaveBeenCalledWith("Draft title.md", "Existing content", "text/markdown");
     expect(mocks.download).toHaveBeenCalledWith("Draft title.json", JSON.stringify(mocks.editor.document, null, 2), "application/json");
     expect(mocks.save).not.toHaveBeenCalled();
   });

@@ -106,7 +106,7 @@ describe("Bridge file transfer ownership", () => {
     const ref = await publishing;
     expect(ref.name).toBe("output.txt");
     const resolving = b.blobs.resolve(ref);
-    ref.blobId = "a".repeat(43); ref.name = "changed.pdf"; ref.size = 0;
+    ref.blobId = "a".repeat(48); ref.name = "changed.pdf"; ref.size = 0;
     const file = await resolving;
     expect(file.endsWith(".txt")).toBe(true);
     expect(await fs.readFile(file)).toEqual(Buffer.from("original"));

@@ -282,16 +282,21 @@ describe("pull request editor", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   });
 
-  it("pairs the panel form and modal in both directions when view transitions are available", async () => {
+  it("waits for the native browser before expanding and keeps it hidden through collapse", async () => {
     const user = userEvent.setup();
     const onEditorOpenChange = vi.fn();
     const onEditorTransitionEnd = vi.fn();
+    let browserReady!: () => void;
+    const suppression = new Promise<void>((resolve) => { browserReady = resolve; });
+    const setSuppressed = vi.fn((_lease: string, suppressed: boolean) =>
+      suppressed ? suppression : Promise.resolve(),
+    );
+    vi.stubGlobal("api", { browser: { onOverlayFrame: vi.fn(), setSuppressed } });
+
+    const finishTransitions: Array<() => void> = [];
     const startViewTransition = vi.fn((update: () => void) => {
-      update();
-      return {
-        finished: Promise.resolve(),
-        skipTransition: vi.fn(),
-      } as unknown as ViewTransition;
+      const animation = new Promise<void>((resolve) => { finishTransitions.push(resolve); });
+      return { finished: Promise.resolve().then(update).then(() => animation), skipTransition: vi.fn() };
     });
     Object.defineProperty(document, "startViewTransition", {
       configurable: true,
@@ -319,13 +324,26 @@ describe("pull request editor", () => {
     );
 
     await user.click(screen.getByRole("button", { name: "Expand PR view" }));
+    expect(setSuppressed).toHaveBeenCalledExactlyOnceWith(expect.any(String), true);
+    expect(startViewTransition).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await act(async () => browserReady());
     expect(startViewTransition).toHaveBeenCalledTimes(1);
     expect(onEditorOpenChange).toHaveBeenLastCalledWith(true, true);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.style.viewTransitionName).toBe("pr-editor");
+    await act(async () => finishTransitions[0]());
 
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Minimize PR view" }));
+    await user.click(within(dialog).getByRole("button", { name: "Minimize PR view" }));
     expect(startViewTransition).toHaveBeenCalledTimes(2);
     expect(onEditorOpenChange).toHaveBeenLastCalledWith(false, true);
-    await waitFor(() => expect(onEditorTransitionEnd).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(setSuppressed).toHaveBeenCalledTimes(1);
+
+    await act(async () => finishTransitions[1]());
+    expect(onEditorTransitionEnd).toHaveBeenCalledTimes(2);
+    expect(setSuppressed).toHaveBeenLastCalledWith(setSuppressed.mock.calls[0][0], false);
   });
 
   it("restores the panel if git status makes the PR unavailable", async () => {

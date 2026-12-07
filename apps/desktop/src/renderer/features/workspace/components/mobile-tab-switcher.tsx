@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Button, DropdownWrapper, Text } from "@/components/ui";
-import { ArrowUp, Check, Close, Plus } from "@/components/ui/icons";
+import { ArrowUp, Check, Close, Pin, PinFilled, Plus } from "@/components/ui/icons";
 import { useClickOutside } from "@/hooks/use-click-outside";
 
 export interface MobileTab {
@@ -10,6 +10,8 @@ export interface MobileTab {
   icon: ReactNode;
   group: "Editor" | "Issues" | "Signals" | "Notes" | "Review" | "Runs";
   onSelect: () => void;
+  isPinned?: boolean;
+  onTogglePin?: () => void;
   onClose?: (e: React.MouseEvent) => void;
 }
 
@@ -107,6 +109,12 @@ export function MobileTabSwitcher({
                         <span className="flex-1 truncate text-left">{t.label}</span>
                         {isActive && <Check className="size-3.5 shrink-0" />}
                       </Button>
+                      {t.onTogglePin && (
+                        <Button type="button" role="menuitem" variant="icon" iconSize="xs"
+                          aria-label={t.isPinned ? "Unpin chat" : "Pin chat"} onClick={t.onTogglePin}>
+                          {t.isPinned ? <PinFilled /> : <Pin />}
+                        </Button>
+                      )}
                       {t.onClose && (
                         <Button
                           variant="icon" iconSize="xs"

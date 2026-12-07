@@ -104,9 +104,9 @@ struct VoiceAppearancePreview: View {
     func loadSnapshot(backendID: String, deviceID: String) async -> CachedSnapshot? { nil }
     func saveSnapshot(_ snapshot: CachedSnapshot, deviceID: String, history: CachedHistoryChange?) {}
     func removeSnapshot() {}
-    func hasConsent(backendID: String, providerID: String) -> Bool { false }
-    func grantConsent(backendID: String, providerID: String) {}
-    func revokeConsent(backendID: String, providerID: String) {}
+    func hasConsent(backendID: String, providerID: String, scope: AIDataConsentScope) -> Bool { false }
+    func grantConsent(backendID: String, providerID: String, scope: AIDataConsentScope) {}
+    func revokeConsent(backendID: String, providerID: String, scope: AIDataConsentScope) {}
     func revokeAllConsents(backendID: String) {}
 }
 #endif

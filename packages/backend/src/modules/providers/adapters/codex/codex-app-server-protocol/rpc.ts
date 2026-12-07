@@ -122,6 +122,8 @@ export interface CodexAppServerRpc {
     { config: {
       features?: { memories?: boolean } | null;
       memories?: { disable_on_external_context?: boolean } | null;
+      mcp_servers?: NonNullable<ThreadStartParams["config"]> | null;
+      apps?: NonNullable<ThreadStartParams["config"]> | null;
     } }
   >;
   "memory/reset": RpcMethod<undefined, Record<string, never>>;

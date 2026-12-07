@@ -122,9 +122,9 @@ export function RunHandoffDialog({ sourceRunId, onClose }: { sourceRunId: string
   };
 
   return (
-    <Modal isOpen onClose={close} closeOnEscape={!isSending} closeOnBackdrop={!isSending} className="w-full max-w-[620px]">
+    <Modal isOpen onClose={close} closeOnEscape={!isSending} closeOnBackdrop={!isSending} className="w-full max-w-155">
       <ModalHeader onClose={close}>
-        <Heading3 size="base">Continue with another agent</Heading3>
+        <Heading3 size="base">Handoff</Heading3>
       </ModalHeader>
       <div className="min-h-0 space-y-4 overflow-y-auto px-6 pb-4">
         {previewError ? (

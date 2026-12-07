@@ -10,7 +10,10 @@ const native = vi.hoisted(() => ({
   macWindowChrome: true,
   listeners: new Set<(fullscreen: boolean) => void>(),
 }));
-vi.mock("@/lib/platform", () => ({ useCapabilities: () => ({ windowChrome: true, macWindowChrome: native.macWindowChrome }) }));
+vi.mock("@/lib/platform", () => ({
+  useCapabilities: () => ({ windowChrome: true, macWindowChrome: native.macWindowChrome }),
+  useIsMobile: () => false,
+}));
 vi.mock("@/providers/keyboard-shortcuts-provider", () => ({ useKeyboardShortcutBinding: () => null }));
 vi.mock("@/components/ui", () => ({ Button: ({ children, onClick, "aria-label": label }: {
   children: ReactNode; onClick: () => void; "aria-label": string;
@@ -33,10 +36,13 @@ function Shell() {
   return <><SidebarToggleButton isOpen onClick={() => {}} />
     <MainContent sidebarCollapsed marginLeft="4rem" marginRight="0"><div>Content</div></MainContent></>;
 }
-function expectPosition(fullscreen: boolean) {
+function expectPosition(trafficLightsVisible: boolean, headerInset: string) {
   const toggle = screen.getByRole("button", { name: "Close sidebar" }).parentElement!.parentElement!;
-  expect(toggle.style.left).toBe(fullscreen ? "0.75rem" : "5.25rem");
-  expect(screen.getByRole("main").style.getPropertyValue("--shell-header-inset-left")).toBe(fullscreen ? "3rem" : "4.5rem");
+  expect(toggle.style.left).toBe(trafficLightsVisible ? "5.25rem" : "0.75rem");
+  expect(toggle.style.top).toBe(trafficLightsVisible
+    ? "calc(25px - var(--shell-header-height) / 2 + env(safe-area-inset-top))"
+    : "calc(var(--shell-header-top) + env(safe-area-inset-top))");
+  expect(screen.getByRole("main").style.getPropertyValue("--shell-header-inset-left")).toBe(headerInset);
 }
 function changeFullscreen(value: boolean) {
   native.fullscreen = value;
@@ -48,31 +54,31 @@ describe("native fullscreen titlebar placement", () => {
     native.macWindowChrome = false;
     render(<Shell />);
     await act(async () => {});
-    expectPosition(true);
+    expectPosition(false, "3rem");
   });
   it("clears the traffic-light gap when mounting inside an already fullscreen window", async () => {
     native.fullscreen = true;
     render(<Shell />);
-    await waitFor(() => expectPosition(true));
+    await waitFor(() => expectPosition(false, "0.75rem"));
   });
 
   it("retains fullscreen placement after the shell remounts without another native event", async () => {
     const view = render(<Shell />);
     act(() => changeFullscreen(true));
-    expectPosition(true);
+    expectPosition(false, "0.75rem");
     view.unmount();
     expect(native.listeners.size).toBe(0);
     render(<Shell />);
-    await waitFor(() => expectPosition(true));
+    await waitFor(() => expectPosition(false, "0.75rem"));
   });
 
   it("tracks repeated enter and leave events for the toggle and collapsed header together", async () => {
     render(<Shell />);
     await act(async () => {});
-    expectPosition(false);
+    expectPosition(true, "4.5rem");
     for (const fullscreen of [true, false, true, false]) {
       act(() => changeFullscreen(fullscreen));
-      expectPosition(fullscreen);
+      expectPosition(!fullscreen, fullscreen ? "0.75rem" : "4.5rem");
     }
   });
 

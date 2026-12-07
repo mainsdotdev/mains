@@ -1,0 +1,484 @@
+import { EventEmitter } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough, Writable } from "node:stream";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { WorkRunEvent, WorkRunRequest } from "../../../../../shared/adapter.types";
+import { createAntigravityDriver } from "./antigravity.driver";
+
+const mocks = vi.hoisted(() => ({
+  execFile: vi.fn(),
+  spawn: vi.fn(),
+  run: vi.fn(),
+  input: vi.fn(),
+  approval: vi.fn().mockResolvedValue({ approved: true }),
+}));
+
+vi.mock("node:child_process", async (original) => ({
+  ...(await original<typeof import("node:child_process")>()),
+  execFile: mocks.execFile,
+}));
+vi.mock("../provider-process", () => ({
+  spawnProvider: mocks.spawn,
+  killProviderProcess: (child: { close(): void }) => child.close(),
+}));
+vi.mock("../../../runs/runs.repo", () => ({ runsRepo: { findRunById: mocks.run, findInputArtifact: mocks.input } }));
+vi.mock("../../../runs/user-input-broker", () => ({ requestToolApproval: mocks.approval }));
+vi.mock("../mains-mcp-server", () => ({
+  MainsMcpStdioServer: class {
+    mcpConfig = { name: "mains", command: "node", args: [], env: [] };
+    async start() {}
+    async stop() {}
+    setEventHandler() {}
+  },
+}));
+
+type Rpc = {
+  id?: string | number;
+  method?: string;
+  params?: Record<string, unknown>;
+  result?: unknown;
+};
+
+function configOptions(model: string, mode: string, permissionModes: readonly string[]) {
+  return [
+    {
+      id: "model",
+      category: "model",
+      currentValue: model,
+      options: [{ name: "Gemini", options: [
+        { name: "Gemini 4 Hydrogen", value: "hydrogen" },
+        { name: "Gemini 4 Carbon", value: "carbon" },
+      ] }],
+    },
+    {
+      id: "thinking",
+      category: "thought_level",
+      currentValue: "medium",
+      options: (model === "hydrogen" ? ["low", "medium", "high", "xhigh"] : ["medium", "high"])
+        .map((value) => ({ value })),
+    },
+    {
+      id: "mode",
+      category: "mode",
+      currentValue: mode,
+      options: permissionModes.map((value) => ({ value })),
+    },
+  ];
+}
+
+class FakeAgy extends EventEmitter {
+  stdout = new PassThrough();
+  stderr = new PassThrough();
+  exitCode: number | null = null;
+  requests: Rpc[] = [];
+  sessionId = "native-session";
+  prompt?: Rpc;
+  private model = "hydrogen";
+  private mode = "default";
+
+  constructor(
+    private readonly permissionModes: readonly string[],
+    private readonly acceptsImages: boolean,
+    private readonly manualPrompts: boolean,
+  ) { super(); }
+
+  stdin = new Writable({
+    write: (chunk, _encoding, done) => {
+      const request = JSON.parse(chunk.toString()) as Rpc;
+      this.requests.push(request);
+      queueMicrotask(() => this.handle(request));
+      done();
+    },
+  });
+
+  close() {
+    if (this.exitCode === null) {
+      this.exitCode = 0;
+      this.emit("close", 0, null);
+    }
+  }
+
+  private send(message: Rpc) {
+    if (this.exitCode === null) this.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
+  }
+
+  chunk(text: string) {
+    this.send({ method: "session/update", params: {
+      sessionId: this.sessionId,
+      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+    } });
+  }
+
+  finishPrompt(request: Rpc) {
+    this.send({ id: request.id, result: { stopReason: "end_turn" } });
+  }
+
+  requestForm(schema: Record<string, unknown>) {
+    this.send({ id: "question-form", method: "elicitation/create", params: {
+      sessionId: this.sessionId, toolCallId: "ask-question", mode: "form",
+      message: "The agent has 2 questions.", requestedSchema: schema,
+    } });
+  }
+
+  private handle(request: Rpc) {
+    switch (request.method) {
+      case "initialize":
+        this.send({ id: request.id, result: {
+          protocolVersion: 2,
+          agentInfo: { name: "antigravity-acp", version: "1.5.22" },
+          agentCapabilities: { sessionCapabilities: { resume: {}, delete: {} }, promptCapabilities: { image: this.acceptsImages } },
+        } });
+        break;
+      case "session/new":
+      case "session/resume":
+        this.send({ id: request.id, result: { sessionId: this.sessionId, configOptions: configOptions(this.model, this.mode, this.permissionModes) } });
+        break;
+      case "session/set_config_option":
+        if (request.params?.configId === "model") this.model = String(request.params.value);
+        if (request.params?.configId === "mode") this.mode = String(request.params.value);
+        this.send({ id: request.id, result: { configOptions: configOptions(this.model, this.mode, this.permissionModes) } });
+        break;
+      case "session/prompt":
+        this.prompt = request;
+        if (this.manualPrompts) break;
+        this.send({ id: "permission", method: "session/request_permission", params: {
+          sessionId: this.sessionId,
+          toolCall: { title: "Edit worktree file", rawInput: { path: "sample.txt" } },
+          options: [{ kind: "allow_once", optionId: "allow-once-from-agy" }, { kind: "reject_once", optionId: "no" }],
+        } });
+        break;
+      default:
+        if (request.id === "permission") {
+          this.chunk("File updated.");
+          if (this.prompt) this.finishPrompt(this.prompt);
+        } else if (request.method && request.id !== undefined) {
+          this.send({ id: request.id, result: {} });
+        }
+    }
+  }
+}
+
+describe("Antigravity ACP Code provider", () => {
+  const children: FakeAgy[] = [];
+  let permissionModes: readonly string[];
+  let acceptsImages: boolean;
+  let manualPrompts: boolean;
+  beforeEach(() => {
+    children.length = 0;
+    permissionModes = ["default", "accept-edits", "auto", "plan"];
+    acceptsImages = true;
+    manualPrompts = false;
+    vi.clearAllMocks();
+    mocks.spawn.mockImplementation(() => {
+      const child = new FakeAgy(permissionModes, acceptsImages, manualPrompts);
+      children.push(child);
+      queueMicrotask(() => child.emit("spawn"));
+      return child;
+    });
+    mocks.run.mockResolvedValue({ sessionId: "native-session" });
+    mocks.input.mockResolvedValue(null);
+  });
+
+  it("discovers models, thought levels and permission modes from ACP options", async () => {
+    permissionModes = ["default", "accept-edits", "plan"];
+    const driver = createAntigravityDriver({ binary: "/test/agy" });
+    try {
+      await expect(driver.listModels?.()).resolves.toEqual([
+        expect.objectContaining({ id: "hydrogen", displayName: "Gemini 4 Hydrogen", isDefault: true, supportedEffortLevels: ["low", "medium", "high", "xhigh"] }),
+        expect.objectContaining({ id: "carbon", displayName: "Gemini 4 Carbon", isDefault: false, supportedEffortLevels: ["medium", "high"] }),
+      ]);
+      await expect(driver.getAccountInfo?.()).resolves.toMatchObject({
+        account: { type: "antigravity" },
+        antigravityPermissionModes: ["default", "accept-edits", "plan"],
+      });
+      expect(mocks.spawn).toHaveBeenCalledOnce();
+      expect(children[0]?.exitCode).toBe(0);
+    } finally {
+      await driver.shutdown?.();
+    }
+  });
+
+  it("updates the configured CLI without opening an ACP session", async () => {
+    const driver = createAntigravityDriver({ binary: "/test/agy" });
+    mocks.execFile.mockImplementationOnce((_binary, _args, _options, callback) => {
+      callback(null, "Already up to date.\n", "");
+    });
+    try {
+      await expect(driver.updateCli?.()).resolves.toEqual({ success: true, output: "Already up to date." });
+      expect(mocks.execFile).toHaveBeenCalledExactlyOnceWith(
+        "/test/agy", ["update"], expect.objectContaining({ timeout: 120_000 }), expect.any(Function),
+      );
+      expect(mocks.spawn).not.toHaveBeenCalled();
+    } finally {
+      await driver.shutdown?.();
+    }
+  });
+
+  it.each([true, false])("uses ACP image content when the CLI advertises it: %s", async (supportsImages) => {
+    acceptsImages = supportsImages;
+    const cwd = await mkdtemp(join(tmpdir(), "mains-gemini-image-"));
+    const driver = createAntigravityDriver({ binary: "/test/agy" });
+    try {
+      const data = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP2cAAAAASUVORK5CYII=", "base64");
+      const sourcePath = join(cwd, "screen.png");
+      await writeFile(sourcePath, data);
+      const session = await driver.createSession({
+        runId: "run-1", accountId: "account-1", mode: "developer",
+        execution: { workspaceId: "workspace-1", cwd },
+        goal: "Describe this screenshot",
+        attachments: [{ attachmentId: "screen", type: "image", name: "screen.png", mimeType: "image/png", sourcePath, byteSize: data.length }],
+      });
+      await driver.executePrompt(session.session, session.prompt, () => {}, new AbortController().signal);
+      const blocks = children[0]?.prompt?.params?.prompt as { type: string; text?: string }[];
+      if (supportsImages) {
+        expect(blocks).toHaveLength(2);
+        expect(blocks[0]?.text).not.toContain(sourcePath);
+        expect(blocks[1]).toEqual({ type: "image", mimeType: "image/png", data: data.toString("base64") });
+      } else {
+        expect(blocks).toHaveLength(1);
+        expect(blocks[0]?.text).toContain(sourcePath);
+      }
+      await driver.cleanup?.(session.session);
+    } finally {
+      await driver.shutdown?.();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("advertises forms and returns a Gemini question's single and multiple selections to the same ACP prompt", async () => {
+    manualPrompts = true;
+    const driver = createAntigravityDriver({ binary: "/test/agy" });
+    const abort = new AbortController();
+    const schema = {
+      type: "object",
+      properties: {
+        q1: { type: "string", title: "Choose a color", oneOf: [{ const: "1", title: "Red" }, { const: "2", title: "Blue" }] },
+        q2: { type: "array", title: "Choose toppings", items: { anyOf: [{ const: "1", title: "Cheese" }, { const: "2", title: "Olives" }] } },
+      },
+    };
+    const answers = { q1: "2", q2: ["1", "2"] };
+    let answer!: (result: { approved: boolean; answer: string }) => void;
+    mocks.approval.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    try {
+      const session = await driver.createSession({
+        runId: "run-1", accountId: "account-1", execution: { workspaceId: "workspace-1", cwd: "/test/worktree" }, goal: "Ask for preferences",
+        configSnapshot: { mode: "plan" },
+      });
+      const child = children[0]!;
+      expect(child.requests.find(({ method }) => method === "initialize")?.params?.clientCapabilities).toMatchObject({ elicitation: { form: {} } });
+      const completion = driver.executePrompt(session.session, session.prompt, () => {}, abort.signal);
+      await vi.waitFor(() => expect(child.prompt).toBeDefined());
+      child.requestForm(schema);
+      await vi.waitFor(() => expect(mocks.approval).toHaveBeenCalledWith(expect.objectContaining({
+        runId: "run-1", kind: "elicitation", elicitationMode: "form", serverName: "Antigravity", requestedSchema: schema,
+      })));
+      expect(child.requests.some(({ id }) => id === "question-form")).toBe(false);
+
+      answer({ approved: true, answer: JSON.stringify(answers) });
+      await vi.waitFor(() => expect(child.requests).toContainEqual(expect.objectContaining({
+        id: "question-form", result: { action: "accept", content: answers },
+      })));
+      child.finishPrompt(child.prompt!);
+      await expect(completion).resolves.toMatchObject({ status: "succeeded" });
+      await driver.cleanup?.(session.session);
+    } finally {
+      abort.abort();
+      await driver.shutdown?.();
+    }
+  });
+
+  it("keeps the turn alive after the primary prompt ends and records each accepted steer once", async () => {
+    manualPrompts = true;
+    const driver = createAntigravityDriver({ binary: "/test/agy" });
+    const request = { runId: "run-1", accountId: "account-1", execution: { workspaceId: "workspace-1", cwd: "/test/worktree" } };
+    const abort = new AbortController();
+    try {
+      const session = await driver.createSession({ ...request, goal: "Start a response" });
+      const events: WorkRunEvent[] = [];
+      const onEvent = (event: WorkRunEvent) => { events.push(event); };
+      let finished = false;
+      const completion = driver.executePrompt(session.session, session.prompt, onEvent, abort.signal).finally(() => { finished = true; });
+      const child = children[0]!;
+      await vi.waitFor(() => expect(child.prompt).toBeDefined());
+      const original = child.prompt!;
+      child.chunk("Original response. ");
+      const input = { runId: request.runId, clientUserMessageId: "steer-1", message: "Use the new instruction" };
+      const steer = driver.steerRun!(input);
+      const retry = driver.steerRun!(input);
+      await vi.waitFor(() => expect(child.prompt).not.toBe(original));
+      const updated = child.prompt!;
+      expect(updated.params?.sessionId).toBe(original.params?.sessionId);
+      child.finishPrompt(original);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(finished).toBe(false);
+      await expect(driver.getInputStatus!(request.runId, input.clientUserMessageId)).resolves.toEqual({ accepted: false });
+      child.chunk("Updated response.");
+      child.finishPrompt(updated);
+      const receipt = await steer;
+      await expect(retry).resolves.toEqual(receipt);
+      await expect(completion).resolves.toMatchObject({ status: "succeeded" });
+      await expect(driver.getInputStatus!(request.runId, input.clientUserMessageId)).resolves.toEqual({
+        accepted: true, delivery: "steer", turnId: receipt.turnId,
+      });
+      expect(child.requests.filter((rpc) => rpc.method === "session/prompt")).toHaveLength(2);
+      expect(events.filter((event) => event.type === "artifact" && !event.ephemeral))
+        .toEqual([
+          expect.objectContaining({ kind: "report", content: "Original response. ", metadata: expect.objectContaining({ messagePhase: "commentary" }) }),
+          expect.objectContaining({ kind: "user-prompt", content: input.message, metadata: expect.objectContaining({ clientUserMessageId: input.clientUserMessageId, delivery: "steer" }) }),
+          expect.objectContaining({ kind: "report", content: "Updated response.", metadata: expect.objectContaining({ messagePhase: "final_answer" }) }),
+        ]);
+      await driver.cleanup?.(session.session);
+    } finally {
+      abort.abort();
+      await driver.shutdown?.();
+    }
+  });
+
+  it("acknowledges resumed queued input on the first live response, before the native reply", async () => {
+    manualPrompts = true;
+    const driver = createAntigravityDriver({ binary: "/test/agy" });
+    const abort = new AbortController();
+    const onInputAccepted = vi.fn().mockResolvedValue(undefined);
+    try {
+      const session = await driver.resumeSession!({
+        runId: "run-1", accountId: "account-1", message: "Continue",
+        execution: { workspaceId: "workspace-1", cwd: "/test/worktree" },
+        clientUserMessageId: "queued-1", onInputAccepted,
+      });
+      const completion = driver.executePrompt(session.session, session.prompt, () => {}, abort.signal);
+      const child = children[0]!;
+      await vi.waitFor(() => expect(child.prompt).toBeDefined());
+      child.chunk("Working");
+      await vi.waitFor(() => expect(onInputAccepted).toHaveBeenCalledOnce());
+      child.finishPrompt(child.prompt!);
+      await expect(completion).resolves.toMatchObject({ status: "succeeded" });
+      expect(onInputAccepted).toHaveBeenCalledOnce();
+      await driver.cleanup?.(session.session);
+    } finally {
+      abort.abort();
+      await driver.shutdown?.();
+    }
+  });
+
+  it("cancels both pending prompts on Stop without marking an unconfirmed steer accepted", async () => {
+    manualPrompts = true;
+    const driver = createAntigravityDriver({ binary: "/test/agy" });
+    const abort = new AbortController();
+    try {
+      const runId = "run-1";
+      const session = await driver.createSession({
+        runId, accountId: "account-1", execution: { workspaceId: "workspace-1", cwd: "/test/worktree" }, goal: "Start a response",
+      });
+      const completion = driver.executePrompt(session.session, session.prompt, () => {}, abort.signal);
+      const child = children[0]!;
+      await vi.waitFor(() => expect(child.prompt).toBeDefined());
+      const input = driver.steerRun!({ runId, clientUserMessageId: "pending-1", message: "New instruction" });
+      const rejected = expect(input).rejects.toThrow("delivery is unknown");
+      await vi.waitFor(() => expect(child.requests.filter((rpc) => rpc.method === "session/prompt")).toHaveLength(2));
+      abort.abort();
+      await rejected;
+      await expect(completion).resolves.toMatchObject({ status: "canceled" });
+      expect(child.requests).toContainEqual(expect.objectContaining({ method: "session/cancel" }));
+      await expect(driver.getInputStatus!(runId, "pending-1")).resolves.toEqual({ accepted: false });
+      await driver.cleanup?.(session.session);
+    } finally {
+      abort.abort();
+      await driver.shutdown?.();
+    }
+  });
+
+  it("applies Accept edits on creation and Auto when continuing the same Gemini chat", async () => {
+    const driver = createAntigravityDriver({ binary: "/test/agy", mode: "plan" });
+    const request: WorkRunRequest = {
+      runId: "run-1",
+      accountId: "account-1",
+      execution: { workspaceId: "workspace-1", cwd: "/test/worktree" },
+      goal: "Edit a file",
+      model: "hydrogen",
+      mode: "developer",
+      configSnapshot: { mode: "accept-edits" },
+    };
+    try {
+      const session = await driver.createSession(request);
+      expect(children[0]?.requests).toContainEqual(expect.objectContaining({
+        method: "session/set_config_option",
+        params: { sessionId: session.sessionId, configId: "mode", value: "accept-edits" },
+      }));
+      await driver.cleanup?.(session.session);
+
+      const resumed = await driver.resumeSession!({ ...request, message: "Continue", configSnapshot: { mode: "auto" } });
+      expect(children[1]?.requests).toContainEqual(expect.objectContaining({
+        method: "session/set_config_option",
+        params: { sessionId: session.sessionId, configId: "mode", value: "auto" },
+      }));
+      await driver.cleanup?.(resumed.session);
+    } finally {
+      await driver.shutdown?.();
+    }
+  });
+
+  it.each([true, false])("chooses a usable default when the CLI advertises Auto: %s", async (supportsAuto) => {
+    if (!supportsAuto) permissionModes = ["default", "accept-edits", "plan"];
+    const driver = createAntigravityDriver({ binary: "/test/agy" });
+    try {
+      const session = await driver.createSession({
+        runId: "run-1", accountId: "account-1", mode: "developer",
+        execution: { workspaceId: "workspace-1", cwd: "/test/worktree" },
+        goal: "Reply OK",
+      });
+      const modeUpdates = children[0]?.requests.filter((rpc) =>
+        rpc.method === "session/set_config_option" && rpc.params?.configId === "mode",
+      );
+      expect(modeUpdates?.map((rpc) => rpc.params?.value)).toEqual(supportsAuto ? ["auto"] : []);
+      const events: WorkRunEvent[] = [];
+      await expect(driver.executePrompt(session.session, session.prompt, (event) => { events.push(event); }, new AbortController().signal))
+        .resolves.toMatchObject({ status: "succeeded" });
+      expect(events.some((event) => event.type === "log" && event.message.includes("using Ask"))).toBe(!supportsAuto);
+      await driver.cleanup?.(session.session);
+    } finally {
+      await driver.shutdown?.();
+    }
+  });
+
+  it("starts in Ask in the worktree, forwards permission decisions and resumes the saved native session", async () => {
+    const driver = createAntigravityDriver({ binary: "/test/agy" });
+    const request: WorkRunRequest = {
+      runId: "run-1",
+      accountId: "account-1",
+      execution: { workspaceId: "workspace-1", cwd: "/test/worktree" },
+      goal: "Edit a file",
+      model: "carbon",
+      mode: "developer",
+      configSnapshot: { mode: "default" },
+    };
+    try {
+      const session = await driver.createSession(request);
+      expect(mocks.spawn).toHaveBeenCalledWith("/test/agy", ["acp"], expect.objectContaining({ cwd: request.execution.cwd }));
+      expect(session).toMatchObject({ sessionId: "native-session", model: "carbon" });
+      expect(children[0]?.requests.some((rpc) => rpc.method === "session/set_config_option" && rpc.params?.configId === "mode")).toBe(false);
+      const events: WorkRunEvent[] = [];
+      await expect(driver.executePrompt(session.session, session.prompt, (event) => { events.push(event); }, new AbortController().signal))
+        .resolves.toMatchObject({ status: "succeeded" });
+      expect(mocks.approval).toHaveBeenCalledWith(expect.objectContaining({ runId: request.runId, suppressAlwaysAllowRule: true }));
+      expect(children[0]?.requests).toContainEqual(expect.objectContaining({
+        id: "permission",
+        result: { outcome: { outcome: "selected", optionId: "allow-once-from-agy" } },
+      }));
+      expect(events).toContainEqual(expect.objectContaining({
+        type: "artifact", content: "File updated.", metadata: expect.objectContaining({ messagePhase: "final_answer" }),
+      }));
+      await driver.cleanup?.(session.session);
+
+      const resumed = await driver.resumeSession!({ ...request, message: "Continue" });
+      expect(children[1]?.requests).toContainEqual(expect.objectContaining({
+        method: "session/resume",
+        params: expect.objectContaining({ sessionId: "native-session", cwd: request.execution.cwd }),
+      }));
+      await driver.cleanup?.(resumed.session);
+    } finally {
+      await driver.shutdown?.();
+    }
+  });
+});

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button, Select, Text, toast } from "@/components/ui";
 import { SettingsSection, SettingsRow, SettingsDivider } from "./settings-layout";
 import { useCapabilities } from "@/lib/platform";
+import { HomeCardSettings } from "./home-card-settings";
 import {
   ProviderAccountSection,
   ProviderCliSection,
@@ -72,7 +73,7 @@ export default function ClaudeSettings() {
     updating,
     config,
     updateConfig,
-  } = useProviderSettings<ClaudeCodeAdapterConfig>(PROVIDER_IDS.claude, "claude");
+  } = useProviderSettings<ClaudeCodeAdapterConfig>(PROVIDER_IDS.claude);
 
   const [isStructuredOutputsModalOpen, setIsStructuredOutputsModalOpen] =
     useState(false);
@@ -142,6 +143,8 @@ export default function ClaudeSettings() {
         shortName={getProviderVariant("claude").label}
         cli={cli}
       />
+
+      <HomeCardSettings providerId={PROVIDER_IDS.claude} providerEnabled={provider?.isEnabled === true} />
 
       <SettingsSection  title="Configuration">
         <SettingsRow

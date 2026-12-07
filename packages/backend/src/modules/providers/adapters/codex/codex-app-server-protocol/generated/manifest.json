@@ -1,5 +1,5 @@
 {
-  "cliVersion": "0.172.0",
+  "cliVersion": "0.173.0",
   "files": [
     {
       "path": "AbsolutePathBuf.ts",
@@ -486,8 +486,12 @@
       "sha256": "62c3b082b9ecb53ca8abb9fd65c7e3216b0875cce72db7dec3b1ecfdbfda121c"
     },
     {
+      "path": "v2/ConfiguredHookFailurePolicy.ts",
+      "sha256": "148732c9f3742d518a0cdce20979ad22f0bb167b9ffeaca3171c3a225798a08e"
+    },
+    {
       "path": "v2/ConfiguredHookHandler.ts",
-      "sha256": "b52a77fa08ea3695ad128f5d184c7b464bbf4dd66e93850434c0b8e3f02322e1"
+      "sha256": "e23823a35a6e1be8825dc6a3a0757aff27c426026b2f248a4ff3c1b39bc6ca2a"
     },
     {
       "path": "v2/ConfiguredHookMatcherGroup.ts",
@@ -1539,7 +1543,7 @@
     },
     {
       "path": "v2/TurnStartParams.ts",
-      "sha256": "64583b9d553a89984453ed0de44651728b57dd4fd51dfad0f6ceedccee823b9a"
+      "sha256": "8a2433dda12d654ce78f826070c0a5abddda0a1c312eeaeb62c9cf3845ec7079"
     },
     {
       "path": "v2/TurnStartResponse.ts",
@@ -1551,7 +1555,7 @@
     },
     {
       "path": "v2/TurnSteerParams.ts",
-      "sha256": "602fc51f70643ab684d360f50d31284d26367bbe6af21517d2cb88cd4b6637fd"
+      "sha256": "1861453ecd2114c8fb734d74eda30ec9ebff1227965a24e35fe7ac3afbfe166c"
     },
     {
       "path": "v2/TurnSteerResponse.ts",

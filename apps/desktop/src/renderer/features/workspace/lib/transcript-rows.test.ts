@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { HTML_APP_ARTIFACT_SOURCE } from "@mains/contracts/html-apps";
 import { groupEvents } from "./group-events";
 import { mergeRunEvents } from "./run-event-mappers";
 import {
@@ -65,6 +66,27 @@ function turn(turnIndex: number, model: string | null): RunTurn {
 }
 
 describe("buildTurnRenderRows — deliverable breakout", () => {
+  it("groups RegisterApp with adjacent tools when the preview card has the same timestamp", () => {
+    const runId = "run-1";
+    const artifacts = [
+      { id: 1, runId, kind: "user-prompt", createdAt: 1_000 },
+      { id: 2, runId, kind: "report", createdAt: 2_000 },
+      { id: 3, runId, kind: "file", createdAt: 4_000,
+        metadata: { source: HTML_APP_ARTIFACT_SOURCE, appName: "Stillwater" } },
+      { id: 4, runId, kind: "report", createdAt: 5_000, metadata: { messagePhase: "final_answer" } },
+    ];
+    const read = { id: 1, runId, toolName: "Read", status: "done", createdAt: 3_000 };
+    const register = { id: 2, runId, toolName: "RegisterApp", status: "done", createdAt: 4_000 };
+    const live = mergeRunEvents([], artifacts, [read]);
+    const groups = groupEvents(mergeRunEvents(live, [], [register]));
+
+    expect(groups[2]).toMatchObject({ type: "tool_calls", events: [{ id: "tool-1" }, { id: "tool-2" }] });
+    const rows = buildTurnRenderRows(groups);
+    expect(rows[1]).toMatchObject({ kind: "accordion", previousSegments: [[1, 2]],
+      previousToolSummary: "2 tool calls", messageBreakoutIndices: [3], lastSegment: [4] });
+    expect(buildTurnRenderRows(groupEvents(mergeRunEvents([], artifacts, [read, register])))).toEqual(rows);
+  });
+
   it("keeps async questions reachable in their original position after a confirmed final answer", () => {
     const groups = groupEvents([
       ev({ id: "u", metadata: { kind: "user-prompt" } }),

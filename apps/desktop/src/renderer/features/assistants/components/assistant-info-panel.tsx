@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { isAssistantRobotShape, type Assistant, type AssistantConversation, type AssistantOverview, type AssistantProfile, type AssistantTeam } from "@mains/contracts/assistants";
 import { Button, Input, Label, Select, SegmentedTabs, Textarea } from "@/components/ui";
-import { Close, Edit, Undo } from "@/components/ui/icons";
+import { Close, Download, Edit, Undo } from "@/components/ui/icons";
 import { AgentMarkdown } from "@/components/agent-markdown";
 import { usePanelAnimation } from "@/hooks/use-panel-animation";
 import { ResizeHandle } from "@/components/layout/resize-handle";
@@ -21,9 +21,11 @@ import { AssistantAssignments } from "./assistant-assignments";
 import { AssistantChatsPanel } from "./assistant-chats-panel";
 import { AssistantPanelSection } from "./assistant-panel-section";
 import { AssistantRoutines } from "./assistant-routines";
+import { AssistantTools } from "./assistant-tools";
 import { AssistantTeamEditor } from "./assistant-team-editor";
 import { AssistantRuntimeFields, assistantRuntimeDraft, type AssistantRuntimeDraft } from "./assistant-runtime-fields";
 import { errorText, isAssistantWorking } from "../lib/assistant-ui";
+import { downloadMatePackage, SHOW_MATE_PACKAGE_ACTIONS } from "../lib/mate-package-file";
 import type { AssistantAvatarState } from "../lib/assistant-avatar-activity";
 
 type EditableProfile = AssistantProfile & Pick<Assistant, "teamId" | "model" | "effort"> & AssistantRuntimeDraft;
@@ -103,12 +105,11 @@ function AssistantProfileDetails({ assistant, overview, avatarState, archiving, 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!edit || !canEdit || !canSaveModel || archiving || creatingTeam || saving.current) return;
-    const { name, description, instructions, avatar, teamId, model, effort, permissionMode, codexApprovalMode, skillIds } = edit.draft;
+    const { name, description, instructions, avatar, teamId, model, effort, permissionMode, codexApprovalMode } = edit.draft;
     if (!name.trim() || !instructions.trim()) return;
     const { teamId: expectedTeamId, model: expectedModel, effort: expectedEffort, permissionMode: expectedMode,
-      codexApprovalMode: expectedApprovalMode, skillIds: expectedIds, ...expectedProfile } = edit.original;
+      codexApprovalMode: expectedApprovalMode, ...expectedProfile } = edit.original;
     const permissionChanged = permissionMode !== expectedMode || codexApprovalMode !== expectedApprovalMode;
-    const skillsChanged = JSON.stringify(skillIds) !== JSON.stringify(expectedIds);
     saving.current = true;
     setFailure("");
     try {
@@ -116,7 +117,6 @@ function AssistantProfileDetails({ assistant, overview, avatarState, archiving, 
         profile: { name: name.trim(), description: description.trim(), instructions: instructions.trim(), avatar },
         ...(teamId !== expectedTeamId && { teamChange: { teamId, expectedTeamId } }),
         ...(modelChanged && { modelChange: { model, effort, expectedModel, expectedEffort } }),
-        ...(skillsChanged && { skillChange: { ids: skillIds, expectedIds } }),
         ...(permissionChanged && { permissionChange: { mode: permissionMode, expectedMode,
           ...(assistant.providerId === "codex" && { approvalMode: codexApprovalMode, expectedApprovalMode }),
         } }),
@@ -184,7 +184,7 @@ function AssistantProfileDetails({ assistant, overview, avatarState, archiving, 
           onCancel={() => setCreatingTeam(false)} onCreated={onTeamCreated} />}
       </div> : <dl className="flex items-baseline justify-between gap-4 rounded-2xl glass-card p-3.5">
         <dt className="shrink-0 text-xs font-medium text-primary-600 dark:text-primary-300">Team</dt>
-        <dd className="min-w-0 break-words text-right text-sm font-medium leading-6 text-primary-950 dark:text-primary-50">{teamName}</dd>
+        <dd className="min-w-0 wrap-break-word text-right text-sm font-medium leading-6 text-primary-950 dark:text-primary-50">{teamName}</dd>
       </dl>}
       <div className="rounded-2xl glass-card px-3.5 text-sm">
         <dl>
@@ -211,18 +211,33 @@ function AssistantProfileDetails({ assistant, overview, avatarState, archiving, 
           <AgentMarkdown className="leading-6 [&_p]:my-2 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0">{assistant.instructions}</AgentMarkdown>
         </>}
       </div>
-      <AssistantRuntimeFields assistant={assistant} draft={draft} canManageSkills={canEdit && !archiving} disabled={isLoading} onChange={changeDraft} />
+      <AssistantRuntimeFields assistant={assistant} draft={draft} disabled={isLoading} onChange={changeDraft} />
       {!!(failure || error) && <p role="alert" className="text-sm text-danger">{failure || error}</p>}
       {draft ? <div className="flex justify-end gap-2">
         <Button variant="ghost" className="inline-flex min-h-9" disabled={isLoading} onClick={closeEditor}>Cancel</Button>
         <Button type="submit" variant="primary" className="inline-flex min-h-9" isLoading={isLoading}
           disabled={!canEdit || !canSaveModel || archiving || creatingTeam || !draft.name.trim() || !draft.instructions.trim()}>Save</Button>
-      </div> : !assistant.isArchived && <div className="flex justify-end">
-        <Button variant="danger" className="inline-flex min-h-9" isLoading={archiving} onClick={onToggleArchive}>Archive mate</Button>
+      </div> : !assistant.isArchived && <div className="flex flex-wrap justify-between gap-2">
+        {SHOW_MATE_PACKAGE_ACTIONS && canEdit && <Button type="button" variant="secondary" disabled={archiving} onClick={() => {
+          setFailure("");
+          try { downloadMatePackage(assistant); }
+          catch (error) { setFailure(errorText(error)); }
+        }}><Download aria-hidden="true" className="size-4" />Export package</Button>}
+        <Button variant="danger" className="ml-auto inline-flex min-h-9" isLoading={archiving} onClick={onToggleArchive}>Archive mate</Button>
       </div>}
     </form>
   </AssistantPanelSection>;
 }
+
+export const ASSISTANT_INFO_TABS = [
+  { value: "profile", label: "Details" },
+  { value: "tools", label: "Tools" },
+  { value: "chats", label: "Chats" },
+  { value: "memory", label: "Memory" },
+  { value: "tasks", label: "Assignments" },
+  { value: "routines", label: "Routines" },
+] as const;
+type AssistantInfoTab = typeof ASSISTANT_INFO_TABS[number]["value"];
 
 export function AssistantInfoPanel({ assistant, overview, avatarState, chats, selectedRunId, chatsError, onSelectChat, onRetryChats, isOpen, tab, onTabChange, onClose, onToggleArchive, archiving, error, openAssistant }: {
   assistant: Assistant;
@@ -234,8 +249,8 @@ export function AssistantInfoPanel({ assistant, overview, avatarState, chats, se
   onSelectChat(runId: string): void;
   onRetryChats(): void;
   isOpen: boolean;
-  tab: "profile" | "chats" | "memory" | "tasks" | "routines";
-  onTabChange(tab: "profile" | "chats" | "memory" | "tasks" | "routines"): void;
+  tab: AssistantInfoTab;
+  onTabChange(tab: AssistantInfoTab): void;
   onClose(): void;
   onToggleArchive(): void;
   archiving: boolean;
@@ -271,13 +286,15 @@ export function AssistantInfoPanel({ assistant, overview, avatarState, chats, se
         <Button ref={closeRef} variant="icon" aria-label="Close mate panel" tooltip="Close mate panel"
           tooltipPosition="bottom-left" onClick={onClose}><Close className="size-4" /></Button>
       </div>
-      <div className="shrink-0 overflow-x-auto px-4 pb-3 noscrollbar">
-        <SegmentedTabs aria-label="Mate information" variant="plain" panelId="assistant-info-content" value={tab} onChange={onTabChange}
-          options={[{ value: "profile", label: "Details" }, { value: "chats", label: "Chats" }, { value: "memory", label: "Memory" }, { value: "tasks", label: "Assignments" }, { value: "routines", label: "Routines" }]} />
+      <div className="shrink-0 px-4 pb-3">
+        <SegmentedTabs aria-label="Mate information" variant="plain" className="flex-wrap" panelId="assistant-info-content" value={tab} onChange={onTabChange}
+          options={ASSISTANT_INFO_TABS} />
       </div>
-      <div id="assistant-info-content" role="tabpanel" aria-label={tab === "routines" ? "Routines" : tab === "chats" ? "Chats" : tab === "memory" ? "Memory" : tab === "tasks" ? "Assignments" : "Details"}
+      <div id="assistant-info-content" role="tabpanel" aria-label={ASSISTANT_INFO_TABS.find(option => option.value === tab)?.label}
         className="flex min-h-0 flex-1 flex-col">
         {tab === "routines" ? <AssistantRoutines assistant={assistant} onOpenChat={onSelectChat} />
+          : tab === "tools" ? <AssistantTools assistant={assistant} editable={!assistant.isArchived && !archiving && !overview.welcomes?.some(welcome =>
+            welcome.assistantId === assistant.id && welcome.question?.profileSetup && !welcome.question.profileSetup.saved)} />
           : tab === "chats" ? <AssistantChatsPanel chats={chats} selectedRunId={selectedRunId} error={chatsError} disabled={assistant.isArchived} onSelect={onSelectChat} onRetry={onRetryChats} />
           : tab === "memory" ? <AssistantMemoryPanel key={assistant.id} assistant={assistant} memories={overview.memories} />
           : tab === "tasks" ? <AssistantAssignments key={assistant.id} assistant={assistant} assignments={tasks} assistants={overview.assistants} openAssistant={openAssistant} />

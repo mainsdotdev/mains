@@ -57,8 +57,12 @@ export function PreviewPanel({ reserveLayoutControls = false, skipCloseAnimation
         if (response.data.ownerKey === ownerKey) dispatch(syncBrowserPreviewTabs({ ownerKey,
           tabs: response.data.tabs.map(browserPreviewTab), activeTabId: response.data.activeTabId }));
       } else {
-        await prepareClose(tab.id);
-        dispatch(closePreviewTab({ ownerKey, id: tab.id }));
+        const app = tab.kind === "app" ? instances.find((instance) => instance.document?.id === tab.id) : undefined;
+        if (app) await app.closeTab();
+        else {
+          await prepareClose(tab.id);
+          dispatch(closePreviewTab({ ownerKey, id: tab.id }));
+        }
       }
     } catch (error) { toast.error(error instanceof Error ? error.message : String(error)); }
     finally { setClosing((ids) => { const next = new Set(ids); next.delete(tab.id); return next; }); }
@@ -90,7 +94,7 @@ export function PreviewPanel({ reserveLayoutControls = false, skipCloseAnimation
       onDragStart={() => { void window.api?.browser?.setVisible(false); }}
       onDragEnd={() => { if (preview.activeTab?.kind === "browser") void window.api?.browser?.setVisible(true); }}
       ariaLabel="Resize preview panel" />}
-    <div className="absolute inset-1.25 flex min-h-0 flex-col overflow-hidden">
+    <div className="absolute inset-x-1.25 top-(--shell-header-top) bottom-1.25 flex min-h-0 flex-col overflow-hidden">
       <ShellHeader reserveWindowControls={reserveLayoutControls} paddingLeft={reserveHeaderInset ? headerInsetLeft : undefined}
         onKeyDown={(event) => {
           if (!(event.target as Element).closest('[role="tab"]')) return;
@@ -106,24 +110,24 @@ export function PreviewPanel({ reserveLayoutControls = false, skipCloseAnimation
           {preview.group.tabs.map((tab, index) => {
             const label = tab.kind === "document" ? tab.doc.fileName : tab.title;
             let icon;
-            if (tab.kind === "browser") icon = <BrowserTabIcon {...tab} />;
-            else if (tab.kind === "document") { const Icon = DOC_TYPE_ICONS[tab.doc.docType]; icon = <Icon className="size-3.5" />; }
-            else if (tab.kind === "pull-request") icon = <PullRequest className="size-3.5" />;
+            if (tab.kind === "browser") icon = <BrowserTabIcon {...tab} tabId={tab.id} />;
+            else if (tab.kind === "document") { const Icon = DOC_TYPE_ICONS[tab.doc.docType]; icon = <Icon className="size-4" />; }
+            else if (tab.kind === "pull-request") icon = <PullRequest className="size-4" />;
             else { const instance = instances.find((instance) => instance.document?.id === tab.id);
               icon = instance?.document && instance.scope
                 ? <McpAppTabIcon app={instance.document.app} providerId={instance.scope.providerId} />
-                : <Plugin className="size-3.5" />; }
+                : <Plugin className="size-4" />; }
             return <BaseTab key={tab.id} id={`preview-tab-${tab.id}`} ariaControls="preview-content" role="tab"
               ariaLabel={label} label={label} tooltip={label} icon={icon} isFirst={index === 0} showLeadingCorner={index > 0 || reserveHeaderInset}
               isActive={tab.id === preview.group.activeTabId} tabIndex={tab.id === preview.group.activeTabId ? 0 : -1}
               onClick={() => preview.select(tab.id)} onClose={() => { void closeTab(tab); }} closeLabel={`Close ${label}`}
-              closeIcon={closing.has(tab.id) ? <Refresh className="size-3 animate-spin" /> : undefined} />;
+              closeIcon={closing.has(tab.id) ? <Refresh className="size-3.25 animate-spin" /> : undefined} />;
           })}
         </TabStrip>
       </ShellHeader>
       <div id="preview-content" role="tabpanel" aria-labelledby={preview.activeTab ? `preview-tab-${preview.activeTab.id}` : undefined}
-        className={`relative min-h-0 flex-1 overflow-hidden overscroll-none rounded-2xl ${firstTabFlush ? "rounded-tl-none" : ""} bg-primary dark:bg-primary-950`}>
-        <BrowserPanel embedded />
+        className={`relative min-h-0 flex-1 overflow-hidden overscroll-none rounded-2xl ${firstTabFlush ? "rounded-tl-none rectangular-tabs:rounded-tl-2xl" : ""} bg-primary dark:bg-primary-950`}>
+        <BrowserPanel embedded previewAnimatedIn={isAnimatedIn} />
         <DocumentViewerPanel />
         <McpAppPanel />
         <PullRequestPreviewPanel />

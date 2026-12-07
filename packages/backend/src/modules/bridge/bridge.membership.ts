@@ -1,15 +1,21 @@
-import { ed25519 } from "@noble/curves/ed25519.js";
+import { createHash } from "node:crypto";
+import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
+import { bridgeSigningPublicKey, signBridgeMessage } from "./bridge.keys";
+import { BRIDGE_ML_DSA_PUBLIC_KEY_BYTES, BRIDGE_ML_DSA_SIGNATURE_BYTES } from "@mains/contracts/bridge-auth";
 import { bridgeBase64, bridgeBytes } from "@mains/contracts/bridge-auth";
-import { BRIDGE_FENCE_PAGE, bridgeFenceRoot, bridgeMembershipSigningMessage, extendBridgeMembership, validateBridgeFence, verifyBridgeMembershipLog,
+import { BRIDGE_MEMBERSHIP_PAGE, BRIDGE_FENCE_PAGE, bridgeFenceRoot, bridgeMembershipSigningMessage, extendBridgeMembership, validateBridgeFence, verifyBridgeMembershipLog,
   type BridgeAccountFence, type BridgeMember, type BridgeMembershipChange, type BridgeMembershipEntry, type BridgeMembershipSigner, type BridgeMembershipState,
-  type BridgeSignatureVerifier, type BridgeUnsignedMembershipEntry } from "@mains/contracts/bridge-membership";
-import type { BridgeLogRecord } from "@mains/contracts/bridge-protocol";
+  type BridgeUnsignedMembershipEntry } from "@mains/contracts/bridge-membership";
+import type { BridgeLogRecord, BridgeStream } from "@mains/contracts/bridge-protocol";
 import { bridgeHttp } from "./bridge.login";
 import { createBridgeWebSocketTransport } from "./bridge.websocket";
 
-/** Strict RFC 8032 verification, matching record signatures. */
-export const verifyBridgeSignature: BridgeSignatureVerifier = (signingPublicKey, message, signature) => {
-  try { return ed25519.verify(bridgeBytes(signature, 64), message, bridgeBytes(signingPublicKey, 32), { zip215: false }); }
+/** Receipts and removal fences commit to the canonical signature encoding. */
+export const bridgeSignatureId = (signature: string) => createHash("sha256").update(signature, "ascii").digest("base64url");
+
+/** ML-DSA-65 verification, matching record signatures. */
+export const verifyBridgeSignature = (signingPublicKey: string, message: Uint8Array, signature: string): boolean => {
+  try { return ml_dsa65.verify(bridgeBytes(signature, BRIDGE_ML_DSA_SIGNATURE_BYTES), message, bridgeBytes(signingPublicKey, BRIDGE_ML_DSA_PUBLIC_KEY_BYTES)); }
   catch { return false; }
 };
 
@@ -17,22 +23,22 @@ export const verifyBridgeSignature: BridgeSignatureVerifier = (signingPublicKey,
 export function signBridgeMembershipEntry(state: Pick<BridgeMembershipState, "accountId" | "seq" | "head"> | { accountId: string; seq: -1; head: null },
   change: BridgeMembershipChange, signer: BridgeMembershipSigner, signingPrivateKey: Uint8Array): BridgeMembershipEntry {
   const unsigned = { v: 1 as const, accountId: state.accountId, seq: state.seq + 1, prev: state.head, ...change, signer } as BridgeUnsignedMembershipEntry;
-  if (bridgeBase64(ed25519.getPublicKey(signingPrivateKey)) !== signer.signingPublicKey) throw new Error("Bridge membership signer does not match its key");
-  return { ...unsigned, signature: bridgeBase64(ed25519.sign(bridgeMembershipSigningMessage(unsigned), signingPrivateKey)) } as BridgeMembershipEntry;
+  if (bridgeBase64(bridgeSigningPublicKey(signingPrivateKey)) !== signer.signingPublicKey) throw new Error("Bridge membership signer does not match its key");
+  return { ...unsigned, signature: bridgeBase64(signBridgeMessage(bridgeMembershipSigningMessage(unsigned), signingPrivateKey)) } as BridgeMembershipEntry;
 }
 export const deviceSigner = (member: Pick<BridgeMember, "backendId" | "signingPublicKey">): BridgeMembershipSigner =>
   ({ kind: "device", backendId: member.backendId, signingPublicKey: member.signingPublicKey });
 
-const MEMBERSHIP_PAGE = 1000;
+
 /** The hub's entries after `after`, across pages, unverified until applied to a verified head. `appendedAt`
  * is the hub's time for its newest entry: an unauthenticated hint, used only to schedule heartbeats. */
 export async function fetchBridgeMembership(hubUrl: string, token: string, after: number): Promise<{ entries: BridgeMembershipEntry[]; appendedAt: number | null }> {
   const entries: BridgeMembershipEntry[] = [];
   for (let cursor = after; ;) {
     const page = await bridgeHttp<{ entries: BridgeMembershipEntry[]; appendedAt?: unknown }>(hubUrl, `/v1/membership?after=${cursor}`, token);
-    if (!Array.isArray(page?.entries) || page.entries.length > MEMBERSHIP_PAGE) throw new Error("Invalid Bridge membership response");
+    if (!Array.isArray(page?.entries) || page.entries.length > BRIDGE_MEMBERSHIP_PAGE) throw new Error("Invalid Bridge membership response");
     entries.push(...page.entries); cursor += page.entries.length;
-    if (page.entries.length < MEMBERSHIP_PAGE) return { entries, appendedAt: Number.isSafeInteger(page.appendedAt) ? page.appendedAt as number : null };
+    if (page.entries.length < BRIDGE_MEMBERSHIP_PAGE) return { entries, appendedAt: Number.isSafeInteger(page.appendedAt) ? page.appendedAt as number : null };
   }
 }
 /** The hub's history does not contain the one this backend verified. */
@@ -45,26 +51,34 @@ export const bridgeMembershipConflict = (failure: unknown) =>
   new BridgeMembershipConflictError(`Bridge account membership conflict: ${failure instanceof Error ? failure.message : "invalid log"}`);
 
 export interface BridgeRemovalFence { account: BridgeAccountFence; signatures: string[] }
-/** What a removal admits: the removed writer's account records exactly as the remover's own full read
- * returns them, by signature (a writer can reuse a publication id, never a signature). */
-export async function collectBridgeAccountFence(pull: (after: number) => Promise<{ records: BridgeLogRecord[]; next: number; hasMore: boolean }>,
+/** Commit to the exact signed publications visible before removal, including lazy run histories.
+ * The account stream identifies each run by its permanent root or tombstone. */
+export async function collectBridgeAccountFence(pull: (after: number, stream: BridgeStream) => Promise<{ records: BridgeLogRecord[]; next: number; hasMore: boolean }>,
   backendId: string): Promise<BridgeRemovalFence> {
-  const signatures = new Set<string>();
-  let through = 0;
-  for (;;) {
-    const page = await pull(through);
-    for (const { envelope } of page.records) if (envelope.header.origin === backendId && typeof envelope.auth?.signature === "string") signatures.add(envelope.auth.signature);
-    if (!Number.isSafeInteger(page.next) || page.next < through || page.hasMore && page.next === through) throw new Error("Invalid Bridge account read");
-    through = page.next;
-    if (!page.hasMore) break;
+  const signatures = new Set<string>(), runs = new Set<BridgeStream>();
+  async function read(stream: BridgeStream) {
+    let after = 0;
+    for (;;) {
+      const page = await pull(after, stream);
+      for (const { envelope } of page.records) {
+        const { header, auth } = envelope;
+        if (header.stream !== stream) throw new Error("Invalid Bridge fence stream");
+        if (header.origin === backendId && auth) signatures.add(bridgeSignatureId(auth.signature));
+        if (stream === "account" && header.owner === backendId && header.runId) runs.add(`run:${header.runId}`);
+      }
+      if (!Number.isSafeInteger(page.next) || page.next < after || page.hasMore && page.next === after) throw new Error("Invalid Bridge account read");
+      after = page.next;
+      if (!page.hasMore) return after;
+    }
   }
+  const through = await read("account");
+  for (const stream of runs) await read(stream);
   const sorted = [...signatures].sort();
   return { signatures: sorted, account: { through, count: sorted.length, root: await bridgeFenceRoot(sorted) } };
 }
-/** One full account read over a short-lived connection. */
 export async function pullBridgeAccountFence(logUrl: string, token: string, backendId: string): Promise<BridgeRemovalFence> {
   const transport = createBridgeWebSocketTransport({ url: logUrl, token });
-  try { return await collectBridgeAccountFence((after) => transport.pull("account", after, 1000), backendId); }
+  try { return await collectBridgeAccountFence((after, stream) => transport.pull(stream, after, 1000), backendId); }
   finally { transport.close(); }
 }
 /** The hub's copy of a removal's list, accepted only if it is exactly what the signed entry commits to. */

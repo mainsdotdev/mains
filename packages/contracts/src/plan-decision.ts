@@ -10,6 +10,7 @@ export const PLAN_EXIT_SETTINGS: Record<ProviderId, PlanExitConfig> = {
   [PROVIDER_IDS.copilot]: { key: "permissionMode", planValue: "plan", nextValue: "acceptEdits" },
   [PROVIDER_IDS.codex]: { key: "planMode", planValue: true, nextValue: false },
   [PROVIDER_IDS.cursor]: { key: "mode", planValue: "plan", nextValue: "agent" },
+  [PROVIDER_IDS.antigravity]: { key: "mode", planValue: "plan", nextValue: "default" },
   [PROVIDER_IDS.opencode]: { key: "agent", planValue: "plan", nextValue: "build" },
 };
 

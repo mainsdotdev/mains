@@ -1,3 +1,4 @@
+import { HTML_APP_ARTIFACT_SOURCE } from "@mains/contracts/html-apps";
 import type { RunEvent } from "../types";
 import { previewParams } from "./parse-tool-content";
 
@@ -89,9 +90,9 @@ export function mapArtifactToEvent(artifact: MappableArtifact): RunEvent {
   }
 }
 
-/** Artifacts sort before tool calls on a timestamp tie — matches the prior
- *  full-fetch order, where artifacts were pushed into the list before tool calls. */
+/** Registered app cards follow their tool activity on a timestamp tie. */
 function eventTieRank(e: RunEvent): number {
+  if (e.type === "artifact" && e.metadata?.source === HTML_APP_ARTIFACT_SOURCE) return 2;
   const anchor = e.metadata?.outputAnchor as { source?: string } | undefined;
   if (anchor) return anchor.source === "tool" ? 1 : 0;
   return e.type === "tool_call" ? 1 : 0;

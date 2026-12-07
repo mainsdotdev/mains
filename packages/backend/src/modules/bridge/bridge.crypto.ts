@@ -6,11 +6,12 @@ import { BRIDGE_PROTOCOL_VERSION, type BridgeBody, type BridgeEnvelope, type Bri
 import { validateBridgeHeader, validateBridgeCiphertext } from "@mains/contracts/bridge-wire";
 import { bridgeHeaderFields } from "@mains/contracts/bridge-signing";
 import { fromBase64Url, toBase64Url, utf8 } from "./bridge.encoding";
-import { deriveBridgeKeys } from "./bridge.keys";
+import type { BridgeEpochKeys } from "./bridge.epochs";
+import { deriveBridgeSubkey } from "./bridge.keys";
 import { bridgeBlobRoots, validateBridgeBlobIdentity, type BridgeBlobRef } from "@mains/contracts/bridge-blobs";
 
 export interface BridgeCodec {
-  seal(header: BridgeHeader, body: BridgeBody): BridgeEnvelope;
+  seal(header: BridgeHeader, body: BridgeBody, epoch?: number): BridgeEnvelope;
   open(envelope: BridgeEnvelope): { header: BridgeHeader; body: BridgeBody };
   destroy?(): void;
 }
@@ -30,18 +31,29 @@ export function bridgeHeaderAad(header: BridgeHeader): Uint8Array {
   return utf8(JSON.stringify(bridgeHeaderFields(header)));
 }
 
-export function createBridgeSealingCodec(accountKey: Uint8Array): BridgeCodec {
-  const keys = deriveBridgeKeys(accountKey);
+export function createBridgeSealingCodec(accountKey: Uint8Array, epochs?: BridgeEpochKeys): BridgeCodec {
+  const recordKey = deriveBridgeSubkey(accountKey, "record"), initialBodyKey = deriveBridgeSubkey(accountKey, "body");
+  let destroyed = false;
+  function withCipher(epoch: number, nonce: Uint8Array, header: BridgeHeader, operation: "encrypt" | "decrypt", bytes: Uint8Array) {
+    if (destroyed) throw new Error("Bridge sealing codec has stopped");
+    if (epoch !== 1 && !epochs) throw new Error("Bridge content key unavailable");
+    const key = epoch === 1 ? initialBodyKey : deriveBridgeSubkey(epochs!.key(epoch), "body");
+    try { return xchacha20poly1305(key, nonce, bridgeHeaderAad(header))[operation](bytes); }
+    finally { if (key !== initialBodyKey) key.fill(0); }
+  }
   const verifyIdentity = (header: BridgeHeader, body: BridgeBody) => {
-    const expected = bridgeRecordKeys(keys.recordKey, body.table, body.pk, "register" in body ? body.register : undefined);
+    const expected = bridgeRecordKeys(recordKey, body.table, body.pk, "register" in body ? body.register : undefined);
     if (header.rowKey !== expected.rowKey || header.registerKey !== expected.registerKey) throw new Error("Bridge encrypted record identity mismatch");
   };
   return {
-    seal(header, body) {
+    destroy() { destroyed = true; recordKey.fill(0); initialBodyKey.fill(0); },
+    seal(header, body, epoch = 1) {
       if (header.op === "upsert" && "blobRefs" in body) header = { ...header, blobs: bridgeBlobRoots(body.blobRefs) };
       validateRecord(header, body); verifyIdentity(header, body);
       const nonce = randomBytes(24);
-      const ciphertext = xchacha20poly1305(keys.bodyKey, nonce, bridgeHeaderAad(header)).encrypt(utf8(JSON.stringify(body)));
+      const plaintext = utf8(JSON.stringify(body));
+      let ciphertext: Uint8Array;
+      try { ciphertext = withCipher(epoch, nonce, header, "encrypt", plaintext); } finally { plaintext.fill(0); }
       const envelope = { header: structuredClone(header), body: { nonce: toBase64Url(nonce), payload: toBase64Url(ciphertext) } };
       validateBridgeCiphertext(envelope);
       return envelope;
@@ -49,7 +61,7 @@ export function createBridgeSealingCodec(accountKey: Uint8Array): BridgeCodec {
     open(envelope) {
       validateBridgeCiphertext(envelope);
       let plaintext: Uint8Array;
-      try { plaintext = xchacha20poly1305(keys.bodyKey, fromBase64Url(envelope.body.nonce!, 24), bridgeHeaderAad(envelope.header)).decrypt(fromBase64Url(envelope.body.payload)); }
+      try { plaintext = withCipher(envelope.auth?.epoch ?? 1, fromBase64Url(envelope.body.nonce!, 24), envelope.header, "decrypt", fromBase64Url(envelope.body.payload)); }
       catch { throw new Error("Bridge record authentication failed"); }
       try {
         const body: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(plaintext));

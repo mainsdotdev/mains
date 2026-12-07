@@ -1,12 +1,24 @@
 import { describe, expect, it } from "vitest";
 import { validateConversationSettings, resolveConversationSettings } from "./conversation-settings";
 
-describe("conversation effort settings", () => {
+describe("conversation settings validation", () => {
   it("accepts OpenCode's agent setting", () => {
     expect(validateConversationSettings("opencode", {
       model: "openai/gpt-5",
       config: { agent: "build" },
     })).toEqual({ model: "openai/gpt-5", config: { agent: "build" } });
+  });
+
+  it.each(["accept-edits", "auto"])("preserves Gemini's %s permission mode", (mode) => {
+    const settings = { model: "gemini-4-hydrogen", config: { mode } };
+    expect(validateConversationSettings("antigravity", settings)).toEqual(settings);
+  });
+
+  it("starts Gemini chats in Auto and retains a saved Ask selection", () => {
+    expect(resolveConversationSettings("antigravity", {}, null, null).config.mode).toBe("auto");
+    expect(resolveConversationSettings("antigravity", { mode: "auto" }, {
+      conversationSettings: { model: "gemini-4-hydrogen", config: { mode: "default" } },
+    }, null).config.mode).toBe("default");
   });
 
   it.each(["ultra", "future-effort", "FutureEffort", ""])(

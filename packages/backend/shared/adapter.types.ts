@@ -7,7 +7,7 @@ import type { CodexPermissionCatalog } from "@mains/contracts/codex-permissions"
 import type { ClaudePermissionMode } from "@mains/contracts/claude-permission-modes";
 import type { EffortLevel } from "@mains/contracts/effort-levels";
 import type { ModeId } from "@mains/contracts/modes";
-import type { ModelServiceTier } from "@mains/contracts/run-settings";
+import type { AntigravityPermissionMode, ModelServiceTier } from "@mains/contracts/run-settings";
 import type { StoredAttachment } from "@mains/contracts/runs";
 import type { ProviderCliInfo } from "@mains/contracts/provider-cli";
 import type { ConnectorOAuthStartResult } from "@mains/contracts/provider-connectors";
@@ -15,7 +15,7 @@ import type { GoalMutationOrigin, GoalSetParams } from "@mains/contracts/provide
 export type { ConnectorOAuthStartResult } from "@mains/contracts/provider-connectors";
 export type { GoalMutationOrigin, GoalSetParams } from "@mains/contracts/provider-goals";
 import type { ProviderTurnLineage, RealtimeVoiceCatalog, VoiceOrbColor, VoiceOrbStyle } from "@mains/contracts/realtime";
-import type { MateCodexApprovalMode } from "@mains/contracts/assistants";
+import type { AssistantIntegrationId, AssistantIntegrationOption, MateCodexApprovalMode } from "@mains/contracts/assistants";
 import type { McpAppEntrypoint } from "@mains/contracts/mcp-apps";
 import type { HomeCardSource, HomeCardSourceOption, MobileHomeCards } from "@mains/contracts/mobile-home-cards";
 import type { AsyncQuestionReply } from "@mains/contracts/async-questions";
@@ -31,6 +31,13 @@ import type {
  * their harness through `configSnapshot` (sandbox / agent mode) instead.
  */
 export type WorkRunToolPolicy = ModeToolPolicy;
+
+export type HomeCardCompletionCheck = (source: HomeCardSource, itemId: string) => boolean;
+
+type ReadMobileHomeCards = (
+  current: () => boolean, sources?: readonly HomeCardSource[], mode?: "refill", signal?: AbortSignal,
+  isCompleted?: HomeCardCompletionCheck,
+) => Promise<MobileHomeCards>;
 
 /**
  * Context item provided to a work run
@@ -65,6 +72,9 @@ export interface RunExecutionContext {
 export interface WorkRunRequest {
   /** Resolved by the backend from the owning Mate profile. */
   mateApprovalMode?: MateCodexApprovalMode;
+  /** Undefined for ordinary chats. A Mate always carries an explicit MCP selection. */
+  mateMcpServers?: readonly string[];
+  mateIntegrations?: readonly AssistantIntegrationId[];
   providerTurnLineage?: ProviderTurnLineage;
   /** Display correlation only; does not alter provider input acceptance. */
   clientPromptId?: string;
@@ -449,6 +459,8 @@ export type WorkRunEventHandler = (event: WorkRunEvent) => void | Promise<void>;
  */
 export interface WorkRunContinueRequest {
   mateApprovalMode?: MateCodexApprovalMode;
+  mateMcpServers?: readonly string[];
+  mateIntegrations?: readonly AssistantIntegrationId[];
   asyncQuestionReply?: AsyncQuestionReply;
   providerTurnLineage?: ProviderTurnLineage;
   clientPromptId?: string;
@@ -521,6 +533,8 @@ export type WorkRunSteerRequest = Pick<WorkRunContinueRequest,
  */
 export interface WorkRunForkRequest {
   mateApprovalMode?: MateCodexApprovalMode;
+  mateMcpServers?: readonly string[];
+  mateIntegrations?: readonly AssistantIntegrationId[];
   /** The new run ID for the forked session */
   runId: string;
   /** The source run whose session will be forked */
@@ -579,6 +593,7 @@ export interface WorkRunReviewRequest {
 export interface McpAppReadResourceRequest {
   runId: string;
   server: string;
+  mateMcpServers?: readonly string[];
   uri: string;
   originCallId?: string;
   connectorId?: string;
@@ -601,6 +616,7 @@ export interface McpAppReadResourceResult {
 export interface McpAppCallToolRequest {
   runId: string;
   server: string;
+  mateMcpServers?: readonly string[];
   tool: string;
   arguments?: Record<string, unknown>;
   meta?: Record<string, unknown>;
@@ -837,12 +853,15 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
 
   /** List native Codex apps plus their MCP runtime/authentication state. */
   listConnectors?(forceRefresh?: boolean): Promise<ConnectorOverview>;
+  listMateMcpServers?(): Promise<string[]>;
+  listMateIntegrations?(): Promise<AssistantIntegrationOption[]>;
+  listMatePluginSkills?(plugins?: readonly AssistantIntegrationId[]): Promise<MatePluginSkillSource[]>;
 
   /** Start or repeat OAuth for a configured connector MCP server. */
   startConnectorOAuth?(serverName: string): Promise<ConnectorOAuthStartResult>;
 
   /** Fetch the fixed read-only connector projections for native Home. */
-  readMobileHomeCards?(current: () => boolean, sources?: readonly HomeCardSource[], mode?: "refill"): Promise<MobileHomeCards>;
+  readMobileHomeCards?: ReadMobileHomeCards;
   listHomeCardSources?(): Promise<HomeCardSourceOption[]>;
 
   /** Discover and host plugin entrypoints independently of an agent run. */
@@ -1021,8 +1040,11 @@ export interface ProviderDriver extends RealtimeAdapterControls {
   setPluginEnabled?(pluginId: string, enabled: boolean): Promise<void>;
   updatePlugin?(pluginId: string): Promise<void>;
   listConnectors?(forceRefresh?: boolean): Promise<ConnectorOverview>;
+  listMateMcpServers?(): Promise<string[]>;
+  listMateIntegrations?(): Promise<AssistantIntegrationOption[]>;
+  listMatePluginSkills?(plugins?: readonly AssistantIntegrationId[]): Promise<MatePluginSkillSource[]>;
   startConnectorOAuth?(serverName: string): Promise<ConnectorOAuthStartResult>;
-  readMobileHomeCards?(current: () => boolean, sources?: readonly HomeCardSource[], mode?: "refill"): Promise<MobileHomeCards>;
+  readMobileHomeCards?: ReadMobileHomeCards;
   listHomeCardSources?(): Promise<HomeCardSourceOption[]>;
   listMcpAppEntrypoints?(): Promise<McpAppEntrypoint[]>;
   openMcpAppSession?(entrypointId: string): Promise<McpAppExtensionSession>;
@@ -1401,6 +1423,15 @@ export interface OpenCodeAdapterConfig {
   effortLevel?: string;
 }
 
+/** Configuration for the Google Antigravity CLI (`agy acp`). */
+export interface AntigravityAdapterConfig {
+  binary?: string;
+  defaultModel?: string;
+  timeout?: number;
+  mode?: AntigravityPermissionMode;
+  effortLevel?: string;
+}
+
 /**
  * Any provider's adapter config, as stored in `providers.config`.
  * The factory narrows it per provider id; drivers cast to their own shape.
@@ -1410,7 +1441,8 @@ export type AdapterConfig =
   | CopilotAdapterConfig
   | ClaudeCodeAdapterConfig
   | CursorAdapterConfig
-  | OpenCodeAdapterConfig;
+  | OpenCodeAdapterConfig
+  | AntigravityAdapterConfig;
 
 /**
  * A persisted JSON Schema entry for structured output
@@ -2030,8 +2062,12 @@ export interface AccountInfo {
     type: "opencode";
     /** Integration names with a stored credential, such as "OpenAI". */
     providers: string[];
+  } | {
+    type: "antigravity";
   } | null;
   requiresOpenaiAuth: boolean;
+  /** Permission mode IDs advertised by the signed-in Antigravity CLI. */
+  antigravityPermissionModes?: AntigravityPermissionMode[];
   /**
    * Metadata for the executable actually used by the provider. Bundled Claude
    * updates with Mains and supplies its own login command. `outdated` is true when
@@ -2078,6 +2114,7 @@ export interface PluginInfo {
   source: { type: string; path: string };
   installed: boolean;
   enabled: boolean;
+  localVersion?: string;
   installPolicy: "NOT_AVAILABLE" | "AVAILABLE" | "INSTALLED_BY_DEFAULT";
   /** App-server availability after account and organization policy checks. */
   availability?: PluginAvailability;
@@ -2116,6 +2153,11 @@ export interface PluginSkillSummary {
   description?: string;
   shortDescription?: string;
   enabled: boolean;
+}
+
+export interface MatePluginSkillSource {
+  integrationId: AssistantIntegrationId;
+  skills: PluginSkillSummary[];
 }
 
 export interface PluginAppSummary {

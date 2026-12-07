@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import { normalizeAssistantAvatar, type Assistant, type AssistantWelcome, type AssistantMessageContext, type AssistantExecution, type SendAssistantMessage } from "@mains/contracts/assistants";
 import { CHANNELS } from "@mains/contracts/channels";
 import type { RunStatus } from "@mains/contracts/runs";
@@ -19,16 +20,16 @@ import { WorkspaceInput } from "@/features/workspace/components/workspace-input"
 import { AsyncQuestionDialogProvider, ComposerSlot, useAsyncQuestionDialog } from "@/features/workspace/components/tools/async-question-dialog";
 import { isAssistantReplyStreaming } from "@/features/workspace/lib/assistant-transcript-view";
 import { buildRunContextPayload } from "@/features/workspace/lib/run-context-payload";
-import { withoutSubmittedContext } from "@/features/workspace/lib/composer-context";
+import { withoutSubmittedContext, type ContextItem } from "@/features/workspace/lib/composer-context";
 import { serializeAttachments } from "@/features/workspace/lib/run-helpers";
-import { setRightPaneContextKey } from "@/lib/redux/slices/appSettingsSlice";
-import { useTransientUploads } from "@/features/workspace/hooks/use-transient-uploads";
+import { setRightPaneContextKey, transferRightPaneContext } from "@/lib/redux/slices/appSettingsSlice";
+import { getTransientUploadsForOwner, useTransientUploads } from "@/features/workspace/hooks/use-transient-uploads";
 import { mergeTranscriptStreams } from "@/features/workspace/lib/merge-transcript-streams";
 import { omitCompletedCodexPreviews } from "@/features/workspace/lib/run-event-mappers";
 import { createRunCache } from "@/features/workspace/lib/run-cache";
 import { CONTENT_COLUMN_GUTTER } from "@/features/workspace/lib/content-column";
 import type { RunEvent, Run as WorkspaceRun } from "@/features/workspace/types";
-import { Button } from "@/components/ui";
+import { Button, type UploadedFile } from "@/components/ui";
 import { getTransport, onTransportChange } from "@/lib/transport";
 import { runOwnerKey } from "../../../../shared/ui-state-keys";
 import { AssistantMonogram } from "./assistant-monogram";
@@ -38,11 +39,15 @@ import { conversationAvatarState, type AssistantAvatarState } from "../lib/assis
 import { useMcpAppPanel } from "@/hooks/use-mcp-app-panel";
 import type { McpAppScope } from "@/features/workspace/lib/mcp-app-panel";
 import type { McpAppMessageOptions } from "@/features/workspace/lib/mcp-app-context";
+import { useBrowserPanel } from "@/hooks/use-browser-panel";
+import { FloatingChatOverlay } from "@/features/workspace/components/floating-chat-overlay";
+import type { AssistantBrowserChatContext, AssistantBrowserChatInput } from "../../../../shared/browser-chat-window";
+import { AssistantBrowserChatHost } from "./assistant-browser-chat-host";
 
 const keepProfile = () => {};
 const EMPTY_EVENTS: RunEvent[] = [];
 
-export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunId, onSelectRun, onOpenDetails, onOpenChats, onAvatarState }: {
+export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunId, onSelectRun, onOpenDetails, onOpenChats, onAvatarState, browserWindow }: {
   assistant: Assistant;
   welcome?: AssistantWelcome;
   animateWelcome?: boolean;
@@ -51,6 +56,7 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
   onOpenDetails(): void;
   onOpenChats(): void;
   onAvatarState?(state: AssistantAvatarState | undefined): void;
+  browserWindow?: AssistantBrowserChatContext;
 }) {
   // The route adds the welcome run ID after this chat mounts.
   const [animateIntro] = useState(animateWelcome);
@@ -59,11 +65,25 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
   const waitingWelcome = !archived && welcome && welcome.state !== "started" ? welcome : undefined;
   const chatRunId = waitingWelcome ? null : selectedRunId;
   const backendId = useAppSelector(state => state.backends.activeBackendId);
-  const ownerKey = selectedRunId ? runOwnerKey(backendId, selectedRunId) : `${backendId ?? "local"}:assistant:${assistant.id}:draft`;
+  const ownerKey = browserWindow?.ownerKey ?? (selectedRunId ? runOwnerKey(backendId, selectedRunId) : `${backendId ?? "local"}:assistant:${assistant.id}:draft`);
+  const browser = useBrowserPanel();
+  const expanded = browser.isExpanded && browser.ownerKey === ownerKey;
+  const { chatMode, chatVisible, setChatMode } = browser;
+  const inBrowserWindow = !!browserWindow;
+  const wasExpanded = useRef(false);
+  useLayoutEffect(() => {
+    if (!inBrowserWindow && expanded && !wasExpanded.current && chatVisible) {
+      setChatMode(selectedRunId ? "details" : "input");
+    }
+    wasExpanded.current = expanded;
+  }, [inBrowserWindow, expanded, chatVisible, setChatMode, selectedRunId]);
   const dispatch = useAppDispatch();
   useLayoutEffect(() => { dispatch(setComposerContextKey(ownerKey)); dispatch(setRightPaneContextKey({ ownerKey, browserExpansionKey: ownerKey })); }, [dispatch, ownerKey]);
   const message = useAppSelector(state => state.workspace.draftTextByKey[ownerKey] ?? "");
-  const setMessage = useCallback((text: string) => dispatch(setDraftText({ key: ownerKey, text })), [dispatch, ownerKey]);
+  const setMessage = useCallback((text: string) => {
+    dispatch(setDraftText({ key: ownerKey, text }));
+    if (inBrowserWindow) void window.api.browserChat.postAction({ type: "draft", ownerKey, draft: text });
+  }, [dispatch, ownerKey, inBrowserWindow]);
   const context = useComposerContext();
   const transport = useSyncExternalStore(onTransportChange, getTransport);
   const { currentData: run, refetch: refreshRun, error: runError, isFetching: loadingRun } = useGetRunByIdQuery(chatRunId ?? "", { skip: !chatRunId });
@@ -74,7 +94,7 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
     : run && !belongs ? "This conversation belongs to another mate." : null;
   const voiceRunId = chatRunId && belongs && !archived && run?.providerId === "codex" && !run.isArchived && !run.isReplica
     ? chatRunId : null;
-  useVoiceChatPresence(voiceRunId);
+  useVoiceChatPresence(expanded ? null : voiceRunId);
   const [cache] = useState(createRunCache);
   const { runEvents, runTurns, load, history } = useRunHistory(cache, belongs ? chatRunId : null);
   const persistedEvents = chatRunId ? runEvents[chatRunId] ?? EMPTY_EVENTS : EMPTY_EVENTS;
@@ -86,6 +106,9 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
     streamingEvents, history.historical,
   ), [chatRunId, persistedEvents, streamingEvents, history.historical]);
   const [files, setFiles] = useTransientUploads(ownerKey);
+  const uploadRevision = useRef(0);
+  const uploadWrite = useRef<Promise<void>>(Promise.resolve());
+  const [draftRevision, setDraftRevision] = useState(0);
   const [failure, setFailure] = useState("");
   const [pending, setPending] = useState<SendAssistantMessage | null>(null);
   const [preparing, setPreparing] = useState(false);
@@ -149,70 +172,152 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
     workspaceId: run?.workspaceId ?? (execution.mode === "developer" ? execution.workspaceId : undefined),
     collectionId: run?.collectionId ?? null,
   }), [backendId, assistant.id, assistant.spaceId, assistant.providerId, run?.spaceId, run?.providerId, run?.mode, run?.workspaceId, run?.collectionId, execution]);
-  const submit = useCallback(async (appMessage?: string, options?: McpAppMessageOptions): Promise<string | null> => {
-    const content = appMessage ?? message;
+  const submit = useCallback(async (appMessage?: string, options?: McpAppMessageOptions, input?: AssistantBrowserChatInput): Promise<string | null> => {
+    const content = input?.draft ?? appMessage ?? message;
+    const submitted = input ? input.items as ContextItem[] : context.items;
+    const submittedFiles = input ? getTransientUploadsForOwner(ownerKey) : files;
     if (archived || appMessage !== undefined && pending) return null;
-    if (sendingRef.current || working && !pending || !belongs || !content.trim() && !files.length && !context.items.length && !pending) return null;
+    if (sendingRef.current || working && !pending || !belongs || !content.trim() && !submittedFiles.length && !submitted.length && !pending) return null;
     sendingRef.current = true;
     setPreparing(true);
     setFailure("");
-    const submitted = [...context.items];
     try {
       const newChat = options?.target === "new";
-      const request = pending ?? { accountId: assistant.accountId, assistantId: assistant.id, message: content.trim() || "Use the attached context.", requestId: waitingWelcome && !newChat ? `welcome-${assistant.id}` : crypto.randomUUID(), ...(selectedRunId && !newChat ? { runId: selectedRunId } : {}), ...(!chatRunId || newChat ? { execution } : {}), context: buildRunContextPayload([...submitted, ...(appContext?.(ownerKey) ?? [])], files.length ? await serializeAttachments(files) : undefined) as AssistantMessageContext };
+      const request = pending ?? {
+        accountId: assistant.accountId,
+        assistantId: assistant.id,
+        message: content.trim() || "Use the attached context.",
+        requestId: waitingWelcome && !newChat ? `welcome-${assistant.id}` : crypto.randomUUID(),
+        ...(selectedRunId && !newChat ? { runId: selectedRunId } : {}),
+        ...(!chatRunId || newChat ? { execution } : {}),
+        context: buildRunContextPayload([...submitted, ...(appContext?.(ownerKey) ?? [])],
+          submittedFiles.length ? await serializeAttachments(submittedFiles) : undefined) as AssistantMessageContext,
+      };
       if (!bound.current || getTransport() !== transport) return null;
       setPending(request);
       const result = await send(request).unwrap();
       if (!bound.current || getTransport() !== transport) return null;
       setPending(null);
-      setMessage("");
-      setFiles([]);
-      dispatch(setContextItemsForKey({ key: ownerKey, items: withoutSubmittedContext(context.items, submitted) }));
+      setDraftRevision(revision => revision + 1);
+      if (getTransientUploadsForOwner(ownerKey) === submittedFiles) setFiles([]);
+      dispatch((apply, getState) => {
+        const current = getState().workspace;
+        if (!input || current.draftTextByKey[ownerKey] === content) apply(setDraftText({ key: ownerKey, text: "" }));
+        const items = current.composerContextKey === ownerKey ? current.contextItems : current.contextItemsByKey[ownerKey] ?? [];
+        apply(setContextItemsForKey({ key: ownerKey, items: withoutSubmittedContext(items, submitted) }));
+      });
       if (chatRunId) { void refreshRun(); void load(chatRunId, "latest"); }
       const scope = request.execution ? { ...appScope, mode: request.execution.mode,
         workspaceId: request.execution.mode === "developer" ? request.execution.workspaceId : undefined, collectionId: null } : appScope;
       attachAppRun?.(ownerKey, result.runId, scope);
+      if (!selectedRunId) {
+        const nextOwnerKey = runOwnerKey(backendId, result.runId);
+        dispatch(transferRightPaneContext({ fromKey: ownerKey, toKey: nextOwnerKey }));
+        void window.api?.browser?.reassignTabs?.(ownerKey, nextOwnerKey).catch(error => console.error("Could not move the chat's browser tabs", error));
+      }
       onSelectRun(result.runId);
       return result.runId;
     } catch (error) { if (bound.current) setFailure(errorText(error)); return null; }
     finally { sendingRef.current = false; if (bound.current) setPreparing(false); }
-  }, [message, pending, working, belongs, archived, files, context.items, assistant.accountId, assistant.id, waitingWelcome, selectedRunId, chatRunId, execution, appContext, ownerKey, transport, send, dispatch, setMessage, setFiles, refreshRun, load, appScope, attachAppRun, onSelectRun]);
+  }, [message, pending, working, belongs, archived, files, context.items, assistant.accountId, assistant.id, waitingWelcome, selectedRunId, chatRunId, execution, appContext, ownerKey, backendId, transport, send, dispatch, setFiles, refreshRun, load, appScope, attachAppRun, onSelectRun]);
   useLayoutEffect(() => {
-    if (archived || !belongs || waitingWelcome || chatRunId && !run) return;
+    if (inBrowserWindow || archived || !belongs || waitingWelcome || chatRunId && !run) return;
     return registerAppConversation?.({ scope: appScope, ownerKey, runId: chatRunId ?? undefined, send: submit });
-  }, [registerAppConversation, archived, belongs, waitingWelcome, chatRunId, run, appScope, ownerKey, submit]);
+  }, [inBrowserWindow, registerAppConversation, archived, belongs, waitingWelcome, chatRunId, run, appScope, ownerKey, submit]);
   const stop = useCallback(() => { if (chatRunId) void abort(chatRunId).unwrap().catch(error => { if (bound.current) setFailure(errorText(error)); }); }, [chatRunId, abort]);
   const variant = assistant.providerId === "codex" ? "codex" : "claude";
   const mateColor = AVATAR_COLORS[normalizeAssistantAvatar(assistant.avatar).color].fill;
-  const failureNotice = failure && (
+  const mateStyle = { "--mate-color": mateColor } as CSSProperties;
+  const pendingMessage = browserWindow?.pendingMessage ?? pending?.message;
+  const busy = preparing || sending.isLoading || !!browserWindow?.submitting;
+  const deliveryError = failure || browserWindow?.failure;
+  const changeFiles = (next: UploadedFile[]) => {
+    setFiles(next);
+    if (!inBrowserWindow) return;
+    const revision = ++uploadRevision.current;
+    uploadWrite.current = serializeAttachments(next).then(async uploads => {
+      if (revision !== uploadRevision.current) return;
+      const result = await window.api.browserChat.postAction({ type: "uploads", ownerKey, uploads });
+      if (!result.success) throw new Error(result.error);
+    });
+    void uploadWrite.current.catch(error => { if (bound.current) setFailure(errorText(error)); });
+  };
+  const submitComposer = async () => {
+    if (!inBrowserWindow) {
+      await submit();
+      return;
+    }
+    if (sendingRef.current || busy) return;
+    sendingRef.current = true;
+    setPreparing(true);
+    setFailure("");
+    try {
+      await uploadWrite.current;
+      const result = await window.api.browserChat.postAction({ type: "assistantSubmit", ownerKey, draft: message, items: context.items });
+      if (!result.success) throw new Error(result.error);
+    } catch (error) { if (bound.current) setFailure(errorText(error)); }
+    finally { sendingRef.current = false; if (bound.current) setPreparing(false); }
+  };
+  const failureNotice = deliveryError && (
     <div className="mx-auto flex w-full max-w-210 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs text-danger">
-      <span role="alert" className="max-h-32 min-w-0 flex-1 basis-48 overflow-y-auto wrap-anywhere">{failure}</span>
-      {pending && <Button variant="ghost" className="shrink-0" disabled={preparing} onClick={() => void submit()}>Check delivery</Button>}
+      <span role="alert" className="max-h-32 min-w-0 flex-1 basis-48 overflow-y-auto wrap-anywhere">{deliveryError}</span>
+      {pendingMessage != null && <Button variant="ghost" className="shrink-0" disabled={busy} onClick={() => void submitComposer()}>Check delivery</Button>}
     </div>
   );
-  const composer = <WorkspaceInput assistantComposer goal={pending?.message ?? message} onGoalChange={setMessage} onSubmit={() => void submit()} onStop={stop}
-    isLoading={preparing || sending.isLoading} disabled={!!pending || !belongs} sendDisabled={!!pending} activeRun={visibleRun}
+  const composer = <WorkspaceInput assistantComposer goal={pendingMessage ?? message} onGoalChange={setMessage} onSubmit={() => void submitComposer()} onStop={stop}
+    isLoading={busy} disabled={pendingMessage != null || !belongs} sendDisabled={pendingMessage != null} activeRun={visibleRun}
     canResume={!!chatRunId} providerId={assistant.providerId} mode={run?.mode ?? "work"} selectedModel={assistant.model}
     onModelChange={keepProfile} settingsConfig={assistant.conversationSettings.config} onSettingsConfigChange={keepProfile}
     allowVoice={!!voiceRunId} showGoalButton={false}
-    workspacePath={chatRunId ? workspace?.rootPath : undefined} uploadedFiles={files} onUploadedFilesChange={setFiles}
-    placeholder={`Message ${assistant.name}…`} inputLabel={`Message ${assistant.name}`} isNewRunTabActive={!chatRunId}
-    layout={chatRunId || waitingWelcome ? "default" : "centered"} />;
+    workspacePath={chatRunId ? workspace?.rootPath : undefined} uploadedFiles={files} onUploadedFilesChange={changeFiles}
+    placeholder={`Message ${assistant.name}…`} inputLabel={`Message ${assistant.name}`} isNewRunTabActive={!expanded && !chatRunId}
+    layout={expanded ? "floating" : chatRunId || waitingWelcome ? "default" : "centered"}
+    floatingChatMode={chatMode} floatingAutoFocus={expanded && chatMode === "details"} onFloatingFocus={() => setChatMode("details")} />;
+  const welcomeCard = waitingWelcome && <div ref={welcomeColumnRef} className="mx-auto w-full max-w-210">
+    <AssistantMonogram name={assistant.name} providerId={assistant.providerId} avatar={assistant.avatar} working={working} size="xl" welcome onClick={onOpenDetails} />
+    {waitingWelcome.question?.profileSetup && waitingWelcome.state !== "starting"
+      ? <AssistantProfileSetupCard accountId={assistant.accountId} welcome={waitingWelcome}
+          animateIntro={animateIntro} columnRef={welcomeColumnRef} busy={welcomePreparation.isLoading} onRetry={retryWelcome} />
+      : <AssistantWelcomeCard welcome={waitingWelcome} busy={welcomeResponse.isLoading || welcomePreparation.isLoading}
+          onAnswer={answerWelcome} onRetry={retryWelcome} />}
+  </div>;
+  const transcript = chatRunId && <div className="min-h-0 flex-1 overflow-hidden">
+    {belongs ? <WorkspaceEvents appearance="assistant" assistant={assistant} hideTurnChanges hasPendingUserInput={!!approval} mode={run?.mode ?? "work"} runs={visibleRun ? [visibleRun] : []} activeTab={chatRunId} currentEvents={events} currentWorkspace={workspace ?? null} eventsEndRef={eventsEndRef} history={history} issueTabs={[]} turns={turns} variant={variant} onSuggestionSelect={archived ? undefined : setMessage} floatingChat={expanded} /> : <div className="flex flex-wrap items-center gap-x-3 gap-y-1 p-6 text-sm text-primary-500">
+      {runProblem ? <>
+        <p role="alert" className="text-danger">{runProblem}</p>
+        {runError ? <Button variant="ghost" disabled={loadingRun} onClick={() => void refreshRun()}>Retry</Button>
+          : <Button variant="ghost" onClick={onOpenChats}>View chats</Button>}
+      </> : <p role="status">Loading conversation…</p>}
+    </div>}
+  </div>;
+  const composerSlot = !archived && (!waitingWelcome || waitingWelcome.state === "skipped") &&
+    <ComposerSlot request={approval} onRespond={respond} variant={variant}>{composer}</ComposerSlot>;
+  const title = visibleRun?.title?.trim() || assistant.name;
+  const showDetails = () => setChatMode("details");
+  const floatingChat = expanded && chatVisible && browser.chatHost && (inBrowserWindow || !browser.nativeOverlay)
+    ? createPortal(
+      <div className="pointer-events-none absolute inset-0" style={mateStyle}>
+        <FloatingChatOverlay title={title} activity={run?.status === "running" || run?.status === "queued" ? run.status : null}
+          mode={chatMode} onShowDetails={showDetails} onMinimize={() => setChatMode("icon")}
+          onComposerHeightChange={inBrowserWindow ? height => { void window.api.browserChat.postAction({ type: "composerHeight", height }); } : undefined}
+          beforeComposer={failureNotice}
+          composer={composerSlot || (chatMode === "input" && <Button onClick={showDetails}>{title}</Button>)}>
+          {welcomeCard ? <div className="min-h-0 flex-1 overflow-y-auto p-4">{welcomeCard}</div> : transcript}
+        </FloatingChatOverlay>
+      </div>, browser.chatHost,
+    ) : null;
   return <PluginLogoProvider providerId={assistant.providerId}>
     <AsyncQuestionDialogProvider ownerKey={ownerKey} runId={chatRunId} runStatus={run?.status} turns={turns} events={events} historical={history.historical || archived}>
       {onAvatarState && <ReportAvatarState onChange={onAvatarState} status={belongs ? run?.status : undefined}
         hasApproval={!!approval} historical={history.historical} streamingReply={streamingReply}
         fallback={waitingWelcome ? welcomeAvatarState(waitingWelcome) : chatRunId ? undefined : "idle"} />}
-      <div className="relative flex min-h-0 flex-1 flex-col" style={{ "--mate-color": mateColor } as CSSProperties}>
+      {browser.nativeOverlay && !browserWindow && <AssistantBrowserChatHost files={files}
+        content={{ assistant, selectedRunId, welcome, ownerKey, draft: message, draftRevision, contextItems: context.items,
+          pendingMessage: pending?.message ?? null, submitting: busy, failure }}
+        onSubmit={input => { void submit(undefined, undefined, input); }} onSelectRun={onSelectRun} onOpenChats={onOpenChats} onOpenDetails={onOpenDetails} />}
+      {expanded ? floatingChat : <div className="relative flex min-h-0 flex-1 flex-col" style={mateStyle}>
         {waitingWelcome ? <div className={`flex min-h-0 flex-1 flex-col justify-end gap-6 overflow-y-auto py-8 ${CONTENT_COLUMN_GUTTER}`}>
-          <div ref={welcomeColumnRef} className="mx-auto w-full max-w-210">
-            <AssistantMonogram name={assistant.name} providerId={assistant.providerId} avatar={assistant.avatar} working={working} size="xl" welcome onClick={onOpenDetails} />
-            {waitingWelcome.question?.profileSetup && waitingWelcome.state !== "starting"
-              ? <AssistantProfileSetupCard accountId={assistant.accountId} welcome={waitingWelcome}
-                  animateIntro={animateIntro} columnRef={welcomeColumnRef} busy={welcomePreparation.isLoading} onRetry={retryWelcome} />
-              : <AssistantWelcomeCard welcome={waitingWelcome} busy={welcomeResponse.isLoading || welcomePreparation.isLoading}
-                  onAnswer={answerWelcome} onRetry={retryWelcome} />}
-          </div>
+          {welcomeCard}
           {waitingWelcome.state === "skipped" ? <div className="w-full">{failureNotice}{composer}</div> : failureNotice}
         </div> : !chatRunId ? <div className={`flex min-h-0 flex-1 flex-col items-center justify-center gap-5 overflow-y-auto py-10 ${CONTENT_COLUMN_GUTTER}`}>
           <div className="text-center"><AssistantMonogram name={assistant.name} providerId={assistant.providerId} avatar={assistant.avatar} working={working} size="lg" onClick={onOpenDetails} /><h1 className="text-2xl font-medium">{assistant.name}</h1><p className="mx-auto mt-2 max-w-md text-sm text-primary-500">{assistant.description || "How can I help?"}</p></div>
@@ -221,21 +326,13 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
             {composer}
           </div>
         </div> : <>
-          <div className="min-h-0 flex-1 overflow-hidden">
-            {belongs ? <WorkspaceEvents appearance="assistant" assistant={assistant} hideTurnChanges hasPendingUserInput={!!approval} mode={run?.mode ?? "work"} runs={visibleRun ? [visibleRun] : []} activeTab={chatRunId} currentEvents={events} currentWorkspace={workspace ?? null} eventsEndRef={eventsEndRef} history={history} issueTabs={[]} turns={turns} variant={variant} onSuggestionSelect={archived ? undefined : setMessage} /> : <div className="flex flex-wrap items-center gap-x-3 gap-y-1 p-6 text-sm text-primary-500">
-              {runProblem ? <>
-                <p role="alert" className="text-danger">{runProblem}</p>
-                {runError ? <Button variant="ghost" disabled={loadingRun} onClick={() => void refreshRun()}>Retry</Button>
-                  : <Button variant="ghost" onClick={onOpenChats}>View chats</Button>}
-              </> : <p role="status">Loading conversation…</p>}
-            </div>}
-          </div>
+          {transcript}
           {!archived && <div className={`shrink-0 ${CONTENT_COLUMN_GUTTER}`}>
             {failureNotice}
-            <ComposerSlot request={approval} onRespond={respond} variant={variant}>{composer}</ComposerSlot>
+            {composerSlot}
           </div>}
         </>}
-      </div>
+      </div>}
     </AsyncQuestionDialogProvider>
   </PluginLogoProvider>;
 }

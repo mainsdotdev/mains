@@ -76,7 +76,9 @@ describe("Settings sections", () => {
       "copilot",
       "cursor",
       "opencode",
+      "antigravity",
     ]);
+    expect(providers?.items.find((item) => item.id === "antigravity")?.label).toBe("Antigravity");
   });
 
   it("keeps Connections out of the Settings navigation", async () => {

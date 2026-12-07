@@ -26,6 +26,7 @@ import { openNewRunTab, setActiveTab } from "./workspaceSlice";
 import { isWorkspaceDraftOwnerKey, runOwnerKey, workspaceBrowserExpansionKey } from "../../../../shared/ui-state-keys";
 import type { McpAppEntrypoint } from "@mains/contracts/mcp-apps";
 import type { ModeId } from "@mains/contracts/modes";
+import type { ReadRunTextFilePayload } from "@mains/contracts/runs";
 import { normalizeMcpAppPins, MAX_PINNED_MCP_APPS } from "@/lib/mcp-app-extensions";
 
 /** The document currently shown in the document viewer panel. */
@@ -34,9 +35,11 @@ export interface DocumentViewerDoc {
   fileName: string;
   docType: DocType;
   byteSize?: number;
+  runTextFile?: ReadRunTextFilePayload;
 }
 
 export type ThemePreference = "light" | "dark" | "system";
+export type TabStyle = "rounded" | "rectangular";
 
 export type WorkspaceGrouping = "none" | "status" | "project";
 export type DeveloperSidebarView = "workspaces" | "chats";
@@ -120,6 +123,7 @@ export interface AppSettingsState {
   appTheme: AppThemeSettings;
   /** App-wide surface highlights and backdrop blur. */
   glassEffects: boolean;
+  tabStyle: TabStyle;
   /** Root font size in pixels. Rescales every rem-based dimension. */
   interfaceFontSize: number;
   /** Code / diff font size in pixels. Absolute so it never scales twice. */
@@ -145,6 +149,7 @@ export interface AppSettingsState {
   pinnedMcpAppKeysByProvider: Record<string, string[]>;
   /** Onboarding ran its one-time "disable agents whose CLI is missing" pass. */
   onboardingCliAutoSelectApplied: boolean;
+  installedAppsHintSeen: boolean;
 }
 
 const initialState: AppSettingsState = {
@@ -171,6 +176,7 @@ const initialState: AppSettingsState = {
   theme: "system",
   appTheme: DEFAULT_APP_THEME_SETTINGS,
   glassEffects: false,
+  tabStyle: "rectangular",
   interfaceFontSize: DEFAULT_INTERFACE_FONT_SIZE,
   codeFontSize: DEFAULT_CODE_FONT_SIZE,
   uiFontFamily: "",
@@ -184,6 +190,7 @@ const initialState: AppSettingsState = {
   workspaceGroupExpanded: {},
   pinnedMcpAppKeysByProvider: {},
   onboardingCliAutoSelectApplied: false,
+  installedAppsHintSeen: false,
 };
 
 const appSettingsSlice = createSlice({
@@ -355,6 +362,9 @@ const appSettingsSlice = createSlice({
     setGlassEffects: (state, action: PayloadAction<boolean>) => {
       state.glassEffects = action.payload;
     },
+    setTabStyle: (state, action: PayloadAction<TabStyle>) => {
+      state.tabStyle = action.payload;
+    },
     setInterfaceFontSize: (state, action: PayloadAction<number>) => {
       state.interfaceFontSize = clampInterfaceFontSize(action.payload);
     },
@@ -444,6 +454,9 @@ const appSettingsSlice = createSlice({
     ) => {
       state.onboardingCliAutoSelectApplied = action.payload;
     },
+    setInstalledAppsHintSeen: (state, action: PayloadAction<boolean>) => {
+      state.installedAppsHintSeen = action.payload;
+    },
   },
   // A new-run tab has no session yet: no run, no subagents, and whatever the
   // panel was showing belonged to the tab the user just left. Closing it here
@@ -486,6 +499,7 @@ export const {
   setTheme,
   setThemeChoice,
   setGlassEffects,
+  setTabStyle,
   setInterfaceFontSize,
   setCodeFontSize,
   setFontFamily,
@@ -497,5 +511,6 @@ export const {
   setMcpAppPinned,
   reconcileMcpAppPins,
   setOnboardingCliAutoSelectApplied,
+  setInstalledAppsHintSeen,
 } = appSettingsSlice.actions;
 export default appSettingsSlice.reducer;

@@ -342,7 +342,7 @@ describe("MCP App tool synchronization", () => {
     expect(mocks.bridges).toHaveLength(0);
   });
 
-  async function renderFlights() {
+  async function renderFlights(onRequestClose?: () => Promise<void>) {
     mocks.readResource.mockResolvedValue({
       success: true,
       data: {
@@ -350,7 +350,7 @@ describe("MCP App tool synchronization", () => {
         meta: { availableDisplayModes: ["inline", "fullscreen"] },
       },
     });
-    const view = render(createElement(McpAppDisplay, props));
+    const view = render(createElement(McpAppDisplay, { ...props, onRequestClose }));
     const iframe = await screen.findByTitle<HTMLIFrameElement>(
       "Flights interactive app",
     );
@@ -361,6 +361,17 @@ describe("MCP App tool synchronization", () => {
       .mockImplementation(() => undefined);
     return { view, iframe, postMessage, bridge: mocks.bridges[0] };
   }
+
+  it("accepts a close request only from the app's own iframe", async () => {
+    const closeTab = vi.fn(async () => {});
+    const { iframe } = await renderFlights(closeTab);
+    const data = { type: "mains:mcp-app-request", id: 1, method: "mains/request-close", params: {} };
+
+    act(() => window.dispatchEvent(new MessageEvent("message", { source: window, data })));
+    expect(closeTab).not.toHaveBeenCalled();
+    act(() => window.dispatchEvent(new MessageEvent("message", { source: iframe.contentWindow, data })));
+    expect(closeTab).toHaveBeenCalledOnce();
+  });
 
   function compatibilityReady(
     iframe: HTMLIFrameElement,

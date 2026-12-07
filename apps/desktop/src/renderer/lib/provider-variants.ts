@@ -14,13 +14,14 @@
 // ─────────────────────────────────────────────────────────────
 
 import type { ComponentType } from "react";
-import { CopilotStatic, Codex, Cursor, OpenCode } from "@/components/ui/icons";
+import { CopilotStatic, Codex, Cursor, Gemini, GeminiColor, OpenCode } from "@/components/ui/icons";
 import { Claude } from "@/components/ui/icons/space";
 import { DEFAULT_CLAUDE_PERMISSION_MODE } from "../../shared/claude-permission-modes";
 import { PROVIDER_IDS, type ProviderId } from "../../shared/provider-ids";
 import { PLAN_EXIT_SETTINGS, type PlanExitConfig } from "@mains/contracts/plan-decision";
+import { DEFAULT_ANTIGRAVITY_PERMISSION_MODE } from "@mains/contracts/run-settings";
 
-export type ProviderVariant = "claude" | "copilot" | "codex" | "cursor" | "opencode";
+export type ProviderVariant = "claude" | "copilot" | "codex" | "cursor" | "opencode" | "antigravity";
 
 /** Variant of the surface the user is on: a provider variant on `/code`, "default" elsewhere. */
 export type WorkspaceVariant = ProviderVariant | "default";
@@ -41,7 +42,9 @@ export interface ProviderVariantDescriptor {
   label: string;
   /** Tab/header icon for this variant. */
   icon: ComponentType<{ className?: string }>;
-  /** Accent class always applied to this variant's icon (e.g. Claude's tint). */
+  /** Brand artwork for surfaces that use provider colors. */
+  accentIcon?: ComponentType<{ className?: string }>;
+  /** Tint for a monochrome icon on those surfaces, such as Claude's orange. */
   accentClassName?: string;
 
   // ── config-key contract (renderer reads/writes; mirrors the drivers' reads) ──
@@ -248,6 +251,35 @@ export const PROVIDER_VARIANTS: Record<ProviderVariant, ProviderVariantDescripto
     supportsRealtime: false,
     planExit: PLAN_EXIT_SETTINGS[PROVIDER_IDS.opencode],
     enableForkRun: true,
+    enableSuggestions: false,
+  },
+  antigravity: {
+    variant: "antigravity",
+    label: "Antigravity",
+    providerId: PROVIDER_IDS.antigravity,
+    icon: Gemini,
+    accentIcon: GeminiColor,
+    permissionKey: "mode",
+    permissionDefault: DEFAULT_ANTIGRAVITY_PERMISSION_MODE,
+    effortKey: "effortLevel",
+    effortDefault: "medium",
+    thinkingCoupledToEffort: true,
+    fastMode: { kind: "boolean", key: "fastMode" },
+    authLoginCommand: "agy acp --login",
+    installCommand: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+    setupGuideUrl: "https://antigravity.google/docs/getting-started?tab=cli",
+    supportsUltracode: false,
+    supportsPlanMode: false,
+    supportsGoalMode: false,
+    supportsSkills: false,
+    supportsAdditionalDirectories: false,
+    supportsPlugins: false,
+    supportsAtlas: false,
+    supportsMcpAppExtensions: false,
+    supportsTurnSteer: true,
+    supportsRealtime: false,
+    planExit: PLAN_EXIT_SETTINGS[PROVIDER_IDS.antigravity],
+    enableForkRun: false,
     enableSuggestions: false,
   },
 };

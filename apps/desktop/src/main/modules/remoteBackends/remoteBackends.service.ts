@@ -1,8 +1,9 @@
-import { app, safeStorage } from "electron";
+import { app } from "electron";
 import { isUtf8 } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { electronSecretStorage } from "../../runtime/electron-backend-runtime";
 
 const sealed = "safeStorage:";
 const sessionTokens = new Map<string, string>();
@@ -14,13 +15,9 @@ function serialized<T>(operation: () => Promise<T>): Promise<T> {
   return result;
 }
 
-function canPersist(): boolean {
-  return safeStorage.isEncryptionAvailable() &&
-    (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text");
-}
-
-function encrypt(token: string): string {
-  return sealed + safeStorage.encryptString(token).toString("base64");
+async function encrypt(token: string): Promise<string> {
+  const bytes = await electronSecretStorage.encryptString(token);
+  return sealed + bytes.toString("base64");
 }
 
 function tokenFile(): string {
@@ -60,12 +57,12 @@ async function readMap(): Promise<Map<string, string>> {
     const bytes = Buffer.from(stored, "base64");
     if (!isUtf8(bytes)) { tokens.set(id, sealed + stored); continue; }
     let token = bytes.toString("utf8");
-    if (canPersist()) {
-      try { token = safeStorage.decryptString(bytes); }
+    if (await electronSecretStorage.isEncryptionAvailable()) {
+      try { token = await electronSecretStorage.decryptString(bytes); }
       catch { /* The historical fallback stored the UTF-8 token directly. */ }
       // A platform may accept unencrypted input when decrypting legacy data.
       // Always seal the recovered token, including after a successful decrypt.
-      tokens.set(id, encrypt(token));
+      tokens.set(id, await encrypt(token));
     } else {
       volatile.set(id, token);
     }
@@ -84,8 +81,8 @@ export const remoteBackendsService = {
   setToken(id: string, token: string): Promise<void> {
     return serialized(async () => {
       const tokens = await readMap();
-      if (canPersist()) {
-        tokens.set(id, encrypt(token));
+      if (await electronSecretStorage.isEncryptionAvailable()) {
+        tokens.set(id, await encrypt(token));
         await writeMap(tokens);
         sessionTokens.delete(id);
       } else {
@@ -101,8 +98,8 @@ export const remoteBackendsService = {
       if (session !== undefined) return session;
       const stored = tokens.get(id);
       if (stored === undefined) return null;
-      if (!canPersist()) throw new Error("Unlock the OS credential store to access the saved owner token.");
-      return safeStorage.decryptString(Buffer.from(stored.slice(sealed.length), "base64"));
+      if (!await electronSecretStorage.isEncryptionAvailable()) throw new Error("Unlock the OS credential store to access the saved owner token.");
+      return electronSecretStorage.decryptString(Buffer.from(stored.slice(sealed.length), "base64"));
     });
   },
   deleteToken(id: string): Promise<void> {

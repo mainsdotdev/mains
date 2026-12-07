@@ -1,4 +1,4 @@
-import { signFixture } from "./record-signing.mjs";
+import { fixtureBlobId, signFixture } from "./record-signing.mjs";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import WebSocket from "ws";
 import { afterEach, describe, expect, it } from "vitest";
@@ -42,8 +42,8 @@ const presign = (hub: Hub, account: string, blobId: string, size: number) => req
 
 describe("Bridge account quotas in real workerd, SQLite and R2", () => {
   it("charges only current registers, acknowledges partial batches and permits reads/deletes while full", async () => {
-    const hub = await fixture({ storageLimitBytes: 4608 }), account = randomUUID(), a = await connect(hub, account);
-    const large = record("large", 2500), other = record("other", 900);
+    const hub = await fixture({ storageLimitBytes: 16000 }), account = randomUUID(), a = await connect(hub, account);
+    const large = record("large", 7600), other = record("other", 900);
     expect(await a.rpc({ type: "push", stream: "account", records: [large, other] })).toMatchObject({ type: "ack", results: [{ seq: 1 }, { error: "quotaExceeded" }] });
     const before = await usage(hub, account); expect(before.usedBytes).toBe(Buffer.byteLength(JSON.stringify(large)) + receiptBytes);
     expect(await a.rpc({ type: "push", stream: "account", records: [large] })).toMatchObject({ results: [{ seq: 1 }] });
@@ -58,7 +58,7 @@ describe("Bridge account quotas in real workerd, SQLite and R2", () => {
     a.socket.terminate(); await hub.restart(); expect(await usage(hub, account)).toEqual(after);
   });
   it("reserves concurrent uploads atomically, deduplicates retries and keeps accounts isolated", async () => {
-    const hub = await fixture(), account = randomUUID(), first = randomBytes(32).toString("base64url"), second = randomBytes(32).toString("base64url");
+    const hub = await fixture(), account = randomUUID(), first = fixtureBlobId(), second = fixtureBlobId();
     const replies = await Promise.all([presign(hub, account, first, 3000), presign(hub, account, second, 3000)]);
     expect(replies.map((entry) => entry.status).sort()).toEqual([200, 413]);
     const acceptedIndex = replies.findIndex((entry) => entry.ok), accepted = await replies[acceptedIndex].json() as BridgeBlobPresignResult;
@@ -76,8 +76,8 @@ describe("Bridge account quotas in real workerd, SQLite and R2", () => {
     expect(retry.blobs[0].chunks[0].exists).toBe(true);
   });
   it("checks the reinstated blob charge in a mixed batch using bytes freed by the preceding delete", async () => {
-    const hub = await fixture({ storageLimitBytes: 9500 }), account = randomUUID(), a = await connect(hub, account);
-    const blobId = randomBytes(32).toString("base64url"), size = 4600;
+    const hub = await fixture({ storageLimitBytes: 27500 }), account = randomUUID(), a = await connect(hub, account);
+    const blobId = fixtureBlobId(), size = 10500;
     const signed = await (await presign(hub, account, blobId, size)).json() as BridgeBlobPresignResult;
     const url = signed.blobs[0].chunks[0].url;
     expect((await fetch(url, { method: "PUT", body: randomBytes(size + 40) })).status).toBe(204);
@@ -87,7 +87,7 @@ describe("Bridge account quotas in real workerd, SQLite and R2", () => {
       return row;
     };
     const push = (records: BridgeEnvelope[]) => a.rpc({ type: "push", stream: "account", records });
-    const original = withFile("original"), small = record("small", 3800);
+    const original = withFile("original"), small = record("small", 10000);
     small.header.blobs = [];
     expect(await push([original])).toMatchObject({ results: [{ seq: 1 }] });
     expect(await push([small])).toMatchObject({ results: [{ error: "quotaExceeded" }] });
@@ -98,7 +98,7 @@ describe("Bridge account quotas in real workerd, SQLite and R2", () => {
     expect(await usage(hub, account)).toMatchObject({ blobBytes: size + 40, retainedBlobBytes: 0 });
   });
   it("releases expired reservations and reconciles a crash between an R2 PUT and its SQLite receipt", async () => {
-    const hub = await fixture(), account = randomUUID(), id = randomBytes(32).toString("base64url");
+    const hub = await fixture(), account = randomUUID(), id = fixtureBlobId();
     const signed = await (await presign(hub, account, id, 3000)).json() as BridgeBlobPresignResult;
     await hub.quotaSql(account, "UPDATE quota_chunks SET expires_at=0");
     expect((await usage(hub, account)).usedBytes).toBe(0);
@@ -116,8 +116,8 @@ describe("Bridge account quotas in real workerd, SQLite and R2", () => {
     expect(await a.rpc({ type: "push", stream: "account", records: [one, two, record("three")] })).toMatchObject({ results: [{ seq: 1 }, { seq: 2 }, { error: "rateLimited" }] });
     expect(await a.rpc({ type: "pull", stream: "account", after: 0, limit: 100 })).toMatchObject({ records: [{ seq: 1 }, { seq: 2 }] });
     expect(await a.rpc({ type: "push", stream: "account", records: [record("one", 64, "delete")] })).toMatchObject({ results: [{ seq: 3 }] });
-    expect((await presign(hub, account, randomBytes(32).toString("base64url"), 10)).status).toBe(429);
+    expect((await presign(hub, account, fixtureBlobId(), 10)).status).toBe(429);
     expect((await usage(hub, account)).reservedBytes).toBe(0);
-    expect((await request(hub, account, "/v1/blobs/presign", { op: "put", blobs: [{ blobId: randomBytes(32).toString("base64url"), size: 10 }] }, "B")).status).toBe(200);
+    expect((await request(hub, account, "/v1/blobs/presign", { op: "put", blobs: [{ blobId: fixtureBlobId(), size: 10 }] }, "B")).status).toBe(200);
   });
 });

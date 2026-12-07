@@ -16,6 +16,11 @@ platform :ios do
       UI.user_error!('Select Xcode 26+ with xcode-select (or DEVELOPER_DIR).')
     end
 
+    output, status = Open3.capture2e('xcrun', 'swift', '--version')
+    unless status.success? && output[/Swift version (\d+)/, 1].to_i >= 6
+      UI.user_error!('The beta lane needs Swift 6+ from Xcode. Run xcrun swift --version and check DEVELOPER_DIR and TOOLCHAINS.')
+    end
+
     identities, status = Open3.capture2e('security', 'find-identity', '-v', '-p', 'codesigning')
     unless status.success? && identities.match?(/"(?:Apple|iPhone) Distribution:/)
       UI.user_error!('Install an Apple Distribution certificate with its private key in your login Keychain. See README.md → TestFlight.')
@@ -36,7 +41,7 @@ platform :ios do
     File.open(File.join(output, '.lock'), 'w') do |lock|
       UI.user_error!('Another beta release is already running in this checkout.') unless lock.flock(File::LOCK_EX | File::LOCK_NB)
 
-      Dir.chdir(MainsRelease::ROOT) { sh('swift', 'test') }
+      Dir.chdir(MainsRelease::ROOT) { sh('xcrun', 'swift', 'test') }
 
       api_key = app_store_connect_api_key(
         key_id: config.key_id,

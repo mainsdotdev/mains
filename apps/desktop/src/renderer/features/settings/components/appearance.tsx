@@ -16,6 +16,8 @@ import {
   setFontFamily,
   setGlassEffects,
   setInterfaceFontSize,
+  setTabStyle,
+  type TabStyle,
 } from "@/lib/redux/slices/appSettingsSlice";
 import {
   CODE_FONT_OPTIONS,
@@ -73,7 +75,11 @@ const APPEARANCE_TABS: { value: ThemeAppearance; label: string }[] = [
 const APPEARANCE_TABS_ID = "appearance-colors-tabs";
 const APPEARANCE_PANEL_ID = "appearance-colors-panel";
 const COLORS_TAB_LIST_CLASS = "bg-primary-50 dark:bg-primary/6";
-const COLORS_TAB_INDICATOR_CLASS = "bg-primary-200 dark:bg-primary/14";
+const COLORS_TAB_INDICATOR_CLASS = "bg-primary-200/50 dark:bg-primary/14";
+const TAB_STYLE_OPTIONS: { value: TabStyle; label: string }[] = [
+  { value: "rectangular", label: "Rectangular" },
+  { value: "rounded", label: "Rounded" },
+];
 
 /** A small reset beside a field that holds an edit. */
 function ResetButton({ label, onClick }: { label: string; onClick: () => void }) {
@@ -371,12 +377,12 @@ function CodeFontSizeSlider() {
 /**
  * Settings › Appearance: the colour mode, the app theme per appearance —
  * for every provider, or one provider's own (`lib/app-themes.ts`) — and the
- * fonts, which are app-wide: a font that changed with the active provider
- * would reflow the layout on every switch.
+ * app-wide tab style and fonts.
  */
 export default function AppearanceSettings() {
   const dispatch = useAppDispatch();
   const glassEffects = useAppSelector((s) => s.appSettings.glassEffects === true);
+  const tabStyle = useAppSelector((s) => s.appSettings.tabStyle);
   const isMobile = useIsMobile();
   const { dockIcon } = useCapabilities();
   const { spaces } = useActiveSpace();
@@ -426,6 +432,16 @@ export default function AppearanceSettings() {
             <Toggle enabled={glassEffects} aria-label="Glass effects" onChange={(enabled) => dispatch(setGlassEffects(enabled))} />
           </SettingsRow>
         </>}
+        <SettingsDivider />
+        <SettingsRow title="Tab style">
+          <SegmentedTabs
+            semantics="radiogroup"
+            aria-label="Tab style"
+            value={tabStyle}
+            options={TAB_STYLE_OPTIONS}
+            onChange={(style) => dispatch(setTabStyle(style))}
+          />
+        </SettingsRow>
       </SettingsSection>
 
       <AppearanceCard

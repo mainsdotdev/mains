@@ -1,6 +1,7 @@
 import { ASSISTANT_TOOL_LABELS } from "./assistant-tool-content";
 import { Globe } from "@/components/ui/icons/space";
 import {
+  AppWindow,
   AssistantSteps,
   Bash,
   Box,
@@ -100,6 +101,14 @@ export const ATLAS_PAGE_TOOLS: BuiltinTool[] = [
     aliases: ["atlaslistcovers"],
   },
 ];
+
+export const REGISTER_APP_TOOL: BuiltinTool = {
+  displayName: "RegisterApp",
+  groupKey: "registerapp",
+  category: "Apps",
+  icon: <AppWindow className="size-4" />,
+  aliases: ["registerapp"],
+};
 
 /** One clause of a tool group's summary sentence — see `PHRASES_BY_GROUP_KEY`. */
 export interface ToolPhrase {
@@ -585,7 +594,7 @@ export const PHRASES_BY_GROUP_KEY: Record<string, ToolPhrase> = {
     rank: 54,
   },
 
-  // Mains' own review tools.
+  // Mains tools.
   checkpackage: {
     one: "checked a package",
     many: "checked packages",
@@ -594,6 +603,7 @@ export const PHRASES_BY_GROUP_KEY: Record<string, ToolPhrase> = {
   savereview: { one: "saved a review", many: "saved reviews", rank: 60 },
   savefinding: { one: "saved a finding", many: "saved findings", rank: 60 },
   savefindings: { one: "saved findings", many: "saved findings", rank: 60 },
+  registerapp: { one: "registered an app", many: "registered apps", rank: 60 },
 };
 
 /**

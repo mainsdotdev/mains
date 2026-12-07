@@ -1,5 +1,5 @@
 import { getTransport } from "@/lib/transport";
-import { GLASS_EFFECTS_OFF_CLASS } from "@/lib/app-themes";
+import { useBrowserChatPublisher } from "@/hooks/use-browser-chat-publisher";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "@/components/ui";
@@ -50,6 +50,7 @@ import { useBottomTerminal } from "@/hooks/use-bottom-terminal";
 import { useBrowserPanel } from "@/hooks/use-browser-panel";
 import { useMcpAppPanel } from "@/hooks/use-mcp-app-panel";
 import { useMcpAppConversation } from "../hooks/use-mcp-app-conversation";
+import { useChatActions } from "../hooks/use-chat-actions";
 import { useVoiceChatPresence } from "../hooks/use-voice-chat-presence";
 import { useActiveSpace } from "@/hooks/use-active-space";
 import { useModeConfig } from "@/hooks/use-mode-config";
@@ -73,7 +74,6 @@ import { serializeAttachments } from "@/features/workspace/lib/run-helpers";
 import { addComposerUploads } from "@/features/workspace/lib/composer-uploads";
 import { deserializeBrowserChatUploads } from "@/features/workspace/lib/upload-bridge";
 import type { UploadedFile } from "@/components/ui";
-import type { BrowserChatUpload } from "../../../../shared/browser-chat-window";
 import { getTransientUploadsForOwner } from "@/features/workspace/hooks/use-transient-uploads";
 import { runOwnerKey } from "../../../../shared/ui-state-keys";
 import type { ConversationQueue } from "@/lib/redux/slices/runQueueSlice";
@@ -166,6 +166,7 @@ function InteractiveWorkspaceProviderPage({
     selectedCollection,
   );
   const ws = useWorkspacePage(providerId, browserChatOnly);
+  const { toggleChatPin } = useChatActions();
   const changeConversationSettings = ws.setConversationSettings;
   const mcpPanel = useMcpAppPanel();
   const openMcpAppTool = mcpPanel?.openTool;
@@ -179,6 +180,7 @@ function InteractiveWorkspaceProviderPage({
     }
   }, [browserChatOnly, providerData, providerId]);
   const browserPanel = useBrowserPanel();
+  const openHtmlAppPreview = browserPanel.openHtmlAppPreview;
   const reviewActive = ws.activeTab === "review" && !!ws.currentWorkspace && modeConfig.showChangesTab;
   const reviewVisible = reviewActive && !browserPanel.isExpanded && !mcpPanel?.isExpanded;
   const [expandedReviewWorkspace, setExpandedReviewWorkspace] = useState<string | null>(null);
@@ -228,11 +230,6 @@ function InteractiveWorkspaceProviderPage({
   const uploadRevisionRef = useRef(0);
   const browserQueueSubmitRef = useRef(false);
   const [browserQueueSubmitting, setBrowserQueueSubmitting] = useState(false);
-  const [uploadSnapshot, setUploadSnapshot] = useState<{
-    ownerKey: string;
-    version: number;
-    uploads: BrowserChatUpload[];
-  }>({ ownerKey: "", version: 0, uploads: [] });
   const composerQueue = ws.runQueue?.queue;
   const [queueSnapshot, setQueueSnapshot] = useState<{ source: ConversationQueue; display: ConversationQueue } | null>(null);
 
@@ -245,62 +242,35 @@ function InteractiveWorkspaceProviderPage({
     return () => { active = false; };
   }, [browserChatOnly, nativeOverlay, browserExpanded, composerQueue]);
 
-  useEffect(() => {
-    if (browserChatOnly) return;
-    let active = true;
-    void serializeAttachments(ws.uploadedFiles).then((uploads) => {
-      if (active) {
-        setUploadSnapshot((previous) => ({
-          ownerKey: browserOwnerKey,
-          version: previous.version + 1,
-          uploads,
-        }));
-      }
-    }).catch(() => { /* Keep the current attachments when a file cannot be read. */ });
-    return () => { active = false; };
-  }, [browserChatOnly, browserOwnerKey, ws.uploadedFiles]);
-
   // The primary renderer owns the selected run, draft, and presentation mode.
   // The child window runs the same workspace UI against the same backend, with
   // these small UI-only values kept in step through local Electron IPC.
-  useEffect(() => {
+  const browserChatContext = useMemo(() => {
     if (browserChatOnly || !nativeOverlay || !browserExpanded ||
-      !activeSpace || activeSpace.providerId !== providerId) return;
-    const publish = () => {
-      void window.api.browserChat.publishContext({
-        route: location.pathname,
-        activeTab: chatActiveTab,
-        activeSpace,
-        providerId,
-        ownerKey: browserOwnerKey,
-        mode: browserChatMode,
-        draft: chatDraft,
-        selectedModel: chatSelectedModel,
-        conversationSettings: ws.conversationSettingsReady ? ws.conversationSettings : undefined,
-        additionalDirectories: ws.additionalDirectories,
-        selectedCollectionId,
-        contextItems: chatContextItems,
-        uploadsVersion: uploadSnapshot.version,
-        uploads: uploadSnapshot.ownerKey === browserOwnerKey ? uploadSnapshot.uploads : [],
-        runQueue: queueSnapshot && queueSnapshot.source === composerQueue ? queueSnapshot.display : composerQueue,
-        draftRevision: composerQueue?.draftRevision,
-        dark: document.documentElement.classList.contains("dark"),
-        glassEffects: !document.documentElement.classList.contains(GLASS_EFFECTS_OFF_CLASS),
-        themeCss: document.getElementById("mains-app-theme")?.textContent ?? "",
-        rootStyle: document.documentElement.style.cssText,
-      });
+      !activeSpace || activeSpace.providerId !== providerId) return null;
+    return {
+      route: location.pathname,
+      activeTab: chatActiveTab,
+      activeSpace,
+      providerId,
+      ownerKey: browserOwnerKey,
+      mode: browserChatMode,
+      draft: chatDraft,
+      selectedModel: chatSelectedModel,
+      conversationSettings: ws.conversationSettingsReady ? ws.conversationSettings : undefined,
+      additionalDirectories: ws.additionalDirectories,
+      selectedCollectionId,
+      contextItems: chatContextItems,
+      runQueue: queueSnapshot && queueSnapshot.source === composerQueue ? queueSnapshot.display : composerQueue,
+      draftRevision: composerQueue?.draftRevision,
     };
-    publish();
-    const observer = new MutationObserver(publish);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style"] });
-    observer.observe(document.head, { childList: true, subtree: true, characterData: true });
-    return () => observer.disconnect();
   }, [
     browserChatOnly, nativeOverlay, browserExpanded,
     browserOwnerKey, browserChatMode, location.pathname,
     chatActiveTab, chatDraft, chatSelectedModel, chatContextItems,
-    activeSpace, providerId, selectedCollectionId, uploadSnapshot, composerQueue, queueSnapshot, ws.additionalDirectories, ws.conversationSettings, ws.conversationSettingsReady,
+    activeSpace, providerId, selectedCollectionId, composerQueue, queueSnapshot, ws.additionalDirectories, ws.conversationSettings, ws.conversationSettingsReady,
   ]);
+  useBrowserChatPublisher(browserChatContext, ws.uploadedFiles);
 
   useEffect(() => {
     if (browserChatOnly || !nativeOverlay) return;
@@ -369,6 +339,12 @@ function InteractiveWorkspaceProviderPage({
             openMcpAppTool?.(action.result, action.automatic);
           }
           break;
+        case "openHtmlApp":
+          if (action.ownerKey === browserOwnerKey && action.app.runId === chatComposerRunId) {
+            void openHtmlAppPreview?.(action.app).catch((error) =>
+              toast.error(error instanceof Error ? error.message : "Could not preview the app."));
+          }
+          break;
         case "contextItems":
           if (action.ownerKey === browserOwnerKey) {
             dispatch(setContextItemsForKey({ key: action.ownerKey, items: action.items as ContextItem[] }));
@@ -400,7 +376,7 @@ function InteractiveWorkspaceProviderPage({
     browserChatOnly, nativeOverlay, browserExpanded, browserChatMode,
     browserOwnerKey, setBrowserChatMode, modeConfig.showTabs,
     navigate, providerId, setChatDraft, changeChatModel, selectChatRunTab,
-    setChatUploads, dispatch, openMcpAppTool, chatComposerRunId, chatRunQueue, submitChatSnapshot, setChatDirectories, abortRun, changeConversationSettings,
+    setChatUploads, dispatch, openMcpAppTool, openHtmlAppPreview, chatComposerRunId, chatRunQueue, submitChatSnapshot, setChatDirectories, abortRun, changeConversationSettings,
   ]);
   useLayoutEffect(() => {
     const enteringExpandedBrowser = browserExpanded && !wasBrowserExpandedRef.current;
@@ -499,6 +475,7 @@ function InteractiveWorkspaceProviderPage({
           onSelectEditorTab={ws.handleSelectEditorTab}
           onSelectRunTab={ws.handleSelectRunTab}
           onCloseTab={ws.handleCloseTab}
+          onToggleRunPin={toggleChatPin}
           onRenameRun={ws.handleRenameRun}
           onNewRun={ws.handleNewRun}
           onSelectIssueTab={ws.handleSelectIssueTab}
@@ -532,6 +509,7 @@ function InteractiveWorkspaceProviderPage({
       ws.handleSelectEditorTab,
       ws.handleSelectRunTab,
       ws.handleCloseTab,
+      toggleChatPin,
       ws.handleRenameRun,
       ws.handleNewRun,
       ws.handleSelectIssueTab,
@@ -555,6 +533,7 @@ function InteractiveWorkspaceProviderPage({
     openNoteTabs: ws.openNoteTabs,
     reviewTabOpen: ws.reviewTabOpen,
     runs: ws.tabRuns,
+    pinnedRunsFirst: !ws.useProjectChats,
     showNewRunTab: ws.showNewRunTab,
   });
 

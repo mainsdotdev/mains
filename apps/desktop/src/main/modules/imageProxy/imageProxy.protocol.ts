@@ -1,6 +1,7 @@
 import { app, protocol } from "electron";
 import * as fs from "fs";
 import * as path from "path";
+import { HTML_APP_SCHEME } from "../../../shared/html-apps";
 import {
   imageProxyService,
   SsrfBlockedError,
@@ -166,6 +167,10 @@ export function registerImageProxyScheme() {
         secure: true,
         supportFetchAPI: true,
       },
+    },
+    {
+      scheme: HTML_APP_SCHEME,
+      privileges: { standard: true, secure: true },
     },
   ]);
 }

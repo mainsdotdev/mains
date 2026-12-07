@@ -6,6 +6,7 @@ import { useCommandNavigation } from "@/features/command-menu/use-command-naviga
 import { useJumpToRun, type RunJumpTarget } from "@/features/workspace/hooks/use-jump-to-run";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { setActiveBackend } from "@/lib/redux/slices/backendsSlice";
+import { setPendingAppEditWelcome } from "@/lib/redux/slices/workspaceSlice";
 import { disconnectRemoteBackend, getTransport } from "@/lib/transport";
 import type { WindowRequest } from "../../shared/window-request";
 import type { ServiceResponse } from "../../shared/ipc-kit/service-response";
@@ -41,6 +42,7 @@ export function useWindowRequests(): void {
       switch (request.kind) {
         case "openRun": {
           const { runId, ...run } = request.run;
+          if (request.animateAppEditWelcome) dispatch(setPendingAppEditWelcome(runId));
           if (request.localBackend && getTransport().kind !== "ipc") {
             pendingLocalRun.current = { id: runId, ...run };
             return disconnectRemoteBackend(() => dispatch(setActiveBackend(null)));

@@ -4,6 +4,7 @@ import {
   ATLAS_PAGE_TOOLS,
   BUILTIN_TOOLS,
   DEFAULT_VERBS,
+  REGISTER_APP_TOOL,
   VENDORS,
   type BuiltinTool,
   type VendorInfo,
@@ -263,11 +264,11 @@ function resolveToolImpl(toolName: string): ResolvedTool {
   const lower = toolName.toLowerCase();
 
   // Exact app-owned names precede MCP vendors and loose Read/Create matching.
-  const atlasName = lower.replace(/^mcp__mains__/, "");
-  const atlas = [...ATLAS_PAGE_TOOLS, ...ASSISTANT_TOOLS].find((tool) => tool.aliases.includes(atlasName));
-  if (atlas) {
-    return { displayName: atlas.displayName, groupKey: atlas.groupKey,
-      groupLabel: atlas.displayName, category: atlas.category, icon: atlas.icon, isBuiltin: true };
+  const appToolName = lower.replace(/^mcp__mains__/, "");
+  const appTool = [...ATLAS_PAGE_TOOLS, ...ASSISTANT_TOOLS, REGISTER_APP_TOOL].find((tool) => tool.aliases.includes(appToolName));
+  if (appTool) {
+    return { displayName: appTool.displayName, groupKey: appTool.groupKey,
+      groupLabel: appTool.displayName, category: appTool.category, icon: appTool.icon, isBuiltin: true };
   }
 
   // Vendor prefix wins — `mcp__linear__list_issues` resolves cleanly even
@@ -322,7 +323,7 @@ const RESOLVE_CACHE_LIMIT = 500;
 /**
  * Resolve a tool name (or full RunEvent content) into a `ResolvedTool`. Order
  * of resolution:
- *   1) Exact Atlas operation, with or without the Mains MCP prefix
+ *   1) Exact Mains operation, with or without the Mains MCP prefix
  *   2) Vendor prefix match → MCP tool (verb/entity parsed)
  *   3) Generic `mcp__…` fallback for any unrecognized vendor — never touches
  *      the builtin list, because substrings like `read`/`search`/`bash`

@@ -3,14 +3,15 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "f
 import { tmpdir } from "os";
 import { join } from "path";
 import { EventEmitter } from "node:events";
+import { clipboard, Menu } from "electron";
 
 const harness = vi.hoisted(() => ({ userData: "" }));
 
 vi.mock("electron", () => ({
   app: { getPath: () => harness.userData, isPackaged: false },
   BrowserWindow: { getFocusedWindow: () => null, getAllWindows: () => [] },
-  clipboard: {},
-  Menu: {},
+  clipboard: { writeText: vi.fn() },
+  Menu: { buildFromTemplate: vi.fn(() => ({ popup: vi.fn() })) },
   shell: {},
   WebContentsView: class {},
 }));
@@ -19,6 +20,7 @@ vi.mock("../keyboardShortcuts", () => ({
 }));
 
 import { browserService } from "./browser.service";
+import { localHtmlRevision } from "./browser-preview";
 import { CHANNELS } from "@mains/contracts/channels";
 import { runOwnerKey, workspaceBrowserExpansionKey } from "../../../shared/ui-state-keys";
 import type { BrowserSelectionPayload } from "./browser.dto";
@@ -40,6 +42,8 @@ function resetInMemory() {
   browserService.attached = false;
   browserService.visible = false;
   browserService.suppressionLeases.clear();
+  browserService.pendingSuppression = null;
+  browserService.overlayFrame.clear();
   browserService.host = null;
   browserService.selectMode = false;
 }
@@ -59,7 +63,7 @@ describe("browserService — tabs by chat", () => {
     const contents = Object.assign(new EventEmitter(), {
       isDestroyed: vi.fn(() => false), isCurrentlyAudible: () => !!options.audible,
       executeJavaScript: vi.fn(async (): Promise<unknown> => ({ url: record.url, x: 0, y: 500, fields: [{ selector: "#draft", value: "unsent-draft" }] })),
-      isLoading: () => false, getURL: () => record.url, getTitle: () => "Page", getZoomFactor: () => 1,
+      isLoading: () => false, isLoadingMainFrame: vi.fn(() => false), getURL: () => record.url, getTitle: () => "Page", getZoomFactor: () => 1,
       navigationHistory: { canGoBack: () => false, canGoForward: () => false, getActiveIndex: () => 0,
         getAllEntries: () => [{ url: record.url, title: "Page", pageState: "opaque-form-and-scroll-state" }] },
       close: vi.fn((_options: unknown) => {
@@ -70,6 +74,80 @@ describe("browserService — tabs by chat", () => {
     record.view = { webContents: contents, setVisible: vi.fn() } as unknown as typeof record.view;
     return contents;
   }
+
+  it("prepares app setup only for the current local HTML preview", async () => {
+    const filePath = join(harness.userData, "palette.html");
+    const html = Buffer.from("<h1>Palette</h1>");
+    writeFileSync(filePath, html);
+    const state = await browserService.createHtmlPreviewTab(filePath);
+    const id = state.activeTabId;
+    const record = browserService.tabs.get(id)!;
+    expect(state.tabs[0]).toMatchObject({ tabId: id, isHtmlPreview: true });
+    expect(() => browserService.getHtmlAppSource(id)).toThrow("loaded local HTML preview");
+
+    const contents = liveView(record);
+    expect(() => browserService.getHtmlAppSource(id)).toThrow("Reload the HTML preview");
+    contents.isLoadingMainFrame.mockReturnValueOnce(true);
+    const revision = localHtmlRevision(html);
+    browserService.recordHtmlPreviewRevision(id, revision);
+    const source = browserService.getHtmlAppSource(id);
+    expect(source).toEqual({ fileName: "palette.html", html, revision });
+    expect(browserService.getHtmlAppIconSource(id)).toEqual({ fileName: "palette.html", revision });
+
+    const changedHtml = Buffer.from("<h1>Different revision</h1>");
+    writeFileSync(filePath, changedHtml);
+    expect(() => browserService.getHtmlAppSource(id)).toThrow("Reload the HTML preview");
+    expect(source.html.toString()).toBe("<h1>Palette</h1>");
+
+    const changedRevision = localHtmlRevision(changedHtml);
+    contents.isLoadingMainFrame.mockReturnValueOnce(true);
+    browserService.recordHtmlPreviewRevision(id, changedRevision);
+    expect(() => browserService.getHtmlAppSource(id, revision)).toThrow("The HTML preview changed");
+    expect(browserService.getHtmlAppSource(id, changedRevision).html).toEqual(changedHtml);
+
+    vi.spyOn(contents, "getURL").mockReturnValueOnce("https://example.com/");
+    expect(() => browserService.getHtmlAppSource(id)).toThrow("loaded local HTML preview");
+
+    await browserService.createTab("https://example.com/");
+    expect(() => browserService.getHtmlAppSource(id)).toThrow("loaded local HTML preview");
+    await browserService.activateTab(id);
+    rmSync(filePath);
+    expect(() => browserService.getHtmlAppSource(id)).toThrow();
+  });
+
+  it("uses the registered name and refuses to preview or install other revisions", async () => {
+    const filePath = join(harness.userData, "timer.html");
+    const html = Buffer.from("<h1>Focus Timer</h1>");
+    writeFileSync(filePath, html);
+    const app = { name: "Focus Timer", revision: localHtmlRevision(html) };
+    const state = await browserService.createHtmlPreviewTab(filePath, undefined, app);
+    const id = state.activeTabId;
+    expect(state.tabs[0].title).toBe(app.name);
+    liveView(browserService.tabs.get(id)!).isLoadingMainFrame.mockReturnValueOnce(true);
+    browserService.recordHtmlPreviewRevision(id, app.revision);
+    expect(browserService.getHtmlAppSource(id)).toMatchObject(app);
+
+    writeFileSync(filePath, "<h1>Different revision</h1>");
+    await expect(browserService.createHtmlPreviewTab(filePath, undefined, app)).rejects.toThrow("registered file changed");
+    expect(() => browserService.getHtmlAppSource(id)).toThrow("registered file changed");
+  });
+
+  it("keeps an update associated with its installed app across browser restarts", async () => {
+    const filePath = join(harness.userData, "app.html");
+    const html = Buffer.from("<h1>Break · 7 min</h1>");
+    writeFileSync(filePath, html);
+    const revision = localHtmlRevision(html);
+    const update = { appId: "3a889fac-7438-4a50-919e-36f762b3fc94", baseRevision: "a".repeat(64) };
+    const { activeTabId } = await browserService.createHtmlPreviewTab(filePath, undefined, { name: "Timer", revision, update });
+    browserService._persistNow();
+    resetInMemory();
+
+    expect(browserService.getState().tabs[0]).toMatchObject({ tabId: activeTabId, isHtmlAppUpdate: true });
+    expect(browserService.getHtmlAppIconSource(activeTabId)).toEqual({ fileName: "app.html", name: "Timer", revision, update });
+    liveView(browserService.tabs.get(activeTabId)!).isLoadingMainFrame.mockReturnValueOnce(true);
+    browserService.recordHtmlPreviewRevision(activeTabId, revision);
+    expect(browserService.getHtmlAppSource(activeTabId)).toMatchObject({ name: "Timer", html, revision, update });
+  });
 
   it("does not let a slower tab activation replace the user's newer selection", async () => {
     await browserService.createTab("https://example.com/a");
@@ -422,6 +500,47 @@ describe("browserService — tabs by chat", () => {
     send.mockRestore();
   });
 
+  const linkAddress = "https://example.com/destination";
+  const imageAddress = "https://example.com/image.png";
+  it.each([
+    ["Copy Link Address", linkAddress],
+    ["Copy Image Address", imageAddress],
+  ])("handles failed clipboard writes and permits a retry from %s", async (label, address) => {
+    await browserService.createTab("https://example.com/page");
+    const record = browserService.tabs.get(browserService.activeTabId!)!;
+    const contents = liveView(record);
+    Object.assign(contents, { setWindowOpenHandler: vi.fn() });
+    browserService._wireView(record, record.view!);
+    browserService.host = { isDestroyed: () => false } as NonNullable<typeof browserService.host>;
+    browserService.visible = true;
+
+    const error = new Error("Clipboard is unavailable");
+    const writeText = vi.mocked(clipboard.writeText).mockRejectedValueOnce(error).mockResolvedValueOnce(undefined);
+    const buildMenu = vi.mocked(Menu.buildFromTemplate);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      contents.emit("context-menu", {}, { linkURL: linkAddress, srcURL: imageAddress, mediaType: "image" });
+      const item = buildMenu.mock.lastCall?.[0].find((entry) => entry.label === label);
+      expect(item?.click).toBeTypeOf("function");
+      const click = item!.click as () => void;
+
+      click();
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(address);
+      await vi.waitFor(() => {
+        expect(warn).toHaveBeenCalledExactlyOnceWith("[browser] Failed to copy address to the clipboard:", error);
+      });
+
+      click();
+      await Promise.resolve();
+      expect(writeText).toHaveBeenNthCalledWith(2, address);
+      expect(warn).toHaveBeenCalledOnce();
+    } finally {
+      writeText.mockReset();
+      buildMenu.mockClear();
+      warn.mockRestore();
+    }
+  });
+
   it("captures an annotation from its originating tab and keeps selection mode active", async () => {
     await browserService.setContext("chat-a");
     await browserService.createTab("https://example.com/a");
@@ -720,6 +839,54 @@ describe("browserService — tabs by chat", () => {
     } finally { mount.mockRestore(); }
   });
 
+  it("waits for the first overlay frame to paint and holds it until the last lease closes", async () => {
+    await browserService.createTab("https://example.com/docs");
+    const record = browserService.tabs.get(browserService.activeTabId!)!;
+    const contents = liveView(record);
+    const src = "data:image/png;base64,Y2FwdHVyZQ==";
+    const capturePage = vi.fn().mockResolvedValue({
+      isEmpty: () => false, getSize: () => ({ width: 900, height: 500 }), toDataURL: () => src,
+    });
+    Object.assign(contents, { capturePage });
+    const view = Object.assign(record.view!, { getVisible: vi.fn(() => true) });
+    const send = vi.fn();
+    const hostContents = { isDestroyed: () => false, send } as unknown as NonNullable<typeof browserService.host>["webContents"];
+    browserService.host = { isDestroyed: () => false, webContents: hostContents } as unknown as typeof browserService.host;
+    browserService.attached = browserService.visible = true;
+    const mount = vi.spyOn(browserService, "_mountActiveView").mockResolvedValue(undefined);
+    try {
+      const first = browserService.setSuppressed("install-dialog", true);
+      const second = browserService.setSuppressed("another-dialog", true);
+      expect(second).toBe(first);
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      const [, frame] = send.mock.calls[0];
+      expect(send).toHaveBeenCalledWith(CHANNELS.browser.overlayFrame, {
+        id: expect.any(String), tabId: record.id, url: record.url, src,
+      });
+      expect(capturePage).toHaveBeenCalledOnce();
+      expect(view.setVisible).not.toHaveBeenCalled();
+
+      browserService.overlayFrame.ready(hostContents, frame.id);
+      await first;
+      expect(view.setVisible).toHaveBeenCalledExactlyOnceWith(false);
+
+      await browserService.setSuppressed("install-dialog", false);
+      expect(mount).not.toHaveBeenCalled();
+      expect(send).toHaveBeenCalledTimes(1);
+      const restored = browserService.setSuppressed("another-dialog", false);
+      view.getVisible.mockReturnValue(false);
+      await browserService.setSuppressed("next-dialog", true);
+      expect(send).toHaveBeenCalledTimes(1);
+      await restored;
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(capturePage).toHaveBeenCalledOnce();
+
+      await browserService.setSuppressed("next-dialog", false);
+      expect(mount).toHaveBeenCalledTimes(2);
+      expect(send).toHaveBeenLastCalledWith(CHANNELS.browser.overlayFrame, null);
+    } finally { mount.mockRestore(); }
+  });
+
   it("keeps an asynchronously mounting view hidden after the panel closes", async () => {
     await browserService.createTab("https://example.com/docs");
     browserService.attached = browserService.visible = true;
@@ -808,14 +975,14 @@ describe("browserService — tabs by chat", () => {
     await browserService.createHtmlPreviewTab(htmlPath);
     const first = browserService.getState().tabs[0];
     expect(first.url).toBe(`mains-preview://${first.tabId}/`);
-    expect(browserService.getHtmlPreviewPath(first.tabId)).toBe(htmlPath);
+    expect(browserService.getHtmlPreviewFile(first.tabId)?.path).toBe(htmlPath);
     browserService._persistNow();
     resetInMemory();
 
     await browserService.setContext("chat-a");
     const restored = browserService.getState().tabs[0];
     expect(restored.url).toBe(`mains-preview://${first.tabId}/`);
-    expect(browserService.getHtmlPreviewPath(first.tabId)).toBe(htmlPath);
+    expect(browserService.getHtmlPreviewFile(first.tabId)?.path).toBe(htmlPath);
   });
 
   it("moves a pre-run draft's tabs to the created chat", async () => {

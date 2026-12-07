@@ -12,7 +12,7 @@ export function useWizardEscape(
     if (!open) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !isSubmitting) {
+      if (e.key === "Escape" && !e.defaultPrevented && !isSubmitting) {
         e.preventDefault();
         close();
       }
@@ -30,24 +30,21 @@ export function useWizardFocusTrap(open: boolean, stepIndex: number) {
     const modalEl = document.getElementById("wizard-modal-container");
     if (!modalEl) return;
 
+    const getFocusable = () => Array.from(modalEl.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+      element => element.tabIndex >= 0 && !element.hasAttribute("disabled") &&
+        element.getAttribute("aria-disabled") !== "true" && element.getClientRects().length > 0,
+    );
     const focusFirst = () => {
-      const focusable =
-        modalEl.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
-      const firstFocusable = Array.from(focusable).find(
-        (el) => !el.hasAttribute("disabled"),
-      );
-      firstFocusable?.focus();
+      if (modalEl.contains(document.activeElement)) return;
+      getFocusable()[0]?.focus({ preventScroll: true });
     };
 
-    requestAnimationFrame(focusFirst);
+    const focusFrame = requestAnimationFrame(focusFirst);
 
     const handleTab = (e: KeyboardEvent) => {
-      if (e.key !== "Tab") return;
+      if (e.key !== "Tab" || e.defaultPrevented) return;
 
-      const focusable = Array.from(
-        modalEl.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-      ).filter((el) => !el.hasAttribute("disabled"));
-
+      const focusable = getFocusable();
       if (focusable.length === 0) return;
 
       const first = focusable[0];
@@ -63,6 +60,9 @@ export function useWizardFocusTrap(open: boolean, stepIndex: number) {
     };
 
     document.addEventListener("keydown", handleTab);
-    return () => document.removeEventListener("keydown", handleTab);
+    return () => {
+      cancelAnimationFrame(focusFrame);
+      document.removeEventListener("keydown", handleTab);
+    };
   }, [open, stepIndex]);
 }

@@ -1,13 +1,19 @@
 /** Public identity/key ceremony. Account and device private keys stay on backends. */
-export interface BridgeSealedAccountKey { v: 1; ephemeralPublicKey: string; nonce: string; payload: string }
+export interface BridgeSealedAccountKey { v: 2; encapsulation: string; nonce: string; payload: string }
+export const BRIDGE_XWING_PUBLIC_KEY_BYTES = 1216;
+export const BRIDGE_ML_DSA_PUBLIC_KEY_BYTES = 1952;
+export const BRIDGE_ML_DSA_SIGNATURE_BYTES = 3309;
+const BRIDGE_XWING_ENCAPSULATION_BYTES = 1120;
+export interface BridgeRecoveryAnchor { accountId: string; seq: number; hash: string }
 export interface BridgeRecoveryWrap {
-  v: 1;
+  v: 2;
+  anchor: BridgeRecoveryAnchor;
   kdf: { name: "argon2id"; memoryKiB: 65536; iterations: 3; parallelism: 1; salt: string };
   nonce: string;
   payload: string;
 }
 export interface BridgeDevicePublicKeys {
-  /** X25519 recipient key. Independent of the Ed25519 writer key. */
+  /** X-Wing recipient key bound to the device in the signed membership log. */
   publicKey: string;
   signingPublicKey: string;
 }
@@ -43,7 +49,7 @@ export interface BridgeAuthStatus {
 }
 export interface BridgeJoinCode { backendId: string; label: string; code: string }
 export interface BridgeAccountKeys {
-  recoveryPublicKey: string;
+  recoverySigningPublicKey: string;
   recovery: BridgeRecoveryWrap;
 }
 export const BRIDGE_AUTH_CLIENT_ID = "mains-backend";
@@ -52,31 +58,33 @@ export function bridgeBase64(bytes: Uint8Array): string {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 export function bridgeBytes(value: unknown, size: number): Uint8Array {
-  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("Invalid Bridge key encoding");
+  if (typeof value !== "string" || value.length !== Math.ceil(size * 4 / 3) || !/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("Invalid Bridge key encoding");
   const bytes = Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4)), (c) => c.charCodeAt(0));
   if (bytes.length !== size || bridgeBase64(bytes) !== value) throw new Error("Invalid Bridge key encoding");
   return bytes;
 }
 export function validateBridgeDeviceWrap(value: unknown): asserts value is BridgeSealedAccountKey {
   const wrap = value as BridgeSealedAccountKey;
-  if (!wrap || wrap.v !== 1 || Object.keys(wrap).length !== 4) throw new Error("Invalid Bridge device wrap");
-  bridgeBytes(wrap.ephemeralPublicKey, 32); bridgeBytes(wrap.nonce, 24); bridgeBytes(wrap.payload, 48);
+  if (!wrap || wrap.v !== 2 || Object.keys(wrap).length !== 4) throw new Error("Invalid Bridge device wrap");
+  bridgeBytes(wrap.encapsulation, BRIDGE_XWING_ENCAPSULATION_BYTES);
+  bridgeBytes(wrap.nonce, 24); bridgeBytes(wrap.payload, 48);
 }
 export function validateBridgeRecoveryWrap(value: unknown): asserts value is BridgeRecoveryWrap {
   const wrap = value as BridgeRecoveryWrap, kdf = wrap?.kdf;
-  if (!wrap || wrap.v !== 1 || Object.keys(wrap).length !== 4 || !kdf || Object.keys(kdf).length !== 5 ||
+  if (!wrap || wrap.v !== 2 || Object.keys(wrap).length !== 5 || !wrap.anchor || Object.keys(wrap.anchor).length !== 3 ||
+    typeof wrap.anchor.accountId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(wrap.anchor.accountId) || !Number.isSafeInteger(wrap.anchor.seq) || wrap.anchor.seq < 0 || !kdf || Object.keys(kdf).length !== 5 ||
     kdf.name !== "argon2id" || kdf.memoryKiB !== 65536 || kdf.iterations !== 3 || kdf.parallelism !== 1)
     throw new Error("Unsupported Bridge recovery parameters");
-  bridgeBytes(kdf.salt, 16); bridgeBytes(wrap.nonce, 24); bridgeBytes(wrap.payload, 48);
+  bridgeBytes(wrap.anchor.hash, 32); bridgeBytes(kdf.salt, 16); bridgeBytes(wrap.nonce, 24); bridgeBytes(wrap.payload, 48);
 }
 function deviceIdentity(identity: BridgeDeviceIdentity): [string, string, string, string] {
   if (!identity || ![identity.accountId, identity.backendId].every((id) => typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id)))
     throw new Error("Invalid Bridge device identity");
-  bridgeBytes(identity.publicKey, 32); bridgeBytes(identity.signingPublicKey, 32);
+  bridgeBytes(identity.publicKey, BRIDGE_XWING_PUBLIC_KEY_BYTES); bridgeBytes(identity.signingPublicKey, BRIDGE_ML_DSA_PUBLIC_KEY_BYTES);
   return [identity.accountId, identity.backendId, identity.publicKey, identity.signingPublicKey];
 }
 export async function bridgeApprovalCode(identity: BridgeDeviceIdentity): Promise<string> {
-  const message = new TextEncoder().encode(JSON.stringify([3, "mains.bridge.v3/device-approval", ...deviceIdentity(identity)]));
+  const message = new TextEncoder().encode(JSON.stringify([5, "mains.bridge.v5/device-approval", ...deviceIdentity(identity)]));
   return formatBridgeVerificationCode(new Uint8Array(await crypto.subtle.digest("SHA-256", message)));
 }
 /** Twelve base32 characters retain 60 bits. No six-character compatibility path. */

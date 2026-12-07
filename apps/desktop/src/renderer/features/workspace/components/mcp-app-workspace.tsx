@@ -22,6 +22,7 @@ export function McpAppWorkspace({ registerBeforeSuspend }: { registerBeforeSuspe
     }}
     isActive={panel.isOpen}
     registerBeforeSuspend={registerBeforeSuspend}
+    onRequestClose={panel.closeTab}
     unsupportedTools={mcpAppCompatibility(document.app).unsupportedTools}
     app={{ ...document.app, appName: document.app.name }}
     input={document.input}

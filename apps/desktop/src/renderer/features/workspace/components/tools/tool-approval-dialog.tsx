@@ -278,7 +278,7 @@ export function ToolApprovalDialog(props: ToolApprovalDialogProps) {
     }).finally(() => { if (lease.current()) setSending(undefined); lease.finish(); });
   };
   return <fieldset className="contents" disabled={sending === owner} aria-busy={sending === owner}>
-    <ToolApprovalDialogContents key={identity} {...props} onRespond={respond} />
+    <ToolApprovalDialogContents key={identity} {...props} onRespond={respond} sending={sending === owner} />
     {failure?.owner === owner && <Caption role="alert" tone="danger" className="block px-4 py-2">{failure.message}</Caption>}
   </fieldset>;
 }
@@ -289,7 +289,8 @@ function ToolApprovalDialogContents({
   variant,
   maxHeight = "55dvh",
   questionControls,
-}: ToolApprovalDialogProps) {
+  sending,
+}: ToolApprovalDialogProps & { sending: boolean }) {
   const isCursor = variant === "cursor";
   const isCodex = variant === "codex";
   const canAllowForSession = isCodex && !request.suppressAlwaysAllowRule;
@@ -450,6 +451,7 @@ function ToolApprovalDialogContents({
               values={elicitValues}
               onChange={handleElicitChange}
               errors={elicitErrors}
+              disabled={sending}
             />
           )}
 

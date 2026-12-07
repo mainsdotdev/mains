@@ -823,9 +823,7 @@ export const connectionsService = {
         if (connection.provider !== provider) throw new Error("Connection does not belong to this provider");
 
         const tokenHash = createTokenHash(tokensForHash);
-        const encryptedSecrets = encryptSecrets(secrets);
-
-
+        const encryptedSecrets = await encryptSecrets(secrets);
 
         const currentMetadata = parseConnectionMetadata(connection.metadata);
         const updatedMetadata: Record<string, unknown> = {

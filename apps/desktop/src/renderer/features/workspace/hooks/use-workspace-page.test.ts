@@ -211,6 +211,7 @@ function workspacePage(
   providerId = "claude_code",
   sidebarView: DeveloperSidebarView = "workspaces",
   runDirectoryDrafts: WorkspaceState["runDirectoryDrafts"] = {},
+  routedRunId?: string,
 ) {
   const store = configureStore({
     reducer: {
@@ -230,7 +231,9 @@ function workspacePage(
   const wrapper = ({ children }: { children: ReactNode }) => createElement(
     Provider,
     { store } as ComponentProps<typeof Provider>,
-    createElement(MemoryRouter, { initialEntries: ["/code/ws-1"] }, children),
+    createElement(MemoryRouter, { initialEntries: [routedRunId ? `/code/runs/${routedRunId}` : "/code/ws-1"] }, routedRunId
+      ? createElement(Routes, null, createElement(Route, { path: "/code/runs/:runId", element: children }))
+      : children),
   );
   return { store, ...renderHook(() => ({
     ...useWorkspacePage(providerId),
@@ -256,6 +259,18 @@ describe("project chat sidebar", () => {
     const view = workspacePage();
     await waitFor(() => expect(view.result.current.tabRuns.map((chat) => chat.id)).toEqual(["recent-chat", "older-chat"]));
     expect(view.result.current.useProjectChats).toBe(false);
+    view.unmount();
+  });
+
+  it("puts pinned chats first in Workspaces without selecting them or adding them to the single-tab view", async () => {
+    const [recent, older] = conversations();
+    mocks.getByWorkspace.mockResolvedValue({ success: true, data: [recent, { ...older, pinnedAt: new Date() }] });
+    const view = workspacePage();
+    await waitFor(() => expect(view.result.current.tabRuns.map((chat) => chat.id)).toEqual([older.id, recent.id]));
+    expect(view.result.current.activeTab).toBe(recent.id);
+    expect(mocks.getByWorkspace).toHaveBeenCalledWith("ws-1", expect.objectContaining({ includePinned: true }));
+    act(() => view.store.dispatch(setDeveloperSidebarView("chats")));
+    expect(view.result.current.tabRuns.map((chat) => chat.id)).toEqual([recent.id]);
     view.unmount();
   });
 
@@ -804,6 +819,23 @@ describe("new conversation context", () => {
     await act(async () => { await page.result.current.handleExecute(); });
     expect(mocks.continueRun).toHaveBeenCalledWith(blank.id, "First written follow-up", expect.any(String), undefined, [], [], expect.any(Object), expect.any(String));
     expect(mocks.executeRun).not.toHaveBeenCalled();
+  });
+
+  it("sends the first app edit prompt to the prepared conversation while resume detection is pending", async () => {
+    const edit = { ...run, id: "app-edit", goal: null, sessionId: null, configSnapshot: { htmlAppEditRunId: "app-edit" } };
+    mocks.getById.mockResolvedValue({ success: true, data: edit });
+    mocks.getArtifacts.mockResolvedValue({ success: true, data: [] });
+    let resumeDetected!: (result: boolean) => void;
+    mocks.checkCanResume.mockReturnValue(new Promise<boolean>((resolve) => { resumeDetected = resolve; }));
+    const page = workspacePage(edit.providerId, "workspaces", {}, edit.id);
+    await waitFor(() => expect(page.result.current.composerRun?.id).toBe(edit.id));
+    expect(page.result.current.canResume).toBe(false);
+
+    act(() => page.result.current.setGoal("Set the short break to 7 minutes"));
+    await act(async () => { expect(await page.result.current.handleExecute()).toBe(edit.id); });
+    expect(mocks.continueRun).toHaveBeenCalledExactlyOnceWith(edit.id, "Set the short break to 7 minutes", expect.any(String), undefined, [], [], expect.any(Object), expect.any(String));
+    expect(mocks.executeRun).not.toHaveBeenCalled();
+    await act(async () => { resumeDetected(true); });
   });
 
   it("does not start voice or retarget the composer after selecting another chat during preparation", async () => {

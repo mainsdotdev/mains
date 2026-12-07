@@ -8,9 +8,10 @@ import { runGitOperation } from "../../runtime/git-operation-lifecycle";
 import { runTurnUndo } from "./run-turn-changes-lifecycle";
 import { assertOwnedRecord, bridgeService } from "../bridge";
 import { ACCOUNT_ID } from "../account/account.constants";
-import type { ResolveArtifactPathPayload } from "@mains/contracts/runs";
+import { ANTIGRAVITY_ARTIFACT_DIRECTORY, type ResolveArtifactPathPayload } from "@mains/contracts/runs";
 import { CHANNELS } from "@mains/contracts/channels";
-import { RUN_INPUT_ERRORS } from "@mains/contracts/run-input";
+import { HTML_APP_ARTIFACT_SOURCE, HTML_APP_MAX_BYTES, htmlAppUpdateTarget, isHtmlAppRevision, type HtmlAppEditorId, type HtmlAppUpdateTarget, type PreviewHtmlAppPayload } from "@mains/contracts/html-apps";
+import { RUN_INPUT_ERRORS, supportsProviderSteering } from "@mains/contracts/run-input";
 import { conversationSettingsFrom, type ConversationSettings } from "@mains/contracts/run-settings";
 import type {
   CreateRealtimeConversationPayload,
@@ -30,10 +31,11 @@ import {
   createVoiceTaskCoordinator,
   VOICE_COORDINATOR_INSTRUCTIONS,
 } from "./voice-task-coordinator";
-import { createHash } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "node:os";
+import { fileURLToPath } from "node:url";
 import { getBackendRuntime } from "../../runtime/backend-runtime";
 
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
@@ -80,7 +82,7 @@ import {
   type WorkRunAdapter,
   type WorkRunEvent,
 } from "../providers/adapters";
-import type { WorkRunResult } from "../../../shared/adapter.types";
+import type { WorkRunRequest, WorkRunResult } from "../../../shared/adapter.types";
 import {
   createRunSession,
   type RunSession,
@@ -89,8 +91,10 @@ import {
 import {
   managedRunDir,
   managedRunImageDir,
+  removeManagedRunDir,
   resolveRunExecution,
 } from "./run-execution";
+import { HTML_APP_EDIT_ENTRY, HTML_APP_EDIT_INSTRUCTIONS, readHtmlAppEdit, stageHtmlAppEdit } from "./run-html-app-edit";
 import {
   buildCollectionSourceInstructions,
   syncCollectionSourceDirectory,
@@ -298,7 +302,7 @@ async function selectedArtifacts(
   }
   return withImageContentHashes([
     ...artifacts.filter(
-      (row) => !["file", "document", "image"].includes(row.kind),
+      (row) => row.metadata?.source === HTML_APP_ARTIFACT_SOURCE || !["file", "document", "image"].includes(row.kind),
     ),
     ...outputs,
   ]);
@@ -340,6 +344,21 @@ function isWithin(parent: string, child: string): boolean {
     relative === "" ||
     (!relative.startsWith("..") && !path.isAbsolute(relative))
   );
+}
+
+async function resolveRunAppEntry(root: string | null, reference: string): Promise<string> {
+  const candidate = resolveOutputFilePath(reference, root);
+  if (!root || !candidate || !/\.html?$/i.test(candidate)) {
+    throw new Error("Supply a local .html or .htm file in this conversation's working directory");
+  }
+  const stats = await fs.promises.lstat(candidate);
+  if (!stats.isFile()) throw new Error("The app entry must be a regular file");
+  if (!stats.size || stats.size > HTML_APP_MAX_BYTES) throw new Error("The app entry must be nonempty and at most 10 MiB");
+  const [realRoot, entry] = await Promise.all([fs.promises.realpath(root), fs.promises.realpath(candidate)]);
+  if (entry === realRoot || !isWithin(realRoot, entry)) {
+    throw new Error("The app entry is outside this conversation's working directory");
+  }
+  return entry;
 }
 
 /**
@@ -448,6 +467,27 @@ function readMarkdownWithinRoot(
     relativePath: path.relative(root, realCandidate).split(path.sep).join("/"),
     content: bytes.toString("utf8"),
   };
+}
+
+/** Antigravity keeps its visible Markdown artifacts beside its private session data. */
+function readAntigravityMarkdown(sessionId: string | null, reference: string): RunTextFile | null {
+  if (!sessionId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sessionId)) return null;
+  const brain = path.join(os.homedir(), ANTIGRAVITY_ARTIFACT_DIRECTORY);
+  const directory = path.join(brain, sessionId);
+  const candidate = path.resolve(directory, reference);
+  const name = path.basename(candidate);
+  if (path.dirname(candidate) !== directory || name.startsWith(".")) return null;
+
+  let root: string;
+  try {
+    root = path.join(fs.realpathSync(brain), sessionId);
+    // Refuse linked sessions and artifacts, including links into private
+    // subdirectories of the same session.
+    if (!fs.lstatSync(root).isDirectory() || !fs.lstatSync(path.join(root, name)).isFile()) return null;
+  } catch {
+    return null;
+  }
+  return readMarkdownWithinRoot(root, path.join(root, name));
 }
 // ─────────────────────────────────────────────────────────────
 // Helpers
@@ -699,6 +739,18 @@ function assertRunCanRetire(runId: string): void {
   if (isRunResponseStarting(runId) || runSessionRegistry.get(runId) || realtimeConnections.has(runId)) {
     throw new Error("Stop active responses and voice chat before archiving or deleting this run.");
   }
+}
+
+function assertProviderVisible(providerId: string, hiddenProviderId?: string): void {
+  if (hiddenProviderId && providerId === hiddenProviderId) {
+    throw new Error("Update Mains on your iPhone to use this provider.");
+  }
+}
+
+function mateToolSelection(assistant: { id: string; accountId: string } | null | undefined) {
+  if (!assistant) return {};
+  const current = assistantsService.require(assistant.id, assistant.accountId);
+  return { mateMcpServers: current.mcpServers ?? [], mateIntegrations: current.integrationIds ?? [] };
 }
 
 export const runsService = {
@@ -1219,6 +1271,7 @@ export const runsService = {
           toolPolicy,
           voiceTools: coordinator.tools,
           mateApprovalMode: assistant?.codexApprovalMode,
+          ...mateToolSelection(assistant),
           voiceInstructions: `${VOICE_COORDINATOR_INSTRUCTIONS}\nPreviously linked working chats (use ListVoiceTasks for all): ${JSON.stringify(links.slice(-16).map(({ id, taskKey, title }) => ({ runId: id, taskKey, title })))}`,
           // Realtime initial items have a tighter startup limit than the backing thread.
           voiceInitialInstructions: assistant
@@ -1360,12 +1413,12 @@ export const runsService = {
     await adapter.stopRealtime(run.id, payload.connectionId);
   },
   // ─── Run Operations ───
-  async getAllRuns(limit?: number): Promise<RunResponse[]> {
-    return runsRepo.findAllRuns(limit);
+  async getAllRuns(limit?: number, hiddenProviderId?: string): Promise<RunResponse[]> {
+    return runsRepo.findAllRuns(limit, false, hiddenProviderId);
   },
 
-  async listArchivedRuns(): Promise<ArchivedRunResponse[]> {
-    const archived = await runsRepo.findArchivedRuns();
+  async listArchivedRuns(hiddenProviderId?: string): Promise<ArchivedRunResponse[]> {
+    const archived = (await runsRepo.findArchivedRuns()).filter((run) => run.providerId !== hiddenProviderId);
     if (archived.length === 0) return [];
 
     const workspaceIds = [
@@ -1453,11 +1506,11 @@ export const runsService = {
    * offer the user a session that no longer exists. Queued runs have no session
    * yet by definition, so they pass on the row alone.
    */
-  async listActiveRuns(): Promise<ActiveRunResponse[]> {
+  async listActiveRuns(hiddenProviderId?: string): Promise<ActiveRunResponse[]> {
     const pending = await runsRepo.findPendingRuns();
     const live = pending.filter(
       (run) =>
-        run.status === "queued" || runSessionRegistry.get(run.id) !== undefined,
+        run.providerId !== hiddenProviderId && (run.status === "queued" || runSessionRegistry.get(run.id) !== undefined),
     );
     if (live.length === 0) return [];
 
@@ -1499,8 +1552,9 @@ export const runsService = {
     return runsRepo.findPinnedChats(ACCOUNT_ID, 100);
   },
 
-  async getRunById(id: string): Promise<RunResponse | null> {
-    return runsRepo.findRunById(id);
+  async getRunById(id: string, hiddenProviderId?: string): Promise<RunResponse | null> {
+    const run = await runsRepo.findRunById(id);
+    return run?.providerId === hiddenProviderId ? null : run;
   },
 
   /**
@@ -1579,9 +1633,8 @@ export const runsService = {
   },
 
   /**
-   * Resolve one Markdown file named in agent prose. Paired devices get this
-   * narrow read instead of fileExplorer access: only Work/Chat, only the
-   * selected run's managed directory, and only bounded text files.
+   * Resolve one bounded Markdown file from a Work/Chat run directory or the
+   * current Gemini Code session's visible Antigravity artifacts.
    */
   async readTextFile(payload: ReadRunTextFilePayload): Promise<RunTextFile> {
     const runId = payload.runId?.trim();
@@ -1594,15 +1647,24 @@ export const runsService = {
 
     const run = await runsRepo.findRunById(runId);
     if (!run) throw new Error("Run not found");
-    if (run.mode === "developer") {
+    const antigravityArtifact = run.mode === "developer" && run.providerId === PROVIDER_IDS.antigravity;
+    if (run.mode === "developer" && !antigravityArtifact) {
       throw new Error(
         "Markdown preview is only available for Work and Chat runs",
       );
     }
 
-    const reference = stripTextFileLocator(decodeFileReference(rawReference));
+    const reference = stripTextFileLocator(/^file:/i.test(rawReference)
+      ? fileURLToPath(rawReference) : decodeFileReference(rawReference));
     if (!isMarkdownPath(reference))
       throw new Error("Only Markdown files can be previewed");
+
+    if (antigravityArtifact) {
+      assertOwnedRecord("runs", run.id);
+      const artifact = readAntigravityMarkdown(run.sessionId, reference);
+      if (artifact) return artifact;
+      throw new Error(`File not found: ${path.basename(reference)}`);
+    }
 
     const runRoot = managedRunDir(run.id, run.mode);
     let realRoot: string;
@@ -1636,8 +1698,9 @@ export const runsService = {
   async getRunsByWorkspace(
     workspaceId: string,
     options?: WorkspaceRunListOptions,
+    hiddenProviderId?: string,
   ): Promise<RunResponse[]> {
-    return runsRepo.findRunsByWorkspace(workspaceId, options);
+    return runsRepo.findRunsByWorkspace(workspaceId, options, hiddenProviderId);
   },
 
   async getRunsByStatus(
@@ -1651,6 +1714,53 @@ export const runsService = {
     if (payload.assistantId) throw new Error("Use the assistant conversation endpoint to create assistant runs");
     if (payload.workspaceId) assertOwnedRecord("workspaces", payload.workspaceId);
     return runsRepo.insertRun(payload);
+  },
+
+  // Called by the local desktop with a verified copy of the installed app.
+  async createHtmlAppEdit(providerId: HtmlAppEditorId, app: HtmlAppUpdateTarget & { name: string; html: Buffer }) {
+    if (providerId !== PROVIDER_IDS.claude && providerId !== PROVIDER_IDS.codex) {
+      throw new Error("Select Claude or Codex to edit the app.");
+    }
+    const target = htmlAppUpdateTarget(app);
+    if (!target || !app.html.length || app.html.length > HTML_APP_MAX_BYTES ||
+        createHash("sha256").update(app.html).digest("hex") !== target.baseRevision) {
+      throw new Error("The installed app version is unavailable.");
+    }
+    const [provider, settings, spaces] = await Promise.all([
+      providersService.getById(providerId), appSettingsService.getSettings(), spaceService.getAll(),
+    ]);
+    const providerName = providerId === PROVIDER_IDS.claude ? "Claude" : "Codex";
+    if (!provider?.isEnabled || provider.kind !== "agent_runtime") throw new Error(`${providerName} is not enabled.`);
+    const eligible = spaces.filter((space) => space.accountId === ACCOUNT_ID && !space.isArchived && space.providerId === providerId);
+    const space = eligible.find((space) => space.id === settings.activeSpaceId) ?? eligible[0];
+    if (!space) throw new Error(`Set up a ${providerName} space to edit the app.`);
+
+    const mode = "work" as const;
+    const runId = randomUUID();
+    const conversationSettings = resolveConversationSettings(providerId, provider.config,
+      composeConfigSnapshot(mode, providerId, null), space.model, undefined, { inheritProviderPermissions: true });
+    const configSnapshot = composeConfigSnapshot(mode, providerId, {
+      ...conversationSettings.config,
+      conversationSettings,
+      htmlAppEditRunId: runId,
+    });
+    await stageHtmlAppEdit(runId, target, app.html);
+    const appNameInMarkdown = app.name.replace(/[\\`*_[\]<>~&.:]/g, "\\$&");
+    try {
+      await runsRepo.insertRun({
+        id: runId, accountId: ACCOUNT_ID, spaceId: space.id, providerId, mode,
+        model: conversationSettings.model || undefined, title: `Edit ${app.name}`, status: "succeeded",
+        configSnapshot: configSnapshot ?? undefined, toolPolicySnapshot: composeToolPolicy(mode, null) ?? undefined,
+      }, {
+        content: `What would you like to change in ${appNameInMarkdown}?`,
+        source: "html_app_edit_welcome",
+      });
+    } catch (error) {
+      removeManagedRunDir(runId, mode);
+      throw error;
+    }
+    emit(CHANNELS.runs.updated, { runId, ts: Date.now() });
+    return { runId, spaceId: space.id, providerId, mode, workspaceId: null, collectionId: null };
   },
 
   async updateRun(id: string, payload: UpdateRunPayload): Promise<RunResponse> {
@@ -1728,11 +1838,7 @@ export const runsService = {
     return updated;
   },
 
-  /**
-   * Pinning is a chat-sidebar affordance, so it carries the same account and
-   * mode guards as filing a chat under a collection — a developer run lives in
-   * the workspace list, which has no pinned group to be hoisted into.
-   */
+  /** Desktop Code chats share sidebar and workspace-tab pins. Paired clients pin Work and Chat. */
   async setRunPinned(payload: SetRunPinnedPayload, pairedDevice = false): Promise<RunResponse> {
     if (typeof payload?.runId !== "string" || typeof payload.pinned !== "boolean" ||
         typeof payload.accountId !== "string" || (pairedDevice && payload.accountId !== ACCOUNT_ID)) {
@@ -1744,8 +1850,8 @@ export const runsService = {
     if (run.accountId !== payload.accountId) {
       throw new Error("Run does not belong to this account");
     }
-    if (run.mode === "developer") {
-      throw new Error("Developer runs cannot be pinned");
+    if (run.mode === "developer" && (!run.workspaceId || run.isArchived || run.assistantId)) {
+      throw new Error("Only active workspace chats can be pinned in Code");
     }
     if (pairedDevice && (run.isArchived || run.assistantId || (run.mode !== "work" && run.mode !== "chat"))) {
       throw new Error("This chat cannot be pinned");
@@ -1976,10 +2082,74 @@ export const runsService = {
     emit(CHANNELS.runs.eventPersisted, { runId, ts: Date.now() });
     return { artifactId, path: real, role };
   },
-  async getHistoryPage(payload: ReadRunHistoryPayload) {
+
+  async registerApp(runId: string, displayName: string, reference: string) {
+    assertOwnedRecord("runs", runId);
+    const run = await runsRepo.findRunById(runId);
+    if (!run || run.status !== "running" || run.isReplica) throw new Error("Registering an app requires an active conversation");
+    if (run.mode === "chat") throw new Error("Apps can only be registered in Code or Work mode");
+    const turn = await runsRepo.findActiveTurnByRun(runId);
+    if (!turn) throw new Error("No active turn to register this app");
+    const name = displayName.trim().replace(/\s+/g, " ");
+    if (!name || name.length > 120) throw new Error("Supply a short name for the app");
+    const entry = await resolveRunAppEntry(await runsService.getRunExecutionRoot(runId), reference);
+    const file = await fs.promises.open(entry, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
+    let revision: string;
+    try {
+      const stats = await file.stat();
+      if (!stats.isFile()) throw new Error("The app entry must be a regular file");
+      if (!stats.size || stats.size > HTML_APP_MAX_BYTES) throw new Error("The app entry must be nonempty and at most 10 MiB");
+      const bytes = await file.readFile();
+      if (!bytes.length || bytes.length > HTML_APP_MAX_BYTES) throw new Error("The app entry must be nonempty and at most 10 MiB");
+      revision = createHash("sha256").update(bytes).digest("hex");
+    } finally {
+      await file.close();
+    }
+    if ((await runsRepo.findActiveTurnByRun(runId))?.id !== turn.id) throw new Error("The conversation turn has changed");
+
+    const existing = runsRepo.findOutputArtifactKeys(runId).find((row) =>
+      row.metadata?.source === HTML_APP_ARTIFACT_SOURCE && row.metadata.turnId === turn.id &&
+      row.metadata.appName === name && row.path === entry && row.contentHash === revision,
+    );
+    if (existing) return { artifactId: existing.id, name };
+    const artifactId = await runsRepo.insertArtifact({
+      runId, kind: "file", path: entry, content: name, contentHash: revision,
+      metadata: { source: HTML_APP_ARTIFACT_SOURCE, turnId: turn.id, appName: name, fileName: path.basename(entry) },
+    });
+    emit(CHANNELS.runs.eventPersisted, { runId, ts: Date.now() });
+    return { artifactId, name };
+  },
+
+  async describeRegisteredApp({ runId, artifactId }: PreviewHtmlAppPayload) {
+    if (typeof runId !== "string" || !runId || !Number.isSafeInteger(artifactId) || artifactId <= 0) {
+      throw new Error("Invalid app preview reference");
+    }
+    assertOwnedRecord("runs", runId);
+    const [run, artifact] = await Promise.all([runsRepo.findRunById(runId), runsRepo.findArtifactById(artifactId)]);
+    if (
+      !run || run.isReplica || !artifact || artifact.runId !== runId ||
+      artifact.kind !== "file" || artifact.metadata?.source !== HTML_APP_ARTIFACT_SOURCE ||
+      typeof artifact.metadata.appName !== "string" || !artifact.path ||
+      !isHtmlAppRevision(artifact.contentHash)
+    ) throw new Error("Registered app not found in this conversation");
+    const edit = await readHtmlAppEdit(run);
+    const update = edit && artifact.path === path.join(await fs.promises.realpath(managedRunDir(run.id, "work")), HTML_APP_EDIT_ENTRY)
+      ? edit : undefined;
+    return { entry: artifact.path, name: artifact.metadata.appName, revision: artifact.contentHash, ...(update ? { update } : {}) };
+  },
+
+  async resolveRegisteredApp(payload: PreviewHtmlAppPayload) {
+    const registered = await this.describeRegisteredApp(payload);
+    const root = await this.getRunExecutionRoot(payload.runId);
+    const entry = await resolveRunAppEntry(root, registered.entry);
+    return { ...registered, entry };
+  },
+
+  async getHistoryPage(payload: ReadRunHistoryPayload, hiddenProviderId?: string) {
     validateHistoryRequest(payload);
     const run = await runsRepo.findRunById(payload.runId);
     if (!run) throw new Error("Conversation not found");
+    assertProviderVisible(run.providerId, hiddenProviderId);
     const page = runsRepo.findHistoryPage(payload);
     const result = {
       ...page,
@@ -2173,8 +2343,8 @@ export const runsService = {
   },
 
   // ─── Composite Read ───
-  async getRunDetails(runId: string): Promise<RunDetailsResponse | null> {
-    const run = await runsRepo.findRunById(runId);
+  async getRunDetails(runId: string, hiddenProviderId?: string): Promise<RunDetailsResponse | null> {
+    const run = await this.getRunById(runId, hiddenProviderId);
     if (!run) return null;
     const [context, artifacts, toolCalls, turns] = await Promise.all([
       runsRepo.findContextByRun(runId),
@@ -2198,9 +2368,10 @@ export const runsService = {
    * persists initial context, then spawns a RunSession wired to the adapter.
    * The session owns the lifecycle from here on; this method returns immediately.
    */
-  async executeRun(payload: StartRunPayload): Promise<StartRunResponse> {
+  async executeRun(payload: StartRunPayload, hiddenProviderId?: string): Promise<StartRunResponse> {
     const assistant = payload.assistantId ? assistantsService.requireForWork(payload.assistantId, payload.accountId) : null;
     if (assistant) payload = { ...payload, providerId: assistant.providerId, spaceId: assistant.spaceId, mode: payload.mode ?? "work", model: assistant.model, collectionId: undefined, conversationSettings: assistant.conversationSettings, systemPrompt: undefined, configSnapshot: { ...assistant.conversationSettings.config, conversationSettings: assistant.conversationSettings }, toolPolicySnapshot: undefined };
+    assertProviderVisible(payload.providerId, hiddenProviderId);
     // Before anything is written: a refused attachment must leave no run behind.
     const uploads = sanitizeRunAttachments(
       payload.attachments,
@@ -2418,6 +2589,7 @@ export const runsService = {
           systemPrompt: payload.systemPrompt,
           mode,
           mateApprovalMode: assistant?.codexApprovalMode,
+          ...mateToolSelection(assistant),
           extraInstructions,
           context: payload.initialContext as WorkRunContextItem[] | undefined,
           toolPolicy,
@@ -2602,7 +2774,7 @@ export const runsService = {
    * Un-finalizes the run row, recovers the turn counter from existing turns,
    * spawns a new RunSession (with seedTurnIndex so turns continue from the right index).
    */
-  async continueRun(payload: ContinueRunPayload): Promise<ContinueRunResponse> {
+  async continueRun(payload: ContinueRunPayload, hiddenProviderId?: string): Promise<ContinueRunResponse> {
     assertOwnedRecord("runs", payload.runId);
     assertRecordAvailable(recordKey("run", payload.runId));
     const { runId, accountId, message } = payload;
@@ -2614,6 +2786,7 @@ export const runsService = {
       if (!existing) throw new Error("Run not found");
       if (existing.accountId !== accountId)
         throw new Error("Run does not belong to this account");
+      assertProviderVisible(existing.providerId, hiddenProviderId);
       const mentions = prepareAssistantMentions({ accountId, mode: existing.mode, assistantId: existing.assistantId ?? null, prompt: message, promptId: payload.clientPromptId, fallbackPromptId: payload.clientUserMessageId,
         context: { initialContext: additionalContext, contextFiles: payload.contextFiles, contextIssues: payload.contextIssues, contextSignals: payload.contextSignals, contextSkills: payload.contextSkills } });
       additionalContext = mentions.items;
@@ -2667,7 +2840,9 @@ export const runsService = {
         if (!adapter.continueRun) {
           throw new Error("Provider does not support session resumption");
         }
-        if (adapter.canResumeSession) {
+        const appEdit = await readHtmlAppEdit(run);
+        const startAppEdit = !!appEdit && !run.sessionId;
+        if (!startAppEdit && adapter.canResumeSession) {
           const canResume = await adapter.canResumeSession(runId);
           if (!canResume) {
             throw new Error("Session cannot be resumed (not found or expired)");
@@ -2738,6 +2913,7 @@ export const runsService = {
           runId,
           {
             status: "running",
+            ...(startAppEdit && !run.goal ? { goal: message } : {}),
             startedAt: new Date(),
             endedAt: null,
             lastError: null,
@@ -2777,6 +2953,34 @@ export const runsService = {
         // Complete every awaited preparation before registering the native
         // session; Stop/dismiss must still be able to retire this decision.
         const space = run.assistantId ? assistantsService.require(run.assistantId, run.accountId).spaceSnapshot : await findSpaceForRun(run.spaceId);
+        const request: Omit<WorkRunRequest, "goal"> = {
+          runId,
+          accountId,
+          execution,
+          providerTurnLineage: payload.providerTurnLineage,
+          // Keep the application delivery identity across provider requests.
+          clientPromptId: payload.clientPromptId ?? payload.clientUserMessageId,
+          model: conversationSettings.model || undefined,
+          systemPrompt: run.systemPrompt,
+          mode: run.mode,
+          mateApprovalMode: assistant?.codexApprovalMode,
+          ...mateToolSelection(assistant),
+          extraInstructions: joinInstructions(
+            composeExtraInstructions(run.mode, space?.systemPrompt),
+            await buildAssistantInstructions(runId, run.assistantId, accountId, message, configSnapshot),
+            projectInstructions,
+            atlasPage?.instructions ?? null,
+            appEdit ? HTML_APP_EDIT_INSTRUCTIONS : null,
+          ),
+          toolPolicy,
+          configSnapshot,
+          context: additionalContext as WorkRunContextItem[] | undefined,
+          attachments,
+          contextIssues: payload.contextIssues,
+          contextSignals: payload.contextSignals,
+          contextFiles: payload.contextFiles,
+          skills: payload.contextSkills,
+        };
         if (payload.asyncQuestionReply) {
           await assertAsyncQuestionCanReply(runId, payload.asyncQuestionReply);
           assertAsyncQuestionDecisionCurrent(runId, payload.asyncQuestionReply);
@@ -2800,59 +3004,22 @@ export const runsService = {
           acceptInput = resolve;
         });
         const waitForInput =
-          !!payload.clientUserMessageId &&
-          (run.providerId === PROVIDER_IDS.codex || run.providerId === PROVIDER_IDS.claude);
-        const runPromise = adapter.continueRun(
-          {
-            runId,
-            accountId,
-            execution,
-            message,
-            providerTurnLineage: payload.providerTurnLineage,
-            // Every provider keeps the application delivery identity, including those without native queued-input receipts.
-            clientPromptId: payload.clientPromptId ?? payload.clientUserMessageId,
-            asyncQuestionReply: payload.asyncQuestionReply,
-            ...(waitForInput
-              ? {
-                  clientUserMessageId: payload.clientUserMessageId,
-                  onInputAccepted: async () => {
-                    acceptInput();
-                  },
-                }
-              : {}),
-            // An omitted model means "as before". `runs.model` is the initial
-            // snapshot; a conversation may have switched since then.
-            model: conversationSettings.model || undefined,
-            systemPrompt: run.systemPrompt,
-            mode: run.mode,
-            mateApprovalMode: assistant?.codexApprovalMode,
-            extraInstructions: joinInstructions(
-              composeExtraInstructions(run.mode, space?.systemPrompt),
-              await buildAssistantInstructions(runId, run.assistantId, accountId, message, configSnapshot),
-              projectInstructions,
-              atlasPage?.instructions ?? null,
-            ),
-            toolPolicy,
-            configSnapshot,
-            context: additionalContext as WorkRunContextItem[] | undefined,
-            attachments,
-            contextIssues: payload.contextIssues,
-            contextSignals: payload.contextSignals,
-            contextFiles: payload.contextFiles,
-            skills: payload.contextSkills,
-          },
-          (event: WorkRunEvent) =>
-            waitForInput
-              ? session.project(event)
-              : session
-                  .project(event)
-                  .catch((err) =>
-                    console.error(
-                      `[RunsService] project failed for ${runId}:`,
-                      err,
-                    ),
-                  ),
-        );
+          !startAppEdit && !!payload.clientUserMessageId &&
+          supportsProviderSteering(run.providerId);
+        const onEvent = (event: WorkRunEvent) => waitForInput
+          ? session.project(event)
+          : session.project(event).catch((err) => console.error(`[RunsService] project failed for ${runId}:`, err));
+        const runPromise = startAppEdit
+          ? adapter.startRun({ ...request, goal: message }, onEvent)
+          : adapter.continueRun({
+              ...request,
+              message,
+              asyncQuestionReply: payload.asyncQuestionReply,
+              ...(waitForInput ? {
+                clientUserMessageId: payload.clientUserMessageId,
+                onInputAccepted: async () => { acceptInput(); },
+              } : {}),
+            }, onEvent);
 
         continuationStarted = true;
         wireSessionCompletion(runPromise, session);
@@ -2877,15 +3044,16 @@ export const runsService = {
     }
   },
 
-  async steerRun(payload: RunSteerPayload): Promise<RunSteerResponse> {
+  async steerRun(payload: RunSteerPayload, hiddenProviderId?: string): Promise<RunSteerResponse> {
     assertOwnedRecord("runs", payload.runId);
     const run = await runsRepo.findRunById(payload.runId);
     if (!run) throw new Error("Run not found");
     if (run.accountId !== payload.accountId)
       throw new Error("Run does not belong to this account");
+    assertProviderVisible(run.providerId, hiddenProviderId);
     if (run.isArchived)
       throw new Error(RUN_INPUT_ERRORS.archived);
-    if (run.providerId !== PROVIDER_IDS.codex && run.providerId !== PROVIDER_IDS.claude)
+    if (!supportsProviderSteering(run.providerId))
       throw new Error("This provider does not support steering.");
     const activeSession = runSessionRegistry.get(run.id);
     if (!canSteerRun(run.status, activeSession?.phase)) {
@@ -3013,7 +3181,7 @@ export const runsService = {
    * Fork a completed run's session into a new run that branches from the source.
    * Creates a new run row, then spawns a RunSession wired to adapter.forkRun.
    */
-  async forkRun(payload: ForkRunPayload): Promise<ForkRunResponse> {
+  async forkRun(payload: ForkRunPayload, hiddenProviderId?: string): Promise<ForkRunResponse> {
     assertOwnedRecord("runs", payload.sourceRunId);
     const { sourceRunId, accountId, message } = payload;
     const uploads = sanitizeRunAttachments(
@@ -3028,6 +3196,7 @@ export const runsService = {
       if (sourceRun.accountId !== accountId) {
         throw new Error("Source run does not belong to this account");
       }
+      assertProviderVisible(sourceRun.providerId, hiddenProviderId);
 
       const provider = await providersService.getById(sourceRun.providerId);
       if (!provider) {
@@ -3177,6 +3346,7 @@ export const runsService = {
           model: sourceModel,
           mode: sourceRun.mode,
           mateApprovalMode: assistant?.codexApprovalMode,
+          ...mateToolSelection(assistant),
           extraInstructions: joinInstructions(
             composeExtraInstructions(sourceRun.mode, sourceSpace?.systemPrompt),
             await buildAssistantInstructions(newRunId, sourceRun.assistantId, accountId, message, configSnapshot),
@@ -3258,6 +3428,7 @@ export const runsService = {
 
     const provider = await providersService.getById(run.providerId);
     if (!provider) return false;
+    if (!run.sessionId && await readHtmlAppEdit(run)) return provider.isEnabled && !run.isArchived;
 
     const adapter = createWorkAdapter(provider);
     if (!adapter.canResumeSession) return false;

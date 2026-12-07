@@ -1,18 +1,21 @@
+import { fixtureChange, type FixtureChange } from "../../../test/bridge-membership";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHash, hkdfSync } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bridgeApprovalCode, bridgeBase64, bridgeBytes, formatBridgeVerificationCode, type BridgeApprovalRequest } from "@mains/contracts/bridge-auth";
+import { bridgeApprovalCode, bridgeBase64, bridgeBytes, formatBridgeVerificationCode,
+  type BridgeApprovalRequest } from "@mains/contracts/bridge-auth";
 import type { BridgeHeader } from "@mains/contracts/bridge-protocol";
-import { bridgeMember, verifyBridgeMembershipLog, type BridgeMember, type BridgeMembershipChange, type BridgeMembershipEntry, type BridgeMembershipSigner } from "@mains/contracts/bridge-membership";
+import { bridgeMember, verifyBridgeMembershipLog, type BridgeMember, type BridgeMembershipEntry, type BridgeMembershipSigner } from "@mains/contracts/bridge-membership";
 import { createNodeBackendRuntime } from "../../runtime/node-backend-runtime";
 import { createBridgeIdentity, type BridgeIdentityClient, type BridgeIdentityOptions } from "./bridge.identity";
 import { createBridgeIdentityStorage, createBridgeMembershipStorage, type BridgeSavedIdentity } from "./bridge.identity-storage";
-import { bridgeAccountKeyCommitment, deriveBridgeKeys, generateBridgeAccountKey, generateBridgeDeviceKeyPair, generateBridgeSigningKeyPair, openBridgeAccountKey, sealBridgeAccountKey } from "./bridge.keys";
+import { bridgeAccountKeyCommitment, deriveBridgeKeys, generateBridgeAccountKey, generateBridgeDeviceKeyPair, generateBridgeSigningKeyPair,
+  openBridgeAccountKey, sealBridgeAccountKey } from "./bridge.keys";
 import { bridgeRecordKeys, createBridgeSealingCodec } from "./bridge.crypto";
 import { createBridgeSigningCodec } from "./bridge.signing";
-import { sealBridgeRecovery } from "./bridge.recovery";
+import { generateBridgeRecoveryCode, sealBridgeRecovery } from "./bridge.recovery";
 import { BridgeMembershipNotReadyError, deviceSigner, signBridgeMembershipEntry, verifyBridgeSignature, type BridgeMembershipView } from "./bridge.membership";
 
 /** These accounts have no account records, so a removal's fence admits none. */
@@ -24,9 +27,9 @@ function fingerprint(bytes: Uint8Array) {
   const n = BigInt(`0x${Buffer.from(bytes).subarray(0, 8).toString("hex")}`) >> 4n;
   return Array.from({ length: 12 }, (_, i) => alphabet[Number(n >> BigInt(55 - 5 * i) & 31n)]).join("").match(/.{4}/g)!.join("-");
 }
-const approvalSigningKey = bridgeBase64(new Uint8Array(32).fill(17));
+const approvalSigningKey = bridgeBase64(generateBridgeSigningKeyPair().publicKey);
 const deviceCode = (publicKey: string, signingPublicKey = approvalSigningKey, backendId = "new-device", accountId = "synthetic-account") =>
-  fingerprint(createHash("sha256").update(JSON.stringify([3, "mains.bridge.v3/device-approval", accountId, backendId, publicKey, signingPublicKey])).digest());
+  fingerprint(createHash("sha256").update(JSON.stringify([5, "mains.bridge.v5/device-approval", accountId, backendId, publicKey, signingPublicKey])).digest());
 const joinCode = (key: Uint8Array, admittedBy: string, backendId = "local", accountId = "synthetic-account") =>
   fingerprint(new Uint8Array(hkdfSync("sha256", key, "mains.bridge.v3", JSON.stringify(["join", accountId, backendId, admittedBy]), 32)));
 const dirs: string[] = [], clients: BridgeIdentityClient[] = [];
@@ -133,7 +136,7 @@ describe("Bridge registration cleanup", () => {
     let pending: Record<string, string> | null = null, substitute = true;
     const encrypt = storage.encryptString.bind(storage);
     vi.spyOn(storage, "encryptString").mockImplementation((value) => {
-      if (substitute && field === "storage" && JSON.parse(value).v === 3) throw new Error("Injected enrollment storage failure");
+      if (substitute && field === "storage" && JSON.parse(value).v === 4) throw new Error("Injected enrollment storage failure");
       return encrypt(value);
     });
     const removed: { id: string; token: string | null }[] = [];
@@ -174,7 +177,8 @@ describe("Bridge identity from before the membership log", () => {
     const dir = await mkdtemp(join(tmpdir(), "mains-superseded-")); dirs.push(dir);
     const storage = createNodeBackendRuntime({ dataDir: dir, appVersion: "test" }).secretStorage;
     await mkdir(join(dir, "bridge"), { recursive: true });
-    await writeFile(join(dir, "bridge", "identity.json"), JSON.stringify({ v: version, format: storage.format, sealed: storage.encryptString("{}").toString("base64") }));
+    const sealed = await storage.encryptString("{}");
+    await writeFile(join(dir, "bridge", "identity.json"), JSON.stringify({ v: version, format: storage.format, sealed: sealed.toString("base64") }));
     const client = createBridgeIdentity({ backendId: "local", dataDir: dir, storage, kind: "node", openExternal: vi.fn(), ready: vi.fn(), changed: vi.fn(), approval: vi.fn(), revoked: vi.fn(), accountFence });
     clients.push(client); await client.start();
     expect(client.status()).toMatchObject({ state: "signed-out", accountId: null, error: expect.stringMatching(/reset/) });
@@ -424,14 +428,14 @@ function testDevice(backendId: string) {
   return { member, secret: signing.secretKey, encryption, signer: deviceSigner(member) };
 }
 /** A signed log written by the account's approver; the fake hub serves it and appends what clients send. */
-function membershipLog(accountId = "synthetic-account") {
+function membershipLog(accountId = "synthetic-account", root: Uint8Array = new Uint8Array(32)) {
   const entries: BridgeMembershipEntry[] = [];
   const verified = () => verifyBridgeMembershipLog(entries, verifyBridgeSignature);
   return {
     entries, verified,
-    async append(change: BridgeMembershipChange, signer: BridgeMembershipSigner, secret: Uint8Array) {
+    async append(change: FixtureChange, signer: BridgeMembershipSigner, secret: Uint8Array) {
       const head = entries.length ? await verified() : { accountId, seq: -1 as const, head: null };
-      const entry = signBridgeMembershipEntry(head, change, signer, secret); entries.push(entry); return entry;
+      const entry = signBridgeMembershipEntry(head, fixtureChange(change, "keys" in head ? head : null, root), signer, secret); entries.push(entry); return entry;
     },
     async hashOf(seq: number) { return (await verified()).hashes[seq]; },
   };
@@ -440,14 +444,14 @@ async function fixture(accountKey: Uint8Array | null = null, options: { recovery
   const dir = await mkdtemp(join(tmpdir(), "mains-approval-security-")); dirs.push(dir);
   const storage = createNodeBackendRuntime({ dataDir: dir, appVersion: "test" }).secretStorage;
   const vault = createBridgeIdentityStorage(dir, storage), pair = generateBridgeDeviceKeyPair(), signing = generateBridgeSigningKeyPair(), publicKey = bridgeBase64(pair.publicKey);
-  const approver = testDevice("approver"), authority = generateBridgeSigningKeyPair(), trueKey = accountKey ?? generateBridgeAccountKey(), log = membershipLog();
+  const approver = testDevice("approver"), authority = generateBridgeSigningKeyPair(), trueKey = accountKey ?? generateBridgeAccountKey(), log = membershipLog("synthetic-account", trueKey);
   await log.append({ kind: "genesis", body: { member: approver.member, recoverySigningPublicKey: options.recoverySigningPublicKey ?? bridgeBase64(authority.publicKey),
     accountKeyCommitment: bridgeAccountKeyCommitment(trueKey) } }, approver.signer, approver.secret);
   const local: BridgeMember = { backendId: "local", publicKey, signingPublicKey: bridgeBase64(signing.publicKey) };
   const admitted = () => log.entries.find((entry) => entry.kind === "add" && entry.body.member.backendId === "local");
   async function admit() { if (!admitted()) await log.append({ kind: "add", body: { member: local, via: "approval" } }, approver.signer, approver.secret); return admitted()!; }
   if (accountKey) await admit();
-  const saved: BridgeSavedIdentity = { v: 3, backendId: "local", hubUrl: "https://hub.invalid", label: "Local", accountId: "synthetic-account", email: "test@example.invalid",
+  const saved: BridgeSavedIdentity = { v: 4, backendId: "local", hubUrl: "https://hub.invalid", label: "Local", accountId: "synthetic-account", email: "test@example.invalid",
     signingPublicKey: local.signingPublicKey, signingPrivateKey: bridgeBase64(signing.secretKey),
     publicKey, privateKey: bridgeBase64(pair.secretKey), token: "b7_synthetic_fixture", expiresAt: Date.now() + 90 * 86400_000,
     accountKey: accountKey ? bridgeBase64(accountKey) : null, includeExisting: true, activationPending: !accountKey,
@@ -457,7 +461,7 @@ async function fixture(accountKey: Uint8Array | null = null, options: { recovery
   const state = {
     mine: { accountId: saved.accountId, initialized: true, tokenRenewal: "client-hash-v1" as string | undefined,
       backend: { backendId: saved.backendId, publicKey, signingPublicKey: saved.signingPublicKey, label: "Local", platform: "test", status: accountKey ? "approved" : "pending" },
-      wrap: accountKey ? sealBridgeAccountKey(accountKey, pair.publicKey) : null,
+      wrap: accountKey ? sealBridgeAccountKey(accountKey, pair.publicKey, saved) : null,
       approval: { status: "pending", expires_at: Date.now() + 600_000 } },
     approvals: [] as BridgeApprovalRequest[],
     backends: [] as { backendId: string; label: string; signingPublicKey?: string; status?: string }[],
@@ -532,7 +536,7 @@ async function fixture(accountKey: Uint8Array | null = null, options: { recovery
   /** The approver admits this backend and the hub offers it `key`. */
   async function offer(key: Uint8Array) {
     await admit();
-    state.mine.backend.status = "approved"; state.mine.wrap = sealBridgeAccountKey(key, pair.publicKey);
+    state.mine.backend.status = "approved"; state.mine.wrap = sealBridgeAccountKey(key, pair.publicKey, saved);
   }
   /** A hub that forges a whole account: its own genesis and approver, consistent with `key`. */
   async function forge(key: Uint8Array) {
@@ -541,7 +545,7 @@ async function fixture(accountKey: Uint8Array | null = null, options: { recovery
       accountKeyCommitment: bridgeAccountKeyCommitment(key) } }, attacker.signer, attacker.secret);
     await forged.append({ kind: "add", body: { member: local, via: "approval" } }, attacker.signer, attacker.secret);
     log.entries.splice(0, log.entries.length, ...forged.entries);
-    state.mine.backend.status = "approved"; state.mine.wrap = sealBridgeAccountKey(key, pair.publicKey);
+    state.mine.backend.status = "approved"; state.mine.wrap = sealBridgeAccountKey(key, pair.publicKey, saved);
   }
   const admittedJoinCode = async (key = trueKey) => joinCode(key, await log.hashOf(admitted()!.seq));
   return { state, client, makeClient, ready, changed, activatedKeys, vault, saved, pair, offer, forge, admittedJoinCode, dir, storage, log, approver, local, trueKey, authority };
@@ -587,7 +591,7 @@ describe("Bridge approval with an untrusted hub", () => {
     expect(formatBridgeVerificationCode(tail)).toBe(formatBridgeVerificationCode(zero));
   });
   it("uses a domain-separated 60-bit device code instead of the legacy six characters", async () => {
-    const publicKey = bridgeBase64(new Uint8Array(32).fill(42));
+    const publicKey = bridgeBase64(generateBridgeDeviceKeyPair().publicKey);
     const identity = { accountId: "synthetic-account", backendId: "new-device", publicKey, signingPublicKey: approvalSigningKey };
     expect(await bridgeApprovalCode(identity)).toBe(deviceCode(publicKey));
     expect(await bridgeApprovalCode(identity)).toMatch(/^(?:[A-HJ-NP-Z2-9]{4}-){2}[A-HJ-NP-Z2-9]{4}$/);
@@ -604,7 +608,7 @@ describe("Bridge approval with an untrusted hub", () => {
     const f = await fixture(generateBridgeAccountKey());
     f.state.mine.backend.signingPublicKey = bridgeBase64(generateBridgeSigningKeyPair().publicKey);
     await f.client.refresh();
-    expect(f.client.status().error).toMatch(/identity changed/i);
+    expect(f.client.status()).toMatchObject({ state: "revoked", error: expect.stringMatching(/identity changed/i) });
     expect((await f.vault.read())!.signingPublicKey).toBe(f.saved.signingPublicKey);
     expect(JSON.stringify(f.client.status())).not.toContain(f.saved.signingPrivateKey);
   });
@@ -633,7 +637,7 @@ describe("Bridge approval with an untrusted hub", () => {
     await f.client.approve({ ...request, code: request.code.toLowerCase().replace(/-/g, " ") });
     const posted = f.state.calls.find((call) => call.path === "/v1/keys/wraps")!.body;
     expect(posted.code).toBe(request.code);
-    expect(openBridgeAccountKey(posted.wrap, peer.secretKey)).toEqual(key);
+    expect(openBridgeAccountKey(posted.wrap, peer.secretKey, { accountId: f.saved.accountId, backendId: request.backendId })).toEqual(key);
     expect(posted.entry).toMatchObject({ kind: "add", body: { member: { backendId: "new-device", publicKey: request.publicKey, signingPublicKey: approvalSigningKey }, via: "approval" },
       signer: { kind: "device", backendId: "local", signingPublicKey: f.local.signingPublicKey } });
     expect(f.log.entries.at(-1)).toEqual(posted.entry);
@@ -679,7 +683,7 @@ describe("Bridge approval with an untrusted hub", () => {
   });
   it("rejects a wrong recipient, a key the account never committed to, or a history without this backend", async () => {
     const f = await fixture(); await f.offer(f.trueKey);
-    f.state.mine.wrap = sealBridgeAccountKey(f.trueKey, generateBridgeDeviceKeyPair().publicKey); await f.client.refresh();
+    f.state.mine.wrap = sealBridgeAccountKey(f.trueKey, generateBridgeDeviceKeyPair().publicKey, f.saved); await f.client.refresh();
     expect(f.client.status().state).toBe("needs-approval"); expect(f.ready).not.toHaveBeenCalled();
     await f.offer(generateBridgeAccountKey()); await f.client.refresh();
     expect(f.client.status().error).toMatch(/does not match the account/i);
@@ -711,18 +715,26 @@ describe("Bridge approval with an untrusted hub", () => {
     expect(await f.vault.read()).toMatchObject({ accountKey: null, accountInitialized: true });
   });
   it("keeps existing locally pinned keys when the hub supplies a different wrap", async () => {
-    const actual = generateBridgeAccountKey(), f = await fixture(actual); f.state.mine.wrap = sealBridgeAccountKey(generateBridgeAccountKey(), f.pair.publicKey); await f.client.refresh();
+    const actual = generateBridgeAccountKey(), f = await fixture(actual); f.state.mine.wrap = sealBridgeAccountKey(generateBridgeAccountKey(), f.pair.publicKey, f.saved); await f.client.refresh();
     expect(f.client.status()).toMatchObject({ state: "ready", error: null });
     expect((await f.vault.read())!.accountKey).toBe(bridgeBase64(actual)); expect(f.ready).toHaveBeenCalledOnce();
   });
   it("activates recovery using the locally decrypted key, admitted by the code's own authority, even if the hub returns a forged wrap afterwards", async () => {
-    const actual = generateBridgeAccountKey(), code = "AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA", sealed = await sealBridgeRecovery(actual, code);
-    const f = await fixture(null, { recoverySigningPublicKey: sealed.signingPublicKey });
-    // The fixture's genesis commits to its own key; recovery is for this account's actual key.
-    f.log.entries.splice(0); await f.log.append({ kind: "genesis", body: { member: f.approver.member, recoverySigningPublicKey: sealed.signingPublicKey,
-      accountKeyCommitment: bridgeAccountKeyCommitment(actual) } }, f.approver.signer, f.approver.secret);
+    const actual = generateBridgeAccountKey(), code = generateBridgeRecoveryCode(), f = await fixture(null);
+    const sealed = await sealBridgeRecovery(actual, code, async authority => {
+      f.log.entries.splice(0);
+      await f.log.append({ kind: "genesis", body: { member: f.approver.member, recoverySigningPublicKey: authority.signingPublicKey, recoveryPublicKey: authority.publicKey,
+        accountKeyCommitment: bridgeAccountKeyCommitment(actual) } }, f.approver.signer, f.approver.secret);
+      return { accountId: f.saved.accountId, seq: 0, hash: await f.log.hashOf(0) };
+    });
     f.state.recovery = { recovery: sealed.wrap, recoveryPublicKey: sealed.signingPublicKey };
-    f.state.unlocked = () => { f.state.mine.backend.status = "approved"; f.state.mine.wrap = sealBridgeAccountKey(generateBridgeAccountKey(), f.pair.publicKey); };
+    const original = f.log.entries.splice(0), substitute = testDevice("another-first-device");
+    await f.log.append({ kind: "genesis", body: { member: substitute.member, recoverySigningPublicKey: sealed.signingPublicKey,
+      recoveryPublicKey: sealed.publicKey, accountKeyCommitment: bridgeAccountKeyCommitment(actual) } }, substitute.signer, substitute.secret);
+    await expect(f.client.enterRecoveryCode(code)).rejects.toThrow(/pinned membership/);
+    expect(f.ready).not.toHaveBeenCalled();
+    f.log.entries.splice(0, f.log.entries.length, ...original);
+    f.state.unlocked = () => { f.state.mine.backend.status = "approved"; f.state.mine.wrap = sealBridgeAccountKey(generateBridgeAccountKey(), f.pair.publicKey, f.saved); };
     await f.client.enterRecoveryCode(code);
     expect(f.client.status()).toMatchObject({ state: "ready" });
     expect(f.log.entries.at(-1)).toMatchObject({ kind: "add", body: { member: f.local, via: "recovery" }, signer: { kind: "recovery", signingPublicKey: sealed.signingPublicKey } });
@@ -731,13 +743,14 @@ describe("Bridge approval with an untrusted hub", () => {
     expect(f.activatedKeys).toEqual([bridgeBase64(actual)]);
   }, 30_000);
   it("refuses a replaced recovery code and a code for another account", async () => {
-    const actual = generateBridgeAccountKey(), code = "AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA", sealed = await sealBridgeRecovery(actual, code);
-    const f = await fixture(null);
+    const actual = generateBridgeAccountKey(), code = generateBridgeRecoveryCode(), f = await fixture(null);
+    const pin = { accountId: f.saved.accountId, seq: 0, hash: await f.log.hashOf(0) };
+    const sealed = await sealBridgeRecovery(actual, code, pin);
     f.log.entries.splice(0); await f.log.append({ kind: "genesis", body: { member: f.approver.member, recoverySigningPublicKey: bridgeBase64(f.authority.publicKey),
       accountKeyCommitment: bridgeAccountKeyCommitment(actual) } }, f.approver.signer, f.approver.secret);
     f.state.recovery = { recovery: sealed.wrap, recoveryPublicKey: sealed.signingPublicKey };
     await expect(f.client.enterRecoveryCode(code)).rejects.toThrow(/replaced/i);
-    f.state.recovery = { recovery: (await sealBridgeRecovery(generateBridgeAccountKey(), code)).wrap, recoveryPublicKey: sealed.signingPublicKey };
+    f.state.recovery = { recovery: (await sealBridgeRecovery(generateBridgeAccountKey(), code, pin)).wrap, recoveryPublicKey: sealed.signingPublicKey };
     await expect(f.client.enterRecoveryCode(code)).rejects.toThrow(/does not match the account/i);
     expect(f.state.calls.some((call) => call.path === "/v1/keys/recovery/unlock")).toBe(false); expect(f.ready).not.toHaveBeenCalled();
   }, 30_000);
@@ -919,13 +932,13 @@ describe("Bridge membership on an active backend", () => {
     const key = generateBridgeAccountKey(), f = await fixture(key), stale = testDevice("new-device"), peer = generateBridgeDeviceKeyPair();
     await f.log.append({ kind: "add", body: { member: stale.member, via: "approval" } }, f.approver.signer, f.approver.secret);
     const request = approval(bridgeBase64(peer.publicKey)); f.state.approvals = [request]; await f.client.refresh();
-    const written = [bridgeBase64(new Uint8Array(64).fill(3)), bridgeBase64(new Uint8Array(64).fill(4))];
+    const written = [bridgeBase64(new Uint8Array(32).fill(3)), bridgeBase64(new Uint8Array(32).fill(4))];
     accountFence.mockImplementationOnce(async () => ({ signatures: written, account: { through: 9, count: 2, root: createHash("sha256").update(JSON.stringify(written)).digest("base64url") } }));
     await f.client.approve(request);
     // The old keys leave through the membership route, so the new registration stays pending.
     expect(f.state.calls.some((call) => call.path === "/v1/backends/new-device")).toBe(false);
     const removal = f.state.calls.findIndex((call) => call.path === "/v1/membership" && call.method === "POST");
-    expect(f.state.calls[removal].body).toEqual({ entry: expect.objectContaining({ kind: "remove", body: { backendId: "new-device", account: { through: 9, count: 2, root: expect.any(String) } } }) });
+    expect(f.state.calls[removal].body).toMatchObject({ entry: { kind: "remove", body: { backendId: "new-device", account: { through: 9, count: 2 }, rotation: { epoch: 2 } } } });
     expect(removal).toBeLessThan(f.state.calls.findIndex((call) => call.path === "/v1/keys/wraps"));
     expect((await f.log.verified()).keys.filter((entry) => entry.backendId === "new-device").map(({ signingPublicKey, until }) => [signingPublicKey, until === null]))
       .toEqual([[stale.member.signingPublicKey, false], [approvalSigningKey, true]]);
@@ -939,12 +952,33 @@ describe("Bridge membership on an active backend", () => {
     expect(calls.map(({ path, method, body }) => [path, method, body?.entry?.kind])).toEqual([["/v1/membership", "POST", "remove"], ["/v1/backends/other", "DELETE", undefined]]);
     expect((await f.log.verified()).keys.find((key) => key.backendId === "other")!.until).not.toBeNull();
   });
+  it("returns the same recovery code after an accepted replacement loses its response across restart", async () => {
+    const f = await fixture(generateBridgeAccountKey());
+    const original = globalThis.fetch;
+    let dropped = false;
+    vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
+      const response = await original(...args);
+      if (!dropped && new URL(String(args[0])).pathname === "/v1/keys/recovery" && args[1]?.method === "PUT") {
+        dropped = true;
+        throw new Error("lost recovery response");
+      }
+      return response;
+    });
+    await expect(f.client.regenerateRecoveryCode()).rejects.toThrow();
+    const proposal = (await f.vault.read())!.pendingRecovery!;
+    expect(proposal.signingPublicKey).toBe((await f.log.verified()).recoverySigningPublicKey);
+    await f.client.stop();
+    const restarted = f.makeClient(); await restarted.start(); await restarted.refresh();
+    expect(await restarted.regenerateRecoveryCode()).toBe(proposal.code);
+    expect((await f.vault.read())!.pendingRecovery).toBeNull();
+    expect(f.log.entries.filter(entry => entry.kind === "recovery")).toHaveLength(1);
+  }, 30_000);
   it("replaces the recovery code together with the authority derived from it", async () => {
     const f = await fixture(generateBridgeAccountKey());
     const code = await f.client.regenerateRecoveryCode();
     const posted = f.state.calls.find((call) => call.path === "/v1/keys/recovery" && call.method === "PUT")!.body;
     expect(posted.entry).toMatchObject({ kind: "recovery", signer: { backendId: "local" } });
-    expect((await (await import("./bridge.recovery")).openBridgeRecovery(posted.recovery, code)).signingPublicKey).toBe(posted.entry.body.recoverySigningPublicKey);
+    expect((await (await import("./bridge.recovery")).openBridgeRecovery(posted.entry.body.recovery, code)).signingPublicKey).toBe(posted.entry.body.recoverySigningPublicKey);
     expect((await f.log.verified()).recoverySigningPublicKey).toBe(posted.entry.body.recoverySigningPublicKey);
   }, 30_000);
 });

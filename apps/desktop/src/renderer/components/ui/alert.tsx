@@ -62,8 +62,8 @@ export default function Alert({
   returnFocusRef,
   children,
 }: AlertProps) {
-  // Hide the native browser view while open so this alert isn't trapped behind it.
-  useSuppressBrowserView(isOpen);
+  const browserReady = useSuppressBrowserView(isOpen, true);
+  const visible = isOpen && browserReady !== false;
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const primaryButtonRef = useRef<HTMLButtonElement>(null);
@@ -71,7 +71,7 @@ export default function Alert({
   const titleId = useId();
   const descriptionId = useId();
   const handleKeyDown = useDialogFocus({
-    isOpen,
+    isOpen: visible,
     dialogRef,
     onClose: onSecondary,
     initialFocusRef:
@@ -103,7 +103,7 @@ export default function Alert({
     if (!isPrimaryLoading) onPrimary();
   };
 
-  if (!isOpen) return null;
+  if (!visible) return null;
 
   return createPortal(
     <div

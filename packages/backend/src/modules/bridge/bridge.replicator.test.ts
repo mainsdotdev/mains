@@ -1,15 +1,17 @@
+import { createBridgeRotation, currentContentKey, sealEpochGrant } from "./bridge.epochs";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { createTestDb } from "../../../test/setup-db";
 import { disposeBridgeTestHub, getLocalBridgeTestWorker, networkMode } from "../../../test/bridge-hub";
 import { createBridgeReplicator, type BridgeReplicatorOptions } from "./bridge.replicator";
 import { parseBridgeDevConfig } from "./bridge.config";
-import { fixtureHead, fixtureMembership, fixtureSigningKey, signFixtureEnvelope } from "../../../test/bridge-signing";
+import { fixtureHead, fixtureMembership, fixtureRecipientSeed, fixtureSigningKey, signFixtureEnvelope } from "../../../test/bridge-signing";
 import { bridgeBase64 } from "@mains/contracts/bridge-auth";
+import { bridgeBlobEpoch } from "@mains/contracts/bridge-blobs";
 import { BRIDGE_MEMBERSHIP_HEARTBEAT_MS, BRIDGE_REPLAY_HORIZON_MS } from "@mains/contracts/bridge-membership";
 import type { BridgeEnvelope } from "@mains/contracts/bridge-protocol";
 import type { BridgeMembershipEntry } from "@mains/contracts/bridge-membership";
-import { ed25519 } from "@noble/curves/ed25519.js";
+import { bridgeRecipientPublicKey, bridgeSigningPublicKey } from "./bridge.keys";
 import { bridgeRecordKeys, createBridgeSealingCodec } from "./bridge.crypto";
 import { deriveBridgeKeys } from "./bridge.keys";
 import { deviceSigner, pullBridgeAccountFence, signBridgeMembershipEntry } from "./bridge.membership";
@@ -22,7 +24,7 @@ import { join } from "node:path";
 import * as blobRecords from "./bridge.blob-records";
 
 const key = new Uint8Array(32).fill(51);
-const config = { version: 1, accountId: "account", signingPrivateKey: toBase64Url(fixtureSigningKey("account", "A")), backendId: "A", url: "ws://127.0.0.1:8790/v1/log", token: "test-token", accountKey: toBase64Url(key), label: "MacBook" };
+const config = { version: 1, accountId: "account", recipientPrivateKey: toBase64Url(fixtureRecipientSeed("account", "A")), signingPrivateKey: toBase64Url(fixtureSigningKey("account", "A")), backendId: "A", url: "ws://127.0.0.1:8790/v1/log", token: "test-token", accountKey: toBase64Url(key), label: "MacBook" };
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
   try { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); }
@@ -39,7 +41,7 @@ async function node(account: string, backendId: string, extra: Partial<BridgeRep
   // Fake time runs ahead of hub replies on the real socket, so a slow reply must not reach the
   // 15 s request timeout before it lands. Offline tests pass their own short timeout.
   const options: BridgeReplicatorOptions = { sqlite: fixture.sqlite, backendId, autoStart: false, requestTimeoutMs: 3_600_000, config: {
-    url: hub.wsUrl, token: await hub.token(account, backendId), accountKey: key, backendId, label: `Computer ${backendId}`, accountId: account, signingPrivateKey: fixtureSigningKey(account, backendId),
+    url: hub.wsUrl, token: await hub.token(account, backendId), accountKey: key, backendId, label: `Computer ${backendId}`, accountId: account, signingPrivateKey: fixtureSigningKey(account, backendId), recipientPrivateKey: fixtureRecipientSeed(account, backendId),
   }, ...extra };
   const replicator = createBridgeReplicator(options); cleanups.push(() => replicator.stop());
   return { sqlite: fixture.sqlite, replicator, options };
@@ -191,6 +193,8 @@ describe.skipIf(!networkMode)("Bridge background replication for desktop/server 
   it("applies a removed writer's fenced account records and refuses one a hub inserts after its removal", async () => {
     const account = randomUUID(), hub = await getLocalBridgeTestWorker();
     const a = await node(account, "A"), b = await node(account, "B"), c = await node(account, "C");
+    run(c, "before-removal");
+    c.sqlite.exec("INSERT INTO run_artifacts(run_id,kind,content) VALUES('before-removal','report','Committed history')");
     c.sqlite.prepare("INSERT INTO collections(id,account_id,name) VALUES('fenced','default','Before removal')").run();
     await c.replicator.syncNow(); await b.replicator.syncNow();
     expect(b.sqlite.prepare("SELECT name FROM collections WHERE id='fenced'").get()).toEqual({ name: "Before removal" });
@@ -198,8 +202,8 @@ describe.skipIf(!networkMode)("Bridge background replication for desktop/server 
     const view = await fixtureMembership(hub, account, ["A"], key), before = fixtureHead(view), token = await hub.token(account, "A");
     const fence = await pullBridgeAccountFence(hub.wsUrl, token, "C");
     expect(fence.signatures.length).toBeGreaterThan(0);
-    const remover = { backendId: "A", signingPublicKey: bridgeBase64(ed25519.getPublicKey(fixtureSigningKey(account, "A"))) };
-    const entry = signBridgeMembershipEntry(view.current()!, { kind: "remove", body: { backendId: "C", account: fence.account } }, deviceSigner(remover), fixtureSigningKey(account, "A"));
+    const remover = { backendId: "A", signingPublicKey: bridgeBase64(bridgeSigningPublicKey(fixtureSigningKey(account, "A"))) };
+    const entry = signBridgeMembershipEntry(view.current()!, { kind: "remove", body: { backendId: "C", account: fence.account, rotation: createBridgeRotation(view.current()!, { removedBackendId: "C" }, key) } }, deviceSigner(remover), fixtureSigningKey(account, "A"));
     const removed = await fetch(new URL("/v1/membership", hub.url), { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ entry }) });
     expect(removed.status).toBe(200);
@@ -212,14 +216,68 @@ describe.skipIf(!networkMode)("Bridge background replication for desktop/server 
     const [{ seq }] = await hub.quotaSql(account, "SELECT seq FROM streams WHERE stream='account'") as { seq: number }[];
     await hub.quotaSql(account, `INSERT INTO log(stream,seq,row_key,register_key,op,envelope) VALUES('account',${seq + 1},'${routing.rowKey}','${routing.registerKey}','upsert','${JSON.stringify(injected)}')`);
     await hub.quotaSql(account, `UPDATE streams SET seq=${seq + 1} WHERE stream='account'`);
+    // Approve D on the rotated head before starting its fresh replica.
+    await view.refresh();
+    const state = view.current()!, recipient = { backendId: "D", publicKey: bridgeBase64(bridgeRecipientPublicKey(fixtureRecipientSeed(account, "D"))),
+      signingPublicKey: bridgeBase64(bridgeSigningPublicKey(fixtureSigningKey(account, "D"))) };
+    const current = currentContentKey(state, key, "A", fixtureRecipientSeed(account, "A"));
+    const add = signBridgeMembershipEntry(state, { kind: "add", body: { member: recipient, via: "approval",
+      epochShare: sealEpochGrant(current, recipient.publicKey, account, "D", 2) } }, deviceSigner(remover), fixtureSigningKey(account, "A"));
+    expect((await fetch(new URL("/v1/membership", hub.url), { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      body: JSON.stringify({ entry: add }) })).status).toBe(200);
     // A device that never saw C's records gets exactly what the fence admits.
     const d = await node(account, "D"); await d.replicator.syncNow();
     expect(d.sqlite.prepare("SELECT id FROM collections WHERE id IN ('fenced','injected')").all()).toEqual([{ id: "fenced" }]);
+    d.replicator.watchRun("before-removal", "view"); await d.replicator.syncNow();
+    expect(d.sqlite.prepare("SELECT content FROM run_artifacts WHERE run_id='before-removal'").get()).toEqual({ content: "Committed history" });
     expect(d.replicator.getStatus().error).toBeNull();
     // B learns of the removal from the first record bound after it, before applying anything on that page.
     a.sqlite.prepare("INSERT INTO collections(id,account_id,name) VALUES('after','default','Bound after removal')").run();
     await a.replicator.syncNow(); await b.replicator.syncNow();
     expect(b.sqlite.prepare("SELECT id FROM collections WHERE id IN ('after','injected') ORDER BY id").all()).toEqual([{ id: "after" }]);
+  });
+  it("publishes an offline output under the new epoch after restart and retires old upload URLs", async () => {
+    const account = randomUUID(), hub = await getLocalBridgeTestWorker();
+    const dir = await fs.mkdtemp(join(tmpdir(), "mains-bridge-offline-output-"));
+    cleanups.push(() => fs.rm(dir, { recursive: true, force: true }));
+    const a = await node(account, "A", { dataDir: join(dir, "a") });
+    const b = await node(account, "B", { dataDir: join(dir, "b") });
+    await hub.admit(account, "C", key);
+    await b.replicator.syncNow();
+    const file = join(dir, "capture.txt"), bytes = Buffer.from("The original offline output");
+    await fs.writeFile(file, bytes);
+    const capture = await b.replicator.captureOutput(file, [dir], "text/plain");
+    if (!capture) throw new Error("Missing test output");
+    expect(bridgeBlobEpoch(capture.blobId)).toBe(1);
+    run(b, "offline-file");
+    b.sqlite.prepare("INSERT INTO run_artifacts(run_id,kind,content,metadata) VALUES('offline-file','report','Output',?)")
+      .run(JSON.stringify({ bridgeOutputs: [{ path: file, blobRef: capture }] }));
+    await b.replicator.stop(); await fs.writeFile(file, "Replaced locally");
+
+    const token = await hub.token(account, "A"), headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
+    const reserve = () => fetch(new URL("/v1/blobs/presign", hub.url), { method: "POST", headers,
+      body: JSON.stringify({ op: "put", blobs: [{ blobId: capture.blobId, size: capture.size }] }) });
+    const first = await reserve(); expect(first.status).toBe(200);
+    const staleUrl = (await first.json()).blobs[0].chunks[0].url;
+    const view = await fixtureMembership(hub, account, ["A"], key), state = view.current()!;
+    const signer = { backendId: "A", signingPublicKey: bridgeBase64(bridgeSigningPublicKey(fixtureSigningKey(account, "A"))) };
+    const fence = await pullBridgeAccountFence(hub.wsUrl, token, "C");
+    const entry = signBridgeMembershipEntry(state, { kind: "remove", body: { backendId: "C", account: fence.account,
+      rotation: createBridgeRotation(state, { removedBackendId: "C" }, key) } }, deviceSigner(signer), fixtureSigningKey(account, "A"));
+    const removal = await fetch(new URL("/v1/membership", hub.url), { method: "POST", headers, body: JSON.stringify({ entry }) });
+    expect(removal.status).toBe(200);
+    expect((await reserve()).status).toBe(409);
+    expect((await fetch(staleUrl, { method: "PUT", body: Buffer.alloc(bytes.length + 40) })).status).toBe(409);
+
+    const restarted = createBridgeReplicator(b.options); cleanups.push(() => restarted.stop());
+    await restarted.syncNow(); await a.replicator.syncNow();
+    a.replicator.watchRun("offline-file", "view"); await a.replicator.syncNow();
+    const item = a.sqlite.prepare("SELECT id FROM run_artifacts WHERE run_id='offline-file'").get() as { id: number };
+    expect(await fs.readFile(await a.replicator.resolveFile("run_artifacts", item.id, "metadata", file))).toEqual(bytes);
+    const objects = (await (await hub.bucket()).list()).objects;
+    expect(objects).toHaveLength(1);
+    expect(bridgeBlobEpoch(objects[0].key.split("/")[1])).toBe(2);
+    expect(await fs.readdir(join(dir, "b", "bridge", "uploads"))).toEqual([]);
   });
   it("signs a journaled write again on the current head once the replay horizon passes the head it bound", async () => {
     const account = randomUUID(), hub = await getLocalBridgeTestWorker(), createTransport = websocket.createBridgeWebSocketTransport;

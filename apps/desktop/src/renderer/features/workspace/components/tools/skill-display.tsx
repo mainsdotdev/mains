@@ -30,14 +30,9 @@ export function SkillDisplay({
         onToggle={() => {}}
         isCompact={isCompact}
       >
-        <span className={TOOL_ROW_TEXT}>
-          /{skillName}
+        <span className={`min-w-0 truncate text-left ${TOOL_ROW_TEXT}`}>
+          /{skillName}{params.args ? ` ${params.args}` : ""}
         </span>
-        {params.args && (
-          <span className={`truncate ${TOOL_ROW_TEXT}`}>
-            {params.args}
-          </span>
-        )}
       </ToolHeader>
     </div>
   );

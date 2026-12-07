@@ -20,7 +20,6 @@ export default function CopilotSettings(
 ) {
   const { provider, isLoading, error } = useProviderSettings<CopilotAdapterConfig>(
     PROVIDER_IDS.copilot,
-    "copilot",
   );
 
   const { data: rateLimits, isLoading: isLoadingRateLimits } =

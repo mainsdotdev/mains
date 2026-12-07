@@ -176,6 +176,24 @@ describe("Code provider handoff", () => {
     }), expect.any(Function));
   });
 
+  it("hands a Claude chat to signed-in Codex when its model provider requires OpenAI auth", async () => {
+    vi.mocked(providersService.getAccountInfo).mockImplementation(async (id) => id === "codex"
+      ? { account: { type: "chatgpt", email: null, planType: "pro" }, requiresOpenaiAuth: true }
+      : { account: { type: "apiKey" }, requiresOpenaiAuth: false });
+
+    const preview = await runsService.previewHandoff(sourceRunId);
+    expect(preview.targets).toContainEqual(expect.objectContaining({ providerId: "codex", spaceId: "space-codex" }));
+
+    const launched = await runsService.startHandoff({
+      sourceRunId, targetSpaceId: "space-codex", revision: preview.revision,
+      model: "codex-model", effort: "medium", requestId,
+    });
+    expect(launched).toMatchObject({ workspaceId, providerId: "codex", spaceId: "space-codex" });
+    expect(adapter.startRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      mode: "developer", model: "codex-model", execution: expect.objectContaining({ cwd: worktree }),
+    }), expect.any(Function));
+  });
+
   it("filters missing and signed-out providers and rechecks credentials and model capabilities before starting", async () => {
     vi.mocked(providersService.detectInstalled).mockResolvedValue({ claude: true, copilot: true, codex: true, cursor: false, opencode: true });
     const ready = { account: { type: "apiKey" as const }, requiresOpenaiAuth: false };

@@ -41,6 +41,8 @@ vi.mock("./adapters", () => ({
     featuredPluginIds: [],
   }),
   refreshWorkAdapterConfig: vi.fn(),
+  getAccountInfoForProvider: vi.fn(),
+  getRateLimitsForProvider: vi.fn(),
   setGoalForProvider: vi.fn(),
 }));
 
@@ -186,6 +188,54 @@ describe("providersService", () => {
 
     it("returns error for nonexistent provider", async () => {
       await expect(providersService.update("nonexistent", { displayName: "X" })).rejects.toThrow("Provider not found");
+    });
+  });
+
+  describe("mobile provider settings", () => {
+    it("projects Gemini's advertised permission modes to paired clients", async () => {
+      createProvider(db, { id: "antigravity", isEnabled: true });
+      vi.spyOn(providersService, "detectInstalled").mockResolvedValue({
+        claude: false, codex: false, copilot: false, cursor: false, opencode: false, antigravity: true,
+      });
+      const { getAccountInfoForProvider } = await import("./adapters");
+      vi.mocked(getAccountInfoForProvider).mockResolvedValueOnce({
+        account: { type: "antigravity" }, requiresOpenaiAuth: false,
+        antigravityPermissionModes: ["default", "plan"],
+      });
+      const result = await providersService.getMobileSettings("antigravity");
+      expect(result.antigravityPermissionModes).toEqual(["default", "plan"]);
+      expect(result).not.toHaveProperty("config");
+    });
+
+    it("projects only display data for Claude and leaves usage out of the Cursor page", async () => {
+      createProvider(db, { id: "claude_code", isEnabled: true, config: JSON.stringify({ outputStyle: "Custom style", apiKey: "secret" }) });
+      createProvider(db, { id: "cursor", isEnabled: true });
+      vi.spyOn(providersService, "detectInstalled").mockResolvedValue({ claude: true, codex: false, copilot: false, cursor: true, opencode: false });
+      const { getAccountInfoForProvider, getRateLimitsForProvider } = await import("./adapters");
+      vi.mocked(getAccountInfoForProvider).mockResolvedValueOnce({ account: { type: "claude", email: "user@example.test", planType: "Max" },
+        requiresOpenaiAuth: false, cli: { version: "2.1.0", channel: "stable", outdated: false, updateMethod: "app", authLoginCommand: "/private/path login" } });
+      vi.mocked(getRateLimitsForProvider).mockResolvedValueOnce({ primary: { usedPercent: 25, label: "Session limit", resetsAt: 1_800_000_000 } });
+      const settings = await providersService.getMobileSettings("claude_code");
+      expect(settings).toMatchObject({ id: "claude_code", enabled: true, account: { title: "user@example.test", plan: "Max" },
+        cli: { installed: true, version: "2.1.0", updatesWithMains: true }, outputStyle: "Custom style",
+        usage: { windows: [{ label: "Session limit", usedPercent: 25, resetsAt: 1_800_000_000 }] } });
+      expect(settings.cli).not.toHaveProperty("authLoginCommand");
+      expect(settings).not.toHaveProperty("config");
+      vi.mocked(getAccountInfoForProvider).mockResolvedValueOnce({ account: null, requiresOpenaiAuth: false });
+      expect(await providersService.getMobileSettings("cursor")).toMatchObject({ account: null, cli: { installed: true } });
+      expect(getRateLimitsForProvider).toHaveBeenCalledTimes(1);
+      await expect(providersService.getMobileSettings("arbitrary")).rejects.toThrow("Unknown provider");
+    });
+
+    it("changes only Claude output style and restores its inherited setting", async () => {
+      createProvider(db, { id: "claude_code", isEnabled: true, config: JSON.stringify({ apiKey: "secret", effortLevel: "high" }) });
+      expect(() => providersService.setMobileClaudeOutputStyle({ style: "Concise" })).toThrow("Invalid Claude output style");
+      expect(providersService.setMobileClaudeOutputStyle("Concise")).toEqual({ outputStyle: "Concise" });
+      expect((await providersService.getById("claude_code"))?.config).toEqual({ apiKey: "secret", effortLevel: "high", outputStyle: "Concise" });
+      expect(providersService.setMobileClaudeOutputStyle(null)).toEqual({ outputStyle: null });
+      expect((await providersService.getById("claude_code"))?.config).toEqual({ apiKey: "secret", effortLevel: "high" });
+      await providersService.disable("claude_code");
+      expect(() => providersService.setMobileClaudeOutputStyle("Concise")).toThrow("Claude is not enabled");
     });
   });
 

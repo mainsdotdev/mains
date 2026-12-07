@@ -1,18 +1,18 @@
-import { bridgeBytes } from "@mains/contracts/bridge-auth";
-import { applyBridgeMembershipEntry, bridgeMember, bridgeMembershipEntryHash, BRIDGE_FENCE_PAGE, BRIDGE_REPLAY_HORIZON_MS, validateBridgeFence, validateBridgeMembershipEntry,
+import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
+import { BRIDGE_ML_DSA_PUBLIC_KEY_BYTES, BRIDGE_ML_DSA_SIGNATURE_BYTES, bridgeBytes } from "@mains/contracts/bridge-auth";
+import { applyBridgeMembershipEntry, bridgeMember, bridgeMembershipEntryHash, BRIDGE_MEMBERSHIP_PAGE, BRIDGE_FENCE_PAGE, BRIDGE_REPLAY_HORIZON_MS, validateBridgeFence, validateBridgeMembershipEntry,
   type BridgeMember, type BridgeMembershipHead, type BridgeMembershipState, type BridgeSignatureVerifier } from "@mains/contracts/bridge-membership";
 
-export const verifyEd25519: BridgeSignatureVerifier = async (signingPublicKey, message, signature) => {
+export const verifyMembershipSignature: BridgeSignatureVerifier = async (signingPublicKey, message, signature) => {
   try {
-    const key = await crypto.subtle.importKey("raw", bridgeBytes(signingPublicKey, 32), "Ed25519", false, ["verify"]);
-    return await crypto.subtle.verify("Ed25519", key, bridgeBytes(signature, 64), message);
+    return ml_dsa65.verify(bridgeBytes(signature, BRIDGE_ML_DSA_SIGNATURE_BYTES), message, bridgeBytes(signingPublicKey, BRIDGE_ML_DSA_PUBLIC_KEY_BYTES));
   } catch { return false; }
 };
 export type MembershipAppend =
   | { status: "appended" | "present"; head: BridgeMembershipHead }
   | { status: "conflict"; head: BridgeMembershipHead | null }
   | { status: "invalid"; error: string };
-export const MEMBERSHIP_PAGE = 1000;
+
 export const sameMember = (a: BridgeMember | undefined, b: BridgeMember) =>
   !!a && a.backendId === b.backendId && a.publicKey === b.publicKey && a.signingPublicKey === b.signingPublicKey;
 export const currentMember = (state: BridgeMembershipState | null, backendId: string) => state ? bridgeMember(state, backendId) : undefined;
@@ -29,18 +29,18 @@ export function createHubMembership(storage: DurableObjectStorage) {
   let cached: BridgeMembershipState | null | undefined;
   async function state(): Promise<BridgeMembershipState | null> {
     // A maintenance reset or restore can replace the rows under a live object.
-    const top = Number(sql.exec("SELECT coalesce(max(seq),-1) AS n FROM membership").one().n);
-    if (cached !== undefined && (cached?.seq ?? -1) === top) return cached;
+    const top = sql.exec<{ hash: string }>("SELECT hash FROM membership ORDER BY seq DESC LIMIT 1").toArray()[0];
+    if (cached !== undefined && cached?.head === top?.hash) return cached;
     let next: BridgeMembershipState | null = null;
     for (const row of sql.exec<{ entry: string }>("SELECT entry FROM membership ORDER BY seq").toArray())
-      next = await applyBridgeMembershipEntry(next, JSON.parse(row.entry), verifyEd25519);
+      next = await applyBridgeMembershipEntry(next, JSON.parse(row.entry), verifyMembershipSignature);
     return cached = next;
   }
   return {
     state,
     /** Entries after `after`, and the hub time its newest entry was appended (a hint for heartbeats). */
     pull(after: number): { entries: unknown[]; appendedAt: number | null } {
-      const entries = sql.exec<{ entry: string }>("SELECT entry FROM membership WHERE seq>? ORDER BY seq LIMIT ?", after, MEMBERSHIP_PAGE).toArray().map((row): unknown => JSON.parse(row.entry));
+      const entries = sql.exec<{ entry: string }>("SELECT entry FROM membership WHERE seq>? ORDER BY seq LIMIT ?", after, BRIDGE_MEMBERSHIP_PAGE).toArray().map((row): unknown => JSON.parse(row.entry));
       const head = sql.exec<{ appended_at: number }>("SELECT appended_at FROM membership ORDER BY seq DESC LIMIT 1").toArray()[0];
       return { entries, appendedAt: head?.appended_at ?? null };
     },
@@ -82,7 +82,7 @@ export function createHubMembership(storage: DurableObjectStorage) {
       }
       if (value.seq !== (current?.seq ?? -1) + 1 || value.prev !== (current?.head ?? null)) return { status: "conflict", head };
       let next: BridgeMembershipState;
-      try { next = await applyBridgeMembershipEntry(current, value, verifyEd25519); }
+      try { next = await applyBridgeMembershipEntry(current, value, verifyMembershipSignature); }
       catch (error) { return { status: "invalid", error: error instanceof Error ? error.message : "Invalid Bridge membership entry" }; }
       const removed = value.kind === "remove" ? bridgeMember(current!, value.body.backendId)! : null;
       storage.transactionSync(() => {

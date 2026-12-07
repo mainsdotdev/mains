@@ -40,7 +40,7 @@ const COPY: Record<OnboardingStepId, { title: string; description: string }> = {
   providers: {
     title: "Who’s on\nyour team?",
     description:
-      "Choose the provider you’d like to start with. Your other agents will be here when you need them.",
+      "Choose the providers you want to use. Mains opens the first checked provider in the list.",
   },
   "github-cli": {
     title: "GitHub CLI",
@@ -176,14 +176,14 @@ export function OnboardingScreen() {
   let panel: ReactNode;
   switch (flow.step) {
     case "welcome":
-      panel = <WelcomeIntroStep />;
+      panel = <WelcomeIntroStep darkAppearance={flow.palettes.dark} />;
       break;
     case "providers":
       panel = (
         <AgentsStep
           options={flow.options}
-          value={flow.selectedProvider}
-          onChange={flow.chooseProvider}
+          selectedProviders={flow.selectedProviders}
+          onChange={flow.setProviderSelected}
           isDetecting={flow.isDetecting}
           hasError={flow.providerError}
           onRecheck={flow.recheckProviders}
@@ -207,7 +207,7 @@ export function OnboardingScreen() {
           palettes={flow.palettes}
           appearance={flow.appearance}
           onPresetChange={flow.choosePreset}
-          provider={flow.selectedProvider}
+          provider={flow.startingProvider}
         />
       );
       break;
@@ -358,13 +358,13 @@ export function OnboardingScreen() {
                     )}
                   {flow.providerNeedsAttention && (
                     <p className="onboarding-error">
-                      Your provider needs another look.{" "}
+                      A selected provider needs another look.{" "}
                       <Button
                         variant="subtle"
                         className="onboarding-text-button"
                         onClick={flow.returnToProviders}
                       >
-                        Choose a provider
+                        Review providers
                       </Button>
                     </p>
                   )}
@@ -379,17 +379,9 @@ export function OnboardingScreen() {
                     {nextLabel}
                   </Button>
                   <div className="onboarding-footer-note">
-                    {flow.step === "providers" ? (
-                      <Button
-                        variant="subtle"
-                        className="onboarding-text-button"
-                        onClick={flow.skipProvider}
-                      >
-                        Set up later
-                      </Button>
-                    ) : flow.step !== "welcome" && flow.step !== "github-cli" ? (
+                    {flow.step !== "providers" && flow.step !== "welcome" && flow.step !== "github-cli" && (
                       <span>You can change these later in Settings.</span>
-                    ) : null}
+                    )}
                   </div>
                   <div
                     className="onboarding-progress"

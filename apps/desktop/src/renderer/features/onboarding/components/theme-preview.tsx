@@ -24,7 +24,7 @@ interface ThemePreviewProps {
 /** A static app shell: previewing a theme never mounts live workspace hooks. */
 export function ThemePreview({ appearance, variant }: ThemePreviewProps) {
   const provider = variant ? getProviderVariant(variant) : null;
-  const ProviderIcon = provider?.icon ?? Mains;
+  const ProviderIcon = provider?.accentIcon ?? provider?.icon ?? Mains;
 
   return (
     <div

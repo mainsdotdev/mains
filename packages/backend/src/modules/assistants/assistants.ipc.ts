@@ -33,7 +33,10 @@ export function registerAssistantsIpc() {
     }));
     ipcMain.handle(CHANNELS.assistants.assignment, handle((accountId: string, id: string) => assistantsService.assignment(accountId, id)));
     ipcMain.handle(CHANNELS.assistants.overview, handle((accountId: string) => assistantsService.overview(accountId)));
+    ipcMain.handle(CHANNELS.assistants.creationCatalog, handle((accountId: string, spaceId: string) => assistantsService.creationCatalog(accountId, spaceId)));
     ipcMain.handle(CHANNELS.assistants.skillCatalog, handle((accountId: string, id: string) => assistantsService.skillCatalog(id, accountId)));
+    ipcMain.handle(CHANNELS.assistants.mcpCatalog, handle((accountId: string, id: string) => assistantsService.mcpCatalog(id, accountId)));
+    ipcMain.handle(CHANNELS.assistants.setMcpServers, handle((payload: unknown) => changed(() => assistantsService.setMcpServers(payload, assistantWork.guard()))));
     ipcMain.handle(CHANNELS.assistants.generateSkill, handle((accountId: string, id: string, request: unknown) => assistantsService.generateSkill(id, accountId, request, assistantWork.guard())));
     ipcMain.handle(CHANNELS.assistants.saveSkill, handle((accountId: string, id: string, skill: unknown) => changed(() => assistantsService.saveSkill(id, accountId, skill, false, assistantWork.guard()))));
     ipcMain.handle(CHANNELS.assistants.teamWork, handle(readAssistantTeamWork));
@@ -46,11 +49,17 @@ export function registerAssistantsIpc() {
     ipcMain.handle(CHANNELS.assistants.updateProfile, handle((payload: unknown) => changed(() => assistantsService.updateProfile(payload, assistantWork.guard()))));
     ipcMain.handle(CHANNELS.assistants.setPinned, handle((payload: unknown) => changed(() => assistantsService.setPinned(payload))));
     ipcMain.handle(CHANNELS.assistants.create, handleWithContext((ctx, payload: unknown) => changed(async () => {
-        if (ctx?.deviceId) await assistantsMobile.assertAccount(text(object(payload).accountId, "Account"));
+        if (ctx?.deviceId) {
+            const input = object(payload);
+            await assistantsMobile.assertAccount(text(input.accountId, "Account"));
+            if (input.access !== undefined) throw new Error("Assign initial tools from the desktop Mate setup.");
+        }
         const assistant = await assistantsService.create(payload, assistantWork.guard());
         assistantWelcome.prepare(assistant.id);
         return ctx?.deviceId ? { id: assistant.id } : assistant;
     })));
+    ipcMain.handle(CHANNELS.assistants.importPackage, handle((payload: unknown) =>
+        changed(() => assistantsService.importPackage(payload, assistantWork.guard()))));
     ipcMain.handle(CHANNELS.assistants.prepareWelcome, handleWithContext(async (ctx, accountId: string, id: string) => {
         if (ctx?.deviceId) await assistantsMobile.assertAccount(accountId);
         assistantWelcome.retry(accountId, id);

@@ -28,7 +28,7 @@ export function EditorTab({ isActive, isFirst, onClick, hasFile, fileName, onClo
       label={
         <Text
           as="span"
-          size="xs"
+          size="inherit"
           weight="medium"
           className="tracking-tight truncate flex-1"
         >

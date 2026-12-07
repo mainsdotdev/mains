@@ -454,6 +454,16 @@ class BackendSession {
     return result.data;
   }
 
+  async getAntigravityPermissions() {
+    const transport = this.transport;
+    if (!transport) throw new Error("Connect to Mains to load Antigravity permissions.");
+    const result = await transport.invoke(CHANNELS.providers.getMobileSettings, ["antigravity"]) as ServiceResponse<import("@mains/contracts/mobile-provider-settings").MobileProviderSettings>;
+    if (this.transport !== transport) throw new Error("The backend connection changed. Reopen permissions.");
+    if (!result.success) throw new Error(result.error);
+    if (!result.data.antigravityPermissionModes) throw new Error("Antigravity permissions are unavailable on this computer.");
+    return result.data.antigravityPermissionModes;
+  }
+
   async refreshContextSources(
     providerId: string,
     workspacePath?: string | null,
@@ -542,9 +552,8 @@ class BackendSession {
   }
 
   /**
-   * Add a message to the turn a Codex or Claude run is still working on — the
-   * desktop's steer. The agent reads it mid-turn; the Mac persists it as a
-   * prompt, which the refetch brings into the transcript.
+   * Add a message to an active turn. The host persists the provider's accepted
+   * input as a prompt, which the refetch brings into the transcript.
    */
   async steerRun(
     runId: string,

@@ -16,6 +16,7 @@ import {
   View,
 } from "@/components/ui/icons";
 import { capabilities } from "@/lib/platform";
+import { getProviderVariant } from "@/lib/provider-variants";
 import { Claude, Globe } from "@/components/ui/icons/space";
 import GeneralSettings from "./components/general";
 import AppearanceSettings from "./components/appearance";
@@ -35,6 +36,7 @@ const CodexSettings = lazy(() => import("./components/codex"));
 // its default (codex) provider.
 const CodexPlugins = lazy(() => import("./components/provider-plugins"));
 const CursorSettings = lazy(() => import("./components/cursor"));
+const AntigravitySettings = lazy(() => import("./components/antigravity"));
 const OpenCodeSettings = lazy(() => import("./components/opencode"));
 const LensSettings = lazy(() => import("./components/lens"));
 const KeyboardShortcutsSettings = lazy(
@@ -53,6 +55,7 @@ const DashboardPage = lazy(
 
 const SchedulesSettings = () => <PlaceholderSection title="Schedules" />;
 const SecuritySettings = () => <PlaceholderSection title="Security" />;
+const antigravity = getProviderVariant("antigravity");
 
 export type SettingsRouteId =
   | "general"
@@ -73,6 +76,7 @@ export type SettingsRouteId =
   | "codex-plugins"
   | "cursor"
   | "opencode"
+  | "antigravity"
   | "backends"
   | "archive"
   | "dashboard";
@@ -130,6 +134,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   { id: "copilot", label: "Copilot", icon: CopilotStatic, showInNav: true, navGroup: "providers", Component: CopilotSettings },
   { id: "cursor", label: "Cursor", icon: Cursor, showInNav: true, navGroup: "providers", Component: CursorSettings },
   { id: "opencode", label: "OpenCode", icon: OpenCode, showInNav: true, navGroup: "providers", Component: OpenCodeSettings },
+  { id: antigravity.variant, label: antigravity.label, icon: antigravity.icon, showInNav: true, navGroup: "providers", Component: AntigravitySettings },
 
   { id: "personalization", label: "Personalization", Component: PersonalizationSettings },
   { id: "schedules", label: "Schedules", Component: SchedulesSettings },

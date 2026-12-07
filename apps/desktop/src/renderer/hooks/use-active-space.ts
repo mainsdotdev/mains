@@ -46,7 +46,7 @@ export function ActiveSpaceOverrideProvider({
   space,
   children,
 }: {
-  space: Space;
+  space: Space | null;
   children?: ReactNode;
 }) {
   return createElement(ActiveSpaceOverrideContext.Provider, { value: space }, children);

@@ -37,7 +37,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Use the microphone to dictate messages on this iPhone.</string>
+	<string>Dictate messages on this iPhone, or talk with Codex using GPT Live. During a GPT Live call, your audio is sent to OpenAI.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Scan a pairing code or attach a photo to your message.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
@@ -48,6 +48,10 @@
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Connect to Mains on your computer over your local network.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

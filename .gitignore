@@ -9,5 +9,6 @@ node_modules/
 /docs*
 /output/
 /generated_images/
+/work/
 .env
 .env.*

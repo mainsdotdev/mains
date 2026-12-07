@@ -302,6 +302,68 @@ import Testing
     try await eventually { session.homeCardsEnabled == true && session.homeCards.count == 1 }
 }
 
+@Test @MainActor func claudeHomeCardsKeepTheirSettingsAndOfflineCommandsInTheClaudeFeed() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let cache = SQLiteConversationCache(directory: directory)
+    defer { cache.removeAll() }
+    let backend = try DemoBackend()
+    let storage = MemoryStorage()
+    storage.sqliteCache = cache
+    storage.pairing = backend.pairing
+    let transport = HomeCardsTransport(backend, managed: true)
+    let settings = ManagedHomeCardSettings(enabled: true, sources: [.linear], model: "test-model", language: "en",
+                                           timeZone: "Europe/Istanbul", revision: "initial")
+    transport.settings = settings
+    transport.claudeSettings = settings
+    func source(_ title: String) -> HomeCardSnapshot.SourceSnapshot {
+        .init(updatedAt: .now, cards: [.init(
+            id: "shared", title: title, summary: "Review the release", url: "https://linear.app/team/issue/TEAM-1",
+            contentVersion: String(repeating: "a", count: 64)
+        )], plugin: "linear")
+    }
+    transport.snapshot.linear = source("Codex release")
+    transport.claudeSnapshot.linear = source("Claude release")
+
+    let session = BackendSession(storage: storage, makeTransport: { _ in transport })
+    session.setActive(true)
+    defer { session.setActive(false) }
+    await session.restore()
+    try await eventually { session.homeCardsEnabled(for: .claude) == true && session.homeCards.count == 1 }
+    var claudeSettings = try await session.readHomeCardSettings(for: .claude)
+    claudeSettings.language = "tr"
+    try await session.saveHomeCardSettings(claudeSettings, for: .claude)
+    #expect(transport.claudeSettings?.language == "tr")
+    #expect(transport.settings?.language == "en")
+
+    let claudeSpace = try #require(session.spaces.first { $0.providerId == "claude_code" })
+    session.selectSpace(claudeSpace.id)
+    let card = try #require(session.visibleHomeCards.first)
+    #expect(card.title == "Claude release")
+    #expect(card.plugin == "linear")
+    #expect(card.pluginIcon == nil)
+    session.setOnline(false)
+    try session.setHomeCardDone(card, done: true, for: .claude)
+    #expect(session.visibleHomeCards.isEmpty)
+    #expect(session.homeCards.first?.title == "Codex release")
+    let pending = try #require(try storage.loadHomeCardChanges(backend.pairing).first)
+    let restored = try JSONDecoder().decode(HomeCardChange.self, from: JSONEncoder().encode(pending))
+    #expect(restored.args.last?.string == "claude_code")
+
+    let offline = BackendSession(storage: storage)
+    offline.setOnline(false)
+    await offline.restore()
+    #expect(offline.homeCardsEnabled(for: .claude) == true)
+    #expect(offline.visibleHomeCards.isEmpty)
+    #expect(offline.homeCards.first?.title == "Codex release")
+
+    session.setOnline(true)
+    try await eventually { (try? storage.loadHomeCardChanges(backend.pairing).isEmpty) == true }
+    #expect(transport.claudeCommandIDs == [pending.commandID])
+    #expect(transport.commandIDs.isEmpty)
+    #expect(session.visibleHomeCards.isEmpty)
+    #expect(session.homeCards.first?.title == "Codex release")
+}
+
 @MainActor private final class HomeCardsTransport: BackendTransport {
     let base: DemoTransport
     var snapshot = HomeCardSnapshot()
@@ -313,6 +375,10 @@ import Testing
     var completed = false
     var settings: ManagedHomeCardSettings?
     var settingsWrites: [String] = []
+    var claudeSettings: ManagedHomeCardSettings?
+    var claudeSnapshot = HomeCardSnapshot()
+    var claudeCommandIDs: [String] = []
+    private var claudeCompleted = false
     private var contentRevision = 0
     private var revision: String { String(contentRevision + commandIDs.count) }
 
@@ -324,6 +390,32 @@ import Testing
         onEvent?("backend:homeCardsChanged", .object([:]))
     }
     func perform(_ channel: String, args: [JSONValue], commandId: String?, timeout: TimeInterval) async throws -> JSONValue {
+        if args.last?.string == "claude_code", let settings = claudeSettings {
+            switch channel {
+            case "backend:getHomeCardSettings": return try .encode(settings)
+            case "backend:setHomeCardSettings":
+                guard let commandId, let request = args.first, request["revision"].string == settings.revision else {
+                    throw MainsError.invalidReply
+                }
+                let changed = ManagedHomeCardSettings(enabled: settings.enabled, sources: settings.sources, model: settings.model,
+                                                      language: request["language"].string, timeZone: settings.timeZone, revision: commandId)
+                claudeSettings = changed
+                onEvent?("backend:claudeHomeCardsChanged", .object(["settingsRevision": .string(commandId)]))
+                return try .encode(changed)
+            case "backend:homeCardFeed":
+                let revision = settings.revision + ":" + String(claudeCommandIDs.count)
+                if args.first?.string == revision { return .object(["revision": .string(revision)]) }
+                var visible = claudeSnapshot
+                if claudeCompleted { visible.linear?.cards = [] }
+                return .object(["revision": .string(revision), "enabled": .bool(settings.enabled),
+                                "snapshot": try .encode(visible)])
+            case "backend:setHomeCardDone":
+                if let commandId { claudeCommandIDs.append(commandId) }
+                claudeCompleted = args.first?["done"].bool == true
+                return .object(["done": .bool(claudeCompleted)])
+            default: break
+            }
+        }
         if channel == "backend:mobileHomeCards" { return try .encode(snapshot) }
         if channel == "backend:getHomeCardSettings", let settings { return try .encode(settings) }
         if channel == "backend:setHomeCardSettings", let old = settings, let commandId,
@@ -358,6 +450,7 @@ import Testing
         var descriptor = value.objectValue
         var capabilities = managed ? ["mobileHomeCards", "managedHomeCardFeed"] : ["mobileHomeCards"]
         if settings != nil { capabilities.append("managedHomeCardSettings") }
+        if claudeSettings != nil { capabilities.append("managedClaudeHomeCards") }
         descriptor["capabilities"] = .array(value["capabilities"].array + capabilities.map(JSONValue.string))
         if managed { descriptor["homeCardRevision"] = .string(revision) }
         return .object(descriptor)

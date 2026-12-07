@@ -1,3 +1,4 @@
+import { fixtureBlobId } from "./record-signing.mjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { BridgeBlobPresignResult } from "@mains/contracts/bridge-blobs";
@@ -6,7 +7,7 @@ import { startLocalBridgeHub } from "./local-hub.mjs";
 let hub: Awaited<ReturnType<typeof startLocalBridgeHub>>;
 beforeAll(async () => { hub = await startLocalBridgeHub(); }, 30_000);
 afterAll(async () => { await hub?.dispose(); });
-const identity = () => ({ blobId: randomBytes(32).toString("base64url"), size: 3 });
+const identity = () => ({ blobId: fixtureBlobId(), size: 3 });
 async function presign(account: string, blob = identity(), op: "put" | "get" = "put") {
   const response = await fetch(new URL("/v1/blobs/presign", hub.url), { method: "POST", headers: { Authorization: `Bearer ${await hub.token(account, "A")}` }, body: JSON.stringify({ blobs: [blob], op }) });
   expect(response.status).toBe(200); return (await response.json() as BridgeBlobPresignResult).blobs[0];

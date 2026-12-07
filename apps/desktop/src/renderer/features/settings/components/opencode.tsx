@@ -19,7 +19,7 @@ export default function OpenCodeSettings() {
     error,
     config,
     updateConfig,
-  } = useProviderSettings<OpenCodeAdapterConfig>(PROVIDER_IDS.opencode, "opencode");
+  } = useProviderSettings<OpenCodeAdapterConfig>(PROVIDER_IDS.opencode);
   const agent = config.agent ?? "build";
   const { data: accountInfo, isLoading: isLoadingAccount } =
     useGetProviderAccountInfoQuery(PROVIDER_IDS.opencode);

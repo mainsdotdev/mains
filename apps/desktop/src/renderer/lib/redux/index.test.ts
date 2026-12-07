@@ -6,6 +6,8 @@ import { resetTransport, setTransport } from "../transport";
 import { baseApi } from "./api/baseApi";
 import { appSettingsApi, type AppSettings } from "./api/appSettingsApi";
 import { persistor, store } from "./index";
+import { readPersistedAppSetting } from "./persist-boot";
+import { setInstalledAppsHintSeen } from "./slices/appSettingsSlice";
 
 let settings: AppSettings;
 const invoke = vi.fn(async () => ok(settings));
@@ -34,6 +36,13 @@ afterEach(() => {
 
 afterAll(() => {
   persistor.pause();
+});
+
+it("saves the installed-apps hint acknowledgement in persisted app settings", async () => {
+  await vi.waitFor(() => expect(persistor.getState().bootstrapped).toBe(true));
+  store.dispatch(setInstalledAppsHintSeen(true));
+  await persistor.flush();
+  expect(readPersistedAppSetting("installedAppsHintSeen", (value): value is boolean => typeof value === "boolean", false)).toBe(true);
 });
 
 describe("renderer cache refresh", () => {

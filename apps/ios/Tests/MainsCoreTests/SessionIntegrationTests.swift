@@ -61,12 +61,19 @@ final class MemoryStorage: SessionStorage {
         }
     }
     func removeSnapshot() { snapshot = nil; histories = [:]; sqliteCache?.removeAll() }
-    private func consentKey(_ backendID: String, _ providerID: String) -> String {
-        (try! JSONEncoder().encode([backendID, providerID])).base64EncodedString()
+    private func consentKey(_ backendID: String, _ providerID: String, _ scope: AIDataConsentScope) -> String {
+        let identity = scope == .messages ? [backendID, providerID] : [backendID, providerID, scope.rawValue]
+        return (try! JSONEncoder().encode(identity)).base64EncodedString()
     }
-    func hasConsent(backendID: String, providerID: String) -> Bool { consents.contains(consentKey(backendID, providerID)) }
-    func grantConsent(backendID: String, providerID: String) { consents.insert(consentKey(backendID, providerID)) }
-    func revokeConsent(backendID: String, providerID: String) { consents.remove(consentKey(backendID, providerID)) }
+    func hasConsent(backendID: String, providerID: String, scope: AIDataConsentScope = .messages) -> Bool {
+        consents.contains(consentKey(backendID, providerID, scope))
+    }
+    func grantConsent(backendID: String, providerID: String, scope: AIDataConsentScope = .messages) {
+        consents.insert(consentKey(backendID, providerID, scope))
+    }
+    func revokeConsent(backendID: String, providerID: String, scope: AIDataConsentScope) {
+        consents.remove(consentKey(backendID, providerID, scope))
+    }
     func revokeAllConsents(backendID: String) {
         consents = consents.filter { key in
             let tuple = try! JSONDecoder().decode([String].self, from: Data(base64Encoded: key)!)
@@ -85,6 +92,19 @@ func eventually(_ condition: () -> Bool, seconds: Int = 10) async throws {
 
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["MAINS_TEST_BACKEND"] != nil))
 struct SessionIntegrationTests {
+    @Test @MainActor func pairedClientAdvertisesAntigravitySupport() async throws {
+        let session = BackendSession(storage: MemoryStorage())
+        await session.restore()
+        session.setActive(true)
+        defer { session.setActive(false) }
+        let endpoint = ProcessInfo.processInfo.environment["MAINS_TEST_BACKEND"]!
+        let encoded = endpoint.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+        try await session.pair(PairingLink("mains://pair#code=ios-test-antigravity&endpoint=\(encoded)"), deviceName: "Test iPhone")
+        try await eventually { session.isConnected }
+        let space = try #require(session.spaces.first { $0.providerId == "antigravity" })
+        #expect(space.name == "Antigravity" && space.mode == "developer" && space.icon == "icon:gemini")
+    }
+
     @Test @MainActor func largeSyncLoadsFullWindowOverWebSocket() async throws {
         let session = BackendSession(storage: MemoryStorage())
         await session.restore()

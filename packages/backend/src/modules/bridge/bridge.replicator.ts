@@ -5,6 +5,7 @@ import type { BridgeStatus, BridgeBackendInfo, BridgeQuota, BridgeStorageInvento
 import type { BridgeServerMessage, BridgeStream } from "@mains/contracts/bridge-protocol";
 import type { SQLiteInstance } from "../../db/types";
 import { createBridgeEngine } from "./bridge.engine";
+import { createBridgeEpochKeys } from "./bridge.epochs";
 import { bridgeRecordKeys, createBridgeSealingCodec } from "./bridge.crypto";
 import { deriveBridgeKeys } from "./bridge.keys";
 import { createBridgeWebSocketTransport } from "./bridge.websocket";
@@ -121,7 +122,8 @@ export function createBridgeReplicator(options: BridgeReplicatorOptions) {
       notify();
     },
   });
-  const blobs = options.dataDir ? createBridgeBlobs({ dataDir: options.dataDir, accountKey: config.accountKey, url: config.url, token: options.token ?? config.token }) : undefined;
+  const epochs = createBridgeEpochKeys(config.accountKey, backendId, config.recipientPrivateKey, () => membership.current());
+  const blobs = options.dataDir ? createBridgeBlobs({ epochs, dataDir: options.dataDir, accountKey: config.accountKey, url: config.url, token: options.token ?? config.token }) : undefined;
   const files = blobs ? createBridgeBlobRecords({ sqlite, backendId, dataDir: options.dataDir!, blobs }) : undefined;
   // Identity supplies membership verified from its pinned head; a development config verifies the hub's log
   // from genesis against its own account key.
@@ -148,7 +150,7 @@ export function createBridgeReplicator(options: BridgeReplicatorOptions) {
       await refreshMembership();
     } catch { /* A concurrent change or an unreachable hub leaves this to the next day or another member. */ }
   }
-  const signedCodec = createBridgeSigningCodec(createBridgeSealingCodec(config.accountKey), config, membership);
+  const signedCodec = createBridgeSigningCodec(createBridgeSealingCodec(config.accountKey, epochs), config, membership);
   const recordKey = deriveBridgeKeys(config.accountKey).recordKey;
   const engine = createBridgeEngine({ sqlite, backendId, recordKey,
     codec: signedCodec, transport, blobs: files,
@@ -373,7 +375,7 @@ export function createBridgeReplicator(options: BridgeReplicatorOptions) {
         backends: [...backends.values()], runs: watches.status(), quota: displayQuota };
     },
     stop() { return lifecycle.stop(async (pending) => {
-      transport.close(); await blobs?.stop(); await pending?.catch(() => {}); await engine.stop(); membershipSecret.fill(0);
+      transport.close(); await blobs?.stop(); await pending?.catch(() => {}); await engine.stop(); membershipSecret.fill(0); epochs.destroy();
       watches.stop(); online.clear();
     }); },
   };

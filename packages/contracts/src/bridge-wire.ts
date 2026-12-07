@@ -1,11 +1,11 @@
 import { BRIDGE_PROTOCOL_VERSION, type BridgeEnvelope, type BridgeSignedEnvelope, type BridgeHeader, type BridgeRpcRequest, type BridgeRpcResponse, type BridgeServerMessage, type BridgeStream } from "./bridge-protocol";
 import { validateBridgeBlobIdentity } from "./bridge-blobs";
-import { bridgeBytes, isBridgeVerificationCode } from "./bridge-auth";
+import { BRIDGE_XWING_PUBLIC_KEY_BYTES, BRIDGE_ML_DSA_PUBLIC_KEY_BYTES, BRIDGE_ML_DSA_SIGNATURE_BYTES, bridgeBytes, isBridgeVerificationCode } from "./bridge-auth";
 
 // Leave room for routing columns below the Durable Object SQL row/string limit (2 MB).
 export const BRIDGE_MAX_RECORD_BYTES = 1024 * 1024;
 /** A tombstone seals only `{table, pk}` (well under 1.5 KiB) and is kept forever, outside quota. */
-export const BRIDGE_MAX_DELETE_BYTES = 4 * 1024;
+export const BRIDGE_MAX_DELETE_BYTES = 9 * 1024;
 export const BRIDGE_MAX_FRAME_BYTES = 16 * 1024 * 1024;
 export const BRIDGE_MAX_BATCH = 100;
 export const BRIDGE_MAX_SUBSCRIPTIONS = 128;
@@ -48,10 +48,10 @@ export function validateBridgeCiphertext(value: unknown): asserts value is Bridg
 export function validateEncryptedBridgeEnvelope(value: unknown): asserts value is BridgeSignedEnvelope {
   validateBridgeCiphertext(value);
   const auth = value.auth;
-  if (!object(auth) || Object.keys(auth).length !== 7 || auth.v !== 2 || auth.epoch !== 1 || !identifier(auth.accountId) ||
+  if (!object(auth) || Object.keys(auth).length !== 6 || auth.v !== 3 || !Number.isSafeInteger(auth.epoch) || auth.epoch < 1 || !identifier(auth.accountId) ||
       !object(auth.membership) || Object.keys(auth.membership).length !== 2 || !Number.isSafeInteger(auth.membership.seq) || auth.membership.seq < 0)
     throw new Error("Bridge requires a device-signed envelope");
-  bridgeBytes(auth.membership.hash, 32); bridgeBytes(auth.publicationId, 32); bridgeBytes(auth.signingPublicKey, 32); bridgeBytes(auth.signature, 64);
+  bridgeBytes(auth.membership.hash, 32); bridgeBytes(auth.publicationId, 32); bridgeBytes(auth.signature, BRIDGE_ML_DSA_SIGNATURE_BYTES);
 }
 
 export function parseBridgeRpcRequest(text: string): BridgeRpcRequest {
@@ -68,7 +68,7 @@ export function parseBridgeRpcRequest(text: string): BridgeRpcRequest {
       if (!isBridgeStream(message.stream) || !Array.isArray(message.records) || message.records.length > BRIDGE_MAX_BATCH) throw new Error("Invalid Bridge push");
       message.records.forEach(validateEncryptedBridgeEnvelope);
       // New pushes only: tombstones already in a log stay pullable whatever their size.
-      if (message.records.some((record: BridgeEnvelope) => record.header.op === "delete" && new TextEncoder().encode(JSON.stringify(record)).length > BRIDGE_MAX_DELETE_BYTES))
+      if (message.records.some((record: BridgeEnvelope) => record.header.op === "delete" && (record.body.payload.length > 4096 || new TextEncoder().encode(JSON.stringify(record)).length > BRIDGE_MAX_DELETE_BYTES)))
         throw new Error("Bridge deletion is too large");
       break;
     case "pull":
@@ -140,11 +140,11 @@ function validateServerMessage(message: unknown): asserts message is BridgeServe
     case "changed": if (!isBridgeStream(message.stream)) throw new Error("Invalid Bridge change hint"); break;
     case "membership": if (!safeClock(message.seq)) throw new Error("Invalid Bridge membership hint"); break;
     case "approval":
-      if (!identifier(message.requestId) || !identifier(message.backendId) || typeof message.publicKey !== "string" ||
-        !/^[A-Za-z0-9_-]{43}$/.test(message.publicKey) || typeof message.signingPublicKey !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(message.signingPublicKey) ||
+      if (!identifier(message.requestId) || !identifier(message.backendId) ||
         typeof message.label !== "string" || !message.label || message.label.length > 128 ||
         typeof message.platform !== "string" || !message.platform || message.platform.length > 32 || !isBridgeVerificationCode(message.code) ||
         typeof message.expiresAt !== "string" || !Number.isFinite(Date.parse(message.expiresAt))) throw new Error("Invalid Bridge approval");
+      bridgeBytes(message.publicKey, BRIDGE_XWING_PUBLIC_KEY_BYTES); bridgeBytes(message.signingPublicKey, BRIDGE_ML_DSA_PUBLIC_KEY_BYTES);
       break;
     case "presence":
       if (!identifier(message.backendId) || typeof message.online !== "boolean" || typeof message.lastSeen !== "string" ||

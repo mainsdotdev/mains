@@ -11,7 +11,7 @@ import { createBlobQuota, BridgeQuotaError, type BlobReservation, type QuotaEnv 
 import { createBridgeSubscriptions } from "./subscriptions";
 import { listAdminQuotas, type AdminQuotaQuery } from "./admin-quota";
 import { signedInUser } from "./identity";
-import type { BridgeBlobIdentity } from "@mains/contracts/bridge-blobs";
+import { bridgeBlobEpoch, type BridgeBlobIdentity } from "@mains/contracts/bridge-blobs";
 import { observeBridgeRequest, reportBridgeFailure } from "./observability";
 import { createHubBackup } from "./hub-backup";
 import { hubMaintenanceDeadline } from "./hub-maintenance-lifecycle";
@@ -22,11 +22,11 @@ import { verifyBridgePublication } from "./signatures";
 import { createHubMembership, type MembershipAppend } from "./membership";
 import { bridgeBetaEmail } from "./beta-admin";
 import { BridgeMailLimitError, deliverBridgeMail } from "./auth-mail";
-import { bridgeMember, bridgeOwnerRetiredAt, bridgeWriterKeyAt, validateBridgeFence, validateBridgeMembershipEntry } from "@mains/contracts/bridge-membership";
+import { bridgeEpochAt, bridgeMember, bridgeOwnerRetiredAt, bridgeWriterKeyAt, validateBridgeFence, validateBridgeMembershipEntry } from "@mains/contracts/bridge-membership";
 import { bridgeStorageInventory } from "./storage-inventory";
 
 interface Env extends DevAuthEnv, BlobEnv, QuotaEnv, SqlUsageEnv { ACCOUNT_HUB: DurableObjectNamespace<AccountHub> }
-interface Session extends BridgeIdentity { streams: BridgeStream[] }
+interface Session extends BridgeIdentity { streams: BridgeStream[]; subscriptionId?: string }
 const storageManagementEnabled = (env: Env) => env.BRIDGE_ENV === "production" || env.BRIDGE_ENV === "staging" || bridgeDevelopmentEnabled(env);
 /** How soon the hub checks that D1 caught up with a removal, and retries while D1 is unavailable. */
 const REVOCATION_CHECK_MS = 5_000, REVOCATION_RETRY_MS = 60_000;
@@ -188,7 +188,7 @@ export class AccountHub extends DurableObject<Env> {
   private async replayHorizon() {
     // Pushes without a log never get here: boundToMembership already refused them.
     const state = await this.membershipState();
-    return state ? { horizon: this.membership.horizon(), head: { seq: state.seq, hash: state.head } } : undefined;
+    return state ? { horizon: Math.max(this.membership.horizon(), state.rotations.at(-1)?.seq ?? 0), head: { seq: state.seq, hash: state.head } } : undefined;
   }
   membershipPull(after: number) {
     if (!Number.isSafeInteger(after) || after < -1) throw new Error("Invalid membership cursor");
@@ -203,12 +203,19 @@ export class AccountHub extends DurableObject<Env> {
   }
   /** The same check for blob capabilities, which are used outside the hub. */
   admits(identity: BridgeIdentity) { return this.usage.run("membership", () => this.admitted(identity)); }
+  private async requireCurrentBlobEpoch(keys: string[]) {
+    const state = await this.membership.state();
+    if (!state) throw new BridgeQuotaError(403, "Backend access revoked");
+    const epoch = bridgeEpochAt(state);
+    if (keys.some(key => bridgeBlobEpoch(key.split("/")[1]) !== epoch))
+      throw new BridgeQuotaError(409, "Bridge file key changed; refresh membership and retry");
+  }
   /** Only a current member publishes, and each record binds a head of this log at which the session's key
    * was its backend's (MEMBERSHIP.md §5). A removal therefore fences everything after it. */
   private async boundToMembership(session: Session, records: BridgeEnvelope[]) {
     const state = await this.membershipState();
     return !!state && await this.admitted(session) &&
-      records.every(({ auth }) => !!auth && state.hashes[auth.membership.seq] === auth.membership.hash &&
+      records.every(({ auth }) => !!auth && state.hashes[auth.membership.seq] === auth.membership.hash && bridgeEpochAt(state, auth.membership.seq) === auth.epoch &&
         bridgeWriterKeyAt(state, session.backendId, session.signingPublicKey, auth.membership.seq));
   }
   /** Serialized with publications. Expected refusals return a status and never reset the object. */
@@ -279,6 +286,7 @@ export class AccountHub extends DurableObject<Env> {
       try {
         if (!await this.admitted(identity)) return { status: 401, error: "Backend access expired or was revoked" };
         if (!(await this.subscriptions.status(identity.accountId)).subscription.canUpload) return { status: 403, error: "Bridge subscription required; local changes remain queued" };
+        await this.requireCurrentBlobEpoch(entries.map(entry => entry.key));
         const limit = (await this.quota.status(identity.accountId)).writesPerMinute;
         if (!this.store.takeWrite(identity.backendId, limit)) return { status: 429, error: "Bridge write rate limit reached" };
         await this.quota.reserve(identity, entries, expires);
@@ -298,7 +306,7 @@ export class AccountHub extends DurableObject<Env> {
         return result.value;
       };
       if (!await this.admitted(identity)) return { status: 403, error: "Backend access revoked" };
-      try { await this.quota.put(identity, key, expires, bytes, gate); return { status: 204, error: null }; }
+      try { await this.quota.put(identity, key, expires, bytes, gate, () => this.requireCurrentBlobEpoch([key])); return { status: 204, error: null }; }
       catch (error) { if (error instanceof BridgeQuotaError) return { status: error.status, error: error.message }; throw error; }
       finally { await gate(async () => this.schedule(this.quota.nextExpiry())); }
     });
@@ -370,7 +378,7 @@ export class AccountHub extends DurableObject<Env> {
             let period: WriteBudgetPeriod | undefined;
             const publication = await this.ctx.blockConcurrencyWhile(async () => {
               try {
-                if (socket.readyState !== WebSocket.OPEN || !await this.socketAuth.active(session)) return null;
+                if (socket.readyState !== WebSocket.OPEN || !await this.socketAuth.active(session) || !await this.admitted(session)) return null;
                 const replay = await this.replayHorizon();
                 if (message.records.every((record) => record.header.op === "delete")) {
                   const state = storageManagementEnabled(this.env) && message.records.some(record => isBridgeRetiredRunDelete(record.header))
@@ -398,7 +406,7 @@ export class AccountHub extends DurableObject<Env> {
           }
           case "pull": response = { type: "records", stream: message.stream, ...this.store.pull(message.stream, message.after, message.limit) }; break;
           case "subscribe":
-            session.streams = [...new Set(message.streams)]; socket.serializeAttachment(session);
+            session.streams = [...new Set(message.streams)]; this.saveSubscriptions(socket, session);
             response = { type: "subscribed", streams: session.streams }; break;
           case "compact": await this.maintain(); response = { type: "compacted" }; break;
         }
@@ -412,6 +420,7 @@ export class AccountHub extends DurableObject<Env> {
   webSocketClose(socket: WebSocket, code: number, reason: string): void {
     this.usage.run("disconnect", () => {
       const session = this.session(socket);
+      if (session.subscriptionId) this.usage.storage.sql.exec("DELETE FROM socket_subscriptions WHERE id=?", session.subscriptionId);
       try { socket.close(code, reason); } catch { /* Already closed. */ }
       this.store.seen(session.backendId);
       this.broadcast({ type: "presence", backendId: session.backendId,
@@ -469,7 +478,28 @@ export class AccountHub extends DurableObject<Env> {
       if (session.backendId === backendId && (!credentialHash || session.credentialHash === credentialHash)) socket.close(1008, "Backend access revoked");
     }
   }
-  private session(socket: WebSocket): Session { return socket.deserializeAttachment() as Session; }
+  private saveSubscriptions(socket: WebSocket, session: Session) {
+    const streams = JSON.stringify(session.streams);
+    // Keep the ML-DSA identity and subscriptions within the 16 KiB hibernation attachment limit.
+    if (streams.length > 8 * 1024) {
+      const id = session.subscriptionId ?? crypto.randomUUID();
+      this.usage.storage.sql.exec("CREATE TABLE IF NOT EXISTS socket_subscriptions(id TEXT PRIMARY KEY,streams TEXT NOT NULL)");
+      this.usage.storage.sql.exec("INSERT OR REPLACE INTO socket_subscriptions VALUES(?,?)", id, streams);
+      socket.serializeAttachment({ ...session, streams: [], subscriptionId: id });
+    } else {
+      if (session.subscriptionId) this.usage.storage.sql.exec("DELETE FROM socket_subscriptions WHERE id=?", session.subscriptionId);
+      delete session.subscriptionId;
+      socket.serializeAttachment(session);
+    }
+  }
+  private session(socket: WebSocket): Session {
+    const session = socket.deserializeAttachment() as Session;
+    if (session.subscriptionId) {
+      const row = this.usage.storage.sql.exec<{ streams: string }>("SELECT streams FROM socket_subscriptions WHERE id=?", session.subscriptionId).toArray()[0];
+      session.streams = row ? JSON.parse(row.streams) : [];
+    }
+    return session;
+  }
   private sockets() { return this.ctx.getWebSockets().filter((socket) => socket.readyState === WebSocket.OPEN); }
   private broadcast(message: BridgeServerMessage, stream?: BridgeStream, except?: WebSocket) {
     for (const socket of this.sockets()) if (socket !== except && (!stream || this.session(socket).streams.includes(stream))) this.send(socket, message);

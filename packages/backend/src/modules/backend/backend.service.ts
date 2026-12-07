@@ -8,7 +8,8 @@ import { MATE_REALTIME_CONVERSATION_CAPABILITY, REALTIME_CONVERSATION_MODE_CAPAB
 import { WORKSPACE_FILE_SEARCH_CAPABILITY } from "@mains/contracts/search";
 import { MOBILE_PLAN_DECISION_CAPABILITY } from "@mains/contracts/plan-decision";
 import { MOBILE_PLUGIN_ICONS_CAPABILITY } from "@mains/contracts/plugin-icons";
-import { MOBILE_HOME_CARDS_CAPABILITY, MANAGED_HOME_CARD_FEED_CAPABILITY, MANAGED_HOME_CARD_SETTINGS_CAPABILITY } from "@mains/contracts/mobile-home-cards";
+import { MOBILE_PROVIDER_SETTINGS_CAPABILITY } from "@mains/contracts/mobile-provider-settings";
+import { MOBILE_HOME_CARDS_CAPABILITY, MANAGED_CLAUDE_HOME_CARDS_CAPABILITY, MANAGED_HOME_CARD_FEED_CAPABILITY, MANAGED_HOME_CARD_SETTINGS_CAPABILITY } from "@mains/contracts/mobile-home-cards";
 import { WS_PROTOCOL_VERSION } from "@mains/contracts/ws-protocol";
 import { assertAuthActive, createAuthFence, createAuthGrants } from "@mains/contracts/auth-lifecycle";
 import { registeredChannels } from "../../ipc-kit";
@@ -73,8 +74,8 @@ export const PAIRED_DEVICE_CHANNELS: ReadonlySet<string> = new Set([
   CHANNELS.runs.getHistory,
   CHANNELS.runs.readHistoryContent,
   CHANNELS.runs.getByWorkspace,
-  // A single Markdown link, resolved and contained inside that Work/Chat run's
-  // managed directory. This deliberately does not expose fileExplorer:*.
+  // A single Markdown link contained inside its run's managed directory or
+  // provider artifact directory. This does not expose fileExplorer:*.
   CHANNELS.runs.readTextFile,
   CHANNELS.runs.listOutputs,
   CHANNELS.runs.getQueue,
@@ -104,6 +105,7 @@ export const PAIRED_DEVICE_CHANNELS: ReadonlySet<string> = new Set([
   // say which of them are enabled.
   CHANNELS.space.getAll,
   CHANNELS.providers.getEnabled,
+  CHANNELS.providers.getMobileSettings,
   // The composer's model picker: what each provider can run, with the effort
   // levels each model supports.
   CHANNELS.providers.getModels,
@@ -188,6 +190,7 @@ export const PAIRED_DEVICE_COMMANDS: ReadonlySet<string> = new Set([
   // plan) as one narrow patch: `providers:update` replaces the whole config,
   // credentials included, and stays desktop-only.
   CHANNELS.providers.updateRunSettings,
+  CHANNELS.providers.setMobileClaudeOutputStyle,
   CHANNELS.providers.changeMobileGoal,
 ]);
 
@@ -199,6 +202,7 @@ export const PAIRED_DEVICE_COMMANDS: ReadonlySet<string> = new Set([
  */
 export const PAIRED_DEVICE_EVENTS: ReadonlySet<string> = new Set([
   CHANNELS.backend.homeCardsChanged,
+  CHANNELS.backend.claudeHomeCardsChanged,
   CHANNELS.assistants.changed,
   CHANNELS.atlas.changed,
   CHANNELS.runs.realtimeEvent,
@@ -341,14 +345,21 @@ export const backendService = {
     if (reachable.includes(CHANNELS.search.workspaceFiles)) namespaces.push(WORKSPACE_FILE_SEARCH_CAPABILITY);
     if (reachable.includes(CHANNELS.runs.decidePlan)) namespaces.push(MOBILE_PLAN_DECISION_CAPABILITY);
     if (reachable.includes(CHANNELS.providers.getMobilePluginIcons)) namespaces.push(MOBILE_PLUGIN_ICONS_CAPABILITY);
+    if ([CHANNELS.providers.getMobileSettings, CHANNELS.providers.setMobileClaudeOutputStyle]
+      .every(channel => reachable.includes(channel))) namespaces.push(MOBILE_PROVIDER_SETTINGS_CAPABILITY);
     if (options.pairedDevice && reachable.includes(CHANNELS.backend.mobileHomeCards)) {
       namespaces.push(MOBILE_HOME_CARDS_CAPABILITY);
     }
     if (options.pairedDevice && [CHANNELS.backend.homeCardFeed, CHANNELS.backend.setHomeCardDone, CHANNELS.backend.homeCardDoneStatus]
       .every(channel => reachable.includes(channel))) namespaces.push(MANAGED_HOME_CARD_FEED_CAPABILITY);
-    if (options.pairedDevice && [CHANNELS.backend.homeCardFeed, CHANNELS.backend.getHomeCardSettings,
-      CHANNELS.backend.listHomeCardSources, CHANNELS.backend.setHomeCardSettings].every(channel => reachable.includes(channel))) {
-      namespaces.push(MANAGED_HOME_CARD_SETTINGS_CAPABILITY);
+    if ([CHANNELS.backend.getHomeCardSettings, CHANNELS.backend.listHomeCardSources,
+      CHANNELS.backend.setHomeCardSettings].every(channel => reachable.includes(channel))) {
+      if (options.pairedDevice && reachable.includes(CHANNELS.backend.homeCardFeed)) {
+        namespaces.push(MANAGED_HOME_CARD_SETTINGS_CAPABILITY);
+      }
+      if (!options.pairedDevice || namespaces.includes(MANAGED_HOME_CARD_FEED_CAPABILITY)) {
+        namespaces.push(MANAGED_CLAUDE_HOME_CARDS_CAPABILITY);
+      }
     }
     if ([CHANNELS.runs.listPinned, CHANNELS.runs.rename, CHANNELS.runs.setPinned].every(channel => reachable.includes(channel))) {
       namespaces.push("mobileChatOrganization");
@@ -430,6 +441,7 @@ export const backendService = {
     if (!current(device.id)) return null;
     return {
       deviceId: device.id,
+      platform: device.platform,
       channels: PAIRED_DEVICE_CHANNELS,
       commandChannels: PAIRED_DEVICE_COMMANDS,
       eventChannels: PAIRED_DEVICE_EVENTS,

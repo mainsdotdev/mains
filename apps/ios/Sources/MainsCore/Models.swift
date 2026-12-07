@@ -88,7 +88,7 @@ public struct Conversation: Codable, Equatable, Identifiable, Sendable {
     }
     public var isActive: Bool { status == "queued" || status == "running" }
     public var isPinnableChat: Bool { assistantId == nil && (mode == "work" || mode == "chat") }
-    public var supportsSteering: Bool { ["codex", "claude_code"].contains(providerId) }
+    public var supportsSteering: Bool { ["codex", "claude_code", "antigravity"].contains(providerId) }
     public var canSteer: Bool { status == "running" && supportsSteering && isReplica != true }
     public var canFork: Bool { !isActive && isReplica != true && !isArchived && archivedReplyError == nil }
     public var archivedReplyError: String? {
@@ -230,6 +230,7 @@ public enum Provider {
         case "copilot_cli": "GitHub Copilot"
         case "cursor": "Cursor"
         case "opencode": "OpenCode"
+        case "antigravity": "Antigravity"
         default: id
         }
     }
@@ -239,6 +240,7 @@ public enum Provider {
         case "claude_code": "Anthropic"
         case "copilot_cli": "GitHub and its selected model provider"
         case "cursor": "Anysphere and its selected model provider"
+        case "antigravity": "Google Antigravity and its selected model provider"
         default: "the model provider configured on your computer"
         }
     }
@@ -248,6 +250,7 @@ public enum Provider {
         case "claude_code": "https://www.anthropic.com/legal/privacy"
         case "copilot_cli": "https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement"
         case "cursor": "https://cursor.com/privacy"
+        case "antigravity": "https://antigravity.google/terms"
         default: "https://opencode.ai/docs/"
         }
         return URL(string: value)

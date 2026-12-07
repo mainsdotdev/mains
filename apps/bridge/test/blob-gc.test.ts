@@ -1,4 +1,4 @@
-import { signFixture } from "./record-signing.mjs";
+import { fixtureBlobId, signFixture } from "./record-signing.mjs";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import WebSocket from "ws";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -13,7 +13,7 @@ beforeAll(async () => { hub = await startLocalBridgeHub({ archive: true }); });
 afterEach(() => { for (const socket of sockets.splice(0)) socket.terminate(); });
 afterAll(async () => { await hub?.dispose(); });
 const opaque = (id: string) => createHash("sha256").update(id).digest().subarray(0,16).toString("base64url");
-const blob = (size = 1024): BridgeBlobIdentity => ({ blobId: randomBytes(32).toString("base64url"), size });
+const blob = (size = 1024): BridgeBlobIdentity => ({ blobId: fixtureBlobId(), size });
 function record(id: string, blobs: BridgeBlobIdentity[] | undefined = [], clock = 1): BridgeEnvelope {
   return { header: { v: 1, stream: "account", rowKey: opaque(id), registerKey: opaque(`${id}:row`), origin: "A", op: "upsert", hlc: { physicalMs: clock, counter: 0 }, ...(blobs === undefined ? {} : { blobs }) },
     body: { nonce: randomBytes(24).toString("base64url"), payload: randomBytes(64).toString("base64url") } };
