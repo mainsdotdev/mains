@@ -183,23 +183,26 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        codex-version: ["0.167.0", "0.171.0", "0.172.0", "0.173.0", "latest"]
+        # Minimum supported CLI, feature boundaries, schema snapshot, and current stable.
+        codex-version: ["0.153.0", "0.167.0", "0.171.0", "0.172.0", "0.173.0", "0.174.0", "latest"]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: |
-            apps/desktop/package-lock.json
-            packages/backend/package-lock.json
-      - run: npm ci
+          cache-dependency-path: packages/backend/package-lock.json
       - name: Install shared backend dependencies
         working-directory: packages/backend
         run: npm ci
       - name: Install Codex CLI
         run: npm install --global @openai/codex@${{ matrix.codex-version }}
       - run: npm run codex:protocol:smoke
+      - name: Test Mains against the installed Codex app server
+        working-directory: packages/backend
+        env:
+          CODEX_BINARY: codex
+        run: npm test -- src/modules/providers/adapters/codex/codex.driver.native.test.ts
 
   # Feature work merges into dev; main only ever receives a preview promotion
   # (dev) or a fix branch (hotfix / preview defect). GitHub has no native way to
