@@ -28,7 +28,7 @@ import type {
 } from "./codex-run-coordinator";
 import type { CodexSubAgentRunMeta } from "./codex-event-mapper";
 import { readCodexPermissions, validateCodexPermissions } from "./codex-permissions";
-import { assertCodexMateMcpScope, codexMateMcpConfig, resumeCodexThreadWithMcpScope } from "./codex-mate-mcp";
+import { assertCodexMateMcpScope, codexMateMcpConfig } from "./codex-mate-mcp";
 import type { CodexMatePluginCatalog } from "./codex-mate-plugins";
 import type { AssistantIntegrationId } from "@mains/contracts/assistants";
 import { formatCodexError } from "./codex-event-mapper";
@@ -123,6 +123,15 @@ export function isCodexUnavailableThreadError(
     isCodexArchivedThreadError(error) ||
     isCodexMissingThreadError(error)
   );
+}
+
+export async function resumeCodexThreadWithConfig(
+  server: CodexAppServer,
+  params: CodexAppServerParams<"thread/resume"> & { config: CodexConfigOverrides },
+) {
+  // Release our subscription so Codex can reload an idle thread with the supplied config.
+  await server.sendRequest("thread/unsubscribe", { threadId: params.threadId }, 5_000);
+  return server.sendRequest("thread/resume", params);
 }
 
 export function normalizeCodexResumeError(
@@ -356,11 +365,17 @@ export function createCodexSessionAcquisition(
       config.networkAccessEnabled !== false,
       additionalDirectories,
     );
+    const webSearchMode = config.webSearchMode === "disabled" || config.webSearchMode === "cached"
+      ? config.webSearchMode : "live";
     const plugins = mateIntegrations?.length ? await options.readMatePlugins?.(server, mateIntegrations) : undefined;
     return {
       approvalPolicy,
       ...(permissionProfile ? { permissions: permissionProfile } : { sandbox }),
-      config: { ...nativeConfig, ...(mateMcpServers && await codexMateMcpConfig(server, mateMcpServers, cwd, plugins)) },
+      config: {
+        ...nativeConfig,
+        web_search: webSearchMode,
+        ...(mateMcpServers && await codexMateMcpConfig(server, mateMcpServers, cwd, plugins)),
+      },
     };
   }
 
@@ -509,7 +524,7 @@ export function createCodexSessionAcquisition(
     ) as Record<string, unknown>;
     const settings = await threadSettingsFor(resumeOverrides, request.execution.cwd, request.mode, request.mateApprovalMode, request.mateMcpServers, request.mateIntegrations);
     try {
-      const resumeResult = await resumeCodexThreadWithMcpScope(server, {
+      const resumeResult = await resumeCodexThreadWithConfig(server, {
         threadId,
         excludeTurns: true,
         cwd: request.execution.cwd,
@@ -818,7 +833,7 @@ export function createCodexSessionAcquisition(
       };
       if (threadId) {
         try {
-          const resumed = await resumeCodexThreadWithMcpScope(server, { threadId, excludeTurns: true, ...params });
+          const resumed = await resumeCodexThreadWithConfig(server, { threadId, excludeTurns: true, ...params });
           model = resolveSessionModel(model, resumed.model, "thread/resume");
         } catch (error) { throw normalizeCodexResumeError(error); }
         await assertCodexMateMcpScope(server, threadId, params.config);

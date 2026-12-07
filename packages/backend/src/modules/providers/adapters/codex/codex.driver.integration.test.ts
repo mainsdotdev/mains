@@ -321,6 +321,35 @@ describe("codex.driver / app-server protocol", () => {
     expect(readProtocolLog(logPath).find((entry) => entry.method === "permissionProfile/list")?.params).toMatchObject({ cwd: request("profile-source").execution.cwd });
   });
 
+  it("applies the current Web Search preference on start, resume, and fork", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-web-search-"));
+    tempDirs.push(tempDir);
+    const logPath = path.join(tempDir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    const config = { binary: fixtureBinary, timeout: 2000 };
+    const driver = createCodexDriver({ ...config });
+    drivers.push(driver);
+
+    const source = request("web-search-source");
+    const created = await driver.createSession(source);
+    await driver.executePrompt(created.session, created.prompt, async () => {}, new AbortController().signal);
+    driver.updateConfig!({ ...config, webSearchMode: "disabled" });
+    const resumed = await driver.resumeSession!({ ...source, message: "Continue" });
+    expect(resumed.sessionId).toBe(created.sessionId);
+
+    driver.updateConfig!({ ...config, webSearchMode: "cached" });
+    await driver.forkSession!({ ...request("web-search-fork"), sourceRunId: source.runId, message: "Fork" });
+
+    const threadMethods = ["thread/start", "thread/unsubscribe", "thread/resume", "thread/fork"];
+    const calls = readProtocolLog(logPath).filter((entry) => threadMethods.includes(String(entry.method)));
+    expect(calls).toMatchObject([
+      { method: "thread/start", params: { config: { web_search: "live" } } },
+      { method: "thread/unsubscribe", params: { threadId: created.sessionId } },
+      { method: "thread/resume", params: { threadId: created.sessionId, config: { web_search: "disabled" } } },
+      { method: "thread/fork", params: { threadId: created.sessionId, config: { web_search: "cached" } } },
+    ]);
+  });
+
   it("blocks forbidden permissions before a native thread is created", async () => {
     process.env.MAINS_CODEX_FIXTURE_PROFILES = JSON.stringify([{ id: "forbidden", description: null, allowed: false }]);
     const driver = createCodexDriver({ binary: fixtureBinary, permissionProfile: "forbidden" });

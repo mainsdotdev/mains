@@ -57,7 +57,7 @@ import { adoptConfig, createLogger, resolveCatalogDefaultId } from "../adapter.s
 import type { CodexAppServerParams, CodexAppServerResult } from "./codex-app-server-protocol/rpc";
 import { CodexAppServer } from "./codex-app-server.client";
 import { codexMcpResourceTarget, createCodexMcpApps } from "./codex-mcp-apps";
-import { assertCodexMateMcpScope, codexMateMcpConfig, readCodexMateMcpServers, resumeCodexThreadWithMcpScope } from "./codex-mate-mcp";
+import { assertCodexMateMcpScope, codexMateMcpConfig, readCodexMateMcpServers } from "./codex-mate-mcp";
 import { readCodexMatePlugins, readCodexMatePluginSkills } from "./codex-mate-plugins";
 import { readCodexHomeCards } from "./codex-home-cards";
 import { generateCodexHomeCardImage, isolatedCodexConfig } from "./codex-home-card-image";
@@ -73,6 +73,7 @@ import {
   createCodexSessionAcquisition,
   isCodexMissingThreadError,
   isCodexUnavailableThreadError,
+  resumeCodexThreadWithConfig,
 } from "./codex-session-acquisition";
 import type { CodexSubAgentRunMeta } from "./codex-event-mapper";
 import { createCodexRealtime } from "./codex-realtime";
@@ -797,7 +798,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
       }
       const { thread: { cwd } } = await server.sendRequest("thread/read", { threadId, includeTurns: false });
       const config = await codexMateMcpConfig(server, mateMcpServers, cwd);
-      await resumeCodexThreadWithMcpScope(server, { threadId, excludeTurns: true, cwd, config });
+      await resumeCodexThreadWithConfig(server, { threadId, excludeTurns: true, cwd, config });
       await assertCodexMateMcpScope(server, threadId, config);
     })();
     mcpThreadResumePromises.set(threadId, resume);

@@ -47,12 +47,6 @@ export async function codexMateMcpConfig(server: CodexAppServer, selection: read
   };
 }
 
-export async function resumeCodexThreadWithMcpScope(server: CodexAppServer, params: CodexAppServerParams<"thread/resume">) {
-  // Codex ignores config overrides when the caller is already subscribed to the thread.
-  if (params.config?.mcp_servers) await server.sendRequest("thread/unsubscribe", { threadId: params.threadId }, 5_000);
-  return server.sendRequest("thread/resume", params);
-}
-
 export async function assertCodexMateMcpScope(server: CodexAppServer, threadId: string, config: ThreadConfig) {
   const configured = config.mcp_servers;
   if (!configured || typeof configured !== "object" || Array.isArray(configured)) return;

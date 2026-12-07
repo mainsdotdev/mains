@@ -1,16 +1,19 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import type { RealtimeVoiceCatalog } from "@mains/contracts/realtime";
+import { toast } from "@/components/ui";
 import type { AccountInfo } from "@/lib/redux/api/providersApi";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { CodexAdapterConfig } from "../../../../shared/adapter.types";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   updateConfig: vi.fn(),
   setMemorySetting: vi.fn(),
   resetMemories: vi.fn(),
   selectVoice: vi.fn(),
+  webSearchMode: undefined as CodexAdapterConfig["webSearchMode"],
   accountInfo: undefined as AccountInfo | undefined,
   voiceCatalog: vi.fn(() => ({ data: undefined as RealtimeVoiceCatalog | undefined })),
   voiceSettings: vi.fn((_props: { catalog?: RealtimeVoiceCatalog | null; onSelectVoice(voice: string): Promise<boolean> }) => null),
@@ -45,7 +48,7 @@ vi.mock("./provider-settings-shared", () => ({
     provider: { id: "codex", isEnabled: true },
     isLoading: false,
     error: null,
-    config: { sandboxMode: "workspace-write" },
+    config: { sandboxMode: "workspace-write", webSearchMode: mocks.webSearchMode },
     updateConfig: mocks.updateConfig,
     updating: false,
   }),
@@ -63,7 +66,8 @@ vi.mock("./home-card-settings", () => ({ HomeCardSettings: () => null }));
 import CodexSettings from "./codex";
 
 beforeEach(() => {
-  mocks.updateConfig.mockClear();
+  mocks.updateConfig.mockReset().mockResolvedValue(true);
+  mocks.webSearchMode = undefined;
   mocks.permissionCatalog = { profilesSupported: true, profiles: [], allowedSandboxModes: null, allowedApprovalPolicies: null, requiresNamedProfile: false };
   mocks.accountInfo = undefined;
   mocks.voiceCatalog.mockReset().mockReturnValue({ data: undefined });
@@ -162,6 +166,28 @@ describe("Codex memory settings", () => {
       setting: "allowToolAssistedChats",
       enabled: false,
     });
+  });
+});
+
+describe("Codex Web Search settings", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([true, false])("shows success only when the preference saves (%s)", async (saved) => {
+    mocks.webSearchMode = "cached";
+    const success = vi.spyOn(toast, "success").mockReturnValue("");
+    let finishSave!: (value: boolean) => void;
+    const saving = new Promise<boolean>((resolve) => { finishSave = resolve; });
+    mocks.updateConfig.mockReturnValueOnce(saving);
+    render(<CodexSettings />);
+
+    const toggle = screen.getByRole("switch", { name: "Allow web search" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(toggle);
+    expect(mocks.updateConfig).toHaveBeenCalledExactlyOnceWith({ webSearchMode: "disabled" });
+    expect(success).not.toHaveBeenCalled();
+
+    await act(async () => { finishSave(saved); });
+    expect(success).toHaveBeenCalledTimes(saved ? 1 : 0);
   });
 });
 

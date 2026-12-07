@@ -287,7 +287,6 @@ export default function CodexSettings() {
     : permissions.currentData ? codexPermissionBlockReason(permissions.currentData, permissionValue) ?? "Choose a sandbox mode or a named Codex permission profile"
     : "Loading Codex permissions…";
   const networkAccessEnabled = config.networkAccessEnabled ?? true;
-  const webSearchMode = config.webSearchMode ?? "live";
   const skipGitRepoCheck = config.skipGitRepoCheck ?? false;
 
   const selectedSchemaName = selectedSchemaLabel(config);
@@ -532,16 +531,16 @@ export default function CodexSettings() {
         <SettingsDivider />
         <SettingsRow
           {...SETTINGS_SEARCH.codex.webSearch}
-          description="Allow the agent to search the web during runs"
+          description="Allow Codex to search the web during new responses"
         >
           <Toggle
-            enabled={webSearchMode === "live"}
+            enabled={config.webSearchMode !== "disabled"}
+            disabled={updating}
             aria-label="Allow web search"
-            onChange={(enabled) => {
-              updateConfig({ webSearchMode: enabled ? "live" : "disabled" });
-              toast.success(
-                enabled ? "Web search enabled" : "Web search disabled",
-              );
+            onChange={async (enabled) => {
+              const transport = getTransport();
+              const saved = await updateConfig({ webSearchMode: enabled ? "live" : "disabled" });
+              if (saved && transport === getTransport()) toast.success("Web search preference saved");
             }}
           />
         </SettingsRow>
