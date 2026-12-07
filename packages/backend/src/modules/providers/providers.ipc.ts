@@ -17,6 +17,7 @@ import type {
   PluginScope,
 } from "../../../shared/adapter.types";
 import { CHANNELS } from "@mains/contracts/channels";
+import type { SetCodexHookEnabledInput } from "@mains/contracts/codex-hooks";
 
 const catalogRequests = new Map<string, AbortController>();
 function catalogRequestKey(ctx: IpcInvokeContext & { sender?: { id: number } }, id: string, requestId: string): string {
@@ -127,6 +128,8 @@ export function registerProvidersIpc(): void {
   );
 
   ipcMain.handle(CHANNELS.providers.getCodexPermissions, handle((id: string, cwd?: string) => providersService.getCodexPermissions(id, cwd)));
+  ipcMain.handle(CHANNELS.providers.listCodexHooks, handle((workspaceId?: string) => providersService.listCodexHooks(workspaceId)));
+  ipcMain.handle(CHANNELS.providers.setCodexHookEnabled, handle((input: SetCodexHookEnabledInput) => providersService.setCodexHookEnabled(input)));
   ipcMain.handle(
     CHANNELS.providers.getCodexMemorySettings,
     handle((id: string) => providersService.getCodexMemorySettings(id)),
@@ -291,6 +294,8 @@ export function unregisterProvidersIpc(): void {
     CHANNELS.providers.consumeRateLimitResetCredit,
     CHANNELS.providers.getRealtimeVoices,
     CHANNELS.providers.getCodexPermissions,
+    CHANNELS.providers.listCodexHooks,
+    CHANNELS.providers.setCodexHookEnabled,
     CHANNELS.providers.getCodexMemorySettings,
     CHANNELS.providers.setCodexMemorySetting,
     CHANNELS.providers.resetCodexMemories,

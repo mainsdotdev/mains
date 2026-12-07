@@ -1,14 +1,21 @@
-import { Suspense } from "react";
-import { Navigate, useSearchParams } from "react-router-dom";
+import { Suspense, useMemo } from "react";
+import { Navigate, useLocation, useSearchParams } from "react-router-dom";
 import {
   getSettingsRouteId,
   getSettingsSection,
 } from "@/features/settings/settings-sections";
-import { SettingsPageShell } from "@/features/settings/components/settings-layout";
+import { SettingsPageShell, SettingsSearchTarget } from "@/features/settings/components/settings-layout";
 import { PageShell } from "@/components/layout/page-shell";
 
 export default function SettingsPage() {
   const [searchParams] = useSearchParams();
+  const { key: navigationKey } = useLocation();
+  const settingId = searchParams.get("setting");
+  // Reopening a result focuses its control again without remounting the page.
+  const target = useMemo(
+    () => settingId ? { id: settingId, navigationKey } : null,
+    [settingId, navigationKey],
+  );
   if (searchParams.get("section") === "bridge") {
     return <Navigate to="/bridge" replace />;
   }
@@ -27,7 +34,9 @@ export default function SettingsPage() {
         key={section.id}
         fallback={<SettingsPageShell title={section.label} isLoading />}
       >
-        <Component />
+        <SettingsSearchTarget.Provider value={target}>
+          <Component />
+        </SettingsSearchTarget.Provider>
       </Suspense>
     </PageShell>
   );

@@ -1,4 +1,5 @@
 import type { PlanDecisionPayload, PlanDecisionResult } from "@mains/contracts/plan-decision";
+import type { SetCodexHookEnabledInput } from "@mains/contracts/codex-hooks";
 import type { WriteFileTextOptions } from "@mains/contracts/file-text";
 import type { BridgeSignInInput, BridgeApprovalRequest } from "@mains/contracts/bridge-auth";
 import type { AtlasAutoTagging, AtlasSaveBookmark, AtlasCreatePage, AtlasGeneratedOptions, AtlasIdentity, AtlasLibraryOptions, AtlasListOptions, AtlasSaveFile, AtlasSavePage, AtlasSetCoverPreset, AtlasUpdateItem, AtlasUploadFile, AtlasRestorePage, AtlasResolveConflict } from "@mains/contracts/atlas";
@@ -554,6 +555,8 @@ const api = {
     getRateLimits: (id: string) => ipcRenderer.invoke(CHANNELS.providers.getRateLimits, id),
     getRealtimeVoices: (id: string) => ipcRenderer.invoke(CHANNELS.providers.getRealtimeVoices, id),
     getCodexPermissions: (id: string, cwd?: string) => ipcRenderer.invoke(CHANNELS.providers.getCodexPermissions, id, cwd),
+    listCodexHooks: (workspaceId?: string) => ipcRenderer.invoke(CHANNELS.providers.listCodexHooks, workspaceId),
+    setCodexHookEnabled: (input: SetCodexHookEnabledInput) => ipcRenderer.invoke(CHANNELS.providers.setCodexHookEnabled, input),
     getCodexMemorySettings: (id: string) => ipcRenderer.invoke(CHANNELS.providers.getCodexMemorySettings, id),
     setCodexMemorySetting: (id: string, setting: "memoriesEnabled" | "allowToolAssistedChats", enabled: boolean) =>
       ipcRenderer.invoke(CHANNELS.providers.setCodexMemorySetting, id, setting, enabled),

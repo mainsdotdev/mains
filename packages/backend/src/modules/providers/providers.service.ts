@@ -11,11 +11,13 @@ import type {
 } from "./providers.dto";
 import { isEffortLevel } from "@mains/contracts/effort-levels";
 import { isProviderId, PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import type { SetCodexHookEnabledInput } from "@mains/contracts/codex-hooks";
 import { CLAUDE_OUTPUT_STYLES, type ClaudeOutputStyle, type MobileProviderSettings } from "@mains/contracts/mobile-provider-settings";
 import type { MobileGoalChange, MobileGoalSummary } from "@mains/contracts/provider-goals";
 import { mobileClaudeOutputStyle, mobileProviderAccount, mobileProviderCli, mobileProviderUsage } from "./providers.mobile-settings";
 import { ACCOUNT_ID } from "../account";
 import { runsService, type RunResponse } from "../runs";
+import { assertWorkspacePathExists, workspaceService } from "../workspace";
 import {
   permissionConfigKeyFor,
   permissionModeIdsFor,
@@ -34,6 +36,8 @@ import {
   uninstallPluginForProvider,
   setPluginEnabledForProvider,
   getCodexPermissionsForProvider,
+  listCodexHooksForProvider,
+  setCodexHookEnabledForProvider,
   getCodexMemorySettingsForProvider,
   setCodexMemorySettingForProvider,
   resetCodexMemoriesForProvider,
@@ -75,6 +79,17 @@ async function requireEnabledProvider(id: string): Promise<ProviderResponse> {
   if (!provider) throw new Error("Provider not found");
   if (!provider.isEnabled) throw new Error("Provider is not enabled");
   return provider;
+}
+
+async function codexHookWorkspace(workspaceId?: string): Promise<string | undefined> {
+  if (workspaceId === undefined) return undefined;
+  if (typeof workspaceId !== "string" || !workspaceId) throw new Error("Invalid hook workspace.");
+  const workspace = await workspaceService.get(workspaceId);
+  if (!workspace || workspace.accountId !== ACCOUNT_ID || workspace.isReplica || workspace.isArchived) {
+    throw new Error("This workspace is unavailable on the selected backend.");
+  }
+  assertWorkspacePathExists(workspace.rootPath, workspace.name);
+  return workspace.rootPath;
 }
 
 function validateGoalRunId(runId: string): void {
@@ -462,6 +477,20 @@ export const providersService = {
     const provider = await requireEnabledProvider(id);
     if (cwd !== undefined && (typeof cwd !== "string" || !cwd || cwd.length > 32_768)) throw new Error("Invalid permission workspace");
     return getCodexPermissionsForProvider(provider, cwd);
+  },
+
+  async listCodexHooks(workspaceId?: string) {
+    const provider = await requireEnabledProvider(PROVIDER_IDS.codex);
+    return listCodexHooksForProvider(provider, await codexHookWorkspace(workspaceId));
+  },
+
+  async setCodexHookEnabled(input: SetCodexHookEnabledInput): Promise<void> {
+    if (!input || typeof input.key !== "string" || !input.key ||
+        typeof input.revision !== "string" || !input.revision || typeof input.enabled !== "boolean") {
+      throw new Error("Invalid Codex hook change.");
+    }
+    const provider = await requireEnabledProvider(PROVIDER_IDS.codex);
+    await setCodexHookEnabledForProvider(provider, input, await codexHookWorkspace(input.workspaceId));
   },
 
   async getCodexMemorySettings(id: string): Promise<CodexMemorySettings> {

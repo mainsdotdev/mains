@@ -403,6 +403,8 @@ export const CHANNELS = {
     getRateLimits: "providers:getRateLimits",
     getRealtimeVoices: "providers:getRealtimeVoices",
     getCodexPermissions: "providers:getCodexPermissions",
+    listCodexHooks: "providers:listCodexHooks",
+    setCodexHookEnabled: "providers:setCodexHookEnabled",
     getCodexMemorySettings: "providers:getCodexMemorySettings",
     setCodexMemorySetting: "providers:setCodexMemorySetting",
     resetCodexMemories: "providers:resetCodexMemories",

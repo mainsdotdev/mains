@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui";
 import { SettingsSection, SettingsRow, SettingsDivider } from "./settings-layout";
+import { SETTINGS_SEARCH } from "../lib/settings-search";
 import { useCapabilities } from "@/lib/platform";
 import {
   ProviderCliSection,
@@ -83,7 +84,7 @@ export default function CopilotSettings(
       {revealInFolder && (
         <SettingsSection title="Capabilities">
         <SettingsRow
-          title="Agents"
+          {...SETTINGS_SEARCH.copilot.agents}
           description={
             <>
               Define custom agents as markdown files in ~/.copilot/agents/ (user)
@@ -100,7 +101,7 @@ export default function CopilotSettings(
         </SettingsRow>
         <SettingsDivider />
         <SettingsRow
-          title="Skills"
+          {...SETTINGS_SEARCH.copilot.skills}
           description={
             <>
               SKILL.md files that extend Copilot&apos;s capabilities. Copilot

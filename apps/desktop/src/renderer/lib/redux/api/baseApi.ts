@@ -89,6 +89,7 @@ export const baseApi = createApi({
     'ProviderCommands',
     'ProviderSkills',
     'ProviderPlugins',
+    'ProviderHooks',
     'ProviderInstalledPlugins',
     'ProviderAccountInfo',
     'ProviderRateLimits',

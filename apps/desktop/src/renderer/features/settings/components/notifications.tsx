@@ -10,6 +10,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settings-layout";
+import { SETTINGS_SEARCH } from "../lib/settings-search";
 
 function NotifyRunCompleteToggle() {
   const { data: settings } = useGetAppSettingsQuery();
@@ -42,14 +43,14 @@ export default function NotificationsSettings() {
     <SettingsPageShell title="Notifications">
       <SettingsSection>
         <SettingsRow
-          title="Run Complete"
+          {...SETTINGS_SEARCH.notifications.runComplete}
           description="Get notified when a run finishes"
         >
           <NotifyRunCompleteToggle />
         </SettingsRow>
         <SettingsDivider />
         <SettingsRow
-          title="Tool Approval"
+          {...SETTINGS_SEARCH.notifications.toolApproval}
           description="Get notified when a tool needs your approval"
         >
           <NotifyToolApprovalToggle />

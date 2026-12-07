@@ -8,6 +8,7 @@ import {
   SettingsRow,
   SettingsDivider,
 } from "./settings-layout";
+import { SETTINGS_SEARCH } from "../lib/settings-search";
 import {
   useGetProviderRateLimitsQuery,
   useGetProviderAccountInfoQuery,
@@ -24,6 +25,7 @@ import type { RateLimitInfo } from "../../../../shared/adapter.types";
 import { StructuredOutputsModal } from "./structured-outputs-modal";
 import { HomeCardSettings } from "./home-card-settings";
 import { CodexVoiceSettings } from "./codex-voice-settings";
+import { CodexHooksSettings } from "./codex-hooks-settings";
 import type { CodexAdapterConfig } from "../../../../shared/adapter.types";
 import type { CodexMemorySetting } from "../../../../shared/adapter.types";
 
@@ -102,7 +104,7 @@ function CodexMemorySection({ providerEnabled }: { providerEnabled: boolean }) {
 
   return (
     <SettingsSection
-      title="Conversation memory"
+      {...SETTINGS_SEARCH.codex.memory}
       titleActions={<Text as="span" size="xs" tone="subtle" className="self-end">Local</Text>}
     >
       {!providerEnabled ? (
@@ -440,9 +442,11 @@ export default function CodexSettings() {
 
       <CodexMemorySection providerEnabled={provider?.isEnabled === true} />
 
+      <CodexHooksSettings providerEnabled={provider?.isEnabled === true} />
+
       <SettingsSection title="Configuration">
         <SettingsRow
-          title="Approval Policy"
+          {...SETTINGS_SEARCH.codex.approvalPolicy}
           description="Choose when Codex asks for approval"
         >
           <Select
@@ -460,7 +464,7 @@ export default function CodexSettings() {
         </SettingsRow>
         <SettingsDivider />
         <SettingsRow
-          title="Permissions"
+          {...SETTINGS_SEARCH.codex.permissions}
           description={permissionDescription}
         >
           <Select
@@ -484,7 +488,7 @@ export default function CodexSettings() {
         </SettingsRow>
         <SettingsDivider />
         <SettingsRow
-          title="Network Access"
+          {...SETTINGS_SEARCH.codex.networkAccess}
           description={config.permissionProfile ? "Network access is controlled by the selected permission profile" : "Allow network access within workspace-write sandbox mode"}
         >
           {config.permissionProfile ? <Text size="s">Defined by profile</Text> : <Toggle
@@ -500,7 +504,7 @@ export default function CodexSettings() {
         </SettingsRow>
         <SettingsDivider />
         <SettingsRow
-          title="Web Search"
+          {...SETTINGS_SEARCH.codex.webSearch}
           description="Allow the agent to search the web during runs"
         >
           <Toggle
@@ -516,7 +520,7 @@ export default function CodexSettings() {
         </SettingsRow>
         <SettingsDivider />
         <SettingsRow
-          title="Skip Git Check"
+          {...SETTINGS_SEARCH.codex.skipGitCheck}
           description="Allow running in non-git directories"
         >
           <Toggle
@@ -532,7 +536,7 @@ export default function CodexSettings() {
         </SettingsRow>
         <SettingsDivider />
         <SettingsRow
-          title="Structured Output"
+          {...SETTINGS_SEARCH.codex.structuredOutput}
           description="Define JSON Schemas to constrain the agent's output format"
         >
           <div className="flex items-center gap-3">

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button, Select, Text, toast } from "@/components/ui";
 import { SettingsSection, SettingsRow, SettingsDivider } from "./settings-layout";
+import { SETTINGS_SEARCH } from "../lib/settings-search";
 import { useCapabilities } from "@/lib/platform";
 import { HomeCardSettings } from "./home-card-settings";
 import {
@@ -148,7 +149,7 @@ export default function ClaudeSettings() {
 
       <SettingsSection  title="Configuration">
         <SettingsRow
-          title="Permission Mode"
+          {...SETTINGS_SEARCH.claude.permissions}
           description="Controls how the agent handles tool permissions during runs."
         >
           <Select
@@ -160,7 +161,7 @@ export default function ClaudeSettings() {
         </SettingsRow>
         <SettingsDivider />
         <SettingsRow
-          title="Output Style"
+          {...SETTINGS_SEARCH.claude.outputStyle}
           description={
             <>
               Changes to this setting apply to new chats. Existing chats keep
@@ -192,7 +193,7 @@ export default function ClaudeSettings() {
         </SettingsRow>
         <SettingsDivider />
         <SettingsRow
-          title="Structured Output"
+          {...SETTINGS_SEARCH.claude.structuredOutput}
           description={
             <>
               Define JSON Schemas to constrain the agent&apos;s output format.{" "}
@@ -225,7 +226,7 @@ export default function ClaudeSettings() {
       {revealInFolder && (
         <SettingsSection title="Capabilities">
         <SettingsRow
-          title="MCP Servers"
+          {...SETTINGS_SEARCH.claude.mcpServers}
           description={
             <>
               Connect external tools via the Model Context Protocol. Servers
@@ -251,7 +252,7 @@ export default function ClaudeSettings() {
         </SettingsRow>
         <SettingsDivider />
         <SettingsRow
-          title="Skills"
+          {...SETTINGS_SEARCH.claude.skills}
           description={
             <>
               SKILL.md files that extend Claude&apos;s capabilities. Located in
@@ -276,7 +277,7 @@ export default function ClaudeSettings() {
         </SettingsRow>
         <SettingsDivider />
         <SettingsRow
-          title="Agents"
+          {...SETTINGS_SEARCH.claude.agents}
           description={
             <>
               Define agents as markdown files in ~/.claude/agents/.{" "}
@@ -300,7 +301,7 @@ export default function ClaudeSettings() {
         </SettingsRow>
         <SettingsDivider />
         <SettingsRow
-          title="Slash Commands"
+          {...SETTINGS_SEARCH.claude.slashCommands}
           description={
             <>
               Custom slash commands available during agent sessions. Discovered

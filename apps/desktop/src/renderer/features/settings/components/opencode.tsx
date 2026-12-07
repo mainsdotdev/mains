@@ -1,5 +1,6 @@
 import { Select } from "@/components/ui";
 import { SettingsSection, SettingsRow } from "./settings-layout";
+import { SETTINGS_SEARCH } from "../lib/settings-search";
 import {
   ProviderAccountSection,
   ProviderCliSection,
@@ -54,7 +55,7 @@ export default function OpenCodeSettings() {
         cli={cli}
       />
       <SettingsSection title="Configuration">
-        <SettingsRow title="Agent" description="Which OpenCode agent runs the session">
+        <SettingsRow {...SETTINGS_SEARCH.opencode.agent} description="Which OpenCode agent runs the session">
           <Select
             value={agent}
             aria-label="OpenCode agent"

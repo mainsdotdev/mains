@@ -11,6 +11,7 @@ import {
   SettingsRow,
   SettingsDivider,
 } from "./settings-layout";
+import { SETTINGS_SEARCH } from "../lib/settings-search";
 import { useAutoUpdate } from "@/hooks/use-auto-update";
 import { useCapabilities } from "@/lib/platform";
 import { getRuntimeOS } from "../../../../shared/runtime-platform";
@@ -153,12 +154,13 @@ export default function GeneralSettings() {
     install: installUpdate,
   } = useAutoUpdate();
   const caps = useCapabilities();
+  const search = SETTINGS_SEARCH.general;
 
   return (
     <SettingsPageShell title="General">
       <SettingsSection title="Run">
         <SettingsRow
-          title="Run Detail"
+          {...search.runDetail}
           description="Control how much detail is shown in run output"
         >
           <RunDetailSelect />
@@ -167,7 +169,7 @@ export default function GeneralSettings() {
           <>
             <SettingsDivider />
             <SettingsRow
-              title="Prevent Sleep"
+              {...search.preventSleep}
               description="Keep your computer awake while a run is active"
             >
               <PreventSleepToggle />
@@ -179,7 +181,7 @@ export default function GeneralSettings() {
       {caps.windowChrome && (
         <SettingsSection title={getRuntimeOS() === "darwin" ? "Menu Bar" : "System Tray"}>
           <SettingsRow
-            title={getRuntimeOS() === "darwin" ? "Menu Bar Icon" : "Tray Icon"}
+            {...search.menuIcon}
             description="Show the Mains icon in the system status area"
           >
             <MenuBarIconToggle />
@@ -188,7 +190,7 @@ export default function GeneralSettings() {
       )}
 
       {caps.autoUpdate && (
-        <SettingsSection title="Software Updates">
+        <SettingsSection {...search.updates}>
           <SettingsRow
             title="Version"
             description={`Current version: v${__APP_VERSION__ ?? "1.0.0"}`}
@@ -202,7 +204,7 @@ export default function GeneralSettings() {
         </SettingsSection>
       )}
       {caps.windowChrome && !caps.autoUpdate && (
-        <SettingsSection title="Software Updates">
+        <SettingsSection {...search.updates}>
           <SettingsRow title="Version" description={`Current version: v${__APP_VERSION__}. Windows beta upgrades use the installer.`}>
             <Button variant="ghost" onClick={() => void window.api.shell.openExternal("https://github.com/mainsdotdev/mains/releases")}>
               Download latest release

@@ -103,6 +103,8 @@ export {
   uninstallPluginForProvider,
   setPluginEnabledForProvider,
   getCodexPermissionsForProvider,
+  listCodexHooksForProvider,
+  setCodexHookEnabledForProvider,
   getCodexMemorySettingsForProvider,
   setCodexMemorySettingForProvider,
   resetCodexMemoriesForProvider,

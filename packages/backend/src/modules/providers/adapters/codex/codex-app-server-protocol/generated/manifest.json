@@ -462,6 +462,14 @@
       "sha256": "028f12173094ef53bd0719aa7601401311b15a570b4dfbf0606eb3b3648b137e"
     },
     {
+      "path": "v2/ConfigBatchWriteParams.ts",
+      "sha256": "784bab1dbeb6d209fe0f3652a7b9c75f9ea7cb30af99ff182821796d9b91ba73"
+    },
+    {
+      "path": "v2/ConfigEdit.ts",
+      "sha256": "67ee51dde287fc9587981fa1da666fd8ff5eedc5123fc72025807d1812e31543"
+    },
+    {
       "path": "v2/ConfigLayerMetadata.ts",
       "sha256": "bc6dac6f3c9ac7fa7d7a40c15abc4114cfe230f4777cabf8e0e130d70b78a515"
     },
@@ -658,6 +666,10 @@
       "sha256": "fa6c0c44e380f38c0be9ce191d97a6c5b7d770627c971243ac3c94d856d458da"
     },
     {
+      "path": "v2/HookErrorInfo.ts",
+      "sha256": "0aa3d1689fee72727b029055179b48ecbf6e36c4a4bdf9be44724e03df1643c4"
+    },
+    {
       "path": "v2/HookEventName.ts",
       "sha256": "cce8e9bd86a770292ee6c7906f12b0075335ec4919ce40d8bfcc67459ed18291"
     },
@@ -668,6 +680,10 @@
     {
       "path": "v2/HookHandlerType.ts",
       "sha256": "4e4510716a8e20d046664be0f94ab0e1483553cae73ab4e38bf46e4e226ad0c7"
+    },
+    {
+      "path": "v2/HookMetadata.ts",
+      "sha256": "4b17b009127740da7216b83b3e015eae5213751353fb0c0e438930704f505d7a"
     },
     {
       "path": "v2/HookOutputEntry.ts",
@@ -700,6 +716,22 @@
     {
       "path": "v2/HookStartedNotification.ts",
       "sha256": "ee85efdaba45fbd3987464847838cd080b6822bc1fd1a6f1700424d798338869"
+    },
+    {
+      "path": "v2/HookTrustStatus.ts",
+      "sha256": "20902e3535b29fb7c961178c05d768333210e79c82a740597f056a3df58baf18"
+    },
+    {
+      "path": "v2/HooksListEntry.ts",
+      "sha256": "5dc145186592645c0be744d2088b8c8a98feb3d1e1a3eb4bbca76ab61d08252f"
+    },
+    {
+      "path": "v2/HooksListParams.ts",
+      "sha256": "68be2c1eee80709a2d1c524ef8761e27bbc79db6dee9cdb20a6cf74482c166fa"
+    },
+    {
+      "path": "v2/HooksListResponse.ts",
+      "sha256": "42483f5a99c62fb1ddcd510f2bab8d2185b32ffaf41a1760a0898df193f47da6"
     },
     {
       "path": "v2/InAppBrowserRequirements.ts",

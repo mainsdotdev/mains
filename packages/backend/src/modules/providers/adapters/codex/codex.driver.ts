@@ -1046,6 +1046,8 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
 
     getRateLimits: capabilities.getRateLimits,
     getCodexPermissions: capabilities.getCodexPermissions,
+    listCodexHooks: capabilities.listCodexHooks,
+    setCodexHookEnabled: capabilities.setCodexHookEnabled,
     getCodexMemorySettings: capabilities.getCodexMemorySettings,
     setCodexMemorySetting: capabilities.setCodexMemorySetting,
     resetCodexMemories: capabilities.resetCodexMemories,

@@ -492,6 +492,22 @@ export async function getCodexPermissionsForProvider(provider: ProviderResponse,
   return adapter.getCodexPermissions(cwd);
 }
 
+export async function listCodexHooksForProvider(provider: ProviderResponse, cwd?: string) {
+  const adapter = createWorkAdapter(provider);
+  if (!adapter.listCodexHooks) throw new Error("Codex hooks are unavailable.");
+  return adapter.listCodexHooks(cwd);
+}
+
+export async function setCodexHookEnabledForProvider(
+  provider: ProviderResponse,
+  input: import("@mains/contracts/codex-hooks").SetCodexHookEnabledInput,
+  cwd?: string,
+): Promise<void> {
+  const adapter = createWorkAdapter(provider);
+  if (!adapter.setCodexHookEnabled) throw new Error("Codex hook settings are unavailable.");
+  await adapter.setCodexHookEnabled(input, cwd);
+}
+
 export async function getCodexMemorySettingsForProvider(provider: ProviderResponse) {
   const adapter = createWorkAdapter(provider);
   if (!adapter.getCodexMemorySettings) throw new Error("Codex memory settings are unavailable.");

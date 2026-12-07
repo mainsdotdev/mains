@@ -11,6 +11,7 @@ import {
   useProviderSettings,
 } from "./provider-settings-shared";
 import { SettingsRow, SettingsSection } from "./settings-layout";
+import { SETTINGS_SEARCH } from "../lib/settings-search";
 
 const { providerId, label, authLoginCommand } = getProviderVariant("antigravity");
 
@@ -71,7 +72,7 @@ export default function AntigravitySettings() {
       </ProviderCliSection>
       <SettingsSection title="Configuration">
         <SettingsRow
-          title="Default permission mode"
+          {...SETTINGS_SEARCH.antigravity.permissions}
           description={usesAskFallback ? "Auto is unavailable on this computer. New chats use Ask." : "Used for new Antigravity chats."}
         >
           <Select

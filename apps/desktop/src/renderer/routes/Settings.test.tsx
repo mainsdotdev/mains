@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/components/layout/page-shell", () => ({
   PageShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
-vi.mock("@/features/settings/components/settings-layout", () => ({
+vi.mock("@/features/settings/components/settings-layout", async (original) => ({
+  ...await original<typeof import("@/features/settings/components/settings-layout")>(),
   SettingsPageShell: ({ title }: { title: string }) => <div>loading {title}</div>,
 }));
 vi.mock("@/features/settings/settings-sections", () => ({

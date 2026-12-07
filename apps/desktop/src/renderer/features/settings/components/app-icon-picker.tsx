@@ -10,6 +10,7 @@ import {
   type AppIconId,
 } from "../../../../shared/app-icons";
 import { SettingsRow, SettingsSection } from "./settings-layout";
+import { SETTINGS_SEARCH } from "../lib/settings-search";
 
 /** The app icon is a local Mac preference, independent of provider themes. */
 export function AppIconPicker() {
@@ -86,7 +87,7 @@ export function AppIconPicker() {
   return (
     <SettingsSection title="App icon">
       <SettingsRow
-        title="Dock icon"
+        {...SETTINGS_SEARCH.appearance.dockIcon}
         description="Customize how Mains appears in your Dock"
       >
         <div

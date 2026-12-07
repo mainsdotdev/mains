@@ -9,6 +9,7 @@ import { VoiceOrb } from "../../workspace/components/voice-orb";
 import { VOICE_ORB_COLORS, voiceOrbColorStyle } from "../../workspace/lib/voice-orb-colors";
 import { VOICE_ORB_STYLES, resolveVoiceOrbStyle } from "../../workspace/lib/voice-orb-styles";
 import { SettingsDivider, SettingsRow, SettingsSection } from "./settings-layout";
+import { SETTINGS_SEARCH } from "../lib/settings-search";
 
 const voiceLabel = (voice: string) => voice.charAt(0).toUpperCase() + voice.slice(1);
 
@@ -57,7 +58,7 @@ export function CodexVoiceSettings({ config, catalog, loading, error, updating, 
         </div>
       </div>
       <SettingsDivider />
-      <SettingsRow title="Voice" description="Changes apply to your next voice conversation.">
+      <SettingsRow {...SETTINGS_SEARCH.codex.voice} description="Changes apply to your next voice conversation.">
         <Select
           aria-label="Voice"
           value={voice}
@@ -83,14 +84,14 @@ export function CodexVoiceSettings({ config, catalog, loading, error, updating, 
         </Text>
       )}
       <SettingsDivider />
-      <SettingsRow title="Orb style" description="Soft clouds, a textured sphere, or luminous aurora ribbons.">
+      <SettingsRow {...SETTINGS_SEARCH.codex.orbStyle} description="Soft clouds, a textured sphere, or luminous aurora ribbons.">
         <Select aria-label="Orb style" value={orbStyle}
           options={VOICE_ORB_STYLES}
           disabled={updating}
           onChange={(value) => { void onUpdate({ voiceOrbStyle: resolveVoiceOrbStyle(value) }); }} />
       </SettingsRow>
       <SettingsDivider />
-      <SettingsRow title="Orb color" description={orbStyle === "cloud" ? "Follow your app theme or choose a color." : "Follow your app theme or choose a color blend."}>
+      <SettingsRow {...SETTINGS_SEARCH.codex.orbColor} description={orbStyle === "cloud" ? "Follow your app theme or choose a color." : "Follow your app theme or choose a color blend."}>
         <div className="flex flex-wrap gap-2" role="group" aria-label="Orb color">
           {VOICE_ORB_COLORS.map((choice) => (
             <Button

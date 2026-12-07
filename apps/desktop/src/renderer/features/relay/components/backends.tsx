@@ -17,6 +17,7 @@ import {
   SettingsSection,
   SettingsDivider,
 } from "@/features/settings/components/settings-layout";
+import { SETTINGS_SEARCH } from "@/features/settings/lib/settings-search";
 import { useBackendConnection } from "../hooks/use-backend-connection";
 import { isWeb } from "@/lib/platform";
 import {
@@ -403,7 +404,7 @@ export default function BackendsSettings() {
 
       <LocalBackendShare />
 
-      <SettingsSection title="Run on">
+      <SettingsSection {...SETTINGS_SEARCH.backends.runOn}>
         <div className="flex items-center justify-between py-3 gap-4">
           <div className="min-w-0 flex-1 flex items-center gap-2">
             <Body>Local (this machine)</Body>
@@ -447,7 +448,7 @@ export default function BackendsSettings() {
         ))}
       </SettingsSection>
 
-      <SettingsSection title="Add a remote backend">
+      <SettingsSection {...SETTINGS_SEARCH.backends.addBackend}>
         <AddBackendForm onAdd={add} />
       </SettingsSection>
 

@@ -247,6 +247,8 @@ export function createWorkRunAdapter(driver: ProviderDriver): WorkRunAdapter {
   if (driver.getRateLimits)
     adapter.getRateLimits = driver.getRateLimits.bind(driver);
   if (driver.getCodexPermissions) adapter.getCodexPermissions = driver.getCodexPermissions.bind(driver);
+  if (driver.listCodexHooks) adapter.listCodexHooks = driver.listCodexHooks.bind(driver);
+  if (driver.setCodexHookEnabled) adapter.setCodexHookEnabled = driver.setCodexHookEnabled.bind(driver);
   if (driver.getCodexMemorySettings)
     adapter.getCodexMemorySettings = driver.getCodexMemorySettings.bind(driver);
   if (driver.setCodexMemorySetting)

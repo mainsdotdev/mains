@@ -14,8 +14,11 @@ import type { AppsListParams } from "./generated/v2/AppsListParams";
 import type { AppsListResponse } from "./generated/v2/AppsListResponse";
 import type { AppsReadParams } from "./generated/v2/AppsReadParams";
 import type { AppsReadResponse } from "./generated/v2/AppsReadResponse";
+import type { ConfigBatchWriteParams } from "./generated/v2/ConfigBatchWriteParams";
 import type { ConfigValueWriteParams } from "./generated/v2/ConfigValueWriteParams";
 import type { ConfigWriteResponse } from "./generated/v2/ConfigWriteResponse";
+import type { HooksListParams } from "./generated/v2/HooksListParams";
+import type { HooksListResponse } from "./generated/v2/HooksListResponse";
 import type { ConsumeAccountRateLimitResetCreditParams } from "./generated/v2/ConsumeAccountRateLimitResetCreditParams";
 import type { ConsumeAccountRateLimitResetCreditResponse } from "./generated/v2/ConsumeAccountRateLimitResetCreditResponse";
 import type { ExperimentalFeatureListParams } from "./generated/v2/ExperimentalFeatureListParams";
@@ -116,6 +119,8 @@ export interface CodexAppServerRpc {
 
   "permissionProfile/list": RpcMethod<PermissionProfileListParams, PermissionProfileListResponse>;
   "configRequirements/read": RpcMethod<undefined, ConfigRequirementsReadResponse>;
+  "hooks/list": RpcMethod<HooksListParams, HooksListResponse>;
+  "config/batchWrite": RpcMethod<ConfigBatchWriteParams, ConfigWriteResponse>;
   "config/value/write": RpcMethod<ConfigValueWriteParams, ConfigWriteResponse>;
   "config/read": RpcMethod<
     { includeLayers?: boolean; cwd?: string | null },

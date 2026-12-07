@@ -4,6 +4,7 @@
 // ─────────────────────────────────────────────────────────────
 
 import type { CodexPermissionCatalog } from "@mains/contracts/codex-permissions";
+import type { CodexHookCatalog, SetCodexHookEnabledInput } from "@mains/contracts/codex-hooks";
 import type { ClaudePermissionMode } from "@mains/contracts/claude-permission-modes";
 import type { EffortLevel } from "@mains/contracts/effort-levels";
 import type { ModeId } from "@mains/contracts/modes";
@@ -782,6 +783,8 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
 
   /** Read the Codex host's memory preferences from App Server. */
   getCodexPermissions?(cwd?: string): Promise<CodexPermissionCatalog>;
+  listCodexHooks?(cwd?: string): Promise<CodexHookCatalog>;
+  setCodexHookEnabled?(input: SetCodexHookEnabledInput, cwd?: string): Promise<void>;
   getCodexMemorySettings?(): Promise<CodexMemorySettings>;
   /** Set one Codex memory preference; `allowToolAssistedChats` is the UI-facing inverse. */
   setCodexMemorySetting?(setting: CodexMemorySetting, enabled: boolean): Promise<void>;
@@ -1027,6 +1030,8 @@ export interface ProviderDriver extends RealtimeAdapterControls {
     params: ConsumeRateLimitResetCreditParams,
   ): Promise<ConsumeRateLimitResetCreditOutcome>;
   getCodexPermissions?(cwd?: string): Promise<CodexPermissionCatalog>;
+  listCodexHooks?(cwd?: string): Promise<CodexHookCatalog>;
+  setCodexHookEnabled?(input: SetCodexHookEnabledInput, cwd?: string): Promise<void>;
   getCodexMemorySettings?(): Promise<CodexMemorySettings>;
   setCodexMemorySetting?(setting: CodexMemorySetting, enabled: boolean): Promise<void>;
   resetCodexMemories?(): Promise<void>;
