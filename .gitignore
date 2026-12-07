@@ -8,6 +8,7 @@ node_modules/
 .idea/
 /docs*
 /output/
+/generated_images/
 /work/
 .env
 .env.*
