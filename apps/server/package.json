@@ -40,7 +40,6 @@
     "@hpcc-js/wasm-zstd": "1.17.0",
     "@linear/sdk": "94.0.0",
     "@noble/ciphers": "2.4.0",
-    "@noble/curves": "2.4.0",
     "@noble/hashes": "2.4.0",
     "@noble/post-quantum": "0.7.1",
     "@octokit/rest": "22.0.1",
