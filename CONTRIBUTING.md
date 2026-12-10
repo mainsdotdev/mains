@@ -4,7 +4,7 @@ Thanks for your interest in contributing! This guide will help you get started.
 
 ## Development Setup
 
-**Requirements:** Git, and Node.js **22.17+** for the desktop app. The server package accepts Node.js 22.12+. The Expo app requires Node.js 24.20.
+**Requirements.** Install Git and Node.js **22.17+** for desktop development. The server package accepts Node.js 22.12+. The native iPhone app uses Xcode 26+.
 
 There is no root install. Each app and package has its own `node_modules`, so run every npm command from that directory. `packages/backend` and `packages/contracts` are linked with `file:` dependencies.
 
@@ -24,7 +24,6 @@ Other apps:
 | App | Start here |
 |-----|------------|
 | Standalone server | [apps/server/README.md](./apps/server/README.md) — install `apps/desktop` dependencies before `npm run serve` or `npm run package` |
-| Expo iPhone and Android client | [apps/mobile/README.md](./apps/mobile/README.md) |
 | Native SwiftUI iPhone app | [apps/ios/README.md](./apps/ios/README.md) |
 | Bridge hub | [apps/bridge/README.md](./apps/bridge/README.md) |
 
@@ -33,8 +32,7 @@ Other apps:
 ```
 apps/desktop/       # Electron host, preload, and React renderer
 apps/server/        # Standalone Node host, CLI, and release package
-apps/mobile/        # Expo / React Native remote control (iOS and Android)
-apps/ios/           # Independent SwiftUI iPhone app
+apps/ios/           # Native SwiftUI iPhone app
 apps/bridge/        # Ciphertext-only Bridge hub (Cloudflare Worker)
 packages/backend/   # Shared Electron-free backend
 packages/contracts/ # Shared wire contract: channels, WebSocket protocol, provider ids
@@ -45,7 +43,7 @@ Each domain module in `packages/backend/src/modules/` follows **IPC → Service 
 
 ## Workflow
 
-1. Fork the repo and create a branch from `main`
+1. Fork the repo and create a branch from `dev`
 2. Make your changes
 3. From the package you changed, run its checks before committing:
 
@@ -55,7 +53,8 @@ npm run typecheck
 npm test
 ```
 
-4. Push and open a Pull Request
+4. Push and open a pull request targeting `dev`. The `main` target check accepts
+   promotions from `dev` and fixes from `fix/*`. [CI workflow](.github/workflows/ci.yml)
 
 `npm test` rebuilds `better-sqlite3` for the local Node ABI. Running `vitest` directly skips that rebuild.
 

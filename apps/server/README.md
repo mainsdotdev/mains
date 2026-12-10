@@ -21,10 +21,11 @@ npm install
 npm run serve -- --lan --port 8787
 ```
 
-`--lan` listens on the machine's private network interfaces. On startup the
-server prints a five-minute, single-use `mains://pair` link and a terminal QR
-code. Scan it in the mobile app; the phone receives its own revocable device
-token, so the full-access owner token never needs to leave the server machine.
+`--lan` listens on all IPv4 interfaces (`0.0.0.0`) and advertises private LAN
+addresses. The iPhone Debug build can pair over this connection. The iPhone
+Release build requires HTTPS/WSS, such as Tailscale Serve. Scan the server's
+five-minute QR code in Mains for iPhone to obtain a revocable device token.
+The full-access owner token stays on the server machine. [iPhone pairing](../ios/README.md#run)
 
 Create another link or manage paired phones while the server keeps running:
 
@@ -64,7 +65,7 @@ it does not replace or deactivate Desktop's `safeStorage` credential. Desktop
 reauthorization likewise leaves Server's credential intact. CLI-backed providers
 use their normal host authentication.
 
-For access away from the LAN, prefer Tailscale HTTPS:
+For iPhone Release pairing or remote access, use Tailscale HTTPS:
 
 ```bash
 npm run serve -- --tailscale-serve

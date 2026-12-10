@@ -1,4 +1,4 @@
-KaTeX 0.18.7, copied from the existing apps/mobile dependency.
+KaTeX 0.18.7 assets for the native iPhone math renderer.
 MIT license: LICENSE-KaTeX.txt. Fonts and CSS must stay with this version.
 No remote scripts, fonts or styles are used by the native math renderer.
 

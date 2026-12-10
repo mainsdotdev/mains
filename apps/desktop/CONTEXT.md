@@ -207,45 +207,51 @@ _Avoid_: routing global search through the canonical-content `entities:search` e
 
 ### Bridge and Cloud
 
-Unreleased writer-authentication work is defined in
-`apps/bridge/AUTHENTICATED-WRITERS.md`. Its first stage adds an independent
-Ed25519 signing identity beside each backend's X25519 recipient identity. Both
-private keys are required in encrypted identity vault format 2 and verified on
-load. The 60-bit approval comparison and recovery recipient proof bind account,
-backend and both public keys; either key changing invalidates approval. No
-old-format identity fallback is supported. Stage 2 signs every network record and
-tombstone with the backend's independent key, binding account, fixed epoch 1,
-the writer's verified membership head, publication id, full routing header,
-nonce and ciphertext. A durable publication
-journal preserves the exact envelope across lost ACKs/restarts; ACKs bind that id,
-and invalid deleted ACKs preserve local writes. Hub batch verification precedes
-permanent state changes, and receiver verification precedes decryption/clock/SQL.
-Replay receipts survive compaction and expiry and count toward quota until the
-replay horizon (newest membership entry at least 30 days old) passes the head their
-publication bound; the hub then refuses that binding with `membershipStale` and
-drops the receipt, and the engine signs the write again on the newest head. A
-week-quiet log gets a member's `checkpoint { horizon: true }`. A remote
-owner field cannot introduce a locally executable root without local provenance.
-Every writer key, this backend's own earlier keys included, comes from the
-verified membership log: a record is accepted only if its bound head is in the
-log this device verified and its key was its origin's at that head. Replication
-keeps its own verified copy (`BridgeMembershipView`) and never waits on identity's
-queue; it re-reads the log at start, after reconnects, on `membership` hints and
-with the safety read, and before any page that binds a newer head. A page bound
-to another history stops sync with a membership conflict instead of applying.
-The hub refuses pushes bound to a head outside its log or before the writer's
-admission, and pushes from non-members. A removal carries a **fence**: the
-signatures of every account record the removed writer has, read by the remover
-(`collectBridgeAccountFence`); the view loads each fence before exposing its
-removal, and the codec refuses the removed writer's account records outside it.
-An invalid enrollment response or failed local enrollment save revokes the
-requested pending backend with its issued device credential.
-Run-stream fences (MEMBERSHIP.md slice 3) and account-content-key rotation
-(KEY-EPOCHS.md) are deferred hardening for the initial personal-device release.
-
 **Bridge** is account replication between independent Mains backends. **Cloud** is the later hosted agent-execution product; Bridge itself never executes an agent. The shared `bridge` module owns the portable record registry, envelope codec and ownership guards. A **register** is a group of columns with one conflict clock; most rows have one, while Atlas separates content from metadata. Every table names a **primary register**, which carries the fields needed to create its row. An **owner backend** is the backend identified by a backend-owned root's `owner_backend_id`; a **replica** belongs to another backend and is read-only here. Account objects can be edited on every backend.
 
-B1 establishes ownership, the explicit schema registry and the pass-through development envelope. B2 adds explicitly activated SQL capture, durable per-register outbox/clock state, an applier, resumable pulls/backfill and a transport seam tested through a blind in-memory hub over independent databases. A delete is permanent; aliases retain their whole identity set so a local permanent delete covers every known alias. Both pull and verified `deleted` ACKs invoke the same synchronous recovery hook before cascading. B3 adds `apps/bridge`, a Cloudflare Worker with one SQLite Durable Object per account, a reconnectable WebSocket transport and XChaCha20-Poly1305 record sealing. HKDF separates body, opaque record-id and blob-id keys; the complete routing header is authenticated, and device wraps use ephemeral X25519. The real hub rejects plaintext, enforces authenticated writer ownership, compacts registers, retains whole permanent tombstones and reports presence through hibernating sockets. All B2 scenarios also run against this hub with E2EE. Dev JWTs bind account/backend; production sign-in and key ceremonies remain B7. B4 wires `bridgeService` into both host lifecycles. Explicit development config activates a serialized background replicator; absent config leaves capture off. Account roots precede run children, open replica transcripts lease run-stream subscriptions, and offline cursors/outbox retry independently of local execution. `bridge_peers` caches device labels and last-seen times; unavailable presence is unknown. The renderer groups replicas by their owner, reads cached paged history without resolving source filesystem paths, and mounts no composer/provider controller or terminal for them. Relay shows sync state next to existing remote-control connections. The backend-provided `isReplica` determines controls, never a UI connection alias: an iPad/browser attached to A retains control of A’s own runs, while B’s copies stay read-only. Browser clients keep using their chosen backend’s SQLite, without browser SQLite storage. Atlas transfer stays disabled until its B6 revision graph, apart from opt-in core register tests. Listings include replicas, while `ownedHere` predicates limit operational repo queries and `assertOwnedRecord`/`assertOwnedHere` reject mutations before git, filesystem, provider or scheduler effects. The same persisted backend identity is used for pairing and ownership. A seeded Space is identified by its fixed id, never by its editable slug; deleting one archives it, and seed v3 restores a missing legacy seeded id archived. Replica Space names may duplicate, but local creation and renaming validate the final name and slug inside the write transaction. See `docs/design/bridge.md` for the wire, deletion, alias and recovery rules.
+Each backend has an independent X-Wing recipient key and ML-DSA-65 signing key.
+The protected version-4 vault stores their private seeds. The initial account key gives rows and registers
+stable addresses. Each content epoch has its own key for record and blob
+encryption. Signed version-3 publications bind the account, epoch, membership
+sequence and hash, publication ID, routing header, nonce and ciphertext. The hub
+validates the full batch before writing. Receivers obtain the writer's signing
+key from the verified membership head and verify the signature and epoch before
+decryption or application. [Bridge content keys and device removal](../bridge/KEY-EPOCHS.md)
+
+Device removal commits a **fence** of signature digests covering accepted
+account records and the retiring writer's run streams. The same signed entry
+rotates the content key. The new key is granted to the remaining devices and the
+active recovery recipient. Recovery-code replacement also rotates the content
+key. `BridgeMembershipView` verifies membership and loads the removal fence
+before exposing affected records. Remaining writers refresh membership and
+reseal queued writes that bind a head older than the last rotation. Earlier files
+remain readable with their original epoch. [Bridge membership and recovery](../bridge/KEY-EPOCHS.md#approval-and-recovery)
+
+A durable publication journal preserves the exact envelope across lost ACKs and
+restarts. The hub retains replay receipts across compaction. The replay horizon
+is the newest membership entry at least 30 days old. New writes bound to an
+earlier entry receive `membershipStale`, so the sender refreshes membership
+before retrying. Replication maintains its own verified membership view. A page
+bound to a conflicting log stops sync. Invalid enrollment responses and failed
+enrollment saves revoke the pending backend with the issued credential. [Bridge hub behavior](../bridge/README.md)
+
+The replicator uses durable register clocks, outbox entries and stream cursors.
+Account roots precede run children. Open replica transcripts lease run-stream
+subscriptions, while cached reads use the receiving backend's SQLite without
+resolving source filesystem paths. The backend's `isReplica` selects the
+read-only conversation surface. Browser clients retain the controls of their
+connected backend and use its SQLite projection. `ownedHere` predicates and
+ownership guards enforce the boundary before Git, filesystem, provider or
+scheduler effects. A remote owner field cannot grant local execution.
+`bridge_peers` caches device labels and last-seen times. Missing presence is
+unknown. Bridge sync state lives on the Bridge page and remote control lives
+in Mains Connect settings.
+
+A permanent delete covers every known alias. Pulls and verified `deleted` ACKs
+invoke the same synchronous recovery hook before cascading. Seeded Spaces use
+fixed IDs. Deletion archives them, and seed v3 restores missing legacy seeded
+Spaces as archived. Replica Space names may duplicate. Local creation and
+renaming validate the name and slug inside the write transaction.
 
 Bridge scheduling reacts immediately to local write events and hub change hints. Local writes push without pulling; hints pull account roots and only the affected watched stream, and skip the publishing socket. A five-minute safety pull covers lost hints and is never postponed by publishing; opening a conversation or reconnecting also pulls. Renewing a UI watch lease sends no RPC. A one-second local-only outbox check finds direct SQL writes without waking the hub. A write cycle that sends nothing while changes stay queued backs off from 2 to 60 seconds until a new local write changes the outbox. Protocol ping/pong checks idle connections every 25 seconds with a 10-second deadline, without waking the account DO. Ready identities and devices waiting for local join code confirmation poll every five minutes; unchanged pending keys are not rewritten. Sign-in and pending approval retain their short polling. Approval hints and 1008 closures trigger an HTTP identity recheck even when a previous snapshot is in flight; only confirmed HTTP rejection erases keys. The account DO caches credential-bound WebSocket approval for 30 seconds, invalidates it on revocation and revalidates after hibernation. D1 migration 0006 stages a successor hash without retiring the current credential. The client creates a random successor, saves it encrypted as pending before proposing only its SHA-256 hash, and retries the same proposal after restart. The hub echoes the hash and expiry, never the raw token; a competing proposal is a visible 409 conflict. No server secret derives the successor. Only a validated, durably stored acknowledgement exposes it to replication; first authenticated use commits the handover and invalidates only the predecessor's cache/sockets, with best-effort DO notification. A saved successor can complete after the predecessor expires. New clients require the client-hash-v1 capability before proposing a renewal, and both deploy scripts reject pending or unverified remote D1 migrations. Lost/truncated responses or local storage failure leave the current token and account key intact; token expiry still applies. Presence timestamps are persisted only on connect/disconnect; idle pulls and pings do not write them. Online state comes from live sockets. Initialized quota reads reuse their durable prefix without a no-op UPDATE, and an already armed maintenance alarm is left unchanged.
 
@@ -284,15 +290,15 @@ progress checks as normal pulls before any quarantined publication is discarded.
 Replayed tombstones announce deletion only, never an upsert of a row they just
 removed. Explicit full pulls still replay from zero.
 
-B5 adds immutable R2 blob chunks, Worker-signed upload/download capabilities and a verified lazy cache under `userData/bridge/blobs`. File ids are account-private HMACs of plaintext hashes; XChaCha20-Poly1305 authenticates each 4 MiB chunk's identity, position and total size. The 50 MiB file limit leaves larger outputs available at their source. Register clocks retain encrypted file manifests through alias merges, rebuilds and retries; metadata edits that do not change file bytes retain their manifest. Turn-end selected outputs are frozen into `bridge/uploads`, referenced from the existing reply anchor and released after ACK. Replica images, attachments, selected document links and collection files resolve on the receiving backend. File Explorer may read exact, verified cache files but cannot write them. The browser still stores no SQLite database of its own. Atlas files use the same lazy cache once B6 enables the Atlas graph.
+Bridge files use immutable R2 blob chunks, Worker-signed upload/download capabilities and a verified lazy cache under `userData/bridge/blobs`. Blob IDs include the content epoch and an account-private keyed digest. XChaCha20-Poly1305 authenticates the identity, position and total size of each chunk. Larger outputs remain available at their source. Register clocks retain encrypted file manifests through alias merges, rebuilds, retries and metadata edits that leave the bytes intact. Turn-end selected outputs are frozen into `bridge/uploads` and referenced from the existing reply anchor until ACK. Replica images, attachments, selected document links, collection files and Atlas files resolve on the receiving backend. File Explorer has read-only access to exact, verified cache files. [Bridge blob lifecycle](docs/design/bridge-blob-lifecycle.md)
 
 Inventory 67 follows [Bridge blob lifecycle](docs/design/bridge-blob-lifecycle.md). `bridge.blob-lifecycle.ts` owns transfer admission, two download slots, content coalescing, counted cache pins and shared shutdown. Inputs are copied before asynchronous work; Stop aborts network/credential waits and drains admitted disk work before destroying keys. Verified partial ciphertext remains resumable. The same module binds file/value manifests only to their original register generation and retains output snapshots until every queued publication referencing them has acknowledged, including outputs whose manifests are not prepared yet.
 
 Inventory 71 + 72 follows [Hub maintenance and snapshot consistency](../bridge/MAINTENANCE-LIFECYCLE.md). The hub's `hub-maintenance-lifecycle.ts` owns durable job admission/progress/completion, shared row/job budgets, alarm deadlines and the read-only export fence. Partial cleanup and job progress commit together; new accepted run activity postpones remaining idle expiration. Permanent tombstones, writer bindings and stream sequence counters survive. Snapshot tokens bind their object instance, SQL change count and observed application catalog, so compaction and empty schema additions retire an ongoing capture without adding snapshot tables or writes.
 
-B6 enables Atlas replication for explicitly configured Bridge backends and backfills pre-existing Atlas items on upgrade. Record schema version 2 lets earlier receivers park new records until they upgrade. Pages point at immutable revision UUIDs; `parent_revision_id` and `merged_revision_id` form the revision graph. Revision `version` is a database-local ordinal allocated from the maximum for that Page, and the item's ordinal follows its current pointer. Content and metadata retain independent registers, so a stale favourite cannot move the pointer. Non-current graph leaves are conflicts; choosing either version creates a new revision consuming both leaves. History/restore use UUIDs and display time/device; browser editor drafts stay scoped to the connected backend. Before a pulled tombstone or verified deleted ACK cascades, unsent Page revisions become a new “(recovered)” Page with fresh revision/file ids and preserved blob manifests. Recovery receipts avoid duplicate copies when child ACKs precede the Page's tombstone; deleted ACKs are processed before successful child ACKs in the same push. File aliases remain readable from embeds and covers, and canonical file references protect restorable history. Generated-file discovery only walks this backend's execution folders; replicas expose selected outputs through their conversation cache.
+Atlas replication backfills pre-existing in-scope items. Receivers park records with an unsupported newer schema until they can apply them. Pages point at immutable revision UUIDs; `parent_revision_id` and `merged_revision_id` form the revision graph. Revision `version` is a database-local ordinal allocated from the maximum for that Page, and the item's ordinal follows its current pointer. Content and metadata retain independent registers, so a stale favourite cannot move the pointer. Non-current graph leaves are conflicts; choosing either version creates a new revision consuming both leaves. History/restore use UUIDs and display time/device; browser editor drafts stay scoped to the connected backend. Before a pulled tombstone or verified deleted ACK cascades, unsent Page revisions become a new “(recovered)” Page with fresh revision/file ids and preserved blob manifests. Recovery receipts avoid duplicate copies when child ACKs precede the Page's tombstone; deleted ACKs are processed before successful child ACKs in the same push. File aliases remain readable from embeds and covers, and canonical file references protect restorable history. Generated-file discovery only walks this backend's execution folders; replicas expose selected outputs through their conversation cache.
 
-B7 adds Better Auth identity in the hub’s D1 database, distinct from the local
+Better Auth identity lives in the hub’s D1 database, distinct from the local
 `accounts` table. `bridge.identity` serializes sign-in, approval, recovery and
 logout without owning SQLite. Desktop uses the system browser with a state/PKCE
 loopback callback; Server uses device-code authorization through `mains bridge`
@@ -316,8 +322,8 @@ own confirmation answer. Pending verification never starts replication, survives
 restart and cannot replace an existing trusted key. Recovery pins its locally
 decrypted key directly, independently of later hub wraps, and signs with the
 recovery key derived from the code, so a removed backend holding only the account
-key cannot re-admit itself. See the untrusted-hub tests in
-`bridge.identity.test.ts` and the ceremony in `docs/design/bridge.md`.
+key cannot re-admit itself. The untrusted-hub tests live in
+`bridge.identity.test.ts`. [Approval and recovery](../bridge/KEY-EPOCHS.md#approval-and-recovery)
 `bridge.auth-lifecycle.ts` owns auth action eligibility, serial operation ownership,
 activation, and the separate `active` → `leaving` → `active`/`stopped` lifetime.
 Sign-out fences active and queued work before replication pauses or shared files
@@ -589,7 +595,7 @@ _Avoid_: re-introducing wholesale `vi.mock("simple-git")` tests for semantic met
 
 ## Provider adapters
 
-Vocabulary for the `providers/adapters/` subsystem, where one unified `WorkRunAdapter` interface fronts four agent SDKs (Claude, Copilot, Codex, Cursor).
+The `providers/adapters/` subsystem gives provider SDKs and CLI drivers a shared `WorkRunAdapter` execution interface. [Provider IDs](../../packages/contracts/src/provider-ids.ts)
 
 **Shared provider execution lifecycle**:
 `work-run-lifecycle.ts` owns the common execution claim from before the first callback/await through successful session cleanup. Start, continue, fork and review use `acquiring → executing → finalizing → closed`; Stop retires preparation/execution through `canceling`, and cleanup failure retains a `blocked` claim. A module-scoped run registry preserves cross-adapter Stop, while each adapter owns its own executions for shutdown. Concurrent claims cannot overwrite a run; cleanup releases only its captured session and matching claim. Admitted event projections and input-acceptance callbacks drain before terminal outcome and resource release. Failed projections cannot become a successful outcome, terminal publication is attempted once, and retired callbacks cannot mutate the next execution. During Stop, ordinary output is dropped while verified user-input receipts can still be persisted. Cleanup retry checkpoints avoid repeating completed native cleanup or approval cancellation.
@@ -900,11 +906,11 @@ _Avoid_: recreating shared controls with native iframe elements; teaching genera
 
 ## Provider variants
 
-Renderer-side vocabulary for the workspace UI shared across the four agent providers, all hosted on the single `/code` route.
+Every provider uses the same renderer workspace route, `/code`.
 
 **provider variant**:
-The renderer's short identifier for one of the four agent UIs — `claude | copilot | codex | cursor`. Distinct from the **ProviderId** DB key (`claude_code`, `copilot_cli`, …); the **variant descriptor** maps between them. The active variant comes from the active space's `providerId` column (`useSpaceProviderVariant`), not the pathname — the space picker is the only way to switch providers. `WorkspaceVariant` additionally includes `default` (returned by `useWorkspaceVariant` off the `/code` route), which callers narrow to a variant before use.
-_Avoid_: re-declaring the `"claude" | "copilot" | "codex" | "cursor"` union inline — import `ProviderVariant`.
+The renderer's identifier for an agent UI, declared as `ProviderVariant`. The **variant descriptor** maps each variant to its database `ProviderId`. `useSpaceProviderVariant` derives the active variant from the active space's `providerId`. Off the `/code` route, `useWorkspaceVariant` can return `default`, so callers narrow `WorkspaceVariant` before using a provider variant.
+_Avoid_: redeclaring the `ProviderVariant` union.
 
 **variant descriptor**:
 The single renderer-side table — `src/renderer/lib/provider-variants.ts`, keyed by **provider variant** — holding each variant's `providerId`, `icon`/`accentClassName`, and capability/config facts: `permissionKey`, `permissionDefault`, `effortKey`, `thinkingCoupledToEffort`, `fastMode` (`boolean` vs Codex's `serviceTier`), `supportsUltracode` / `supportsPlanMode` / `supportsGoalMode` / `supportsSkills`, and the `/code` page wiring (`planExit`, `enableForkRun`, `enableSuggestions`) that used to live as per-route props. Components and `use-provider-models` read fields from it instead of branching on `variant === "..."`. The config-key fields mirror what the main-process drivers read (codex → `sandboxMode`, `modelReasoningEffort`, `serviceTier`; cursor → `mode`; claude/copilot → `permissionMode`) — a contract shared across the process boundary even though only the renderer branches (each driver hard-codes its own keys).
@@ -1069,13 +1075,13 @@ _Avoid_: widening the three-callback contract into passing raw setters; putting 
 **history window**:
 Text submission has an immediate, disposable renderer projection in `use-submitted-prompts.ts`, scoped to the backend/view and composer owner before a run exists, then to the returned run id. `clientPromptId` travels through ordinary execute/continue into the saved prompt metadata and replaces this projection by identity; repeated text is never a match. This display identity does not opt into Codex queue/steer acceptance (`clientUserMessageId`). A rejected request keeps the composer draft and attachments; a session that fails before persisting its prompt keeps the local message with the failure visible. Registering a new run reads its first history page immediately, and transcript sync subscribes before its catch-up read so early pushes do not force a wait for polling.
 `runs:getHistory` serves a transcript window for Chat, Developer and Work, shared by desktop, standalone web and mobile. Opening reads the last 20 user-prompt blocks; older/newer requests move by 20 and retain at most 60 blocks. Boundaries use displayed time, source and row id, including `voiceStartedAt` for delayed voice persistence. Only navigation keys are examined outside the window; historical message/tool bodies are read within it. Runs without prompts load their entire history. The complete database and provider context remain unchanged; no history migration or startup rewrite is needed. A block can itself contain a large message or many tool calls, so the limit is by blocks rather than bytes.
-`use-run-history.ts` owns desktop window data and metadata. Paging and refreshes serialize per run; clearing or forgetting a view invalidates late responses. Scrolling away from the tail pauses `following` and freezes the query's upper edge while keeping the current live reply and active turn mounted. `historical` marks only an explicitly paged window ending before the live conversation; a frozen refresh preserves that distinction even when it reports newer rows. Both paused following and historical navigation expose Jump to latest. `use-transcript-scroll.ts` restores a stable visible row's position after page replacement, and explicit latest requests land at the tail. Rows use event identities rather than page-local indices for keys. Sending a continuation returns to latest. Mobile replaces only its disposable SQLite projection of that run in a transaction and preserves its visible turn's position; before remote sync, offline queries cap old caches at 200 rows per source. The automatic subagent navigator requests only spawn/continuation rows and excludes tool outputs, so it cannot inadvertently materialize the full tool history behind the paged transcript. Explicit resource/detail surfaces retain their full-history reads.
+`use-run-history.ts` owns desktop window data and metadata. Paging and refreshes serialize per run; clearing or forgetting a view invalidates late responses. Scrolling away from the tail pauses `following` and freezes the query's upper edge while keeping the current live reply and active turn mounted. `historical` marks only an explicitly paged window ending before the live conversation; a frozen refresh preserves that distinction even when it reports newer rows. Both paused following and historical navigation expose Jump to latest. `use-transcript-scroll.ts` restores a stable visible row's position after page replacement, and explicit latest requests land at the tail. Rows use event identities rather than page-local indices for keys. Sending a continuation returns to latest. The automatic subagent navigator requests only spawn/continuation rows and excludes tool outputs, so it cannot inadvertently materialize the full tool history behind the paged transcript. Explicit resource/detail surfaces retain their full-history reads.
 _Avoid_: growing arrays across every visited page; applying an older live response over a newly selected window; following live streams in a historical window; scrolling to the end after prepending; treating a turn-count limit as a byte budget.
 
-Native iOS opts into `profile: mobile` plus `conversationWindow: true`. It uses the same prompt-block boundaries (20 initially, 60 maximum) with up to 400 preview rows/about 2 MB. The latest prompt and newest visible dialogue take priority over older dialogue and tool activity. An optional `activity` descriptor identifies omitted messages/tools and a frozen start/end. The detail reader opens above the iOS transcript and pages that range through ordinary mobile row pages using the additive `range` option. Calls without these options, including React Native, retain their previous behavior.
+Native iOS opts into `profile: mobile` plus `conversationWindow: true`. It uses the same prompt-block boundaries (20 initially, 60 maximum) with up to 400 preview rows/about 2 MB. The latest prompt and newest visible dialogue take priority over older dialogue and tool activity. An optional `activity` descriptor identifies omitted messages/tools and a frozen start/end. The detail reader opens above the iOS transcript and pages that range through ordinary mobile row pages using the additive `range` option.
 
 **history and viewport ownership**:
-Inventory 94 + 95 + 56 follows [Transcript history lifecycle](docs/design/transcript-history-lifecycle.md). `@mains/contracts/transcript-history` owns confirmed window bounds, following/historical distinctions, failed-direction retry and one ordered request queue per transcript. Only adjacent waiting refreshes coalesce; navigation is a barrier. Forget, eviction, backend change and transport/view disposal retire native continuations before they can republish. `@mains/contracts/transcript-viewport` owns scroll intent and page/anchor leases; late cleanup cannot unlock a replacement view. Latest follows only after confirmation. DOM/native measurement and mobile transactional SQLite writes stay in their adapters.
+Inventory 94 + 95 + 56 follows [Transcript history lifecycle](docs/design/transcript-history-lifecycle.md). On desktop, `@mains/contracts/transcript-history` owns confirmed window bounds, following/historical distinctions, failed-direction retry and one ordered request queue per transcript. Adjacent waiting refreshes coalesce, and navigation is a barrier. Forget, eviction, backend change and transport or view disposal retire outstanding requests. `@mains/contracts/transcript-viewport` owns scroll intent and page and anchor leases. Latest follows only after confirmation. The iPhone app owns its transcript window and saved SQLite history in Swift.
 
 **transcript viewport and tool payloads**:
 `TranscriptList` renders every loaded transcript row at its natural height and keeps its body mounted while scrolling. Stable row identities support history anchoring and the turn rail; there are no viewport placeholders, estimated heights or scroll-time row mounting. One list-level resize observer keeps tail following informed of content size changes. Inactive transcript tabs unmount their bodies. A four-view cache retains only scroll offsets and bounded accordion values (512 interaction values per view); it holds no events, DOM nodes, media or tool payloads. Tool groups and closed detail bodies unmount; individual detail bodies retain the 200ms closing animation first. Prompt block paging still bounds the data itself.

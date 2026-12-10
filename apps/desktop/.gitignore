@@ -32,12 +32,9 @@ Thumbs.db
 *.swp
 *.swo
 *~
+
+# Local documentation
 /docs*
-!/docs/
-/docs/*
-!/docs/design/
-/docs/design/*
-!/docs/design/*.md
 
 # Coverage
 coverage/

@@ -2,13 +2,13 @@
 
 ## Supported Versions
 
-Mains Desktop updates itself from the latest GitHub release. Security fixes ship in that release and in the Mains Server package built from the same version. An iPhone build is supported while it pairs with one of those backends. The production Bridge hub is supported at its current deployment.
+Mains Desktop updates itself from the latest GitHub release. Security fixes ship in that release and in the Mains Server package built from the same version. The native iPhone app is supported when paired with one of those backends. The production Bridge hub is supported at its current deployment.
 
 | Version | Supported |
 |---------|-----------|
 | Latest Mains Desktop release | Yes |
 | Mains Server package from that same release | Yes |
-| iPhone apps paired with a supported backend | Yes |
+| Native iPhone app paired with a supported backend | Yes |
 | Bridge hub (`https://bridge.mains.dev`) | Yes |
 | Older desktop and server releases, including 0.2.x | No |
 | Windows desktop beta | No |

@@ -5,21 +5,17 @@ and Xcode 26+ with Swift 6. Controls and the composer use native Liquid Glass;
 the system Reduce Transparency preference retains an opaque accessible surface.
 The native app supports on-device microphone dictation and GPT Live. The Xcode
 project pins WebRTC 157.0.0 and bundles its license.
-The portable MainsCore package remains dependency-free. Math messages use the bundled KaTeX
-0.18.7 assets already used by the Expo app, inside an offline WebKit surface.
-`apps/mobile` remains the separate Expo/React Native app for iOS and Android.
+The portable MainsCore package remains dependency-free. Math messages use the
+bundled KaTeX 0.18.7 assets inside an offline WebKit surface.
 
 ## Run
 
 Open `Mains.xcodeproj`, select the **Mains** scheme and an iPhone simulator or
-connected iPhone, and Run. The checked-in development team matches the existing
-mobile configuration; choose your own team if necessary.
+connected iPhone, and Run. Choose your own development team if necessary.
 
-Debug installs as `dev.mains.ios.dev`, named **Mains Native**, alongside the
-existing app. Release installs as `dev.mains.mobile`, named **Mains**, and continues
-the existing Expo app's App Store Connect/TestFlight record (`6808557372`). A
-Release update replaces the Expo installation. Native storage does not import
-Expo credentials, cache or drafts; testers must pair with the computer again.
+Debug installs as `dev.mains.ios.dev`, named **Mains Native**. Release installs
+as `dev.mains.mobile`, named **Mains**, and uses the App Store Connect and
+TestFlight record `6808557372`.
 
 In Mains on the computer, create a pairing code in device settings. Scan its QR
 code in this app, or paste the complete `mains://pair#…` link. The in-app scanner
@@ -229,8 +225,7 @@ for project regeneration as well as Fastlane.
 Before the first upload:
 
 1. Use the existing app `dev.mains.mobile` in App Store Connect (Apple ID
-   `6808557372`) for Developer team `Y4MVJ7JSH6`. Do not create a new app record:
-   native Release continues the previous Expo app. The Developer membership and
+   `6808557372`) for Developer team `Y4MVJ7JSH6`. The Developer membership and
    required Apple agreements must be active.
 2. Create an App Store Connect **Team API key** with **App Manager** access.
    Put its key ID, issuer ID and an absolute path to the downloaded `.p8` into
@@ -243,7 +238,7 @@ Before the first upload:
    or create a **Mains Native App Store** provisioning profile backed by a local
    signing identity. Archive uses automatic signing; export explicitly uses
    this profile and the local Apple Distribution certificate, avoiding a
-   dependency on cloud-managed signing permissions. Expo's profiles are separate.
+   dependency on cloud-managed signing permissions.
    During export, macOS may ask for your login Keychain password so Apple's
    `codesign` can use the Distribution private key. Enter it in the local macOS
    dialog; the command waits until you grant access.
@@ -492,7 +487,7 @@ underlying tooling.
   Paired discovery limits optional artwork and avoids sending both icon sizes;
   skills use the desktop Sparkles icon by default; commands use Slash, and plugins
   without usable artwork use Box. The same defaults appear in inline mentions.
-- In-conversation decision cards match the React Native flows: allow/deny (including
+- In-conversation decision cards support allow/deny (including
   Codex's explicit Allow for this run), option/custom/secret question answers,
   flat MCP schema forms with defaults and field validation, HTTP(S) URL elicitation,
   and step-by-step Codex async answers/dismissal. Request incarnation tokens, expiry,
@@ -507,8 +502,9 @@ underlying tooling.
   expandable list. Selecting a file opens a native diff page with numbered,
   wrapped rows and word emphasis. Previous/Next keeps only one bounded page;
   stored patches are read through `runs:readHistoryContent` (`turn-diff`) on demand,
-  never loaded into the snapshot cache. Historical cutoffs, unavailable/truncated
-  changes and undone changes follow Expo. `runs:diffUpdated` refreshes the summary.
+  never loaded into the snapshot cache. The summary preserves historical cutoffs
+  and indicates unavailable, truncated and undone changes. `runs:diffUpdated`
+  refreshes the summary.
   Diff reads are fenced by computer ownership, connection and conversation;
   returning preserves the transcript position. Demo's **Try file changes** replays
   a prepared patch; **Explore Mains** also includes modified, paged added,
@@ -905,8 +901,8 @@ Use a dedicated simulator
 
 ## Source layout
 
-The native demo resource is generated from the sanitized Expo fixture, with the
-native model/provider catalogue applied. Regenerate or verify it from apps/ios:
+The native demo uses a sanitized snapshot with the native model and provider
+catalogue applied. Regenerate or verify the bundled fixture from `apps/ios`.
 
 ```sh
 node scripts/sync-demo.mjs

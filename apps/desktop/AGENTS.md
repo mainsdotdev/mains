@@ -76,7 +76,7 @@ Tests require `better-sqlite3` to be rebuilt against the local Node ABI — the 
 
 ## Architecture Overview
 
-Mains is an Electron 45 desktop app (React 19 renderer, SQLite + Drizzle ORM). CommonJS package with ESM Vite configs (`.mjs`). **macOS** (Apple Silicon and Intel), with a **Windows x64 beta target** verified by native Windows CI and installed-app smoke in Parallels; interactive beta acceptance remains pending. Lens, Dock icon customization and file-handler discovery remain macOS-only. Workspace Open With supports macOS apps and Windows File Explorer, PowerShell and detected editors. Windows 11 22H2+ translucent sidebars use native Acrylic with Window Controls Overlay. Windows uses PowerShell and manual installer upgrades; see `docs/design/windows-x64-beta.md` for build and acceptance checks. Linux desktop is not supported.
+Mains is an Electron 45 desktop app (React 19 renderer, SQLite + Drizzle ORM). CommonJS package with ESM Vite configs (`.mjs`). Tagged releases ship on **macOS** (Apple Silicon and Intel). **Windows x64** is a beta target with a manual build workflow and a package smoke test. Lens, Dock icon customization and file-handler discovery remain macOS-only. Workspace Open With supports macOS apps and Windows File Explorer, PowerShell and detected editors. Windows 11 22H2+ translucent sidebars use native Acrylic with Window Controls Overlay. Windows uses PowerShell and manual installer upgrades. [Windows beta build and acceptance](docs/design/windows-x64-beta.md)
 
 ### Process Boundaries
 
@@ -98,7 +98,7 @@ Mains is an Electron 45 desktop app (React 19 renderer, SQLite + Drizzle ORM). C
 **Renderer** (`src/renderer/`)
 - React app with Redux Toolkit, React Router (HashRouter), `@/` alias → `src/renderer/`
 - Routes: `/` (default route), `/code[/:workspaceId]` (unified agent workspace — all providers), `/settings` (including Mains Connect remote control), `/plugins`, `/pulse`, `/bridge` (account sync), `/tasks` (issue + pull-request inbox). Legacy `/relay` redirects to Settings › Mains Connect.
-- `/code` hosts every agent provider; which provider it drives comes from the active space's `providerId` column (`claude_code`, `copilot_cli`, `codex`, `cursor`) — switching space via the space picker switches the provider. There are no per-provider routes.
+- `/code` hosts every agent provider. The space picker switches the active space and its `providerId`. [Provider IDs](../../packages/contracts/src/provider-ids.ts)
 - The space's `mode` column (`developer`, `work`, `chat` — see `@mains/contracts/modes`) selects the UI shape via `src/renderer/lib/mode-config.ts` (`MODE_CONFIGS`, read through `useModeConfig`). This includes the `/` redirect and capability flags such as `showGitActions`, `showSources`, `showDeliverables`, and `showTerminal`. Developer shows workspace tools and run sources. Work shows sources and deliverables. Chat keeps a read-only conversation surface. The Running servers list is available across the app and opens the owning terminal in Code. The agent-side half of a mode is the **mode harness** (`src/shared/mode-harness.ts`, see Provider Adapters).
 - Route table lives in `src/renderer/components/layout/main/main-routes.tsx`; page components in `src/renderer/routes/`
 
@@ -114,7 +114,7 @@ The IPC layer is transport-agnostic so the same handlers can serve a local rende
 - `event-bus.ts` — the single outbound path for main → client events (`emit`), Electron-free. Sinks: `browser-window-sink.ts` (local renderer) and `websocket-sink.ts` (remote clients).
 - `ws-server.ts` / `ws-server-host.ts` / `ws-auth.ts` — WebSocket router + in-process host + token auth; wire format in `@mains/contracts/ws-protocol`.
 
-See `docs/design/remote-backend.md` for the full design.
+See the [remote access lifecycle](docs/design/remote-access-lifecycle.md) for host exposure and browser login. The [pairing and authentication lifecycle](docs/design/pairing-auth-lifecycle.md) covers device credentials.
 
 ### Module Architecture (`../../packages/backend/src/modules/`)
 
@@ -180,7 +180,7 @@ Conventions:
 Core tables:
 - `accounts` — User profiles (display name, email, bio, avatar)
 - `appSettings` — App-level config (activeSpaceId, enableWorktrees, seedVersion)
-- `providers` — Agent runtimes; ids come from `@mains/contracts/provider-ids` (`copilot_cli`, `claude_code`, `codex`, `cursor`)
+- `providers` — Agent runtimes keyed by the canonical IDs from `@mains/contracts/provider-ids`
 - `projects` — Groups workspaces by shared remote origin (rootPath, workspacesPath, defaultBranch, scripts)
 - `projectResources` — Pivot linking projects to `connectionResources` (owned by the `projects` aggregate)
 - `workspaces` — Local repos with status tracking (backlog → todo → in_progress → in_review → done → canceled → duplicate)
@@ -190,7 +190,7 @@ Core tables:
 - `issueStatusMappings` / `syncCursors` — owned by `sync`: the user's provider-state → status overrides, and each incremental fetcher's last sync per resource
 - `signals` — Lightweight notification/event records surfaced in the UI
 - `connections` / `connectionTokens` / `connectionResources` / `connectionStates` — External service connections, encrypted token blobs, linked resources, integration state
-- `spaces` — User-defined UI/prompt configurations; `providerId` (agent engine) and `mode` (developer/work/chat) drive `/code`. Which modes a provider offers lives in `PROVIDER_MODES` (`@mains/contracts/modes`) — claude and codex drive all three, copilot and cursor are developer-only for now
+- `spaces` — User-defined UI/prompt configurations. `providerId` and `mode` drive `/code`. Claude Code and Codex support all three modes. Copilot CLI, Cursor, OpenCode and Antigravity support Code (`developer`). [Provider mode contract](../../packages/contracts/src/modes.ts)
 - `runs` / `runTurns` / `runContext` / `runArtifacts` — Agent run flow with session resumption via `sessionId` and turn tracking
 - `runTurnChanges` — What each turn did to the working tree: the turn's patch (binary hunks included), per-file stats, and `undoneAt`
 - `toolCalls` — Tool invocation tracking with nested calls (`parentToolCallId`). There is no `tools` table — the registry is in-code.
@@ -247,7 +247,7 @@ Core tables:
 - `findByRemoteOrigin`, `findOrCreate`, archive, `listBranchNames`, and the cross-aggregate `projects:listIssues` (project → resources → entities, orchestrated at the service layer)
 
 **Provider Adapters** (`../../packages/backend/src/modules/providers/adapters/`)
-- Unified `WorkRunAdapter` interface fronting four agent SDKs; typed events (log, tool_call, command, artifact, status, plan_update); optional `archiveSession` / `unarchiveSession` for providers with persisted server-side sessions (only the Codex driver implements them)
+- `WorkRunAdapter` gives provider SDKs and CLI drivers a common execution interface and typed events (`log`, `tool_call`, `command`, `artifact`, `status`, `plan_update`). Providers can implement `archiveSession` and `unarchiveSession` for persisted native sessions.
 - `adapter.factory.ts` — creates the correct driver by provider id
 - `claude.driver.ts` — Claude Code via `@anthropic-ai/claude-agent-sdk`
 - `copilot.driver.ts` — GitHub Copilot CLI via `@github/copilot-sdk`
@@ -257,6 +257,7 @@ Core tables:
 - `codex-realtime.ts` — experimental native voice through `thread/realtime/start|stop`, v3 WebRTC and app-server authentication. Voice can open a new conversation: the dedicated `runs:createRealtimeConversation` seam validates and stores an idle run without a prompt, then voice preparation starts and persists an empty native thread, or resumes an existing one. The coordinator keeps voice ownership across server-created work turns; each delegation gets a fresh `RunSession` with existing approval/tool routing. Voice preparation never starts a text turn or changes a tracked goal. The first completed user speech supplies the empty conversation's goal.
 - `voice-task-coordinator.ts` (runs module) — live voice delegates substantial work to separate visible chats through session-scoped `mains_voice` MCP tools (start/list/read/wait/send/stop/end). Existing run services execute workers with inherited workspace, settings and permissions. Task links and prompt attribution use existing artifact/context metadata; no migration. Same-task follow-ups steer running work or continue idle work. Status notifications use the native v3 `session.context.append` format (UTF-8 chunks of at most 500 bytes) for quiet context or spoken verified results; closing voice removes its listener/timers/bridge and leaves workers running. `voice-task-card.tsx` opens the actual worker chat; scoped `runs:updated` notifications add background-created workspace tabs without stealing selection. Only the session-local coordination bridge is pre-approved; workers and other MCP tools retain their own permission policies.
 - `cursor.driver.ts` — Cursor agent via `@cursor/sdk`
+- `opencode/opencode.driver.ts` and `antigravity/antigravity.driver.ts` — OpenCode and Antigravity CLI drivers
 - `fake.driver.ts` — in-memory driver used by tests
 - `work-run-core.ts` — shared run loop / event plumbing used by every driver
 - `adapter.shared.ts` — common helpers used by every driver
@@ -283,7 +284,7 @@ Core tables:
 - `tailscale` — wraps the `tailscale` CLI (`tailscale serve`) to expose an HTTPS MagicDNS URL; no DB tables
 - `ssh` — local `ssh` client forwards a loopback port to a remote `mains serve`, so the renderer connects to `ws://127.0.0.1:<port>` with all traffic tunneled
 - `remoteBackends` — pairing tokens encrypted at rest via Electron `safeStorage`, stored under userData (never in renderer localStorage)
-- Renderer state lives in `backendsSlice`; design notes in `docs/design/remote-backend.md`
+- Renderer state lives in `backendsSlice`. [Backend switching lifecycle](docs/design/backend-switch-lifecycle.md)
 
 **Terminal Module** (`../../packages/backend/src/modules/terminal/`)
 - Pseudoterminal emulation via `node-pty`
@@ -399,7 +400,7 @@ Core tables:
 
 ### Provider Variants (renderer)
 
-The four agent UIs share the single `/code` route and are distinguished by a **provider variant** — `claude | copilot | codex | cursor` (distinct from the DB `ProviderId`: `claude_code`, `copilot_cli`, `codex`, `cursor`). The active variant comes from the active space's `providerId` via `useSpaceProviderVariant`, not from the pathname.
+The `/code` route uses a renderer **provider variant**. `useSpaceProviderVariant` maps the active space's database `ProviderId` to its renderer variant. [Provider variants](src/renderer/lib/provider-variants.ts)
 
 `src/renderer/lib/provider-variants.ts` is the single **variant descriptor** table: each variant's `providerId`, icon/accent classes, and capability facts (`permissionKey`, `permissionDefault`, `effortKey`, `thinkingCoupledToEffort`, `fastMode`, `authLoginCommand`, `supportsUltracode` / `supportsPlanMode` / `supportsGoalMode` / `supportsSkills`, plus `/code` wiring like `planExit`, `enableForkRun`, `enableSuggestions`). Read fields from `getProviderVariant(variant)` — never branch with an inline `variant === "..."` ternary or re-declare the union.
 
@@ -435,7 +436,7 @@ iconutil -c icns icon.iconset -o icon.icns
 
 ### Input Toolbar (`src/renderer/features/workspace/components/input-toolbar.tsx`)
 
-- Shared toolbar across all four variants (`claude | copilot | codex | cursor`), feature-gated through the variant descriptor rather than inline branching
+- The toolbar reads provider capabilities from the shared variant descriptor
 - **Permission modes**: `default`, `acceptEdits`, `plan`, `bypassPermissions`, `dontAsk`, `auto` — each has a distinct icon and color (`bypassPermissions` uses yellow); rendered by `permission-mode-dropdown.tsx`
 - **Effort levels**: per-model identifiers come from `modelEffortLevelsByDisplayName`; display `xhigh` as "Extra High". Codex accepts the app-server's `model/list` values (including `ultra` and future identifiers) unchanged through conversation settings, paired-device settings and Pulse; validate their type, not a static allowlist. `EFFORT_LEVELS` only ranks known defaults and validates other providers.
 - **Speed**: boolean Fast toggle for most providers. Codex exposes Standard plus the selected model's advertised `serviceTiers` (including Fast/Ultrafast) in desktop, floating and compact composers. Standard explicitly sends `default`; legacy `priority` maps to `fast` when advertised. Unsupported tiers are corrected only after a settled catalog fetch, with automatic provenance so new-chat defaults are preserved.
