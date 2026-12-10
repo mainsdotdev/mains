@@ -134,6 +134,7 @@ export interface CommandInfo {
 
 export interface SkillInfo {
   name: string;
+  pluginId?: string | null;
   description?: string;
   argumentHint?: string;
   userInvokable?: boolean;

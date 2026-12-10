@@ -1385,9 +1385,6 @@ describe("MCP App display modes", () => {
         sessionId: "app-session",
         presentation: "page",
         app: { ...app, originCallId: undefined },
-        unsupportedTools: {
-          _dotcom_zero: "Live sync does not support this host",
-        },
         input: {},
         title: "tldraw",
       }),
@@ -1418,10 +1415,6 @@ describe("MCP App display modes", () => {
     await bridge.onopenlink?.({ url: "https://www.tldraw.com/" });
     expect(mocks.openExternal).toHaveBeenCalledWith("https://www.tldraw.com/");
     expect(mocks.openUrl).not.toHaveBeenCalled();
-    expect(await bridge.oncalltool?.({ name: "_dotcom_zero" })).toEqual({
-      isError: true,
-      content: [{ type: "text", text: "Live sync does not support this host" }],
-    });
     expect(mocks.callTool).toHaveBeenCalledTimes(1);
   });
 });

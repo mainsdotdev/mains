@@ -3,7 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { markdownComponents } from "@/components/markdown-components";
 import { Button, Checkbox, Text } from "@/components/ui";
-import { Globe } from "@/components/ui/icons/space";
+import { AtlasTool } from "@/components/ui/icons";
 import { atlasBlocksPreview, atlasToolResult } from "../../lib/atlas-tool-content";
 import { useToolExpansion } from "../../lib/transcript-view-state";
 import { TOOL_ROW_TEXT, ToolCollapse, ToolHeader, ToolOutputBody, toPresentTense, useToolStatus } from "./_shared";
@@ -15,9 +15,9 @@ interface AtlasPageDisplayProps {
 }
 
 const OPERATIONS = {
-  read: { label: "Read Atlas page", result: "Page read", failed: "Could not read page", icon: <Globe className="size-4" /> },
-  update: { label: "Updated Atlas page", result: "Page saved", failed: "Page update failed", icon: <Globe className="size-4" /> },
-  create: { label: "Created Atlas page", result: "Page created", failed: "Page creation failed", icon: <Globe className="size-4" /> },
+  read: { label: "Read Atlas page", result: "Page read", failed: "Could not read page", icon: <AtlasTool action="read" className="size-4" /> },
+  update: { label: "Updated Atlas page", result: "Page saved", failed: "Page update failed", icon: <AtlasTool action="update" className="size-4" /> },
+  create: { label: "Created Atlas page", result: "Page created", failed: "Page creation failed", icon: <AtlasTool action="create" className="size-4" /> },
 };
 type Operation = keyof typeof OPERATIONS;
 

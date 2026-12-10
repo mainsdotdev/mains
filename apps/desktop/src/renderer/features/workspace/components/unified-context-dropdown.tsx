@@ -107,7 +107,8 @@ const ADD_DIRECTORY_COMMAND: CommandInfo = {
 function bucketSkill(skill: SkillInfo): "plugins" | "mac_apps" | "skills" | null {
   if (skill.userInvokable === false) return null;
   const sc = (skill.scope || "").toLowerCase();
-  if (sc === "plugin") return "plugins";
+  if (sc === "plugin") return skill.path ? null : "plugins";
+  if (skill.pluginId) return null;
   if (sc === "mac" || sc === "mac_app" || sc === "computer") return "mac_apps";
   return "skills";
 }

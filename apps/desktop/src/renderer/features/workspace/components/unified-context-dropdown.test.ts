@@ -69,6 +69,44 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
 });
 
+describe("UnifiedContextDropdown skill suggestions", () => {
+  it("shows the installed plugin and standalone skill while hiding the plugin's skill", async () => {
+    const pluginId = "meetings@marketplace";
+    const plugin: SkillInfo = {
+      name: "meetings",
+      displayName: "Meetings",
+      pluginId,
+      scope: "plugin",
+      mentionPath: `plugin://${pluginId}`,
+    };
+    const pluginSkill: SkillInfo = {
+      name: "meetings:search",
+      displayName: "Search meetings",
+      pluginId,
+      scope: "user",
+      path: "/plugins/meetings/skills/search/SKILL.md",
+    };
+    const pluginScopedSkill: SkillInfo = {
+      name: "meetings:review",
+      displayName: "Review meetings",
+      scope: "plugin",
+      path: "/plugins/meetings/skills/review/SKILL.md",
+    };
+    const standaloneSkill: SkillInfo = { name: "meeting-agenda", displayName: "Meeting agenda", pluginId: null, scope: "user" };
+    const { onSelectSkill } = renderDropdown({
+      filterText: "meeting",
+      workspacePath: "",
+      skills: [pluginSkill, pluginScopedSkill, plugin, standaloneSkill],
+    });
+
+    expect(screen.getByText("Meeting agenda")).toBeTruthy();
+    expect(screen.queryByText("Search meetings")).toBeNull();
+    expect(screen.queryByText("Review meetings")).toBeNull();
+    await userEvent.setup().click(screen.getByRole("menuitem", { name: /Meetings.*Plugin/ }));
+    expect(onSelectSkill).toHaveBeenCalledExactlyOnceWith(plugin);
+  });
+});
+
 describe("UnifiedContextDropdown Mac app mentions", () => {
   it("offers installed apps with a Computer use badge for Codex and selects their context", async () => {
     getMentionableApps.mockReturnValue({

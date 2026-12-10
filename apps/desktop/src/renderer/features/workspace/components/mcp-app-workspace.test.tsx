@@ -16,6 +16,8 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); });
 describe("tool-originated app launch notices", () => {
   it.each([
     { name: "Notion", tool: "notion.notion-page-panel", linkId: "account-1", action: "Open in browser" },
+    { name: "Figma", tool: "figma.open_canvas", linkId: "account-1", action: "Open in browser" },
+    { name: "tldraw", tool: "tldraw.tldraw_home", linkId: "account-1", action: "Open in browser" },
     { name: "Canva", tool: "canva.openai-home", linkId: "synthetic_link::canva", action: "Reconnect Canva" },
   ])("prevents $name from loading an unavailable iframe", ({ action, ...metadata }) => {
     mocks.app = { ...metadata, id: metadata.name, server: "codex_apps", resourceUri: "ui://app",

@@ -95,8 +95,6 @@ interface McpAppDisplayProps {
   isActive?: boolean;
   registerBeforeSuspend?: (callback: () => Promise<void>) => () => void;
   onRequestClose?: () => Promise<void>;
-  /** Host compatibility failures that apps can handle through their own fallback. */
-  unsupportedTools?: Readonly<Record<string, string>>;
   app: McpAppToolMetadata;
   input: Record<string, unknown> | null;
   output?: unknown;
@@ -257,7 +255,6 @@ function McpAppRuntime({
   isActive = true,
   registerBeforeSuspend,
   onRequestClose,
-  unsupportedTools,
   app,
   input,
   output,
@@ -317,7 +314,6 @@ function McpAppRuntime({
     onModelContextChange,
     modelContext,
     onRequestClose,
-    unsupportedTools,
   });
   const browserOpenRef = useRef(openBrowserUrl);
   const displayModeChangeRef = useRef(onDisplayModeChange);
@@ -330,7 +326,6 @@ function McpAppRuntime({
       onModelContextChange,
       modelContext,
       onRequestClose,
-      unsupportedTools,
     };
     if (onModelContextChange) latestContextRef.current = modelContext ?? null;
     browserOpenRef.current = openBrowserUrl;
@@ -343,7 +338,6 @@ function McpAppRuntime({
     onModelContextChange,
     modelContext,
     onRequestClose,
-    unsupportedTools,
     openBrowserUrl,
     onDisplayModeChange,
   ]);
@@ -502,15 +496,6 @@ function McpAppRuntime({
       meta?: Record<string, unknown>,
     ): Promise<CallToolResult> => {
       lifecycle.assertActive();
-      const unsupportedTools = conversationRef.current.unsupportedTools;
-      const unsupported =
-        unsupportedTools?.[tool] ??
-        unsupportedTools?.[tool.split(".").at(-1) ?? ""];
-      if (unsupported)
-        return {
-          isError: true,
-          content: [{ type: "text", text: unsupported }],
-        };
       const sequence = ++toolCallSequence;
       const response = (await window.api.mcpApps.callTool({
         runId: resourceRunId ?? conversationRef.current.runId,

@@ -24,6 +24,7 @@ vi.mock("@/features/workspace/components/tools/mcp-app-display", () => ({ McpApp
   useEffect(() => { mocks.mounts++; }, []);
   return <iframe title="test canvas" />;
 } }));
+vi.mock("@/features/workspace/components/mcp-app-unavailable", () => ({ McpAppUnavailable: () => null }));
 import { McpAppPanelProvider, useMcpAppPanel, useMcpAppInstances, McpAppInstanceProvider } from "./use-mcp-app-panel";
 import { McpAppWorkspace } from "@/features/workspace/components/mcp-app-workspace";
 import workspaceReducer, { setComposerContextKey, setSelectedCollectionId, setMcpAppRunId, activateWorkspaceView } from "@/lib/redux/slices/workspaceSlice";
@@ -166,6 +167,8 @@ describe("shared MCP App panel", () => {
 
   it.each([
     { tool: "notion.notion-page-view", linkId: "account-1" },
+    { tool: "figma.open_canvas", linkId: "account-1" },
+    { tool: "tldraw.tldraw_home", linkId: "account-1" },
     { tool: "canva.openai-home", linkId: "synthetic_link::canva" },
   ])("routes a direct $tool launch to its local notice without contacting the MCP server", async (metadata) => {
     const blocked = { ...app, ...metadata, id: metadata.tool };
@@ -174,6 +177,7 @@ describe("shared MCP App panel", () => {
     expect(h.pathname).toBe(mcpAppPath(blocked));
     expect(mocks.openExtension).not.toHaveBeenCalled();
     expect(document.querySelector("iframe")).toBeNull();
+    act(() => vi.advanceTimersByTime(800));
     expect(toastStore.toasts).toHaveLength(0);
   });
   it("keeps a newly opened app session alive during StrictMode effect replay", async () => {
@@ -212,45 +216,25 @@ describe("shared MCP App panel", () => {
     expect(h.state.getState().workspace.activeTab).toBe("new-run");
     expect(mocks.sends).not.toHaveBeenCalled();
   });
-  it.each(["figma.open_canvas", "tldraw.open_canvas"])("hides floating chat for %s without disabling the normal conversation", async (tool) => {
-    const unsupported = { ...app, id: tool, tool };
-    mocks.openExtension.mockResolvedValue({ success: true, data: { sessionId: "session-1", app: unsupported, output: { content: [] } } });
+  it.each(["figma.open_canvas", "tldraw.tldraw_home"])("keeps the conversation available when a tool opens %s", (tool) => {
+    const unsupported = { ...app, id: tool, tool, resourceUri: `ui://${tool}` };
     const h = harness();
-    await act(async () => h.result.current.openGlobal(unsupported));
-    const target = scope(); const ownerKey = composerOwnerKey(target, null);
+    const target = scope(); const ownerKey = composerOwnerKey(target, "run-1");
     act(() => {
       h.state.dispatch(setComposerContextKey(ownerKey));
-      h.result.current.registerConversation({ scope: target, ownerKey, send: mocks.sends });
+      h.result.current.registerConversation({ scope: target, ownerKey, runId: "run-1", send: mocks.sends });
+      h.result.current.openTool({ runId: "run-1", app: unsupported, title: tool, output: { structuredContent: {} } });
     });
+    expect(h.result.current.isOpen).toBe(true);
     expect(h.result.current.isExpanded).toBe(false);
     expect(h.result.current.chatVisible).toBe(false);
-    expect(toastStore.toasts).toHaveLength(0);
+    expect(h.result.current.ownerKey).toBe(ownerKey);
+    expect(document.querySelector("iframe")).toBeNull();
     act(() => vi.advanceTimersByTime(800));
-    expect(toastStore.toasts).toHaveLength(1);
-    expect(toastStore.toasts[0].duration).toBe(Infinity);
-    act(() => { h.result.current.setChatVisible(true); h.result.current.newChat(); });
-    expect(h.result.current.chatVisible).toBe(false);
-    expect(mocks.sends).not.toHaveBeenCalled();
-    act(() => toastStore.dismiss(toastStore.toasts[0].id));
-    expect(toastStore.toasts).toHaveLength(0);
-    act(() => h.result.current.toggleExpanded());
-    expect(h.result.current.isOpen).toBe(true);
+    act(() => { h.result.current.setChatVisible(true); h.result.current.toggleExpanded(); });
+    expect(h.result.current.isExpanded).toBe(true);
     expect(h.result.current.chatVisible).toBe(false);
     expect(toastStore.toasts).toHaveLength(0);
-  });
-  it("cleans up a loading compatibility toast when its route is left", () => {
-    // The inventory fixture uses the same full identity for both presentations.
-    const oldTool = app.tool;
-    app.tool = "figma.open_canvas";
-    try {
-      const h = harness(mcpAppPath(app));
-      act(() => vi.advanceTimersByTime(800));
-      expect(toastStore.toasts).toHaveLength(1);
-      act(() => h.navigate("/plugins"));
-      expect(toastStore.toasts[0].dismissing).toBe(true);
-      act(() => vi.advanceTimersByTime(200));
-      expect(toastStore.toasts).toHaveLength(0);
-    } finally { app.tool = oldTool; }
   });
   it("keeps the iframe and session through docking, expansion, close and reopening", async () => {
     const h = harness(); await openDraft(h);

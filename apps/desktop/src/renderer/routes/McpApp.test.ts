@@ -26,14 +26,29 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 describe("MCP App deep links", () => {
-  it("shows Notion's browser fallback immediately without starting an app session", () => {
-    mocks.entries = [{ ...entry("notion"), tool: "notion.notion-page-view", name: "Notion", linkId: "account-1" }];
-    render(tree("notion"));
-    expect(screen.getByRole("status").textContent).toContain("not supported in Mains");
+  it.each([
+    { name: "Notion", tool: "notion.notion-page-view", url: "https://app.notion.com/" },
+    { name: "Figma", tool: "figma.open_canvas", url: "https://www.figma.com/" },
+    { name: "tldraw", tool: "tldraw.tldraw_home", url: "https://www.tldraw.com/" },
+  ])("shows $name's logo and browser fallback without starting an app session", ({ name, tool, url }) => {
+    mocks.entries = [{ ...entry(tool), tool, name, linkId: "account-1" }];
+    render(tree(tool));
+    const heading = screen.getByRole("heading", { name });
+    expect(heading.firstElementChild?.matches('svg.size-12[aria-hidden="true"]')).toBe(true);
+    expect(heading.querySelector('svg[fill="currentColor"], svg[stroke="currentColor"], path[fill="currentColor"]')).not.toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("in Mains");
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(mocks.openGlobal).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Open in browser" }));
-    expect(mocks.openExternal).toHaveBeenCalledExactlyOnceWith("https://app.notion.com/");
+    expect(mocks.openExternal).toHaveBeenCalledExactlyOnceWith(url);
+  });
+  it("tints a catalog logo inside the app heading", () => {
+    mocks.entries = [{ ...entry("tldraw"), name: "tldraw", tool: "tldraw.tldraw_home",
+      icons: [{ src: "https://example.com/tldraw.svg" }] }];
+    render(tree("tldraw"));
+    const heading = screen.getByRole("heading", { name: "tldraw" });
+    expect(heading.querySelector("img")).not.toBeNull();
+    expect(heading.querySelector("feFlood")?.getAttribute("flood-color")).toBe("currentColor");
   });
   it("routes an unlinked Canva account to its own provider and plugin setup", () => {
     mocks.entries = [{ ...entry("canva"), tool: "canva.openai-home", name: "Canva",
@@ -73,17 +88,9 @@ describe("MCP App deep links", () => {
     mocks.error = "Connection failed";
     page.rerender(tree("canvas"));
     expect(screen.getByRole("alert").textContent).toBe("Connection failed");
-    expect(screen.queryByRole("note", { name: "App compatibility" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(mocks.openGlobal).toHaveBeenCalledTimes(2);
     expect(mocks.openGlobal).toHaveBeenLastCalledWith(mocks.entries[0]);
-  });
-  it("leaves compatibility notifications to the shared host, including when opening fails", () => {
-    mocks.entries = [{ ...entry("figma"), tool: "figma.open_canvas", name: "Figma" }];
-    mocks.error = "Connection could not be validated";
-    render(tree("figma"));
-    expect(screen.queryByRole("note", { name: "App compatibility" })).toBeNull();
-    expect(screen.getByRole("alert").textContent).toBe("Connection could not be validated");
   });
   it("keeps the launch across inventory metadata refreshes", async () => {
     const page = render(tree("canvas"));

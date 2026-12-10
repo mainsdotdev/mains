@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import fuzzysort from "fuzzysort";
 import { Branch, Check, Close, Plus, Refresh } from "@/components/ui/icons";
 import { Alert, Input, Text, toast } from "@/components/ui";
+import SearchBar from "@/components/layout/sidebar/search-bar";
 import {
   useCreateWorkspaceBranchMutation,
   useGetWorkspaceQuery,
@@ -46,6 +48,19 @@ export function BranchSection({ panel }: { panel: GitActionsPanel }) {
   const { data: branchNames, isFetching: branchesFetching } =
     useListProjectBranchesQuery(projectId!, { skip: !projectId || !isOpen });
   const branches = branchNames ?? [];
+
+  /** Filter over the branch list; best match first, so Enter takes it. */
+  const [branchQuery, setBranchQuery] = useState("");
+  const query = branchQuery.trim();
+  const visibleBranches = query
+    ? fuzzysort.go(query, branches, { threshold: 0.5 }).map((result) => result.target)
+    : branches;
+  const branchListRef = useRef<HTMLDivElement>(null);
+
+  // A new query re-ranks the list; its best match belongs in view.
+  useLayoutEffect(() => {
+    if (branchListRef.current) branchListRef.current.scrollTop = 0;
+  }, [query]);
 
   const [switchWorkspaceBranch] = useSwitchWorkspaceBranchMutation();
 
@@ -158,7 +173,12 @@ export function BranchSection({ panel }: { panel: GitActionsPanel }) {
         label={status?.branch || "—"}
         expandable
         expanded={isOpen}
-        onClick={() => toggleSection("branch")}
+        // Each opening starts from the full list. Cleared here rather than on
+        // close, so the list doesn't jump back mid-collapse.
+        onClick={() => {
+          if (!isOpen) setBranchQuery("");
+          toggleSection("branch");
+        }}
         // Nothing to list without a project: the branch names come from the
         // project's repo, which a worktree workspace shares refs with.
         disabled={!projectId}
@@ -220,7 +240,27 @@ export function BranchSection({ panel }: { panel: GitActionsPanel }) {
       </PanelCollapse>
 
       <PanelCollapse isOpen={isOpen}>
-        <div className="max-h-56 overflow-y-auto noscrollbar">
+        <form
+          role="search"
+          aria-label="Branches"
+          // Padding, not margin: the tinted box has no padding of its own, so a
+          // top margin here would collapse through it and land above the box.
+          className="box-content h-8 px-2 pt-2 pb-1"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const first = visibleBranches[0];
+            if (first && !busy) handleBranchClick(first);
+          }}
+        >
+          <SearchBar
+            persistent
+            searchQuery={branchQuery}
+            searchLabel="Search branches"
+            onSearchChange={setBranchQuery}
+            onClear={() => setBranchQuery("")}
+          />
+        </form>
+        <div ref={branchListRef} className="max-h-56 overflow-y-auto noscrollbar">
           {branchesFetching && branches.length === 0 ? (
             <PanelItem
               icon={<Refresh className="size-4 animate-spin" />}
@@ -230,8 +270,12 @@ export function BranchSection({ panel }: { panel: GitActionsPanel }) {
                 </Text>
               }
             />
+          ) : query && visibleBranches.length === 0 ? (
+            <Text size="xs" tone="faint" role="status" className={`${PANEL_ROW_X} py-1.5`}>
+              No branches found
+            </Text>
           ) : (
-            branches.map((branch) => {
+            visibleBranches.map((branch) => {
               const isCurrent = branch === status?.branch;
               return (
                 <PanelItem

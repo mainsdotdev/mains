@@ -20,8 +20,7 @@ import { composerOwnerKey, mcpAppConversationKey } from "@/features/workspace/li
 import { previewOwnerKey } from "@/features/workspace/lib/preview-tabs";
 import { sameMcpApp, sameMcpAppScope, mcpAppConversationPath, type McpAppScope } from "@/features/workspace/lib/mcp-app-panel";
 import { hasUsableMcpAppResult } from "@/features/workspace/lib/mcp-app-tool-result";
-import { McpAppCompatibilityNotice } from "@/features/workspace/components/mcp-app-compatibility-notice";
-import { mcpAppCompatibility, mcpAppLaunchIssue, mcpAppPath } from "@/lib/mcp-app-extensions";
+import { mcpAppLaunchIssue, mcpAppPath } from "@/lib/mcp-app-extensions";
 import { mcpAppContextItems, mcpAppContextState, mcpAppMessageText, normalizeMcpAppContext,
   type McpAppMessageOptions, type McpAppModelContextState } from "@/features/workspace/lib/mcp-app-context";
 import type { ContextItem } from "@/features/workspace/lib/composer-context";
@@ -370,7 +369,7 @@ export function McpAppPanelProvider({ children }: { children: ReactNode }) {
     return { document: panel?.document ?? null, scope: panel?.scope ?? null, ownerKey: panel?.ownerKey ?? null, runId: panel?.runId,
       isOpen, isExpanded: isOpen && preview.isExpanded, width,
       setWidth: (next) => dispatch(setBrowserPanelWidth(clamp(next, BROWSER_PANEL_WIDTH_MIN, BROWSER_PANEL_WIDTH_MAX))),
-      chatMode: panel?.chatMode ?? "input", chatVisible: !!panel?.chatVisible && !mcpAppCompatibility(panel?.document.app).notice && !mcpAppLaunchIssue(panel?.document.app),
+      chatMode: panel?.chatMode ?? "input", chatVisible: !!panel?.chatVisible && !mcpAppLaunchIssue(panel?.document.app),
       chatHost: panel?.chatHost ?? null, ...bound, opening, error, openGlobal, openTool, close,
       toggleExpanded: preview.toggleExpanded, registerConversation, attachRun, appContext,
       modelContext: panel ? mcpAppContextState((ownItems ?? []).filter((item) => item.kind === "mcp-app"), id) : null };
@@ -378,10 +377,8 @@ export function McpAppPanelProvider({ children }: { children: ReactNode }) {
   return { instances: Object.values(panels).map((panel) => valueFor(panel)), value: valueFor(panels[activeId]) };
 
   }, [panels, activeId, preview.isOpen, preview.isExpanded, preview.ownerKey, preview.toggleExpanded, pathname, composerKey, contextItems, contextItemsByKey, width, dispatch, update, sendMessage, updateModelContext, newChat, opening, error, openGlobal, openTool, close, closeTab, registerConversation, attachRun, appContext]);
-  const compatibilityApp = entries.find((app) => mcpAppPath(app) === pathname) ?? (preview.isOpen ? panels[activeId]?.document.app : undefined);
   return <Context.Provider value={value}>
     <InstancesContext.Provider value={instances}>
-      <McpAppCompatibilityNotice key={activeContext} app={compatibilityApp} />
       <McpAppToolOpenerProvider openTool={openTool}>{children}</McpAppToolOpenerProvider>
     </InstancesContext.Provider>
   </Context.Provider>;
