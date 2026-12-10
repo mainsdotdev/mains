@@ -1,6 +1,8 @@
 import { useLayoutEffect } from "react";
 import { useAppSelector } from "@/lib/redux/hooks";
+import { useIsMobile } from "@/lib/platform";
 import {
+  NAV_RAIL_WIDTH_VAR,
   SIDEBAR_WIDTH_VAR,
   PANEL_WIDTH_VAR,
   BROWSER_PANEL_WIDTH_VAR,
@@ -24,6 +26,8 @@ export function useLayoutWidthVars() {
   const rightPanelWidth = useAppSelector((s) => s.appSettings.rightPanelWidth);
   const browserPanelWidth = useAppSelector((s) => s.appSettings.browserPanelWidth);
   const documentViewerWidth = useAppSelector((s) => s.appSettings.documentViewerWidth);
+  const navRailAutoHide = useAppSelector((s) => s.appSettings.navRailAutoHide === true);
+  const isMobile = useIsMobile();
 
   useLayoutEffect(() => {
     setLayoutWidthVar(SIDEBAR_WIDTH_VAR, sidebarWidth);
@@ -40,4 +44,11 @@ export function useLayoutWidthVars() {
   useLayoutEffect(() => {
     setLayoutWidthVar(DOC_VIEWER_PANEL_WIDTH_VAR, documentViewerWidth);
   }, [documentViewerWidth]);
+
+  // Mobile has no rail, so only the desktop layout gives its column back.
+  useLayoutEffect(() => {
+    const root = document.documentElement.style;
+    if (navRailAutoHide && !isMobile) root.setProperty(NAV_RAIL_WIDTH_VAR, "0px");
+    else root.removeProperty(NAV_RAIL_WIDTH_VAR);
+  }, [navRailAutoHide, isMobile]);
 }

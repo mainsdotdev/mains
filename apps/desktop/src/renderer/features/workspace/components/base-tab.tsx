@@ -137,7 +137,7 @@ export function TabBackground({ isActive, leadingCornerOpacity }: {
             ? [
                 "bg-primary opacity-100 dark:bg-primary-950",
                 "dark:shadow-[inset_0_1px_0_color-mix(in_srgb,var(--color-primary)_15%,transparent)]",
-                "rectangular-tabs:bg-primary-200/45 rectangular-tabs:dark:bg-primary-800 rectangular-tabs:dark:shadow-none",
+                "rectangular-tabs:bg-shell-selection rectangular-tabs:dark:shadow-none",
               ]
             : "opacity-0 rectangular-tabs:bg-primary-200/20 rectangular-tabs:dark:bg-primary/6 rectangular-tabs:group-hover:opacity-100",
         )}

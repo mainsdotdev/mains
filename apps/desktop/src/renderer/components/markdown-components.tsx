@@ -361,9 +361,10 @@ export const markdownComponents: Components = {
       {children}
     </Text>
   ),
-  ol: ({ children }) => (
+  ol: ({ children, start }) => (
     <Text
       as="ol"
+      start={start}
       className="document-list list-decimal"
     >
       {children}

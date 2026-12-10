@@ -24,7 +24,8 @@ import { useMcpAppExtensions } from "@/hooks/use-mcp-app-extensions";
 import { useMcpAppPanel } from "@/hooks/use-mcp-app-panel";
 import { McpAppRail } from "./mcp-app-rail";
 import { InstalledAppsMenu } from "./installed-apps-menu";
-
+import { useAppSelector } from "@/lib/redux/hooks";
+import { useNavRailReveal } from "./use-nav-rail-reveal";
 
 interface NavigationRailProps {
   showTasks: boolean;
@@ -56,7 +57,14 @@ export function NavigationRail({
   const { pathname } = useLocation();
   const appTheme = useResolvedAppTheme();
   const isDarkMode = useIsDarkMode();
-  const translucent = appTheme[isDarkMode ? "dark" : "light"].translucent;
+  const autoHide = useAppSelector((state) => state.appSettings.navRailAutoHide === true);
+  const { railRef, revealed, edgeProps, railProps } = useNavRailReveal({
+    enabled: autoHide,
+    keepOpen: helpMenuOpen,
+  });
+  // A rail that slides over the content needs its own surface; the window's
+  // translucency only shows through the column the layout reserves for it.
+  const translucent = appTheme[isDarkMode ? "dark" : "light"].translucent && !autoHide;
   const settingsShortcut = keyboardShortcutLabel(
     useKeyboardShortcutBinding("app.openSettings"),
   );
@@ -87,15 +95,38 @@ export function NavigationRail({
     }`;
 
   return (
+    <>
+    {autoHide && (
+      // The left window edge, below the titlebar: resting the pointer here slides the rail in.
+      <div
+        aria-hidden
+        data-nav-rail-edge=""
+        className="fixed bottom-0 left-0 z-(--z-panel) w-2"
+        style={{ top: "var(--shell-content-top)", WebkitAppRegion: "no-drag" } as CSSProperties}
+        {...edgeProps}
+      />
+    )}
     <aside
-      className={`fixed inset-y-0 left-0 z-(--z-panel) flex flex-col items-center overflow-hidden overscroll-none mt-(--shell-content-top) mb-1.25 mx-1.25 p-1.5 rounded-2xl ${translucent ? "bg-transparent" : "dark:bg-primary-950 bg-primary"}`}
+      ref={railRef}
+      className={`fixed inset-y-0 left-0 z-(--z-panel) flex flex-col items-center overflow-hidden overscroll-none mt-(--shell-content-top) mb-1.25 mx-1.25 p-1.5 rounded-2xl ${translucent ? "bg-transparent" : "dark:bg-primary-950 bg-primary"} ${
+        autoHide
+          ? "shadow-lg ring-1 ring-primary-300/50 dark:ring-primary-800 transition-[transform,opacity] duration-150 ease-out motion-reduce:transition-none"
+          : ""
+      }`}
       style={
         {
-          width: "var(--nav-rail-width)",
+          width: "var(--nav-rail-size)",
           WebkitAppRegion: "no-drag",
+          ...(autoHide && {
+            transform: revealed ? "translate3d(0,0,0)" : "translate3d(calc(-100% - 1.5rem),0,0)",
+            opacity: revealed ? 1 : 0,
+          }),
         } as CSSProperties
       }
       aria-label="Primary navigation"
+      data-auto-hide={autoHide || undefined}
+      data-revealed={autoHide ? revealed : undefined}
+      {...railProps}
     >
       <nav className="scroll-bounce flex min-h-0 flex-col items-center gap-2 overflow-y-auto" aria-label="Pages">
         <Button
@@ -143,7 +174,8 @@ export function NavigationRail({
       </nav>
 
       <div className="mt-auto flex min-h-0 flex-col items-center gap-1">
-        <RealtimeVoiceDock />
+        {/* An auto-hidden rail would hide a live call; App floats the dock instead. */}
+        {!autoHide && <RealtimeVoiceDock />}
         {spaces.length > 0 && (
           <div className="mt-1 flex min-h-0 max-h-[35vh] flex-col items-center">
             <SpaceSelector
@@ -184,5 +216,6 @@ export function NavigationRail({
         </Button>
       </div>
     </aside>
+    </>
   );
 }

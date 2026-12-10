@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAppDispatch } from "@/lib/redux/hooks";
 import {
   useLazyGetRunByIdQuery,
@@ -15,8 +15,11 @@ import {
   ArrowUp,
   Activity,
   External,
+  Close,
+  Layers,
+  Search,
 } from "@/components/ui/icons";
-import { Button, Caption, Text, toast } from "@/components/ui";
+import { Button, Caption, DropdownMenu, DropdownMenuItem, Input, Text, toast } from "@/components/ui";
 import { formatAbsoluteDate, formatCompactRelativeDate } from "@/lib/format-date";
 import { extractErrorMessage } from "@/lib/extract-error-message";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
@@ -34,6 +37,20 @@ import {
 interface ActivitySectionProps {
   workspaceId: string;
 }
+
+type ActivityType = WorkspaceActivity["type"];
+
+const ACTIVITY_TYPE_LABELS: Record<ActivityType, string> = {
+  diff: "File changes",
+  review: "Reviews",
+  finding: "Findings",
+  commit: "Commits",
+  pr: "Pull requests",
+  push: "Pushes",
+  pull: "Pulls",
+};
+
+const FILTER_MENU_WIDTH = 160;
 
 function ActivityIcon({
   type,
@@ -189,10 +206,32 @@ export function ActivitySection({ workspaceId }: ActivitySectionProps) {
     onError: () => toast.error("Couldn't copy"),
   });
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
-  const { data, isLoading, isError, error, refetch } = useListWorkspaceActivityQuery(
+  const [query, setQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const [selectedType, setSelectedType] = useState<ActivityType | null>(null);
+  const [filterPosition, setFilterPosition] = useState<{ x: number; y: number; anchorTop: number } | null>(null);
+  const { currentData, isLoading, isError, error, refetch } = useListWorkspaceActivityQuery(
     { workspaceId },
     { pollingInterval: 15000, refetchOnFocus: true },
   );
+  const entries = useMemo(
+    () => (currentData ?? []).map((activity) => ({ activity, row: activityRow(activity) })),
+    [currentData],
+  );
+  const availableTypes = [...new Set(entries.map(({ activity }) => activity.type))]
+    .sort((a, b) => ACTIVITY_TYPE_LABELS[a].localeCompare(ACTIVITY_TYPE_LABELS[b]));
+  const search = query.trim().toLowerCase();
+  const visibleEntries = entries.filter(({ activity, row }) => {
+    if (selectedType && activity.type !== selectedType) return false;
+    if (!search) return true;
+    return [row.title, row.subtitle, row.detail, row.sha, activity.summary]
+      .some((value) => value?.toLowerCase().includes(search));
+  });
+
+  function selectType(type: ActivityType | null) {
+    setSelectedType(type);
+    setFilterPosition(null);
+  }
 
   const toggleExpand = useCallback((id: string) => {
     setExpandedIds((prev) => {
@@ -241,18 +280,17 @@ export function ActivitySection({ workspaceId }: ActivitySectionProps) {
     }
   }, [dispatch, openFile, openRun]);
 
+  let timeline: ReactNode;
   if (isLoading) {
-    return (
+    timeline = (
       <div className="flex-1 flex items-center justify-center">
         <Text as="span" size="xs" tone="muted">
           Loading...
         </Text>
       </div>
     );
-  }
-
-  if (isError && !data) {
-    return (
+  } else if (isError && !currentData) {
+    timeline = (
       <div className="flex-1 flex items-center justify-center px-4">
         <div className="flex flex-col items-center gap-2 text-center">
           <Caption>{extractErrorMessage(error, "Couldn't load activity.")}</Caption>
@@ -262,11 +300,8 @@ export function ActivitySection({ workspaceId }: ActivitySectionProps) {
         </div>
       </div>
     );
-  }
-
-  const activities = data ?? [];
-  if (activities.length === 0) {
-    return (
+  } else if (entries.length === 0) {
+    timeline = (
       <div className="flex-1 flex items-center justify-center">
         <div className="flex flex-col items-center gap-2 px-4 text-center">
           <Activity className="size-4 text-primary-700 dark:text-primary-300" />
@@ -277,16 +312,21 @@ export function ActivitySection({ workspaceId }: ActivitySectionProps) {
         </div>
       </div>
     );
-  }
-
-  return (
-    <div className="flex-1 flex flex-col min-h-0 px-3">
-      <div className="flex-1 overflow-y-auto overscroll-none noscrollbar">
-        {activities.map((activity, index) => (
+  } else if (visibleEntries.length === 0) {
+    timeline = (
+      <div className="flex flex-1 items-center justify-center px-4 text-center" role="status">
+        <Caption>No matching activity.</Caption>
+      </div>
+    );
+  } else {
+    timeline = (
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-none noscrollbar">
+        {visibleEntries.map(({ activity, row }, index) => (
           <ActivityEntry
             key={activity.id}
             activity={activity}
-            isLast={index === activities.length - 1}
+            row={row}
+            isLast={index === visibleEntries.length - 1}
             expanded={expandedIds.has(activity.id)}
             onToggle={toggleExpand}
             onActivate={activate}
@@ -295,12 +335,102 @@ export function ActivitySection({ workspaceId }: ActivitySectionProps) {
           />
         ))}
       </div>
+    );
+  }
+
+  return (
+    <div className="flex-1 flex flex-col min-h-0 px-3">
+      <div className="flex items-center gap-1 shrink-0 mb-1">
+        <div className="relative flex-1 min-w-0 glass-outline rounded-xl bg-primary-950/4 dark:bg-primary/5">
+          <Search aria-hidden="true" className="absolute left-2 top-1/2 -translate-y-1/2 size-3.5 text-primary-600 dark:text-primary-400 pointer-events-none" />
+          <Input
+            variant="bare"
+            ref={searchInputRef}
+            type="text"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && query) {
+                event.preventDefault();
+                setQuery("");
+              }
+            }}
+            placeholder="Search activity"
+            aria-label="Search activity"
+            spellCheck={false}
+            className="w-full h-7 pl-7 pr-7 text-s bg-transparent placeholder:text-primary-700 dark:placeholder:text-primary-300"
+          />
+          {query && (
+            <Button
+              variant="icon"
+              iconSize="xs"
+              aria-label="Clear search"
+              title="Clear search"
+              onClick={() => {
+                setQuery("");
+                searchInputRef.current?.focus();
+              }}
+              className="absolute right-1.5 top-1/2 -translate-y-1/2"
+            >
+              <Close aria-hidden="true" />
+            </Button>
+          )}
+        </div>
+        <Button
+          variant="filter"
+          tooltip={selectedType ? `Filter activity · ${ACTIVITY_TYPE_LABELS[selectedType]}` : "Filter activity"}
+          tooltipPosition="left"
+          aria-label={selectedType ? `Filter activity, ${ACTIVITY_TYPE_LABELS[selectedType]} selected` : "Filter activity"}
+          aria-haspopup="menu"
+          aria-expanded={filterPosition !== null}
+          disabled={availableTypes.length === 0 && selectedType === null}
+          onMouseDown={(event) => {
+            if (filterPosition) event.stopPropagation();
+          }}
+          onClick={(event) => {
+            if (filterPosition) {
+              setFilterPosition(null);
+              return;
+            }
+            const trigger = event.currentTarget;
+            trigger.focus();
+            const rect = trigger.getBoundingClientRect();
+            setFilterPosition({ x: rect.right - FILTER_MENU_WIDTH, y: rect.bottom + 4, anchorTop: rect.top - 4 });
+          }}
+          className={filterPosition || selectedType
+            ? "bg-shell-selection text-primary-900 dark:text-primary-100 enabled:hover:bg-shell-selection enabled:active:bg-shell-selection"
+            : undefined}
+        >
+          <Layers aria-hidden="true" className="size-3.5" />
+        </Button>
+        {filterPosition && (
+          <DropdownMenu
+            isOpen
+            aria-label="Activity types"
+            position={filterPosition}
+            onClose={() => setFilterPosition(null)}
+            minWidth={FILTER_MENU_WIDTH}
+            initialFocus="selected"
+          >
+            <DropdownMenuItem selected={selectedType === null} onClick={() => selectType(null)}>
+              All activity
+            </DropdownMenuItem>
+            {availableTypes.map((type) => (
+              <DropdownMenuItem key={type} selected={selectedType === type} onClick={() => selectType(type)}>
+                {ACTIVITY_TYPE_LABELS[type]}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenu>
+        )}
+      </div>
+      {timeline}
     </div>
   );
 }
 
 function ActivityEntry({
   activity,
+  row,
   isLast,
   expanded,
   onToggle,
@@ -309,6 +439,7 @@ function ActivityEntry({
   style,
 }: {
   activity: WorkspaceActivity;
+  row: ActivityRowModel;
   isLast: boolean;
   expanded: boolean;
   onToggle: (id: string) => void;
@@ -316,7 +447,6 @@ function ActivityEntry({
   onCopySha: (sha: string) => void;
   style: { animationDelay: string };
 }) {
-  const row = activityRow(activity);
   const sha = row.sha;
   // File lists keep a disclosure. A review opens its note and a pull request
   // opens its URL, so those rows don't carry a second arrow.

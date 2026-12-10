@@ -16,6 +16,7 @@ import {
   setFontFamily,
   setGlassEffects,
   setInterfaceFontSize,
+  setNavRailAutoHide,
   setTabStyle,
   type TabStyle,
 } from "@/lib/redux/slices/appSettingsSlice";
@@ -385,6 +386,7 @@ export default function AppearanceSettings() {
   const dispatch = useAppDispatch();
   const glassEffects = useAppSelector((s) => s.appSettings.glassEffects === true);
   const tabStyle = useAppSelector((s) => s.appSettings.tabStyle);
+  const navRailAutoHide = useAppSelector((s) => s.appSettings.navRailAutoHide === true);
   const isMobile = useIsMobile();
   const { dockIcon } = useCapabilities();
   const { spaces } = useActiveSpace();
@@ -442,6 +444,14 @@ export default function AppearanceSettings() {
             value={tabStyle}
             options={TAB_STYLE_OPTIONS}
             onChange={(style) => dispatch(setTabStyle(style))}
+          />
+        </SettingsRow>
+        <SettingsDivider />
+        <SettingsRow {...search.navRailAutoHide} description="Show the rail only when the pointer reaches the left edge of the window">
+          <Toggle
+            enabled={navRailAutoHide}
+            aria-label="Auto-hide navigation rail"
+            onChange={(enabled) => dispatch(setNavRailAutoHide(enabled))}
           />
         </SettingsRow>
       </SettingsSection>

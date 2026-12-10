@@ -124,6 +124,8 @@ export interface AppSettingsState {
   /** App-wide surface highlights and backdrop blur. */
   glassEffects: boolean;
   tabStyle: TabStyle;
+  /** Desktop navigation rail slides in from the left window edge on demand. */
+  navRailAutoHide: boolean;
   /** Root font size in pixels. Rescales every rem-based dimension. */
   interfaceFontSize: number;
   /** Code / diff font size in pixels. Absolute so it never scales twice. */
@@ -177,6 +179,7 @@ const initialState: AppSettingsState = {
   appTheme: DEFAULT_APP_THEME_SETTINGS,
   glassEffects: false,
   tabStyle: "rectangular",
+  navRailAutoHide: false,
   interfaceFontSize: DEFAULT_INTERFACE_FONT_SIZE,
   codeFontSize: DEFAULT_CODE_FONT_SIZE,
   uiFontFamily: "",
@@ -365,6 +368,9 @@ const appSettingsSlice = createSlice({
     setTabStyle: (state, action: PayloadAction<TabStyle>) => {
       state.tabStyle = action.payload;
     },
+    setNavRailAutoHide: (state, action: PayloadAction<boolean>) => {
+      state.navRailAutoHide = action.payload;
+    },
     setInterfaceFontSize: (state, action: PayloadAction<number>) => {
       state.interfaceFontSize = clampInterfaceFontSize(action.payload);
     },
@@ -500,6 +506,7 @@ export const {
   setThemeChoice,
   setGlassEffects,
   setTabStyle,
+  setNavRailAutoHide,
   setInterfaceFontSize,
   setCodeFontSize,
   setFontFamily,

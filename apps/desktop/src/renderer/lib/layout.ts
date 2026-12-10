@@ -64,7 +64,25 @@ export const LAYOUT_PANEL_ANIM_MS = 150;
  * `useLayoutWidthVars`. Widths are stored as plain pixel numbers.
  */
 export const SIDEBAR_WIDTH_VAR = "--sidebar-width";
-export const NAV_RAIL_WIDTH = "var(--nav-rail-width)";
+/**
+ * Room the layout reserves for the navigation rail. Auto-hide sets it to `0px`
+ * so the content and sidebar take the rail's column, while the rail keeps its
+ * own size (`--nav-rail-size`) and slides over them on demand.
+ */
+export const NAV_RAIL_WIDTH_VAR = "--nav-rail-width";
+export const NAV_RAIL_WIDTH = `var(${NAV_RAIL_WIDTH_VAR})`;
+/** The rail's own width — unchanged by auto-hide. */
+export const NAV_RAIL_SIZE = "var(--nav-rail-size)";
+/**
+ * The rail width the layout no longer reserves: `0` normally, the rail's size
+ * while auto-hidden. Insets measured from a rail-present layout add this back
+ * so they keep the same position in the window.
+ */
+export const NAV_RAIL_HIDDEN_OFFSET = `(${NAV_RAIL_SIZE} - ${NAV_RAIL_WIDTH})`;
+/** Delay before a pointer resting on the left window edge reveals the rail. */
+export const NAV_RAIL_REVEAL_DELAY_MS = 120;
+/** Grace period after the pointer leaves the revealed rail before it slides away. */
+export const NAV_RAIL_HIDE_DELAY_MS = 300;
 export const PANEL_WIDTH_VAR = "--panel-width";
 /** Live width of the fixed titlebar controls, reserved by the browser tabs. */
 export const LAYOUT_TOGGLE_WIDTH_VAR = "--layout-toggle-width";

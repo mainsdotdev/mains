@@ -4,6 +4,7 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SidebarToggleButton } from "./sidebar-toggle-button";
 import { MainContent } from "../main/main-content";
+import { NAV_RAIL_HIDDEN_OFFSET } from "@/lib/layout";
 
 const native = vi.hoisted(() => ({
   fullscreen: false,
@@ -42,7 +43,9 @@ function expectPosition(trafficLightsVisible: boolean, headerInset: string) {
   expect(toggle.style.top).toBe(trafficLightsVisible
     ? "calc(25px - var(--shell-header-height) / 2 + env(safe-area-inset-top))"
     : "calc(var(--shell-header-top) + env(safe-area-inset-top))");
-  expect(screen.getByRole("main").style.getPropertyValue("--shell-header-inset-left")).toBe(headerInset);
+  // Desktop insets add back the column an auto-hidden rail gives up.
+  expect(screen.getByRole("main").style.getPropertyValue("--shell-header-inset-left"))
+    .toBe(`calc(${headerInset} + ${NAV_RAIL_HIDDEN_OFFSET})`);
 }
 function changeFullscreen(value: boolean) {
   native.fullscreen = value;

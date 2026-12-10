@@ -5,6 +5,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MainHeaderProvider, useSetMainHeader } from "@/hooks/use-main-header";
 import { MainContent, getCollapsedHeaderPaddingLeft } from "./main-content";
+import { NAV_RAIL_HIDDEN_OFFSET } from "@/lib/layout";
 
 vi.mock("@/lib/platform", () => ({
   useCapabilities: () => ({ windowChrome: true }),
@@ -123,15 +124,23 @@ describe("MainContent during sidebar navigation", () => {
 });
 
 describe("getCollapsedHeaderPaddingLeft", () => {
+  const desktop = (inset: string) => `calc(${inset} + ${NAV_RAIL_HIDDEN_OFFSET})`;
+
   it("keeps a tab corner gutter when the rail clears the toggle in fullscreen", () => {
-    expect(getCollapsedHeaderPaddingLeft(true, true, true, false)).toBe("0.75rem");
-    expect(getCollapsedHeaderPaddingLeft(true, false, true, false)).toBe("0.75rem");
+    expect(getCollapsedHeaderPaddingLeft(true, true, true, false)).toBe(desktop("0.75rem"));
+    expect(getCollapsedHeaderPaddingLeft(true, false, true, false)).toBe(desktop("0.75rem"));
   });
 
   it("reserves space for the toggle in windowed and narrow fullscreen layouts", () => {
-    expect(getCollapsedHeaderPaddingLeft(true, true, false, false)).toBe("4.5rem");
-    expect(getCollapsedHeaderPaddingLeft(true, false, false, false)).toBe("3rem");
+    expect(getCollapsedHeaderPaddingLeft(true, true, false, false)).toBe(desktop("4.5rem"));
+    expect(getCollapsedHeaderPaddingLeft(true, false, false, false)).toBe(desktop("3rem"));
     expect(getCollapsedHeaderPaddingLeft(true, true, true, true)).toBe("3rem");
+    expect(getCollapsedHeaderPaddingLeft(true, true, false, true)).toBe("4.5rem");
+  });
+
+  it("adds back the column an auto-hidden rail gives up, on desktop only", () => {
+    expect(NAV_RAIL_HIDDEN_OFFSET).toBe("(var(--nav-rail-size) - var(--nav-rail-width))");
+    expect(getCollapsedHeaderPaddingLeft(true, false, false, true)).not.toContain("nav-rail");
   });
 
   it("adds no header inset while the sidebar is open", () => {

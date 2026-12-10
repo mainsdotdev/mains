@@ -301,9 +301,11 @@ export default function Sidebar({ collapsed }: SidebarProps) {
           helpMenuOpen={helpMenuState.isOpen}
         />
       )}
-      {/* Clip at the rail's outer edge (its width plus the 5px inset) as the panel slides. */}
+      {/* Clip at the rail's outer edge (its width plus the 5px inset) as the panel slides.
+          An auto-hidden rail reserves no width, so the clip and the panel's left edge
+          move with the same clock as the content margin when that setting changes. */}
       <div
-        className="fixed inset-0 z-(--z-sidebar) pointer-events-none"
+        className="fixed inset-0 z-(--z-sidebar) pointer-events-none transition-[clip-path] duration-150 ease-out"
         style={{
           clipPath: isMobile
             ? undefined
@@ -312,7 +314,7 @@ export default function Sidebar({ collapsed }: SidebarProps) {
       >
       <aside
         ref={swipeRef}
-        className={`absolute z-(--z-sidebar) transition-[transform,opacity] duration-150 ease-out will-change-transform ${
+        className={`absolute z-(--z-sidebar) transition-[transform,opacity,left] duration-150 ease-out will-change-transform ${
           isMobile
             ? "bg-primary dark:bg-primary-950 shadow-2xl"
             : "rounded-l-xl "

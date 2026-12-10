@@ -45,6 +45,9 @@ html:not(.app-ready) *::after {
 :root {
   --background: #ffffff;
   --foreground: #100f0f;
+  /* The rail's own width. `--nav-rail-width` is the room the layout reserves
+     for it, which auto-hide sets to 0px (see `lib/layout.ts`). */
+  --nav-rail-size: 3rem;
 }
 
 @theme inline {
@@ -1177,6 +1180,10 @@ html.mains-web.dark #root {
   :where(&:focus-visible) {
     @apply bg-primary-950/8 dark:bg-primary/8;
   }
+}
+
+@utility bg-shell-selection {
+  @apply bg-primary/50 dark:bg-primary/5;
 }
 
 @media (forced-colors: active) {

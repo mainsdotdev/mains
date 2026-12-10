@@ -240,7 +240,9 @@ export function WorkspaceSidebar() {
             onSelectDiffFile={handleSelectDiffFile}
           />
         </div>
-      ) :  <ActivitySection workspaceId={workspaceId} />}
+      ) : (
+        <ActivitySection key={workspaceId} workspaceId={workspaceId} />
+      )}
     </div>
   );
 }

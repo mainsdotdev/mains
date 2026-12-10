@@ -200,7 +200,7 @@ export function ChatItem({
         }}
         className={`group/chat relative w-full flex items-center gap-1.5 ${inProject ? SIDEBAR_PROJECT_CHILD_ROW_CLASS : "px-2.5 py-1.5"} rounded-[10px] cursor-pointer transition-colors ${
           isActive
-            ? "bg-primary/50 glass-outline-soft glass-outline dark:bg-primary/5"
+            ? "bg-shell-selection glass-outline-soft glass-outline"
             : "hover:bg-primary/50 dark:hover:bg-primary/5"
         }`}
       >

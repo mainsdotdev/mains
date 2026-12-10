@@ -21,6 +21,7 @@ export const SETTINGS_SEARCH = {
     mode: setting("mode", "Mode", "theme light dark auto system"),
     glassEffects: setting("glass-effects", "Glass effects", "blur highlights", () => GLASS_EFFECTS_AVAILABLE),
     tabStyle: setting("tab-style", "Tab style"),
+    navRailAutoHide: setting("nav-rail-auto-hide", "Auto-hide navigation rail", "sidebar rail icons hide hover edge"),
     colors: setting("colors", "Colors", "theme palette preset"),
     accent: setting("accent", "Accent", "button link color"),
     background: setting("background", "Background", "color"),

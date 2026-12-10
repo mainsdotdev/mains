@@ -156,6 +156,7 @@ function AppContent() {
     (state) => state.appSettings.sidebarCollapsed,
   );
   const isRightPanelOpen = useAppSelector((state) => state.appSettings.rightPanelOpen);
+  const navRailAutoHide = useAppSelector((state) => state.appSettings.navRailAutoHide === true);
   const rightPaneReady = useAppSelector((state) => state.workspace.composerContextReady);
   const isSessionPanelOpen = useAppSelector(
     (state) => state.appSettings.sessionPanelOpen,
@@ -333,7 +334,8 @@ function AppContent() {
       <Toaster />
       <CommandMenu />
       <AtlasBookmarkModal />
-      {isMobile && (
+      {/* Without a visible rail (mobile, or auto-hidden), a live call floats instead. */}
+      {(isMobile || navRailAutoHide) && (
         <div className="fixed bottom-5 left-5 z-(--z-overlay)">
           <RealtimeVoiceDock />
         </div>

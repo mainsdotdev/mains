@@ -108,6 +108,18 @@ describe("RichInputForm Markdown editing", () => {
     );
   });
 
+  it("keeps the starting number when a pasted list is serialized", () => {
+    const onQueryChange = vi.fn();
+    const markdown = "2. adımı uygulamak kolay mı?\n3. Sonraki adım";
+    render(createElement(RichInputForm, {
+      query: "", onQueryChange, onSubmit: vi.fn(),
+    }));
+
+    pastePlainText(screen.getByRole("textbox"), markdown);
+
+    expect(onQueryChange).toHaveBeenLastCalledWith(markdown + "\n\n");
+  });
+
   it("renders an externally supplied Markdown query without a preview mode", () => {
     const markdown = [
       "## Review",

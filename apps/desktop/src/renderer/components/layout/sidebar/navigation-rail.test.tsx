@@ -16,7 +16,7 @@ const app: McpAppEntrypoint = {
 vi.mock("@/hooks/use-app-theme", () => ({
   useResolvedAppTheme: () => ({ light: { translucent: false }, dark: { translucent: false } }),
 }));
-vi.mock("@/features/workspace/components/realtime-voice-dock", () => ({ RealtimeVoiceDock: () => null }));
+vi.mock("@/features/workspace/components/realtime-voice-dock", () => ({ RealtimeVoiceDock: () => <span data-testid="voice-dock" /> }));
 vi.mock("@/providers/keyboard-shortcuts-provider", () => ({ useKeyboardShortcutBinding: () => null }));
 vi.mock("@/hooks/use-mcp-app-extensions", () => ({
   useMcpAppExtensions: () => ({ available: true, entries: mocks.entries, isLoading: false }),
@@ -30,14 +30,15 @@ vi.mock("./mcp-app-icon", () => ({ McpAppIcon: () => <span data-testid="app-logo
 import { NavigationRail } from "./navigation-rail";
 import McpAppPage from "@/routes/McpApp";
 import { mcpAppPinKey } from "@/lib/mcp-app-extensions";
-import appSettingsReducer, { setMcpAppPinned } from "@/lib/redux/slices/appSettingsSlice";
+import appSettingsReducer, { setMcpAppPinned, setNavRailAutoHide } from "@/lib/redux/slices/appSettingsSlice";
+import { NAV_RAIL_HIDE_DELAY_MS, NAV_RAIL_REVEAL_DELAY_MS } from "@/lib/layout";
 import { getProviderVariantById } from "@/lib/provider-variants";
 
 function railStore() { return configureStore({ reducer: { appSettings: appSettingsReducer } }); }
-function tree(state: ReturnType<typeof railStore>) {
+function tree(state: ReturnType<typeof railStore>, helpMenuOpen = false) {
   return <Provider store={state}><MemoryRouter initialEntries={["/code/ws-1"]}>
     <NavigationRail showTasks={false} pluginsAvailable atlasAvailable={!!getProviderVariantById(mocks.providerId)?.supportsAtlas} spaces={[]} activeSpaceId={null}
-      onHomeClick={mocks.homeClick} onSpaceChange={vi.fn()} onSettingsClick={vi.fn()} onHelpClick={vi.fn()} helpMenuOpen={false} />
+      onHomeClick={mocks.homeClick} onSpaceChange={vi.fn()} onSettingsClick={vi.fn()} onHelpClick={vi.fn()} helpMenuOpen={helpMenuOpen} />
     <Routes>
       <Route path="/code/:workspaceId" element={<div>Conversation</div>} />
       <Route path="/assistants" element={<div>Mates page</div>} />
@@ -251,5 +252,139 @@ describe("rail app navigation", () => {
     expect(pins).toHaveLength(2);
     fireEvent.click(pins[1]);
     expect(screen.queryByRole("button", { name: "MagicPath" })).toBeNull();
+  });
+});
+
+describe("rail auto-hide", () => {
+  const rail = () => screen.getByRole("complementary", { name: "Primary navigation" });
+  const edge = () => document.querySelector("[data-nav-rail-edge]") as HTMLElement;
+  const revealed = () => rail().getAttribute("data-revealed");
+  function renderAutoHidden() {
+    const h = renderRail();
+    act(() => h.state.dispatch(setNavRailAutoHide(true)));
+    return h;
+  }
+  function revealFromEdge() {
+    fireEvent.pointerEnter(edge());
+    act(() => vi.advanceTimersByTime(NAV_RAIL_REVEAL_DELAY_MS));
+    fireEvent.pointerLeave(edge());
+    fireEvent.pointerEnter(rail());
+  }
+
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+  it("keeps the rail in its column, with the voice dock, while the setting is off", () => {
+    renderRail();
+    expect(edge()).toBeNull();
+    expect(rail().getAttribute("data-auto-hide")).toBeNull();
+    expect(rail().style.transform).toBe("");
+    expect(screen.getByTestId("voice-dock")).toBeTruthy();
+  });
+
+  it("slides in after the pointer rests on the left edge and away after it leaves", () => {
+    renderAutoHidden();
+    expect(revealed()).toBe("false");
+    expect(screen.queryByTestId("voice-dock")).toBeNull();
+    fireEvent.pointerEnter(edge());
+    act(() => vi.advanceTimersByTime(NAV_RAIL_REVEAL_DELAY_MS - 1));
+    expect(revealed()).toBe("false");
+    act(() => vi.advanceTimersByTime(1));
+    expect(revealed()).toBe("true");
+    expect(rail().style.opacity).toBe("1");
+
+    // Moving from the edge onto the rail keeps it open, however long the pointer stays.
+    fireEvent.pointerLeave(edge());
+    fireEvent.pointerEnter(rail());
+    act(() => vi.advanceTimersByTime(5000));
+    expect(revealed()).toBe("true");
+
+    fireEvent.pointerLeave(rail());
+    act(() => vi.advanceTimersByTime(NAV_RAIL_HIDE_DELAY_MS - 1));
+    expect(revealed()).toBe("true");
+    act(() => vi.advanceTimersByTime(1));
+    expect(revealed()).toBe("false");
+  });
+
+  it("ignores a pointer that only crosses the edge", () => {
+    renderAutoHidden();
+    fireEvent.pointerEnter(edge());
+    act(() => vi.advanceTimersByTime(NAV_RAIL_REVEAL_DELAY_MS / 2));
+    fireEvent.pointerLeave(edge());
+    act(() => vi.advanceTimersByTime(5000));
+    expect(revealed()).toBe("false");
+  });
+
+  it("returns within the grace period without sliding away", () => {
+    renderAutoHidden();
+    revealFromEdge();
+    fireEvent.pointerLeave(rail());
+    act(() => vi.advanceTimersByTime(NAV_RAIL_HIDE_DELAY_MS - 50));
+    fireEvent.pointerEnter(rail());
+    act(() => vi.advanceTimersByTime(5000));
+    expect(revealed()).toBe("true");
+  });
+
+  it("stays while one of its menus is open and slides away once it closes", async () => {
+    renderAutoHidden();
+    revealFromEdge();
+    fireEvent.click(screen.getByRole("button", { name: "App options" }));
+    expect(screen.getByRole("menu")).toBeTruthy();
+    fireEvent.pointerLeave(rail());
+    act(() => vi.advanceTimersByTime(5000));
+    expect(revealed()).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: "App options" }));
+    expect(screen.queryByRole("menu")).toBeNull();
+    // MutationObserver records arrive as a microtask.
+    await act(async () => {});
+    act(() => vi.advanceTimersByTime(NAV_RAIL_HIDE_DELAY_MS));
+    expect(revealed()).toBe("false");
+  });
+
+  it("stays while the help menu it anchors is open", () => {
+    const h = renderAutoHidden();
+    revealFromEdge();
+    h.rerender(tree(h.state, true));
+    fireEvent.pointerLeave(rail());
+    act(() => vi.advanceTimersByTime(5000));
+    expect(revealed()).toBe("true");
+    h.rerender(tree(h.state, false));
+    act(() => vi.advanceTimersByTime(NAV_RAIL_HIDE_DELAY_MS));
+    expect(revealed()).toBe("false");
+  });
+
+  it("slides in for keyboard focus, but not for focus a click leaves behind", () => {
+    renderAutoHidden();
+    let keyboard = false;
+    const matches = Element.prototype.matches;
+    // jsdom never matches :focus-visible; stand in for the browser's heuristic.
+    vi.spyOn(Element.prototype, "matches").mockImplementation(function (this: Element, selector: string) {
+      return selector === ":focus-visible" ? keyboard && this === document.activeElement : matches.call(this, selector);
+    });
+    act(() => screen.getByRole("button", { name: "Home" }).focus());
+    expect(revealed()).toBe("false");
+    act(() => (document.activeElement as HTMLElement).blur());
+
+    keyboard = true;
+    act(() => screen.getByRole("button", { name: "Home" }).focus());
+    expect(revealed()).toBe("true");
+    act(() => screen.getByRole("button", { name: "Plugins" }).focus());
+    act(() => vi.advanceTimersByTime(5000));
+    expect(revealed()).toBe("true");
+    act(() => (document.activeElement as HTMLElement).blur());
+    act(() => vi.advanceTimersByTime(NAV_RAIL_HIDE_DELAY_MS));
+    expect(revealed()).toBe("false");
+  });
+
+  it("starts hidden again when the setting is turned off and back on while revealed", () => {
+    const h = renderAutoHidden();
+    revealFromEdge();
+    expect(revealed()).toBe("true");
+    act(() => h.state.dispatch(setNavRailAutoHide(false)));
+    expect(rail().getAttribute("data-revealed")).toBeNull();
+    expect(screen.getByTestId("voice-dock")).toBeTruthy();
+    act(() => h.state.dispatch(setNavRailAutoHide(true)));
+    expect(revealed()).toBe("false");
   });
 });
