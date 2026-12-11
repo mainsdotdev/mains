@@ -26,10 +26,10 @@ import {
   MAX_INTERFACE_FONT_SIZE,
   MIN_CODE_FONT_SIZE,
   MIN_INTERFACE_FONT_SIZE,
-  UI_FONT_OPTIONS,
   fontFamilyLabel,
   fontFamilyOptions,
   loadInstalledFontFamilies,
+  uiFontOptions,
 } from "@/lib/appearance-fonts";
 import {
   GLASS_EFFECTS_AVAILABLE,
@@ -49,6 +49,7 @@ import { useActiveSpace } from "@/hooks/use-active-space";
 import { useAppThemeSettings } from "@/hooks/use-app-theme";
 import { useDarkMode } from "@/hooks/use-dark-mode";
 import { useCapabilities, useIsMobile } from "@/lib/platform";
+import { isMacDesktop } from "@/lib/platform/platform";
 import {
   SettingsDivider,
   SettingsPageShell,
@@ -310,7 +311,7 @@ function FontFamilySelect({ target }: { target: "ui" | "code" }) {
     target === "ui" ? s.appSettings.uiFontFamily : s.appSettings.codeFontFamily,
   );
   const [installed, setInstalled] = useState<string[]>([]);
-  const curated = target === "ui" ? UI_FONT_OPTIONS : CODE_FONT_OPTIONS;
+  const curated = target === "ui" ? uiFontOptions(isMacDesktop) : CODE_FONT_OPTIONS;
   const options = fontFamilyOptions(curated, installed);
   if (!options.some((option) => option.value === family)) {
     options.push({ value: family, label: fontFamilyLabel(family, curated) });

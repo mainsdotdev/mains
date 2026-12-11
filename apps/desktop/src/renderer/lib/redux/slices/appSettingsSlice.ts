@@ -130,7 +130,7 @@ export interface AppSettingsState {
   interfaceFontSize: number;
   /** Code / diff font size in pixels. Absolute so it never scales twice. */
   codeFontSize: number;
-  /** UI font as a CSS family; `""` is Inter (`lib/appearance-fonts.ts`). */
+  /** UI font as a CSS family. `""` follows the platform default. */
   uiFontFamily: string;
   /** Code font as a CSS family; `""` is the system monospace. */
   codeFontFamily: string;

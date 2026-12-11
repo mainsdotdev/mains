@@ -45,9 +45,14 @@ html:not(.app-ready) *::after {
 :root {
   --background: #ffffff;
   --foreground: #100f0f;
+  --font-ui-default: "Inter";
   /* The rail's own width. `--nav-rail-width` is the room the layout reserves
      for it, which auto-hide sets to 0px (see `lib/layout.ts`). */
   --nav-rail-size: 3rem;
+}
+
+:root.mains-macos {
+  --font-ui-default: system-ui;
 }
 
 @theme inline {
@@ -232,7 +237,7 @@ html:not(.app-ready) *::after {
   /* The UI and code fonts from Settings › Appearance (lib/appearance-fonts.ts)
      go in front of the stock stacks, so a font that isn't installed falls
      back to them rather than to the browser default. */
-  --font-sans: var(--font-ui-family, "Inter"), -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif, Apple Color Emoji, Segoe UI Emoji, Segoe UI Symbol;
+  --font-sans: var(--font-ui-family, var(--font-ui-default)), -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif, Apple Color Emoji, Segoe UI Emoji, Segoe UI Symbol;
   --font-mono: var(--font-code-family, ui-monospace), SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
 }
 
