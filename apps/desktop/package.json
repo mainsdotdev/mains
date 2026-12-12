@@ -150,7 +150,7 @@
     "better-sqlite3": "^13.2.0",
     "cmdk": "^1.1.1",
     "diff": "9.0.0",
-    "docx-preview": "^0.4.0",
+    "docx-preview": "^0.4.1",
     "drizzle-orm": "^0.45.4",
     "electron-squirrel-startup": "^1.0.1",
     "exceljs": "^4.4.0",

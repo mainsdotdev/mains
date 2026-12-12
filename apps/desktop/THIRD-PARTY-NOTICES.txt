@@ -12640,7 +12640,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ========================================================================
-docx-preview@0.4.0
+docx-preview@0.4.1
 License: Apache-2.0
 Repository: git+https://github.com/VolodymyrBaydalka/docxjs.git
 ========================================================================
