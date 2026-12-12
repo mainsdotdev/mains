@@ -36,6 +36,10 @@ function supportsAccountVoiceSettings(version) {
   return compareVersions(version, "0.174.0") >= 0 && !version.includes("0.174.0-");
 }
 
+function supportsVoicePreviews(version) {
+  return compareVersions(version, "0.176.0") >= 0 && !version.includes("0.176.0-");
+}
+
 function readBinding(relativePath) {
   return fs.readFileSync(path.join(temporaryRoot, relativePath), "utf8");
 }
@@ -206,7 +210,8 @@ async function smokeRuntime(cliVersion) {
     }
 
     if (supportsAccountVoiceSettings(cliVersion)) {
-      await assert.rejects(request("account/voiceSettings/read"), /ChatGPT authentication required for voice settings/);
+      const params = supportsVoicePreviews(cliVersion) ? { spokenLanguage: "en" } : undefined;
+      await assert.rejects(request("account/voiceSettings/read", params), /ChatGPT authentication required for voice settings/);
     } else {
       const { voices } = await request("thread/realtime/listVoices", {});
       const available = voices?.v3?.length ? voices.v3 : voices?.v1;
@@ -386,6 +391,10 @@ try {
     assertContains("ClientRequest.ts", ['"method": "account/voiceSettings/read"', '"method": "account/voiceSettings/write"']);
     assertContains("v2/AccountVoiceSettingsReadResponse.ts", ["selected: string", "voices: Array<AccountVoiceOption>"]);
     assertContains("v2/AccountVoiceSettingsWriteParams.ts", ["voice: string"]);
+    if (supportsVoicePreviews(versionOutput)) {
+      assertContains("v2/AccountVoiceSettingsReadParams.ts", ["spokenLanguage?: string | null"]);
+      assertContains("v2/AccountVoiceOption.ts", ["accent: string | null", "description: string | null", "previewUrl: string | null"]);
+    }
   }
   assertContains("v2/McpResourceReadParams.ts", [
     "threadId?: string | null",

@@ -98,6 +98,7 @@ export const CODEX_MIN_CLI_VERSION = "0.153.0";
 const CODEX_ANSWER_MODERATION_VERSION = "0.169.0";
 const CODEX_REALTIME_HISTORY_VERSION = "0.171.0";
 const CODEX_ACCOUNT_VOICE_SETTINGS_VERSION = "0.174.0";
+const CODEX_VOICE_PREVIEW_LANGUAGE_VERSION = "0.176.0";
 const CODEX_STEER_METADATA_VERSION = "0.177.0";
 
 function compareCodexVersions(left: string, right: string): number | null {
@@ -700,9 +701,12 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
       serversWithSteerMetadata.add(server);
     }
     const voiceVersion = serverVersion ? compareCodexVersions(serverVersion, CODEX_ACCOUNT_VOICE_SETTINGS_VERSION) : null;
-    if (voiceVersion !== null && voiceVersion >= 0) {
-      const maySupportLegacyVoice = serverVersion?.startsWith(`${CODEX_ACCOUNT_VOICE_SETTINGS_VERSION}-`) ?? false;
-      capabilities.enableAccountVoicePreferences(server, maySupportLegacyVoice);
+    if (serverVersion && voiceVersion !== null && voiceVersion >= 0) {
+      capabilities.enableAccountVoicePreferences(server, {
+        maySupportLegacyVoice: serverVersion.startsWith(`${CODEX_ACCOUNT_VOICE_SETTINGS_VERSION}-`),
+        supportsPreviewLanguage: (compareCodexVersions(serverVersion, CODEX_VOICE_PREVIEW_LANGUAGE_VERSION) ?? -1) >= 0 &&
+          !serverVersion.startsWith(`${CODEX_VOICE_PREVIEW_LANGUAGE_VERSION}-`),
+      });
     }
     server.sendNotification("initialized");
 

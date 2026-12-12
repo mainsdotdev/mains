@@ -1078,7 +1078,7 @@ describe("codex.driver / app-server protocol", () => {
     expect(events).toContainEqual(expect.objectContaining({ type: "closed", reason: "ended" }));
   });
 
-  it.each(["0.174.0", CODEX_APP_SERVER_PROTOCOL_VERSION])("uses the Codex %s account voice without a per-call override", async (version) => {
+  it.each(["0.174.0", "0.175.0", "0.176.0-alpha.1", "0.176.0", CODEX_APP_SERVER_PROTOCOL_VERSION])("uses the Codex %s account voice without a per-call override", async (version) => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-account-voice-"));
     tempDirs.push(tempDir);
     const logPath = path.join(tempDir, "protocol.jsonl");
@@ -1100,6 +1100,11 @@ describe("codex.driver / app-server protocol", () => {
       "account/voiceSettings/write", "account/voiceSettings/read",
     ]);
     expect(preferenceRequests[2].params).toEqual({ voice: "maple" });
+    const supportsPreviews = version === "0.176.0" || version === CODEX_APP_SERVER_PROTOCOL_VERSION;
+    for (const read of preferenceRequests.filter(({ method }) => method === "account/voiceSettings/read")) {
+      if (supportsPreviews) expect(read.params).toEqual({ spokenLanguage: "en" });
+      else expect(read).not.toHaveProperty("params");
+    }
 
     const base = request("account-voice-run");
     const acquired = await driver.createSession(base);
@@ -1112,6 +1117,60 @@ describe("codex.driver / app-server protocol", () => {
     expect(started?.params).toMatchObject({ version: "v3", transport: { type: "webrtc" } });
     expect(started?.params).not.toHaveProperty("voice");
     await driver.stopRealtime!(base.runId, "account-voice-attempt");
+  });
+
+  it("reads English preview metadata for every advertised account voice in a single read", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-voice-previews-"));
+    tempDirs.push(dir);
+    const log = path.join(dir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", log);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.175.0");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_USER_AGENT", "codex/0.177.1");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_ACCOUNT_VOICE", "fathom");
+    const ids = ["fathom", "vale", "maple", "cove", "glimmer", "bubbie", "orbit", "ember", "juniper", "breeze",
+      "aube", "rivage", "sonna", "miko", "neer", "leher", "himari", "rindo", "haetsal", "hanul", "viola",
+      "rio", "tonada", "faro", "arrullo", "tinta"];
+    const voices = ids.map((voice) => ({
+      voice, name: voice === "fathom" ? "Arbor" : voice,
+      accent: voice === "aube" ? "French" : null, description: voice === "fathom" ? "Easygoing" : null,
+      previewUrl: `https://persistent.oaistatic.com/voice/previews/${voice}.en.12345678.m4a`,
+    }));
+    vi.stubEnv("MAINS_CODEX_FIXTURE_ACCOUNT_VOICES", JSON.stringify(voices));
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+    const catalog = await driver.listRealtimeVoices!();
+    expect(catalog.voices).toEqual(ids);
+    expect(catalog.accountPreference?.voiceNames.fathom).toBe("Arbor");
+    const details = catalog.accountPreference?.voiceDetails;
+    expect(details?.fathom.description).toBe("Easygoing");
+    expect(details?.aube.accent).toBe("French");
+    expect(ids.map((id) => details?.[id].previewUrl)).toEqual(voices.map((v) => v.previewUrl));
+    const reads = readProtocolLog(log).filter(({ method }) => String(method).startsWith("account/voiceSettings/"));
+    expect(reads).toEqual([expect.objectContaining({ method: "account/voiceSettings/read", params: { spokenLanguage: "en" } })]);
+  });
+
+  it("remembers a legacy voice read after a language rejection and drops unsafe or non-English previews", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-voice-legacy-"));
+    tempDirs.push(dir);
+    const log = path.join(dir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", log);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.177.1");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_REJECT_VOICE_LANGUAGE", "1");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_ACCOUNT_VOICE", "cove");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_ACCOUNT_VOICES", JSON.stringify([
+      { voice: "cove", name: "Cove", previewUrl: "https://persistent.oaistatic.com/voice/previews/cove.tr.test.m4a" },
+      { voice: "new", name: "Future", previewUrl: "https://example.org/voice/previews/new.en.test.m4a" },
+      { voice: "unknown", name: "Unknown", previewUrl: null },
+    ]));
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const catalog = await driver.listRealtimeVoices!();
+      expect(catalog.voices).toEqual(["cove", "new", "unknown"]);
+      expect(catalog.accountPreference?.voiceDetails).toBeUndefined();
+    }
+    const reads = readProtocolLog(log).filter(({ method }) => method === "account/voiceSettings/read");
+    expect(reads.map(({ params }) => params)).toEqual([{ spokenLanguage: "en" }, undefined, undefined]);
   });
 
   it.each([

@@ -6,7 +6,7 @@ import { cn } from "@/lib/cn";
 import { extractErrorMessage } from "@/lib/extract-error-message";
 import { useVoicePreview } from "../hooks/use-voice-preview";
 import { groupCodexVoiceOptions } from "../lib/codex-voice-groups";
-import { voicePreviewUrl } from "../lib/codex-voice-previews";
+import { voicePreviewSources } from "../lib/codex-voice-previews";
 import { VoiceOrb } from "../../workspace/components/voice-orb";
 import { VOICE_ORB_COLORS, voiceOrbColorStyle } from "../../workspace/lib/voice-orb-colors";
 import { VOICE_ORB_STYLES, resolveVoiceOrbStyle } from "../../workspace/lib/voice-orb-styles";
@@ -34,26 +34,31 @@ export function CodexVoiceSettings({ config, catalog, loading, error, updating, 
     return typeof name === "string" ? name : voiceLabel(id);
   }
   const supported = !!catalog?.voices.includes(voice);
+  const details = accountPreference?.voiceDetails;
+  const hasPreview = (id: string) => voicePreviewSources(id, details?.[id]?.previewUrl).length > 0;
   const choices = groupCodexVoiceOptions((catalog?.voices ?? []).map((id) => ({
     value: id,
     label: label(id),
-    description: voicePreviewUrl(id) ? undefined : "No preview",
+    group: details?.[id]?.accent,
+    description: hasPreview(id) ? details?.[id]?.description : "No preview",
   })));
   const preview = useVoicePreview();
+  const play = (id: string) => preview.play(id, details?.[id]?.previewUrl);
+  const displayedVoice = preview.playingVoice ?? voice;
 
   return (
     <SettingsSection title="Voice">
       <div className="flex flex-col items-center gap-4 py-6">
         <VoiceOrb active getAudioLevels={preview.getAudioLevels} color={color} orbStyle={orbStyle} className="size-36 sm:size-44" />
         <Text as="span" size="lg" weight="medium">
-          {voice ? label(voice) : "Voice conversation"}
+          {displayedVoice ? label(displayedVoice) : "Voice conversation"}
         </Text>
         <div className="flex flex-col items-center gap-2">
           <Button
             className="flex gap-2 text-xs px-2.5 py-2 rounded-2xl button-neutral border-0 text-primary-800 dark:text-primary-200 min-w-32"
-            disabled={!preview.playingVoice && (!supported || !voicePreviewUrl(voice))}
+            disabled={!preview.playingVoice && (!supported || !hasPreview(voice))}
             aria-label={preview.playingVoice ? "Stop voice preview" : `Preview ${label(voice)} voice`}
-            onClick={() => { if (preview.playingVoice) preview.stop(); else preview.play(voice); }}
+            onClick={() => { if (preview.playingVoice) preview.stop(); else play(voice); }}
           >
             {preview.playingVoice ? <Stop className="size-4" /> : <Play className="size-4" />}
             {preview.playingVoice ? "Stop preview" : "Preview voice"}
@@ -75,7 +80,7 @@ export function CodexVoiceSettings({ config, catalog, loading, error, updating, 
           placeholder={loading ? "Loading voices…" : voice && !supported ? `${label(voice)} (unavailable)` : "Voices unavailable"}
           disabled={updating || loading || !catalog?.voices.length || !!error}
           onChange={(realtimeVoice) => {
-            const stopPreview = preview.play(realtimeVoice);
+            const stopPreview = play(realtimeVoice);
             try { void onSelectVoice(realtimeVoice).then((saved) => { if (!saved) stopPreview(); }, stopPreview); }
             catch { stopPreview(); }
           }}

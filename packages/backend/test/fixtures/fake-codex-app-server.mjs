@@ -807,10 +807,14 @@ input.on("line", (line) => {
     case "account/voiceSettings/read":
       if (selectedAccountVoice === undefined) {
         respondError(id, -32601, "Method not found: account/voiceSettings/read");
+      } else if (params.spokenLanguage && process.env.MAINS_CODEX_FIXTURE_REJECT_VOICE_LANGUAGE) {
+        respondError(id, -32602, "unknown field `spokenLanguage`");
       } else {
         respond(id, {
           selected: selectedAccountVoice,
-          voices: [{ voice: "rio", name: "Rio" }, { voice: "maple", name: "Maple" }],
+          voices: process.env.MAINS_CODEX_FIXTURE_ACCOUNT_VOICES
+            ? JSON.parse(process.env.MAINS_CODEX_FIXTURE_ACCOUNT_VOICES)
+            : [{ voice: "rio", name: "Rio" }, { voice: "maple", name: "Maple" }],
         });
       }
       break;

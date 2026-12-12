@@ -1,5 +1,10 @@
-import type { RealtimeVoiceCatalog } from "@mains/contracts/realtime";
+import { codexEnglishPreviewUrl, type RealtimeVoiceCatalog, type RealtimeVoiceDetails } from "@mains/contracts/realtime";
 import type { CodexAppServer } from "./codex-app-server.client";
+
+export interface AccountVoiceCapabilities {
+  maySupportLegacyVoice: boolean;
+  supportsPreviewLanguage: boolean;
+}
 
 function isMissingAccountVoiceRead(error: unknown): boolean {
   return error instanceof Error && "code" in error && (
@@ -9,12 +14,29 @@ function isMissingAccountVoiceRead(error: unknown): boolean {
 }
 
 export function createCodexVoicePreferences(ensureServer: () => Promise<CodexAppServer>) {
-  const accountServers = new WeakMap<CodexAppServer, boolean>();
+  const accountServers = new WeakMap<CodexAppServer, AccountVoiceCapabilities>();
   let pendingSelection = Promise.resolve();
+
+  async function readSettings(server: CodexAppServer) {
+    const capabilities = accountServers.get(server);
+    if (capabilities?.supportsPreviewLanguage) {
+      try {
+        return await server.sendRequest("account/voiceSettings/read", { spokenLanguage: "en" });
+      } catch (error) {
+        // Some builds advertise a newer CLI but still accept only the old, parameterless read.
+        if (!(error instanceof Error) || !("code" in error) ||
+            !(error.code === -32602 || (error.code === -32600 && /unknown (field|parameter).*spokenLanguage/i.test(error.message)))) {
+          throw error;
+        }
+        capabilities.supportsPreviewLanguage = false;
+      }
+    }
+    return server.sendRequest("account/voiceSettings/read", undefined);
+  }
 
   async function readAccountCatalog(server: CodexAppServer): Promise<RealtimeVoiceCatalog | null> {
     try {
-      const { selected, voices } = await server.sendRequest("account/voiceSettings/read", undefined);
+      const { selected, voices } = await readSettings(server);
       if (typeof selected !== "string" || !selected || !Array.isArray(voices) || !voices.length ||
         !voices.every((entry) => typeof entry?.voice === "string" && entry.voice.length > 0)) {
         throw new Error("Codex returned an invalid account voice list.");
@@ -22,15 +44,27 @@ export function createCodexVoicePreferences(ensureServer: () => Promise<CodexApp
       const voiceNames = Object.fromEntries(voices.map(({ voice, name }) => [
         voice, typeof name === "string" && name.trim() ? name : voice,
       ]));
+      const details = new Map<string, RealtimeVoiceDetails>();
+      for (const { voice, accent, description, previewUrl } of voices) {
+        const entry: RealtimeVoiceDetails = {};
+        if (typeof accent === "string" && accent.trim()) entry.accent = accent.trim();
+        if (typeof description === "string" && description.trim()) entry.description = description.trim();
+        const english = codexEnglishPreviewUrl(previewUrl);
+        if (english) entry.previewUrl = english;
+        if (entry.accent || entry.description || entry.previewUrl) details.set(voice, entry);
+      }
       const available = Object.keys(voiceNames);
       return {
         voices: available,
         defaultVoice: available.includes(selected) ? selected : available[0],
-        accountPreference: { selectedVoice: selected, voiceNames },
+        accountPreference: {
+          selectedVoice: selected, voiceNames,
+          ...(details.size ? { voiceDetails: Object.fromEntries(details) } : {}),
+        },
       };
     } catch (error) {
       if (isMissingAccountVoiceRead(error)) {
-        if (accountServers.get(server) === true) {
+        if (accountServers.get(server)?.maySupportLegacyVoice) {
           accountServers.delete(server);
           return null;
         }
@@ -61,8 +95,8 @@ export function createCodexVoicePreferences(ensureServer: () => Promise<CodexApp
   }
 
   return {
-    enableAccountPreferences(server: CodexAppServer, maySupportLegacyVoice: boolean): void {
-      accountServers.set(server, maySupportLegacyVoice);
+    enableAccountPreferences(server: CodexAppServer, capabilities: AccountVoiceCapabilities): void {
+      accountServers.set(server, capabilities);
     },
     usesAccountPreferences(server: CodexAppServer): boolean {
       return accountServers.has(server);
