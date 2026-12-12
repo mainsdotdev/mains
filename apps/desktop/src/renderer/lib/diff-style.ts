@@ -32,60 +32,32 @@ export const DIFF_TYPOGRAPHY_STYLE = {
 } as CSSProperties;
 
 /**
- * The editor's find/replace panel (Cmd+F), styled with the app's surfaces.
- * The library offers no API for the panel — no render hook, no
- * option — so the only seam is CSS against its `data-*` hooks, delivered
- * through `unsafeCSS` below.
- *
- * Every declaration carries `!important`, and that is load-bearing: the
- * library's editor stylesheet is unlayered while `unsafeCSS` lands in
- * `@layer unsafe`, and an unlayered rule beats any layered one. Only a
- * layered `!important` outranks it. That includes the `--diffs-*` variables
- * the library declares itself (`--diffs-search-icon-size` on the close
- * button).
- *
- * The app's tokens (`--color-*`, `--glass-*`, `--font-sans`) are custom
- * properties set on the document root, so they inherit into the shadow root;
- * `--diffs-fg` / `--diffs-bg` are our `primary` steps (see `diffSurfaceOptions`).
- *
- * The close button leaves its stock spot — a disc straddling the panel's
- * top-right corner, which the editor's scroll edge clipped — for a grid cell
- * after the next/previous buttons.
+ * Let the editor lay out its find/replace controls using its responsive grid.
+ * Reserve room inside the panel for Close so the scroll edge can't clip it.
+ * At the 400px breakpoint the input must still leave room for navigation.
  */
 const SEARCH_PANEL_CSS = `
 [data-search-panel] [data-editor-widget] {
   font: 400 12px/18px var(--font-sans) !important;
   color: var(--diffs-fg) !important;
-  padding: 6px !important;
+  padding: 6px 34px 6px 6px !important;
+  box-sizing: border-box;
+  max-width: calc(100% - 16px);
+  min-width: 0;
   border: 0 !important;
   border-radius: 14px !important;
   background: var(--glass-fill-surface) !important;
   box-shadow: 0 6px 20px color-mix(in srgb, var(--color-primary-950) 14%, transparent) !important;
 }
-[data-search-panel] [data-search-grid] {
-  grid-template-columns: auto auto auto auto !important;
-  gap: 4px !important;
+[data-search-panel] [data-input-box] {
+  min-width: 0;
+  max-width: 100%;
 }
-[data-search-panel] [data-search-grid][data-mode="find"] {
-  grid-template-areas: "find matches nav close" !important;
+@container search-panel (width >= 400px) {
+  [data-search-panel] [data-input-box] { width: min(200px, 45cqi); }
 }
-[data-search-panel] [data-search-grid][data-mode="replace"] {
-  grid-template-areas: "find matches nav close" "replace actions . ." !important;
-}
-@container search-panel (width < 400px) {
-  [data-search-panel] [data-search-grid][data-mode="find"] {
-    grid-template-columns: auto 1fr auto !important;
-    grid-template-areas: "find find close" "nav matches matches" !important;
-  }
-  [data-search-panel] [data-search-grid][data-mode="replace"] {
-    grid-template-columns: auto 1fr auto !important;
-    grid-template-areas: "find find close" "replace replace replace" "nav matches actions" !important;
-  }
-  /* Here the counter shares a wide row with the arrows — keep it beside them.
-     (The grid in the selector outranks the centring rule further down.) */
-  [data-search-panel] [data-search-grid] [data-matches] {
-    text-align: start;
-  }
+@container search-panel (width < 260px) {
+  [data-search-panel] [data-search-icon] { --diffs-search-icon-size: 20px; }
 }
 [data-search-panel] [data-input-box] input {
   font: inherit !important;
@@ -95,9 +67,6 @@ const SEARCH_PANEL_CSS = `
   border: 0 !important;
   border-radius: 9px !important;
   padding-inline: 8px !important;
-}
-[data-search-panel] [data-input-box][data-find] input {
-  padding-inline-end: 72px !important;
 }
 [data-search-panel] [data-input-box] input::placeholder {
   color: color-mix(in srgb, var(--diffs-fg) 45%, transparent) !important;
@@ -112,10 +81,10 @@ const SEARCH_PANEL_CSS = `
 [data-search-panel] [data-matches] {
   font-size: 11px !important;
   font-variant-numeric: tabular-nums;
-  /* Room for "9999 of 9999": the panel is right-aligned and sized to its
+  /* Room for "9999/9999": the panel is right-aligned and sized to its
      content, so a counter that grows as you type would push the input
      sideways. */
-  min-width: 12ch !important;
+  min-width: 10ch !important;
   text-align: center;
   padding-inline: 4px;
   color: color-mix(in srgb, var(--diffs-fg) 55%, transparent) !important;
@@ -139,9 +108,10 @@ const SEARCH_PANEL_CSS = `
   outline: 1px solid var(--color-accent) !important;
 }
 [data-search-panel] [data-search-close] {
-  grid-area: close;
   --diffs-search-icon-size: 24px !important;
-  position: static !important;
+  top: 7px;
+  right: 6px;
+  box-shadow: none;
   transform: none !important;
   background: none !important;
 }
