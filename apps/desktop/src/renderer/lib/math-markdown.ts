@@ -44,6 +44,7 @@ export function remarkStreamingMath(this: Processor) {
  * code so examples remain examples instead of turning into live equations.
  */
 export function normalizeMathMarkdown(source: string): string {
+  if (!source.includes("\\") && !source.includes("\r")) return source;
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
   let fence: "`" | "~" | null = null;
 

@@ -1,8 +1,21 @@
 import SwiftUI
 
+struct OpenMateAssignmentAction {
+    let session: BackendSession
+    let runID: String
+    @Binding var task: MateAssignmentLink?
+    @Binding var profile: MateInfoProfile?
+
+    @MainActor func callAsFunction(_ link: MateAssignmentLink) {
+        guard link.runID == runID, session.viewingRunID == runID, session.isConnected,
+              task == nil, profile == nil else { return }
+        task = link
+    }
+}
+
 extension EnvironmentValues {
     @Entry var mateChatTint: Color? = nil
-    @Entry var openMateAssignment: ((MateAssignmentLink) -> Void)? = nil
+    @Entry var openMateAssignment: OpenMateAssignmentAction? = nil
     @Entry var solidChatNotices = false
 }
 

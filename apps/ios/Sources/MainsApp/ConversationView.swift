@@ -228,7 +228,8 @@ struct ConversationView: View {
                 }
         }
         .actionToastHost()
-        .environment(\.openMateAssignment, presentMateAssignment)
+        .environment(\.openMateAssignment, OpenMateAssignmentAction(
+            session: session, runID: runID, task: $presentedMateTask, profile: $presentedMateProfile))
         .fullScreenCover(item: $presentedMateProfile, onDismiss: navigateAfterMatePresentation, content: mateInfoPage)
         .sheet(item: $presentedMateTask, onDismiss: navigateAfterMatePresentation) { link in
             MateRecordView(session: session, title: "Assignment", reloadOnChange: true, dismissWithCheckmark: true,
@@ -246,12 +247,6 @@ struct ConversationView: View {
             if archived { presentedMateProfile = nil; modelSheet = false; optionsSheet = false }
             else { restoredMateNeedsRefresh = false; archivedMateError = nil }
         }
-    }
-
-    private func presentMateAssignment(_ link: MateAssignmentLink) {
-        guard link.runID == runID, session.viewingRunID == runID, session.isConnected,
-              presentedMateTask == nil, presentedMateProfile == nil else { return }
-        presentedMateTask = link
     }
 
     private func presentMateInfo() {

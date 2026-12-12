@@ -173,6 +173,95 @@ private func lifecycleTool(_ id: Int, _ name: String, status: String = "running"
                           "createdAt": .number(second * 1000), "output": output, "metadata": metadata]).decode(ToolCall.self)
 }
 
+@Test func streamedSectionsMatchFullFoldingAcrossPromptBoundariesAndPageJumps() {
+    let artifacts = [
+        activityArtifact(1, kind: "user-prompt", text: "First", second: 0),
+        activityArtifact(2, kind: "report", text: "Earlier", second: 0.5),
+        activityArtifact(3, kind: "report", text: "Later", second: 1),
+        activityArtifact(4, kind: "user-prompt", text: "Next", second: 1.1),
+        activityArtifact(5, kind: "report", text: "Work", second: 1.15),
+    ]
+    var transcript = Transcript()
+    transcript.replace(activityPage(artifacts))
+    let saved = transcript.display(pending: nil, runID: "run")
+    #expect(saved.sections.count == 4 && saved.sections[1].folded)
+    transcript.setFollowing(false)
+    transcript.receive(delta("Live"))
+    transcript.receive(delta("Updated"))
+    let appended = transcript.display(pending: nil, runID: "run")
+    #expect(appended.rows.last?.text == "Updated")
+    #expect(appended.sections.last?.previous.map(\.id) == ["artifact:5"])
+    #expect(appended.sections == TranscriptSection.build(appended.rows))
+    #expect(!transcript.isFollowing && !transcript.isHistorical)
+
+    transcript.receive(thoughtEvent("Spoken", id: "speech", kind: "user-prompt", source: "voice", metadata: [
+        "voice": .bool(true), "realtimeSessionId": .string("call"), "voiceStartedAt": .number(750),
+    ]))
+    let split = transcript.display(pending: nil, runID: "run")
+    #expect(split.rows.map(\.text) == ["First", "Earlier", "Spoken", "Later", "Next", "Work", "Updated"])
+    #expect(split.sections == TranscriptSection.build(split.rows))
+    transcript.replace(activityPage(artifacts, historical: true), direction: "older")
+    #expect(transcript.display(pending: nil, runID: "run").sections == saved.sections)
+    #expect(transcript.activity == nil)
+    transcript.replace(activityPage(artifacts), direction: "latest")
+    #expect(transcript.display(pending: nil, runID: "run").sections == split.sections)
+    transcript.closeVoice("call")
+    #expect(transcript.display(pending: nil, runID: "run").sections == appended.sections)
+    transcript.clearStreams()
+    #expect(transcript.display(pending: nil, runID: "run").sections == saved.sections)
+}
+
+@Test func activityAndRowsApplyLiveToolRetirementWithoutMutatingSavedCopies() throws {
+    let calls = [
+        try lifecycleTool(1, "mcp__example__research", at: 0.3, metadata: .object([
+            "task": .object(["taskType": .string("mcp_task"), "status": .string("running")]),
+        ])),
+        try lifecycleTool(2, "Read", status: "queued", at: 1),
+        try lifecycleTool(3, "Bash", at: 1.2),
+    ]
+    var transcript = Transcript()
+    transcript.replace(activityPage(tools: calls))
+    let saved = transcript
+    #expect(saved.activity?.toolID == 3)
+    transcript.receive(delta("At the same time as Bash"))
+    let tied = transcript.display(pending: nil, runID: "run")
+    #expect(tied.rows.map(\.id) == ["tool:1", "tool:2", "stream:answer-1", "tool:3"])
+    #expect(tied.rows.filter(\.live).compactMap { $0.tool?.id } == [1, 3])
+    #expect(tied.sections == TranscriptSection.build(tied.rows))
+    #expect(transcript.activity?.toolID == 3)
+    transcript.receive(thoughtEvent("Later", id: "other", kind: "report", source: "assistant.message_delta"))
+    let latest = transcript.display(pending: nil, runID: "run")
+    #expect(latest.rows.filter(\.live).compactMap { $0.tool?.id } == [1])
+    #expect(latest.sections == TranscriptSection.build(latest.rows))
+    #expect(transcript.activity?.toolID == 1 && !transcript.isStreamingReply)
+    #expect(transcript.page?.toolCalls == calls)
+    #expect(saved.rows.allSatisfy(\.live) && saved.activity?.toolID == 3)
+    transcript.clearStreams()
+    #expect(transcript.rows == saved.rows)
+    transcript.replace(activityPage())
+    #expect(transcript.rows.isEmpty && saved.rows.count == 3)
+}
+
+@Test func providerAndMateDisplaysKeepDistinctRowsFoldingAndForegroundActivity() throws {
+    let artifacts = [
+        activityArtifact(1, kind: "report", text: "Opening", second: 0.1),
+        activityArtifact(2, kind: "report", text: #"::browser-complete{title="Checked page"}"#, second: 0.5,
+                         metadata: .object(["source": .string("agent_message"), "messagePhase": .string("commentary")])),
+    ]
+    var transcript = Transcript()
+    transcript.replace(activityPage(artifacts, tools: [try lifecycleTool(1, "Read", at: 2)]))
+    transcript.receive(delta("Follow-up"))
+    let codex = transcript.display(pending: nil, runID: "run", providerID: "codex")
+    let mate = transcript.display(pending: nil, runID: "run", forMate: true, providerID: "codex")
+    let other = transcript.display(pending: nil, runID: "run", providerID: "claude")
+    #expect(codex.rows.map(\.kind) == [.response, .browserActivity, .response, .tool])
+    #expect(mate.rows.map(\.kind) == [.response, .response])
+    #expect(mate.sections == TranscriptSection.build(mate.rows, foldsResponses: false))
+    #expect(other.rows.map(\.kind) == [.response, .response, .response, .tool])
+    #expect(transcript.rows == other.rows && transcript.activity?.toolID == 1)
+    #expect(transcript.display(pending: nil, runID: "run", providerID: "codex").sections == codex.sections)
+}
+
 @Test func trailingParallelToolsKeepRunningThroughPartialOutputThinkingAndChildActivity() throws {
     let calls = [try lifecycleTool(8, "Glob", at: 2, output: .string("Partial stdout")),
                  try lifecycleTool(9, "Read", status: "queued", at: 3)]

@@ -30,6 +30,75 @@ const controls = (): TranscriptHistory => ({ hasOlder: true, hasNewer: false, fo
 });
 
 describe("transcript scroll", () => {
+  it("avoids redundant tail writes and batches resize notifications while following", () => {
+    const initial = events(0, 30), history = controls();
+    const state = createTranscriptViewCache().get("r");
+    const { element, mount } = viewport(initial.map((event) => event.id));
+    let top = 0;
+    const read = vi.fn(() => top);
+    const write = vi.fn((next: number) => { top = Math.min(next, element.scrollHeight - element.clientHeight); });
+    Object.defineProperty(element, "scrollTop", { get: read, set: write });
+    let resize!: FrameRequestCallback;
+    const schedule = vi.fn((callback: FrameRequestCallback) => { resize = callback; return 1; });
+    vi.stubGlobal("requestAnimationFrame", schedule);
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    try {
+      const view = renderHook(({ messages }) => useTranscriptScroll("r", messages, true, history, state),
+        { initialProps: { messages: initial } });
+      view.result.current.container.current = element;
+      view.rerender({ messages: [...initial] });
+      expect(top).toBe(2500);
+      write.mockClear();
+      for (let i = 0; i < 30; i++) view.rerender({ messages: [...initial] });
+      top = 2499.75;
+      view.rerender({ messages: [...initial] });
+      expect(write).not.toHaveBeenCalled();
+      mount(events(0, 31).map((event) => event.id));
+      for (let i = 0; i < 5; i++) view.result.current.onResize();
+      expect(schedule).toHaveBeenCalledOnce();
+      act(() => resize(0));
+      expect(top).toBe(2600);
+      expect(write).toHaveBeenCalledOnce();
+      view.result.current.onResize();
+      top = 600;
+      read.mockClear();
+      act(() => view.result.current.onScroll());
+      expect(read).toHaveBeenCalledOnce();
+      expect(state.scrollOffset).toBe(600);
+      act(() => resize(16));
+      expect(top).toBe(600);
+      view.unmount();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("measures only a bounded set of rows near the bottom and skips anchor capture for latest", async () => {
+    const initial = events(0, 400), history = { ...controls(), hasNewer: true };
+    const { element, mount } = viewport(initial.map((event) => event.id));
+    const view = renderHook(({ messages }) => useTranscriptScroll("r", messages, true, history),
+      { initialProps: { messages: initial } });
+    view.result.current.container.current = element;
+    view.rerender({ messages: [...initial] });
+    element.scrollTop = 39430;
+    act(() => view.result.current.onScroll());
+    let measurements = 0;
+    for (const row of element.children) {
+      const rect = row.getBoundingClientRect;
+      row.getBoundingClientRect = () => { measurements++; return rect(); };
+    }
+    await act(() => view.result.current.page("newer"));
+    expect(measurements).toBeLessThanOrEqual(10);
+    expect(history.loadNewer).toHaveBeenCalledOnce();
+    const newer = events(394, 100);
+    mount(newer.map((event) => event.id));
+    view.rerender({ messages: newer });
+    expect(element.scrollTop).toBe(30);
+    const query = vi.spyOn(element, "querySelectorAll");
+    await act(() => view.result.current.page("latest"));
+    expect(query).not.toHaveBeenCalled();
+    expect(history.loadLatest).toHaveBeenCalledOnce();
+    view.unmount();
+  });
+
   it("follows the tail when the viewport shrinks and preserves a paused reading position", () => {
     const initial = events(20, 30), history = controls();
     const element = viewport(initial.map((event) => event.id)).element;

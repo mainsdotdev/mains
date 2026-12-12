@@ -679,3 +679,70 @@ describe("markdownComponents / task lists", () => {
     expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(2);
   });
 });
+
+describe("long streaming reports", () => {
+  const paragraph = "One **stable** paragraph, with punctuation. ".repeat(13);
+
+  it("keeps selected words mounted when new regions begin without adding layout wrappers", () => {
+    const view = renderMarkdown(paragraph, true);
+    const word = view.container.querySelector(".stream-word")!;
+    const selection = window.getSelection()!;
+    selection.setBaseAndExtent(word.firstChild!, 0, word.firstChild!, 3);
+    try {
+      const text = paragraph + "\n\nAnother " + paragraph + "\n\nThird paragraph";
+      view.rerender(<AgentMarkdown isStreaming>{text}</AgentMarkdown>);
+      expect(view.container.querySelector(".stream-word")).toBe(word);
+      expect(selection.toString()).toBe("One");
+      const body = view.container.firstElementChild!;
+      expect([...body.children].map(node => node.tagName)).toEqual(["P", "P", "P"]);
+      expect(body.textContent?.split("\n")).toHaveLength(3);
+      const last = body.lastElementChild;
+      const boldWord = body.querySelector("strong .stream-word")!;
+      selection.setBaseAndExtent(boldWord.firstChild!, 4, word.firstChild!, 0);
+      view.rerender(<AgentMarkdown>{text}</AgentMarkdown>);
+      expect(body.lastElementChild).toBe(last);
+      expect(body.querySelector(".stream-word")).toBeNull();
+      expect(selection.toString()).toBe("One stab");
+      expect(selection.anchorNode).toBe(body.querySelector("strong")!.firstChild);
+    } finally {
+      selection.removeAllRanges();
+    }
+  });
+
+  it("reopens a long report without animating all its previous words", () => {
+    const view = renderMarkdown(paragraph + "\n\nNext word", true);
+    const [earlier, live] = view.container.querySelectorAll("p");
+    expect(earlier.querySelector(".stream-word")).toBeNull();
+    expect(live.querySelector(".stream-word")?.textContent).toBe("Next ");
+    view.rerender(<AgentMarkdown isStreaming>{paragraph + "\n\nNext words"}</AgentMarkdown>);
+    expect(view.container.querySelector("p")).toBe(earlier);
+    expect(live.textContent).toBe("Next words");
+  });
+
+  it("buffers only the trailing incomplete link and resolves late references across regions", () => {
+    const start = "[Guide][doc] " + paragraph + " Earlier [incomplete\n\nAnother paragraph";
+    const view = renderMarkdown(start + " [pending](https://exa", true);
+    expect(view.container.textContent).toContain("Earlier [incomplete\nAnother paragraph");
+    expect(view.container.textContent).not.toContain("pending");
+    expect(view.container.querySelector("a")).toBeNull();
+    const withDefinition = start + "\n\n[doc]: https://example.com";
+    view.rerender(<AgentMarkdown isStreaming>{withDefinition}</AgentMarkdown>);
+    expect(screen.getByRole("link", { name: "Guide" })).toBeTruthy();
+  });
+
+  it("matches settled history after lists, code, tables, math and an interrupted link", () => {
+    const source = [
+      paragraph, "Another " + paragraph, "1. First\n\n   More\n\n2. Second",
+      "~~~js\n" + paragraph + "\n\nconst x = 1;\n~~~", "Table below",
+      "| A | B |\n|---|---|\n| C | D |", "Equation\n\n$$\nx^2\n$$", "End [unfinished",
+    ].join("\n\n");
+    const view = renderMarkdown(source, true);
+    expect(view.container.querySelectorAll("ol li")).toHaveLength(2);
+    expect(view.container.querySelector("pre")?.textContent).toContain("const x");
+    expect(view.container.querySelectorAll("table td")).toHaveLength(2);
+    expect(view.container.querySelector(".katex-display")).toBeTruthy();
+    expect(view.container.textContent).not.toContain("[unfinished");
+    view.rerender(<AgentMarkdown>{source}</AgentMarkdown>);
+    expect(view.container.innerHTML).toBe(renderMarkdown(source).container.innerHTML);
+  });
+});

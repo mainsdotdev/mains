@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Fragment, memo, PureComponent, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
@@ -9,6 +9,8 @@ import "katex/dist/katex.min.css";
 import { Text } from "@/components/ui";
 import { normalizeMathMarkdown, remarkStreamingMath } from "@/lib/math-markdown";
 import { remarkStreamingLinks } from "@/lib/streaming-links";
+import { markdownRegions, wholeMessage } from "@/lib/streaming-markdown";
+import { captureMarkdownSelection } from "@/lib/streaming-selection";
 import { rehypeStreamingText } from "@/lib/streaming-text";
 import { markdownFileUrlTransform } from "@/lib/file-path";
 
@@ -47,28 +49,82 @@ export function AgentMarkdown({
   isStreaming?: boolean;
   onImagePreview?: (image: MarkdownImagePreview) => void;
 }): ReactNode {
+  const host = useRef<HTMLDivElement>(null);
+  const source = useMemo(() => normalizeMathMarkdown(children), [children]);
   return (
     // KaTeX display nodes are direct Markdown children, unlike paragraphs and
     // list items that already route through Text. Own the base tone here so
     // those generated spans inherit the correct light/dark foreground.
-    <Text as="div" size="sm" className={className}>
+    <Text ref={host} as="div" size="sm" className={className}>
       <MarkdownImagePreviewContext.Provider value={onImagePreview}>
-        <ReactMarkdown
-          urlTransform={markdownFileUrlTransform}
-          components={isStreaming ? agentMarkdownComponents : settledMarkdownComponents}
-          remarkPlugins={[
-            remarkGfm,
-            remarkMath,
-            ...(isStreaming ? [remarkStreamingLinks, remarkStreamingMath] : []),
-          ]}
-          rehypePlugins={[
-            ...(isStreaming ? [rehypeStreamingText] : []),
-            rehypeKatex,
-          ]}
-        >
-          {normalizeMathMarkdown(children)}
-        </ReactMarkdown>
+        <MarkdownBody host={host} source={source} streaming={isStreaming} />
       </MarkdownImagePreviewContext.Provider>
     </Text>
   );
+}
+
+const MarkdownRegion = memo(function MarkdownRegion({ source, streaming, tail }: {
+  source: string;
+  streaming: boolean;
+  tail: boolean;
+}) {
+  // On reopening a long live report, completed regions arrive fully formed.
+  // Fade new words in the tail only. Keep those spans mounted when it closes
+  // so crossing a boundary doesn't disturb an animation or a text selection.
+  const [beganAsTail] = useState(tail);
+  const fadeWords = streaming && (beganAsTail || tail);
+  return (
+    <ReactMarkdown
+      urlTransform={markdownFileUrlTransform}
+      components={streaming ? agentMarkdownComponents : settledMarkdownComponents}
+      remarkPlugins={[
+        remarkGfm,
+        remarkMath,
+        ...(streaming && tail ? [remarkStreamingLinks] : []),
+        ...(streaming ? [remarkStreamingMath] : []),
+      ]}
+      rehypePlugins={[...(fadeWords ? [rehypeStreamingText] : []), rehypeKatex]}
+    >
+      {source}
+    </ReactMarkdown>
+  );
+});
+
+interface BodyProps {
+  host: RefObject<HTMLDivElement | null>;
+  source: string;
+  streaming: boolean;
+}
+
+class MarkdownBody extends PureComponent<BodyProps, typeof wholeMessage> {
+  state = wholeMessage;
+
+  static getDerivedStateFromProps({ source, streaming }: BodyProps, previous: typeof wholeMessage) {
+    const next = markdownRegions(source, streaming, previous);
+    return next === previous ? null : next;
+  }
+
+  getSnapshotBeforeUpdate(prev: BodyProps, plan: typeof wholeMessage) {
+    if (!prev.streaming || (this.props.streaming && plan.starts.length <= this.state.starts.length)) return null;
+    return captureMarkdownSelection(this.props.host.current);
+  }
+
+  componentDidUpdate(_prev: BodyProps, _plan: typeof wholeMessage, restore: ReturnType<typeof captureMarkdownSelection>) {
+    restore?.();
+  }
+
+  render() {
+    const { source, streaming } = this.props;
+    const { starts } = this.state;
+    return starts.map((start, index) => (
+      <Fragment key={start}>
+        {index > 0 && "\n"}
+        <MarkdownRegion
+          source={source.slice(start, starts[index + 1])}
+          streaming={streaming}
+          tail={index === starts.length - 1}
+        />
+      </Fragment>
+    ));
+  }
 }

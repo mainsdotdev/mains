@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { createRef } from "react";
+import { createRef, memo } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TranscriptList, type TranscriptListRow } from "./transcript-list";
 import { createTranscriptViewCache, TranscriptItemScope, TranscriptViewProvider, useToolExpansion } from "../lib/transcript-view-state";
@@ -26,6 +26,36 @@ function setup() {
 }
 
 describe("transcript list", () => {
+  it("keeps memoized tool bodies asleep during unrelated transcript updates", () => {
+    const cache = createTranscriptViewCache();
+    const renders = vi.fn();
+    const Tool = memo(function Tool({ id }: { id: string }) {
+      const [expanded, setExpanded] = useToolExpansion();
+      renders(id);
+      return <button onClick={() => setExpanded(true)}>{id}{expanded ? " open" : " closed"}</button>;
+    });
+    const tree = (runId: string, firstRow = "r-0") => (
+      <TranscriptViewProvider view={cache.get(runId)}>
+        <TranscriptList onResize={() => {}} rows={Array.from({ length: 100 }, (_, index) => {
+          const id = `r-${index}`;
+          return { id, render: () => <TranscriptItemScope id={index === 0 ? firstRow : id}><Tool id={id} /></TranscriptItemScope> };
+        })} />
+      </TranscriptViewProvider>
+    );
+    const view = render(tree("first"));
+    renders.mockClear();
+    view.rerender(tree("first"));
+    expect(renders).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("r-0 closed"));
+    expect(screen.getByText("r-0 open")).toBeTruthy();
+    view.rerender(tree("first", "replacement"));
+    expect(screen.getByText("r-0 closed")).toBeTruthy();
+    view.rerender(tree("second"));
+    expect(screen.getByText("r-0 closed")).toBeTruthy();
+    view.rerender(tree("first"));
+    expect(screen.getByText("r-0 open")).toBeTruthy();
+  });
+
   it("keeps every loaded message and tool body mounted while scrolling", () => {
     const { container, scroll } = setup();
     expect(container.querySelectorAll("button")).toHaveLength(100);

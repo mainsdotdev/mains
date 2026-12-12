@@ -113,16 +113,16 @@ struct ConversationTranscript: View {
         return session.transcript.rowID(for: artifact)
     }
     private var page: HistoryPage? { session.viewingRunID == runID ? session.transcript.page : nil }
-    private var rows: [TranscriptRow] {
-        guard session.viewingRunID == runID else { return [] }
-        return session.transcript.rows(pending: pending, runID: runID, forMate: isMate, providerID: providerID)
+    private var display: Transcript.Display {
+        guard session.viewingRunID == runID else { return .empty }
+        return session.transcript.display(pending: pending, runID: runID, forMate: isMate, providerID: providerID)
     }
     private var pending: PendingMessage? { session.pendingMessage?.runID == runID ? session.pendingMessage : nil }
     private var run: Conversation? { session.conversations.first { $0.id == runID } }
     private var isMate: Bool { run?.assistantId != nil }
     private var activityArtwork: AgentActivityView.Artwork { isMate ? .mate(mate) : .provider(providerID) }
     private var mentionArtworkRequest: MentionArtworkRequest {
-        let hasMentions = page?.artifacts.contains { $0.metadata?["assistantMentions"].array.isEmpty == false } == true
+        let hasMentions = session.viewingRunID == runID && session.transcript.hasMateMentions
         return MentionArtworkRequest(owner: session.ownership, revision: session.matesRevision,
                                      canLoad: paneVisible && hasMentions && session.isConnected && session.supportsMates)
     }
@@ -142,7 +142,8 @@ struct ConversationTranscript: View {
     }
 
     private func transcript(minimumHeight: CGFloat) -> some View {
-        let rows = self.rows
+        let display = self.display
+        let rows = display.rows
         let page = self.page
         let run = self.run
         let pending = self.pending
@@ -155,7 +156,7 @@ struct ConversationTranscript: View {
         let showsEmptyPrompt = empty && !needsConnection && !waitsForHistory && historyError == nil && !hidesEmptyPrompt
         let showsEmptyState = needsConnection || showsEmptyPrompt
         let centersEmptyState = showsEmptyState && page?.hasOlder != true && page?.hasNewer != true && page?.activity == nil
-        let sections = TranscriptSection.build(rows, foldsResponses: !isMate)
+        let sections = display.sections
         let liveSectionID = run?.isActive == true && !session.transcript.isHistorical ? sections.last?.id : nil
         let forkTargets = isMate || run?.isReadOnly == true || !session.supportsIdleFork ? [:] : TranscriptForkAnchor.targets(
             in: rows, page: page, providerID: providerID, active: run?.isActive == true,
@@ -382,7 +383,7 @@ struct ConversationTranscript: View {
                 withAnimation(reduceMotion ? nil : .snappy(duration: 0.25, extraBounce: 0)) { scrollPosition.scrollTo(edge: .bottom) }
                 return
             }
-            let sections = TranscriptSection.build(rows, foldsResponses: !isMate)
+            let sections = display.sections
             if let anchor = anchors.first(where: { candidate in sections.contains { $0.id == candidate.id } }) {
                 landing = TranscriptLanding(id: id, anchor: anchor)
             } else {
@@ -443,7 +444,8 @@ private struct ConversationActivitySheet: View {
         return result.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }
     }
     var body: some View {
-        NavigationStack {
+        let rows = self.rows
+        return NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     ForEach(TranscriptGroup.build(rows)) { group in

@@ -362,6 +362,10 @@ func attachmentOnlyDraftsPreserveFilesAcrossRefusalRecoveryAndUncertainDelivery(
     let before = transcript.rows(pending: pending, runID: "run")
     #expect(before.map(\.id) == ["pending:native-send", "stream:answer-1"])
     #expect(before.first?.delivery == .sending)
+    #expect(transcript.display(pending: pending, runID: "run").sections == TranscriptSection.build(before))
+    var queued = pending
+    queued.queueInputID = "queue"
+    #expect(transcript.display(pending: queued, runID: "run").rows == transcript.rows)
     let page = try samplePage(artifacts: #"[{"id":1,"runId":"run","kind":"user-prompt","content":"Hi","metadata":{},"createdAt":{"$date":"1970-01-01T00:00:02Z"}},{"id":2,"runId":"run","kind":"report","content":"A response already streaming","metadata":{"streamId":"answer-1"},"createdAt":{"$date":"1970-01-01T00:00:03Z"}}]"#)
     transcript.replace(page, pending: pending)
     let confirmed = transcript.rows(pending: nil, runID: "run")
@@ -369,6 +373,7 @@ func attachmentOnlyDraftsPreserveFilesAcrossRefusalRecoveryAndUncertainDelivery(
     #expect(confirmed.map(\.id) == before.map(\.id))
     #expect(confirmed.map(\.date) == before.map(\.date))
     #expect(confirmed.first?.delivery == .accepted)
+    #expect(transcript.display(pending: pending, runID: "run").sections == TranscriptSection.build(confirmed))
     transcript.replace(page)
     #expect(transcript.rows.map(\.id) == confirmed.map(\.id))
     #expect(transcript.rows(pending: pending, runID: "another-run").count == confirmed.count)
