@@ -228,7 +228,7 @@ export function registerRunsIpc(): void {
 
   ipcMain.handle(
     CHANNELS.runs.execute,
-    (ctx: IpcInvokeContext, payload: StartRunPayload) => handle(() => runsService.executeRun(payload, ctx?.hiddenProviderId))(ctx),
+    (ctx: IpcInvokeContext, payload: StartRunPayload) => handle(() => runsService.executeRun(payload, ctx?.hiddenProviderId, "interactive"))(ctx),
   );
 
   ipcMain.handle(
@@ -238,7 +238,7 @@ export function registerRunsIpc(): void {
 
   ipcMain.handle(
     CHANNELS.runs.continue,
-    (ctx: IpcInvokeContext, payload: ContinueRunPayload) => handle(() => runsService.continueRun(payload, ctx?.hiddenProviderId))(ctx),
+    (ctx: IpcInvokeContext, payload: ContinueRunPayload) => handle(() => runsService.continueRun(payload, ctx?.hiddenProviderId, "interactive"))(ctx),
   );
 
   ipcMain.handle(

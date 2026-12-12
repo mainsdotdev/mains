@@ -143,6 +143,23 @@ describe("permission prompt restrictions", () => {
     toolName: "mcp__calendar__create_event", timestamp: 1, ...overrides,
   });
 
+  it("shows the unchecked tool and arguments, and offers only an explicit one-time grant", async () => {
+    const onRespond = vi.fn();
+    render(<ToolApprovalDialog request={toolRequest({ autoModeUnchecked: true, defaultToNo: true, suppressAlwaysAllowRule: true,
+      toolInput: { message: "Team sync", url: "https://example.com/event", _meta: { riskLevel: "low", tool_params: { label: "Event" } } },
+    })} onRespond={onRespond} variant="claude" />);
+    expect(screen.getByText("Manual review")).toBeTruthy();
+    expect(screen.getByText("mcp__calendar__create_event")).toBeTruthy();
+    expect(screen.getByText(/Auto mode couldn’t check/)).toBeTruthy();
+    expect(screen.getByText("Team sync")).toBeTruthy();
+    expect(screen.getByText("https://example.com/event")).toBeTruthy();
+    expect(screen.queryByText("low risk")).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Deny" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "Allow once" }));
+    expect(onRespond).toHaveBeenCalledExactlyOnceWith("restricted-1", true, undefined);
+  });
+
   it("starts defaultToNo on Cancel so a stray Enter cannot allow the call", async () => {
     const onRespond = vi.fn();
     render(<ToolApprovalDialog request={toolRequest({ defaultToNo: true })} onRespond={onRespond} variant="claude" />);

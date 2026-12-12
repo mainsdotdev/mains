@@ -74,6 +74,7 @@ import type {
 } from "../../../../../shared/adapter.types";
 import {
   claudeAuthLoginCommand,
+  compareVersionsDesc,
   resolveClaudeRuntime,
   type ClaudeRuntime,
 } from "../../providers.utils";
@@ -103,6 +104,7 @@ import {
   resolveCatalogDefaultId,
 } from "../adapter.shared";
 import { createClaudeTurnInput, isClaudeUserInput } from "./claude-turn-input";
+import { resolveClaudeForkUuid, type ClaudeForkSDK } from "./claude-fork";
 import { selectableMateMcpServer, selectMateMcpServers } from "../mate-mcp";
 import type { MainsToolContext } from "../mains-tools.core";
 import { toClaudeTools } from "../mains-tools.registry";
@@ -206,6 +208,8 @@ interface SDKOptions {
   strictMcpConfig?: boolean;
   /** How stdio, HTTP and SSE `mcpServers` reach the CLI: stdin or `--mcp-config`. */
   mcpServersDelivery?: "initialize" | "argv";
+  settingsDelivery?: "initialize" | "argv";
+  askWhenAutoModeCannotCheck?: boolean;
   thinking?:
     | { type: "adaptive" }
     | { type: "enabled"; budgetTokens?: number }
@@ -324,6 +328,7 @@ interface SDKCanUseToolOptions {
   description?: string;
   defaultToNo?: boolean;
   suppressAlwaysAllowRule?: boolean;
+  autoModeUnchecked?: true;
   toolUseID: string;
   agentID?: string;
   requestId: string;
@@ -453,7 +458,8 @@ interface SDKUserMessage {
   agent_id?: string;
   tool_result_meta?: Array<{
     id: string;
-    non_execution_kind: string;
+    non_execution_kind?: string;
+    refused_by?: string;
     user_feedback?: string;
   }>;
   /**
@@ -480,6 +486,8 @@ interface SDKPermissionDenial {
   tool_name: string;
   tool_use_id: string;
   tool_input: Record<string, unknown>;
+  /** Claude Code 2.1.337+. Absent after a retry ran or received a verdict. */
+  auto_mode_unchecked?: "no_check_in_session" | "no_verdict" | "nobody_to_ask";
 }
 
 type FastModeState = "off" | "cooldown" | "on";
@@ -516,6 +524,8 @@ interface SDKResultBase {
 interface SDKResultSuccess extends SDKResultBase {
   subtype: "success";
   result: string;
+  terminal_reason?: string;
+  errors?: string[];
   structured_output?: unknown;
 }
 
@@ -531,7 +541,48 @@ interface SDKResultError extends SDKResultBase {
 
 type SDKResultMessage = SDKResultSuccess | SDKResultError;
 
-function describeClaudeResultError(result: SDKResultError, fallback = "Claude could not complete this request."): string {
+// A question and its later sibling calls can arrive in separate SDK frames.
+// Only those calls share this reference, even if their results arrive later.
+type ClaudeQuestion = { answered: boolean };
+type ClaudeToolCall = { toolName: string; input?: unknown; startedAt?: number; question?: ClaudeQuestion };
+type LegacyUncheckedTools = Map<string, ClaudeToolCall | undefined>;
+
+function uncheckedActionCause(reasons: Set<string>): string {
+  if (reasons.size === 1) {
+    if (reasons.has("no_check_in_session")) return "the Auto mode check is unavailable in this session.";
+    if (reasons.has("no_verdict")) return "Auto mode could not reach a decision. Try again in a moment.";
+    if (reasons.has("nobody_to_ask")) return "it could not ask anyone for approval.";
+  }
+  // The SDK can add new reasons, including ones outside Auto mode.
+  return "the required checks or approvals could not be completed.";
+}
+
+function claudeResultFailure(
+  result: SDKResultMessage,
+  { fallback = "Claude could not complete this request.", legacyUncheckedTools }: {
+    fallback?: string;
+    legacyUncheckedTools?: LegacyUncheckedTools;
+  } = {},
+): { message: string; metadata?: Record<string, unknown> } | undefined {
+  // On a failed "success" frame, result holds the API error text unless
+  // an action went unchecked. In that case it holds Claude's reply.
+  if (result.subtype === "success") {
+    if (!result.is_error && !legacyUncheckedTools?.size) return;
+    const denials = (result.permission_denials ?? []).flatMap(denial => {
+      const reason = denial.auto_mode_unchecked ??
+        (legacyUncheckedTools?.has(denial.tool_use_id) ? "no_verdict" : undefined);
+      return reason ? [{ toolName: denial.tool_name || "a tool", toolUseId: denial.tool_use_id, reason }] : [];
+    });
+    if (denials.length && result.terminal_reason !== "api_error") {
+      const names = [...new Set(denials.map(denial => denial.toolName))];
+      const tools = names.join(names.length === 2 ? " and " : ", ");
+      const cause = uncheckedActionCause(new Set(denials.map(denial => denial.reason)));
+      return { message: `Claude skipped ${tools} because ${cause}`, metadata: { source: "auto_mode_unchecked", denials } };
+    }
+    if (!result.is_error) return;
+    return { message: result.result?.trim() || result.errors?.join(" ").trim() || fallback, metadata: { source: "api_error" } };
+  }
+
   const reasons: Record<string, string> = {
     config_file_invalid: "Claude could not start because a configuration file contains invalid JSON. Fix the file named below and try again.",
     initialize_not_first: "Claude could not initialize its session. Restart the Claude runtime and try again.",
@@ -542,12 +593,17 @@ function describeClaudeResultError(result: SDKResultError, fallback = "Claude co
     consumer_terms_accept_on_web: "Claude needs you to accept Anthropic's updated Consumer Terms before it can start. Accept them on claude.ai at the link below, then try again.",
   };
   const reason = result.startup_failure_reason;
-  return [reason ? reasons[reason] ?? `Claude could not start (${reason}).` : undefined,
-    ...result.errors].filter(Boolean).join(" ") || fallback;
+  const message = [reason ? reasons[reason] ?? `Claude could not start (${reason}).` : undefined,
+    ...(result.errors ?? [])].filter(Boolean).join(" ") || fallback;
+  return { message, ...(reason ? { metadata: { source: "startup_failure", reason } } : {}) };
 }
 
-/** First Claude Code release that reads stdio, HTTP and SSE servers from the initialize request. */
-const INITIALIZE_MCP_SERVERS_MIN_VERSION = [2, 1, 326];
+/** The bundled CLI matches the SDK. A custom binary must advertise a compatible version. */
+function claudeSupports(source: ClaudeRuntime["source"], configuredVersion: string | null | undefined, minimum: string): boolean {
+  if (source === "bundled") return true;
+  const version = configuredVersion?.match(/^\d+\.\d+\.\d+/)?.[0];
+  return !!version && compareVersionsDesc(version, minimum) <= 0;
+}
 
 /**
  * How launch-time MCP servers reach the CLI. The initialize request keeps their
@@ -560,13 +616,7 @@ export function claudeMcpServersDelivery(
   source: ClaudeRuntime["source"],
   configuredVersion: string | null | undefined,
 ): "initialize" | "argv" {
-  if (source === "bundled") return "initialize";
-  const parts = configuredVersion?.match(/^(\d+)\.(\d+)\.(\d+)/)?.slice(1).map(Number);
-  if (!parts) return "argv";
-  for (const [index, minimum] of INITIALIZE_MCP_SERVERS_MIN_VERSION.entries()) {
-    if (parts[index] !== minimum) return parts[index] > minimum ? "initialize" : "argv";
-  }
-  return "initialize";
+  return claudeSupports(source, configuredVersion, "2.1.326") ? "initialize" : "argv";
 }
 
 interface ClaudeTurnModelMessage {
@@ -969,17 +1019,20 @@ interface ClaudeSession {
     lastStopReason?: string | null;
     lastUsage?: WorkRunUsage;
     terminalToolNonExecutionKind?: string;
+    terminalQuestionSkip?: boolean;
     hasAssistantContent: boolean;
-    lastAssistantMessage?: { id: string; hasText: boolean; hasTools: boolean };
+    lastAssistantMessage?: { id: string; hasText: boolean; hasTools: boolean; question?: ClaudeQuestion };
     lastFastModeState?: FastModeState;
     lastAssistantError?: string;
     lastResultError?: string;
+    /** Present only for CLI versions predating auto_mode_unchecked. */
+    legacyUncheckedTools?: LegacyUncheckedTools;
     sawRateLimitNotice?: boolean;
     /** `system/init`'s protocol capabilities, for features checked mid-turn. */
     capabilities?: string[];
   };
   /** Per-run tool-call correlation index (toolCallId → toolName/input). */
-  toolCallIndex: Map<string, { toolName: string; input?: unknown; startedAt?: number }>;
+  toolCallIndex: Map<string, ClaudeToolCall>;
   /**
    * Per-run task correlation index (taskId → spawning tool_use_id).
    *
@@ -1078,6 +1131,7 @@ export function buildSubagentCompletionEvent(args: {
   input?: unknown;
   output?: unknown;
   error?: string;
+  skippedAfterQuestion?: boolean;
   toolUseId?: string;
   agentId?: string;
   providerRunId?: string;
@@ -1086,6 +1140,11 @@ export function buildSubagentCompletionEvent(args: {
   const { input, output, error, toolUseId, ts } = args;
   const taskInput = input as Record<string, unknown> | undefined;
   const subagentType = (taskInput?.subagent_type as string) || "general-purpose";
+  // Close the invocation even for a background agent that was never launched.
+  // Otherwise the turn's cleanup would report this agent as completed.
+  if (args.skippedAfterQuestion) {
+    return { type: "subagent", phase: "stopped", agentType: subagentType, parentToolUseId: toolUseId, ts };
+  }
   const { text, agentId: parsedAgentId } = normalizeSubagentOutput(output);
   const agentId = args.agentId ?? parsedAgentId;
 
@@ -1132,6 +1191,8 @@ type ApprovalRequester = (request: ToolApprovalRequest) => Promise<ToolApprovalR
 interface ClaudePermissionBridgeOptions {
   runId: string;
   allowedTools: Set<string>;
+  /** Only an interactive query may hand an unchecked call to the user. */
+  askWhenAutoModeCannotCheck?: boolean;
   /** Read on every decision — see ClaudePermissionModeRef. */
   permissionMode: ClaudePermissionModeRef;
   /**
@@ -1202,6 +1263,7 @@ interface PermissionDecision {
 export function createClaudePermissionBridge({
   runId,
   allowedTools,
+  askWhenAutoModeCannotCheck = false,
   permissionMode,
   restrictedToolset = false,
   requestApproval = requestToolApproval,
@@ -1215,6 +1277,10 @@ export function createClaudePermissionBridge({
     toolInput: Record<string, unknown>,
     context: SDKCanUseToolOptions,
   ): Promise<PermissionDecision> {
+    const unchecked = context.autoModeUnchecked === true;
+    if (unchecked && !askWhenAutoModeCannotCheck) {
+      return { allowed: false, reason: "Auto mode could not check this action and no person is available to approve it." };
+    }
     const isAskUser = toolName === "AskUserQuestion";
     const isPlanReview = toolName === "ExitPlanMode";
     const mode = permissionMode.current;
@@ -1234,7 +1300,7 @@ export function createClaudePermissionBridge({
     const planGated = mode === "plan" && couldModifyFiles(toolName);
     // A provider's guarded prompt or an explicit ask rule still needs the
     // user's decision, including managed connectors in a bypass run.
-    const requiresUserApproval = context.defaultToNo === true ||
+    const requiresUserApproval = unchecked || context.defaultToNo === true ||
       context.suppressAlwaysAllowRule === true || !!context.matchedAskRule;
     if (!planGated && !requiresUserApproval && (bypass || allowedTools.has(toolName) || mcpTrusted)) {
       return { allowed: true, updatedInput: toolInput };
@@ -1251,20 +1317,23 @@ export function createClaudePermissionBridge({
       runId,
       toolName,
       toolInput,
-      kind: isAskUser ? "ask_user" : "tool_approval",
-      header: context.displayName,
-      question: context.title,
-      description: context.description ?? context.decisionReason,
-      defaultToNo: context.defaultToNo,
-      suppressAlwaysAllowRule: context.suppressAlwaysAllowRule,
+      kind: isAskUser && !unchecked ? "ask_user" : "tool_approval",
+      header: unchecked ? toolName : context.displayName,
+      question: unchecked ? "Auto mode couldn’t check this action. Allow it once?" : context.title,
+      description: context.description ?? (unchecked ? context.title : undefined) ?? context.decisionReason,
+      ...(unchecked && { autoModeUnchecked: true }),
+      defaultToNo: unchecked || context.defaultToNo,
+      suppressAlwaysAllowRule: unchecked || context.suppressAlwaysAllowRule,
       timestamp: Date.now(),
     };
 
-    if (isAskUser) return askQuestions(req, toolInput, context.signal);
+    if (isAskUser && !unchecked) return askQuestions(req, toolInput, context.signal);
 
     const response = await waitForUser(req, context.signal);
-    if (!response) return { allowed: false, reason: "Permission request aborted" };
+    if (!response || context.signal.aborted) return { allowed: false, reason: "Permission request aborted" };
     if (!response.approved) return { allowed: false, reason: "User denied permission" };
+    // No session rules or mode changes may accompany this grant.
+    if (unchecked) return { allowed: true, updatedInput: toolInput };
 
     if (isPlanReview) {
       // Updating the persisted provider config only affects future queries.
@@ -2293,6 +2362,7 @@ export function mapSDKMessage(
               metadata: {
                 source: "assistant.message",
                 ...(providerMessageId ? { providerMessageId, messagePhase: "commentary" } : {}),
+                ...(!isFromSubagent && assistantMsg.uuid && { providerMessageUuid: assistantMsg.uuid }),
                 ...origin,
               },
             });
@@ -2300,10 +2370,13 @@ export function mapSDKMessage(
 
           if (block.type === "tool_use" && block.name) {
             const toolCallId = block.id || `${block.name}-${ts}`;
+            const reply = !isFromSubagent && assistantMsg.message.id ? cs.state.lastAssistantMessage : undefined;
+            if (reply && block.name === "AskUserQuestion") reply.question = { answered: false };
             cs.toolCallIndex.set(toolCallId, {
               toolName: block.name,
               input: block.input,
               startedAt: ts,
+              ...(reply?.question && { question: reply.question }),
             });
             const mcpApp = cs.mcpApps?.catalog.apps.get(block.name);
             events.push({
@@ -2386,16 +2459,38 @@ export function mapSDKMessage(
           const questionResult =
             prev?.toolName === "AskUserQuestion" && soleToolResult && !block.is_error
               ? askUserQuestionResult(userMsg.tool_use_result) : undefined;
-          const output = appResult
-            ? { ...appResult, ...(block.is_error ? { isError: true } : {}) }
-            : questionResult ?? block.content;
-          const error = block.is_error ? safeJson(block.content) : undefined;
           const resultMeta = userMsg.tool_result_meta?.find((meta) => meta.id === toolUseId);
           const nonExecutionKind = resultMeta?.non_execution_kind;
+          if (prev?.question && questionResult && !isFromSubagent && !nonExecutionKind) {
+            prev.question.answered = true;
+          }
+          const skippedAfterQuestion = !!prev?.question?.answered && prev.toolName !== "AskUserQuestion" &&
+            !isFromSubagent && block.is_error && nonExecutionKind === "cancelled" &&
+            !resultMeta?.refused_by && !resultMeta?.user_feedback;
+          const output = skippedAfterQuestion ? "Skipped after question. This action did not run." : appResult
+            ? { ...appResult, ...(block.is_error ? { isError: true } : {}) }
+            : questionResult ?? block.content;
+          const error = block.is_error && !skippedAfterQuestion ? safeJson(block.content) : undefined;
+          // Older CLIs report a clean result even when an Auto check failed.
+          // Only a retry of that action can resolve it. An unrelated successful
+          // call (e.g. Read after a blocked Bash) leaves the denial in place.
+          const unchecked = cs.state.legacyUncheckedTools;
+          if (unchecked && !isFromSubagent && toolUseId) {
+            if (block.is_error && nonExecutionKind === "automode-parsing-error" && resultMeta?.refused_by === "auto_mode") {
+              unchecked.set(toolUseId, prev);
+            } else if (prev && !block.is_error) {
+              for (const [id, call] of unchecked) {
+                if (call?.toolName === prev.toolName && isDeepStrictEqual(call.input, prev.input)) unchecked.delete(id);
+              }
+            }
+          }
           if (nonExecutionKind) {
+            cs.state.terminalQuestionSkip = skippedAfterQuestion &&
+              (cs.state.terminalToolNonExecutionKind !== "cancelled" || cs.state.terminalQuestionSkip === true);
             cs.state.terminalToolNonExecutionKind = nonExecutionKind;
           } else if (!block.is_error) {
             delete cs.state.terminalToolNonExecutionKind;
+            delete cs.state.terminalQuestionSkip;
           }
           if (toolUseId) cs.toolCallIndex.delete(toolUseId);
           if (prev?.toolName === "EnterPlanMode" && !block.is_error && !isFromSubagent) {
@@ -2407,6 +2502,7 @@ export function mapSDKMessage(
             input: prev?.input as Record<string, unknown> | undefined,
             output,
             error,
+            ...(skippedAfterQuestion && { terminalStatus: "canceled" as const }),
             endedAt: ts,
             metadata: {
               phase: "complete",
@@ -2414,6 +2510,7 @@ export function mapSDKMessage(
               rawType: msg.type,
               ...origin,
               nonExecutionKind,
+              ...(skippedAfterQuestion && { skippedAfterQuestion: true }),
               userFeedback: resultMeta?.user_feedback,
               ...(mcpApp ? { mcpApp: { ...mcpApp, originCallId: toolUseId } } : {}),
             },
@@ -2428,6 +2525,7 @@ export function mapSDKMessage(
             events.push(
               buildSubagentCompletionEvent({
                 input: prev.input,
+                skippedAfterQuestion,
                 output,
                 error,
                 toolUseId,
@@ -2473,6 +2571,9 @@ export function mapSDKMessage(
         setClaudePermissionMode(cs.permissionMode, systemMsg.permissionMode);
       }
       if (systemMsg.subtype === "init") {
+        const version = systemMsg.claude_code_version?.match(/^\d+\.\d+\.\d+/)?.[0];
+        cs.state.legacyUncheckedTools = version && compareVersionsDesc(version, "2.1.337") > 0 &&
+          cs.options.env?.CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR !== "1" ? new Map() : undefined;
         // A new CLI process has no inherited live-background membership.
         cs.backgroundTasks = undefined;
         const plugins = systemMsg.plugins ?? [];
@@ -2710,11 +2811,24 @@ export function mapSDKMessage(
 
     case "result": {
       const resultMsg = msg as SDKResultMessage;
-      const isFinal = resultMsg.subtype === "success" && !resultMsg.is_error &&
+      const failure = claudeResultFailure(resultMsg, {
+        legacyUncheckedTools: cs.state.legacyUncheckedTools,
+        fallback: describeAssistantError(cs.state.lastAssistantError)?.text,
+      });
+      cs.state.legacyUncheckedTools?.clear();
+      const apiError = failure?.metadata?.source === "api_error";
+      const isFinal = resultMsg.subtype === "success" && !failure &&
         (resultMsg.stop_reason == null || resultMsg.stop_reason === "end_turn" || resultMsg.stop_reason === "stop_sequence");
+      // A skipped sibling is harmless only once the SDK confirms completion.
+      if (cs.state.terminalQuestionSkip && isFinal &&
+          (!resultMsg.terminal_reason || resultMsg.terminal_reason === "completed")) {
+        delete cs.state.terminalToolNonExecutionKind;
+      }
+      delete cs.state.terminalQuestionSkip;
 
       if (
         resultMsg.subtype === "success" &&
+        !apiError &&
         resultMsg.result &&
         !cs.state.hasAssistantContent
       ) {
@@ -2742,16 +2856,15 @@ export function mapSDKMessage(
         });
       }
 
-      if (resultMsg.subtype !== "success" && resultMsg.is_error) {
-        cs.state.lastResultError = describeClaudeResultError(resultMsg);
+      if (failure) cs.state.lastResultError = failure.message;
+      // The assistant error event already reported this API failure.
+      if (failure && !(apiError && cs.state.lastAssistantError)) {
         events.push({
           type: "log",
-          message: `[error] ${cs.state.lastResultError}`,
+          message: `[error] ${failure.message}`,
           level: "error",
           ts,
-          ...(resultMsg.startup_failure_reason ? { metadata: {
-            source: "startup_failure", reason: resultMsg.startup_failure_reason,
-          } } : {}),
+          ...(failure.metadata ? { metadata: failure.metadata } : {}),
         });
       }
 
@@ -2995,7 +3108,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
         parent_agent_id?: string | null;
       }>>)
     | null = null;
-  let forkSdkSession: typeof import("@anthropic-ai/claude-agent-sdk").forkSession | undefined;
+  let forkSdk: ClaudeForkSDK | undefined;
   // Standalone SDK fn that removes a persisted session: `{sessionId}.jsonl` plus
   // the `{sessionId}/` subagent-transcript subdirectory. Clearing our own DB
   // column does not touch either, so without this the transcripts accumulate.
@@ -3250,7 +3363,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
       toolFn = (ClaudeSDK as any).tool ?? null;
       getSessionInfoFn = (ClaudeSDK as any).getSessionInfo ?? null;
       getSessionMessagesFn = (ClaudeSDK as any).getSessionMessages ?? null;
-      forkSdkSession = "forkSession" in ClaudeSDK ? ClaudeSDK.forkSession : undefined;
+      forkSdk = "forkSession" in ClaudeSDK ? ClaudeSDK : undefined;
       deleteSdkSessionFn = (ClaudeSDK as any).deleteSession ?? null;
       sdkLoaded = true;
       logInfo("SDK loaded successfully");
@@ -3424,7 +3537,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
    * What every CLI process needs, a run or an MCP host: the executable, an env
    * that signs in through the CLI, the setting sources, and local plugins.
    */
-  function buildProcessOptions(): SDKOptions {
+  function buildProcessOptions(askWhenAutoModeCannotCheck = false): SDKOptions {
     const runtime = resolveClaudeRuntime(config.binary);
     if (!runtime) {
       throw new Error("Claude is unavailable. Reinstall Mains to restore its bundled Claude runtime.");
@@ -3455,6 +3568,10 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
     const options: SDKOptions = {
       pathToClaudeCodeExecutable: runtime.path,
       mcpServersDelivery: claudeMcpServersDelivery(runtime.source, configuredVersion),
+      // File-backed Workflow settings still travel by path. This controls inline settings only.
+      settingsDelivery: claudeSupports(runtime.source, configuredVersion, "2.1.327") ? "initialize" : "argv",
+      ...(askWhenAutoModeCannotCheck && claudeSupports(runtime.source, configuredVersion, "2.1.339")
+        ? { askWhenAutoModeCannotCheck: true } : {}),
       env: cleanEnv,
       settingSources: config.settingSources ?? ["user", "project", "local"],
     };
@@ -3680,6 +3797,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
     outputStyle?: string;
     /** Experience mode — filters which mains tools the MCP server exposes. */
     mode?: ModeId;
+    interactive?: boolean;
     /** Per-run tool policy from the mode harness. */
     toolPolicy?: WorkRunToolPolicy | null;
     mateMcpServers?: readonly string[];
@@ -3711,9 +3829,11 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
     } = args;
 
     const runConfig = { ...config, ...pickRunSettingConfig(args.configSnapshot ?? {}) } as ClaudeCodeAdapterConfig;
-    const processOptions = buildProcessOptions();
     const permissionMode =
       runPermissionMode ?? runConfig.permissionMode ?? DEFAULT_CLAUDE_PERMISSION_MODE;
+    const processOptions = buildProcessOptions(
+      !!runId && args.interactive === true && (mode === "work" || mode === "developer") && permissionMode === "auto",
+    );
     const settingSources = processOptions.settingSources!;
     // The bridge auto-allows this set, so it must see the *effective* list —
     // handing it the global default would auto-approve tools the run's policy
@@ -3729,6 +3849,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
     const permissionBridge = runId
       ? createClaudePermissionBridge({
           runId,
+          askWhenAutoModeCannotCheck: processOptions.askWhenAutoModeCannotCheck,
           allowedTools: effectiveAllowedTools,
           permissionMode: livePermissionMode,
           restrictedToolset: !!toolPolicy?.allowedTools,
@@ -4058,8 +4179,9 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
    * available (no AI/custom title yet) — callers keep the provisional title.
    */
   async function readAutoTitle(sessionId: string, dir?: string): Promise<string | null> {
-    if (!getSessionInfoFn) return null;
+    const { signal } = discoveryScope;
     for (let attempt = 0; attempt < 3; attempt++) {
+      if (signal.aborted || !getSessionInfoFn) return null;
       try {
         const info = await getSessionInfoFn(sessionId, dir ? { dir } : undefined);
         if (info?.summary && info.summary !== info.firstPrompt) {
@@ -4067,12 +4189,16 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
           if (title) return title.length > 80 ? title.slice(0, 80) : title;
         }
       } catch (err) {
+        if (signal.aborted) return null;
         logWarn(
           `readAutoTitle attempt ${attempt + 1} failed:`,
           err instanceof Error ? err.message : String(err),
         );
       }
-      if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 800));
+      if (attempt < 2) {
+        try { await delay(800, undefined, { signal }); }
+        catch { return null; }
+      }
     }
     return null;
   }
@@ -4377,11 +4503,8 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
               output += content;
             }
           } else if (msg.type === "result") {
-            const result = msg as SDKResultMessage;
-            if (result.subtype !== "success") throw new Error(describeClaudeResultError(result, assistantError));
-            if (result.is_error) {
-              throw new Error(result.result?.trim() || assistantError || "Claude could not complete this request.");
-            }
+            const failure = claudeResultFailure(msg as SDKResultMessage, { fallback: assistantError });
+            if (failure) throw new Error(failure.message);
           }
         }
         if (assistantError) throw new Error(assistantError);
@@ -4438,6 +4561,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
             ? request.configSnapshot.outputStyle
             : config.outputStyle ?? undefined,
         mode: request.mode,
+        interactive: request.interactive,
         toolPolicy: request.toolPolicy,
         mateMcpServers: request.mateMcpServers,
         mateIntegrations: request.mateIntegrations,
@@ -4489,6 +4613,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
             ? request.configSnapshot.outputStyle
             : undefined,
         mode: request.mode,
+        interactive: request.interactive,
         toolPolicy: request.toolPolicy,
         mateMcpServers: request.mateMcpServers,
         mateIntegrations: request.mateIntegrations,
@@ -4549,6 +4674,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
           cs.state.hasAssistantContent = false;
           cs.state.lastAssistantMessage = undefined;
           cs.state.terminalToolNonExecutionKind = undefined;
+          cs.state.terminalQuestionSkip = undefined;
         }
         await emitUserPromptArtifact(onEvent, request.message, {
           ...request, contextSkills: request.skills, providerTurnId: turnId,
@@ -4576,10 +4702,18 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
       await ensureSDK();
       const source = await lookupSessionId(request.sourceRunId);
       assert();
-      if (!source || !forkSdkSession) throw new Error("Claude cannot fork this session.");
+      if (!source || !forkSdk?.forkSession) throw new Error("Claude cannot fork this session.");
       // A Work or Chat fork has its own new cwd. Look up the source by UUID
       // across projects instead of looking for it in the empty directory.
-      const fork = await forkSdkSession(source, request.execution.workspaceId ? { dir: request.execution.cwd } : undefined);
+      const dir = request.execution.workspaceId ? request.execution.cwd : undefined;
+      const reply = request.claudeReply;
+      if (reply && source !== reply.sessionId) throw new Error("The source Claude session changed. Reload the conversation.");
+      const options = dir ? { dir } : undefined;
+      const forkOptions = reply
+        ? { ...options, upToMessageId: await resolveClaudeForkUuid(forkSdk, reply, dir, assert) }
+        : options;
+      assert();
+      const fork = await forkSdk.forkSession(source, forkOptions);
       assert();
       return { sessionId: fork.sessionId };
     },
@@ -4626,6 +4760,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
             ? request.configSnapshot.outputStyle
             : undefined,
         mode: request.mode,
+        interactive: request.interactive,
         toolPolicy: request.toolPolicy,
         mateMcpServers: request.mateMcpServers,
         mateIntegrations: request.mateIntegrations,
@@ -4915,6 +5050,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
               if (
                 event.type === "tool_call" &&
                 event.metadata?.phase === "complete" &&
+                event.terminalStatus !== "canceled" &&
                 event.output
               ) {
                 for (const artEvent of extractArtifactsFromToolOutput(event.toolName, event.output)) {
@@ -4952,11 +5088,11 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
           terminalToolNonExecutionKind: cs.state.terminalToolNonExecutionKind,
           aborted: signal.aborted || cs.abortController.signal.aborted,
           timedOut: false,
-          errorMessage: cs.state.lastResultError,
+          resultError: cs.state.lastResultError,
           timeoutMs: timeout,
         });
       } catch (error) {
-        const errorMessage = cs.state.lastResultError ?? (error instanceof Error ? error.message : String(error));
+        const errorMessage = error instanceof Error ? error.message : String(error);
 
         // Emit interrupted events for any pending tool calls
         const ts = Date.now();
@@ -4978,6 +5114,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
           terminalToolNonExecutionKind: cs.state.terminalToolNonExecutionKind,
           aborted: signal.aborted || cs.abortController.signal.aborted,
           timedOut,
+          resultError: cs.state.lastResultError,
           errorMessage,
           timeoutMs: timeout,
         });
@@ -5106,7 +5243,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
       queryFn = null;
       getSessionInfoFn = null;
       getSessionMessagesFn = null;
-      forkSdkSession = undefined;
+      forkSdk = undefined;
       deleteSdkSessionFn = null;
       modelsCache.invalidate();
       invalidatePluginCaches();
@@ -6057,6 +6194,7 @@ export function classifyOutcome(args: {
   terminalToolNonExecutionKind?: string;
   aborted: boolean;
   timedOut: boolean;
+  resultError?: string;
   errorMessage?: string;
   timeoutMs: number;
 }): DriverOutcome {
@@ -6066,11 +6204,18 @@ export function classifyOutcome(args: {
     terminalToolNonExecutionKind,
     aborted,
     timedOut,
+    resultError,
     errorMessage,
     timeoutMs,
   } = args;
   // DriverOutcome.stopReason is `string | undefined`; coerce null → undefined.
   const stopReason = rawStopReason ?? undefined;
+
+  // The SDK may throw a generic process exit after a specific failed result.
+  // Never infer cancellation or timeout from words in a tool name or API reply.
+  if (resultError && !aborted && !timedOut) {
+    return { status: "failed", summary: resultError, stopReason, usage };
+  }
 
   // Success path: no error, stopReason indicates normal completion (or undefined).
   if (!errorMessage && !timedOut && !aborted) {

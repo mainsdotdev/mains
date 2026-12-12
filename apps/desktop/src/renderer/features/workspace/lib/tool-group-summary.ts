@@ -53,6 +53,13 @@ export function summarizeToolCalls(events: RunEvent[]): string {
   let vendorOrder = Number.MAX_SAFE_INTEGER;
 
   events.forEach((event, index) => {
+    if (event.metadata?.skippedAfterQuestion === true) {
+      const key = "skipped-after-question";
+      const previous = clauses.get(key);
+      if (previous) previous.count++;
+      else clauses.set(key, { one: "skipped an action after a question", many: "skipped actions after a question", rank: 0, order: index, count: 1 });
+      return;
+    }
     const resolved = resolveTool(event.content);
 
     if (resolved.vendorId) {

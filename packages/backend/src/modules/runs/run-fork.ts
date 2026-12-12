@@ -1,4 +1,6 @@
 import type { RunTurnResponse } from "./runs.dto";
+import type { ClaudeForkReply } from "../../../shared/adapter.types";
+import { isClaudeForkReply } from "@mains/contracts/runs";
 
 type Message = {
   kind: string;
@@ -12,6 +14,7 @@ export interface ForkHistory {
   messages: Message[];
   attachmentIds: Set<string>;
   turns: RunTurnResponse[];
+  claudeReply?: ClaudeForkReply;
 }
 
 /**
@@ -21,7 +24,7 @@ export interface ForkHistory {
  * adjacent turns completed in the same second.
  */
 export function forkHistory(
-  rows: Message[], turns: RunTurnResponse[], lastTurnId?: string,
+  rows: (Message & { id?: number })[], turns: RunTurnResponse[], lastTurnId?: string, lastMessageArtifactId?: number,
 ): ForkHistory {
   const byId = new Map(turns.map((turn) => [turn.id, turn]));
   const byNativeId = new Map<string, RunTurnResponse>();
@@ -29,7 +32,23 @@ export function forkHistory(
     const nativeId = turn.metadata?.providerTurnId;
     if (turn.status === "completed" && typeof nativeId === "string") byNativeId.set(nativeId, turn);
   }
-  const boundary = lastTurnId === undefined ? undefined : byNativeId.get(lastTurnId);
+  let boundary = lastTurnId === undefined ? undefined : byNativeId.get(lastTurnId);
+  let claudeReply: ClaudeForkReply | undefined;
+  if (lastMessageArtifactId !== undefined) {
+    const index = rows.findIndex(row => row.id === lastMessageArtifactId);
+    const target = rows[index];
+    const meta = target?.metadata;
+    boundary = typeof meta?.turnId === "number" ? byId.get(meta.turnId) : undefined;
+    if (target?.kind !== "report" || !target.content?.trim() || !meta || !isClaudeForkReply(meta) ||
+        (meta.forkHistory !== true && boundary?.status !== "completed")) {
+      throw new Error("The selected message is not a completed Claude reply in this conversation.");
+    }
+    claudeReply = {
+      messageId: meta.providerMessageId, text: target.content,
+      ...(typeof meta.providerMessageUuid === "string" && { uuid: meta.providerMessageUuid }),
+    };
+    rows = rows.slice(0, index + 1);
+  }
   const messages: Message[] = [];
   const attachmentIds = new Set<string>();
   let matched = false;
@@ -44,6 +63,7 @@ export function forkHistory(
     const turn = typeof meta.turnId === "number" ? byId.get(meta.turnId) :
       prompt && typeof meta.providerTurnId === "string" ? byNativeId.get(meta.providerTurnId) : undefined;
     const nativeId = inherited ? meta.forkTurnId : turn?.status === "completed" ? turn.metadata?.providerTurnId : undefined;
+    if (claudeReply && !inherited && (!boundary || turn && turn.turnIndex > boundary.turnIndex)) continue;
     if (lastTurnId !== undefined) {
       // Never include an unassigned or later message in a bounded fork.
       if (!inherited && (!turn || !boundary || turn.turnIndex > boundary.turnIndex)) continue;
@@ -60,12 +80,21 @@ export function forkHistory(
           if (typeof item?.attachmentId === "string") attachmentIds.add(item.attachmentId);
         }
       }
-    } else if (meta.messagePhase) metadata.messagePhase = meta.messagePhase;
-    messages.push({ ...row, metadata });
+    } else {
+      if (meta.messagePhase) metadata.messagePhase = meta.messagePhase;
+      // Claude rewrites message UUIDs on a fork. The model's message id
+      // survives and can be resolved again against the new session.
+      if ((inherited || turn?.status === "completed") && isClaudeForkReply(meta)) {
+        metadata.providerMessageId = meta.providerMessageId;
+      }
+    }
+    const { id: _sourceId, ...message } = row;
+    messages.push({ ...message, metadata });
   }
   if (lastTurnId !== undefined && !matched) {
     throw new Error("The selected reply is not a completed turn of this conversation.");
   }
-  return { messages, attachmentIds, turns: lastTurnId === undefined ? turns :
-    boundary ? turns.filter((turn) => turn.turnIndex <= boundary.turnIndex) : [] };
+  const includedTurns = lastTurnId === undefined && !claudeReply ? turns :
+    boundary ? turns.filter((turn) => turn.turnIndex <= boundary.turnIndex) : [];
+  return { messages, attachmentIds, turns: includedTurns, ...(claudeReply && { claudeReply }) };
 }

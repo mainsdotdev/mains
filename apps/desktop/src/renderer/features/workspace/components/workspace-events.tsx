@@ -47,6 +47,7 @@ import {
   lastPromptSuggestionIndex,
   type SessionInfo,
 } from "../lib/transcript-rows";
+import type { ForkTarget } from "../lib/fork-conversation";
 
 const EMPTY_TURNS: RunTurn[] = [];
 import { isIssueTab, getIssueEntityId, isSignalTab, getSignalEntityId, isNoteTab, getNoteId, isNewRunTab } from "../lib/repo-utils";
@@ -408,7 +409,7 @@ interface WorkspaceEventsProps {
   signalTabs?: SignalWithEntity[];
   turns?: RunTurn[];
   variant?: ProviderVariant;
-  onForkRun?: (sourceRunId: string, lastTurnId?: string) => Promise<string | null>;
+  onForkRun?: (sourceRunId: string, target?: ForkTarget) => Promise<string | null>;
   onSuggestionSelect?: (suggestion: string) => void;
   onFollowUpAnchorChange?: (anchor: FollowUpAnchor | null) => void;
   onApplyPlan?: (toolCallId: number) => Promise<PlanDecisionResult>;
@@ -643,10 +644,12 @@ export function WorkspaceEvents({
       const firstEvent = group.events[0];
       const isMateWelcome = appearance === "assistant" && firstEvent?.metadata?.source === "assistant_welcome";
       const sessionBarForThis = isMateWelcome ? undefined : sessionTimes.get(index);
-      const target = sessionBarForThis?.forkTurnId;
+      const artifactId = sessionBarForThis?.forkMessageArtifactId;
+      const target: ForkTarget | undefined = variant === "codex" ? sessionBarForThis?.forkTurnId
+        : variant === "claude" && artifactId ? { lastMessageArtifactId: artifactId } : undefined;
       const forkHere = canFork && activeRun &&
-        (variant === "codex" ? !!target : index === lastSessionIndex && !history?.historical)
-        ? () => { void onForkRun(activeRun.id, variant === "codex" ? target : undefined); }
+        (variant === "codex" || variant === "claude" ? !!target : index === lastSessionIndex && !history?.historical)
+        ? () => { void onForkRun(activeRun.id, target); }
         : undefined;
       const mateReply = appearance === "assistant" && group.type === "response" && firstEvent?.metadata?.kind === "report" &&
         !isMateWelcome && firstEvent.metadata.source !== "codex_async_questions" && firstEvent.metadata.source !== "assistant_assignment" &&

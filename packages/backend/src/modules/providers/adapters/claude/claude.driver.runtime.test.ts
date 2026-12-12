@@ -30,6 +30,7 @@ const sdk = vi.hoisted(() => ({
   usage: vi.fn(),
   close: vi.fn(),
   getSessionMessages: vi.fn(),
+  importSessionToStore: vi.fn(),
   forkSession: vi.fn(),
   deleteSession: vi.fn(),
   getSessionInfo: undefined as ReturnType<typeof vi.fn> | undefined,
@@ -44,6 +45,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
   get getSessionInfo() { return sdk.getSessionInfo; },
   deleteSession: sdk.deleteSession,
   getSessionMessages: sdk.getSessionMessages,
+  importSessionToStore: sdk.importSessionToStore,
   forkSession: sdk.forkSession,
 }));
 
@@ -114,6 +116,7 @@ esac
     sdk.accountInfo.mockResolvedValue({ email: "legacy@example.test", subscriptionType: "Pro" });
     sdk.usage.mockResolvedValue({ rate_limits_available: false, rate_limits: null });
     sdk.getSessionMessages.mockResolvedValue([]);
+    sdk.importSessionToStore.mockReset();
     sdk.query.mockImplementation(() => ({
       supportedModels: sdk.supportedModels,
       initializationResult: sdk.initializationResult,
@@ -598,6 +601,55 @@ esac
     }
   });
 
+  it.each(["work", "developer"] as const)("routes unchecked Auto calls to a person on interactive %s turns", async mode => {
+    vi.spyOn(appSettingsService, "getSettings").mockResolvedValue({ notifyOnToolApproval: false } as any);
+    const driver = createClaudeDriver({ settingSources: [], permissionMode: "auto" });
+    const request = { runId: "auto-run", accountId: "account-1", goal: "Archive draft", mode, interactive: true,
+      execution: { workspaceId: null, cwd: fixture } };
+    try {
+      const first = await driver.createSession(request);
+      const resumed = await driver.resumeSession!({ ...request, message: "Continue" });
+      const forked = await driver.forkSession!({ ...request, runId: "auto-fork", sourceRunId: request.runId, message: "Fork" });
+      for (const prepared of [first, resumed, forked]) {
+        const { options } = prepared.session as any;
+        expect(options).toMatchObject({ askWhenAutoModeCannotCheck: true, canUseTool: expect.any(Function) });
+      }
+      const { canUseTool } = (first.session as any).options;
+      const input = { command: "mv draft.txt archive.txt" };
+      for (const decision of ["allow", "deny", "abort"] as const) {
+        const controller = new AbortController();
+        const answer = canUseTool("Bash", input, { toolUseID: decision, requestId: "approval-" + decision,
+          signal: controller.signal, autoModeUnchecked: true });
+        const [pending] = listPendingApprovals(request.runId);
+        expect(pending).toMatchObject({ toolName: "Bash", toolInput: input, defaultToNo: true,
+          suppressAlwaysAllowRule: true, autoModeUnchecked: true, approvalToken: expect.any(String) });
+        const response = { requestId: pending.requestId, approved: decision === "allow" };
+        expect(() => handleToolApprovalResponse(response)).toThrow("changed");
+        if (decision === "abort") controller.abort();
+        else handleToolApprovalResponse({ ...response, approvalToken: pending.approvalToken });
+        expect(await answer).toMatchObject({ behavior: decision === "allow" ? "allow" : "deny" });
+        expect(listPendingApprovals(request.runId)).toEqual([]);
+        expect(() => handleToolApprovalResponse({ ...response, approvalToken: pending.approvalToken,
+          approved: !response.approved })).toThrow();
+      }
+    } finally { clearAllPendingRequests(); await driver.shutdown?.(); }
+  });
+
+  it.each([
+    ["work", false, "auto"], ["developer", false, "auto"], ["chat", true, "auto"], ["work", true, "default"],
+  ] as const)("does not offer Auto fallback in %s (interactive %s, permission %s)", async (mode, interactive, permissionMode) => {
+    const driver = createClaudeDriver({ settingSources: [], permissionMode });
+    try {
+      const prepared = await driver.createSession({ runId: "no-fallback", accountId: "account-1", goal: "Task", mode, interactive,
+        configSnapshot: { askWhenAutoModeCannotCheck: true }, execution: { workspaceId: null, cwd: fixture } });
+      const { options } = prepared.session as any;
+      expect(options.askWhenAutoModeCannotCheck).not.toBe(true);
+      await expect(options.canUseTool("Bash", {}, { signal: new AbortController().signal, toolUseID: "call",
+        requestId: "blocked", autoModeUnchecked: true })).resolves.toMatchObject({ behavior: "deny" });
+      expect(listPendingApprovals("no-fallback")).toEqual([]);
+    } finally { clearAllPendingRequests(); await driver.shutdown?.(); }
+  });
+
   it.each([undefined, "0"])("opts model runs into native MCP tasks while preserving override %s", async (override) => {
     vi.stubEnv("CLAUDE_AUTO_BACKGROUND_TASKS", override);
     const driver = createClaudeDriver({ settingSources: [] });
@@ -695,6 +747,74 @@ esac
     await driver.shutdown?.();
   });
 
+  it.each(["answered", "unrelated", "denied", "interrupted", "aborted", "failed result", "other agent"])(
+    "distinguishes a skipped sibling from a canceled tool after AskUserQuestion (%s)", async scenario => {
+      // The SDK streams separate UUIDs for the two blocks of the same model reply.
+      sdk.query.mockImplementation(({ options }) => ({ close: sdk.close, async *[Symbol.asyncIterator]() {
+        const base = { parent_tool_use_id: null, session_id: options.sessionId };
+        const calls = [["question", "AskUserQuestion"], ["write", "Write"]];
+        if (scenario === "answered") calls.push(["agent", "Agent"]);
+        for (const [id, name] of calls) {
+          const messageId = id === "write" && scenario === "unrelated" ? "later" : "reply";
+          yield { ...base, type: "assistant", uuid: id, message: { id: messageId,
+            content: [{ type: "tool_use", id, name, input: id === "agent" ? { run_in_background: true } : {} }] } };
+        }
+        yield { ...base, type: "user", tool_use_result: { answers: { Color: "Blue" } }, message: {
+          content: [{ type: "tool_result", tool_use_id: "question", is_error: scenario === "denied" }] } };
+        const after = calls.slice(1);
+        yield { ...base, type: "user", agent_id: scenario === "other agent" ? "child" : undefined,
+          tool_result_meta: after.map(([id]) => ({ id, non_execution_kind: "cancelled",
+            user_feedback: scenario === "interrupted" ? "Stop" : undefined })),
+          message: { content: after.map(([id]) => ({ type: "tool_result", tool_use_id: id, is_error: true, content: "Did not run" })) } };
+        yield { ...base, type: "assistant", uuid: "answer", message: { id: "final", content: [{ type: "text", text: "Blue" }] } };
+        yield { ...base, type: "result", subtype: "success", is_error: scenario === "failed result",
+          terminal_reason: scenario === "aborted" ? "aborted_tools" : "completed",
+          stop_reason: "end_turn", result: scenario === "failed result" ? "Real failure" : "Blue" };
+      } }));
+      const driver = createClaudeDriver({ settingSources: [] });
+      const events: WorkRunEvent[] = [];
+      try {
+        const prepared = await driver.createSession({ runId: "question", accountId: "account-1", goal: "Pick",
+          execution: { workspaceId: null, cwd: fixture } });
+        const outcome = await driver.executePrompt(prepared.session, prepared.prompt, e => { events.push(e); }, new AbortController().signal);
+        expect(outcome.status).toBe(scenario === "answered" ? "succeeded" : "failed");
+        if (scenario === "failed result") expect(outcome.summary).toBe("Real failure");
+        expect(events.filter(e => e.type === "tool_call" && e.toolName === "Write")).toHaveLength(2);
+        const skipped = events.filter(e => e.type === "tool_call" && e.metadata?.skippedAfterQuestion);
+        if (scenario === "answered" || scenario === "failed result" || scenario === "aborted") {
+          expect(skipped[0]).toMatchObject({ terminalStatus: "canceled", toolName: "Write",
+            metadata: { nonExecutionKind: "cancelled", phase: "complete" } });
+          if (scenario === "answered") {
+            expect(skipped[1]).toMatchObject({ terminalStatus: "canceled", toolName: "Agent" });
+            expect(events.filter(e => e.type === "subagent").map(e => e.phase)).toEqual(["invoked", "stopped"]);
+          }
+        } else expect(skipped).toHaveLength(0);
+      } finally { await driver.shutdown?.(); }
+    });
+
+  it("stops looking up the first turn's title when the SDK restarts", async () => {
+    sdk.getSessionInfo = vi.fn().mockResolvedValue(undefined);
+    sdk.query.mockImplementation(({ options }) => ({ close: sdk.close, async *[Symbol.asyncIterator]() {
+      yield { type: "result", subtype: "success", stop_reason: "end_turn", result: "Done", session_id: options.sessionId };
+    } }));
+    const driver = createClaudeDriver({ settingSources: [] });
+    const request = { runId: "first", accountId: "account-1", goal: "Start", execution: { workspaceId: null, cwd: fixture } };
+    const prepared = await driver.createSession(request);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await driver.executePrompt(prepared.session, prepared.prompt, () => {}, new AbortController().signal);
+      expect(sdk.getSessionInfo).toHaveBeenCalledTimes(1);
+      await driver.shutdown?.();
+      sdk.getSessionInfo = vi.fn().mockResolvedValue(undefined);
+      await driver.createSession({ ...request, runId: "second" });
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(sdk.getSessionInfo).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      await driver.shutdown?.();
+    }
+  });
+
   it.each(["config_file_invalid", "initialize_not_first", "future_startup_failure"])(
     "reports %s as a failed turn even when the SDK iterator exits normally", async (reason) => {
       sdk.query.mockImplementation(({ options }) => ({ close: sdk.close, async *[Symbol.asyncIterator]() {
@@ -732,6 +852,42 @@ esac
     expect(result.summary).toContain(explanation);
     expect(result.summary).not.toContain(`(${reason})`);
     expect(result.summary).toContain("https://claude.ai/terms");
+    await driver.shutdown?.();
+  });
+
+  it.each([
+    ["no_verdict", "auto", true, "could not reach a decision"],
+    ["no_check_in_session", "auto", false, "unavailable in this session"],
+    ["nobody_to_ask", "default", true, "could not ask anyone for approval"],
+  ] as const)("reports an unchecked action (%s) even with a completed answer", async (reason, permissionMode, throws, explanation) => {
+    const answer = "I could not move the file.";
+    sdk.query.mockImplementation(({ options }) => ({ close: sdk.close, async *[Symbol.asyncIterator]() {
+      const base = { session_id: options.sessionId, parent_tool_use_id: null };
+      yield { ...base, type: "assistant", message: { id: "answer", role: "assistant", content: [{ type: "text", text: answer }] } };
+      yield { ...base, type: "result", subtype: "success", is_error: true, terminal_reason: "completed",
+        stop_reason: "end_turn", result: answer, total_cost_usd: 0.003, num_turns: 2, modelUsage: {},
+        permission_denials: [
+          { tool_name: "Read", tool_use_id: "denied", tool_input: {} },
+          { tool_name: "Bash", tool_use_id: "blocked", auto_mode_unchecked: reason, tool_input: { command: "private command" } },
+        ] };
+      yield { ...base, type: "system", subtype: "session_writes_lost", error_code: "ENOSPC", lost: ["transcript"] };
+      if (throws) throw new Error("Claude Code process exited with code 1");
+    } }));
+    const driver = createClaudeDriver({ settingSources: [], permissionMode });
+    const prepared = await driver.createSession({ runId: reason, accountId: "account-1", goal: "Move file",
+      execution: { workspaceId: null, cwd: fixture } });
+    const events: WorkRunEvent[] = [];
+    const outcome = await driver.executePrompt(prepared.session, prepared.prompt, event => { events.push(event); }, new AbortController().signal);
+    expect(outcome).toMatchObject({ status: "failed", stopReason: "end_turn", usage: { totalCostUsd: 0.003, numTurns: 2 } });
+    expect(outcome.summary).toContain(explanation);
+    expect(outcome.summary).toContain("Bash");
+    expect(outcome.summary).not.toMatch(/Read|private command|exited with code|move the file/);
+    expect(events.filter(e => e.type === "artifact" && e.content === answer)).toHaveLength(1);
+    expect(events.some(e => e.type === "message_phase")).toBe(false);
+    expect(events).toContainEqual(expect.objectContaining({ type: "log", level: "error",
+      metadata: { source: "auto_mode_unchecked", denials: [{ toolName: "Bash", toolUseId: "blocked", reason }] } }));
+    expect(events).toContainEqual(expect.objectContaining({ type: "log", level: "warn",
+      metadata: expect.objectContaining({ source: "session_writes_lost" }) }));
     await driver.shutdown?.();
   });
 
@@ -790,6 +946,39 @@ esac
     expect(fork).toEqual({ sessionId: "idle-session" });
     expect(sdk.query).not.toHaveBeenCalled();
     await driver.shutdown?.();
+  });
+
+  it("forks through the exact reply UUID and resolves remapped and pre-compaction entries without prompting", async () => {
+    const driver = createClaudeDriver({ settingSources: [] });
+    try {
+      const { sessionId } = await finishEmptyTurn(driver, "source");
+      sdk.query.mockClear();
+      const request = { runId: "fork", sourceRunId: "source", accountId: "account-1",
+        execution: { workspaceId: null, cwd: fixture } };
+      const reply = { sessionId: sessionId!, messageId: "response", text: "Done" };
+      const entry = { type: "assistant", session_id: sessionId, uuid: "block-2",
+        message: { id: "response", content: [{ type: "text", text: "Done" }] } };
+      sdk.getSessionMessages.mockResolvedValue([{ ...entry, uuid: "block-1" }, entry]);
+      sdk.forkSession.mockResolvedValue({ sessionId: "child" });
+      await expect(driver.forkIdleSession!({ ...request, claudeReply: reply })).rejects.toThrow(/identify/);
+      await expect(driver.forkIdleSession!({ ...request, claudeReply: { ...reply, sessionId: "another" } })).rejects.toThrow(/changed/);
+      expect(sdk.forkSession).not.toHaveBeenCalled();
+      await driver.forkIdleSession!({ ...request, claudeReply: { ...reply, uuid: "block-2" } });
+      expect(sdk.forkSession).toHaveBeenLastCalledWith(sessionId, { upToMessageId: "block-2" });
+      sdk.getSessionMessages.mockResolvedValue([{ ...entry, uuid: "child-block" }, { ...entry, parent_agent_id: "sub" }]);
+      await driver.forkIdleSession!({ ...request, claudeReply: reply });
+      expect(sdk.forkSession).toHaveBeenLastCalledWith(sessionId, { upToMessageId: "child-block" });
+      sdk.getSessionMessages.mockResolvedValue([]);
+      sdk.importSessionToStore.mockImplementationOnce(async (_id, store) => {
+        await store.append({ sessionId }, [{ ...entry, uuid: "sub", isSidechain: true }, entry]);
+      });
+      await driver.forkIdleSession!({ ...request, execution: { workspaceId: "project", cwd: fixture }, claudeReply: reply });
+      expect(sdk.importSessionToStore).toHaveBeenCalledWith(sessionId, expect.anything(), { dir: fixture, includeSubagents: false });
+      expect(sdk.forkSession).toHaveBeenLastCalledWith(sessionId, { dir: fixture, upToMessageId: "block-2" });
+      await expect(driver.forkIdleSession!({ ...request, claudeReply: reply })).rejects.toThrow(/identify/);
+      expect(sdk.forkSession).toHaveBeenCalledTimes(3);
+      expect(sdk.query).not.toHaveBeenCalled();
+    } finally { await driver.shutdown?.(); }
   });
 
   it("forks a native session with its own id and the inherited permission restrictions", async () => {
@@ -961,6 +1150,11 @@ esac
     {
       events: [{ type: "result", subtype: "success", is_error: true, result: "The selected model is unavailable on your plan." }],
       error: "The selected model is unavailable on your plan.",
+    },
+    {
+      events: [{ type: "result", subtype: "success", is_error: true, result: "Here is the reply.",
+        permission_denials: [{ tool_name: "Edit", tool_use_id: "edit-1", auto_mode_unchecked: "no_check_in_session" }] }],
+      error: "Claude skipped Edit because the Auto mode check is unavailable in this session.",
     },
     {
       events: [{ type: "assistant", error: "authentication_failed", message: { content: [] } }],
@@ -1756,6 +1950,27 @@ if (command === "plugin") {
     });
     expect(await driver.updateCli!()).toMatchObject({ success: true });
     expect(cliCalls()).toContain("update");
+  });
+
+  it.each([
+    ["2.1.326", "argv", false],
+    ["2.1.327", "initialize", false],
+    ["2.1.338", "initialize", false],
+    ["2.1.339", "initialize", true],
+  ] as const)("gates inline settings and human review for configured CLI %s", async (version, delivery, supported) => {
+    fs.writeFileSync(configured, `#!/bin/sh
+[ "$1" = --version ] && printf '${version} (Claude Code)\\n'
+`, { mode: 0o755 });
+    const driver = createClaudeDriver({ binary: configured, permissionMode: "auto", settingSources: [] });
+    try {
+      const prepared = await driver.createSession({ runId: "configured", accountId: "account-1", goal: "Check",
+        mode: "work", interactive: true, execution: { workspaceId: null, cwd: fixture } });
+      const { options } = prepared.session as any;
+      expect(options.settingsDelivery).toBe(delivery);
+      expect(options.askWhenAutoModeCannotCheck === true).toBe(supported);
+      await driver.generateText!("Summarize");
+      expect(sdk.query.mock.calls.at(-1)![0].options.askWhenAutoModeCannotCheck).toBeUndefined();
+    } finally { await driver.shutdown?.(); }
   });
 
   it("sends launch MCP servers over initialize only to a configured CLI that reads them", async () => {

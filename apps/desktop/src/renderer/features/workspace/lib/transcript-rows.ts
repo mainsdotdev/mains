@@ -20,6 +20,7 @@
 // (and its browser-global-touching deps) into this React-free module.
 import { isPlanToolCallGroup, type EventGroup } from "./group-events";
 import { HTML_APP_ARTIFACT_SOURCE } from "@mains/contracts/html-apps";
+import { isClaudeForkReply } from "@mains/contracts/runs";
 import { documentDeliverableKey } from "./deliverable-identity";
 import type { RunTurn } from "@/lib/redux/api";
 import { voiceWorkTurnIdentity } from "./voice-transcript-view";
@@ -31,6 +32,19 @@ export interface SessionInfo {
   turn?: RunTurn;
   /** Verified native boundary for a completed Codex reply (including inherited history). */
   forkTurnId?: string;
+  forkMessageArtifactId?: number;
+}
+
+function claudeReplyId(group: EventGroup, turnId?: number): number | undefined {
+  if (group.type !== "response") return;
+  for (let i = group.events.length - 1; i >= 0; i--) {
+    const { id, metadata, content } = group.events[i];
+    if (metadata?.kind !== "report" || !content.trim() || !isClaudeForkReply(metadata)) continue;
+    if (turnId === undefined ? !metadata.forkHistory : metadata.turnId !== turnId) continue;
+    const artifact = Number(/^artifact-(\d+)$/.exec(id)?.[1]);
+    if (Number.isSafeInteger(artifact) && artifact > 0) return artifact;
+  }
+  return undefined;
 }
 
 export type TranscriptLayout = "turns" | "conversation";
@@ -88,6 +102,7 @@ export function matchTurnsToGroups(
         const id = group.events[0]?.metadata?.forkTurnId;
         result.set(offset, { elapsed: 0, receivedAt: group.endTime,
           responseContent: collectResponseContent(groups, start, offset),
+          forkMessageArtifactId: claudeReplyId(group),
           forkTurnId: typeof id === "string" && id.trim() ? id : undefined });
       }
       offset++;
@@ -116,7 +131,7 @@ export function matchTurnsToGroups(
     if (typeof owner === "number" && isTurnStartingPromptGroup(group)) prompts.set(owner, index);
     if (group.type !== "response") return;
     for (const { metadata } of group.events) {
-      if (typeof metadata?.turnId === "number" && metadata.source === "agent_message" &&
+      if (typeof metadata?.turnId === "number" && (metadata.source === "agent_message" || isClaudeForkReply(metadata)) &&
           metadata.messagePhase !== "commentary" && !metadata.streaming && !metadata.voice && !metadata.voiceWorkId) {
         replies.set(metadata.turnId, index);
       }
@@ -129,7 +144,9 @@ export function matchTurnsToGroups(
     if (turn.status !== "completed") continue;
     const nativeId = turn.metadata?.providerTurnId;
     const forkTurnId = typeof nativeId === "string" && nativeId.trim() ? nativeId : undefined;
-    if (!forkTurnId && (!turn.elapsedMs || turn.elapsedMs <= 0)) continue;
+    const reply = replies.get(turn.id);
+    const forkMessageArtifactId = reply === undefined ? undefined : claudeReplyId(groups[reply], turn.id);
+    if (!forkTurnId && !forkMessageArtifactId && (!turn.elapsedMs || turn.elapsedMs <= 0)) continue;
 
     const workIndices = groups.flatMap((group, index) =>
       group.events.some((event) => event.metadata?.voiceWorkTurnId === turn.id) ? [index] : [],
@@ -149,7 +166,6 @@ export function matchTurnsToGroups(
       continue;
     }
 
-    const reply = replies.get(turn.id);
     if (reply !== undefined) lastGroupIdx = Math.max(lastGroupIdx, prompts.get(turn.id) ?? lastGroupIdx);
 
     // Find the best group index for this turn's end time
@@ -212,6 +228,7 @@ export function matchTurnsToGroups(
     result.set(bestIdx, {
       elapsed: turn.elapsedMs ?? 0,
       forkTurnId: reply !== undefined && reply >= lastGroupIdx ? forkTurnId : undefined,
+      forkMessageArtifactId: reply !== undefined && reply >= lastGroupIdx ? forkMessageArtifactId : undefined,
       responseContent:
         turn.responseContent || collectResponseContent(normalGroups, 0, normalGroups.length - 1),
       receivedAt: lastResponseReceivedAt(normalGroups, 0, normalGroups.length - 1),

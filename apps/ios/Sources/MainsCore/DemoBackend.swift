@@ -128,7 +128,7 @@ final class DemoBackend {
 
     var pairing: PairedBackend {
         PairedBackend(descriptor: BackendDescriptor(backendId: Self.backendID, name: "Demo Mac",
-                      appVersion: "Demo", protocolVersion: Wire.protocolVersion, capabilities: ["runs","workspace","providers","space","projects","collections","mobileGoalSummary","mobileGoalControls","workspaceFileSearch","mobilePlanDecision","assistants","mobileChatOrganization","mobileWorkspaceManagement","idleConversationFork"],
+                      appVersion: "Demo", protocolVersion: Wire.protocolVersion, capabilities: ["runs","workspace","providers","space","projects","collections","mobileGoalSummary","mobileGoalControls","workspaceFileSearch","mobilePlanDecision","assistants","mobileChatOrganization","mobileWorkspaceManagement","idleConversationFork","claudeMessageFork"],
                       serverTime: Date().ISO8601Format()),
                       endpoints: [Self.endpoint], deviceId: "native-demo-device", deviceToken: "on-device-demo", pairedAt: Date())
     }
@@ -701,6 +701,10 @@ final class DemoBackend {
         }
         let id = "demo-run-" + UUID().uuidString.lowercased()
         let boundary = payload["lastTurnId"].string
+        let message = payload["lastMessageArtifactId"].number
+        if message != nil && (boundary != nil || source["providerId"]?.string != "claude_code") {
+            throw MainsError.server("Select a Claude reply.")
+        }
         var history: [[String: JSONValue]] = []
         var found = false
         for item in artifacts[sourceID] ?? [] {
@@ -714,10 +718,13 @@ final class DemoBackend {
             var snapshot = item
             snapshot["id"] = .number(Double(takeID())); snapshot["runId"] = .string(id)
             snapshot["metadata"] = .object(["source": meta["source"], "forkHistory": .bool(true),
-                "forkTurnId": native.map(JSONValue.string) ?? .null, "attachments": meta["attachments"]])
+                "forkTurnId": native.map(JSONValue.string) ?? .null, "attachments": meta["attachments"],
+                "providerMessageId": meta["providerMessageId"], "messagePhase": meta["messagePhase"]])
             history.append(snapshot)
+            if let message, item["id"]?.number == message, item["kind"] == .string("report"),
+               meta["providerMessageId"].string != nil { found = true; break }
         }
-        guard boundary == nil || found else { throw MainsError.server("This reply is unavailable.") }
+        guard (boundary == nil && message == nil) || found else { throw MainsError.server("This reply is unavailable.") }
         for item in history {
             for attachment in item["metadata"]?["attachments"].array ?? [] {
                 if let key = attachment["attachmentId"].string { attachments[id + ":" + key] = attachments[sourceID + ":" + key] }
@@ -1136,6 +1143,10 @@ final class DemoBackend {
     private func append(_ runID: String, kind: String, text: String, metadata: [String: JSONValue]) {
         var metadata = metadata
         if kind == "report", metadata["turnId"] == nil { metadata["turnId"] = turns[runID]?.last?["id"] }
+        if kind == "report", metadata["source"] == .string("assistant.message"),
+           runs.first(where: { $0["id"] == .string(runID) })?["providerId"] == .string("claude_code") {
+            metadata["providerMessageId"] = .string(UUID().uuidString)
+        }
         artifacts[runID, default: []].append(["id": .number(Double(takeID())), "runId": .string(runID), "kind": .string(kind),
                                             "content": .string(text), "metadata": .object(metadata), "createdAt": Self.now, "path": .null])
         if let index = runs.firstIndex(where: { $0["id"]?.string == runID }) { runs[index]["updatedAt"] = Self.now }

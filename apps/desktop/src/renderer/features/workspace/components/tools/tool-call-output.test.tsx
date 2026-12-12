@@ -17,6 +17,16 @@ const event = { id: "tool-12", type: "tool_call" as const, content: "Read: /tmp/
   metadata: { runId: "r", toolName: "Read", status: "done", input: { file_path: "/tmp/a" },
     output: { type: "mains/deferred-tool-output", preview: "Small preview", chars: 100_000 } } };
 
+it("shows a skipped write without a fabricated file diff", () => {
+  render(<ToolCallItem event={{ ...event, content: "Write: draft.txt", metadata: {
+    toolName: "Write", input: { file_path: "draft.txt", content: "Never written" },
+    status: "canceled", skippedAfterQuestion: true,
+  } }} />);
+  expect(screen.getByText("Skipped after question")).toBeTruthy();
+  expect(screen.getByText(/draft\.txt/)).toBeTruthy();
+  expect(screen.queryByText(/Never written/)).toBeNull();
+});
+
 it("requests full output only on expansion and releases it after closing", async () => {
   vi.useFakeTimers();
   getOutput.mockResolvedValue({ success: true, data: { output: "FULL_CONTENT" } });

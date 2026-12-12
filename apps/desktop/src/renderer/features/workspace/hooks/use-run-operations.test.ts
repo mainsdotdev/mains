@@ -87,6 +87,19 @@ function renderOperations() {
 }
 
 describe("forking a conversation", () => {
+  it("never lets an older host discard a Claude message boundary", async () => {
+    const capabilities = ["idleConversationFork"];
+    mocks.transport = { kind: "ws", invoke: vi.fn().mockResolvedValue({ success: true, data: { capabilities } }) };
+    const { result } = renderOperations();
+    const target = { lastMessageArtifactId: 35 };
+    await act(async () => { expect(await result.current.forkRun("original", target)).toBeNull(); });
+    expect(mocks.fork).not.toHaveBeenCalled();
+    capabilities.push("claudeMessageFork");
+    await act(async () => { expect(await result.current.forkRun("original", target)).toBe("branch"); });
+    expect(mocks.fork.mock.calls).toEqual([[{ sourceRunId: "original", accountId: "account-1", lastMessageArtifactId: 35 }]]);
+    expect(mocks.execute).not.toHaveBeenCalled();
+  });
+
   it("does not let an older remote host turn a bounded fork into an automatic send", async () => {
     mocks.transport = { kind: "ws", invoke: vi.fn().mockResolvedValue({ success: true, data: { capabilities: ["runs"] } }) };
     const { result } = renderOperations();

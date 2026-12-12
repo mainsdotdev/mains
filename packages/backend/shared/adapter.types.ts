@@ -72,6 +72,8 @@ export interface RunExecutionContext {
  * Request to start a work run
  */
 export interface WorkRunRequest {
+  /** Set by the backend for a user-initiated turn with an approval UI. Never inherited from a run snapshot. */
+  interactive?: boolean;
   /** Resolved by the backend from the owning Mate profile. */
   mateApprovalMode?: MateCodexApprovalMode;
   /** Undefined for ordinary chats. A Mate always carries an explicit MCP selection. */
@@ -462,6 +464,8 @@ export type WorkRunEventHandler = (event: WorkRunEvent) => void | Promise<void>;
  * Request to continue an existing run (resume session)
  */
 export interface WorkRunContinueRequest {
+  /** Whether this turn was initiated by a user with an approval UI. */
+  interactive?: boolean;
   /** This run already has inherited context. Never silently restart it empty. */
   hasForkHistory?: boolean;
   mateApprovalMode?: MateCodexApprovalMode;
@@ -538,6 +542,8 @@ export type WorkRunSteerRequest = Pick<WorkRunContinueRequest,
  * Creates a new session branched from the source run's session state.
  */
 export interface WorkRunForkRequest {
+  /** Whether this turn was initiated by a user with an approval UI. */
+  interactive?: boolean;
   mateApprovalMode?: MateCodexApprovalMode;
   mateMcpServers?: readonly string[];
   mateIntegrations?: readonly AssistantIntegrationId[];
@@ -569,9 +575,17 @@ export interface WorkRunForkRequest {
   agents?: AgentsConfig;
 }
 
+/** Evidence from the source run, never from a device's fork request. */
+export interface ClaudeForkReply {
+  messageId: string;
+  uuid?: string;
+  text: string;
+}
+
 /** Clone provider state without starting a turn or acquiring an execution lease. */
 export type IdleForkRequest = Omit<WorkRunForkRequest, "message" | "context" | "attachments"> & {
   lastTurnId?: string;
+  claudeReply?: ClaudeForkReply & { sessionId: string };
 };
 
 export interface IdleForkSession {

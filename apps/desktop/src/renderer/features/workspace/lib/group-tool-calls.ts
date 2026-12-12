@@ -87,7 +87,7 @@ export function getToolType(content: string): string {
  */
 function stripTaskPlanEvents(events: RunEvent[]): RunEvent[] {
   return events.filter(
-    (event) => resolveTool(event.content).groupKey !== "task-plan",
+    (event) => event.metadata?.skippedAfterQuestion === true || resolveTool(event.content).groupKey !== "task-plan",
   );
 }
 
@@ -112,7 +112,7 @@ export function prepareToolCalls(events: RunEvent[]): RunEvent[] {
     const editKey =
       groupKey === "edit" || groupKey === "write" ? groupKey : null;
 
-    if (editKey === null) {
+    if (editKey === null || event.metadata?.skippedAfterQuestion === true) {
       flushEdits();
       preparedEvents.push(event);
       continue;

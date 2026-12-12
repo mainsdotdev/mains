@@ -46,6 +46,31 @@ const image: RunEvent = { id: "view", type: "tool_call", content: "ImageView:", 
 const props = { runs: [run], activeTab: run.id, currentEvents: [prompt, read, command], currentWorkspace: null,
   eventsEndRef: createRef<HTMLDivElement>() as RefObject<HTMLDivElement>, issueTabs: [], variant: "codex" as const };
 
+it("forks from the selected Claude reply, including inherited history, with no timestamp guess", () => {
+  const finished: Run = { ...run, providerId: "claude_code", status: "succeeded" };
+  const turns = [1, 2].map(id => ({ id, runId: run.id, turnIndex: id - 1, promptContent: "Q", responseContent: "Repeated",
+    startedAt: 1000, endedAt: 1000, elapsedMs: 0, status: "completed" as const, model: null, createdAt: 1000,
+    inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null, costMicros: null, modelUsage: null, metadata: null }));
+  const currentEvents = turns.flatMap(({ id }) => [
+    { ...prompt, id: `q${id}`, metadata: { kind: "user-prompt", turnId: id } },
+    { ...prompt, id: `artifact-${id * 5}`, content: "Repeated", metadata: { kind: "report",
+      source: "assistant.message", providerMessageId: `msg-${id}`, turnId: id, messagePhase: "final_answer" } },
+  ]);
+  const onForkRun = vi.fn().mockResolvedValue("branch");
+  const base = { ...props, runs: [finished], variant: "claude" as const, onForkRun };
+  const view = render(<WorkspaceEvents {...base} currentEvents={currentEvents} turns={turns} />);
+  const buttons = () => view.queryAllByRole("button", { name: "Fork from here" });
+  expect(buttons()).toHaveLength(2);
+  fireEvent.click(buttons()[0]);
+  expect(onForkRun).toHaveBeenCalledExactlyOnceWith(run.id, { lastMessageArtifactId: 5 });
+  const inherited = currentEvents.map(item => ({ ...item, metadata: { ...item.metadata, forkHistory: true, turnId: undefined } }));
+  view.rerender(<WorkspaceEvents {...base} currentEvents={inherited} turns={[]} />);
+  fireEvent.click(buttons()[1]);
+  expect(onForkRun).toHaveBeenLastCalledWith(run.id, { lastMessageArtifactId: 10 });
+  view.rerender(<WorkspaceEvents {...base} currentEvents={currentEvents} turns={turns} runs={[{ ...finished, status: "running" }]} />);
+  expect(buttons()).toHaveLength(0);
+});
+
 it("forks at the clicked Codex reply, including saved replies before this chat's first message", () => {
   const finished: Run = { ...run, status: "succeeded" };
   const turns = [1, 2].map((id) => ({

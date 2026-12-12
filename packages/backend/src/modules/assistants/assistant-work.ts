@@ -341,7 +341,7 @@ export const assistantWork = {
                 return { runId };
             if (live(run.status))
                 throw new Error("Wait for this assistant's current turn to finish");
-            await runsService.continueRun({ runId, accountId, message, clientUserMessageId: key, ...promptContext, additionalContext: initialContext });
+            await runsService.continueRun({ runId, accountId, message, clientUserMessageId: key, ...promptContext, additionalContext: initialContext }, undefined, "interactive");
             return { runId };
         }
         if (!/^[\w-]{8,100}$/.test(key))
@@ -359,7 +359,7 @@ export const assistantWork = {
             }
             return { runId: existing.id };
         }
-        return runsService.executeRun({ accountId, assistantId, reservedRunId, providerId: assistant.providerId, spaceId: assistant.spaceId, ...execution(requestedExecution), goal: message, ...promptContext, initialContext });
+        return runsService.executeRun({ accountId, assistantId, reservedRunId, providerId: assistant.providerId, spaceId: assistant.spaceId, ...execution(requestedExecution), goal: message, ...promptContext, initialContext }, undefined, "interactive");
     },
     async drain(): Promise<void> {
         if (draining)

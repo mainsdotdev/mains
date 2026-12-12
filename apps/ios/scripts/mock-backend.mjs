@@ -155,7 +155,7 @@ function reset(longHistory = false, home = false, design = false, workspaceList 
   completedHomeCards.clear(); homeCardRevision = randomUUID(); homeCardUpdatedAt = new Date().toISOString();
   completedClaudeHomeCards.clear(); claudeHomeCardSettings = null; claudeHomeCardRevision = randomUUID();
   descriptor.backendId = 'ios-fixture';
-  descriptor.capabilities = ['runs', 'space', 'workspace', 'assistants', 'mobileGoalSummary', 'mobileGoalControls', 'mobileProviderSettings', 'idleConversationFork'];
+  descriptor.capabilities = ['runs', 'space', 'workspace', 'assistants', 'mobileGoalSummary', 'mobileGoalControls', 'mobileProviderSettings', 'idleConversationFork', 'claudeMessageFork'];
   queueProjections.clear();
   tools = new Map();
   spaces = [{ id: 'fixture-space', name: 'Codex', providerId: 'codex', icon: 'icon:codex', mode: 'chat', model: null, isArchived: false },
@@ -370,10 +370,10 @@ const server = http.createServer(async (request, response) => {
     response.end('{}'); return;
   }
   if (request.method === 'POST' && request.url === '/test/inbox') {
-    const { older = false } = JSON.parse(Buffer.concat(parts).toString() || '{}');
+    const { older = false, autoModeUnchecked = false } = JSON.parse(Buffer.concat(parts).toString() || '{}');
     const original = runs[0], now = Date.now();
     for (const [id, title, status, providerId, age] of [
-      ['inbox-waiting', 'Review deployment request', 'running', 'codex', older ? 90 * 86400000 : 60000],
+      ['inbox-waiting', 'Review deployment request', 'running', autoModeUnchecked ? 'claude_code' : 'codex', older ? 90 * 86400000 : 60000],
       ['inbox-running', 'Run the test suite', 'running', 'claude_code', older ? 90 * 86400000 : 120000],
       ['inbox-failed', 'Fix the failing build', 'failed', 'codex', 180000],
       ['inbox-finished', 'Prepare release notes', 'succeeded', 'claude_code', 240000],
@@ -389,6 +389,10 @@ const server = http.createServer(async (request, response) => {
     const pending = { requestId: 'inbox-decision', approvalToken: 'inbox-incarnation', runId: 'inbox-waiting', kind: 'tool_approval',
       toolName: 'Bash', question: 'Run the deployment checks?', toolInput: { command: 'npm test', cwd: '/fixture/mains' },
       timestamp: now, expiresAt: now + 300000 };
+    if (autoModeUnchecked) Object.assign(pending, {
+      autoModeUnchecked: true, defaultToNo: true, suppressAlwaysAllowRule: true, header: 'Bash',
+      question: 'Auto mode couldn’t check this action. Allow it once?',
+    });
     pendingDecisions.set(pending.requestId, pending);
     event(CHANNELS.runs.toolApprovalRequest, pending.runId, pending);
     event(CHANNELS.runs.statusChanged, 'inbox-running', { status: 'running' });
@@ -421,13 +425,17 @@ const server = http.createServer(async (request, response) => {
     forkBehavior = ['disconnect', 'unknown', 'refuse'].includes(body.behavior) ? body.behavior : null;
     if (body.behavior === 'two-replies') {
       const runId = 'fixture-run', at = seconds => new Date(1780000000000 + seconds * 1000);
+      const claude = runs.find(run => run.id === runId)?.providerId === 'claude_code';
       const turns = [1, 2].map(id => ({ id, turnIndex: id - 1, runId, status: 'completed',
-        startedAt: at(2 * id), endedAt: at(2 * id + 1), metadata: { providerTurnId: 'native-' + id } }));
+        startedAt: at(2 * id), endedAt: at(2 * id + 1), metadata: claude ? {} : { providerTurnId: 'native-' + id } }));
       storedTurns.set(runId, turns);
       artifacts.set(runId, turns.flatMap(({ id, startedAt, endedAt }) => [
         { id: nextID++, runId, kind: 'user-prompt', content: 'Question ' + id, createdAt: startedAt, metadata: { source: 'user', turnId: id } },
-        { id: nextID++, runId, kind: 'report', content: 'Answer ' + id, createdAt: endedAt, metadata: { source: 'agent_message', turnId: id } },
+        { id: nextID++, runId, kind: 'report', content: 'Answer ' + id, createdAt: endedAt, metadata: claude
+          ? { source: 'assistant.message', providerMessageId: 'message-' + id, messagePhase: 'final_answer', turnId: id }
+          : { source: 'agent_message', turnId: id } },
       ]));
+      response.end(JSON.stringify({ firstReplyId: artifacts.get(runId)[1].id })); return;
     }
     response.end('{}'); return;
   }
@@ -533,12 +541,16 @@ const server = http.createServer(async (request, response) => {
   }
   if (request.method === 'POST' && request.url === '/pair') {
     const body = JSON.parse(Buffer.concat(parts).toString());
-    if (!['ios-test', 'ios-test-antigravity', 'ios-test-chat', 'ios-test-home', 'ios-test-home-cards', 'ios-test-claude-home-cards', 'ios-test-design', 'ios-test-workspace', 'ios-test-media', 'ios-test-paging', 'ios-test-paging-disjoint', 'ios-test-archived-mate', 'ios-test-restore-mate', 'ios-test-mate-info', 'ios-test-mate-consent', 'ios-test-mate-team', 'ios-test-mate-request', 'ios-test-mate-scroll', 'ios-test-mate-voice', 'ios-test-mate-pinning', 'ios-test-mate-skills', 'ios-test-reply-interrupted', 'ios-test-goal-controls', 'ios-test-live-spacing', 'ios-test-empty-conversation', 'ios-test-large-sync'].includes(body.code) || body.platform !== 'ios' || !body.deviceName) {
+    if (!['ios-test', 'ios-test-claude-fork', 'ios-test-antigravity', 'ios-test-chat', 'ios-test-home', 'ios-test-home-cards', 'ios-test-claude-home-cards', 'ios-test-design', 'ios-test-workspace', 'ios-test-media', 'ios-test-paging', 'ios-test-paging-disjoint', 'ios-test-archived-mate', 'ios-test-restore-mate', 'ios-test-mate-info', 'ios-test-mate-consent', 'ios-test-mate-team', 'ios-test-mate-request', 'ios-test-mate-scroll', 'ios-test-mate-voice', 'ios-test-mate-pinning', 'ios-test-mate-skills', 'ios-test-reply-interrupted', 'ios-test-goal-controls', 'ios-test-live-spacing', 'ios-test-empty-conversation', 'ios-test-large-sync'].includes(body.code) || body.platform !== 'ios' || !body.deviceName) {
       response.writeHead(403); response.end(JSON.stringify({ error: 'Invalid pairing code' })); return;
     }
     const paging = body.code.startsWith('ios-test-paging');
     reset(body.code === 'ios-test-chat' || paging, ['ios-test-home', 'ios-test-home-cards', 'ios-test-claude-home-cards'].includes(body.code), body.code === 'ios-test-design', body.code === 'ios-test-workspace', body.code === 'ios-test-media', paging, body.code === 'ios-test-paging-disjoint');
     goalControlsFixture = body.code === 'ios-test-goal-controls';
+    if (body.code === 'ios-test-claude-fork') {
+      Object.assign(spaces[0], { name: 'Claude', providerId: 'claude_code', icon: 'icon:claude' });
+      runs[0].providerId = 'claude_code';
+    }
     if (body.code === 'ios-test-antigravity') {
       spaces.push({ id: 'antigravity', name: 'Antigravity', providerId: 'antigravity', mode: 'developer', icon: 'icon:gemini', sortOrder: 5 });
     }
@@ -1167,7 +1179,8 @@ wss.on('connection', (socket, request) => {
         case CHANNELS.runs.toolApprovalResponse: {
           const input = args[0], pending = pendingDecisions.get(input.requestId);
           if (!commandId || !pending || pending.approvalToken !== input.approvalToken) throw new Error('Stale decision identity');
-          if (typeof input.approved !== 'boolean' || input.approved && !input.answer) throw new Error('Missing decision answer');
+          if (typeof input.approved !== 'boolean' || input.approved && pending.kind !== 'tool_approval' && !input.answer) throw new Error('Missing decision answer');
+          if (pending.autoModeUnchecked && input.answer !== undefined) throw new Error('Only a one-call decision is allowed');
           pendingDecisions.delete(input.requestId); result = null;
           receipts.set(commandId, { success: true, data: result });
           broadcast(CHANNELS.runs.toolApprovalResolved, { requestId: input.requestId, approvalToken: input.approvalToken }); break;
@@ -1309,12 +1322,15 @@ wss.on('connection', (socket, request) => {
           const history = artifacts.get(source.id) ?? [];
           const turns = storedTurns.get(source.id) ?? [];
           const nativeID = row => row.metadata?.forkTurnId ?? turns.find(turn => turn.id === row.metadata?.turnId)?.metadata?.providerTurnId;
-          const end = input.lastTurnId ? history.findLastIndex(row => nativeID(row) === input.lastTurnId) : history.length - 1;
-          if (input.lastTurnId && end < 0) throw new Error('Unknown turn');
+          const end = input.lastMessageArtifactId !== undefined
+            ? history.findIndex(row => row.id === input.lastMessageArtifactId && row.kind === 'report' && row.metadata?.providerMessageId)
+            : input.lastTurnId ? history.findLastIndex(row => nativeID(row) === input.lastTurnId) : history.length - 1;
+          if (end < 0 && (input.lastTurnId || input.lastMessageArtifactId !== undefined)) throw new Error('Unknown reply');
           const runId = `fixture-run-${nextID++}`;
           runs.push({ ...source, id: runId, title: 'Fork of ' + source.title, status: 'succeeded', createdAt: new Date(), updatedAt: new Date() });
           artifacts.set(runId, history.slice(0, end + 1).filter(row => ['report', 'user-prompt'].includes(row.kind))
-            .map(row => ({ ...row, id: nextID++, runId, metadata: { source: row.metadata?.source, forkHistory: true, forkTurnId: nativeID(row) } })));
+            .map(row => ({ ...row, id: nextID++, runId, metadata: { source: row.metadata?.source, forkHistory: true,
+              forkTurnId: nativeID(row), providerMessageId: row.metadata?.providerMessageId, messagePhase: row.metadata?.messagePhase } })));
           result = { runId, sourceRunId: source.id };
           receipts.set(commandId, { success: true, data: result });
           if (behavior === 'disconnect') { socket.terminate(); return; }

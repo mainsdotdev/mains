@@ -22,6 +22,17 @@ private func activityTool(_ id: Int, metadata: JSONValue = .null, status: String
         "createdAt": .object(["$date": .string("1970-01-01T00:00:02Z")])]).decode(ToolCall.self)
 }
 
+@Test func skippedQuestionSiblingShowsNoWriteOrDiff() throws {
+    let write = try JSONValue.object(["id": .number(2), "toolName": .string("Write"), "status": .string("canceled"),
+        "input": .object(["file_path": .string("/tmp/draft.txt"), "content": .string("never written")]),
+        "metadata": .object(["skippedAfterQuestion": .bool(true)]),
+        "createdAt": .object(["$date": .string("1970-01-01T00:00:02Z")])]).decode(ToolCall.self)
+    let view = ToolPresentation(write)
+    #expect(view.verb == "Skipped after question" && view.detail == "draft.txt")
+    #expect(!view.diff && view.added == 0 && view.removed == 0 && !view.failed)
+    #expect(ToolGroupPresentation([write]).summary == "Skipped an action after a question")
+}
+
 @Test func providerThoughtFormatsStayBoundedAndNeverBecomeAssistantMessages() {
     for (kind, source) in [("report", "agent_thinking_streaming"), ("thinking", "agent_thinking_streaming"), ("thinking", "assistant.reasoning_delta")] {
         var transcript = Transcript()

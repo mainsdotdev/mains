@@ -13,6 +13,12 @@ function call(id: string, content: string): RunEvent {
 }
 
 describe("summarizeToolCalls", () => {
+  it("never counts a question-skipped write as a changed file", () => {
+    const skipped = { ...call("skip", "Write: {}"), metadata: { skippedAfterQuestion: true } };
+    expect(summarizeToolCalls([skipped])).toBe("Skipped an action after a question");
+    expect(summarizeToolCalls([skipped, skipped])).toBe("Skipped actions after a question");
+  });
+
   it("uses Mate labels for assistant tools across providers", () => {
     for (const prefix of ["", "mcp__mains__"]) {
       expect(summarizeToolCalls([call("list", `${prefix}ListAssistants: {}`)])).toBe("Listed mates");

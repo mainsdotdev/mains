@@ -537,13 +537,13 @@ export function createRunSession(ctx: RunSessionContext): RunSession {
         }
       }
     }
-    if (!event.error && couldModifyFiles(event.toolName)) scheduleLiveDiff();
+    const wrote = !event.error && (event.terminalStatus ?? "done") === "done";
+    if (wrote && couldModifyFiles(event.toolName)) scheduleLiveDiff();
     const namedAtStart = (callKey && pendingToolWrites.get(callKey)) || [];
     if (callKey) pendingToolWrites.delete(callKey);
     // A completion without input adds no uncertainty to a known named write.
     // Shells and calls that never named a file still record opaque writes.
     const named = event.input === undefined && namedAtStart.length > 0 ? [] : await noteToolWrites(event);
-    const wrote = !event.error && (event.terminalStatus ?? "done") === "done";
     if (wrote && turns.baseline) {
       for (const repoPath of [...namedAtStart, ...named]) turns.baseline.writes.paths.add(repoPath);
     }

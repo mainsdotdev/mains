@@ -4,6 +4,31 @@ import { createApprovalLifecycle, type ApprovalLease } from "./user-input-lifecy
 afterEach(() => vi.useRealTimers());
 
 describe("approval presentation revisions", () => {
+  it("binds unchecked actions to one live decision across devices and denies on expiry", async () => {
+    vi.useFakeTimers();
+    const settled = vi.fn();
+    const lifecycle = createApprovalLifecycle({ pending: vi.fn(), settled });
+    const request = { requestId: "unchecked", runId: "run", kind: "tool_approval" as const, toolName: "Bash",
+      timestamp: Date.now(), autoModeUnchecked: true, defaultToNo: true, suppressAlwaysAllowRule: true };
+    const reply = lifecycle.request(request);
+    const [phone] = lifecycle.list("run");
+    const [computer] = lifecycle.list("run");
+    const allow = { requestId: phone.requestId, approved: true };
+    expect(() => lifecycle.respond(allow)).toThrow("changed");
+    lifecycle.respond({ ...allow, approvalToken: phone.approvalToken, answer: "acceptForSession" });
+    await expect(reply).resolves.toEqual(allow);
+    expect(() => lifecycle.respond({ ...allow, approvalToken: computer.approvalToken, approved: false })).toThrow();
+    expect(settled).toHaveBeenCalledTimes(1);
+
+    const next = lifecycle.request(request);
+    const [fresh] = lifecycle.list("run");
+    expect(() => lifecycle.respond({ ...allow, approvalToken: phone.approvalToken })).toThrow("changed");
+    vi.advanceTimersByTime(300_000);
+    await expect(next).resolves.toMatchObject({ approved: false });
+    expect(() => lifecycle.respond({ ...allow, approvalToken: fresh.approvalToken })).toThrow();
+    expect(lifecycle.list("run")).toEqual([]);
+  });
+
   it("retires old notification leases before publishing a changed patch", async () => {
     const leases: ApprovalLease[] = [];
     const lifecycle = createApprovalLifecycle({ pending: (lease) => { leases.push(lease); }, settled: vi.fn() });

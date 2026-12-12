@@ -599,6 +599,8 @@ export interface ToolApprovalRequest {
   defaultToNo?: boolean;
   /** Only this call can be approved; offer no persistent permission grant. */
   suppressAlwaysAllowRule?: boolean;
+  /** Claude could not run its Auto check. A person must review this call. */
+  autoModeUnchecked?: boolean;
   timestamp: number;
 }
 
@@ -655,6 +657,16 @@ export interface ContinueRunResponse {
 
 /** Older Mains hosts unconditionally run a prompt on runs:fork. */
 export const IDLE_FORK_CAPABILITY = "idleConversationFork";
+/** Older hosts ignore an unknown message boundary and would fork the entire chat. */
+export const CLAUDE_MESSAGE_FORK_CAPABILITY = "claudeMessageFork";
+
+/** Only the server resolves this saved reply to a native transcript UUID. */
+export function isClaudeForkReply(meta: Record<string, unknown>): meta is Record<string, unknown> & { providerMessageId: string } {
+  return meta.source === "assistant.message" && typeof meta.providerMessageId === "string" &&
+    !!meta.providerMessageId.trim() && (meta.messagePhase == null || meta.messagePhase === "final_answer") &&
+    !meta.streaming && !meta.isFromSubagent && !meta.parentToolCallId && !meta.parentToolUseId &&
+    !meta.agentId && !meta.voice && !meta.voiceWorkId;
+}
 
 /** The backend inherits the session, workspace, mode, model and policy. */
 export interface ForkRunPayload {
@@ -662,6 +674,8 @@ export interface ForkRunPayload {
   accountId: string;
   /** Inclusive, completed Codex turn. Omit to branch the whole session. */
   lastTurnId?: string;
+  /** Inclusive Claude reply, identified by a run-local report artifact. */
+  lastMessageArtifactId?: number;
   /** Legacy callers can explicitly submit a prompt. Omit to open an idle chat. */
   message?: string;
 }

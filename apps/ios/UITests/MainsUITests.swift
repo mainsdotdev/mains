@@ -2711,6 +2711,40 @@ final class MainsUITests: XCTestCase {
         forgetFixture(app)
     }
 
+    func testWorkInboxApprovesUncheckedClaudeActionOnce() async throws {
+        continueAfterFailure = false
+        let app = makeApplication()
+        _ = pairFixture(app, code: "ios-test")
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:18787/test/inbox")!)
+        request.httpMethod = "POST"; request.httpBody = Data(#"{"autoModeUnchecked":true}"#.utf8)
+        _ = try await URLSession.shared.data(for: request)
+        let inbox = app.buttons["openWorkInbox"]
+        XCTAssertTrue(inbox.waitForExistence(timeout: 5)); inbox.tap()
+        let waiting = app.buttons["inboxRun-inbox-waiting"]
+        XCTAssertTrue(waiting.waitForExistence(timeout: 10)); waiting.tap()
+        let allow = app.buttons["approvalAllow"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 10))
+        XCTAssertEqual(allow.label, "Allow once")
+        XCTAssertEqual(app.buttons["approvalDeny"].label, "Deny")
+        XCTAssertFalse(app.buttons["allowForRun"].exists)
+        XCTAssertTrue(app.staticTexts["approvalTitle"].label.contains("Auto mode"))
+        XCTAssertTrue(app.staticTexts["$ npm test"].exists)
+        attachScreenshot(app, name: "Claude Auto approval")
+        allow.tap()
+        XCTAssertTrue(allow.waitForNonExistence(timeout: 5))
+        let (data, _) = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:18787/observations")!)
+        let calls = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        let approvals = calls.filter { $0["channel"] as? String == "runs:toolApprovalResponse" }
+        XCTAssertEqual(approvals.count, 1)
+        let input = try XCTUnwrap((approvals.first?["args"] as? [[String: Any]])?.first)
+        XCTAssertEqual(input["approvalToken"] as? String, "inbox-incarnation")
+        XCTAssertEqual(input["approved"] as? Bool, true)
+        XCTAssertNil(input["answer"])
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        forgetFixture(app)
+    }
+
     func testWorkInboxShowsAllProvidersOpensRequestsAndStopsBackgroundWork() async throws {
         continueAfterFailure = false
         let app = makeApplication()
@@ -5641,18 +5675,28 @@ final class MainsUITests: XCTestCase {
     }
 
     func testForkFromHereOpensAnIdleBranchThroughTheSelectedReply() async throws {
+        try await verifyEarlierReplyFork(claude: false)
+    }
+
+    func testClaudeForkFromHereOpensOnlyTheSelectedHistory() async throws {
+        try await verifyEarlierReplyFork(claude: true)
+    }
+
+    private func verifyEarlierReplyFork(claude: Bool) async throws {
         continueAfterFailure = false
         let app = makeApplication()
-        let conversation = pairFixture(app, code: "ios-test")
+        let conversation = pairFixture(app, code: claude ? "ios-test-claude-fork" : "ios-test")
         let host = "http://127.0.0.1:18787"
         var request = URLRequest(url: URL(string: host + "/test/fork")!)
         request.httpMethod = "POST"
         request.httpBody = Data(#"{"behavior":"two-replies"}"#.utf8)
-        _ = try await URLSession.shared.data(for: request)
+        let (fixture, _) = try await URLSession.shared.data(for: request)
+        let firstID = try XCTUnwrap(try JSONDecoder().decode([String: Int].self, from: fixture)["firstReplyId"])
         conversation.tap()
         XCTAssertTrue(app.staticTexts["Answer 2"].waitForExistence(timeout: 10))
         let buttons = app.buttons.matching(identifier: "forkFromHere")
         XCTAssertEqual(buttons.count, 2)
+        if claude { attachScreenshot(app, name: "Claude source replies") }
         buttons.element(boundBy: 0).tap()
         let consent = app.buttons["allowDataSharing"]
         if consent.waitForExistence(timeout: 3) { consent.tap() }
@@ -5667,7 +5711,13 @@ final class MainsUITests: XCTestCase {
         let writes = calls.filter { ["runs:fork", "runs:execute", "runs:continue"].contains($0["channel"] as? String ?? "") }
         XCTAssertEqual(writes.count, 1)
         let payload = try XCTUnwrap((writes.first?["args"] as? [[String: Any]])?.first)
-        XCTAssertEqual(payload["lastTurnId"] as? String, "native-1")
+        if claude {
+            XCTAssertEqual(payload["lastMessageArtifactId"] as? Int, firstID)
+            XCTAssertNil(payload["lastTurnId"])
+            attachScreenshot(app, name: "Claude branch from first reply")
+        } else {
+            XCTAssertEqual(payload["lastTurnId"] as? String, "native-1")
+        }
         XCTAssertNil(payload["message"])
         input.tap(); input.typeText("My own continuation")
         app.buttons["sendMessage"].tap()

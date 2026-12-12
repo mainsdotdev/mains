@@ -7,7 +7,7 @@ import { MOBILE_GOAL_CONTROLS_CAPABILITY, MOBILE_GOAL_SUMMARY_CAPABILITY } from 
 import { MATE_REALTIME_CONVERSATION_CAPABILITY, REALTIME_CONVERSATION_MODE_CAPABILITY } from "@mains/contracts/realtime";
 import { WORKSPACE_FILE_SEARCH_CAPABILITY } from "@mains/contracts/search";
 import { MOBILE_PLAN_DECISION_CAPABILITY } from "@mains/contracts/plan-decision";
-import { IDLE_FORK_CAPABILITY } from "@mains/contracts/runs";
+import { CLAUDE_MESSAGE_FORK_CAPABILITY, IDLE_FORK_CAPABILITY } from "@mains/contracts/runs";
 import { MOBILE_PLUGIN_ICONS_CAPABILITY } from "@mains/contracts/plugin-icons";
 import { MOBILE_PROVIDER_SETTINGS_CAPABILITY } from "@mains/contracts/mobile-provider-settings";
 import { MOBILE_HOME_CARDS_CAPABILITY, MANAGED_CLAUDE_HOME_CARDS_CAPABILITY, MANAGED_HOME_CARD_FEED_CAPABILITY, MANAGED_HOME_CARD_SETTINGS_CAPABILITY } from "@mains/contracts/mobile-home-cards";
@@ -345,7 +345,7 @@ export const backendService = {
     if (reachable.includes(CHANNELS.providers.getMobileGoalSummary)) namespaces.push(MOBILE_GOAL_SUMMARY_CAPABILITY);
     if (reachable.includes(CHANNELS.search.workspaceFiles)) namespaces.push(WORKSPACE_FILE_SEARCH_CAPABILITY);
     if (reachable.includes(CHANNELS.runs.decidePlan)) namespaces.push(MOBILE_PLAN_DECISION_CAPABILITY);
-    if (reachable.includes(CHANNELS.runs.fork)) namespaces.push(IDLE_FORK_CAPABILITY);
+    if (reachable.includes(CHANNELS.runs.fork)) namespaces.push(IDLE_FORK_CAPABILITY, CLAUDE_MESSAGE_FORK_CAPABILITY);
     if (reachable.includes(CHANNELS.providers.getMobilePluginIcons)) namespaces.push(MOBILE_PLUGIN_ICONS_CAPABILITY);
     if ([CHANNELS.providers.getMobileSettings, CHANNELS.providers.setMobileClaudeOutputStyle]
       .every(channel => reachable.includes(channel))) namespaces.push(MOBILE_PROVIDER_SETTINGS_CAPABILITY);

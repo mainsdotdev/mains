@@ -14,6 +14,37 @@ import Testing
     #expect(TranscriptForkAnchor.rowID(in: [row("stream", .response, live: true)], atLatest: true, active: true, hasLocalContinuation: false) == nil)
 }
 
+@Test func earlierClaudePagesRequireVerifiedMainRepliesAndAnUpdatedHost() throws {
+    let stamp = Date()
+    let overrides: [[String: JSONValue]] = [
+        [:], [:], ["messagePhase": .string("commentary")], ["streaming": .bool(true)],
+        ["isFromSubagent": .bool(true)], ["parentToolUseId": .string("child")],
+        ["voiceWorkId": .string("voice")], ["providerMessageId": .string(" ")],
+        ["forkHistory": .bool(false)], ["forkHistory": .bool(false)],
+    ]
+    var rows: [TranscriptRow] = []
+    var reports: [Artifact] = []
+    for (index, patch) in overrides.enumerated() {
+        let id = index + 1
+        let meta: [String: JSONValue] = ["source": .string("assistant.message"), "forkHistory": .bool(true),
+            "messagePhase": .string("final_answer"), "providerMessageId": .string(id <= 2 ? "multi" : "reply-\(id)")]
+        var row = TranscriptRow(id: "row-\(id)", kind: .response, text: "Text", date: stamp, live: false, deferredArtifactID: nil)
+        row.sourceID = id
+        row.turnID = id
+        rows.append(row)
+        reports.append(Artifact(id: id, runId: "source", kind: "report", content: row.text,
+                                metadata: .object(meta.merging(patch) { _, value in value }), createdAt: stamp))
+    }
+    let turns = try JSONDecoder().decode([RunTurn].self, from: Data(#"[{"id":9,"status":"failed"},{"id":10,"status":"completed"}]"#.utf8))
+    let page = HistoryPage(artifacts: reports, toolCalls: [], turns: turns, start: nil, end: nil, last: nil, hasOlder: false, hasNewer: true)
+    func anchors(supported: Bool) -> [String: TranscriptForkAnchor] {
+        TranscriptForkAnchor.targets(in: rows, page: page, providerID: "claude_code", active: false,
+                                     hasLocalContinuation: false, supportsClaudeMessageFork: supported)
+    }
+    #expect(anchors(supported: false).isEmpty)
+    #expect(anchors(supported: true) == ["row-2": .claudeMessage(2), "row-10": .claudeMessage(10)])
+}
+
 @MainActor private final class ForkProbe {
     struct Call { let args: [JSONValue]; let commandID: String? }
     var calls: [Call] = []
@@ -50,16 +81,48 @@ import Testing
 }
 
 @Suite(.serialized) struct ConversationForkTests {
-    @MainActor private func setup() async throws -> (BackendSession, DemoBackend, ForkProbe, String) {
+    @MainActor private func setup(providerID: String = "codex") async throws -> (BackendSession, DemoBackend, ForkProbe, String) {
         let backend = try DemoBackend(stepDelay: .milliseconds(2), streamDelay: .milliseconds(1)), probe = ForkProbe()
         let session = BackendSession(storage: MemoryStorage(), makeTransport: { _ in ForkTransport(backend, probe) })
         await session.restore(); session.setActive(true); try session.startDemo()
         try await eventually { session.isConnected }
-        session.grantConsent(providerID: "codex", backendID: DemoBackend.backendID)
-        let id = try await session.send("Source conversation", spaceID: "codex", workspaceID: backend.defaultWorkspaceID)
+        session.grantConsent(providerID: providerID, backendID: DemoBackend.backendID)
+        let space = try #require(session.spaces.first { $0.providerId == providerID })
+        let id = try await session.send("Source conversation", spaceID: space.id, workspaceID: backend.defaultWorkspaceID)
         await session.selectConversation(id)
         try await eventually { session.pendingMessage == nil && session.conversations.first { $0.id == id }?.status == "succeeded" }
         return (session, backend, probe, id)
+    }
+
+    @Test @MainActor func anEarlierClaudeMessageRetainsItsBoundaryAcrossDeliveryRecoveryAndNestedForks() async throws {
+        let (session, backend, probe, sourceID) = try await setup(providerID: "claude_code")
+        defer { session.exitDemo(); backend.shutdown() }
+        _ = try await session.send("Later question", runID: sourceID)
+        try await eventually { session.transcript.page?.turns.count == 2 && session.transcript.page?.turns.last?.status == "completed"
+            && session.canForkConversation(sourceID) }
+        func targets() -> [TranscriptForkAnchor] {
+            let anchors = TranscriptForkAnchor.targets(in: session.transcript.rows, page: session.transcript.page,
+                providerID: "claude_code", active: false, hasLocalContinuation: false, supportsClaudeMessageFork: session.supportsClaudeMessageFork)
+            return session.transcript.rows.compactMap { anchors[$0.id] }
+        }
+        #expect(targets().count == 2)
+        let anchor = try #require(targets().first)
+        guard case .claudeMessage(let id) = anchor else { Issue.record("Expected a Claude reply"); return }
+        probe.failAfter = .timeout
+        await #expect(throws: MainsError.self) { try await session.forkConversation(sourceID, from: anchor) }
+        let attempt = try #require(session.pendingFork)
+        #expect(attempt.payload["lastMessageArtifactId"] == .number(Double(id)))
+        #expect(attempt.payload["message"] == .null && attempt.payload["lastTurnId"] == .null)
+        let child = try await session.checkForkDelivery()
+        #expect(probe.calls.count == 2 && probe.calls.allSatisfy { $0.commandID == attempt.id && $0.args == [attempt.payload] })
+        _ = try await session.readQueuedRun(child)
+        await session.selectConversation(child)
+        #expect(session.transcript.rows.filter { $0.kind == .prompt }.map(\.text) == ["Source conversation"])
+        #expect(session.transcript.page?.turns.isEmpty == true)
+        let next = try #require(targets().last)
+        #expect(next != anchor)
+        let nested = try await session.forkConversation(child, from: next)
+        #expect(nested != child && nested != sourceID)
     }
 
     @Test @MainActor func forkInheritsTheSourceWithoutConsumingItsDraftFilesHistoryOrQueue() async throws {

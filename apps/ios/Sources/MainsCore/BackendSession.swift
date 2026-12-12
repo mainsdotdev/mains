@@ -224,6 +224,7 @@ public final class BackendSession {
     public var supportsWorkspaceManagement: Bool { connectedDescriptor?.capabilities.contains("mobileWorkspaceManagement") == true }
     public var supportsPlanDecisions: Bool { connectedDescriptor?.capabilities.contains("mobilePlanDecision") == true }
     public var supportsIdleFork: Bool { connectedDescriptor?.capabilities.contains("idleConversationFork") == true }
+    public var supportsClaudeMessageFork: Bool { connectedDescriptor?.capabilities.contains("claudeMessageFork") == true }
     public var supportsPluginIcons: Bool { connectedDescriptor?.capabilities.contains("mobilePluginIcons") == true }
     private var homeCardSnapshots: [HomeCardProvider: HomeCardSnapshot] = [:]
     private var homeCardSnapshot: HomeCardSnapshot {
@@ -2722,9 +2723,16 @@ public final class BackendSession {
         }
         guard hasConsent(providerID: run.providerId) else { throw MainsError.server("Allow data sharing with \(Provider.recipient(run.providerId)) before forking.") }
         var payload: [String: JSONValue] = ["sourceRunId": .string(id), "accountId": .string(accountID)]
-        if let turnID = anchor.lastTurnID {
+        switch anchor {
+        case .latest: break
+        case .through(let turnID):
             guard run.providerId == "codex", !turnID.isEmpty else { throw MainsError.server("Select a completed Codex reply.") }
             payload["lastTurnId"] = .string(turnID)
+        case .claudeMessage(let artifactID):
+            guard supportsClaudeMessageFork, run.providerId == "claude_code", artifactID > 0 else {
+                throw MainsError.server("Select a saved Claude reply on a computer that supports message forks.")
+            }
+            payload["lastMessageArtifactId"] = .number(Double(artifactID))
         }
         let attempt = PendingFork(sourceRunID: id, status: .sending, commandID: UUID().uuidString,
                                   payload: .object(payload), owner: pairingOwner)

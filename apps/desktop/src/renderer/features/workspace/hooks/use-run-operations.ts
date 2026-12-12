@@ -20,7 +20,7 @@ import { REALTIME_CONVERSATION_MODE_CAPABILITY } from "@mains/contracts/realtime
 import type { ConversationSettings } from "@mains/contracts/run-settings";
 import { appApi, getTransport } from "@/lib/transport";
 import { waitForConversationSettings } from "../lib/conversation-settings-writer";
-import { forkConversation } from "../lib/fork-conversation";
+import { forkConversation, type ForkTarget } from "../lib/fork-conversation";
 import { toast } from "@/components/ui";
 import { useAppDispatch } from "@/lib/redux/hooks";
 import { workspaceApi } from "@/lib/redux/api";
@@ -253,9 +253,9 @@ export function useRunOperations({
   }, [runOperation, dispatch, loadRunDetails, onRunUpdated]);
 
   const forkRun = useCallback(
-    async (sourceRunId: string, lastTurnId?: string): Promise<string | null> => {
+    async (sourceRunId: string, target?: ForkTarget): Promise<string | null> => {
       return runOperation(async (accountId, assertCurrent) => {
-        const id = await forkConversation(sourceRunId, accountId, lastTurnId, assertCurrent);
+        const id = await forkConversation(sourceRunId, accountId, target, assertCurrent);
         return registerNewRun(id);
       }, null, "Failed to fork run");
     },

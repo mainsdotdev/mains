@@ -15,6 +15,7 @@ public struct PendingFork: Sendable {
 public enum TranscriptForkAnchor: Equatable, Sendable {
     case latest
     case through(String)
+    case claudeMessage(Int)
 
     public var lastTurnID: String? {
         if case .through(let id) = self { return id }
@@ -24,27 +25,43 @@ public enum TranscriptForkAnchor: Equatable, Sendable {
     /// Use persisted turn ownership even on an older page. Multiple text
     /// chunks (or progress updates) still produce only one action per turn.
     public static func targets(in rows: [TranscriptRow], page: HistoryPage?, providerID: String,
-                               active: Bool, hasLocalContinuation: Bool) -> [String: Self] {
+                               active: Bool, hasLocalContinuation: Bool, supportsClaudeMessageFork: Bool = false) -> [String: Self] {
         guard let page else { return [:] }
-        guard providerID == "codex" else {
+        let claude = providerID == "claude_code" && supportsClaudeMessageFork
+        guard providerID == "codex" || claude else {
             guard let row = rowID(in: rows, atLatest: !page.hasNewer, active: active,
                                   hasLocalContinuation: hasLocalContinuation) else { return [:] }
             return [row: .latest]
         }
-        var completed: [Int: String] = [:]
-        for turn in page.turns where turn.status == "completed" {
-            completed[turn.id] = turn.metadata?["providerTurnId"].string
-        }
+        var completed: [Int: RunTurn] = [:]
+        for turn in page.turns where turn.status == "completed" { completed[turn.id] = turn }
         var details: [Int: JSONValue] = [:]
         for artifact in page.artifacts where artifact.kind == "report" { details[artifact.id] = artifact.metadata }
-        var targets: [String: Self] = [:], seen = Set<String>()
+        var targets: [String: Self] = [:], seenIDs = Set<String>(), seenTurns = Set<Int>()
         for row in rows.reversed() where row.kind == .response && !row.live && !row.voice {
-            guard let source = row.sourceID, let meta = details[source],
-                  meta["messagePhase"].string != "commentary",
-                  ["agent_message", "assistant.message"].contains(meta["source"].string ?? "") else { continue }
-            let native = meta["forkHistory"].bool ? meta["forkTurnId"].string : row.turnID.flatMap { completed[$0] }
-            guard let id = native, !id.isEmpty, seen.insert(id).inserted else { continue }
-            targets[row.id] = .through(id)
+            guard let source = row.sourceID, let meta = details[source] else { continue }
+            let inherited = meta["forkHistory"].bool
+            let turn = row.turnID.flatMap { completed[$0] }
+            if claude {
+                guard source > 0, meta["source"].string == "assistant.message",
+                      let message = meta["providerMessageId"].string, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      !meta["streaming"].bool, !meta["voice"].bool, meta["voiceWorkId"] == .null,
+                      !meta["isFromSubagent"].bool, meta["parentToolCallId"].string == nil,
+                      meta["parentToolUseId"].string == nil, meta["agentId"].string == nil,
+                      meta["messagePhase"].string == nil || meta["messagePhase"].string == "final_answer" else { continue }
+                if inherited {
+                    guard seenIDs.insert(message).inserted else { continue }
+                } else {
+                    guard let turn, seenTurns.insert(turn.id).inserted else { continue }
+                }
+                targets[row.id] = .claudeMessage(source)
+            } else {
+                guard meta["messagePhase"].string != "commentary",
+                      ["agent_message", "assistant.message"].contains(meta["source"].string ?? "") else { continue }
+                let native = inherited ? meta["forkTurnId"].string : turn?.metadata?["providerTurnId"].string
+                guard let id = native, !id.isEmpty, seenIDs.insert(id).inserted else { continue }
+                targets[row.id] = .through(id)
+            }
         }
         return targets
     }

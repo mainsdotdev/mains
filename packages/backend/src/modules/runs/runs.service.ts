@@ -765,11 +765,15 @@ function mateToolSelection(assistant: { id: string; accountId: string } | null |
   return { mateMcpServers: current.mcpServers ?? [], mateIntegrations: current.integrationIds ?? [] };
 }
 
+// Pulse, webhooks and delegated tasks share these entry points with the UI.
+// Only the caller knows whether a person is available for this turn.
+type RunOrigin = "interactive" | "background";
+
 export const runsService = {
   previewHandoff: previewRunHandoff,
 
   startHandoff(payload: StartRunHandoffPayload) {
-    return startRunHandoff(payload, (input) => this.executeRun(input));
+    return startRunHandoff(payload, (input) => this.executeRun(input, undefined, "interactive"));
   },
 
   async createRealtimeConversation(
@@ -2380,7 +2384,7 @@ export const runsService = {
    * persists initial context, then spawns a RunSession wired to the adapter.
    * The session owns the lifecycle from here on; this method returns immediately.
    */
-  async executeRun(payload: StartRunPayload, hiddenProviderId?: string): Promise<StartRunResponse> {
+  async executeRun(payload: StartRunPayload, hiddenProviderId?: string, origin: RunOrigin = "background"): Promise<StartRunResponse> {
     const assistant = payload.assistantId ? assistantsService.requireForWork(payload.assistantId, payload.accountId) : null;
     if (assistant) payload = { ...payload, providerId: assistant.providerId, spaceId: assistant.spaceId, mode: payload.mode ?? "work", model: assistant.model, collectionId: undefined, conversationSettings: assistant.conversationSettings, systemPrompt: undefined, configSnapshot: { ...assistant.conversationSettings.config, conversationSettings: assistant.conversationSettings }, toolPolicySnapshot: undefined };
     assertProviderVisible(payload.providerId, hiddenProviderId);
@@ -2595,6 +2599,7 @@ export const runsService = {
           accountId: payload.accountId,
           execution,
           goal: payload.goal,
+          interactive: origin === "interactive",
           clientPromptId: payload.clientPromptId,
           providerTurnLineage: payload.providerTurnLineage,
           model: conversationSettings.model || undefined,
@@ -2764,6 +2769,8 @@ export const runsService = {
             accountId: payload.accountId,
             execution: { cwd: workspace.rootPath, workspaceId: workspace.id },
             goal: "review code changes in this workspace",
+            mode: "developer",
+            interactive: true,
             model: conversationSettings.model || undefined,
             configSnapshot,
             systemPrompt: payload.systemPrompt,
@@ -2786,7 +2793,7 @@ export const runsService = {
    * Un-finalizes the run row, recovers the turn counter from existing turns,
    * spawns a new RunSession (with seedTurnIndex so turns continue from the right index).
    */
-  async continueRun(payload: ContinueRunPayload, hiddenProviderId?: string): Promise<ContinueRunResponse> {
+  async continueRun(payload: ContinueRunPayload, hiddenProviderId?: string, origin: RunOrigin = "background"): Promise<ContinueRunResponse> {
     assertOwnedRecord("runs", payload.runId);
     assertRecordAvailable(recordKey("run", payload.runId));
     const { runId, accountId, message } = payload;
@@ -2806,7 +2813,7 @@ export const runsService = {
       if (existing.workspaceId) assertRecordAvailable(recordKey("workspace", existing.workspaceId));
       assertRunCanContinue(existing, runSessionRegistry.get(runId)?.phase, realtimeConnections.has(runId));
       if (payload.asyncQuestionReply) await assertAsyncQuestionCanReply(runId, payload.asyncQuestionReply);
-      assertPlanContinuationCurrent(runId, payload.clientUserMessageId);
+      const fromPlanDecision = assertPlanContinuationCurrent(runId, payload.clientUserMessageId);
       const uploads = sanitizeRunAttachments(
         payload.attachments,
         await browserCaptureDir(),
@@ -2970,6 +2977,7 @@ export const runsService = {
           runId,
           accountId,
           execution,
+          interactive: origin === "interactive" || fromPlanDecision,
           providerTurnLineage: payload.providerTurnLineage,
           // Keep the application delivery identity across provider requests.
           clientPromptId: payload.clientPromptId ?? payload.clientUserMessageId,
@@ -3212,7 +3220,7 @@ export const runsService = {
   /** A fork opens idle unless the caller explicitly submitted a first prompt. */
   async forkRun(payload: ForkRunPayload, hiddenProviderId?: string): Promise<ForkRunResponse> {
     assertOwnedRecord("runs", payload.sourceRunId);
-    const { sourceRunId, accountId, lastTurnId } = payload;
+    const { sourceRunId, accountId, lastTurnId, lastMessageArtifactId } = payload;
     if (payload.message !== undefined && typeof payload.message !== "string") throw new Error("Invalid fork message.");
     // Pre-idle clients sent this fixed UI placeholder on every fork. Never
     // submit it to a model, even when an older phone issues the command.
@@ -3221,6 +3229,10 @@ export const runsService = {
     if (lastTurnId !== undefined && (typeof lastTurnId !== "string" || !lastTurnId.trim() ||
         lastTurnId.length > 512 || message !== undefined)) {
       throw new Error("Select a completed reply to fork without a message.");
+    }
+    if (lastMessageArtifactId !== undefined && (!Number.isSafeInteger(lastMessageArtifactId) ||
+        lastMessageArtifactId <= 0 || lastTurnId !== undefined || message !== undefined)) {
+      throw new Error("Select one completed Claude reply to fork without a message.");
     }
     if (message === undefined && (payload.attachments?.length || payload.additionalContext?.length)) {
       throw new Error("Send attachments and context with the first message in the new chat.");
@@ -3241,6 +3253,9 @@ export const runsService = {
         assertRunCanContinue(sourceRun, runSessionRegistry.get(sourceRunId)?.phase, realtimeConnections.has(sourceRunId));
         if (lastTurnId !== undefined && sourceRun.providerId !== PROVIDER_IDS.codex) {
           throw new Error("This provider cannot fork from an earlier reply.");
+        }
+        if (lastMessageArtifactId !== undefined && (sourceRun.providerId !== PROVIDER_IDS.claude || !sourceRun.sessionId)) {
+          throw new Error("Select a saved Claude conversation to fork from an earlier reply.");
         }
       }
 
@@ -3282,7 +3297,8 @@ export const runsService = {
       }
 
       const sourceTurns = await runsRepo.findTurnsByRun(sourceRunId);
-      const history = message === undefined ? runsRepo.readForkHistory(sourceRunId, sourceTurns, lastTurnId) : undefined;
+      const history = message === undefined
+        ? runsRepo.readForkHistory(sourceRunId, sourceTurns, lastTurnId, lastMessageArtifactId) : undefined;
       const assistant = sourceRun.assistantId ? assistantsService.require(sourceRun.assistantId, accountId) : null;
       const conversationSettings = resolveConversationSettings(
         sourceRun.providerId,
@@ -3334,6 +3350,7 @@ export const runsService = {
         try {
           const fork = await adapter.forkIdleSession({
             runId: newRunId, sourceRunId, accountId, execution, lastTurnId,
+            ...(history.claudeReply && { claudeReply: { ...history.claudeReply, sessionId: sourceRun.sessionId! } }),
             model: sourceModel, mode: sourceRun.mode, toolPolicy, configSnapshot,
             mateApprovalMode: assistant?.codexApprovalMode,
             ...mateToolSelection(assistant),
@@ -3424,6 +3441,7 @@ export const runsService = {
       const runPromise = adapter.forkRun(
         {
           runId: newRunId,
+          interactive: true,
           sourceRunId,
           accountId,
           execution,

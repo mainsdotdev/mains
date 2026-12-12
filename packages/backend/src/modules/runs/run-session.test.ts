@@ -1396,6 +1396,23 @@ describe("RunSession", () => {
       expect(vi.mocked(gitService.captureDiffSnapshot)).toHaveBeenCalled();
     });
 
+    it("keeps a skipped Write canceled in mobile history without scheduling a live diff", async () => {
+      vi.mocked(couldModifyFiles).mockReturnValue(true);
+      vi.mocked(gitService.getHeadSha).mockResolvedValue("sha1");
+      const session = makeSession();
+      await flushBackground();
+      vi.mocked(gitService.captureDiffSnapshot).mockClear();
+      const base = { type: "tool_call" as const, toolName: "Write", input: { file_path: "a.txt", content: "hello" } };
+      await session.project({ ...base, metadata: { phase: "start", toolCallId: "skip" } });
+      await session.project({ ...base, terminalStatus: "canceled", metadata: {
+        phase: "complete", toolCallId: "skip", skippedAfterQuestion: true, detail: "x".repeat(17000),
+      } });
+      const page = runsRepo.findHistoryPage({ runId: "r1", profile: "mobile" });
+      expect(page.toolCalls).toMatchObject([{ status: "canceled", metadata: { skippedAfterQuestion: true } }]);
+      await new Promise((r) => setTimeout(r, 400));
+      expect(vi.mocked(gitService.captureDiffSnapshot)).not.toHaveBeenCalled();
+    });
+
     it("does not schedule a live diff when end has an error", async () => {
       vi.mocked(couldModifyFiles).mockReturnValue(true);
       vi.mocked(gitService.getHeadSha).mockResolvedValue("sha1");

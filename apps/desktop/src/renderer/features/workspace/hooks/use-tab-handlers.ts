@@ -25,6 +25,7 @@ import {
   getSignalEntityId,
   getNoteId,
 } from "@/features/workspace/lib/repo-utils";
+import type { ForkTarget } from "../lib/fork-conversation";
 
 interface UseTabHandlersParams {
   activeTab: string;
@@ -33,7 +34,7 @@ interface UseTabHandlersParams {
   closeOnly?: boolean;
   selectTab: (runId: string) => void;
   setActiveRunId: (id: string | null) => void;
-  forkRun: (sourceRunId: string, lastTurnId?: string) => Promise<string | null>;
+  forkRun: (sourceRunId: string, target?: ForkTarget) => Promise<string | null>;
   setGoal: (goal: string) => void;
   setRuns: React.Dispatch<React.SetStateAction<any[]>>;
 }
@@ -263,8 +264,8 @@ export function useTabHandlers({
   );
 
   const handleForkRun = useCallback(
-    async (sourceRunId: string, lastTurnId?: string) => {
-      const newRunId = await forkRun(sourceRunId, lastTurnId);
+    async (sourceRunId: string, target?: ForkTarget) => {
+      const newRunId = await forkRun(sourceRunId, target);
       if (newRunId) {
         dispatch(setActiveTab(newRunId));
       }

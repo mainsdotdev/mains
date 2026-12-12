@@ -497,6 +497,12 @@ underlying tooling.
   Decisions and secret drafts are memory-only; replicas remain read-only.
   Tool approvals use desktop-style shell/directory and file-diff previews, bounded
   scrollable content, compact Cancel/Allow actions, and curated connector fields.
+  When Claude cannot run its Auto check in an interactive Work or Developer
+  conversation, open **Activity** and select the conversation under **Needs you**.
+  Review the tool and its inputs, then choose **Deny** or **Allow once**.
+  Answering on either the phone or the computer closes the request on both.
+  Unanswered requests expire after five minutes. Pulse and scheduled runs keep
+  this fallback disabled.
 - Completed Code/Work turns show a read-only changed-files card outside folded
   messages, with additions/deletions, shared/binary/renamed files, and a compact
   expandable list. Selecting a file opens a native diff page with numbered,
@@ -647,10 +653,13 @@ underlying tooling.
   assistant prose), and acknowledges with a checkmark for two seconds. Tool output
   is excluded; truncated answers are labeled as previews. Long-press message and
   code-block copy remain available.
-- **Fork from here** opens a separate conversation through the selected Codex
-  reply, including replies on older pages with a saved provider turn ID. The
-  conversation menu forks the whole session. Other supported providers offer
-  the whole session at the latest reply. The new chat shows the inherited
+- **Fork from here** opens a separate conversation through a completed Codex
+  or Claude reply, including replies on older pages and in inherited history.
+  Claude requires a host with `claudeMessageFork` and a saved message ID.
+  If the host cannot verify the selected reply in Claude’s transcript, the
+  original chat stays open. The conversation menu forks the whole session.
+  Providers and hosts supporting only whole sessions offer that action at
+  the latest reply. The new chat shows the inherited
   messages and waits for you to write. Nothing is sent automatically.
   The workspace, mode and settings carry over. Drafts, reading position and
   queued messages stay in the original. Forking requires a connected computer

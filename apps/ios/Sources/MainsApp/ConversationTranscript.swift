@@ -159,7 +159,8 @@ struct ConversationTranscript: View {
         let liveSectionID = run?.isActive == true && !session.transcript.isHistorical ? sections.last?.id : nil
         let forkTargets = isMate || run?.isReplica == true || !session.supportsIdleFork ? [:] : TranscriptForkAnchor.targets(
             in: rows, page: page, providerID: providerID, active: run?.isActive == true,
-            hasLocalContinuation: pending != nil && pending?.isSteering != true)
+            hasLocalContinuation: pending != nil && pending?.isSteering != true,
+            supportsClaudeMessageFork: session.supportsClaudeMessageFork)
         let footers = isMate || run?.mode == "chat" ? [:] : TurnChangeFooters.build(sections: sections, turns: page?.turns ?? [], atLatest: page?.hasNewer != true)
         return ScrollView {
             // The backend already caps this page at 400 rows / 2 MB. Eager

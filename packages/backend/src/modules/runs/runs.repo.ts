@@ -1,7 +1,7 @@
 import { getLocalBackendId } from "../../db/backend-identity";
 import { ownedHere, ownershipOf } from "../bridge";
 import { randomUUID } from "crypto";
-import { eq, ne, desc, and, or, sql, asc, gt, gte, lt, inArray, isNull, isNotNull, getTableColumns } from "drizzle-orm";
+import { eq, ne, desc, and, or, sql, asc, gt, gte, lt, lte, inArray, isNull, isNotNull, getTableColumns } from "drizzle-orm";
 import { getDb } from "../../db/client";
 import { safeJsonParse } from "../../db/utils";
 import type { ReadRunHistoryContentPayload, ReadRunHistoryPayload, RunHistoryContentPage, RunHistoryCursor } from "@mains/contracts/runs";
@@ -260,13 +260,16 @@ export const runsRepo = {
     });
   },
 
-  readForkHistory(sourceRunId: string, turns: RunTurnResponse[], lastTurnId?: string) {
+  readForkHistory(sourceRunId: string, turns: RunTurnResponse[], lastTurnId?: string, lastMessageArtifactId?: number) {
     const rows = getDb().select({
+      id: runArtifacts.id,
       kind: runArtifacts.kind, content: runArtifacts.content, contentHash: runArtifacts.contentHash,
       createdAt: runArtifacts.createdAt, metadata: runArtifacts.metadata,
     }).from(runArtifacts).where(and(eq(runArtifacts.runId, sourceRunId),
+      lastMessageArtifactId === undefined ? undefined : lte(runArtifacts.id, lastMessageArtifactId),
       sql`${runArtifacts.kind} IN ('user-prompt', 'report')`)).orderBy(asc(runArtifacts.id)).all();
-    return forkHistory(rows.map((row) => ({ ...row, metadata: safeJsonParse<Record<string, unknown>>(row.metadata) })), turns, lastTurnId);
+    return forkHistory(rows.map((row) => ({ ...row, metadata: safeJsonParse<Record<string, unknown>>(row.metadata) })),
+      turns, lastTurnId, lastMessageArtifactId);
   },
 
   hasForkHistory(runId: string): boolean {
@@ -1219,6 +1222,8 @@ function mobileMetadata(column: SQLWrapper, kind?: SQLWrapper): SQL<string | nul
       'turnId', CASE WHEN json_type(${column}, '$.turnId') = 'integer' THEN json_extract(${column}, '$.turnId') ELSE NULL END,
       'forkHistory', json(CASE WHEN json_extract(${column}, '$.forkHistory') = 1 THEN 'true' ELSE 'false' END),
       'forkTurnId', substr(json_extract(${column}, '$.forkTurnId'), 1, 512),
+      'providerMessageId', substr(json_extract(${column}, '$.providerMessageId'), 1, 512),
+      'skippedAfterQuestion', json(CASE WHEN json_extract(${column}, '$.skippedAfterQuestion') = 1 THEN 'true' ELSE 'false' END),
       'messagePhase', substr(json_extract(${column}, '$.messagePhase'), 1, 32),
       'planStatus', substr(json_extract(${column}, '$.planStatus'), 1, 16),
       'voice', json(CASE WHEN json_extract(${column}, '$.voice') = 1 THEN 'true' ELSE 'false' END),
