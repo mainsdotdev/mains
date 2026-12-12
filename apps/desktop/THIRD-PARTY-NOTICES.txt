@@ -3813,7 +3813,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-@hpcc-js/wasm-zstd@1.17.0
+@hpcc-js/wasm-zstd@1.19.1
 License: Apache-2.0
 Repository: git+https://github.com/hpcc-systems/hpcc-js-wasm.git
 ========================================================================

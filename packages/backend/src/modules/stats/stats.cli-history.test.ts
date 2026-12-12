@@ -174,6 +174,19 @@ describe("CLI history scanning", () => {
     expect((await scanner.read(source)).records).toMatchObject([{ inputTokens: 200 }]);
   });
 
+  it("preserves a UTF-8 character split across two compressed Codex frames", async () => {
+    const zstd = await Zstd.load();
+    const bytes = Buffer.from(codexTranscript());
+    const split = bytes.indexOf("ü") + 1;
+    const frames = [bytes.subarray(0, split), bytes.subarray(split)]
+      .map(chunk => Buffer.from(zstd.compress(chunk)));
+    await fs.writeFile(path.join(root, "history.jsonl.zst"), Buffer.concat(frames));
+
+    const result = await createCliHistoryScanner().read([{ providerId: "codex", directories: [root] }]);
+    expect(result.sources[0]).toMatchObject({ status: "available", skippedLines: 0 });
+    expect(result.records).toMatchObject([{ model: "gpt-test-ü", inputTokens: 100 }]);
+  });
+
   it("reports truncated compressed files and reads them after replacement", async () => {
     const zstd = await Zstd.load();
     const packed = zstd.compress(Buffer.from(codexTranscript()));

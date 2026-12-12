@@ -77,7 +77,7 @@
   },
   "dependencies": {
     "@blocknote/server-util": "0.55.0",
-    "@hpcc-js/wasm-zstd": "1.17.0",
+    "@hpcc-js/wasm-zstd": "1.19.1",
     "@noble/post-quantum": "0.8.0",
     "cross-spawn": "^8.0.0",
     "mdast-util-from-markdown": "^2.0.3",

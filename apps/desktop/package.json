@@ -130,7 +130,7 @@
     "@dnd-kit/utilities": "^3.2.2",
     "@github/copilot": "1.0.112",
     "@github/copilot-sdk": "1.0.34",
-    "@hpcc-js/wasm-zstd": "1.17.0",
+    "@hpcc-js/wasm-zstd": "1.19.1",
     "@linear/sdk": "^94.0.0",
     "@modelcontextprotocol/ext-apps": "^1.7.5",
     "@modelcontextprotocol/sdk": "^1.32.2",
