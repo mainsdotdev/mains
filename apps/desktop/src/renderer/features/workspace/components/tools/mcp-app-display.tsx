@@ -1,13 +1,12 @@
 import {
   AppBridge,
-  McpUiMessageRequestSchema,
   PostMessageTransport,
   buildAllowAttribute,
   type McpUiHostContext,
   type McpUiResourceCsp,
   type McpUiResourcePermissions,
 } from "@modelcontextprotocol/ext-apps/app-bridge";
-import { ErrorCode, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { ProtocolError, ProtocolErrorCode, type CallToolResult } from "@modelcontextprotocol/client";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createMcpAppConnection, createMcpAppLaunch } from "../../../../../shared/mcp-app-lifecycle";
 import { useIsDarkMode } from "@/hooks/use-is-dark-mode";
@@ -34,24 +33,6 @@ type McpAppDisplayMode = "inline" | "fullscreen";
 type McpAppPresentation = McpAppDisplayMode | "collapsed";
 const HOST_DISPLAY_MODES: McpAppDisplayMode[] = ["inline", "fullscreen"];
 const INLINE_DISPLAY_MODES: McpAppDisplayMode[] = ["inline"];
-// The base MCP Apps schema strips OpenAI routing metadata from message params.
-const APP_MESSAGE_REQUEST = McpUiMessageRequestSchema.extend({
-  params: McpUiMessageRequestSchema.shape.params.passthrough(),
-});
-
-class McpAppBridge extends AppBridge {
-  setMessageHandler(
-    handler: (
-      content: unknown,
-      meta?: unknown,
-      signal?: AbortSignal,
-    ) => Promise<Record<string, unknown>>,
-  ) {
-    this.replaceRequestHandler(APP_MESSAGE_REQUEST, async ({ params }, extra) =>
-      handler(params.content, params._meta, extra.signal),
-    );
-  }
-}
 
 function supportedAppModes(value: unknown): McpAppDisplayMode[] | null {
   if (!Array.isArray(value)) return null;
@@ -148,15 +129,9 @@ function normalizeToolResult(value: unknown): CallToolResult {
       : typeof content === "string"
         ? [{ type: "text", text: content }]
         : [],
-    ...(!omitted &&
-    result.structuredContent &&
-    typeof result.structuredContent === "object"
-      ? {
-          structuredContent: result.structuredContent as Record<
-            string,
-            unknown
-          >,
-        }
+    // Codex uses null for a missing structured result.
+    ...(!omitted && result.structuredContent != null
+      ? { structuredContent: result.structuredContent }
       : {}),
     ...(omitted ? { structuredContentOmitted: true } : {}),
     ...(Array.isArray(result.resourceLinks)
@@ -166,6 +141,20 @@ function normalizeToolResult(value: unknown): CallToolResult {
     ...(objectRecord(result._meta)
       ? { _meta: objectRecord(result._meta)! }
       : {}),
+  };
+}
+
+// Apps 1.x notifications and both SDKs' tools/call responses require an object.
+// Match the MCP SDK's legacy projection without changing window.openai.toolOutput.
+function appBridgeResult(result: CallToolResult): CallToolResult {
+  const value = result.structuredContent;
+  if (value === undefined || (typeof value === "object" && !Array.isArray(value))) return result;
+  return {
+    ...result,
+    structuredContent: { result: value },
+    content: result.content.some((block) => block?.type === "text")
+      ? result.content
+      : [...result.content, { type: "text", text: JSON.stringify(value) }],
   };
 }
 
@@ -299,7 +288,7 @@ function McpAppRuntime({
         } catch (error) {
           // The optional method can be absent. The panel decides whether a
           // failed response allows closing or hibernating the resource.
-          if (!error || typeof error !== "object" || !("code" in error) || error.code !== ErrorCode.MethodNotFound) throw error;
+          if (!(error instanceof ProtocolError) || error.code !== ProtocolErrorCode.MethodNotFound) throw error;
         }
         if (bridgeRef.current !== bridge) throw new Error("App changed while saving; retry closing this tab");
       }),
@@ -608,7 +597,7 @@ function McpAppRuntime({
         : {}),
     };
     bridgeHostContextRef.current = initialHostContext;
-    const bridge = new McpAppBridge(
+    const bridge = new AppBridge(
       null,
       { name: "Mains", version: __APP_VERSION__ },
       {
@@ -643,9 +632,11 @@ function McpAppRuntime({
     bridgeRef.current = bridge;
 
     bridge.oncalltool = ({ name, arguments: args, _meta }) =>
-      callServerTool(name, args, objectRecord(_meta) ?? undefined);
+      callServerTool(name, args, objectRecord(_meta) ?? undefined).then(appBridgeResult);
     bridge.onopenlink = ({ url }) => openLink(url);
-    bridge.setMessageHandler(sendMessage);
+    // The message schema strips routing metadata, but the request context retains it.
+    bridge.onmessage = ({ content }, { mcpReq }) =>
+      sendMessage(content, mcpReq._meta, mcpReq.signal);
     bridge.onupdatemodelcontext = updateModelContext;
     const requestDisplayMode = (requested: unknown): McpAppDisplayMode => {
       if (!lifecycle.active) return displayModeRef.current;
@@ -718,7 +709,7 @@ function McpAppRuntime({
       if (hasResultRef.current) {
         const result = latestResultRef.current;
         lastSentResultRef.current = resultSignature(result);
-        void bridge.sendToolResult(result);
+        void bridge.sendToolResult(appBridgeResult(result));
       }
     };
 
@@ -883,7 +874,7 @@ function McpAppRuntime({
             {
               jsonrpc: "2.0",
               method: "ui/notifications/tool-result",
-              params: latestResultRef.current,
+              params: appBridgeResult(latestResultRef.current),
             },
             "*",
           );
@@ -960,7 +951,7 @@ function McpAppRuntime({
       signature !== lastSentResultRef.current
     ) {
       lastSentResultRef.current = signature;
-      void bridge.sendToolResult(result);
+      void bridge.sendToolResult(appBridgeResult(result));
     }
     if (
       !connectionRef.current?.compatibilityReady ||

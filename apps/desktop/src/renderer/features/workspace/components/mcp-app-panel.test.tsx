@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useEffect, type ReactNode } from "react";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
 import { MemoryRouter } from "react-router-dom";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -121,7 +121,7 @@ describe("retained app tab content", () => {
   });
   it("keeps a timed-out canvas live while allowing an explicit close of the same resource", async () => {
     const showError = vi.spyOn(toast, "error");
-    const timeout = new McpError(ErrorCode.RequestTimeout, "Request timed out");
+    const timeout = new SdkError(SdkErrorCode.RequestTimeout, "Request timed out");
     let rejectSave!: (error: Error) => void;
     mocks.teardown = vi.fn(() => new Promise<void>((_resolve, reject) => { rejectSave = reject; }));
     let lifecycle!: ReturnType<typeof usePreviewTabLifecycle>;

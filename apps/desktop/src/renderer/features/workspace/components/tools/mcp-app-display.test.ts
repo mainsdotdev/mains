@@ -11,7 +11,8 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { ProtocolError, ProtocolErrorCode, SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
+import { McpUiMessageRequestSchema } from "@modelcontextprotocol/ext-apps/app-bridge";
 
 const mocks = vi.hoisted(() => ({
   connect: vi.fn(),
@@ -30,10 +31,7 @@ const mocks = vi.hoisted(() => ({
       arguments?: Record<string, unknown>;
     }) => Promise<unknown>;
     onopenlink?: (request: { url: string }) => Promise<unknown>;
-    onmessage?: (
-      request: { content: unknown; _meta?: Record<string, unknown> },
-      extra?: { signal: AbortSignal },
-    ) => Promise<unknown>;
+    receiveMessage: (request: MessageRequest, signal?: AbortSignal) => Promise<unknown>;
     onupdatemodelcontext?: (context: unknown) => Promise<unknown>;
     close: ReturnType<typeof vi.fn>;
     connect: ReturnType<typeof vi.fn>;
@@ -46,7 +44,7 @@ const mocks = vi.hoisted(() => ({
   }>,
 }));
 
-type MessageRequest = { params: { content: unknown; _meta?: unknown } };
+type MessageRequest = { content: unknown; _meta?: Record<string, unknown> };
 
 vi.mock("@/hooks/use-is-dark-mode", () => ({ useIsDarkMode: () => false }));
 vi.mock("@/hooks/use-browser-panel", () => ({
@@ -70,28 +68,14 @@ vi.mock(
       sendToolInput = vi.fn().mockResolvedValue(undefined);
       sendToolResult = vi.fn().mockResolvedValue(undefined);
       teardownResource = vi.fn().mockResolvedValue({});
-      onmessage?: (
-        request: { content: unknown; _meta?: Record<string, unknown> },
-        extra?: { signal: AbortSignal },
+      onmessage!: (
+        params: { content: unknown },
+        context: { mcpReq: { signal: AbortSignal; _meta?: Record<string, unknown> } },
       ) => Promise<unknown>;
-      replaceRequestHandler = vi.fn(
-        (
-          schema: { parse: (value: unknown) => MessageRequest },
-          handler: (
-            request: MessageRequest,
-            extra: { signal: AbortSignal },
-          ) => Promise<unknown>,
-        ) => {
-          this.onmessage = (params, extra) =>
-            handler(
-              schema.parse({
-                method: "ui/message",
-                params: { role: "user", ...params },
-              }),
-              extra ?? { signal: new AbortController().signal },
-            );
-        },
-      );
+      receiveMessage(request: MessageRequest, signal = new AbortController().signal) {
+        const params = McpUiMessageRequestSchema.shape.params.parse({ role: "user", ...request });
+        return this.onmessage(params, { mcpReq: { signal, _meta: request._meta } });
+      }
       capabilities: Record<string, unknown>;
       constructor(
         _client: unknown,
@@ -210,8 +194,8 @@ describe("MCP App tool synchronization", () => {
   });
 
   it.each([
-    new McpError(ErrorCode.InternalError, "Could not save the draft"),
-    new McpError(ErrorCode.RequestTimeout, "App save timed out"),
+    new ProtocolError(ProtocolErrorCode.InternalError, "Could not save the draft"),
+    new SdkError(SdkErrorCode.RequestTimeout, "App save timed out"),
   ])("keeps a failed app state save visible to the suspend/close barrier and allows retry (%s)", async (error) => {
     mocks.readResource.mockResolvedValue({ success: true, data: { url: "about:blank", mimeType: "text/html;profile=mcp-app", meta: { availableDisplayModes: ["inline", "fullscreen"] } } });
     let prepare!: () => Promise<void>;
@@ -236,7 +220,7 @@ describe("MCP App tool synchronization", () => {
     await waitFor(() => expect(mocks.bridges).toHaveLength(1));
     const bridge = mocks.bridges[0];
     act(() => bridge.oninitialized?.());
-    bridge.teardownResource.mockRejectedValueOnce(new McpError(ErrorCode.MethodNotFound, "Unsupported method"));
+    bridge.teardownResource.mockRejectedValueOnce(new ProtocolError(ProtocolErrorCode.MethodNotFound, "Unsupported method"));
     await expect(prepare()).resolves.toBeUndefined();
   });
 
@@ -470,6 +454,45 @@ describe("MCP App tool synchronization", () => {
       content: [{ type: "text", text: "2026-10-12T14:59:37.924Z" }],
     });
     expect(mocks.readResource).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, 0, "", ["IST", "TYO"]].map((value) => ({ value })))(
+    "wraps $value for MCP Apps and keeps the original value for the compatibility API",
+    async ({ value }) => {
+      const { view, iframe, postMessage, bridge } = await renderFlights();
+      compatibilityReady(iframe);
+      act(() => bridge.oninitialized?.());
+      const content = [{ type: "text", text: "Fallback" }];
+      const result = { content, structuredContent: value };
+      view.rerender(createElement(McpAppDisplay, { ...props, output: result }));
+      expect(bridge.sendToolResult).toHaveBeenCalledExactlyOnceWith({
+        content, structuredContent: { result: value },
+      });
+      expect(postMessage).toHaveBeenCalledWith({
+        type: "mains:mcp-app-globals",
+        globals: { toolOutput: value, toolResponseMetadata: undefined },
+      }, "*");
+      mocks.callTool.mockResolvedValueOnce({ success: true, data: { content: [], structuredContent: value } });
+      await act(async () => {
+        await expect(bridge.oncalltool?.({ name: "lookup" })).resolves.toEqual({
+          content: [{ type: "text", text: JSON.stringify(value) }],
+          structuredContent: { result: value },
+        });
+      });
+    },
+  );
+
+  it("keeps text output when Codex reports no structured content", async () => {
+    const { view, iframe, postMessage, bridge } = await renderFlights();
+    compatibilityReady(iframe);
+    act(() => bridge.oninitialized?.());
+    const content = [{ type: "text", text: "Fallback" }];
+    view.rerender(createElement(McpAppDisplay, { ...props, output: { content, structuredContent: null } }));
+    expect(bridge.sendToolResult).toHaveBeenCalledExactlyOnceWith({ content });
+    expect(postMessage).toHaveBeenCalledWith({
+      type: "mains:mcp-app-globals",
+      globals: { toolOutput: content, toolResponseMetadata: undefined },
+    }, "*");
   });
 
   it("renders a late result in a compatibility app without reloading or a standard handshake", async () => {
@@ -883,7 +906,7 @@ describe("MCP App display modes", () => {
     });
     let firstSend!: Promise<unknown>;
     act(() => {
-      firstSend = bridge.onmessage!({
+      firstSend = bridge.receiveMessage({
         content: [{ type: "text", text: "Start from the canvas" }],
       });
     });
@@ -920,7 +943,7 @@ describe("MCP App display modes", () => {
     expect(mocks.readResource).toHaveBeenCalledTimes(1);
     let nextSend!: Promise<unknown>;
     act(() => {
-      nextSend = bridge.onmessage!({
+      nextSend = bridge.receiveMessage({
         content: [{ type: "text", text: "Another idea" }],
         _meta: { "openai/message": { target: "new" } },
       });
@@ -992,7 +1015,7 @@ describe("MCP App display modes", () => {
     await waitFor(() => expect(mocks.bridges).toHaveLength(1));
     let sent!: Promise<unknown>;
     act(() => {
-      sent = mocks.bridges[0].onmessage!({
+      sent = mocks.bridges[0].receiveMessage({
         content: [{ type: "text", text: "Next" }],
       });
     });
@@ -1030,7 +1053,7 @@ describe("MCP App display modes", () => {
       await waitFor(() => expect(mocks.bridges).toHaveLength(1));
       let sent!: Promise<unknown>;
       act(() => {
-        sent = mocks.bridges[0].onmessage!({
+        sent = mocks.bridges[0].receiveMessage({
           content: [{ type: "text", text: "Design a presentation" }],
         });
       });
@@ -1077,17 +1100,17 @@ describe("MCP App display modes", () => {
     const request = { content: [{ type: "text", text: "Review this" }] };
     let sent!: Promise<unknown>;
     act(() => {
-      sent = bridge.onmessage!(request, { signal: controller.signal });
+      sent = bridge.receiveMessage(request, controller.signal);
     });
     await screen.findByRole("textbox", { name: "App prompt" });
-    await expect(bridge.onmessage!(request)).rejects.toThrow(
+    await expect(bridge.receiveMessage(request)).rejects.toThrow(
       "current prompt first",
     );
     act(() => controller.abort());
     expect(await sent).toEqual({ isError: true });
     expect(screen.queryByRole("dialog")).toBeNull();
     act(() => {
-      sent = bridge.onmessage!(request);
+      sent = bridge.receiveMessage(request);
     });
     await screen.findByRole("textbox", { name: "App prompt" });
     page.unmount();
@@ -1102,7 +1125,7 @@ describe("MCP App display modes", () => {
     const page = render(createElement(McpAppDisplay, { ...props, onMessage: firstSend }));
     await waitFor(() => expect(mocks.bridges).toHaveLength(1));
     let sent!: Promise<unknown>;
-    act(() => { sent = mocks.bridges[0].onmessage!({ content: [{ type: "text", text: "Only for the first conversation" }] }); });
+    act(() => { sent = mocks.bridges[0].receiveMessage({ content: [{ type: "text", text: "Only for the first conversation" }] }); });
     await screen.findByRole("textbox", { name: "App prompt" });
     page.rerender(createElement(McpAppDisplay, { ...props, runId: "next-run", onMessage: nextSend }));
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -1118,7 +1141,7 @@ describe("MCP App display modes", () => {
     render(createElement(McpAppDisplay, { sessionId: "hidden-session", presentation: "page", isActive: false, app, input: {}, title: "Hidden canvas", onMessage }));
     await waitFor(() => expect(mocks.bridges).toHaveLength(1));
     let sent!: Promise<unknown>;
-    act(() => { sent = mocks.bridges[0].onmessage!({ content: [{ type: "text", text: "Do not interrupt another app" }] }); });
+    act(() => { sent = mocks.bridges[0].receiveMessage({ content: [{ type: "text", text: "Do not interrupt another app" }] }); });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(await sent).toEqual({ isError: true });
     expect(onMessage).not.toHaveBeenCalled();
@@ -1131,7 +1154,7 @@ describe("MCP App display modes", () => {
     const page = render(createElement(McpAppDisplay, { ...props, onMessage: firstSend }));
     await waitFor(() => expect(mocks.bridges).toHaveLength(1));
     let sent!: Promise<unknown>;
-    act(() => { sent = mocks.bridges[0].onmessage!({ content: [{ type: "text", text: "Keep the original owner" }] }); });
+    act(() => { sent = mocks.bridges[0].receiveMessage({ content: [{ type: "text", text: "Keep the original owner" }] }); });
     await screen.findByRole("textbox", { name: "App prompt" });
     act(() => {
       fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -1223,7 +1246,7 @@ describe("MCP App display modes", () => {
     await waitFor(() => expect(mocks.bridges).toHaveLength(1));
     let sent!: Promise<unknown>;
     act(() => {
-      sent = mocks.bridges[0].onmessage!({
+      sent = mocks.bridges[0].receiveMessage({
         content: [{ type: "text", text: "Review the map" }],
       });
     });

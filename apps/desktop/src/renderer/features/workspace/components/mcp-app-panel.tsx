@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
+import { SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
 import { useNavigate } from "react-router-dom";
 import { Button, toast } from "@/components/ui";
 import { Refresh } from "@/components/ui/icons";
@@ -17,7 +17,7 @@ import { createTabResourceLifecycle } from "../../../../shared/tab-resource-life
 export const MCP_APP_IDLE_MS = 2 * 60 * 1000;
 
 function isTeardownTimeout(error: unknown): boolean {
-  return !!error && typeof error === "object" && "code" in error && error.code === ErrorCode.RequestTimeout;
+  return error instanceof SdkError && error.code === SdkErrorCode.RequestTimeout;
 }
 
 export function McpAppPanel() {
