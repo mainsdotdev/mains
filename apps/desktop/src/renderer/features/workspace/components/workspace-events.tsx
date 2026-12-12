@@ -435,7 +435,7 @@ export function WorkspaceEvents({
   issueTabs,
   signalTabs = [],
   turns = EMPTY_TURNS,
-  variant = "copilot",
+  variant = "claude",
   onForkRun,
   onSuggestionSelect,
   onFollowUpAnchorChange,

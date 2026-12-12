@@ -1,3 +1,4 @@
+import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
 import { useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "@/components/ui";
@@ -72,7 +73,7 @@ export function useJumpToRun(): (run: RunJumpTarget) => Promise<void> {
       dispatch(setPendingRunId(run.id));
       dispatch(setSelectedCollectionId(run.collectionId));
       navigate(
-        run.mode === "developer" && run.workspaceId
+        run.mode === "developer" && run.workspaceId && run.providerId !== LEGACY_COPILOT_PROVIDER_ID
           ? `${WORKSPACE_BASE_PATH}/${run.workspaceId}`
           : `${WORKSPACE_BASE_PATH}/runs/${run.id}`,
       );

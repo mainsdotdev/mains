@@ -158,9 +158,6 @@ describe("runsService", () => {
       shortstat: "",
     });
     createAccount(db, { id: "default" });
-    createProvider(db, { id: "copilot_cli" });
-    // Work and Chat runs need a provider that drives those modes (see
-    // shared/modes.ts `PROVIDER_MODES`).
     createProvider(db, { id: "claude_code" });
   });
 
@@ -762,22 +759,23 @@ describe("runsService", () => {
     });
 
     it("keeps two chats isolated through provider changes, continuation, and fork", async () => {
+      createProvider(db, { id: "codex" });
       createWorkspace(db, { id: "settings-workspace" });
-      createSpace(db, { id: "settings-space", providerId: "copilot_cli", mode: "developer" });
+      createSpace(db, { id: "settings-space", providerId: "codex", mode: "developer" });
       const startRun = vi.fn().mockResolvedValue({ status: "succeeded" });
       const continueRun = vi.fn().mockResolvedValue({ status: "succeeded" });
       const forkRun = vi.fn().mockResolvedValue({ status: "succeeded" });
       vi.mocked(createWorkAdapter).mockReturnValue({ startRun, continueRun, forkRun,
         canResumeSession: vi.fn().mockResolvedValue(true) } as any);
-      const a = { model: "model-a", config: { permissionMode: "default", modelReasoningEffort: "low", thinkingMode: true } };
-      const b = { model: "model-b", config: { permissionMode: "bypassPermissions", modelReasoningEffort: "high" } };
-      const payload = { accountId: "default", providerId: "copilot_cli", spaceId: "settings-space", workspaceId: "settings-workspace", goal: "hello" };
+      const a = { model: "model-a", config: { sandboxMode: "workspace-write", modelReasoningEffort: "low", thinkingMode: true } };
+      const b = { model: "model-b", config: { sandboxMode: "danger-full-access", modelReasoningEffort: "high" } };
+      const payload = { accountId: "default", providerId: "codex", spaceId: "settings-space", workspaceId: "settings-workspace", goal: "hello" };
       const first = await runsService.executeRun({ ...payload, conversationSettings: a });
       await flushBackground();
       const second = await runsService.executeRun({ ...payload, conversationSettings: b });
       await flushBackground();
       expect(startRun.mock.calls[1][0].configSnapshot.thinkingMode).toBe(true);
-      await db.update(providers).set({ config: JSON.stringify({ permissionMode: "plan", modelReasoningEffort: "medium" }) }).where(eq(providers.id, "copilot_cli"));
+      await db.update(providers).set({ config: JSON.stringify({ sandboxMode: "read-only", modelReasoningEffort: "medium" }) }).where(eq(providers.id, "codex"));
       await runsService.continueRun({ runId: first.runId, accountId: "default", message: "continue" });
       await flushBackground();
       expect(continueRun.mock.calls[0][0]).toMatchObject({ model: "model-a", configSnapshot: a.config });
@@ -792,7 +790,7 @@ describe("runsService", () => {
       expect(restored?.configSnapshot?.conversationSettings).toMatchObject({ model: "model-c", config: { modelReasoningEffort: "", thinkingMode: false } });
       await runsService.continueRun({ runId: first.runId, accountId: "default", message: "reasoning off" });
       await flushBackground();
-      expect(continueRun.mock.calls[2][0]).toMatchObject({ model: "model-c", configSnapshot: { permissionMode: "default", modelReasoningEffort: "", thinkingMode: false } });
+      expect(continueRun.mock.calls[2][0]).toMatchObject({ model: "model-c", configSnapshot: { sandboxMode: "workspace-write", modelReasoningEffort: "", thinkingMode: false } });
       const fork = await runsService.forkRun({ sourceRunId: first.runId, accountId: "default", message: "fork" });
       await flushBackground();
       expect(forkRun.mock.calls[0][0]).toMatchObject({ model: "model-c", configSnapshot: { modelReasoningEffort: "", thinkingMode: false } });
@@ -1078,7 +1076,7 @@ describe("runsService", () => {
       const result = await runsService.createRun({
         id: "new-run-1",
         accountId: "default",
-        providerId: "copilot_cli",
+        providerId: "claude_code",
       });
       expect(result).toBe("new-run-1");
     });
@@ -1088,7 +1086,7 @@ describe("runsService", () => {
       const result = await runsService.createRun({
         id: "new-run-2",
         accountId: "default",
-        providerId: "copilot_cli",
+        providerId: "claude_code",
         workspaceId: ws.id,
         model: "gpt-4",
         title: "Test run",
@@ -1101,7 +1099,7 @@ describe("runsService", () => {
 
     it("returns error when repo throws", async () => {
       vi.spyOn(runsRepo, "insertRun").mockRejectedValueOnce(new Error("db error"));
-      await expect(runsService.createRun({ id: "fail-run", accountId: "default", providerId: "copilot_cli", })).rejects.toThrow("db error");
+      await expect(runsService.createRun({ id: "fail-run", accountId: "default", providerId: "claude_code", })).rejects.toThrow("db error");
     });
   });
 
@@ -1294,8 +1292,9 @@ describe("runsService", () => {
 
     it.each([
       { providerId: "claude_code", mode: "invalid", error: "Invalid run mode" },
-      { providerId: "copilot_cli", mode: "work", error: "does not support work mode" },
+      { providerId: "cursor", mode: "work", error: "does not support work mode" },
     ] as const)("rejects unsupported explicit mode $mode for $providerId before starting a run", async ({ providerId, mode, error }) => {
+      createProvider(db, { id: providerId });
       const space = createSpace(db, { providerId, mode: "developer" });
       const startRun = mockStartAdapter();
       await expect(runsService.executeRun({ accountId: "default", providerId, spaceId: space.id,
@@ -1542,13 +1541,13 @@ describe("runsService", () => {
       );
     });
 
-    it.each(["copilot_cli", "cursor"] as const)("starts and continues %s prompts with an empty directory list", async (providerId) => {
+    it.each(["opencode", "cursor", "antigravity"] as const)("starts and continues %s prompts with an empty directory list", async (providerId) => {
       createProvider(db, { id: providerId });
       createWorkspace(db, { id: "ws-no-folders" });
       createSpace(db, { id: "sp-no-folders", providerId, mode: "developer" });
-      const configSnapshot = providerId === "cursor"
-        ? { mode: "ask" }
-        : { permissionMode: "default" };
+      const configSnapshot = providerId === "opencode"
+        ? { agent: "build" }
+        : { mode: providerId === "cursor" ? "ask" : "default" };
       const startRun = vi.fn().mockResolvedValue({ status: "succeeded" });
       const continueRun = vi.fn().mockResolvedValue({ status: "succeeded" });
       vi.mocked(createWorkAdapter).mockReturnValue({
@@ -1581,7 +1580,7 @@ describe("runsService", () => {
       expect((await runsService.getRunById(runId))?.configSnapshot).toMatchObject(configSnapshot);
     });
 
-    it.each(["copilot_cli", "cursor"] as const)("continues a stored %s session with a legacy empty directory list", async (providerId) => {
+    it.each(["opencode", "cursor", "antigravity"] as const)("continues a stored %s session with a legacy empty directory list", async (providerId) => {
       createWorkspace(db, { id: "ws-legacy-folders" });
       createRun(db, {
         id: "legacy-folders",
@@ -1607,7 +1606,7 @@ describe("runsService", () => {
       expect((await runsService.getRunById("legacy-folders"))?.configSnapshot).not.toHaveProperty("additionalDirectories");
     });
 
-    it.each(["copilot_cli", "cursor"] as const)("rejects actual extra directory grants for %s", async (providerId) => {
+    it.each(["opencode", "cursor", "antigravity"] as const)("rejects actual extra directory grants for %s", async (providerId) => {
       createProvider(db, { id: providerId });
       createWorkspace(db, { id: "ws-unsupported-folders" });
       createSpace(db, { id: "sp-unsupported-folders", providerId, mode: "developer" });
@@ -2195,7 +2194,7 @@ describe("runsService", () => {
 
       const all = await runsService.listRecentRuns({
         accountId: "default",
-        providerId: "copilot_cli",
+        providerId: "claude_code",
         mode: "work",
       });
       expect(all.map((r) => r.id)).toEqual(["run-new", "run-old"]);
@@ -2203,7 +2202,7 @@ describe("runsService", () => {
 
       const limited = await runsService.listRecentRuns({
         accountId: "default",
-        providerId: "copilot_cli",
+        providerId: "claude_code",
         mode: "work",
         limit: 1,
       });
@@ -3483,7 +3482,7 @@ describe("runsService", () => {
       accountId: "default",
       workspaceId: "ws1",
       spaceId: "sp-execute-dev",
-      providerId: "copilot_cli",
+      providerId: "claude_code",
       goal: "Fix the bug",
     });
 
@@ -3491,7 +3490,7 @@ describe("runsService", () => {
       createSpace(db, {
         id: "sp-execute-dev",
         accountId: "default",
-        providerId: "copilot_cli",
+        providerId: "claude_code",
         mode: "developer",
       });
     });
@@ -4049,7 +4048,7 @@ describe("runsService", () => {
       let reached!: () => void;
       const cleanupGate = new Promise<void>((resolve) => { release = resolve; });
       const cleanupReached = new Promise<void>((resolve) => { reached = resolve; });
-      const session = createRunSession({ runId: "closing-run", accountId: "default", providerId: "copilot_cli",
+      const session = createRunSession({ runId: "closing-run", accountId: "default", providerId: "claude_code",
         execution: { workspaceId: workspace.id, cwd: workspace.rootPath }, initialPromptContent: "initial",
         onTurnClosed: async () => { reached(); await cleanupGate; } });
       await flushBackground();

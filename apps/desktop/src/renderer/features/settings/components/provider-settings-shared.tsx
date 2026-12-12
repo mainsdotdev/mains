@@ -68,7 +68,7 @@ export function useProviderCliInstallation(providerId: string) {
   });
   const account = useGetProviderAccountInfoQuery(providerId);
   return {
-    installed: variant && detected.data ? detected.data[variant.variant] : undefined,
+    installed: variant && variant.variant !== "history" && detected.data ? detected.data[variant.variant] : undefined,
     installCommand: variant?.installCommand ?? null,
     setupGuideUrl: variant?.setupGuideUrl,
     label: variant?.label,
@@ -348,7 +348,7 @@ export function formatUsageRemaining({ usedPercent, percentDigits = 0 }: Provide
 /**
  * One rate-limit row. The meter always draws what's left; `readout` only picks
  * the number beside it — a bare percentage (Codex) or, where a provider reports
- * raw counts, how many of them are left (Copilot's `176 / 200`). The counts read
+ * raw counts, how many of them are left (e.g. `176 / 200`). The counts read
  * the same direction as the bar: the leading number is the remainder, not the
  * consumption. They fall back to the percentage when the provider didn't send
  * them, so the text never contradicts the bar.
@@ -542,7 +542,7 @@ export function selectedSchemaLabel(config: {
   return config.structuredOutputs?.[id]?.name ?? "Off";
 }
 
-function ActiveAgentSection({ variant, label }: { variant: ProviderVariant; label: string }) {
+function ActiveAgentSection({ variant, label }: { variant: Exclude<ProviderVariant, "history">; label: string }) {
   const { spacesById, visibleAgentCount, isUpdating, toggleAgent } = useAgentSpaces();
   const space = spacesById.get(variant);
   const enabled = !!space && !space.isArchived;
@@ -597,7 +597,7 @@ export function ProviderSettingsLayout({
       errorMessage={`${title} provider not found. Make sure it is configured in the database.`}
       className={className}
     >
-      {agent && <ActiveAgentSection variant={agent.variant} label={agent.label} />}
+      {agent && agent.variant !== "history" && <ActiveAgentSection variant={agent.variant} label={agent.label} />}
       {children}
     </SettingsPageShell>
   );

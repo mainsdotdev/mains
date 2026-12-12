@@ -59,7 +59,7 @@ beforeEach(() => {
   createRun(db, { id: sourceRunId, workspaceId, providerId: "claude_code", spaceId: "space-claude_code",
     status: "succeeded", mode: "developer", goal: "Implement the export action" });
   vi.spyOn(providersService, "detectInstalled").mockResolvedValue({
-    claude: true, copilot: true, codex: true, cursor: true, opencode: true,
+    claude: true, codex: true, cursor: true, opencode: true, antigravity: true,
   });
   vi.spyOn(providersService, "getAccountInfo").mockResolvedValue({ account: { type: "apiKey" }, requiresOpenaiAuth: false });
   vi.spyOn(providersService, "getModels").mockImplementation(async (id) => [{
@@ -96,7 +96,7 @@ describe("Code provider handoff", () => {
     createRunContext(db, { runId: sourceRunId, kind: "selection", ref: "src/export.ts#R5",
       content: "User comment: Preserve stable field ordering.", metadata: JSON.stringify({ source: "review" }) });
     const preview = await runsService.previewHandoff(sourceRunId);
-    expect(preview.targets.map((target) => target.providerId).sort()).toEqual(["codex", "copilot_cli", "cursor", "opencode"]);
+    expect(preview.targets.map((target) => target.providerId).sort()).toEqual(["antigravity", "codex", "cursor", "opencode"]);
     expect(preview).not.toHaveProperty("context");
     expect(preview.branch).toBe("test/feature");
     expect(adapter.startRun).not.toHaveBeenCalled();
@@ -158,7 +158,7 @@ describe("Code provider handoff", () => {
 
   it("uses enabled Code-capable providers and starts the target in Code even from a Space saved in Work", async () => {
     db.update(providers).set({ isEnabled: false }).where(eq(providers.id, "cursor")).run();
-    db.update(spaces).set({ isArchived: true }).where(eq(spaces.id, "space-copilot_cli")).run();
+    db.update(spaces).set({ isArchived: true }).where(eq(spaces.id, "space-antigravity")).run();
     db.update(spaces).set({ mode: "work", model: "target-claude-model" }).where(eq(spaces.id, "space-claude_code")).run();
     const origin = createRun(db, { workspaceId, providerId: "opencode", spaceId: "space-opencode",
       status: "succeeded", mode: "developer", goal: "Continue this task" });
@@ -195,9 +195,9 @@ describe("Code provider handoff", () => {
   });
 
   it("filters missing and signed-out providers and rechecks credentials and model capabilities before starting", async () => {
-    vi.mocked(providersService.detectInstalled).mockResolvedValue({ claude: true, copilot: true, codex: true, cursor: false, opencode: true });
+    vi.mocked(providersService.detectInstalled).mockResolvedValue({ claude: true, codex: true, cursor: false, opencode: true, antigravity: true });
     const ready = { account: { type: "apiKey" as const }, requiresOpenaiAuth: false };
-    vi.mocked(providersService.getAccountInfo).mockImplementation(async (id) => id === "copilot_cli"
+    vi.mocked(providersService.getAccountInfo).mockImplementation(async (id) => id === "antigravity"
       ? { account: null, requiresOpenaiAuth: false } : ready);
     const preview = await runsService.previewHandoff(sourceRunId);
     expect(preview.targets.map((target) => target.providerId).sort()).toEqual(["codex", "opencode"]);
@@ -209,19 +209,18 @@ describe("Code provider handoff", () => {
     expect(adapter.startRun).not.toHaveBeenCalled();
   });
 
-  it("admits a connected Copilot server and verifies Cursor API-key and OpenCode free model catalogs", async () => {
-    db.update(providers).set({ config: JSON.stringify({ cliUrl: "localhost:9000" }) }).where(eq(providers.id, "copilot_cli")).run();
+  it("verifies Cursor API-key and OpenCode free model catalogs", async () => {
     db.update(providers).set({ config: JSON.stringify({ apiKey: "test-key" }) }).where(eq(providers.id, "cursor")).run();
-    vi.mocked(providersService.detectInstalled).mockResolvedValue({ claude: true, copilot: false, codex: true, cursor: true, opencode: true });
+    vi.mocked(providersService.detectInstalled).mockResolvedValue({ claude: true, codex: true, cursor: true, opencode: true });
     vi.mocked(providersService.getAccountInfo).mockImplementation(async (id) => ({
-      account: id === "copilot_cli" ? { type: "copilot", login: "test" } : null,
+      account: null,
       requiresOpenaiAuth: id === "codex",
       ...(id === "opencode" ? { cli: { version: "1.0.0", channel: null, outdated: false } } : {}),
     }));
     const preview = await runsService.previewHandoff(sourceRunId);
-    expect(preview.targets.map((target) => target.providerId).sort()).toEqual(["copilot_cli", "cursor", "opencode"]);
+    expect(preview.targets.map((target) => target.providerId).sort()).toEqual(["cursor", "opencode"]);
     vi.mocked(providersService.getModels).mockResolvedValue([]);
     const unavailable = await runsService.previewHandoff(sourceRunId);
-    expect(unavailable.targets.map((target) => target.providerId)).toEqual(["copilot_cli"]);
+    expect(unavailable.targets).toEqual([]);
   });
 });

@@ -1,3 +1,5 @@
+import { Link } from "react-router-dom";
+import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
 import { WorkspaceProviderPage } from "@/features/workspace/components/workspace-provider-page";
 import { useSpaceProviderVariant } from "@/hooks/use-space-provider-variant";
 import { useActiveSpace } from "@/hooks/use-active-space";
@@ -16,7 +18,15 @@ export default function CodePage() {
   const { activeSpace, isLoaded } = useActiveSpace();
   const provider = useSpaceProviderVariant();
 
-  if (!isLoaded || !activeSpace) return null;
+  if (!isLoaded) return null;
+  if (!activeSpace || (activeSpace.isArchived && activeSpace.providerId === LEGACY_COPILOT_PROVIDER_ID)) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-sm text-primary-500">
+        <p>Select an agent in the sidebar to start a chat.</p>
+        <Link className="text-accent underline" to="/settings">Manage agents in Settings</Link>
+      </div>
+    );
+  }
 
   return (
     <WorkspaceProviderPage

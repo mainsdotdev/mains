@@ -1,6 +1,6 @@
-import type { ProviderId } from "./provider-ids";
+import type { StoredProviderId } from "./provider-ids";
 
-export type ProviderFilter = "all" | ProviderId;
+export type ProviderFilter = "all" | StoredProviderId;
 export type DashboardPeriod = "week" | "month" | "year";
 
 export interface DashboardQuery {

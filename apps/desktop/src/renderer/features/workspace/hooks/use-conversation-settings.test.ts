@@ -191,7 +191,6 @@ describe("conversation composer settings", () => {
   it.each([
     ["claude_code", "permissionMode", "bypassPermissions"],
     ["codex", "sandboxMode", "danger-full-access"],
-    ["copilot_cli", "permissionMode", "acceptEdits"],
     ["cursor", "mode", "ask"],
   ])("inherits the latest %s run controls and resets Plan/Goal when opening New Run", async (providerId, permissionKey, permission) => {
     const { wrapper, store } = setup();

@@ -40,7 +40,7 @@ Reports against a supported version of the following are in scope:
 
 ## Out of Scope
 
-- Vulnerabilities that only affect a third-party dependency or an upstream agent (Claude Code, Codex, Copilot, Cursor, and their CLIs). Report those upstream. A bypass of a check Mains itself enforces is still in scope.
+- Vulnerabilities that only affect a third-party dependency or an upstream agent (Claude Code, Codex, Cursor, OpenCode, Antigravity, and their CLIs). Report those upstream. A bypass of a check Mains itself enforces is still in scope.
 - Issues that require physical access to an unlocked machine, or an owner session that is already compromised.
 - Social engineering.
 - Publishing a server on the open internet without the documented TLS proxy. Missing authentication on a supported bind — loopback, `--lan`, Tailscale, or SSH — is in scope.

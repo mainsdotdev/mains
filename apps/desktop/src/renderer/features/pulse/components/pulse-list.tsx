@@ -1,3 +1,4 @@
+import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
 import { useEffect, useState } from "react";
 import { Clock, Close, Edit, Minus, Play, Trash } from "@/components/ui/icons";
 import {
@@ -182,6 +183,7 @@ function PulseRow({
 }) {
   const [togglePulse, { isLoading: isToggling }] = useTogglePulseMutation();
   const [runPulseNow, { isLoading: isRunning }] = useRunPulseNowMutation();
+  const retired = pulse.providerId === LEGACY_COPILOT_PROVIDER_ID;
   const status = describePulseStatus(pulse, now);
   const statusStyle = PULSE_STATUS[status.state];
   const schedule = pulse.scheduleEnabled === false ? "Schedule off" : formatSchedule({
@@ -235,7 +237,7 @@ function PulseRow({
           )}
           <span className="shrink-0 whitespace-nowrap">{schedule}</span>
           <StatusBadge tone={statusStyle.tone} icon={statusStyle.icon} title={pulse.lastError ?? undefined}>
-            {status.label ?? "Active"}
+            {retired ? "Choose a new agent" : status.label ?? "Active"}
           </StatusBadge>
         </Caption>
       </Button>
@@ -253,7 +255,7 @@ function PulseRow({
           tooltip="Run now"
           aria-label="Run now"
           onClick={handleRunNow}
-          disabled={isRunning}
+          disabled={isRunning || retired}
           variant="icon"
         >
           {isRunning ? (
@@ -284,7 +286,7 @@ function PulseRow({
         aria-label={pulse.isActive ? "Pause pulse" : "Resume pulse"}
         enabled={pulse.isActive}
         onChange={handleToggle}
-        disabled={isToggling}
+        disabled={isToggling || retired}
         className="shrink-0 py-0"
       />
     </div>

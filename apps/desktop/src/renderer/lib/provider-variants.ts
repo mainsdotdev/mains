@@ -9,7 +9,7 @@
 // branch on variant (each driver only handles its own provider), so the table
 // lives where the branching pain is. The config-key fields below are the
 // renderer's half of a contract shared with the drivers — keep them in sync
-// with what each driver reads (claude/copilot: permissionMode; codex:
+// with what each driver reads (claude: permissionMode; codex:
 // sandboxMode, modelReasoningEffort, serviceTier; cursor: mode).
 // ─────────────────────────────────────────────────────────────
 
@@ -17,11 +17,11 @@ import type { ComponentType } from "react";
 import { CopilotStatic, Codex, Cursor, Gemini, GeminiColor, OpenCode } from "@/components/ui/icons";
 import { Claude } from "@/components/ui/icons/space";
 import { DEFAULT_CLAUDE_PERMISSION_MODE } from "../../shared/claude-permission-modes";
-import { PROVIDER_IDS, type ProviderId } from "../../shared/provider-ids";
+import { LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS, type StoredProviderId } from "../../shared/provider-ids";
 import { PLAN_EXIT_SETTINGS, type PlanExitConfig } from "@mains/contracts/plan-decision";
 import { DEFAULT_ANTIGRAVITY_PERMISSION_MODE } from "@mains/contracts/run-settings";
 
-export type ProviderVariant = "claude" | "copilot" | "codex" | "cursor" | "opencode" | "antigravity";
+export type ProviderVariant = "claude" | "history" | "codex" | "cursor" | "opencode" | "antigravity";
 
 /** Variant of the surface the user is on: a provider variant on `/code`, "default" elsewhere. */
 export type WorkspaceVariant = ProviderVariant | "default";
@@ -37,8 +37,8 @@ export type FastModeStyle =
 
 export interface ProviderVariantDescriptor {
   variant: ProviderVariant;
-  providerId: ProviderId;
-  /** Human-facing name ("Claude", "Copilot", …) — the one source for tab/page/picker labels. */
+  providerId: StoredProviderId;
+  /** Human-facing name ("Claude", "Codex", …) — the one source for tab/page/picker labels. */
   label: string;
   /** Tab/header icon for this variant. */
   icon: ComponentType<{ className?: string }>;
@@ -117,7 +117,7 @@ export interface ProviderVariantDescriptor {
   supportsFollowUpSuggestions?: boolean;
 }
 
-export const PROVIDER_VARIANTS: Record<ProviderVariant, ProviderVariantDescriptor> = {
+export const PROVIDER_VARIANTS: Record<Exclude<ProviderVariant, "history">, ProviderVariantDescriptor> = {
   claude: {
     variant: "claude",
     label: "Claude",
@@ -148,35 +148,6 @@ export const PROVIDER_VARIANTS: Record<ProviderVariant, ProviderVariantDescripto
     enableForkRun: true,
     enableSuggestions: true,
     supportsStoredSuggestionActions: true,
-  },
-  copilot: {
-    variant: "copilot",
-    label: "Copilot",
-    providerId: PROVIDER_IDS.copilot,
-    icon: CopilotStatic,
-    userBubbleTintClassName: "[--user-bubble-tint:var(--color-copilot)]",
-    permissionKey: "permissionMode",
-    permissionDefault: "default",
-    effortKey: "modelReasoningEffort",
-    effortDefault: "medium",
-    thinkingCoupledToEffort: true,
-    fastMode: { kind: "boolean", key: "fastMode" },
-    authLoginCommand: "copilot login",
-    installCommand: null,
-    setupGuideUrl: "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli",
-    supportsUltracode: false,
-    supportsPlanMode: false,
-    supportsGoalMode: false,
-    supportsSkills: false,
-    supportsAdditionalDirectories: false,
-    supportsPlugins: false,
-    supportsAtlas: false,
-    supportsMcpAppExtensions: false,
-    supportsTurnSteer: false,
-    supportsRealtime: false,
-    planExit: PLAN_EXIT_SETTINGS[PROVIDER_IDS.copilot],
-    enableForkRun: false,
-    enableSuggestions: false,
   },
   codex: {
     variant: "codex",
@@ -298,8 +269,22 @@ export const PROVIDER_VARIANTS: Record<ProviderVariant, ProviderVariantDescripto
   },
 };
 
+// Only used to render saved chats. Keep it outside the selectable provider table.
+const HISTORY_VARIANT: ProviderVariantDescriptor = {
+  ...PROVIDER_VARIANTS.opencode,
+  variant: "history",
+  label: "Copilot",
+  providerId: LEGACY_COPILOT_PROVIDER_ID,
+  icon: CopilotStatic,
+  userBubbleTintClassName: "[--user-bubble-tint:var(--color-copilot)]",
+  authLoginCommand: "",
+  installCommand: null,
+  setupGuideUrl: "",
+  enableForkRun: false,
+};
+
 export function getProviderVariant(variant: ProviderVariant): ProviderVariantDescriptor {
-  return PROVIDER_VARIANTS[variant];
+  return variant === "history" ? HISTORY_VARIANT : PROVIDER_VARIANTS[variant];
 }
 
 /**
@@ -347,6 +332,7 @@ export function pickDefaultEffort(
 export function getProviderVariantById(
   providerId: string,
 ): ProviderVariantDescriptor | undefined {
+  if (providerId === LEGACY_COPILOT_PROVIDER_ID) return HISTORY_VARIANT;
   return Object.values(PROVIDER_VARIANTS).find(
     (d) => d.providerId === providerId,
   );

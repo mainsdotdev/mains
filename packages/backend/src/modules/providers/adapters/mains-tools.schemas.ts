@@ -3,7 +3,7 @@
 //
 // One Zod schema per mains tool. `z.infer`/`z.input` types the handler
 // args (mains-tools.core.ts); `z.toJSONSchema` renders the JSON Schema
-// that the Copilot / Codex / Cursor adapters need (mains-tools.registry.ts).
+// that the Codex and Cursor adapters need (mains-tools.registry.ts).
 //
 // This module is a leaf: it depends on nothing in the subsystem, so the
 // dependency flow `schemas ← core ← registry ← drivers` stays acyclic.

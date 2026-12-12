@@ -149,7 +149,7 @@ struct ConversationView: View {
         return launch
     }
     private var composerContext: ComposerContext? {
-        if let run { return ComposerContext(run: run, mateName: conversationMate?.name) }
+        if let run { return Provider.isRetired(run.providerId) ? nil : ComposerContext(run: run, mateName: conversationMate?.name) }
         #if MAINS_GPT_LIVE
         if ownsVoice, let mate = composerMate { return ComposerContext(mate: mate, runID: runID) }
         if ownsVoice, let space = session.spaces.first(where: { $0.id == session.voiceSpaceID }) {
@@ -532,7 +532,7 @@ struct ConversationView: View {
 
     @ToolbarContentBuilder private func conversationToolbar(outputsAction: ConversationCompanionState.OutputsAction) -> some ToolbarContent {
             let hasOutputAction = (hasOutputs || companion.isOpen) && !focusedVoice && !waitsForMateConversation
-            let hasConversationActions = run.map { $0.isReplica != true } ?? false
+            let hasConversationActions = run.map { !$0.isReadOnly } ?? false
             if showsConnectionPill {
                 ToolbarItem(placement: .principal) {
                     ConnectionPill(session: session, action: openComputer)
@@ -740,6 +740,9 @@ struct ConversationView: View {
             if run?.isReplica == true {
                 BridgeReadOnlyNotice(text: "Read-only conversation from another computer")
                     .padding(.horizontal, 12)
+            } else if let run, Provider.isRetired(run.providerId) {
+                ChatNotice(title: "Read-only conversation", message: "GitHub Copilot is no longer available in Mains.", symbol: "lock", warning: false) { EmptyView() }
+                    .accessibilityIdentifier("retiredProviderNotice")
             } else if let message = run?.archivedReplyError {
                 ChatNotice(title: "Reply interrupted", message: message, symbol: "exclamationmark.circle", warning: true) { EmptyView() }
                     .accessibilityIdentifier("archivedConversationNotice")
@@ -778,7 +781,7 @@ struct ConversationView: View {
     }
 
     private func prepareSend(_ origin: CGRect?) {
-        guard !archivedMate, let run, run.archivedReplyError == nil, owner == session.ownership,
+        guard !archivedMate, let run, !run.isReadOnly, run.archivedReplyError == nil, owner == session.ownership,
               let backendID = session.pairing?.descriptor.backendId, !draft.isSending else { return }
         let queued = usesQueue
         #if MAINS_GPT_LIVE

@@ -957,7 +957,6 @@ export function WorkspaceInput({
     ? floatingStatusPlaceholder
     : null;
 
-  //Copilot related TODO:
   const authErrorMessage = (() => {
     if (!modelsError) return null;
     const msg =

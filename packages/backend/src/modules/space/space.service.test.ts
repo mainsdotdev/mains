@@ -49,13 +49,11 @@ describe("spaceService", () => {
 
   describe("provider/mode pairing", () => {
     it("reads a mode the provider no longer drives back as developer", async () => {
-      // Written while copilot still offered chat. The row is left alone — a
-      // provider that regains the mode picks its space back up — but the
-      // experience it renders has to be one copilot can run.
+      // Preserve the saved mode, even when the active provider only supports Developer.
       const space = createSpace(db, {
         accountId: "default",
         name: "Legacy",
-        providerId: "copilot_cli",
+        providerId: "cursor",
         mode: "chat",
       });
 
@@ -89,7 +87,7 @@ describe("spaceService", () => {
       });
 
       await expect(
-        spaceService.update(space.id, { providerId: "copilot_cli" }),
+        spaceService.update(space.id, { providerId: "cursor" }),
       ).rejects.toThrow(/support/);
     });
 

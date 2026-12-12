@@ -50,7 +50,6 @@ describe("MODE_HARNESSES table invariants", () => {
     expect(overrides[PROVIDER_IDS.codex]).toMatchObject({ sandboxMode: "read-only" });
     expect(overrides[PROVIDER_IDS.cursor]).toEqual({ mode: "ask" });
     expect(overrides[PROVIDER_IDS.claude]).toEqual({ permissionMode: "default" });
-    expect(overrides[PROVIDER_IDS.copilot]).toEqual({ permissionMode: "default" });
   });
 
   it("pins codex plan mode off outside developer — as an override", () => {
@@ -196,18 +195,13 @@ describe("composeConfigSnapshot", () => {
     ).toEqual({ planMode: true });
   });
 
-  it("keeps a claude/copilot row left in plan out of a work run with no payload", () => {
-    // Same leak, other providers: plan is a permissionMode there, and the
-    // renderer sends no snapshot, so work's acceptEdits default must be what
-    // reaches the driver — the provider row's "plan" never enters the merge.
-    for (const providerId of [PROVIDER_IDS.claude, PROVIDER_IDS.copilot]) {
-      expect(composeConfigSnapshot("work", providerId)).toEqual({
-        permissionMode: "acceptEdits",
-      });
-      expect(composeConfigSnapshot("chat", providerId)).toEqual({
-        permissionMode: "default",
-      });
-    }
+  it("keeps Claude's saved plan permission out of Work and Chat when there is no snapshot", () => {
+    expect(composeConfigSnapshot("work", PROVIDER_IDS.claude)).toEqual({
+      permissionMode: "acceptEdits",
+    });
+    expect(composeConfigSnapshot("chat", PROVIDER_IDS.claude)).toEqual({
+      permissionMode: "default",
+    });
   });
 });
 

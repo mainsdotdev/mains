@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
 import type { ProviderDriver } from "../../../../shared/adapter.types";
 import type { ProviderResponse } from "../providers.dto";
 import { ResourceCleanupError } from "../../../runtime/resource-lifecycle";
@@ -7,12 +8,10 @@ import type { CodexAppServer } from "./codex/codex-app-server.client";
 
 const createCodexDriver = vi.fn();
 const createClaudeDriver = vi.fn();
-const createCopilotDriver = vi.fn();
 const createCursorDriver = vi.fn();
 
 vi.mock("./codex/codex.driver", () => ({ createCodexDriver: (c: any) => createCodexDriver(c) }));
 vi.mock("./claude/claude.driver", () => ({ createClaudeDriver: (c: any) => createClaudeDriver(c) }));
-vi.mock("./copilot/copilot.driver", () => ({ createCopilotDriver: (c: any) => createCopilotDriver(c) }));
 vi.mock("./cursor/cursor.driver", () => ({ createCursorDriver: (c: any) => createCursorDriver(c) }));
 
 import {
@@ -56,6 +55,13 @@ describe("createWorkAdapter", () => {
   beforeEach(() => {
     clearAdapterCache();
     vi.clearAllMocks();
+  });
+
+  it("rejects a retired provider without choosing another driver", () => {
+    const retired = { ...codexProvider({}), id: LEGACY_COPILOT_PROVIDER_ID };
+    expect(() => createWorkAdapter(retired)).toThrow("not supported for work runs");
+    expect(getWorkAdapter(retired.id)).toBeUndefined();
+    expect(createCodexDriver).not.toHaveBeenCalled();
   });
 
   it("passes catalog cancellation through the shared adapter to its driver", async () => {

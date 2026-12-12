@@ -103,11 +103,11 @@ describe("appSettingsService", () => {
     it("keeps the selected providers visible and opens the earliest one in onboarding order", async () => {
       createProvider(db, { id: "claude_code", isEnabled: true });
       createProvider(db, { id: "codex", isEnabled: true });
-      createProvider(db, { id: "copilot_cli", isEnabled: true });
+      createProvider(db, { id: "cursor", isEnabled: true });
       createSpace(db, { id: "codex", providerId: "codex", sortOrder: 0 });
       createSpace(db, { id: "claude", providerId: "claude_code", sortOrder: 1, isArchived: true });
-      createSpace(db, { id: "copilot", providerId: "copilot_cli" });
-      createSpace(db, { id: "custom", providerId: "copilot_cli" });
+      createSpace(db, { id: "cursor", providerId: "cursor" });
+      createSpace(db, { id: "custom", providerId: "cursor" });
 
       const result = await appSettingsService.completeOnboarding({
         providerSpaces: { codex: "codex", claude: "claude" },
@@ -124,7 +124,7 @@ describe("appSettingsService", () => {
         .from(spaces).orderBy(spaces.id).all()).toEqual([
         { id: "claude", isArchived: false },
         { id: "codex", isArchived: false },
-        { id: "copilot", isArchived: true },
+        { id: "cursor", isArchived: true },
         { id: "custom", isArchived: false },
       ]);
     });

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import type { ProviderId } from "@mains/contracts/provider-ids";
-import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import type { ProviderId, StoredProviderId } from "@mains/contracts/provider-ids";
+import { LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import {
   Text,
   Tooltip,
@@ -137,7 +137,7 @@ export function ProviderUsageTooltip({
   children,
 }: {
   id: string;
-  providerId: ProviderId;
+  providerId: StoredProviderId;
   name: string;
   position: TooltipPosition;
   children: ReactNode;
@@ -145,7 +145,9 @@ export function ProviderUsageTooltip({
   return (
     <Tooltip
       id={id}
-      content={<ProviderUsageContent providerId={providerId} name={name} />}
+      content={providerId === LEGACY_COPILOT_PROVIDER_ID
+        ? <div className="px-3 py-2 text-xs">{name} · Read-only history</div>
+        : <ProviderUsageContent providerId={providerId} name={name} />}
       position={position}
       delay={250}
       hideOnClick

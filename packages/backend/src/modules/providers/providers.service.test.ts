@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
 import { createTestDb } from "../../../test/setup-db";
 import { createAccount, createProvider, createRun, createWorkspace } from "../../../test/factories";
 import type { DatabaseInstance } from "../../db/types";
@@ -129,6 +130,35 @@ describe("providersService", () => {
     });
   });
 
+  it("keeps an enabled historical provider row out of discovery and execution", async () => {
+    const { providersRepo } = await import("./providers.repo");
+    const id = LEGACY_COPILOT_PROVIDER_ID;
+    createProvider(db, { id, isEnabled: true, displayName: "Historical provider" });
+    createProvider(db, { id: "codex", isEnabled: true });
+    for (const rows of [
+      await providersService.getAll(),
+      await providersService.getEnabled(),
+      await providersService.getByKind("agent_runtime"),
+    ]) {
+      expect(rows.map((provider) => provider.id)).toEqual(["codex"]);
+    }
+    expect(await providersService.getById(id)).toBeNull();
+    await expect(providersService.getModels(id)).rejects.toThrow("no longer supported");
+    await expect(providersService.getMobileSettings(id)).rejects.toThrow("Unknown provider");
+    await expect(providersService.updateRunSettings(id, { fastMode: true })).rejects.toThrow("no longer supported");
+    await expect(providersService.update(id, { displayName: "Renamed" })).rejects.toThrow("no longer supported");
+    await expect(providersService.enable(id)).rejects.toThrow("no longer supported");
+    await expect(providersService.disable(id)).rejects.toThrow("no longer supported");
+    await expect(providersService.delete(id)).rejects.toThrow("no longer supported");
+    expect(await providersRepo.findById(id)).toMatchObject({ displayName: "Historical provider", isEnabled: true });
+  });
+
+  it("refuses to recreate a retired provider on a fresh database", async () => {
+    await expect(providersService.create({
+      id: LEGACY_COPILOT_PROVIDER_ID, kind: "agent_runtime", displayName: "Historical provider",
+    })).rejects.toThrow("no longer supported");
+  });
+
   describe("getById", () => {
     it("returns provider when found", async () => {
       createProvider(db, { id: "p1", displayName: "Provider 1" });
@@ -203,7 +233,7 @@ describe("providersService", () => {
     it("projects Gemini's advertised permission modes to paired clients", async () => {
       createProvider(db, { id: "antigravity", isEnabled: true });
       vi.spyOn(providersService, "detectInstalled").mockResolvedValue({
-        claude: false, codex: false, copilot: false, cursor: false, opencode: false, antigravity: true,
+        claude: false, codex: false, cursor: false, opencode: false, antigravity: true,
       });
       const { getAccountInfoForProvider } = await import("./adapters");
       vi.mocked(getAccountInfoForProvider).mockResolvedValueOnce({
@@ -230,7 +260,7 @@ describe("providersService", () => {
 
     it("keeps device usage bounded and supplies spending and reset expiry without private identifiers", async () => {
       createProvider(db, { id: "codex", isEnabled: true });
-      vi.spyOn(providersService, "detectInstalled").mockResolvedValue({ claude: false, codex: true, copilot: false, cursor: false, opencode: false });
+      vi.spyOn(providersService, "detectInstalled").mockResolvedValue({ claude: false, codex: true, cursor: false, opencode: false });
       const { getAccountInfoForProvider, getRateLimitsForProvider } = await import("./adapters");
       vi.mocked(getAccountInfoForProvider).mockResolvedValueOnce({ account: null, requiresOpenaiAuth: false });
       const cap = { limit: "100", used: "25.00", remainingPercent: 75, resetsAt: 1_800_000_000 };
@@ -261,7 +291,7 @@ describe("providersService", () => {
     it("projects only display data for Claude and leaves usage out of the Cursor page", async () => {
       createProvider(db, { id: "claude_code", isEnabled: true, config: JSON.stringify({ outputStyle: "Custom style", apiKey: "secret" }) });
       createProvider(db, { id: "cursor", isEnabled: true });
-      vi.spyOn(providersService, "detectInstalled").mockResolvedValue({ claude: true, codex: false, copilot: false, cursor: true, opencode: false });
+      vi.spyOn(providersService, "detectInstalled").mockResolvedValue({ claude: true, codex: false, cursor: true, opencode: false });
       const { getAccountInfoForProvider, getRateLimitsForProvider } = await import("./adapters");
       vi.mocked(getAccountInfoForProvider).mockResolvedValueOnce({ account: { type: "claude", email: "user@example.test", planType: "Max" },
         requiresOpenaiAuth: false, cli: { version: "2.1.0", channel: "stable", outdated: false, updateMethod: "app", authLoginCommand: "/private/path login" } });
@@ -367,9 +397,9 @@ describe("providersService", () => {
     });
 
     it("rejects a permission mode the provider does not have", async () => {
-      createProvider(db, { id: "copilot_cli" });
+      createProvider(db, { id: "cursor" });
       await expect(
-        providersService.updateRunSettings("copilot_cli", { permissionMode: "dontAsk" }),
+        providersService.updateRunSettings("cursor", { permissionMode: "dontAsk" }),
       ).rejects.toThrow(/Unknown permission mode/);
     });
 

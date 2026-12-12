@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
 import type { ChatSection } from "@mains/contracts/chat-sections";
 import { Button, DropdownMenu, DropdownMenuItem, Text, toast } from "@/components/ui";
 import { Option, Plus, Settings } from "@/components/ui/icons";
@@ -134,7 +135,7 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
   };
 
   const newChat = (workspace: Workspace) => {
-    if (!activeSpace) return;
+    if (!activeSpace || providerId === LEGACY_COPILOT_PROVIDER_ID) return;
     dispatch(activateWorkspaceView({ key: workspaceViewKey({ backendId, spaceId: activeSpaceId,
       providerId: activeSpace.providerId, mode: "developer", workspaceId: workspace.id }),
       workspaceId: workspace.id, providerId: activeSpace.providerId }));
@@ -210,7 +211,7 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
       return <SidebarGroupSection key={project.id} groupKey={`code-chats-project-${project.id}`} label={project.name}
         labelWeight="medium"
         count={projectChats.length} icon={(expanded) => <ProjectIcon projectName={project.name} icon={project.icon} expanded={expanded} />}
-        action={target ? { label: `New chat in ${project.name}`, onClick: () => newChat(target) } : undefined}
+        action={target && providerId !== LEGACY_COPILOT_PROVIDER_ID ? { label: `New chat in ${project.name}`, onClick: () => newChat(target) } : undefined}
         secondaryAction={!project.isReplica ? {
           label: "Project options",
           icon: <Option className={SIDEBAR_ACTION_ICON} />,

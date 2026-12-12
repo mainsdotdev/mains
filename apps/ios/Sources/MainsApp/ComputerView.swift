@@ -93,7 +93,7 @@ struct ComputerView: View {
             AppIconSettings()
             if session.pairing != nil && !session.isDemo {
                 SettingsSection("Providers") {
-                    ForEach(MobileProvider.allCases) { provider in
+                    ForEach(MobileProvider.selectable) { provider in
                         NavigationLink { ProviderSettingsView(session: session, provider: provider) } label: {
                             SettingsRow(title: Provider.name(provider.id), symbol: "chevron.right")
                         }
@@ -746,7 +746,7 @@ private struct AIDataSharingSettingsView: View {
     @State private var revokePermission: Permission?
     @State private var revokeBackendID: String?
     @State private var reset = false
-    private let providers = ["claude_code", "codex", "copilot_cli", "cursor", "opencode", "antigravity"]
+    private let providers = MobileProvider.selectable.map(\.id)
 
     private struct Permission: Identifiable {
         let providerID: String

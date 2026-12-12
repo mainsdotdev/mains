@@ -24,7 +24,6 @@ export function mobileProviderAccount(account: AccountInfo["account"]): MobilePr
     case "amazonBedrock":
       return { title: "Amazon Bedrock", plan: account.usesCodexManagedCredentials ? "Managed credentials" : "AWS credentials" };
     case "gcp": return { title: "Google Cloud", plan: "Google Cloud credentials" };
-    case "copilot": return null;
   }
 }
 

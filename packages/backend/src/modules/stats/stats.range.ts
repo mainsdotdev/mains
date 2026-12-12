@@ -1,11 +1,11 @@
-import { isProviderId } from "@mains/contracts/provider-ids";
+import { isStoredProviderId } from "@mains/contracts/provider-ids";
 import type { DashboardQuery, DashboardRange, ProviderFilter } from "./stats.dto";
 
 export function resolveDashboardRange(query: DashboardQuery | ProviderFilter = {}, now = new Date()) {
   const options = typeof query === "string" ? { provider: query } : query;
   if (!options || typeof options !== "object" || Array.isArray(options)) throw new Error("Invalid dashboard query.");
   const provider = options.provider ?? "all";
-  if (provider !== "all" && !isProviderId(provider)) throw new Error("Invalid dashboard provider.");
+  if (provider !== "all" && !isStoredProviderId(provider)) throw new Error("Invalid dashboard provider.");
   const period = options.period ?? "month";
   if (period !== "week" && period !== "month" && period !== "year") throw new Error("Invalid dashboard period.");
   const timeZone = options.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;

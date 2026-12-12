@@ -1,3 +1,4 @@
+import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { getLocalBackendId } from "../src/db/backend-identity";
 import { randomUUID } from "crypto";
 import {
@@ -189,10 +190,11 @@ export function createProvider(
   db: DatabaseInstance,
   overrides: Partial<typeof providers.$inferInsert> = {},
 ) {
+  const id = overrides.id ?? PROVIDER_IDS.claude;
   const data = {
-    id: overrides.id ?? "copilot_cli",
+    id,
     kind: overrides.kind ?? ("agent_runtime" as const),
-    displayName: overrides.displayName ?? "Copilot CLI",
+    displayName: overrides.displayName ?? (id === PROVIDER_IDS.claude ? "Claude" : id),
     ...overrides,
   };
   db.insert(providers).values(data).onConflictDoNothing().run();
@@ -205,7 +207,7 @@ export function createRun(
 ) {
   const accountId = overrides.accountId ?? "default";
   createAccount(db, { id: accountId });
-  const providerId = overrides.providerId ?? "copilot_cli";
+  const providerId = overrides.providerId ?? PROVIDER_IDS.claude;
   createProvider(db, { id: providerId });
 
   const data = {

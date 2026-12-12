@@ -375,7 +375,7 @@ export interface StartRunPayload {
   spaceId?: string;
   /** Run-local experience; omitting it uses the Space's saved mode. */
   mode?: ModeId;
-  providerId: string; // e.g., "copilot_cli"
+  providerId: string; // e.g., "claude_code"
   goal: string;
   /** Page being worked on; its instructions stay outside the user prompt. */
   atlasPageId?: string;

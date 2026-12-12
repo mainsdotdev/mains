@@ -9,7 +9,7 @@ import type {
   WorkspaceFileSearchQuery,
 } from "@mains/contracts/search";
 import { isModeId } from "@mains/contracts/modes";
-import { isProviderId } from "@mains/contracts/provider-ids";
+import { isStoredProviderId } from "@mains/contracts/provider-ids";
 import { accountService } from "../account";
 import { fileExplorerService } from "../fileExplorer";
 import { workspaceService } from "../workspace";
@@ -86,7 +86,7 @@ function runNavigation(row: RunSearchRow) {
     runId: row.id,
     collectionId: row.collectionId,
     spaceId: row.spaceId,
-    providerId: isProviderId(row.providerId) ? row.providerId : null,
+    providerId: isStoredProviderId(row.providerId) ? row.providerId : null,
     mode: isModeId(row.mode) ? row.mode : null,
   };
 }

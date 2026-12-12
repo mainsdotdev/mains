@@ -12,7 +12,7 @@ vi.mock("../../db/client", () => ({ getDb: () => db }));
 import { chatSectionsService } from "./chat-sections.service";
 
 const accountId = "default";
-const providerId = "copilot_cli";
+const providerId = "claude_code";
 
 beforeEach(() => {
   ({ db, cleanup } = createTestDb());

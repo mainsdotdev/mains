@@ -228,9 +228,9 @@ afterEach(() => {
 });
 
 describe("WorkspaceProviderPage while changing spaces", () => {
-  const linkedRun = () => createElement(MemoryRouter, { initialEntries: ["/code/runs/run-1"] },
+  const linkedRun = (historyOnly = false) => createElement(MemoryRouter, { initialEntries: ["/code/runs/run-1"] },
     createElement(MainHeaderProvider, null, createElement(Routes, null,
-      createElement(Route, { path: "/code/runs/:runId", element: createElement(WorkspaceProviderPage, { providerId: "codex", variant: "codex" }) }),
+      createElement(Route, { path: "/code/runs/:runId", element: createElement(WorkspaceProviderPage, historyOnly ? { providerId: "copilot_cli", variant: "history" } : { providerId: "codex", variant: "codex" }) }),
       createElement(Route, { path: "/code", element: createElement("div", { "data-testid": "mode-home" }) }),
       createElement(Route, { path: "/assistants", element: createElement(AssistantLocation) }),
     )),
@@ -243,6 +243,14 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     const target = await screen.findByTestId("assistant-route");
     expect(new URLSearchParams(target.textContent ?? "").get("assistant")).toBe("testflight");
     expect(new URLSearchParams(target.textContent ?? "").get("run")).toBe("run-1");
+    expect(screen.queryByTestId("pinned-input")).toBeNull();
+    expect(screen.queryByTestId("centered-input")).toBeNull();
+  });
+
+  it("opens saved Copilot conversations without mounting any interactive composer", async () => {
+    page.state = { runs: [{ id: "run-1", mode: "developer", providerId: "copilot_cli", isReplica: false }] };
+    render(linkedRun(true));
+    expect((await screen.findByTestId("replica-view")).getAttribute("data-run")).toBe("run-1");
     expect(screen.queryByTestId("pinned-input")).toBeNull();
     expect(screen.queryByTestId("centered-input")).toBeNull();
   });

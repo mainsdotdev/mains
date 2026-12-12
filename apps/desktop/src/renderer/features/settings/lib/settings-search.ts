@@ -81,10 +81,6 @@ export const SETTINGS_SEARCH = {
     skipGitCheck: setting("skip-git-check", "Skip Git Check", "repository"),
     structuredOutput: setting("structured-output", "Structured Output", "JSON schema"),
   },
-  copilot: {
-    agents: setting("agents", "Agents", "custom agents", () => capabilities.revealInFolder),
-    skills: setting("skills", "Skills", "", () => capabilities.revealInFolder),
-  },
   cursor: {
     mode: setting("mode", "Mode", "agent run"),
   },

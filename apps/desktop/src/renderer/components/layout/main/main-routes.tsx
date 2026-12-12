@@ -22,7 +22,7 @@ function DefaultRoute() {
   const { activeSpace } = useActiveSpace();
   const sidebarConfig = useSidebarConfig();
 
-  if (!activeSpace) return null;
+  if (!activeSpace) return <CodePage />;
 
   if (sidebarConfig.defaultRoute !== "/") {
     return <Navigate to={sidebarConfig.defaultRoute} replace />;
@@ -41,7 +41,7 @@ function TasksRoute() {
   const { activeSpace } = useActiveSpace();
   const { showTasksNav, sidebar } = useModeConfig();
 
-  if (!activeSpace) return null;
+  if (!activeSpace) return <CodePage />;
   if (!showTasksNav) return <Navigate to={sidebar.defaultRoute} replace />;
 
   return <Tasks />;

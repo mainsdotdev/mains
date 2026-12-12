@@ -3,7 +3,7 @@ import { useSpaceProviderVariant } from "./use-space-provider-variant";
 import type { WorkspaceVariant } from "@/lib/provider-variants";
 
 /**
- * Returns the active workspace variant ("claude" / "copilot" / "codex" / "cursor"),
+ * Returns the active workspace variant,
  * or "default" on non-workspace routes. The variant comes from the active
  * space's provider (see `useSpaceProviderVariant`), not from the pathname —
  * `/code` hosts every provider.

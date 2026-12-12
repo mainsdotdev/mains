@@ -8,7 +8,7 @@ import {
   Clock,
   CodexColor,
   Commit,
-  CopilotStatic,
+  OpenCode,
   Cursor,
   Diff,
   Figma,
@@ -81,7 +81,7 @@ export const CORE_FEATURES: CoreFeature[] = [
   {
     id: "agents",
     title: "Powerful agents, one window",
-    blurb: "Claude, Codex, Copilot & Cursor side by side",
+    blurb: "Claude, Codex, OpenCode & Cursor side by side",
     Icon: Bot,
     accent: "default",
     previewPlacement: "middle",
@@ -90,7 +90,7 @@ export const CORE_FEATURES: CoreFeature[] = [
         tiles={[
           { label: "Claude", Icon: Claude, iconClassName: "text-claude!" },
           { label: "Codex", Icon: CodexColor },
-          { label: "Copilot", Icon: CopilotStatic, iconClassName:"text-primary-900 dark:text-primary-100" },
+          { label: "OpenCode", Icon: OpenCode, iconClassName:"text-primary-900 dark:text-primary-100" },
           { label: "Cursor", Icon: Cursor, iconClassName:"text-primary-900 dark:text-primary-100" },
         ]}
       />

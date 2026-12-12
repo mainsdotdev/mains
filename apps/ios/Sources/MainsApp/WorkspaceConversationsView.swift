@@ -49,8 +49,8 @@ struct TargetConversationsView: View {
     private var runs: [Conversation] {
         guard let targetSpace else { return [] }
         return session.conversations.filter {
-            $0.assistantId == nil && belongsToTarget($0) && $0.providerId == targetSpace.providerId &&
-            $0.mode == targetSpace.mode
+            $0.assistantId == nil && belongsToTarget($0) && $0.mode == targetSpace.mode &&
+            ($0.providerId == targetSpace.providerId || Provider.isRetired($0.providerId))
         }
     }
     private func belongsToTarget(_ run: Conversation) -> Bool {
@@ -182,10 +182,12 @@ struct TargetConversationsView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     targetHeader
                     ForEach(runs) { run in
-                        let active = run.isActive && run.isReplica != true
+                        let active = run.isActive && !run.isReadOnly
+                        let detail = Provider.isRetired(run.providerId) ? "\(Provider.name(run.providerId)) · Read only" :
+                            active ? (run.status == "queued" ? "Queued" : "Running") : compactRelativeAge(run.updatedAt, now: clock.date)
                         Button { openConversation(run.id) } label: {
                             ConversationListRow(title: run.displayTitle,
-                                                detail: active ? (run.status == "queued" ? "Queued" : "Running") : compactRelativeAge(run.updatedAt, now: clock.date),
+                                                detail: detail,
                                                 detailColor: active ? AppBrand.accent : Color(.tertiaryLabel))
                         }.buttonStyle(ChatPressStyle()).accessibilityIdentifier("conversation-\(run.id)")
                             .contextMenu { ConversationMenuActions(session: session, run: run, request: $chatAction) }

@@ -1,5 +1,6 @@
 import { isBridgeRetiredRunDelete, type BridgeEnvelope, type BridgeLogRecord, type BridgeStream, type BridgeUpsertBody, type BridgeValue } from "@mains/contracts/bridge-protocol";
-import { isSeededSpaceId } from "@mains/contracts/spaces";
+import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
+import { FIXED_SPACE_IDS } from "@mains/contracts/spaces";
 import { bridgeRecordKeys } from "./bridge.crypto";
 import { BRIDGE_TABLES, RETIRED_BRIDGE_TABLES } from "./bridge.records";
 import { aliasSet, canonicalPk, clockOf, compareClock, definition, deleted, getClock, headerClock, isAtlas, quote, rowWhere, syncedTables, type RowClock, type SqlRow } from "./bridge.sql";
@@ -19,7 +20,7 @@ export function verifyEnvelope(store: BridgeStore, envelope: BridgeEnvelope) {
   const opened = store.codec.open(envelope), { header, body } = opened;
   const keys = bridgeRecordKeys(store.recordKey, body.table, body.pk, "register" in body ? body.register : undefined);
   if (keys.rowKey !== header.rowKey || header.op === "upsert" && header.registerKey !== keys.registerKey) throw new Error("Bridge envelope identity does not match its routing keys");
-  if (header.op === "delete" && (body.table === "accounts" && body.pk === "default" || body.table === "spaces" && isSeededSpaceId(body.pk)))
+  if (header.op === "delete" && (body.table === "accounts" && body.pk === "default" || body.table === "spaces" && FIXED_SPACE_IDS.includes(body.pk)))
     throw new Error("Fixed Bridge identities cannot be deleted");
   const def = BRIDGE_TABLES[body.table];
   if (def?.class === "local") throw new Error("Local tables cannot be replicated");
@@ -110,6 +111,11 @@ function resolveReferences(store: BridgeStore, table: string, pk: string, clock:
     if (ref.class !== "seeded" && deleted(store.sqlite, ref.table, parentPk)) {
       if (ref.class === "optional") { values[column] = null; continue; }
       return "deleted-parent";
+    }
+    // Providers are local-only. An older peer can send a historical run to a
+    // fresh installation that never had the retired provider's foreign key.
+    if (ref.class === "seeded" && ref.table === "providers" && value === LEGACY_COPILOT_PROVIDER_ID) {
+      store.sqlite.prepare("INSERT INTO providers(id, kind, display_name, is_enabled) VALUES (?, 'agent_runtime', 'GitHub Copilot', 0) ON CONFLICT(id) DO NOTHING").run(value);
     }
     const parent = ref.class === "seeded" ? store.sqlite.prepare(`SELECT id FROM ${quote(ref.table)} WHERE id=?`).get(value) : readRow(store, ref.table, parentPk, owner);
     if (parent) {

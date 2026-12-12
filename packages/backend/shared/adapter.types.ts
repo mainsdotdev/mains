@@ -29,7 +29,7 @@ import type {
 
 /**
  * Per-run tool policy (see `shared/mode-harness.ts`). Applied by the
- * drivers with an allowlist mechanism (claude, copilot); codex/cursor enforce
+ * drivers with an allowlist mechanism (claude); codex/cursor enforce
  * their harness through `configSnapshot` (sandbox / agent mode) instead.
  */
 export type WorkRunToolPolicy = ModeToolPolicy;
@@ -486,7 +486,7 @@ export interface WorkRunContinueRequest {
   /** Model to use for this continuation (overrides provider default) */
   model?: string | null;
   /** The run's original system prompt, re-applied by drivers that rebuild
-   * their session config on resume (copilot). */
+   * their session config on resume. */
   systemPrompt?: string | null;
   /** Experience mode snapshot from the run row (see `src/shared/modes.ts`). */
   mode?: ModeId;
@@ -928,7 +928,7 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
 // ─────────────────────────────────────────────────────────────
 // ProviderDriver — the SDK-specific seam behind WorkRunCore
 //
-// Each provider (cursor, copilot, claude, codex) ships a `ProviderDriver`
+// Each provider (cursor, claude, codex) ships a `ProviderDriver`
 // that knows its SDK's API. `createWorkRunAdapter(driver)` wraps it in the
 // shared lifecycle (status emission, artifact collection, AbortSignal
 // propagation, sessionId persistence, cleanup) and returns a WorkRunAdapter.
@@ -1208,9 +1208,9 @@ export interface RateLimitWindow {
   windowDurationMins?: number;
   /** Unix timestamp when the window resets */
   resetsAt?: number;
-  /** Optional human label for the window (e.g. Copilot quota type "Premium requests"). */
+  /** Optional human label for the window. */
   label?: string;
-  /** Optional raw counts (e.g. Copilot requests used / entitlement). */
+  /** Optional raw counts. */
   used?: number;
   total?: number;
 }
@@ -1277,38 +1277,6 @@ export interface CodexAdapterConfig {
   structuredOutputs?: Record<string, StructuredOutputEntry>;
   /** ID of the currently selected structured output schema (null = disabled). */
   structuredOutputsSelectedId?: string | null;
-}
-
-/**
- * Configuration for Copilot adapter stored in providers.config
- */
-export interface CopilotAdapterConfig {
-  /** Explicit CLI override; otherwise use Mains' bundled Copilot runtime. */
-  binary?: string;
-  /** Transport method: "stdio" (default) or "tcp" */
-  useStdio?: boolean;
-  /** TCP port if transport is "tcp" */
-  port?: number;
-  /** URL of existing CLI server to connect to */
-  cliUrl?: string;
-  /** Log level for the SDK */
-  logLevel?: "debug" | "info" | "warning" | "error" | "none" | "all";
-  /** Default model to use */
-  defaultModel?: string;
-  /** Request the latency-oriented Auto routing preset; applies only to model "auto". */
-  fastMode?: boolean;
-  /** Default reasoning effort for Copilot models that support it. */
-  modelReasoningEffort?: "low" | "medium" | "high" | "xhigh";
-  /** Timeout in milliseconds for operations */
-  timeout?: number;
-  /** Whether to start the CLI process automatically */
-  autoStart?: boolean;
-  /** GitHub token for authentication — takes priority over other auth methods */
-  githubToken?: string;
-  /** Whether to use stored OAuth tokens or gh CLI auth (default: true) */
-  useLoggedInUser?: boolean;
-  /** Permission mode for tool access */
-  permissionMode?: "default" | "acceptEdits" | "bypassPermissions";
 }
 
 /**
@@ -1481,7 +1449,6 @@ export interface AntigravityAdapterConfig {
  */
 export type AdapterConfig =
   | CodexAdapterConfig
-  | CopilotAdapterConfig
   | ClaudeCodeAdapterConfig
   | CursorAdapterConfig
   | OpenCodeAdapterConfig
@@ -2097,10 +2064,6 @@ export interface AccountInfo {
     type: "claude";
     email: string;
     planType: string;
-  } | {
-    type: "copilot";
-    /** GitHub login name; null when the CLI doesn't report one. */
-    login: string | null;
   } | {
     type: "opencode";
     /** Integration names with a stored credential, such as "OpenAI". */

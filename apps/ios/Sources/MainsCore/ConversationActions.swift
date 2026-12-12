@@ -44,7 +44,7 @@ public struct PendingConversationAction: Sendable {
             return
         }
         guard let run = try? result.decode(Conversation.self) else { throw MainsError.invalidReply }
-        guard run.id == runID, run.accountId == accountID, run.isReplica != true else { throw MainsError.invalidReply }
+        guard run.id == runID, run.accountId == accountID, !run.isReadOnly else { throw MainsError.invalidReply }
         switch action {
         case .rename(let title): guard run.title == title else { throw MainsError.invalidReply }
         case .setPinned(let pinned): guard run.isPinnableChat, (run.pinnedAt != nil) == pinned else { throw MainsError.invalidReply }

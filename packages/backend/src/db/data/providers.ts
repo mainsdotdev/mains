@@ -12,26 +12,6 @@ import { DEFAULT_ANTIGRAVITY_PERMISSION_MODE } from "@mains/contracts/run-settin
 export const seedProviders: CreateProviderPayload[] = [
 
   {
-    id: PROVIDER_IDS.copilot,
-    kind: "agent_runtime",
-    displayName: "GitHub Copilot (CLI/SDK)",
-    isEnabled: true,
-    config: {
-      transport: "stdio" as const,
-      timeout: 3_600_000,
-      logLevel: "info" as const,
-      autoRestart: false,
-    },
-    capabilities: {
-      mode: ["run"],
-      streaming: true,
-      workspaceAware: true,
-      artifacts: ["patch", "file", "log", "command_result"],
-      notes: "Code-writing runs via Copilot SDK + Copilot CLI server mode",
-    },
-  },
-
-  {
     id: PROVIDER_IDS.claude,
     kind: "agent_runtime",
     displayName: "Claude Code (Local Agent)",
@@ -84,8 +64,7 @@ export const seedProviders: CreateProviderPayload[] = [
     kind: "agent_runtime",
     displayName: "Cursor (ACP/CLI)",
     isEnabled: true,
-    // No effort seeded: Cursor and Copilot both default to their "auto" model,
-    // which advertises no reasoning-effort levels at all.
+    // Cursor defaults to "auto", which advertises no reasoning-effort levels.
     config: {
       timeout: 600000,
       mode: "agent",

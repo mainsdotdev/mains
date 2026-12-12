@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { AtlasAutoTagging } from "@mains/contracts/atlas";
 import { Button, Muted, Select, Text, Toggle, toast } from "@/components/ui";
+import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
 import { useGetAccountQuery, useGetProviderModelsQuery, useGetProvidersQuery } from "@/lib/redux/api";
 import { useAtlasAutoTaggingQuery, useSetAtlasAutoTaggingMutation } from "@/lib/redux/api/atlasApi";
 import { useAppSelector } from "@/lib/redux/hooks";
@@ -31,13 +32,15 @@ export default function AtlasSettings() {
 }
 
 function AtlasSettingsForm({ accountId, initial }: { accountId: string; initial: AtlasAutoTagging }) {
-  const [config, setConfig] = useState(initial);
+  const [config, setConfig] = useState(initial.providerId === LEGACY_COPILOT_PROVIDER_ID
+    ? { enabled: false, providerId: "", model: "" }
+    : initial);
   const [savedConfig, setSavedConfig] = useState(initial);
   const [error, setError] = useState("");
   const providers = useGetProvidersQuery();
   const models = useGetProviderModelsQuery(config.providerId, { skip: !config.providerId });
   const [save, saving] = useSetAtlasAutoTaggingMutation();
-  const enabledProviders = (providers.data ?? []).filter((provider) => provider.isEnabled);
+  const enabledProviders = (providers.data ?? []).filter((provider) => provider.isEnabled && provider.id !== LEGACY_COPILOT_PROVIDER_ID);
   const modelOptions = (models.currentData ?? []).map((model) => ({ value: model.id, label: model.displayName }));
   const missingChoice = config.enabled && (!config.providerId || !config.model);
   const isDirty = config.enabled !== savedConfig.enabled || config.providerId !== savedConfig.providerId || config.model !== savedConfig.model;

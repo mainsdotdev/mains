@@ -39,12 +39,7 @@ const PERMISSION_MODES = [
   },
 ] as const;
 
-/**
- * Claude's list is its own, not the shared one above: it carries `auto` and
- * `dontAsk`, and Copilot — which reads the shared list — has no branch for
- * either, so offering them there would quietly behave as `default` while the
- * toolbar claimed otherwise.
- */
+/** Claude also supports the CLI-specific auto and dontAsk modes. */
 const CLAUDE_PERMISSION_MODES = CLAUDE_PERMISSION_MODE_DEFS;
 const CLAUDE_PERMISSION_LABELS = shortLabelMap(CLAUDE_PERMISSION_MODE_DEFS);
 

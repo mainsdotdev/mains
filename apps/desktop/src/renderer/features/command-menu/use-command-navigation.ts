@@ -1,3 +1,4 @@
+import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
 import { useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import type { GlobalSearchResult } from "@mains/contracts/search";
@@ -73,7 +74,7 @@ export function useCommandNavigation() {
         dispatch(setSelectedCollectionId(result.collectionId));
         dispatch(setPendingRunId(result.runId));
         navigate(
-          result.mode === "developer" && result.workspaceId
+          result.mode === "developer" && result.workspaceId && result.providerId !== LEGACY_COPILOT_PROVIDER_ID
             ? `${WORKSPACE_BASE_PATH}/${result.workspaceId}`
             : `${WORKSPACE_BASE_PATH}/runs/${result.runId}`,
         );

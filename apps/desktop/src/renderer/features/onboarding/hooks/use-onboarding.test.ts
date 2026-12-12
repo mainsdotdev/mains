@@ -88,8 +88,6 @@ function createHarness(
     failSave?: boolean;
     saveGate?: Promise<void>;
     signedOut?: boolean;
-    copilot?: boolean;
-    copilotSignedOut?: boolean;
     antigravity?: boolean;
     antigravitySignedOut?: boolean;
     gitHubCli?: GitHubCliStatus;
@@ -105,14 +103,11 @@ function createHarness(
   let detected: DetectedClis = {
     claude: !options.missing,
     codex: !options.missing,
-    copilot: options.copilot ?? false,
-    copilotSource: options.copilot ? "bundled" : undefined,
     cursor: false,
     opencode: false,
     antigravity: options.antigravity ?? false,
   };
   let signedOut = options.signedOut ?? false;
-  let copilotSignedOut = options.copilotSignedOut ?? false;
   let antigravitySignedOut = options.antigravitySignedOut ?? false;
   let gitHubCli = options.gitHubCli ?? { status: "ready", login: "mains-user" };
   let spaces = [
@@ -130,10 +125,6 @@ function createHarness(
       sortOrder: 1,
       isArchived: false,
     },
-    ...(options.copilot ? [{
-      id: "copilot", providerId: "copilot_cli", mode: "developer",
-      sortOrder: 2, isArchived: true,
-    }] : []),
     ...(options.antigravity ? [{
       id: "antigravity", providerId: "antigravity", mode: "developer",
       sortOrder: 5, isArchived: true,
@@ -154,16 +145,6 @@ function createHarness(
     if (channel === CHANNELS.providers.detectInstalled)
       return options.failDetection ? fail("Detection failed") : ok(detected);
     if (channel === CHANNELS.gitFlow.getGitHubCliStatus) return ok(gitHubCli);
-    if (channel === CHANNELS.providers.getAccountInfo && args[0] === "copilot_cli")
-      return ok({
-        account: copilotSignedOut ? null : { type: "copilot", login: "mains-user" },
-        requiresOpenaiAuth: false,
-        cli: {
-          version: "1.0.79", channel: null, outdated: false,
-          source: "bundled", updateMethod: "app",
-          authLoginCommand: "'/Applications/Mains.app/bundled/copilot' --no-auto-update login",
-        },
-      });
     if (channel === CHANNELS.providers.getAccountInfo && args[0] === "antigravity")
       return ok({
         account: antigravitySignedOut ? null : { type: "antigravity" },
@@ -220,9 +201,6 @@ function createHarness(
     },
     setSignedOut: (next: boolean) => {
       signedOut = next;
-    },
-    setCopilotSignedOut: (next: boolean) => {
-      copilotSignedOut = next;
     },
     setAntigravitySignedOut: (next: boolean) => {
       antigravitySignedOut = next;
@@ -337,12 +315,13 @@ describe("onboarding flow", () => {
     expect(beforeComplete).not.toHaveBeenCalled();
     expect(harness.store.getState().appSettings.onboardingCompleted).toBe(false);
   });
-  function bundledOptions(variant: "claude" | "copilot" = "claude") {
+  function bundledOptions() {
+    const variant = "claude";
     const { providerId } = getProviderVariant(variant);
     return onboardingProviders(
       [{ id: providerId, kind: "agent_runtime", isEnabled: true }] as AgentProvider[],
       [{ id: `${variant}-space`, providerId, mode: "developer", sortOrder: 0, isArchived: false }] as Space[],
-      { claude: false, codex: false, copilot: false, cursor: false, opencode: false, [variant]: true, [`${variant}Source`]: "bundled" },
+      { claude: true, codex: false, cursor: false, opencode: false, claudeSource: "bundled" },
       `${variant}-space`,
     );
   }
@@ -475,83 +454,6 @@ describe("onboarding flow", () => {
     }), { wrapper: harness.wrapper });
     expect(view.getByText("Updates with Mains")).toBeTruthy();
     expect(view.queryByRole("button", { name: "Update CLI" })).toBeNull();
-  });
-
-  it("offers bundled Copilot without requiring a separate installation", async () => {
-    const harness = createHarness({ copilot: true });
-    const view = render(createElement(AgentsStep, {
-      options: bundledOptions("copilot"), selectedProviders: new Set<ProviderVariant>(["copilot"]), onChange: vi.fn(),
-      isDetecting: false, hasError: false, onRecheck: vi.fn(),
-    }), { wrapper: harness.wrapper });
-    expect((view.getByRole("checkbox", { name: "Copilot" }) as HTMLInputElement).disabled).toBe(false);
-    await waitFor(() => expect(view.getByText("Included with Mains")).toBeTruthy());
-    expect(view.queryByRole("button", { name: "Set up Copilot" })).toBeNull();
-    expect(view.queryByRole("button", { name: "Sign in to Copilot" })).toBeNull();
-    expect(harness.invoke).toHaveBeenCalledWith(CHANNELS.providers.getAccountInfo, ["copilot_cli"]);
-  });
-
-  it("signs into the bundled Copilot and confirms login in the same setup panel", async () => {
-    const harness = createHarness({ copilot: true, copilotSignedOut: true });
-    const onChange = vi.fn();
-    const onRecheck = vi.fn();
-    const view = render(createElement(AgentsStep, {
-      options: bundledOptions("copilot"), selectedProviders: new Set<ProviderVariant>(["copilot"]), onChange,
-      isDetecting: false, hasError: false, onRecheck,
-    }), { wrapper: harness.wrapper });
-    await waitFor(() => expect(view.getByRole("button", { name: "Sign in to Copilot" })).toBeTruthy());
-    fireEvent.click(view.getByRole("button", { name: "Sign in to Copilot" }));
-    expect(view.getByText(/No separate installation is needed/)).toBeTruthy();
-    expect(view.queryByText("npm install -g @github/copilot")).toBeNull();
-    fireEvent.click(view.getByRole("button", { name: "Sign in" }));
-    expect(harness.store.getState().workspace.providerAuthTerminal).toMatchObject({
-      providerId: "copilot_cli",
-      pendingCommand: "'/Applications/Mains.app/bundled/copilot' --no-auto-update login",
-    });
-
-    harness.setCopilotSignedOut(false);
-    fireEvent.click(view.getByRole("button", { name: "Recheck" }));
-    await waitFor(() => expect(view.getByRole("heading", { name: "Signed in to Copilot" })).toBeTruthy());
-    expect(view.getByText("Signed in as mains-user.")).toBeTruthy();
-    expect(view.queryByTestId("auth-terminal")).toBeNull();
-    expect(view.queryByRole("button", { name: "Sign in" })).toBeNull();
-    expect(harness.store.getState().workspace.providerAuthTerminal).toBeNull();
-    expect(onRecheck).toHaveBeenCalledOnce();
-    fireEvent.click(view.getByRole("button", { name: "Use Copilot" }));
-    expect(onChange).toHaveBeenCalledWith("copilot", true);
-    await waitFor(() => expect(document.activeElement).toBe(view.getByRole("checkbox", { name: "Copilot" })));
-  });
-
-  it("keeps Copilot signed out when only the Claude account is connected", async () => {
-    const harness = createHarness({ copilot: true, copilotSignedOut: true });
-    const options = bundledOptions().map((option) => option.variant === "copilot"
-      ? bundledOptions("copilot").find((candidate) => candidate.variant === "copilot")!
-      : option);
-    const view = render(createElement(AgentsStep, {
-      options, selectedProviders: new Set<ProviderVariant>(["copilot"]), onChange: vi.fn(),
-      isDetecting: false, hasError: false, onRecheck: vi.fn(),
-    }), { wrapper: harness.wrapper });
-    await waitFor(() => expect(view.getByRole("button", { name: "Sign in to Copilot" })).toBeTruthy());
-    fireEvent.click(view.getByRole("button", { name: "Sign in to Copilot" }));
-    fireEvent.click(view.getByRole("button", { name: "Sign in" }));
-    fireEvent.click(view.getByRole("button", { name: "Recheck" }));
-    await waitFor(() => expect((view.getByRole("button", { name: "Recheck" }) as HTMLButtonElement).disabled).toBe(false));
-    expect(view.getByRole("heading", { name: "Sign in to Copilot" })).toBeTruthy();
-    expect(view.getByTestId("auth-terminal")).toBeTruthy();
-    expect(view.queryByRole("button", { name: "Use Copilot" })).toBeNull();
-  });
-
-  it("uses the bundled Copilot login command from the chat authentication notice", async () => {
-    const harness = createHarness({ copilot: true, copilotSignedOut: true });
-    const view = render(createElement(ProviderAuthNotice, {
-      variant: "copilot", title: "Sign in required",
-    }), { wrapper: harness.wrapper });
-    const signIn = view.getByRole("button", { name: "Sign in" }) as HTMLButtonElement;
-    await waitFor(() => expect(signIn.disabled).toBe(false));
-    fireEvent.click(signIn);
-    expect(harness.store.getState().workspace.providerAuthTerminal).toMatchObject({
-      providerId: "copilot_cli",
-      pendingCommand: "'/Applications/Mains.app/bundled/copilot' --no-auto-update login",
-    });
   });
 
   it("defaults worktrees off after settings load and lets a failed read be retried", async () => {
@@ -713,7 +615,6 @@ describe("onboarding flow", () => {
     harness.setDetected({
       claude: true,
       codex: false,
-      copilot: false,
       cursor: false,
       opencode: false,
     });
@@ -773,7 +674,6 @@ describe("onboarding flow", () => {
     harness.setDetected({
       claude: false,
       codex: true,
-      copilot: false,
       cursor: false,
       opencode: false,
     });
@@ -792,25 +692,25 @@ describe("onboarding flow", () => {
   });
 
   it("keeps multiple checked providers and opens the first one in list order", async () => {
-    const harness = createHarness({ copilot: true, activeSpaceId: "codex" });
+    const harness = createHarness({ antigravity: true, activeSpaceId: "codex" });
     const view = render(createElement(OnboardingScreen), {
       wrapper: harness.wrapper,
     });
     fireEvent.click(view.getByRole("button", { name: "Let’s begin" }));
-    const copilot = await availableProviderCheckbox(view, "Copilot");
+    const antigravity = await availableProviderCheckbox(view, "Antigravity");
     const getProvider = (name: string) =>
       view.getByRole("checkbox", { name }) as HTMLInputElement;
     const next = view.getByRole("button", { name: "Continue" }) as HTMLButtonElement;
     expect(view.queryAllByRole("checkbox", { checked: true })).toHaveLength(0);
     expect(view.queryByRole("button", { name: "Set up later" })).toBeNull();
     expect(next.disabled).toBe(true);
-    fireEvent.click(copilot);
+    fireEvent.click(antigravity);
     expect(next.disabled).toBe(false);
-    fireEvent.click(copilot);
+    fireEvent.click(antigravity);
     expect(next.disabled).toBe(true);
-    fireEvent.click(copilot);
+    fireEvent.click(antigravity);
     fireEvent.click(getProvider("Claude"));
-    expect(copilot.checked).toBe(true);
+    expect(antigravity.checked).toBe(true);
     expect(getProvider("Claude").checked).toBe(true);
     expect(getProvider("Codex").checked).toBe(false);
     expect(harness.invoke.mock.calls.some(([channel]) => channel === CHANNELS.appSettings.completeOnboarding)).toBe(false);
@@ -832,12 +732,12 @@ describe("onboarding flow", () => {
       ),
     );
     expect(harness.invoke).toHaveBeenCalledWith(CHANNELS.appSettings.completeOnboarding, [
-      expect.objectContaining({ providerSpaces: { copilot: "copilot", claude: "claude" } }),
+      expect.objectContaining({ providerSpaces: { antigravity: "antigravity", claude: "claude" } }),
     ]);
     const state = harness.store.getState();
     expect(appSettingsApi.endpoints.getAppSettings.select()(state).data?.activeSpaceId).toBe("claude");
     const visibleSpaces = spaceApi.endpoints.getSpaces.select()(state).data?.filter((space) => !space.isArchived);
-    expect(visibleSpaces?.map((space) => space.id)).toEqual(["claude", "copilot"]);
+    expect(visibleSpaces?.map((space) => space.id)).toEqual(["claude", "antigravity"]);
   });
 
   it("checks GitHub CLI in step three and picks up installation and sign-in on recheck", async () => {

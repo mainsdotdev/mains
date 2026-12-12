@@ -38,7 +38,7 @@ import * as os from "node:os";
 import { fileURLToPath } from "node:url";
 import { getBackendRuntime } from "../../runtime/backend-runtime";
 
-import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import { LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { runsRepo } from "./runs.repo";
 import { mobileHistoryLimits, validateHistoryContentRequest, validateHistoryRequest } from "./run-history";
 import { describeRunOutput, readRunOutputChunk, validateOutputReference } from "./run-output-files";
@@ -750,6 +750,12 @@ async function syncCodexRunSession(
 function assertRunCanRetire(runId: string): void {
   if (isRunResponseStarting(runId) || runSessionRegistry.get(runId) || realtimeConnections.has(runId)) {
     throw new Error("Stop active responses and voice chat before archiving or deleting this run.");
+  }
+}
+
+function assertProviderRunnable(providerId: string): void {
+  if (providerId === LEGACY_COPILOT_PROVIDER_ID) {
+    throw new Error("GitHub Copilot is no longer available. Existing conversations are read-only.");
   }
 }
 
@@ -1727,6 +1733,7 @@ export const runsService = {
   },
 
   async createRun(payload: CreateRunPayload): Promise<string> {
+    assertProviderRunnable(payload.providerId);
     if (payload.assistantId) throw new Error("Use the assistant conversation endpoint to create assistant runs");
     if (payload.workspaceId) assertOwnedRecord("workspaces", payload.workspaceId);
     return runsRepo.insertRun(payload);
@@ -1781,8 +1788,11 @@ export const runsService = {
 
   async updateRun(id: string, payload: UpdateRunPayload): Promise<RunResponse> {
     assertOwnedRecord("runs", id);
-    const existingAssistantRun = await runsRepo.findRunById(id);
-    if (existingAssistantRun?.assistantId && (payload.model !== undefined || payload.conversationSettings !== undefined || payload.configSnapshot !== undefined || payload.systemPrompt !== undefined || payload.toolPolicySnapshot !== undefined)) throw new Error("Assistant execution profiles are fixed in V1");
+    const storedRun = await runsRepo.findRunById(id);
+    if (storedRun && Object.keys(payload).some((key) => key !== "title")) {
+      assertProviderRunnable(storedRun.providerId);
+    }
+    if (storedRun?.assistantId && (payload.model !== undefined || payload.conversationSettings !== undefined || payload.configSnapshot !== undefined || payload.systemPrompt !== undefined || payload.toolPolicySnapshot !== undefined)) throw new Error("Assistant execution profiles are fixed in V1");
     if ("assistantId" in payload) throw new Error("Conversation assistant identity cannot be changed");
     const patch = { ...payload };
     if (payload.conversationSettings !== undefined) {
@@ -2388,6 +2398,7 @@ export const runsService = {
     const assistant = payload.assistantId ? assistantsService.requireForWork(payload.assistantId, payload.accountId) : null;
     if (assistant) payload = { ...payload, providerId: assistant.providerId, spaceId: assistant.spaceId, mode: payload.mode ?? "work", model: assistant.model, collectionId: undefined, conversationSettings: assistant.conversationSettings, systemPrompt: undefined, configSnapshot: { ...assistant.conversationSettings.config, conversationSettings: assistant.conversationSettings }, toolPolicySnapshot: undefined };
     assertProviderVisible(payload.providerId, hiddenProviderId);
+    assertProviderRunnable(payload.providerId);
     // Before anything is written: a refused attachment must leave no run behind.
     const uploads = sanitizeRunAttachments(
       payload.attachments,
@@ -2806,6 +2817,7 @@ export const runsService = {
       if (existing.accountId !== accountId)
         throw new Error("Run does not belong to this account");
       assertProviderVisible(existing.providerId, hiddenProviderId);
+      assertProviderRunnable(existing.providerId);
       const mentions = prepareAssistantMentions({ accountId, mode: existing.mode, assistantId: existing.assistantId ?? null, prompt: message, promptId: payload.clientPromptId, fallbackPromptId: payload.clientUserMessageId,
         context: { initialContext: additionalContext, contextFiles: payload.contextFiles, contextIssues: payload.contextIssues, contextSignals: payload.contextSignals, contextSkills: payload.contextSkills } });
       additionalContext = mentions.items;
@@ -3248,6 +3260,7 @@ export const runsService = {
         throw new Error("Source run does not belong to this account");
       }
       assertProviderVisible(sourceRun.providerId, hiddenProviderId);
+      assertProviderRunnable(sourceRun.providerId);
       if (message === undefined) {
         assertRecordAvailable(recordKey("run", sourceRunId));
         assertRunCanContinue(sourceRun, runSessionRegistry.get(sourceRunId)?.phase, realtimeConnections.has(sourceRunId));

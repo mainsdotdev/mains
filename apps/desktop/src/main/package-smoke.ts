@@ -9,8 +9,8 @@ import os from "node:os";
 import Database from "better-sqlite3";
 import * as pty from "node-pty";
 import { rgPath } from "@vscode/ripgrep";
-import { CopilotClient, RuntimeConnection } from "@github/copilot-sdk";
-import { resolveClaudeRuntime, resolveCopilotRuntime } from "@mains/backend/modules/providers/providers.utils";
+import { SUPPORTED_PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import { resolveClaudeRuntime } from "@mains/backend/modules/providers/providers.utils";
 import { gitService } from "@mains/backend/modules/git";
 
 const execFileAsync = promisify(execFile);
@@ -66,12 +66,6 @@ export async function runPackageSmoke(window: BrowserWindow): Promise<void> {
   const claude = resolveClaudeRuntime();
   assert(claude?.source === "bundled", "Packaged Claude runtime is missing");
   assert((await execFileAsync(claude.path, ["--version"], { timeout: 20_000, windowsHide: true })).stdout.trim());
-  const copilot = resolveCopilotRuntime();
-  assert(copilot?.source === "bundled", "Packaged Copilot runtime is missing");
-  const client = new CopilotClient({ connection: RuntimeConnection.forStdio({ path: copilot.path }),
-    baseDirectory: path.join(app.getPath("userData"), "copilot-smoke"), useLoggedInUser: false, logLevel: "none" });
-  try { await client.start(); assert((await client.getStatus()).version); await client.ping("package-smoke"); }
-  finally { await client.forceStop(); }
 
   const searchFile = path.join(app.getPath("userData"), "Türkçe search.txt");
   fs.writeFileSync(searchFile, "MAINS_SEARCH_OK\n");
@@ -79,6 +73,11 @@ export async function runPackageSmoke(window: BrowserWindow): Promise<void> {
   const renderer = await window.webContents.executeJavaScript("({ os: window.api.platform.os, hasTransport: !!window.mainTransport, mounted: !!document.getElementById('root')?.childElementCount })");
   assert.equal(renderer.os, process.platform, "Packaged preload OS is missing");
   assert(renderer.hasTransport && renderer.mounted, "Packaged renderer failed to mount");
+
+  const providerIds = await window.webContents.executeJavaScript(
+    "window.api.providers.getAll().then(result => result.data.map(provider => provider.id))",
+  );
+  assert.deepEqual([...providerIds].sort(), [...SUPPORTED_PROVIDER_IDS].sort());
 
   // Exercise BlockNote's lazy DOM import from inside the packaged app.
   const page = await window.webContents.executeJavaScript(String.raw`

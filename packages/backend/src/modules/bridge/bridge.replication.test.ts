@@ -63,6 +63,22 @@ function project(n: Node, id: string) {
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>((r) => { resolve = r; }); return { promise, resolve }; }
 
 describe("Bridge product retention and scope across independent databases", () => {
+  it("syncs an old conversation to a fresh install without enabling its retired provider", async () => {
+    const hub = await createBridgeTestHub(), a = await node(hub, "A"), b = await node(hub, "B");
+    await settle(a, b);
+    a.sqlite.exec(`
+      INSERT INTO providers(id,kind,display_name) VALUES('copilot_cli','agent_runtime','GitHub Copilot');
+      INSERT INTO runs(id,owner_backend_id,account_id,provider_id,title,status)
+        VALUES('old-chat','A','default','copilot_cli','Old conversation','succeeded');
+      INSERT INTO run_artifacts(run_id,kind,content) VALUES('old-chat','report','Saved reply');
+    `);
+    await settle(a, b);
+    expect(row(b, "providers", "copilot_cli")).toMatchObject({ is_enabled: 0, config: null });
+    expect(row(b, "runs", "old-chat")).toMatchObject({ provider_id: "copilot_cli", title: "Old conversation" });
+    expect(rows(b, "run_artifacts")[0].content).toBe("Saved reply");
+    expect(b.sqlite.pragma("foreign_key_check")).toEqual([]);
+  });
+
   it("fences queued and future project writes, and publishes edits and deletes when enabled again", async () => {
     const hub = await createBridgeTestHub(), a = await node(hub, "A"), b = await node(hub, "B");
     await settle(a, b);

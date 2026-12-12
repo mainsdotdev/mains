@@ -49,7 +49,7 @@ async function startSessions() {
     const snapshot = capture(...args); baselines.push(snapshot); return snapshot;
   });
   const makeSession = (runId: string) => {
-    const session = createRunSession({ runId, accountId: "default", providerId: "copilot_cli",
+    const session = createRunSession({ runId, accountId: "default", providerId: "claude_code",
       execution: { workspaceId: "workspace", cwd: root }, initialPromptContent: "Edit file" });
     sessions.push(session); return session;
   };

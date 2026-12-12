@@ -162,6 +162,7 @@ function reset(longHistory = false, home = false, design = false, workspaceList 
     { id: 'fixture-code', name: 'Code', providerId: 'codex', icon: 'icon:codex', mode: 'developer', model: null, isArchived: false }];
   if (home) spaces.push(
     { id: 'fixture-claude', name: 'Claude', providerId: 'claude_code', icon: 'icon:claude', mode: 'developer', model: null, isArchived: false },
+    // An older computer can still send a retired Space alongside enabled providers.
     { id: 'fixture-copilot', name: 'Copilot', providerId: 'copilot_cli', icon: 'icon:copilot', mode: 'developer', model: null, isArchived: false },
     { id: 'fixture-cursor', name: 'Cursor', providerId: 'cursor', icon: 'icon:cursor', mode: 'developer', model: null, isArchived: false });
   const date = new Date('2026-11-09T09:00:00Z');
@@ -1055,12 +1056,12 @@ wss.on('connection', (socket, request) => {
           result = collections; break;
         }
         case CHANNELS.projects.list: result = [{ id: 'fixture-project', name: 'Mains', icon: 'icon:folder' }]; break;
-        case CHANNELS.providers.getEnabled: result = ['codex', 'claude_code', 'copilot_cli', 'cursor'].map(id => ({ id, config: { modelReasoningEffort: 'medium', effortLevel: 'medium', permissionMode: id === 'claude_code' ? 'auto' : 'default', sandboxMode: 'workspace-write', ...(id === 'codex' && { realtimeVoice }) } })); break;
+        case CHANNELS.providers.getEnabled: result = ['codex', 'claude_code', 'cursor'].map(id => ({ id, config: { modelReasoningEffort: 'medium', effortLevel: 'medium', permissionMode: id === 'claude_code' ? 'auto' : 'default', sandboxMode: 'workspace-write', ...(id === 'codex' && { realtimeVoice }) } })); break;
         case CHANNELS.providers.getMobileSettings: {
           const id = args[0];
-          const versions = { claude_code: '2.3.45', codex: '0.188.0', copilot_cli: '1.0.90', cursor: '2026.11.30', opencode: '1.1.2' };
+          const versions = { claude_code: '2.3.45', codex: '0.188.0', cursor: '2026.11.30', opencode: '1.1.2' };
           if (!Object.hasOwn(versions, id)) throw new Error('Unknown provider');
-          result = { id, enabled: true, cli: { installed: true, version: versions[id], updatesWithMains: id === 'claude_code' || id === 'copilot_cli' } };
+          result = { id, enabled: true, cli: { installed: true, version: versions[id], updatesWithMains: id === 'claude_code' } };
           if (id === 'claude_code') Object.assign(result, { account: { title: 'claude@example.test', plan: 'Max' }, outputStyle: claudeOutputStyle });
           if (id === 'codex') result.account = { title: 'codex@example.test', detail: 'Fixture workspace', plan: 'Pro' };
           if (id === 'cursor') result.account = { title: 'cursor@example.test', plan: 'Pro' };
@@ -1071,7 +1072,6 @@ wss.on('connection', (socket, request) => {
             spending: [{ group: 'Advanced usage', label: 'Spending limit', amount: '$25.00 of $100.00 used', usedPercent: 25 }],
             resetCredits: 2, resetCreditsExpireAt: Date.UTC(2026, 11, 13, 12) / 1000,
           };
-          if (id === 'copilot_cli') result.usage = { windows: [{ label: 'Premium requests', usedPercent: 25, used: 50, total: 200 }] };
           break;
         }
         case CHANNELS.providers.setMobileClaudeOutputStyle:

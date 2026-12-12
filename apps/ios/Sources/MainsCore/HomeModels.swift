@@ -351,7 +351,8 @@ public enum Experience {
     }
     // packages/contracts/src/modes.ts — provider and experience are independent.
     public static func modes(for provider: String) -> [String] {
-        ["copilot_cli", "cursor", "opencode", "antigravity"].contains(provider) ? ["developer"] : ["developer", "work", "chat"]
+        guard !Provider.isRetired(provider) else { return [] }
+        return ["cursor", "opencode", "antigravity"].contains(provider) ? ["developer"] : ["developer", "work", "chat"]
     }
 
     // Mirrors the backend's assistant mention modes and Code workspace requirement.
@@ -404,7 +405,7 @@ public struct ComposerSettings: Codable, Equatable, Sendable {
         }
         var result = Self(model: model, config: [
             "effortLevel": .string(""), "modelReasoningEffort": .string(""),
-            "thinkingMode": .bool(["codex", "copilot_cli"].contains(provider) && !(config["modelReasoningEffort"]?.string ?? "").isEmpty),
+            "thinkingMode": .bool(provider == "codex" && !(config["modelReasoningEffort"]?.string ?? "").isEmpty),
             "ultracode": .bool(false), "fastMode": .bool(false), "serviceTier": .string(""),
             "goalMode": .bool(false), "planMode": .bool(false), Self.permissionKey(provider): .string(permission),
         ])
@@ -415,7 +416,7 @@ public struct ComposerSettings: Codable, Equatable, Sendable {
     }
     public func effort(provider: String) -> String {
         if provider == "claude_code", config["ultracode"]?.bool == true { return "ultracode" }
-        return config[["codex", "copilot_cli"].contains(provider) ? "modelReasoningEffort" : "effortLevel"]?.string ?? ""
+        return config[provider == "codex" ? "modelReasoningEffort" : "effortLevel"]?.string ?? ""
     }
     /// Display older incompatible settings without silently writing a repair.
     /// Explicit model selection saves the same compatible value below.
@@ -430,7 +431,7 @@ public struct ComposerSettings: Codable, Equatable, Sendable {
         config["thinkingMode"] = .bool(!value.isEmpty)
         if provider == "claude_code", value == "ultracode" { config["ultracode"] = .bool(true); return }
         config["ultracode"] = .bool(false)
-        config[["codex", "copilot_cli"].contains(provider) ? "modelReasoningEffort" : "effortLevel"] = .string(value)
+        config[provider == "codex" ? "modelReasoningEffort" : "effortLevel"] = .string(value)
     }
     public func permission(provider: String) -> String {
         if provider == "codex", let profile = config["permissionProfile"]?.string, !profile.isEmpty { return "profile:" + profile }
@@ -606,12 +607,6 @@ public struct PermissionChoice: Identifiable, Equatable, Sendable {
             Self(id: "plan", title: "Plan mode", detail: "Plan before changes", shortTitle: "Plan"),
             Self(id: "bypassPermissions", title: "Bypass permissions", detail: "Bypass all permissions", shortTitle: "Bypass"),
             Self(id: "dontAsk", title: "Don’t ask", detail: "Deny unapproved tools silently"),
-        ]
-        case "copilot_cli": [
-            Self(id: "default", title: "Ask permissions", detail: "Ask before changes", shortTitle: "Ask"),
-            Self(id: "acceptEdits", title: "Auto accept edits", detail: "Accept all edits", shortTitle: "Accept edits"),
-            Self(id: "plan", title: "Plan mode", detail: "Plan before changes", shortTitle: "Plan"),
-            Self(id: "bypassPermissions", title: "Bypass permissions", detail: "Bypass all permissions", shortTitle: "Bypass"),
         ]
         case "codex": [
             Self(id: "read-only", title: "Read Only", detail: "Read files without making changes"),

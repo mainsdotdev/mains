@@ -1288,7 +1288,7 @@ async function cleanupAppResources() {
     // Stop `tailscale serve` if this process started it (no-op otherwise)
     await tailscaleService.stopServeIfActive();
 
-    // Shutdown work adapters (Copilot, Claude Code, etc.)
+    // Shutdown work adapters (Claude Code, Codex, etc.)
     powerMonitor.off("resume", resumeHomeCardSchedule);
     await Promise.all([unregisterBackendIpc(), shutdownAllWorkAdapters()]);
 

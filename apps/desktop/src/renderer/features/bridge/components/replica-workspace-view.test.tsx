@@ -41,7 +41,7 @@ function Header() {
   return <header aria-label="Main header">{header}</header>;
 }
 
-function open(mode: "developer" | "work", initialRun?: Run) {
+function open(mode: "developer" | "work", initialRun?: Run, historyOnly = false) {
   const store = configureStore({ reducer: {
     workspace: workspaceReducer, backends: () => ({ activeBackendId: null }), appSettings: () => ({ sidebarCollapsed: false }),
   } });
@@ -50,7 +50,8 @@ function open(mode: "developer" | "work", initialRun?: Run) {
       <MainHeaderProvider>
         <Header />
         <Routes><Route path={initialRun ? "/code/runs/:runId" : "/code/:workspaceId"} element={
-          <ReplicaWorkspaceView workspace={replica} initialRun={initialRun} mode={mode} providerId="codex" variant="codex" />
+          <ReplicaWorkspaceView workspace={historyOnly ? { ...replica, isReplica: false } : replica} initialRun={initialRun}
+            mode={mode} providerId={historyOnly ? "copilot_cli" : "codex"} variant={historyOnly ? "history" : "codex"} />
         } /></Routes>
       </MainHeaderProvider>
     </MemoryRouter>
@@ -61,6 +62,17 @@ function open(mode: "developer" | "work", initialRun?: Run) {
 afterEach(() => { cleanup(); fixture.list.mockClear(); });
 
 describe("Bridge conversation navigation", () => {
+  it("keeps local Copilot history selectable without a remote-control prompt", () => {
+    const saved = (id: string) => ({ ...chat(id, id, "developer"), providerId: "copilot_cli", isReplica: false });
+    fixture.runs = [chat("other", "Codex", "developer"), saved("one"), saved("two")];
+    const store = open("developer", undefined, true);
+    expect(screen.getByLabelText("Transcript").textContent).toBe("one");
+    expect(screen.getByText(/Copilot history is read-only/)).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+    act(() => { store.dispatch(setPendingRunId("two")); });
+    expect(screen.getByLabelText("Transcript").textContent).toBe("two");
+  });
+
   it("follows the sidebar's Code chat selection without rendering a workspace picker", () => {
     fixture.runs = [chat("work", "Work chat", "work"), chat("one", "First Code chat", "developer"), chat("two", "Second Code chat", "developer")];
     const store = open("developer");

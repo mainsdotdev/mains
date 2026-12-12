@@ -33,9 +33,9 @@ async function verifyRuntimeAssets(command) {
     for (const name of [
       '@blocknote/server-util', 'y-prosemirror', 'converter-dependency', 'electron-squirrel-startup',
       'better-sqlite3', 'node-addon-api', 'node-pty', 'vscode-jsonrpc', 'zod', 'ws',
-      '@anthropic-ai/claude-agent-sdk', '@github/copilot-sdk', '@github/copilot', '@vscode/ripgrep',
-      '@anthropic-ai/claude-agent-sdk-win32-x64', '@github/copilot-sdk-win32-x64',
-      '@github/copilot-win32-x64', '@vscode/ripgrep-win32-x64',
+      '@anthropic-ai/claude-agent-sdk', '@vscode/ripgrep',
+      '@anthropic-ai/claude-agent-sdk-win32-x64',
+      '@vscode/ripgrep-win32-x64',
     ]) {
       const directory = path.join(desktop, 'node_modules', name);
       write(path.join(directory, 'package.json'), JSON.stringify({
@@ -57,9 +57,8 @@ async function verifyRuntimeAssets(command) {
       'atlas-covers/aurora.png',
       'home-card-style/editor.png',
       ...['better-sqlite3', 'node-pty', 'ws', '@blocknote/server-util', 'converter-dependency', 'electron-squirrel-startup',
-        '@github/copilot-sdk',
-        '@anthropic-ai/claude-agent-sdk-win32-x64', '@github/copilot-sdk-win32-x64',
-        '@github/copilot-win32-x64', '@vscode/ripgrep-win32-x64']
+        '@anthropic-ai/claude-agent-sdk-win32-x64',
+        '@vscode/ripgrep-win32-x64']
         .map(name => `node_modules/${name}/index.js`),
     ];
 

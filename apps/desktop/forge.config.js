@@ -71,9 +71,6 @@ module.exports = {
       const stripDirs = [
         // node-pty prebuilds (~58 MB on darwin-arm64)
         path.join(viteNodeModules, 'node-pty', 'prebuilds'),
-        // The SDK runtime's native library and bundled search executable.
-        path.join(viteNodeModules, '@github', `copilot-sdk-${targetPlatform}`, 'prebuilds'),
-        path.join(viteNodeModules, '@github', `copilot-sdk-${targetPlatform}`, 'ripgrep', 'bin'),
       ];
 
       const getDirSize = (dir) => {
@@ -115,44 +112,6 @@ module.exports = {
             totalSaved += size;
             console.log(`  ✓ Removed ${path.relative(viteNodeModules, fullPath)} (${(size / 1024 / 1024).toFixed(1)} MB)`);
           }
-        }
-      }
-
-      // Keep the target SDK runtime and matching login CLI. The JS SDK and
-      // CLI meta-packages must survive alongside their platform packages.
-      const githubScope = path.join(viteNodeModules, '@github');
-      if (fs.existsSync(githubScope)) {
-        for (const entry of fs.readdirSync(githubScope, { withFileTypes: true })) {
-          const isNativeBinaryPkg = /^copilot-(?:sdk-)?(darwin|linux|linuxmusl|win32)-/.test(entry.name);
-          const isTarget = entry.name === `copilot-${targetPlatform}` || entry.name === `copilot-sdk-${targetPlatform}`;
-          if (entry.isDirectory() && isNativeBinaryPkg && !isTarget) {
-            const fullPath = path.join(githubScope, entry.name);
-            const size = getDirSize(fullPath);
-            fs.rmSync(fullPath, { recursive: true, force: true });
-            totalSaved += size;
-            console.log(`  ✓ Removed ${path.relative(viteNodeModules, fullPath)} (${(size / 1024 / 1024).toFixed(1)} MB)`);
-          }
-        }
-      }
-
-      // @github/copilot ships a MediaRemoteAdapter.framework (macOS "now
-      // playing" integration) whose bundle seal — _CodeSignature/CodeResources
-      // — does not survive npm packaging, so notarization rejects it:
-      // "The signature of the binary is invalid." Re-signing the inner binary
-      // cannot restore a bundle seal, and the CLI feature-detects the adapter
-      // (no mediaremote-adapter.pl on disk = the integration stays off), so the
-      // fix is to not ship it.
-      if (fs.existsSync(githubScope)) {
-        for (const entry of fs.readdirSync(githubScope, { withFileTypes: true })) {
-          if (!entry.isDirectory()) continue;
-          const adapterDir = path.join(
-            githubScope, entry.name, 'prebuilds', targetPlatform, 'mediaremote-adapter',
-          );
-          if (!fs.existsSync(adapterDir)) continue;
-          const size = getDirSize(adapterDir);
-          fs.rmSync(adapterDir, { recursive: true, force: true });
-          totalSaved += size;
-          console.log(`  ✓ Removed ${path.relative(viteNodeModules, adapterDir)} (${(size / 1024).toFixed(0)} KB)`);
         }
       }
 
@@ -222,8 +181,8 @@ module.exports = {
         'Mains may capture the screen when you use features or connected tools that need a visual of your desktop.',
     },
     asar: {
-      unpack: '{**/*.node,**/*.exe,**/*.dll,**/claude,**/copilot,**/copilot-runtime,**/spawn-helper,**/rg,**/*.wasm}',
-      unpackDir: '.vite/build/node_modules/{node-pty,@github/copilot-sdk-{darwin-arm64,darwin-x64,win32-x64},@github/copilot-{darwin-arm64,darwin-x64,win32-x64},@anthropic-ai/claude-agent-sdk-{darwin-arm64,darwin-x64,win32-x64},@vscode/ripgrep-{darwin-arm64,darwin-x64,win32-x64}}',
+      unpack: '{**/*.node,**/*.exe,**/*.dll,**/claude,**/spawn-helper,**/rg,**/*.wasm}',
+      unpackDir: '.vite/build/node_modules/{node-pty,@anthropic-ai/claude-agent-sdk-{darwin-arm64,darwin-x64,win32-x64},@vscode/ripgrep-{darwin-arm64,darwin-x64,win32-x64}}',
     },
     // Native appearances on macOS 26+, with ICNS for older macOS and the DMG.
     icon: process.platform === 'win32' ? 'src/renderer/public/icon.ico' : [

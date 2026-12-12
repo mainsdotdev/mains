@@ -5,7 +5,7 @@ import { validateCreate, validateUpdate } from "./pulse.validation";
 import { runsService } from "../runs/runs.service";
 import { appSettingsService } from "../appSettings";
 import { spaceService } from "../space";
-import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import { LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { createHash, randomUUID } from "node:crypto";
 import { assistantsService } from "../assistants";
 import { computeRoutineNextRunAt } from "./routine-schedule";
@@ -17,6 +17,12 @@ import type {
   PulseFrequency,
   UpdatePulseInput,
 } from "./pulse.dto";
+
+function assertPulseProvider(providerId: string): void {
+  if (providerId === LEGACY_COPILOT_PROVIDER_ID) {
+    throw new Error("GitHub Copilot is no longer available. Choose another provider before running this task.");
+  }
+}
 
 // Pulse forces these provider-specific permission/sandbox/mode values per user spec.
 function buildConfigSnapshot(
@@ -33,10 +39,6 @@ function buildConfigSnapshot(
       break;
     case PROVIDER_IDS.codex:
       snapshot.sandboxMode = "workspace-write";
-      if (pulse.effortLevel) snapshot.modelReasoningEffort = pulse.effortLevel;
-      break;
-    case PROVIDER_IDS.copilot:
-      snapshot.permissionMode = "allow";
       if (pulse.effortLevel) snapshot.modelReasoningEffort = pulse.effortLevel;
       break;
     case PROVIDER_IDS.cursor:
@@ -198,6 +200,7 @@ export const pulseService = {
 
   create(accountId: string, input: CreatePulseInput, requestKey?: string): Pulse {
     input = routineProfile(accountId, input);
+    assertPulseProvider(input.providerId);
     const validationError = validateCreate(input);
     if (validationError) throw new Error(validationError);
 
@@ -259,6 +262,7 @@ export const pulseService = {
 
     if (input.workspaceId) assertOwnedRecord("workspaces", input.workspaceId);
     const merged = { ...existing, ...input };
+    if (merged.isActive || input.providerId !== undefined) assertPulseProvider(merged.providerId);
     const validationError = validateUpdate(merged);
     if (validationError) throw new Error(validationError);
     if (existing.assistantId) {
@@ -333,6 +337,7 @@ export const pulseService = {
       assertOwnedRecord("pulses", id);
       const pulse = pulseRepo.findById(id);
       if (!pulse) throw new Error("Pulse not found");
+      assertPulseProvider(pulse.providerId);
 
       const now = new Date();
       const nextRunAt = !webhook && pulse.scheduleEnabled !== false ? nextTime(pulse, now) : undefined;

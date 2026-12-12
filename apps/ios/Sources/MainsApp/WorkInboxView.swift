@@ -114,7 +114,7 @@ private struct WorkInboxRow: View {
     let open: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private var run: Conversation { item.run }
-    private var showsStop: Bool { live && run.isActive && run.isReplica != true }
+    private var showsStop: Bool { live && run.isActive && !run.isReadOnly }
     private var status: String {
         if kind == .waiting { return item.requestCount == 1 ? (item.hasQuestion ? "Answer needed" : "Approval needed") : "\(item.requestCount) requests waiting" }
         let label = kind == .running ? (run.status == "queued" ? "Queued" : "Running") : kind == .failed ? "Failed" : run.status == "canceled" ? "Stopped" : "Completed"

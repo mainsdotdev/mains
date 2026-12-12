@@ -60,7 +60,7 @@ public struct WorkInboxSnapshot: Sendable {
 
     public init(saved runs: [Conversation] = []) {
         self.runs = Array(runs.prefix(Self.runLimit))
-        activeIDs = Set(self.runs.filter { $0.isActive && $0.isReplica != true }.map(\.id))
+        activeIDs = Set(self.runs.filter { $0.isActive && !$0.isReadOnly }.map(\.id))
         requests = []; updatedAt = nil; isLimited = runs.count > Self.runLimit
     }
 
@@ -74,10 +74,10 @@ public struct WorkInboxSnapshot: Sendable {
         let byRun = Dictionary(grouping: validRequests, by: \.runId)
         var result = WorkInboxGroups()
         for run in runs.filter({ !$0.isArchived }).sorted(by: { $0.updatedAt == $1.updatedAt ? $0.id < $1.id : $0.updatedAt > $1.updatedAt }) {
-            let waiting = run.isReplica == true ? [] : byRun[run.id] ?? []
+            let waiting = run.isReadOnly ? [] : byRun[run.id] ?? []
             let item = WorkInboxItem(run: run, requestCount: waiting.count, hasQuestion: waiting.contains { $0.kind != "tool_approval" })
             if !waiting.isEmpty { result.needsYou.append(item) }
-            else if activeIDs.contains(run.id), run.isActive, run.isReplica != true { result.running.append(item) }
+            else if activeIDs.contains(run.id), run.isActive, !run.isReadOnly { result.running.append(item) }
             else if run.status == "failed", run.updatedAt >= now.addingTimeInterval(-7 * 86_400) { result.failed.append(item) }
             else if ["succeeded", "canceled"].contains(run.status), run.updatedAt >= now.addingTimeInterval(-86_400) { result.finished.append(item) }
         }
@@ -89,7 +89,7 @@ public struct WorkInboxSnapshot: Sendable {
     func mateActivity(now: Date) -> [String: MateActivity] {
         let waiting = Set(requests.filter { $0.expiresAt > now }.map(\.runId))
         var activity: [String: MateActivity] = [:]
-        for run in runs where !run.isArchived && run.isReplica != true {
+        for run in runs where !run.isArchived && !run.isReadOnly {
             guard let mateID = run.assistantId else { continue }
             if waiting.contains(run.id) {
                 activity[mateID] = .needsYou
@@ -132,7 +132,7 @@ public struct WorkInboxSnapshot: Sendable {
             run.configSnapshot = nil
             if run.accountId == accountID && !run.isArchived { byID[id] = run }
         }
-        let activeIDs = Set(active.filter { $0.accountId == accountID && $0.isReplica != true && !$0.isArchived && $0.isActive }.map(\.id))
+        let activeIDs = Set(active.filter { $0.accountId == accountID && !$0.isReadOnly && !$0.isArchived && $0.isActive }.map(\.id))
         // Pending and live work take precedence over completed recent rows.
         let requestedIDs = Set(requests.map(\.runId))
         let ordered = byID.values.sorted {

@@ -1,7 +1,7 @@
 import { Archive, Close, Option, Edit, OpenWith, Pin, PinFilled } from "@/components/ui/icons";
 import type { Run } from "../types";
 import { cn } from "@/lib/cn";
-import { PROVIDER_VARIANTS, type ProviderVariant } from "@/lib/provider-variants";
+import { getProviderVariant, type ProviderVariant } from "@/lib/provider-variants";
 import {
   AnimatedTitle,
   AsciiSpinner,
@@ -30,7 +30,7 @@ interface RunTabProps {
 function VariantIcon({ variant }: { variant: string; isActive: boolean }) {
 
 
-  const descriptor = PROVIDER_VARIANTS[variant as ProviderVariant];
+  const descriptor = getProviderVariant(variant as ProviderVariant);
   if (!descriptor) return null;
   const Icon = descriptor.accentIcon ?? descriptor.icon;
   return <Icon className={cn("size-4", descriptor.accentClassName)} />;
@@ -50,7 +50,7 @@ export function TabIcon({ run, variant, isActive, live }: { run: Pick<Run, "stat
   );
 }
 
-export function RunTab({ run, isActive, isFirst, onClick, onClose, onTogglePin, onArchive, onRename, title, variant = "copilot" }: RunTabProps) {
+export function RunTab({ run, isActive, isFirst, onClick, onClose, onTogglePin, onArchive, onRename, title, variant = "claude" }: RunTabProps) {
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [isHandoffOpen, setIsHandoffOpen] = useState(false);
   const closeHandoff = useCallback(() => setIsHandoffOpen(false), []);

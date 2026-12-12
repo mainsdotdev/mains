@@ -157,7 +157,7 @@ struct ConversationTranscript: View {
         let centersEmptyState = showsEmptyState && page?.hasOlder != true && page?.hasNewer != true && page?.activity == nil
         let sections = TranscriptSection.build(rows, foldsResponses: !isMate)
         let liveSectionID = run?.isActive == true && !session.transcript.isHistorical ? sections.last?.id : nil
-        let forkTargets = isMate || run?.isReplica == true || !session.supportsIdleFork ? [:] : TranscriptForkAnchor.targets(
+        let forkTargets = isMate || run?.isReadOnly == true || !session.supportsIdleFork ? [:] : TranscriptForkAnchor.targets(
             in: rows, page: page, providerID: providerID, active: run?.isActive == true,
             hasLocalContinuation: pending != nil && pending?.isSteering != true,
             supportsClaudeMessageFork: session.supportsClaudeMessageFork)

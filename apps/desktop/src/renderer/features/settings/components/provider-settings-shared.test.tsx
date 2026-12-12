@@ -51,7 +51,7 @@ it("shows a reported finite spend block while retaining the ordinary allowance n
   expect(screen.getByText("8 of 8 credits used")).toBeTruthy();
 });
 
-const ALL_INSTALLED: DetectedClis = { claude: true, copilot: true, codex: true, cursor: true, opencode: true };
+const ALL_INSTALLED: DetectedClis = { claude: true, codex: true, cursor: true, opencode: true };
 
 beforeEach(() => {
   mocks.detected = undefined;

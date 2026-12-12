@@ -11,7 +11,7 @@
     <!-- Native modules: better-sqlite3, node-pty -->
     <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
     <true/>
-    <!-- Required for unsigned prebuilt binaries: @github/copilot-*, node-pty prebuilds -->
+    <!-- Required for unsigned prebuilt binaries: node-pty prebuilds -->
     <key>com.apple.security.cs.disable-library-validation</key>
     <true/>
     <!-- Allow AppleScript / Apple events to other apps (Music, Mail, System Events, …) under Hardened Runtime -->

@@ -46,11 +46,9 @@ import {
   type ModeId,
 } from "../../../../shared/modes";
 
-// Local copy keeps the picker's display order (Claude first) separate from
-// the registry tuple's ordering (Copilot first).
+// Only providers supported by the scheduling form, in picker order.
 const SUPPORTED_PROVIDER_IDS = [
   PROVIDER_IDS.claude,
-  PROVIDER_IDS.copilot,
   PROVIDER_IDS.codex,
   PROVIDER_IDS.cursor,
   PROVIDER_IDS.opencode,

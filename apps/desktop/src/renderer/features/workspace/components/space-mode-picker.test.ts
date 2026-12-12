@@ -47,13 +47,13 @@ describe("SpaceModePicker", () => {
   });
 
   it("becomes a label for a provider that drives one experience", () => {
-    // Copilot and Cursor are Developer-only for now. A list of one is not a
+    // OpenCode and Cursor are Developer-only for now. A list of one is not a
     // choice, so the pill stays to say which experience is running and stops
     // being a control.
     render(
       createElement(SpaceModePicker, {
         value: "developer",
-        providerId: "copilot_cli",
+        providerId: "opencode",
         onChange: vi.fn(),
       }),
     );

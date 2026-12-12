@@ -5,6 +5,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { CHANNELS } from "@mains/contracts/channels";
 import { ok } from "@mains/contracts/service-response";
 import { resetTransport, setTransport } from "@/lib/transport";
+import type { Pulse } from "@/lib/redux/api/pulseApi";
+import { EMPTY_PULSE_FORM, isPulseFormValid, pulseToForm } from "../hooks/use-pulse-form";
 import { PulseModal } from "./pulse-modal";
 
 const mocks = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn() }));
@@ -53,4 +55,18 @@ it("shows Pulse webhook credentials in the creation wizard before it closes", as
   expect(onClose).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "Done" }));
   expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("requires an explicit replacement before saving a retired Copilot schedule", () => {
+  const pulse = {
+    ...EMPTY_PULSE_FORM, title: "Daily report", prompt: "Summarize changes", workspaceId: "repo",
+    providerId: "copilot_cli", model: "auto", thinkingMode: true, effortLevel: "high", hour: 14,
+  } as Pulse;
+  const draft = pulseToForm(pulse);
+  expect(draft).toMatchObject({
+    title: pulse.title, prompt: pulse.prompt, workspaceId: "repo", hour: 14,
+    providerId: "", model: "", thinkingMode: false, effortLevel: "",
+  });
+  expect(isPulseFormValid(draft)).toBe(false);
+  expect(isPulseFormValid({ ...draft, providerId: "codex", model: "new-model" })).toBe(true);
 });

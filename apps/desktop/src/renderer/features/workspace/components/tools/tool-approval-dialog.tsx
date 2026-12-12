@@ -355,7 +355,7 @@ function ToolApprovalDialogContents({
   }, [request.requestId, onRespond]);
 
   // Codex dismisses a question with an empty answer. Cursor has a distinct
-  // skipped outcome, which is approval with no answer. Claude and Copilot
+  // skipped outcome, which is approval with no answer. Claude
   // dismissals are not skips, and an async question card only closes locally.
   const skipQuestion = request.kind === "ask_user" && !questionControls && (variant === "codex" || variant === "cursor");
   const questionDismissLabel = questionControls?.dismissLabel ?? (skipQuestion ? "Skip" : "Dismiss");

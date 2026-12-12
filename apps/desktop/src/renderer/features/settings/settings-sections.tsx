@@ -5,7 +5,6 @@ import {
   Chart,
   Codex,
   Connect,
-  CopilotStatic,
   Cursor,
   OpenCode,
   FolderGit,
@@ -30,7 +29,6 @@ const ConnectionsSettings = lazy(
   () => import("./components/connections/connections"),
 );
 const ClaudeSettings = lazy(() => import("./components/claude"));
-const CopilotSettings = lazy(() => import("./components/copilot"));
 const CodexSettings = lazy(() => import("./components/codex"));
 // The Codex settings section renders the shared ProviderPlugins component with
 // its default (codex) provider.
@@ -69,7 +67,6 @@ export type SettingsRouteId =
   | "schedules"
   | "security"
   | "claude"
-  | "copilot"
   | "git"
   | "projects"
   | "codex"
@@ -131,10 +128,9 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     activeIds: ["codex", "codex-plugins"],
     Component: CodexSettings,
   },
-  { id: "copilot", label: "Copilot", icon: CopilotStatic, showInNav: true, navGroup: "providers", Component: CopilotSettings },
   { id: "cursor", label: "Cursor", icon: Cursor, showInNav: true, navGroup: "providers", Component: CursorSettings },
   { id: "opencode", label: "OpenCode", icon: OpenCode, showInNav: true, navGroup: "providers", Component: OpenCodeSettings },
-  { id: antigravity.variant, label: antigravity.label, icon: antigravity.icon, showInNav: true, navGroup: "providers", Component: AntigravitySettings },
+  { id: "antigravity", label: antigravity.label, icon: antigravity.icon, showInNav: true, navGroup: "providers", Component: AntigravitySettings },
 
   { id: "personalization", label: "Personalization", Component: PersonalizationSettings },
   { id: "schedules", label: "Schedules", Component: SchedulesSettings },

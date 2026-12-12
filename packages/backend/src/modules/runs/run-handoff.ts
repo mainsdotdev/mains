@@ -24,7 +24,7 @@ const REQUEST_ID = /^[\w-]{16,80}$/;
 const CHECK_COMMAND = /^(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|typecheck|lint|check)(?=[:\s]|$)|(?:npx\s+)?(?:vitest|jest|pytest|cargo\s+test|go\s+(?:test|vet)|swift\s+test|dotnet\s+test|node\s+--test|git\s+diff\s+--check)\b)/i;
 const CONTEXT_LIMIT = 32_000;
 const INSTALLED_CLI_KEYS = {
-  [PROVIDER_IDS.claude]: "claude", [PROVIDER_IDS.copilot]: "copilot", [PROVIDER_IDS.codex]: "codex",
+  [PROVIDER_IDS.claude]: "claude", [PROVIDER_IDS.codex]: "codex",
   [PROVIDER_IDS.cursor]: "cursor", [PROVIDER_IDS.opencode]: "opencode",
   [PROVIDER_IDS.antigravity]: "antigravity",
 } as const satisfies Record<ProviderId, keyof DetectedClis>;
@@ -75,9 +75,7 @@ async function listTargets(run: RunResponse, targetSpaceId?: string): Promise<Ru
     const matching = usableSpaces.filter((space) => space.providerId === providerId);
     const space = targetSpaceId ? matching.find((space) => space.id === targetSpaceId)
       : matching.find((space) => space.mode === "developer") ?? matching[0];
-    const remoteCopilot = providerId === PROVIDER_IDS.copilot &&
-      typeof provider.config?.cliUrl === "string" && !!provider.config.cliUrl;
-    if (!space || (!installed[INSTALLED_CLI_KEYS[providerId]] && !remoteCopilot)) return [];
+    if (!space || !installed[INSTALLED_CLI_KEYS[providerId]]) return [];
     const target = { providerId, spaceId: space.id, model: space.model || provider.defaultModel };
     const cursorKey = providerId === PROVIDER_IDS.cursor &&
       (Boolean(process.env.CURSOR_API_KEY?.trim()) || (typeof provider.config?.apiKey === "string" && Boolean(provider.config.apiKey.trim())));
@@ -300,7 +298,7 @@ async function launchHandoff(
     assertWorkspaceCanExecute(workspace);
     if (revision !== revisionFor(run, workspace, status, head)) throw new Error(RUN_HANDOFF_STALE);
     const { context, originalRequest } = makeContext(lineage, workspace.name, status, head);
-    const effortKey = target.providerId === PROVIDER_IDS.codex || target.providerId === PROVIDER_IDS.copilot
+    const effortKey = target.providerId === PROVIDER_IDS.codex
       ? "modelReasoningEffort" : "effortLevel";
     await execute({
       reservedRunId: runId,

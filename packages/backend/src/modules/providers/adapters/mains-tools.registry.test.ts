@@ -5,7 +5,6 @@ import type { MainsToolContext } from "./mains-tools.core";
 import {
   MAINS_TOOLS,
   toClaudeTools,
-  toCopilotTools,
   toMcpToolDefs,
   toCodexDynamicTools,
   toJsonSchema,
@@ -34,13 +33,6 @@ describe("mains tool registry — per-provider consistency", () => {
   it("Claude renderer emits exactly the tools available to Claude", () => {
     const names = toClaudeTools(CTX).map((t) => t.name).sort();
     expect(names).toEqual(expectedFor(PROVIDER_IDS.claude));
-  });
-
-  it("Copilot renderer emits exactly Copilot's tools, mcp__mains__-prefixed", () => {
-    const specs = toCopilotTools(CTX);
-    const bare = specs.map((t) => t.name.replace(/^mcp__mains__/, "")).sort();
-    expect(specs.every((t) => t.name.startsWith("mcp__mains__"))).toBe(true);
-    expect(bare).toEqual(expectedFor(PROVIDER_IDS.copilot));
   });
 
   it("Cursor MCP defs emit exactly Cursor's tools", () => {
@@ -162,25 +154,6 @@ describe("mains tool registry — argument validation", () => {
   });
 });
 
-describe("mains tool registry — Copilot results", () => {
-  afterEach(() => vi.restoreAllMocks());
-  const saveReview = () => {
-    const spec = toCopilotTools(CTX).find((tool) => tool.name === "mcp__mains__SaveReview")!;
-    return (args: unknown) => spec.handler!(args, {} as never);
-  };
-  const def = () => MAINS_TOOLS.find((tool) => tool.name === "SaveReview")!;
-
-  it("returns every content item as one string", async () => {
-    vi.spyOn(def(), "handler").mockResolvedValue({ content: [{ type: "text", text: "one" }, { type: "text", text: "two" }] });
-    expect(await saveReview()({})).toBe("one\ntwo");
-  });
-
-  it("marks an isError result as a failure instead of a plain string", async () => {
-    vi.spyOn(def(), "handler").mockResolvedValue({ content: [{ type: "text", text: "boom" }], isError: true });
-    expect(await saveReview()({})).toEqual({ resultType: "failure", textResultForLlm: "boom", error: "boom" });
-  });
-});
-
 describe("mains tool registry — mode dimension", () => {
   it("defaults to developer: mode-less renderer calls match today's sets", () => {
     expect(toClaudeTools(CTX).map((t) => t.name).sort()).toEqual(
@@ -194,14 +167,12 @@ describe("mains tool registry — mode dimension", () => {
   it("work exposes app registration and Atlas Page tools to Work-capable providers", () => {
     const tools = ["RegisterDeliverable", "RegisterApp", "AtlasReadPage", "AtlasCreatePage", "AtlasUpdatePage", "AtlasListCovers"];
     expect(toClaudeTools(CTX, "work").map((tool) => tool.name)).toEqual(tools);
-    expect(toCopilotTools(CTX, "work")).toHaveLength(0);
     expect(toMcpToolDefs("work")).toHaveLength(0);
     expect(toCodexDynamicTools("work").map((tool) => tool.name)).toEqual(tools);
   });
 
   it("chat exposes only read-only Atlas access", () => {
     expect(toClaudeTools(CTX, "chat").map((tool) => tool.name)).toEqual(["AtlasReadPage"]);
-    expect(toCopilotTools(CTX, "chat")).toHaveLength(0);
     expect(toMcpToolDefs("chat")).toHaveLength(0);
     expect(toCodexDynamicTools("chat").map((tool) => tool.name)).toEqual(["AtlasReadPage"]);
   });

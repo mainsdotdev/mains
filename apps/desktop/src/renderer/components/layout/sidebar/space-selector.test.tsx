@@ -199,23 +199,11 @@ describe("space usage hover cards", () => {
     ]);
   });
 
-  it("shows remaining Copilot counts and clamps exhausted quotas", async () => {
-    mocks.invoke.mockResolvedValue({
-      success: true,
-      data: {
-        primary: {
-          label: "Premium requests",
-          usedPercent: 120,
-          used: 240,
-          total: 200,
-        },
-      },
-    });
+  it("labels retired spaces without requesting usage from the removed provider", async () => {
     renderSelector();
     await hover("Copilot");
-    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith(CHANNELS.providers.getRateLimits, ["copilot_cli"]);
-    expect(screen.getByText("0% left")).toBeTruthy();
-    expect(screen.getByText("0 / 200 left")).toBeTruthy();
+    expect(screen.getByText("Copilot · Read-only history")).toBeTruthy();
+    expect(mocks.invoke).not.toHaveBeenCalled();
   });
 
   it.each([

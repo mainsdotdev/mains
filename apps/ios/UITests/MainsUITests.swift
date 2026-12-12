@@ -195,11 +195,7 @@ final class MainsUITests: XCTestCase {
         back()
         back()
 
-        openProviderSettings("copilot_cli", in: app)
-        XCTAssertTrue(shows("1.0.90"))
-        XCTAssertTrue(shows("Premium requests"))
-        XCTAssertFalse(app.staticTexts["Account"].exists)
-        back()
+        XCTAssertFalse(app.buttons["providerSettings-copilot_cli"].exists)
 
         openProviderSettings("cursor", in: app)
         XCTAssertTrue(shows("cursor@example.test"))
@@ -5932,7 +5928,7 @@ final class MainsUITests: XCTestCase {
         attachScreenshot(app, name: "Native home – saved configuration")
         openSidebar(app)
         XCTAssertTrue(app.buttons["sidebarMode-developer"].isSelected)
-        chooseSidebarSpace("fixture-copilot", in: app)
+        chooseSidebarSpace("fixture-cursor", in: app)
         openSidebar(app)
         XCTAssertTrue(app.buttons["sidebarMode-developer"].isSelected)
         XCTAssertFalse(app.buttons["sidebarMode-work"].exists)

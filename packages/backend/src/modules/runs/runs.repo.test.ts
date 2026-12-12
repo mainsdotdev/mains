@@ -28,7 +28,7 @@ describe("runsRepo", () => {
   beforeEach(() => {
     ({ db, sqlite: _sqlite, cleanup } = createTestDb());
     createAccount(db, { id: "default" });
-    createProvider(db, { id: "copilot_cli" });
+    createProvider(db, { id: "claude_code" });
   });
 
   afterEach(() => {
@@ -123,7 +123,7 @@ describe("runsRepo", () => {
     it("hides assistant conversations before limiting workspace chats while retaining their repo and lifecycle identity", async () => {
       const ws = createWorkspace(db, { id: "assistant-workspace" });
       db.insert(assistantTeams).values({ id: "team", accountId: "default", name: "Mains" }).run();
-      db.insert(assistants).values({ id: "assistant", accountId: "default", teamId: "team", name: "TestFlight", instructions: "Check releases", spaceId: "codex", providerId: "copilot_cli", mode: "work", model: "model", effort: "high", settings: "{}", spaceSnapshot: "{}" }).run();
+      db.insert(assistants).values({ id: "assistant", accountId: "default", teamId: "team", name: "TestFlight", instructions: "Check releases", spaceId: "claude", providerId: "claude_code", mode: "work", model: "model", effort: "high", settings: "{}", spaceSnapshot: "{}" }).run();
       createRun(db, { id: "source-chat", workspaceId: ws.id, createdAt: new Date("2026-11-01") });
       createRun(db, { id: "assistant-chat", assistantId: "assistant", workspaceId: ws.id, createdAt: new Date("2026-11-15") });
       expect((await runsRepo.findRunsByWorkspace(ws.id, { limit: 1 })).map(run => run.id)).toEqual(["source-chat"]);
@@ -191,8 +191,8 @@ describe("runsRepo", () => {
 
   describe("findRecentRunsByExperience", () => {
     it("filters Page and Space before limiting results, retaining older Page chats among unrelated recent runs", async () => {
-      const space = createSpace(db, { id: "page-space", providerId: "copilot_cli", mode: "work" });
-      const otherSpace = createSpace(db, { id: "other-space", name: "Other Space", providerId: "copilot_cli", mode: "work" });
+      const space = createSpace(db, { id: "page-space", providerId: "claude_code", mode: "work" });
+      const otherSpace = createSpace(db, { id: "other-space", name: "Other Space", providerId: "claude_code", mode: "work" });
       createRun(db, { id: "old-page-chat", mode: "work", spaceId: space.id,
         configSnapshot: JSON.stringify({ atlasPageId: "page-one" }), updatedAt: new Date("2026-01-01") });
       createRun(db, { id: "other-page", mode: "work", spaceId: space.id,
@@ -200,7 +200,7 @@ describe("runsRepo", () => {
       createRun(db, { id: "other-space", mode: "work", spaceId: otherSpace.id,
         configSnapshot: JSON.stringify({ atlasPageId: "page-one" }), updatedAt: new Date("2026-10-02") });
       createRun(db, { id: "ordinary-chat", mode: "work", spaceId: space.id, updatedAt: new Date("2026-10-03") });
-      const result = await runsRepo.findRecentRunsByExperience({ accountId: "default", providerId: "copilot_cli",
+      const result = await runsRepo.findRecentRunsByExperience({ accountId: "default", providerId: "claude_code",
         mode: "work", spaceId: space.id, atlasPageId: "page-one", limit: 1 });
       expect(result.map((run) => run.id)).toEqual(["old-page-chat"]);
     });
@@ -210,7 +210,7 @@ describe("runsRepo", () => {
       createRun(db, { id: "pinned-old-page-chat", mode: "work", configSnapshot,
         updatedAt: new Date("2026-01-01"), pinnedAt: new Date("2026-10-01") });
       createRun(db, { id: "latest-page-chat", mode: "work", configSnapshot, updatedAt: new Date("2026-10-02") });
-      const result = await runsRepo.findRecentRunsByExperience({ accountId: "default", providerId: "copilot_cli",
+      const result = await runsRepo.findRecentRunsByExperience({ accountId: "default", providerId: "claude_code",
         mode: "work", atlasPageId: "page-one", limit: 1 });
       expect(result.map((run) => run.id)).toEqual(["latest-page-chat"]);
     });
@@ -220,13 +220,13 @@ describe("runsRepo", () => {
       createRun(db, {
         id: "match",
         accountId: "default",
-        providerId: "copilot_cli",
+        providerId: "claude_code",
         mode: "work",
       });
       createRun(db, {
         id: "other-account",
         accountId: "other",
-        providerId: "copilot_cli",
+        providerId: "claude_code",
         mode: "work",
       });
       createRun(db, { id: "other-mode", mode: "chat" });
@@ -234,7 +234,7 @@ describe("runsRepo", () => {
 
       const result = await runsRepo.findRecentRunsByExperience({
         accountId: "default",
-        providerId: "copilot_cli",
+        providerId: "claude_code",
         mode: "work",
       });
 
@@ -262,7 +262,7 @@ describe("runsRepo", () => {
 
       const result = await runsRepo.findRecentRunsByExperience({
         accountId: "default",
-        providerId: "copilot_cli",
+        providerId: "claude_code",
         mode: "work",
       });
 
@@ -291,7 +291,7 @@ describe("runsRepo", () => {
 
       const result = await runsRepo.findRecentRunsByExperience({
         accountId: "default",
-        providerId: "copilot_cli",
+        providerId: "claude_code",
         mode: "work",
         limit: 2,
       });
@@ -362,7 +362,7 @@ describe("runsRepo", () => {
       const id = await runsRepo.insertRun({
         id: "new-run",
         accountId: "default",
-        providerId: "copilot_cli",
+        providerId: "claude_code",
         title: "Test Run",
         goal: "Fix the bug",
       });
@@ -378,7 +378,7 @@ describe("runsRepo", () => {
       await runsRepo.insertRun({
         id: "r1",
         accountId: "default",
-        providerId: "copilot_cli",
+        providerId: "claude_code",
         configSnapshot: { temperature: 0.7 },
         toolPolicySnapshot: { allowList: ["Bash", "Read"] },
       });

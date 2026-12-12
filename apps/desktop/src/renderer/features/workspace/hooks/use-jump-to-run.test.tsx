@@ -12,6 +12,7 @@ vi.mock("@/components/ui", () => ({ toast: { error: mocks.error } }));
 vi.mock("@/hooks/use-active-space", () => ({ useActiveSpace: () => ({ activeSpaceId: "space-a", spaces: [
   { id: "space-a", providerId: "codex", mode: "developer" },
   { id: "space-b", providerId: "codex", mode: "developer" },
+  { id: "old", providerId: "copilot_cli", mode: "developer" },
 ] }) }));
 vi.mock("@/lib/redux/api", () => ({
   useSetActiveSpaceMutation: () => [mocks.switchSpace], useUpdateSpaceMutation: () => [mocks.updateSpace],
@@ -45,6 +46,14 @@ describe("opening project chats", () => {
     expect(mocks.switchSpace).not.toHaveBeenCalled();
     expect(mocks.updateSpace).not.toHaveBeenCalled();
     expect(mocks.dispatch).not.toHaveBeenCalled();
+  });
+  it("links to an exact historical conversation even outside the recent workspace page", async () => {
+    mocks.switchSpace.mockReturnValue({ unwrap: async () => {} });
+    const view = setup();
+    await act(async () => { await view.result.current.jump({ ...run, spaceId: "old", providerId: "copilot_cli" }); });
+    expect(mocks.switchSpace).toHaveBeenCalledWith("old");
+    expect(view.result.current.path).toBe(`/code/runs/${run.id}`);
+    expect(mocks.updateSpace).not.toHaveBeenCalled();
   });
   it("publishes the selected chat only after its space switch completes", async () => {
     let resolve!: () => void;

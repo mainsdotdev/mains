@@ -51,15 +51,12 @@ describe("formatModelDisplayName", () => {
 });
 
 describe("selectableModelNames", () => {
-  // "Auto" is a real, selectable model on Copilot and Cursor. Hiding it emptied
-  // the Copilot picker entirely on plans where the CLI offers nothing else,
-  // which surfaced as "No models found".
   it("keeps Auto", () => {
-    expect(selectableModelNames(["Auto", "GPT-5 mini"], "copilot")).toEqual([
+    expect(selectableModelNames(["Auto", "GPT-5 mini"], "cursor")).toEqual([
       "Auto",
       "GPT-5 mini",
     ]);
-    expect(selectableModelNames(["Auto"], "copilot")).toEqual(["Auto"]);
+    expect(selectableModelNames(["Auto"], "cursor")).toEqual(["Auto"]);
     expect(selectableModelNames(["auto", "Composer 2.5"], "cursor")).toEqual([
       "auto",
       "Composer 2.5",
@@ -80,8 +77,8 @@ describe("selectableModelNames", () => {
   });
 
   it("tolerates a missing or non-array list", () => {
-    expect(selectableModelNames([], "copilot")).toEqual([]);
-    expect(selectableModelNames(undefined as unknown as string[], "copilot")).toEqual([]);
+    expect(selectableModelNames([], "cursor")).toEqual([]);
+    expect(selectableModelNames(undefined as unknown as string[], "cursor")).toEqual([]);
   });
 });
 

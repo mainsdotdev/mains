@@ -1,4 +1,4 @@
-import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import { LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { statsRepo } from "./stats.repo";
 import { resolveDashboardRange, type ResolvedDashboardRange } from "./stats.range";
 import { addUsage, emptyUsage, modelEntryUsage, readModelEntries, turnUsage } from "./stats.usage";
@@ -59,7 +59,7 @@ export const statsService = {
     const sessions = new Map<string, RecentSession>();
     const providerKeys = new Map<string, Exclude<keyof DailyActivity, "date">>([
       [PROVIDER_IDS.claude, "claude"],
-      [PROVIDER_IDS.copilot, "copilot"],
+      [LEGACY_COPILOT_PROVIDER_ID, "copilot"],
       [PROVIDER_IDS.codex, "codex"],
       [PROVIDER_IDS.cursor, "cursor"],
       [PROVIDER_IDS.opencode, "opencode"],

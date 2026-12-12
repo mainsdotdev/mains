@@ -27,7 +27,7 @@ describe("toolsService", () => {
   beforeEach(() => {
     ({ db, sqlite: _sqlite, cleanup } = createTestDb());
     createAccount(db, { id: "default" });
-    createProvider(db, { id: "copilot_cli" });
+    createProvider(db, { id: "claude_code" });
   });
 
   afterEach(() => {

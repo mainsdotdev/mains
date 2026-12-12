@@ -21,10 +21,6 @@ const appPackage = JSON.parse(
 // report a useful "not installed" error. They still belong in the archive.
 const dynamicRuntimeDependencies = [
   "@anthropic-ai/claude-agent-sdk",
-  // The SDK supplies the headless runtime; the matching full CLI is only
-  // needed for device login. Both bring their platform packages into installs.
-  "@github/copilot",
-  "@github/copilot-sdk",
   // BlockNote's server converter loads this optional core peer at runtime.
   "y-prosemirror",
 ];

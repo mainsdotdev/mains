@@ -233,11 +233,7 @@ export function resolveModelDisplayName(
  * Only Cursor's `default` placeholder is hidden — it names no actual model, it
  * just means "whatever Cursor picks", which the real entries already cover.
  *
- * `auto` deliberately stays: on Copilot and Cursor it is a genuine choice (the
- * provider routes each turn to a model for you). It used to be filtered out
- * alongside `default`, which hid it on Cursor and — on Copilot plans where the
- * CLI offers nothing else — emptied the list entirely, so the picker read
- * "No models found" when a perfectly usable model was available.
+ * Cursor also offers `auto`, which selects a model for each turn.
  */
 export function selectableModelNames(
   models: string[],

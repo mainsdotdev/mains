@@ -1,3 +1,4 @@
+import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
 import { getTransport } from "@/lib/transport";
 import { useBrowserChatPublisher } from "@/hooks/use-browser-chat-publisher";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -105,13 +106,15 @@ export function WorkspaceProviderPage(props: WorkspaceProviderPageProps) {
   const { currentWorkspace, loading: workspaceLoading } = useWorkspaceData(props.providerId, mode);
   const requested = runId ?? (!showTabs && savedTab && isRunTab(savedTab) ? savedTab : undefined);
   const { currentData: run, error } = useGetRunByIdQuery(requested ?? "", { skip: !requested });
-  const showReplicaRun = run?.isReplica && run.mode === mode && run.providerId === props.providerId;
-  const { currentData: ownerWorkspace } = useGetWorkspaceQuery(run?.workspaceId ?? "", { skip: !showReplicaRun || !run?.workspaceId });
+  const historyOnly = props.providerId === LEGACY_COPILOT_PROVIDER_ID;
+  const showReadOnlyRun = !!run && (run.isReplica || historyOnly) &&
+    run.mode === mode && run.providerId === props.providerId;
+  const { currentData: ownerWorkspace } = useGetWorkspaceQuery(run?.workspaceId ?? "", { skip: !showReadOnlyRun || !run?.workspaceId });
   if (run?.assistantId && !run.isReplica) return <Navigate to={assistantHref(run.assistantId, run.id)} replace />;
-  if (runId && run?.isReplica && !showReplicaRun) return <Navigate to={WORKSPACE_BASE_PATH} replace />;
-  if (showReplicaRun || (!requested && mode === "developer" && currentWorkspace?.isReplica)) {
-    const workspace = run?.workspaceId ? ownerWorkspace ?? (currentWorkspace?.id === run.workspaceId ? currentWorkspace : null) : currentWorkspace?.isReplica ? currentWorkspace : null;
-    return <Suspense fallback={<div className="p-6 text-xs text-primary-500">Loading synced conversation…</div>}><ReplicaWorkspaceView key={`${selectedBackend}/${workspace?.id ?? run?.id}`} initialRun={run} workspace={workspace}
+  if (runId && run && (run.isReplica || run.providerId === LEGACY_COPILOT_PROVIDER_ID) && !showReadOnlyRun) return <Navigate to={WORKSPACE_BASE_PATH} replace />;
+  if (historyOnly || showReadOnlyRun || (!requested && mode === "developer" && currentWorkspace?.isReplica)) {
+    const workspace = run?.workspaceId ? ownerWorkspace ?? (currentWorkspace?.id === run.workspaceId ? currentWorkspace : null) : currentWorkspace ?? null;
+    return <Suspense fallback={<div className="p-6 text-xs text-primary-500">Loading conversation…</div>}><ReplicaWorkspaceView key={`${selectedBackend}/${workspace?.id ?? run?.id}`} initialRun={showReadOnlyRun ? run : null} workspace={workspace}
       mode={mode} providerId={props.providerId} variant={props.variant} /></Suspense>;
   }
   // Ownership must resolve before mounting any composer/provider controller.

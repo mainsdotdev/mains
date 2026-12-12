@@ -10,7 +10,7 @@ import {
   primaryKey,
   type AnySQLiteColumn,
 } from "drizzle-orm/sqlite-core";
-import { PROVIDER_IDS, SUPPORTED_PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import { LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS, SUPPORTED_PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { DEFAULT_MODE_ID, MODE_IDS } from "@mains/contracts/modes";
 import { ISSUE_STATUS_CATEGORIES } from "@mains/contracts/issue-status";
 
@@ -325,7 +325,7 @@ export const homeCardArtwork = sqliteTable("home_card_artwork", {
 export const providers = sqliteTable(
   "providers",
   {
-    id: text("id").primaryKey(), // "copilot_cli" | "claude_code" | ...
+    id: text("id").primaryKey(), // "codex" | "claude_code" | ...
     kind: text("kind", { enum: ["llm_runtime", "agent_runtime"] }).notNull(),
     displayName: text("display_name").notNull(),
     isEnabled: integer("is_enabled", { mode: "boolean" })
@@ -1317,9 +1317,9 @@ export const spaces = sqliteTable(
     icon: text("icon"),
     themeConfig: text("theme_config"), // JSON
     // Agent engine this space drives on /code. Enum (not FK) so tests can
-    // insert spaces without seeding providers; writes are validated against
-    // the same id set in space.validation.ts.
-    providerId: text("provider_id", { enum: SUPPORTED_PROVIDER_IDS })
+    // insert spaces without seeding providers. Old spaces remain readable,
+    // while space.validation.ts only accepts providers that can run today.
+    providerId: text("provider_id", { enum: [...SUPPORTED_PROVIDER_IDS, LEGACY_COPILOT_PROVIDER_ID] })
       .notNull()
       .default(PROVIDER_IDS.claude),
     // Experience the space drives (developer / work / chat) — UI shape comes

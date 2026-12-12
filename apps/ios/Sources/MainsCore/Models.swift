@@ -86,11 +86,12 @@ public struct Conversation: Codable, Equatable, Identifiable, Sendable {
         let label = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return label.isEmpty ? "Untitled chat" : label
     }
+    public var isReadOnly: Bool { isReplica == true || Provider.isRetired(providerId) }
     public var isActive: Bool { status == "queued" || status == "running" }
     public var isPinnableChat: Bool { assistantId == nil && (mode == "work" || mode == "chat") }
     public var supportsSteering: Bool { ["codex", "claude_code", "antigravity"].contains(providerId) }
     public var canSteer: Bool { status == "running" && supportsSteering && isReplica != true }
-    public var canFork: Bool { !isActive && isReplica != true && !isArchived && archivedReplyError == nil }
+    public var canFork: Bool { !isActive && !isReadOnly && !isArchived && archivedReplyError == nil }
     public var archivedReplyError: String? {
         // A provider-archived chat is distinct from Mains' isArchived flag.
         // The backend currently exposes this state through its normalized error.
@@ -223,6 +224,9 @@ public struct HistoryActivityRange: Codable, Equatable, Identifiable, Sendable {
 }
 
 public enum Provider {
+    // Older paired computers and saved transcripts can still supply this ID.
+    public static func isRetired(_ id: String) -> Bool { id == "copilot_cli" }
+
     public static func name(_ id: String) -> String {
         switch id {
         case "codex": "Codex"

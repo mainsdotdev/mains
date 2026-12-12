@@ -73,7 +73,6 @@ describe("Settings sections", () => {
     expect(providers?.items.map((item) => item.id)).toEqual([
       "claude",
       "codex",
-      "copilot",
       "cursor",
       "opencode",
       "antigravity",

@@ -573,8 +573,8 @@ underlying tooling.
   Chats started in place from Home or a workspace also offer New in the toolbar.
 - Live model catalogues, model-specific effort and provider-specific permissions.
   All providers share model brand icons in the wheel and composer.
-  Unknown models use their provider's logo; Copilot Auto uses Copilot
-  and Cursor Auto/Composer uses Cursor. Icons stay in one consistent 16-point slot.
+  Unknown models use their provider's logo. Cursor Auto and Composer use Cursor.
+  Icons stay in one consistent 16-point slot.
   OpenCode preserves desktop's provider grouping/order, model brand icons and
   display names. The composer and wheel show only the model name and brand icon;
   provider provenance remains in accessibility labels for ambiguous model names.

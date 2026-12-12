@@ -500,7 +500,7 @@ describe("toolWrites", () => {
     expect(toolWrites("NotebookEdit", { notebook_path: "nb.ipynb" }).paths).toEqual([
       "nb.ipynb",
     ]);
-    // Codex fileChange rows and copilot's lowercase tools carry `path`.
+    // Codex fileChange rows carry `path`.
     expect(toolWrites("Delete", { path: "gone.ts" }).paths).toEqual(["gone.ts"]);
     expect(toolWrites("create", { path: "new.ts" }).paths).toEqual(["new.ts"]);
   });

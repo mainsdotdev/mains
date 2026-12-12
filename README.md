@@ -28,7 +28,7 @@
 
 ---
 
-Mains is a macOS app for working with AI agents side by side. Choose **Claude Code**, **OpenAI Codex**, **GitHub Copilot**, **Cursor**, **OpenCode**, or **Antigravity** in a space. All six support **Code** for repositories. Claude Code and Codex also support **Work** for documents and files and **Chat** for read-only conversations. Runs keep going in the background, and you can answer them from a notification, the menu bar, or your iPhone. The same backend can run on a Mac or a Linux machine without the desktop app.
+Mains is a macOS app for working with AI agents side by side. Choose **Claude Code**, **OpenAI Codex**, **Cursor**, **OpenCode**, or **Antigravity** in a space. All five support **Code** for repositories. Claude Code and Codex also support **Work** for documents and files and **Chat** for read-only conversations. Runs keep going in the background, and you can answer them from a notification, the menu bar, or your iPhone. The same backend can run on a Mac or a Linux machine without the desktop app.
 
 📖 What's new: [mains.dev/changelog](https://mains.dev/changelog)
 
@@ -42,7 +42,7 @@ Download the latest DMG for Apple Silicon (`arm64`) or Intel (`x64`) from [Relea
 
 Onboarding shows where each agent stands and signs you in.
 
-- **Claude Code** and **GitHub Copilot** come with Mains — nothing to install, just sign in.
+- **Claude Code** comes with Mains. Sign in to start using it.
 - **OpenAI Codex** needs the [Codex CLI](https://developers.openai.com/codex/cli): `npm install -g @openai/codex`.
 - **Cursor** needs the [Cursor Agent CLI](https://docs.cursor.com/en/cli/overview): `curl https://cursor.com/install -fsS | bash`.
 - **OpenCode** and **Antigravity** use their own CLIs. Their provider pages in Mains Settings show installation and sign-in instructions.

@@ -30,8 +30,6 @@
   },
   "peerDependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.346",
-    "@github/copilot": "^1.0.112",
-    "@github/copilot-sdk": "^1.0.34",
     "@linear/sdk": "^94.0.0",
     "@mains/contracts": "*",
     "@octokit/rest": "^22.0.1",
@@ -50,8 +48,6 @@
   "devDependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.346",
     "@eslint/js": "^9.39.5",
-    "@github/copilot": "1.0.112",
-    "@github/copilot-sdk": "1.0.34",
     "@linear/sdk": "94.0.0",
     "@mains/contracts": "file:../contracts",
     "@octokit/rest": "22.0.1",

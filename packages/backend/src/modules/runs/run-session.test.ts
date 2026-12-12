@@ -103,12 +103,12 @@ describe("RunSession", () => {
     cleanup = setup.cleanup;
 
     createAccount(db, { id: "default" });
-    createProvider(db, { id: "copilot_cli" });
+    createProvider(db, { id: "claude_code" });
     createWorkspace(db, { id: "w1", rootPath: "/tmp/w1" });
     createRun(db, {
       id: "r1",
       accountId: "default",
-      providerId: "copilot_cli",
+      providerId: "claude_code",
       workspaceId: "w1",
       status: "running",
     });
@@ -144,7 +144,7 @@ describe("RunSession", () => {
     return createRunSession({
       runId: "r1",
       accountId: "default",
-      providerId: "copilot_cli",
+      providerId: "claude_code",
       execution: { workspaceId: "w1", cwd: "/tmp/w1" },
       initialPromptContent: "do the thing",
       ...overrides,
@@ -172,7 +172,7 @@ describe("RunSession", () => {
   });
 
   it("keeps the creating run's original Work ownership without a workspace", async () => {
-    createRun(db, { id: "work-run", workspaceId: null, mode: "work", accountId: "default", providerId: "copilot_cli", status: "running" });
+    createRun(db, { id: "work-run", workspaceId: null, mode: "work", accountId: "default", providerId: "claude_code", status: "running" });
     const created: any[] = [];
     const off = registerEventSink({ kind: "test-pr", send(channel, payload) { if (channel === CHANNELS.runs.pullRequestCreated) created.push(payload); } });
     try {
@@ -245,7 +245,7 @@ describe("RunSession", () => {
       createRun(db, {
         id: "r2",
         accountId: "default",
-        providerId: "copilot_cli",
+        providerId: "claude_code",
         workspaceId: "w1",
       });
       for (const [content, providerMessageId, isFromSubagent] of [
@@ -676,7 +676,7 @@ describe("RunSession", () => {
         createRun(db, {
           id: "r2",
           accountId: "default",
-          providerId: "copilot_cli",
+          providerId: "claude_code",
           workspaceId: "w1",
           status: "running",
         });
@@ -1670,7 +1670,7 @@ describe("RunSession", () => {
       const id = await runsRepo.insertToolCall({
         accountId: "default",
         runId: "r1",
-        providerId: "copilot_cli",
+        providerId: "claude_code",
         toolId: "spawn",
         toolName: "Agent",
         status: "done",

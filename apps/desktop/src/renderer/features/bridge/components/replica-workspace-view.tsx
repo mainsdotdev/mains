@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from "react";
 import { useParams } from "react-router-dom";
+import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
 import type { ModeId } from "@mains/contracts/modes";
 import { Text } from "@/components/ui";
 import { Chat } from "@/components/ui/icons";
@@ -55,7 +56,7 @@ const EMPTY_TURNS: RunTurn[] = [];
 const runVariant = (run: Pick<Run, "providerId">, fallback: ProviderVariant) =>
   getProviderVariantById(run.providerId)?.variant ?? fallback;
 
-/** Read-only transcript for a synced conversation in the shared chat layout. */
+/** Read-only transcript for a synced conversation or a retired provider. */
 export function ReplicaWorkspaceView({
   initialRun,
   workspace,
@@ -70,6 +71,7 @@ export function ReplicaWorkspaceView({
   variant: ProviderVariant;
 }) {
   const dispatch = useAppDispatch();
+  const historyOnly = providerId === LEGACY_COPILOT_PROVIDER_ID;
   const backendId = useAppSelector(
     (state) => state.backends.activeBackendId ?? "local",
   );
@@ -93,8 +95,9 @@ export function ReplicaWorkspaceView({
       { skip: !workspaceId || !!routeRunId },
     );
   const workspaceRuns = useMemo(() => listedRuns.filter((run) =>
-    run.isReplica && run.mode === mode && run.providerId === providerId && run.ownerBackendId === workspace?.ownerBackendId),
-  [listedRuns, mode, providerId, workspace?.ownerBackendId]);
+    run.mode === mode && run.providerId === providerId &&
+    (run.isReplica ? run.ownerBackendId === workspace?.ownerBackendId : historyOnly && !workspace?.isReplica)),
+  [listedRuns, mode, providerId, historyOnly, workspace?.isReplica, workspace?.ownerBackendId]);
   const requested =
     routeRunId ??
     (workspaceRuns.some((run) => run.id === pendingRunId)
@@ -107,12 +110,12 @@ export function ReplicaWorkspaceView({
     skip: !requested,
   });
   const run =
-    (freshRun?.isReplica && freshRun.mode === mode && freshRun.providerId === providerId ? freshRun : undefined) ??
+    (freshRun && (historyOnly || freshRun.isReplica) && freshRun.mode === mode && freshRun.providerId === providerId ? freshRun : undefined) ??
     (initialRun?.id === requested
       ? initialRun
       : workspaceRuns.find((row) => row.id === requested));
   const activeRunId = run?.id;
-  const { status, run: hydration } = useBridgeRun(activeRunId, true);
+  const { status, run: hydration } = useBridgeRun(activeRunId, !!run?.isReplica);
   const owner = bridgeBackend(
     status,
     run?.ownerBackendId ?? workspace?.ownerBackendId,
@@ -171,8 +174,10 @@ export function ReplicaWorkspaceView({
     [turns],
   );
   const context = useMemo(
-    () => ({ label: owner.label, online: owner.online, runId: activeRunId }),
-    [owner.label, owner.online, activeRunId],
+    () => historyOnly && !run?.isReplica
+      ? { label: "Copilot history", online: false, runId: activeRunId }
+      : { label: owner.label, online: owner.online, runId: activeRunId },
+    [historyOnly, run?.isReplica, owner.label, owner.online, activeRunId],
   );
   return (
     <ReplicaViewContext.Provider value={context}>
@@ -211,7 +216,7 @@ export function ReplicaWorkspaceView({
                     ? "Loading conversations…"
                     : `No conversations in ${workspace?.name ?? "this workspace"}`}
                 </Text>
-                {!loadingList && (
+                {!loadingList && !historyOnly && (
                   <>
                     <Text
                       size="xs"
@@ -232,7 +237,12 @@ export function ReplicaWorkspaceView({
               </div>
             )}
           </div>
-          {visibleRun && (
+          {historyOnly && (
+            <div className="px-4 py-3 text-center text-xs text-primary-500">
+              Copilot history is read-only. Select another space to start a new chat.
+            </div>
+          )}
+          {visibleRun && !historyOnly && (
             <div className="content-inset">
               <div className={CONTENT_COLUMN_GUTTER}>
                 {isReplicaLive(visibleRun, owner) && (

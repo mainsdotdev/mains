@@ -50,7 +50,6 @@
     "electron",
     "ai",
     "developer-tools",
-    "github-copilot",
     "claude",
     "workspace",
     "sqlite",
@@ -128,8 +127,6 @@
     "@dnd-kit/modifiers": "^9.0.0",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
-    "@github/copilot": "1.0.112",
-    "@github/copilot-sdk": "1.0.34",
     "@hpcc-js/wasm-zstd": "1.19.1",
     "@linear/sdk": "^94.0.0",
     "@modelcontextprotocol/client": "^2.5.0",
@@ -191,7 +188,6 @@
     "tmp": "^0.2.7",
     "@tootallnate/once": "^2.0.1",
     "@xmldom/xmldom": "^0.9.12",
-    "@github/copilot": "$@github/copilot",
     "@typescript-eslint/typescript-estree": {
       "brace-expansion": "^5.0.12"
     },

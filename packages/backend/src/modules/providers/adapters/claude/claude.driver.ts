@@ -14,7 +14,7 @@ import { pickRunSettingConfig } from "@mains/contracts/run-settings";
 // spawns the Claude Code CLI subprocess and exposes an AsyncGenerator
 // (SDKQuery) that streams messages.
 //
-// Differences from cursor/copilot drivers (worth noting because they shape
+// Differences from the Cursor driver (worth noting because they shape
 // the Driver interface usage):
 //
 //   - SessionId is assigned by the driver, not read out of the stream: a new
@@ -1291,8 +1291,7 @@ export function createClaudePermissionBridge({
     // renderer even in bypass mode.
     // The `mcp__` shortcut is the pre-approval an MCP server earns by being
     // configured at all — but only while the run is on the default toolset.
-    // Under a replacement allowlist it falls through to the approval dialog,
-    // matching the copilot driver's pre-tool hook.
+    // Under a replacement allowlist it falls through to the approval dialog.
     // While the session plans, nothing waves a file change through: the SDK
     // (>= 0.3.269) asks here about plan-mode writes even under
     // allowDangerouslySkipPermissions, and the plan is not approved yet.
@@ -2800,8 +2799,7 @@ export function mapSDKMessage(
         // Only a rejection earns a transcript line. `allowed_warning` fires on
         // every turn once you are anywhere near the limit, so it landed twice
         // per message in warn styling to say something you cannot act on
-        // mid-run. A percentage belongs in ambient UI — where Codex and Copilot
-        // already show it — not in the middle of a conversation.
+        // mid-run. Show usage percentages in the ambient UI, as Codex does.
         if (rl.status === "rejected") {
           // Remembered so the turn's own `rate_limit` error does not repeat what
           // this line already said with the scope and the reset time attached.

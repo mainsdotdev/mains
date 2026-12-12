@@ -955,9 +955,9 @@ describe("browser annotation submission", () => {
 
 describe("workspace additional directory payload", () => {
   it.each([
-    ["copilot_cli", false],
+    ["opencode", false],
     ["cursor", false],
-    ["copilot_cli", true],
+    ["opencode", true],
     ["cursor", true],
   ] as const)("omits directory grants for a new %s prompt (auto=%s)", async (providerId, auto) => {
     mocks.mode = "developer";
@@ -976,9 +976,9 @@ describe("workspace additional directory payload", () => {
   });
 
   it.each([
-    ["copilot_cli", false],
+    ["opencode", false],
     ["cursor", false],
-    ["copilot_cli", true],
+    ["opencode", true],
     ["cursor", true],
   ] as const)("omits directory grants for a %s follow-up (auto=%s)", async (providerId, auto) => {
     mocks.mode = "developer";

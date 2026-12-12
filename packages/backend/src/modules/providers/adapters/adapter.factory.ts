@@ -11,7 +11,6 @@ import { providerAccountCacheKey, providerCatalogConfigKey } from "../../../../s
 import type {
   WorkRunAdapter,
   AdapterConfig,
-  CopilotAdapterConfig,
   ClaudeCodeAdapterConfig,
   CodexAdapterConfig,
   CursorAdapterConfig,
@@ -31,7 +30,6 @@ import type {
 } from "../../../../shared/adapter.types";
 import { createClaudeDriver } from "./claude/claude.driver";
 import { createCodexDriver } from "./codex/codex.driver";
-import { createCopilotDriver } from "./copilot/copilot.driver";
 import { createCursorDriver } from "./cursor/cursor.driver";
 import { createAntigravityDriver } from "./antigravity/antigravity.driver";
 import { createOpenCodeDriver } from "./opencode/opencode.driver";
@@ -77,12 +75,6 @@ function refreshAdapterConfig(adapter: WorkRunAdapter, config: AdapterConfig): v
  */
 function buildAdapterConfig(provider: ProviderResponse): AdapterConfig {
   switch (provider.id) {
-    case PROVIDER_IDS.copilot:
-      return {
-        ...(provider.config as CopilotAdapterConfig | null),
-        defaultModel: provider.defaultModel ?? undefined,
-      } satisfies CopilotAdapterConfig;
-
     case PROVIDER_IDS.claude:
       return {
         ...(provider.config as ClaudeCodeAdapterConfig | null),
@@ -203,12 +195,6 @@ export function createWorkAdapter(provider: ProviderResponse): WorkRunAdapter {
   let adapter: WorkRunAdapter;
 
   switch (provider.id) {
-    case PROVIDER_IDS.copilot:
-      adapter = createWorkRunAdapter(
-        createCopilotDriver(config as CopilotAdapterConfig),
-      );
-      break;
-
     case PROVIDER_IDS.claude:
       adapter = createWorkRunAdapter(
         createClaudeDriver(config as ClaudeCodeAdapterConfig),

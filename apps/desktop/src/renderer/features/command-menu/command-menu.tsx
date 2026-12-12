@@ -11,7 +11,7 @@ import { useNavigate } from "react-router-dom";
 import { Command } from "cmdk";
 import fuzzysort from "fuzzysort";
 import type { GlobalSearchResult } from "@mains/contracts/search";
-import { isProviderId } from "@mains/contracts/provider-ids";
+import { isStoredProviderId, LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
 import { providerModes } from "@mains/contracts/modes";
 import {
   Chat,
@@ -383,8 +383,9 @@ export function CommandMenu() {
   }, [activeSpace, bottomTerminal.isOpen, bottomTerminal.toggle, darkMode, mode, navigate, runAndClose, switchMode, toggleDarkMode]);
 
   const quickActions = useMemo<MenuItemModel[]>(() => {
-    const items: MenuItemModel[] = [
-      {
+    const items: MenuItemModel[] = [];
+    if (activeSpace?.providerId !== LEGACY_COPILOT_PROVIDER_ID) {
+      items.push({
         id: "quick:new-chat",
         title: "New chat",
         subtitle: MODE_CONFIGS[mode].label,
@@ -392,8 +393,8 @@ export function CommandMenu() {
         icon: Chat,
         iconTone: "blue",
         onSelect: runAndClose(newChat),
-      },
-    ];
+      });
+    }
 
     if (mode === "developer") {
       if (nativeDialogs) {
@@ -443,7 +444,7 @@ export function CommandMenu() {
     }
 
     return items;
-  }, [mode, nativeDialogs, newChat, runAndClose]);
+  }, [activeSpace, mode, nativeDialogs, newChat, runAndClose]);
 
   const settingsItems = useMemo<MenuItemModel[]>(
     () =>
@@ -595,7 +596,7 @@ export function CommandMenu() {
 
   const recentItems = useMemo<MenuItemModel[]>(() => {
     return recentRuns
-      .filter((run) => isProviderId(run.providerId))
+      .filter((run) => isStoredProviderId(run.providerId))
       .slice(0, 8)
       .map<MenuItemModel>((run) => ({
         id: `recent:run:${run.id}`,
@@ -621,7 +622,7 @@ export function CommandMenu() {
             runId: run.id,
             collectionId: run.collectionId,
             spaceId: run.spaceId,
-            providerId: isProviderId(run.providerId) ? run.providerId : null,
+            providerId: isStoredProviderId(run.providerId) ? run.providerId : null,
             mode: run.mode,
             path: null,
           }),

@@ -406,7 +406,7 @@ export default function AppearanceSettings() {
 
   const providers = spaces.flatMap((space) => {
     const descriptor = getProviderVariantById(space.providerId);
-    return descriptor ? [descriptor] : [];
+    return descriptor && descriptor.variant !== "history" ? [descriptor] : [];
   });
   // A provider whose space was hidden since drops back to the default scope.
   const provider = providers.find((p) => p.providerId === scope) ?? null;

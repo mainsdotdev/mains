@@ -65,7 +65,6 @@ struct ConsentView: View {
     @ScaledMetric(relativeTo: .body) private var buttonHeight: CGFloat = 50
     private var recipient: String {
         switch context.providerID {
-        case "copilot_cli": "GitHub Copilot"
         case "cursor": "Cursor"
         case "opencode": "the model provider selected in OpenCode"
         case "antigravity": "Google Antigravity"
@@ -76,7 +75,6 @@ struct ConsentView: View {
         switch context.providerID {
         case "codex": "OpenAI processes the data through Codex."
         case "claude_code": "Anthropic processes the data through Claude Code."
-        case "copilot_cli": "GitHub processes the data through Copilot and may route it to the model provider selected by Copilot."
         case "cursor": "Anysphere processes the data through Cursor and may route it to the model provider selected by Cursor."
         case "antigravity": "Antigravity sends prompts to Google and may route them to the selected partner model."
         case "opencode": "OpenCode runs locally and sends prompts to the model provider you signed in with, such as Anthropic, OpenAI, or OpenCode Zen."

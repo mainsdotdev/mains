@@ -1,3 +1,4 @@
+import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
 import type {
   CreatePulseInput,
   Pulse,
@@ -52,21 +53,22 @@ export const EMPTY_PULSE_FORM: PulseFormState = {
 };
 
 export function pulseToForm(pulse: Pulse): PulseFormState {
+  const retired = pulse.providerId === LEGACY_COPILOT_PROVIDER_ID;
   return {
     title: pulse.title,
     prompt: pulse.prompt,
     mode: pulse.mode,
     workspaceId: pulse.workspaceId ?? "",
     collectionId: pulse.collectionId ?? "",
-    providerId: pulse.providerId,
-    model: pulse.model,
+    providerId: retired ? "" : pulse.providerId,
+    model: retired ? "" : pulse.model,
     frequency: pulse.frequency,
     hour: pulse.hour,
     minute: pulse.minute,
     dayOfWeek: pulse.dayOfWeek,
     scheduleEnabled: pulse.scheduleEnabled !== false,
-    thinkingMode: pulse.thinkingMode,
-    effortLevel: pulse.effortLevel ?? "",
+    thinkingMode: !retired && pulse.thinkingMode,
+    effortLevel: retired ? "" : pulse.effortLevel ?? "",
   };
 }
 
@@ -117,7 +119,7 @@ export function isPulseFormValid(form: PulseFormState): boolean {
     form.title.trim().length > 0 &&
     form.prompt.trim().length > 0 &&
     (form.mode !== "developer" || !!form.workspaceId) &&
-    !!form.providerId &&
+    !!form.providerId && form.providerId !== LEGACY_COPILOT_PROVIDER_ID &&
     !!form.model
   );
 }

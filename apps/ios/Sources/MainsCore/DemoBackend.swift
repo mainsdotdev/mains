@@ -245,6 +245,11 @@ final class DemoBackend {
     private func answer(_ channel: String, args: [JSONValue]) throws -> JSONValue {
         let first = args.first ?? .null
         let runID = first["runId"].string ?? first.string ?? ""
+        if channel.hasPrefix("runs:"), mutationChannels.contains(channel), channel != "runs:inputStatus",
+           let provider = runs.first(where: { $0["id"]?.string == (first["sourceRunId"].string ?? runID) })?["providerId"]?.string,
+           Provider.isRetired(provider) {
+            throw MainsError.server("This conversation is read-only.")
+        }
         switch channel {
         case "runs:rename", "runs:setPinned":
             guard let index = runs.firstIndex(where: { $0["id"]?.string == runID }),
@@ -918,7 +923,7 @@ final class DemoBackend {
             push("runs:ephemeralEvent", ["runId": .string(runID), "event": .object([
                 "type": .string("artifact"), "kind": .string(provider == "claude_code" ? "report" : "thinking"),
                 "streamId": .string("demo-thinking-" + replay.streamID), "content": .string(replay.count == 0 ? text : ""),
-                "metadata": .object(["source": .string(provider == "copilot_cli" ? "assistant.reasoning_delta" : "agent_thinking_streaming")]),
+                "metadata": .object(["source": .string("agent_thinking_streaming")]),
             ])])
             if replay.count == 0 { replay.count = 1 }
             else { replay.count = 0; replay.index += 1; replay.streamID = UUID().uuidString }

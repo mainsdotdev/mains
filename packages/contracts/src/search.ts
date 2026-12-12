@@ -1,5 +1,5 @@
 import type { ModeId } from "./modes";
-import type { ProviderId } from "./provider-ids";
+import type { StoredProviderId } from "./provider-ids";
 import type { RunHistoryCursor } from "./runs";
 
 /** Paired-device search excludes document bodies, paths and provider settings. */
@@ -55,7 +55,7 @@ export interface GlobalSearchResult {
   runId: string | null;
   collectionId: string | null;
   spaceId: string | null;
-  providerId: ProviderId | null;
+  providerId: StoredProviderId | null;
   mode: ModeId | null;
   path: string | null;
 }

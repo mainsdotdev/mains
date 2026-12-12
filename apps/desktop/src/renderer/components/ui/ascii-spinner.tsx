@@ -20,7 +20,7 @@ export type AsciiSpinnerKind = "square" | "download" | "generate" | "circle";
 
 const VARIANT_COLOR: Record<AsciiSpinnerVariant, string> = {
   claude: "text-claude",
-  copilot: "text-copilot",
+  history: "text-copilot",
   codex: "text-codex",
   cursor: "text-cursor",
   opencode: "text-opencode",

@@ -1,4 +1,4 @@
-import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import { LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import type { UsageTotals } from "./stats.dto";
 import type { ActivityRow } from "./stats.repo";
 
@@ -65,7 +65,7 @@ export function turnUsage(row: ActivityRow, entries = readModelEntries(row)): Us
   const write = measured(row.cacheWriteTokens) ?? sumReported(entries, "cacheCreationInputTokens");
   // Copilot cost fields are not USD. Codex per-model costUSD is a placeholder.
   // Only Claude's model breakdown supplies a USD estimate.
-  const cost = row.providerId === PROVIDER_IDS.copilot ? null
+  const cost = row.providerId === LEGACY_COPILOT_PROVIDER_ID ? null
     : measured(row.costMicros) !== null ? row.costMicros! / 1_000_000
     : row.providerId === PROVIDER_IDS.claude ? sumReported(entries, "costUSD") : null;
   return normalizeUsage(row.providerId, input, output, read, write, cost, measured(row.elapsedMs));

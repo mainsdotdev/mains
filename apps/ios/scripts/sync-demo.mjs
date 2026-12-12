@@ -28,7 +28,6 @@ seed.models = {
     model('fable', 'Fable 5.2', 'For your toughest challenges.', ['low','medium','high','xhigh','max']),
     model('haiku', 'Haiku 5.5', 'Fast answers for simpler tasks.'),
   ],
-  copilot_cli: [model('auto', 'Auto', 'Let Copilot choose a model.', undefined, true)],
   cursor: [
     model('default', 'Auto', 'Let Cursor choose a model.', undefined, true),
     model('claude-opus-4-8', 'Claude Opus 4.8', 'For complex coding tasks.', ['','high']),
@@ -39,11 +38,14 @@ seed.models = {
     model('demo/gpt-6.1-sol', 'GPT 6.1 Sol', 'For coding and everyday work.', ['low','medium','high','xhigh','max']),
   ],
 };
+// Keep historical conversations in the demo, without offering a retired provider.
+seed.spaces = seed.spaces.filter(space => space.providerId !== 'copilot_cli');
+seed.providers = seed.providers.filter(provider => provider.id !== 'copilot_cli');
 seed.spaces.push({ id:'opencode', name:'OpenCode', slug:'opencode', icon:'icon:opencode', providerId:'opencode', mode:'developer', sortOrder:4, isArchived:false });
 seed.providers.push({ id:'opencode', displayName:'OpenCode', isEnabled:true, config:{ agent:'build', effortLevel:'medium' } });
 for (const space of seed.spaces) space.model = seed.models[space.providerId][0].id;
 for (const run of seed.runs) {
-  run.model = seed.models[run.providerId][0].id;
+  run.model = run.providerId === 'copilot_cli' ? 'auto' : seed.models[run.providerId][0].id;
   if (run.configSnapshot?.conversationSettings) run.configSnapshot.conversationSettings.model = run.model;
   for (const turn of seed.turns[run.id] ?? []) turn.model = run.model;
 }

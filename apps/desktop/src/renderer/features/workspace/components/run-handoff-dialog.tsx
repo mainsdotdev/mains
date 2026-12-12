@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { nanoid } from "nanoid";
+import { isProviderId } from "@mains/contracts/provider-ids";
 import {
   RUN_HANDOFF_AGENT_UNAVAILABLE, RUN_HANDOFF_MESSAGE_LIMIT, RUN_HANDOFF_MODEL_UNAVAILABLE, RUN_HANDOFF_STALE,
   type RunHandoffPreview, type StartRunHandoffPayload,
@@ -48,7 +49,10 @@ export function RunHandoffDialog({ sourceRunId, onClose }: { sourceRunId: string
     const owned = () => active && mounted.current && getTransport() === transport;
     void appApi.runs.previewHandoff(sourceRunId).then((result) => {
       if (!owned()) return;
-      if (result.success) setPreview(result.data);
+      if (result.success) setPreview({
+        ...result.data,
+        targets: result.data.targets.filter(({ providerId }) => isProviderId(providerId)),
+      });
       else setPreviewError(result.error);
     }).catch((error: unknown) => {
       if (owned()) setPreviewError(extractErrorMessage(error, "Could not load available agents"));

@@ -36,7 +36,7 @@ body:
       label: Area
       description: Which part of the app does this relate to?
       options:
-        - AI Agents (Copilot / Claude / Codex / Cursor)
+        - AI Agents (Claude / Codex / Cursor / OpenCode / Antigravity)
         - Workspaces & Projects
         - Integrations (GitHub, Linear, Jira, etc.)
         - Terminal / File Explorer

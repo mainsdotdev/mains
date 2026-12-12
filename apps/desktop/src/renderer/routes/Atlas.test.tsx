@@ -129,7 +129,7 @@ describe("Atlas page tabs", () => {
     expect(screen.getByTestId("home-mode").textContent).toBe(mode);
     expect(mocks.spaceMode).toBe(mode);
   });
-  it.each(["copilot", "cursor"] as const)("blocks direct Page URLs for %s before mounting Atlas data and tabs", (provider) => {
+  it.each(["opencode", "cursor"] as const)("blocks direct Page URLs for %s before mounting Atlas data and tabs", (provider) => {
     mocks.providerVariant = provider;
     setup();
     expect(screen.getByText("Atlas isn't available for this agent yet.")).toBeTruthy();
