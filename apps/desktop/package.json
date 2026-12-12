@@ -128,7 +128,7 @@
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "@hpcc-js/wasm-zstd": "1.19.1",
-    "@linear/sdk": "^94.0.0",
+    "@linear/sdk": "^104.2.0",
     "@modelcontextprotocol/client": "^2.5.0",
     "@modelcontextprotocol/core": "^2.5.0",
     "@modelcontextprotocol/ext-apps": "^2.0.4",

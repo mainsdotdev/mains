@@ -204,6 +204,14 @@ const pty = require("node-pty");
   });
   console.log("Packaged PTY spawn and output passed");
 
+  // The server bundle requires the ESM-only Linear SDK from CommonJS.
+  const { LinearClient } = require("@linear/sdk");
+  const linear = new LinearClient({ apiKey: "offline-package-probe" });
+  if (typeof linear.teams !== "function" || typeof linear.client.request !== "function") {
+    throw new Error("Packaged Linear SDK is missing the team or GraphQL client");
+  }
+  console.log("Packaged Linear SDK loaded from CommonJS");
+
   const claude = await import("@anthropic-ai/claude-agent-sdk");
   if (typeof claude.query !== "function") throw new Error("Claude SDK did not load");
   const claudeEntry = require.resolve("@anthropic-ai/claude-agent-sdk");
