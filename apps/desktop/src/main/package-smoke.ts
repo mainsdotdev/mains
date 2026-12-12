@@ -80,6 +80,20 @@ export async function runPackageSmoke(window: BrowserWindow): Promise<void> {
   assert.equal(renderer.os, process.platform, "Packaged preload OS is missing");
   assert(renderer.hasTransport && renderer.mounted, "Packaged renderer failed to mount");
 
+  // Exercise BlockNote's lazy DOM import from inside the packaged app.
+  const page = await window.webContents.executeJavaScript(String.raw`
+    (async () => {
+      const account = await window.api.account.get();
+      if (!account.success) throw new Error(account.error);
+      return window.api.atlas.createPage({
+        accountId: account.data.id, title: "Atlas smoke", markdown: "# Başlık\n\n**Merhaba**",
+      });
+    })()
+  `);
+  assert(page.success, page.error);
+  assert.equal(page.data.revision.blocks[0].type, "heading");
+  assert.match(page.data.revision.markdown, /\*\*Merhaba\*\*/);
+
   if (process.platform === "win32") {
     const appearance = {
       light: { translucent: false, backgroundColor: "#f7f7f6" },

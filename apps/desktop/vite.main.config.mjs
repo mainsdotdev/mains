@@ -119,6 +119,7 @@ export default defineConfig(({ command }) => {
         'vscode-jsonrpc',
         'zod',
         '@blocknote/server-util',
+        '@blocknote/server-util/dom',
       ],
     },
   },

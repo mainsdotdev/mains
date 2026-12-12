@@ -3,7 +3,12 @@ import type { PartialBlock } from "@blocknote/core";
 const MAX_PAGE_BYTES = 2 * 1024 * 1024;
 let editorPromise: Promise<import("@blocknote/server-util").ServerBlockNoteEditor> | null = null;
 function serverEditor() {
-  editorPromise ??= import("@blocknote/server-util").then(({ ServerBlockNoteEditor }) => ServerBlockNoteEditor.create());
+  editorPromise ??= Promise.all([
+    import("@blocknote/server-util"),
+    import("@blocknote/server-util/dom"),
+  ]).then(([{ ServerBlockNoteEditor }, { getDocument }]) =>
+    ServerBlockNoteEditor.create({}, getDocument()),
+  );
   return editorPromise;
 }
 /** JSON is canonical; Markdown is an interoperability projection. */

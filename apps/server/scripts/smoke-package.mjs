@@ -73,7 +73,7 @@ async function waitForFile(filePath) {
   throw new Error(`Timed out waiting for ${filePath}`);
 }
 
-function describeBackend(port) {
+function invokeBackend(port, channel, args = []) {
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(`ws://127.0.0.1:${port}`, [
       "mains.v1",
@@ -81,15 +81,15 @@ function describeBackend(port) {
     ]);
     const timer = setTimeout(() => {
       socket.terminate();
-      reject(new Error("Timed out waiting for backend:describe"));
+      reject(new Error(`Timed out waiting for ${channel}`));
     }, 10_000);
     socket.once("open", () => {
       socket.send(
         JSON.stringify({
           kind: "invoke",
           id: 1,
-          channel: "backend:describe",
-          args: [],
+          channel,
+          args,
         }),
       );
     });
@@ -347,11 +347,22 @@ try {
 
   const port = await waitForReady(child);
   await waitForFile(path.join(dataDir, "server-state.json"));
-  const response = await describeBackend(port);
+  const response = await invokeBackend(port, "backend:describe");
   if (!response?.success || response.data?.appVersion !== packageJson.version) {
     throw new Error(
       `Unexpected backend descriptor: ${JSON.stringify(response, null, 2)}`,
     );
+  }
+
+  // Load the converter through the installed server's real Atlas handlers.
+  const account = await invokeBackend(port, "account:get");
+  if (!account?.success) throw new Error(`Could not load account: ${account?.error}`);
+  const atlasPage = await invokeBackend(port, "atlas:createPage", [{
+    accountId: account.data.id, title: "Atlas smoke", markdown: "# Başlık\n\n**Merhaba**",
+  }]);
+  if (!atlasPage?.success || atlasPage.data.revision.blocks[0]?.type !== "heading" ||
+      !atlasPage.data.revision.markdown.includes("**Merhaba**")) {
+    throw new Error(`Packaged Atlas conversion failed: ${JSON.stringify(atlasPage)}`);
   }
 
   const page = await fetch(`http://127.0.0.1:${port}/`);
@@ -475,7 +486,7 @@ try {
   }
 
   console.log(
-    `Packaged server smoke test passed (${response.data.appVersion}, protocol ${response.data.protocolVersion}, pairing + browser login + ownership lock)`,
+    `Packaged server smoke test passed (${response.data.appVersion}, protocol ${response.data.protocolVersion}, Atlas + pairing + browser login + ownership lock)`,
   );
 } finally {
   if (child) await stopChild(child);
