@@ -835,6 +835,16 @@ export const runContext = sqliteTable(
    RUN ARTIFACTS (patches, logs, files, reports)
 ------------------------------ */
 
+// SQLite matches expression indexes by syntax. Use these same expressions in
+// single-table history queries. A recording can be saved long after speech began.
+// Drizzle Kit splits SQLite index expressions on commas, so use the JSON operators.
+export const artifactHistoryTime = sql<number>`CASE
+  WHEN json_valid(metadata) AND (metadata ->> '$.voice') = 1
+    AND CASE json_type(metadata -> '$.voiceStartedAt') WHEN 'integer' THEN 1 WHEN 'real' THEN 1 ELSE 0 END
+  THEN CAST(metadata ->> '$.voiceStartedAt' AS INTEGER)
+  ELSE created_at * 1000 END`;
+export const toolHistoryTime = sql<number>`created_at * 1000`;
+
 export const runArtifacts = sqliteTable(
   "run_artifacts",
   {
@@ -877,6 +887,7 @@ export const runArtifacts = sqliteTable(
   },
   (t) => [
     index("idx_run_artifacts_run").on(t.runId),
+    index("idx_run_artifacts_history").on(t.runId, artifactHistoryTime),
     index("idx_run_artifacts_kind").on(t.kind),
     index("idx_run_artifacts_path").on(t.path),
     index("idx_run_artifacts_entity").on(t.entityId),
@@ -1105,6 +1116,7 @@ export const toolCalls = sqliteTable(
   (t) => [
     index("idx_tool_calls_account_created").on(t.accountId, t.createdAt),
     index("idx_tool_calls_run").on(t.runId),
+    index("idx_tool_calls_history").on(t.runId, toolHistoryTime),
     index("idx_tool_calls_provider").on(t.providerId),
     index("idx_tool_calls_status").on(t.status),
 

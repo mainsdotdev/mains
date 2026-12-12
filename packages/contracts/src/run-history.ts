@@ -12,6 +12,13 @@ export function historyEndAfter(cursor: RunHistoryCursor): RunHistoryCursor {
   return { ...cursor, id: cursor.id + 1 };
 }
 
+/** Only tail reads can discard older prompt keys before seeking the window. */
+export function historyAnchorLimit(request: ReadRunHistoryPayload): number | undefined {
+  if (!request.direction || request.direction === "latest") return PAGE_TURNS;
+  if (request.direction === "refresh" && !request.end) return WINDOW_TURNS;
+  return undefined;
+}
+
 /** Select complete prompt blocks. Only lightweight keys are examined here. */
 export function historyWindow(anchors: RunHistoryCursor[], request: ReadRunHistoryPayload) {
   const seek = (cursor: RunHistoryCursor) => {

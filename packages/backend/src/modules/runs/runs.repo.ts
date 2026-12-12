@@ -6,7 +6,7 @@ import { getDb } from "../../db/client";
 import { safeJsonParse } from "../../db/utils";
 import type { ReadRunHistoryContentPayload, ReadRunHistoryPayload, RunHistoryContentPage, RunHistoryCursor } from "@mains/contracts/runs";
 import type { ChatSection, ChatSectionChatsPage, ChatSectionChatsQuery, ChatSectionCursor, ChatSectionIdentity, SetChatSectionInput } from "@mains/contracts/chat-sections";
-import { historyEndAfter } from "@mains/contracts/run-history";
+import { historyAnchorLimit, historyEndAfter } from "@mains/contracts/run-history";
 import { historyEntryTurn } from "@mains/contracts/run-progress";
 import { readAsyncQuestions, type AsyncQuestionAnswer } from "@mains/contracts/async-questions";
 import { PLAN_TOOL_NAMES } from "@mains/contracts/plan-decision";
@@ -14,6 +14,8 @@ import { historyWindow, compareHistoryCursors as compareCursor, mobileHistoryLim
 import { forkHistory, type ForkHistory } from "./run-fork";
 import type { SQLWrapper, SQL } from "drizzle-orm";
 import {
+  artifactHistoryTime,
+  toolHistoryTime,
   chatSections,
   runs,
   runContext,
@@ -147,17 +149,16 @@ export const runsRepo = {
     return db.transaction(() => {
       if (request.profile === "mobile") return findMobileHistoryPage(db, request);
       // Read only chronological keys for navigation, never historical bodies.
-      const timeline = sql`SELECT ${artifactHistoryTime} AS timestamp, 'artifact' AS source, id FROM run_artifacts WHERE run_id = ${request.runId}
-        UNION ALL SELECT created_at * 1000 AS timestamp, 'tool' AS source, id FROM tool_calls WHERE run_id = ${request.runId}`;
+      const timeline = historyTimeline(request.runId);
       const first = db.get<RunHistoryCursor>(sql`SELECT * FROM (${timeline}) ORDER BY timestamp, source, id LIMIT 1`);
       const last = db.get<RunHistoryCursor>(sql`SELECT * FROM (${timeline}) ORDER BY timestamp DESC, source DESC, id DESC LIMIT 1`);
-      const anchors = db.all<RunHistoryCursor>(sql`SELECT ${artifactHistoryTime} AS timestamp, 'artifact' AS source, id
-        FROM run_artifacts WHERE run_id = ${request.runId} AND kind = 'user-prompt' ORDER BY timestamp, id`);
-      if (first && (!anchors[0] || compareCursor(first, anchors[0]) < 0)) anchors.unshift(first);
-      const range = historyWindow(anchors, request);
+      const range = promptWindow(db, request, first);
+      // Preserve the desktop payload's id order without making SQLite sort
+      // full message bodies and tool outputs in a temporary B-tree.
       const artifacts = range.start ? db.select().from(runArtifacts).where(and(eq(runArtifacts.runId, request.runId),
         historyCut(artifactHistoryTime, "artifact", runArtifacts.id, range.start, false),
-        range.end ? historyCut(artifactHistoryTime, "artifact", runArtifacts.id, range.end, true) : undefined)).all() : [];
+        range.end ? historyCut(artifactHistoryTime, "artifact", runArtifacts.id, range.end, true) : undefined))
+        .all().sort((a, b) => a.id - b.id) : [];
       const calls = range.start ? db.select({ ...getTableColumns(toolCalls),
         ...(request.deferToolOutput ? { output: sql<string | null>`CASE
           WHEN lower(${toolCalls.toolName}) IN ('read', 'bash', 'shell')
@@ -167,8 +168,9 @@ export const runsRepo = {
           THEN json_object('type', 'mains/deferred-tool-output', 'chars', length(${toolCalls.output}),
             'preview', substr(${toolCalls.output}, 1, 2000)) ELSE ${toolCalls.output} END` } : {}),
       }).from(toolCalls).where(and(eq(toolCalls.runId, request.runId),
-        historyCut(sql`${toolCalls.createdAt} * 1000`, "tool", toolCalls.id, range.start, false),
-        range.end ? historyCut(sql`${toolCalls.createdAt} * 1000`, "tool", toolCalls.id, range.end, true) : undefined)).all() : [];
+        historyCut(toolHistoryTime, "tool", toolCalls.id, range.start, false),
+        range.end ? historyCut(toolHistoryTime, "tool", toolCalls.id, range.end, true) : undefined))
+        .all().sort((a, b) => a.id - b.id) : [];
       return {
         artifacts: artifacts.map(mapArtifactRowToResponse),
         toolCalls: calls.map(mapToolCallRowToResponse),
@@ -1186,12 +1188,19 @@ export const runsRepo = {
 // ─────────────────────────────────────────────────────────────
 // Helpers
 // ─────────────────────────────────────────────────────────────
-// Voice transcripts retain the time speech began, rather than finalization.
-const artifactHistoryTime = sql<number>`CASE WHEN json_valid(${runArtifacts.metadata})
-  AND json_extract(${runArtifacts.metadata}, '$.voice') = 1
-  AND json_type(${runArtifacts.metadata}, '$.voiceStartedAt') IN ('integer', 'real')
-  THEN CAST(json_extract(${runArtifacts.metadata}, '$.voiceStartedAt') AS INTEGER)
-  ELSE ${runArtifacts.createdAt} * 1000 END`;
+function historyTimeline(runId: string) {
+  return sql`SELECT ${artifactHistoryTime} AS timestamp, 'artifact' AS source, id FROM run_artifacts WHERE run_id = ${runId}
+    UNION ALL SELECT ${toolHistoryTime} AS timestamp, 'tool' AS source, id FROM tool_calls WHERE run_id = ${runId}`;
+}
+
+function promptWindow(db: ReturnType<typeof getDb>, request: ReadRunHistoryPayload, first?: RunHistoryCursor, filter?: SQL) {
+  const limit = historyAnchorLimit(request);
+  const anchors = db.all<RunHistoryCursor>(sql`SELECT ${artifactHistoryTime} AS timestamp, 'artifact' AS source, id
+    FROM run_artifacts WHERE run_id = ${request.runId} AND kind = 'user-prompt' ${filter ? sql`AND ${filter}` : sql``}
+    ORDER BY timestamp DESC, id DESC ${limit ? sql`LIMIT ${limit}` : sql``}`).reverse();
+  if (first && (!anchors[0] || compareCursor(first, anchors[0]) < 0)) anchors.unshift(first);
+  return historyWindow(anchors, request);
+}
 
 const planTool = inArray(sql`lower(replace(replace(replace(${toolCalls.toolName}, ' ', ''), '_', ''), '-', ''))`, PLAN_TOOL_NAMES);
 const planBody = sql`CASE WHEN json_valid(${toolCalls.input}) THEN
@@ -1240,8 +1249,7 @@ function mobileMetadata(column: SQLWrapper, kind?: SQLWrapper): SQL<string | nul
 /** A prompt can contain unbounded tools: phone navigation uses chronological rows. */
 function findMobileHistoryPage(db: ReturnType<typeof getDb>, request: ReadRunHistoryPayload): RunHistoryPage {
   const limits = mobileHistoryLimits(request);
-  const allKeys = sql`SELECT ${artifactHistoryTime} AS timestamp, 'artifact' AS source, id FROM run_artifacts WHERE run_id = ${request.runId}
-    UNION ALL SELECT created_at * 1000 AS timestamp, 'tool' AS source, id FROM tool_calls WHERE run_id = ${request.runId}`;
+  const allKeys = historyTimeline(request.runId);
   const timeline = request.range ? sql`SELECT * FROM (${allKeys}) WHERE ${mobileKeyCut(request.range.start, false)} AND ${mobileKeyCut(request.range.end, true)}` : allKeys;
   const first = db.get<RunHistoryCursor>(sql`SELECT * FROM (${timeline}) ORDER BY timestamp, source, id LIMIT 1`);
   const last = db.get<RunHistoryCursor>(sql`SELECT * FROM (${timeline}) ORDER BY timestamp DESC, source DESC, id DESC LIMIT 1`);
@@ -1321,10 +1329,11 @@ function findMobileHistoryPage(db: ReturnType<typeof getDb>, request: ReadRunHis
 }
 
 function mobileKeyCut(cursor: RunHistoryCursor, before: boolean): SQL {
-  const rank = Number(cursor.source === "tool"), currentRank = sql`CASE source WHEN 'tool' THEN 1 ELSE 0 END`;
+  // The UNION sorts by this same tuple ('artifact' before 'tool').
+  const boundary = sql`(${cursor.timestamp}, ${cursor.source}, ${cursor.id})`;
   return before
-    ? sql`(timestamp < ${cursor.timestamp} OR (timestamp = ${cursor.timestamp} AND (${currentRank} < ${rank} OR (${currentRank} = ${rank} AND id < ${cursor.id}))))`
-    : sql`(timestamp > ${cursor.timestamp} OR (timestamp = ${cursor.timestamp} AND (${currentRank} > ${rank} OR (${currentRank} = ${rank} AND id >= ${cursor.id}))))`;
+    ? sql`(timestamp <= ${cursor.timestamp} AND (timestamp, source, id) < ${boundary})`
+    : sql`(timestamp >= ${cursor.timestamp} AND (timestamp, source, id) >= ${boundary})`;
 }
 
 function mobileActivityArtifact(row: RunArtifactResponse): boolean {
@@ -1347,10 +1356,7 @@ function mobileConversationKeys(db: ReturnType<typeof getDb>, request: ReadRunHi
     AND (kind IN ('user-prompt', 'report', 'result', 'command_result', 'file', 'document', 'image', 'visualization', 'async_questions')
       OR (kind = 'log' AND json_extract(${metadata}, '$.level') = 'error'))`;
   const visible = sql`${foreground} AND ${detail}`;
-  const anchors = db.all<RunHistoryCursor>(sql`SELECT ${artifactHistoryTime} AS timestamp, 'artifact' AS source, id
-    FROM run_artifacts WHERE run_id = ${request.runId} AND kind = 'user-prompt' AND ${foreground} ORDER BY timestamp, id`);
-  if (first && (!anchors[0] || compareCursor(first, anchors[0]) < 0)) anchors.unshift(first);
-  const range = historyWindow(anchors, request);
+  const range = promptWindow(db, request, first, foreground);
   if (!range.start || !last) return { ...range, keys: [], total: 0 };
   const start = range.start;
   const artifactKeys = (from: RunHistoryCursor, to: RunHistoryCursor | null, extra: SQL, limit: number) => db.all<RunHistoryCursor>(sql`
@@ -1362,9 +1368,9 @@ function mobileConversationKeys(db: ReturnType<typeof getDb>, request: ReadRunHi
   const latestPrompt = artifactKeys(start, range.end, sql`kind = 'user-prompt' AND ${foreground}`, 1);
   const messages = artifactKeys(start, range.end, sql`${visible} AND ${dialogue}`, rowLimit);
   const otherVisible = artifactKeys(start, range.end, sql`${visible} AND NOT ${dialogue}`, rowLimit);
-  const toolsInWindow = sql`SELECT created_at * 1000 AS timestamp, 'tool' AS source, id FROM tool_calls
-    WHERE run_id = ${request.runId} AND ${historyCut(sql`created_at * 1000`, "tool", toolCalls.id, start, false)}
-    ${range.end ? sql`AND ${historyCut(sql`created_at * 1000`, "tool", toolCalls.id, range.end, true)}` : sql``}`;
+  const toolsInWindow = sql`SELECT ${toolHistoryTime} AS timestamp, 'tool' AS source, id FROM tool_calls
+    WHERE run_id = ${request.runId} AND ${historyCut(toolHistoryTime, "tool", toolCalls.id, start, false)}
+    ${range.end ? sql`AND ${historyCut(toolHistoryTime, "tool", toolCalls.id, range.end, true)}` : sql``}`;
   const plans = db.all<RunHistoryCursor>(sql`${toolsInWindow} AND ${planTool} AND parent_tool_call_id IS NULL
     AND coalesce(json_extract(CASE WHEN json_valid(${toolCalls.metadata}) THEN ${toolCalls.metadata} ELSE '{}' END, '$.isFromSubagent'), 0) <> 1
     ORDER BY timestamp DESC, id DESC LIMIT 20`);
@@ -1380,8 +1386,8 @@ function mobileConversationKeys(db: ReturnType<typeof getDb>, request: ReadRunHi
     ? cursor.source === "artifact"
       ? db.get<RunHistoryCursor>(sql`SELECT ${artifactHistoryTime} AS timestamp, 'artifact' AS source, id FROM run_artifacts
           WHERE run_id = ${request.runId} AND id = ${cursor.id} AND ${artifactHistoryTime} = ${cursor.timestamp}`)
-      : db.get<RunHistoryCursor>(sql`SELECT created_at * 1000 AS timestamp, 'tool' AS source, id FROM tool_calls
-          WHERE run_id = ${request.runId} AND id = ${cursor.id} AND created_at * 1000 = ${cursor.timestamp}`)
+      : db.get<RunHistoryCursor>(sql`SELECT ${toolHistoryTime} AS timestamp, 'tool' AS source, id FROM tool_calls
+          WHERE run_id = ${request.runId} AND id = ${cursor.id} AND ${toolHistoryTime} = ${cursor.timestamp}`)
     : undefined;
   const ordered: RunHistoryCursor[] = focus ? [focus] : [];
   // Keep the newest prompt with its dialogue. Budget messages newest-first, then
@@ -1395,8 +1401,8 @@ function mobileConversationKeys(db: ReturnType<typeof getDb>, request: ReadRunHi
   const counts = db.get<{ total: number }>(sql`SELECT (
     SELECT count(*) FROM run_artifacts WHERE run_id = ${request.runId} AND ${detail} AND ${historyCut(artifactHistoryTime, "artifact", runArtifacts.id, start, false)}
       ${range.end ? sql`AND ${historyCut(artifactHistoryTime, "artifact", runArtifacts.id, range.end, true)}` : sql``}) + (
-    SELECT count(*) FROM tool_calls WHERE run_id = ${request.runId} AND ${historyCut(sql`created_at * 1000`, "tool", toolCalls.id, start, false)}
-      ${range.end ? sql`AND ${historyCut(sql`created_at * 1000`, "tool", toolCalls.id, range.end, true)}` : sql``}) AS total`);
+    SELECT count(*) FROM tool_calls WHERE run_id = ${request.runId} AND ${historyCut(toolHistoryTime, "tool", toolCalls.id, start, false)}
+      ${range.end ? sql`AND ${historyCut(toolHistoryTime, "tool", toolCalls.id, range.end, true)}` : sql``}) AS total`);
   return { ...range, keys: [...unique.values()], total: counts?.total ?? 0 };
 }
 
@@ -1436,10 +1442,17 @@ function selectMobileTurns(runId: string, range?: { first: number; last: number;
 }
 
 function historyCut(time: SQL, source: RunHistoryCursor["source"], id: SQLWrapper, cursor: RunHistoryCursor, before: boolean): SQL {
-  const rank = Number(source === "tool"), boundaryRank = Number(cursor.source === "tool");
-  return before
-    ? sql`(${time} < ${cursor.timestamp} OR (${time} = ${cursor.timestamp} AND (${rank} < ${boundaryRank} OR (${rank} = ${boundaryRank} AND ${id} < ${cursor.id}))))`
-    : sql`(${time} > ${cursor.timestamp} OR (${time} = ${cursor.timestamp} AND (${rank} > ${boundaryRank} OR (${rank} = ${boundaryRank} AND ${id} >= ${cursor.id}))))`;
+  // Keep an explicit time bound so SQLite can seek the expression index.
+  // Artifacts precede tools at equal times. Only same-source ties need an id.
+  if (source === cursor.source) {
+    return before
+      ? sql`(${time} <= ${cursor.timestamp} AND (${time} < ${cursor.timestamp} OR ${id} < ${cursor.id}))`
+      : sql`(${time} >= ${cursor.timestamp} AND (${time} > ${cursor.timestamp} OR ${id} >= ${cursor.id}))`;
+  }
+  if (source === "artifact") {
+    return before ? sql`${time} <= ${cursor.timestamp}` : sql`${time} > ${cursor.timestamp}`;
+  }
+  return before ? sql`${time} < ${cursor.timestamp}` : sql`${time} >= ${cursor.timestamp}`;
 }
 
 function selectRunTurns(runId: string, start?: RunHistoryCursor, end?: RunHistoryCursor | null): RunTurnResponse[] {
