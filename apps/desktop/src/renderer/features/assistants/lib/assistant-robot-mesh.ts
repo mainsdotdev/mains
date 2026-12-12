@@ -1,7 +1,7 @@
 export type Point = readonly [number, number];
 export type Vector = readonly [number, number, number];
 
-export type RobotFinish = "matte" | "metal" | "glass" | "light";
+export type RobotFinish = "matte" | "metal" | "glass" | "light" | "display" | "iris" | "pupil";
 export type RobotMotion = "fixed" | "terminalEyes" | "iris" | "lid" | "specialistEyes";
 
 export interface RobotPartGesture {
@@ -9,6 +9,7 @@ export interface RobotPartGesture {
   roll?: number;
   pivot?: Point;
   oneWay?: boolean;
+  secondary?: boolean;
 }
 
 export interface RobotPart {

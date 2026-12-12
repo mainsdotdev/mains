@@ -36,7 +36,15 @@ public struct WorkInboxGroups: Sendable {
 }
 
 enum MateActivity: Equatable {
-    case working, needsYou
+    case queued, working, needsYou
+
+    var motion: MateAvatarMotion {
+        switch self {
+        case .queued: .queued
+        case .working: .thinking
+        case .needsYou: .waiting
+        }
+    }
 }
 
 /// A bounded, memory-only projection across spaces/providers, independent of
@@ -85,8 +93,9 @@ public struct WorkInboxSnapshot: Sendable {
             guard let mateID = run.assistantId else { continue }
             if waiting.contains(run.id) {
                 activity[mateID] = .needsYou
-            } else if activeIDs.contains(run.id), run.isActive, activity[mateID] == nil {
-                activity[mateID] = .working
+            } else if activeIDs.contains(run.id), run.isActive, activity[mateID] != .needsYou {
+                if run.status == "running" { activity[mateID] = .working }
+                else if activity[mateID] == nil { activity[mateID] = .queued }
             }
         }
         return activity

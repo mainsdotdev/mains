@@ -33,7 +33,49 @@ private func activityTool(_ id: Int, metadata: JSONValue = .null, status: String
         #expect(AgentActivity.preview("Earlier thought\n\n`Latest step`") == "Latest step")
         transcript.receive(thoughtEvent("A live answer", id: "answer", kind: "report", source: "assistant.message_delta"))
         #expect(transcript.activity == nil && transcript.rows.first?.text == "A live answer")
+        #expect(transcript.isStreamingReply)
     }
+}
+
+@Test func mateAvatarOnlyAcknowledgesAResultObservedInTheCurrentConversation() {
+    var activity = MateAvatarActivity()
+    func signal(_ status: String, owner: Int = 1, id: String = "one",
+                waiting: Bool = false, typing: Bool = false) -> MateAvatarActivity.Signal {
+        .init(owner: owner, runID: id, status: status, awaitingInput: waiting, replying: typing)
+    }
+    activity.update(signal("succeeded"))
+    #expect(activity.motion == .greeting)
+    activity.update(signal("queued"))
+    #expect(activity.motion == .queued)
+    activity.update(signal("running"))
+    #expect(activity.motion == .thinking)
+    activity.update(signal("running", typing: true))
+    #expect(activity.motion == .replying)
+    activity.update(signal("running", waiting: true, typing: true))
+    #expect(activity.motion == .waiting)
+    activity.update(signal("succeeded", waiting: true))
+    #expect(activity.motion == .waiting)
+    activity.update(signal("succeeded"))
+    #expect(activity.motion == .done)
+    activity.finishAcknowledgement()
+    #expect(activity.motion == .idle)
+    activity.update(signal("succeeded"))
+    #expect(activity.motion != .done)
+    activity.update(signal("running"))
+    activity.update(signal("failed"))
+    #expect(activity.motion == .failed)
+    activity.update(signal("running"))
+    activity.finishAcknowledgement()
+    #expect(activity.motion == .thinking)
+    activity.update(signal("canceled"))
+    #expect(activity.motion != .done && activity.motion != .failed)
+    for replacement in [signal("succeeded", owner: 2), signal("failed", id: "two"), nil] {
+        activity.update(signal("running"))
+        activity.update(replacement)
+        #expect(activity.motion != .done && activity.motion != .failed)
+    }
+    activity.update(signal("succeeded"))
+    #expect(activity.motion != .done)
 }
 
 @Test func clearedAndSettledThoughtsCannotResurrectFromLateSnapshots() {
@@ -53,17 +95,36 @@ private func activityTool(_ id: Int, metadata: JSONValue = .null, status: String
     #expect(transcript.activity?.label == "Thinking")
 }
 
+@Test func mateTypingExcludesPreviousTurnsVoiceCaptionsAndHistoricalPages() {
+    var transcript = Transcript()
+    let prompt = activityArtifact(1, kind: "user-prompt", text: "Review", second: 1, metadata: .object(["turnId": .number(2)]))
+    transcript.replace(activityPage([prompt]))
+    transcript.receive(thoughtEvent("Old reply", id: "earlier", kind: "report", source: "agent_message_streaming",
+                                    metadata: ["turnId": .number(1)]))
+    transcript.receive(thoughtEvent("Voice", id: "caption", kind: "report", source: "voice",
+                                    metadata: ["voice": .bool(true), "realtimeSessionId": .string("call")]))
+    #expect(!transcript.isStreamingReply)
+    transcript.receive(delta("Current reply"))
+    #expect(transcript.isStreamingReply)
+    transcript.replace(activityPage([prompt], historical: true), direction: "older")
+    #expect(!transcript.isStreamingReply)
+}
+
 @Test func activeToolTakesPriorityWhileAssistantStreamingNeedsNoExtraLoader() throws {
     var transcript = Transcript()
     transcript.receive(thoughtEvent("Checking the workspace"))
     transcript.receive(delta("Writing the response"))
     #expect(transcript.activity == nil)
+    #expect(transcript.isStreamingReply)
     transcript.replace(activityPage(tools: [try activityTool(8)]))
+    #expect(!transcript.isStreamingReply)
     #expect(transcript.activity?.toolID == 8)
     #expect(transcript.activity?.label == "Running npm test")
     transcript.replace(activityPage(tools: [try activityTool(8, status: "done")]))
     #expect(transcript.activity == nil)
+    #expect(transcript.isStreamingReply)
     transcript.settleTurn()
+    #expect(!transcript.isStreamingReply)
     #expect(transcript.activity?.label == "Thinking")
 }
 

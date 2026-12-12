@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode, type RefObject } from "react";
-import type { Assistant } from "@mains/contracts/assistants";
+import { isAssistantRobotShape, type Assistant } from "@mains/contracts/assistants";
 import { Button } from "@/components/ui";
 import { ChevronLeft } from "@/components/ui/icons";
 import { TabBackground } from "@/features/workspace/components/base-tab";
@@ -7,7 +7,7 @@ import { useSetMainHeader } from "@/hooks/use-main-header";
 import { cn } from "@/lib/cn";
 import { AssistantAvatar } from "./assistant-avatar";
 import { ArchivedMateBadge } from "./assignment-status-badge";
-import type { AssistantAvatarState } from "../lib/assistant-avatar-activity";
+import { avatarDescription, type AssistantAvatarState } from "../lib/assistant-avatar-activity";
 
 const noDrag = { WebkitAppRegion: "no-drag" } as CSSProperties;
 
@@ -49,14 +49,14 @@ export function AssistantProfileHeader({ assistant, chatColumnRef, isPanelOpen, 
     <AssistantHeaderTab chatColumnRef={chatColumnRef}>
       {/* Balance the avatar's transparent left edge while keeping the tab width fixed. */}
       <Button id="assistant-profile-trigger" variant="bare" aria-label={`${assistant.name} profile`} aria-expanded={isPanelOpen} aria-controls="assistant-info-panel" onClick={onOpenDetails}
-        aria-description={assistant.isArchived ? "Archived Mate" : avatarState === "waiting" ? "Waiting for your input" : undefined}
+        aria-description={assistant.isArchived ? "Archived Mate" : avatarState && avatarDescription[avatarState]}
         onKeyDown={event => { if (event.key === "Escape" && isPanelOpen) { event.preventDefault(); onOpenDetails(); } }}
         className="group/profile pointer-events-auto relative flex h-full min-w-0 items-center rounded-t-2xl rectangular-tabs:rounded-xl py-2 pl-5.5 pr-6.5 text-primary-900 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent dark:text-primary-100"
         style={noDrag}>
         <span className="flex min-w-0 items-center gap-2 transition-transform duration-200 ease-out motion-safe:group-hover/profile:-translate-x-1.5 motion-safe:group-focus-visible/profile:-translate-x-1.5 motion-safe:group-aria-expanded/profile:-translate-x-1.5 motion-reduce:transition-none">
           <AssistantAvatar avatar={assistant.avatar} working={working && !assistant.isArchived} robotState={avatarState}
             animated={!assistant.isArchived} animateRobotState={!assistant.isArchived} seed={assistant.id}
-            className={cn("size-6", assistant.isArchived && "grayscale")} />
+            className={cn(isAssistantRobotShape(assistant.avatar.shape) ? "size-7" : "size-6", assistant.isArchived && "grayscale")} />
           <span className="truncate text-sm font-medium">{assistant.name}</span>
           {assistant.isArchived && <ArchivedMateBadge />}
         </span>

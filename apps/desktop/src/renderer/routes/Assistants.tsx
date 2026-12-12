@@ -7,17 +7,18 @@ import { useAssistantOverviewQuery, useAssistantConversationsQuery, useArchiveAs
 import { Button } from "@/components/ui";
 import { Bot, Plus } from "@/components/ui/icons";
 import { AssistantProfileHeader } from "@/features/assistants/components/assistant-profile-header";
-import { assistantConversationOwner, visitAssistantConversation, replaceAssistantConversationDraft } from "@/lib/redux/slices/assistantsSlice";
+import { assistantConversationOwner, reportAssistantAvatar, visitAssistantConversation, replaceAssistantConversationDraft } from "@/lib/redux/slices/assistantsSlice";
 import { AssistantProfileForm } from "@/features/assistants/components/assistant-profile-form";
 import { ASSISTANT_INFO_TABS, AssistantInfoPanel } from "@/features/assistants/components/assistant-info-panel";
 import { AssistantChat } from "@/features/assistants/components/assistant-chat";
 import { AssistantTeamWork } from "@/features/assistants/components/assistant-team-work";
 import { AssistantRobotAvatar } from "@/features/assistants/components/assistant-robot-avatar";
+import { useAssistantAvatarActivity } from "@/features/assistants/hooks/use-assistant-avatar-activity";
 import { useAssistantUpdates } from "@/features/assistants/hooks/use-assistant-updates";
 import { usePreviewPanel } from "@/hooks/use-preview-panel";
 import { assistantHref, assistantTeamGroupKey } from "@/features/assistants/lib/assistant-navigation";
-import { errorText, isAssistantWorking } from "@/features/assistants/lib/assistant-ui";
-import type { AssistantAvatarState } from "@/features/assistants/lib/assistant-avatar-activity";
+import { errorText } from "@/features/assistants/lib/assistant-ui";
+import { isAvatarWorking, overviewAvatarState, type AssistantAvatarState } from "@/features/assistants/lib/assistant-avatar-activity";
 import { composerOwnerKey } from "@/features/workspace/lib/ui-context";
 
 export default function AssistantsPage() {
@@ -142,17 +143,13 @@ function AssistantConversations({ accountId, backendId }: { accountId: string; b
     changeTab();
     document.getElementById("assistant-profile-trigger")?.focus({ preventScroll: true });
   }, [changeTab]);
-  const working = selected ? isAssistantWorking(overview, selected.id) : false;
-  const avatarScope = `${selected?.id ?? ""}:${runId ?? "new"}`;
-  const [reportedAvatarState, setReportedAvatarState] = useState<{ scope: string; state: AssistantAvatarState }>();
+  const avatarScope = JSON.stringify([ownerKey, runId]);
   const reportAvatarState = useCallback((state: AssistantAvatarState | undefined) => {
-    setReportedAvatarState(current => {
-      if (!state) return current?.scope === avatarScope ? undefined : current;
-      return current?.scope === avatarScope && current.state === state ? current : { scope: avatarScope, state };
-    });
-  }, [avatarScope]);
-  const liveAvatarState = reportedAvatarState?.scope === avatarScope ? reportedAvatarState.state : undefined;
-  const avatarState = liveAvatarState && liveAvatarState !== "idle" ? liveAvatarState : working ? "thinking" : "idle";
+    dispatch(reportAssistantAvatar({ ownerKey, runId, state }));
+  }, [dispatch, ownerKey, runId]);
+  const { connected, live } = useAssistantAvatarActivity(ownerKey, runId);
+  const avatarState = !connected || !selected || selected.isArchived ? "idle" : live ?? overviewAvatarState(overview, selected.id);
+  const working = isAvatarWorking(avatarState);
   const toggleInfoPanel = useCallback(() => changeTab(panelOpen ? undefined : "profile"), [changeTab, panelOpen]);
   const toggleArchive = async () => {
     if (!selected) return;
@@ -185,7 +182,7 @@ function AssistantConversations({ accountId, backendId }: { accountId: string; b
         </div>
       ) : runParam ? <>
         <AssistantChat key={avatarScope} assistant={selected} welcome={overview?.welcomes?.find(w => w.assistantId === selected.id && w.runId === runId)}
-          animateWelcome={animateWelcome} selectedRunId={runId} onAvatarState={reportAvatarState} onOpenDetails={() => changeTab("profile")}
+          animateWelcome={animateWelcome} selectedRunId={runId} onAvatarState={connected ? reportAvatarState : undefined} onOpenDetails={() => changeTab("profile")}
           onOpenChats={() => changeTab("chats")} onSelectRun={id => {
             if (selected.isArchived) return;
             if (!id) { openChat("new"); return; }

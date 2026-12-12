@@ -871,7 +871,7 @@ export function WorkspaceEvents({
                 />
               )}
               {isRunning && !history?.historical && !hasActiveImageGeneration && (appearance === "assistant"
-                ? !hasStreamingResponse && <AssistantTypingIndicator assistant={assistant} thinkingText={latestThinking} awaitingInput={hasPendingUserInput} />
+                ? !hasStreamingResponse && <AssistantTypingIndicator assistant={assistant} queued={activeRun?.status === "queued"} thinkingText={latestThinking} awaitingInput={hasPendingUserInput} />
                 : !activeCompaction && (latestThinking || activeTool || !hasStreamingResponse) &&
                   <AsciiLoader activeTool={activeTool} thinkingText={latestThinking} />)}
               <div ref={eventsEndRef} />

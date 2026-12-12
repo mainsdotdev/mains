@@ -16,7 +16,7 @@ import { ASSISTANT_INFO_PANEL_WIDTH_DEFAULT } from "@/lib/layout";
 import { useAppDispatch } from "@/lib/redux/hooks";
 import { downloadText } from "@/lib/download-text";
 import appSettingsReducer from "@/lib/redux/slices/appSettingsSlice";
-import assistantsReducer from "@/lib/redux/slices/assistantsSlice";
+import assistantsReducer, { assistantConversationOwner, reportAssistantAvatar } from "@/lib/redux/slices/assistantsSlice";
 import workspaceReducer, { setComposerContextKey } from "@/lib/redux/slices/workspaceSlice";
 import previewReducer, { openPreviewTab, setPreviewOpen, type PreviewTab } from "@/lib/redux/slices/previewSlice";
 import { composerOwnerKey } from "@/features/workspace/lib/ui-context";
@@ -210,6 +210,30 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); if (originalScrollIntoView) HTMLElement.prototype.scrollIntoView = originalScrollIntoView; else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); });
 
 describe("assistant profile and conversation", () => {
+  it("keeps the header, details and sidebar aligned only for the current backend and conversation", async () => {
+    mocks.assistants[0].avatar = { shape: "terminal-amber", color: "amber" };
+    mocks.assistants[1].avatar = { shape: "specialist-travel", color: "mint" };
+    assignments.push({ toAssistantId: "website", status: "queued" } as AssistantAssignment);
+    const { store } = setup("/assistants?assistant=release&run=first&tab=profile");
+    const panel = await screen.findByRole("complementary", { name: "About Release" });
+    const header = screen.getByRole("button", { name: "Release profile" });
+    const icon = screen.getByRole("button", { name: "About Release" });
+    const ownerKey = assistantConversationOwner("local", "account", "release");
+    const other = assistantConversationOwner("remote", "account", "release");
+    act(() => { store.dispatch(reportAssistantAvatar({ ownerKey: other, runId: "first", state: "failed" })); });
+    expect(header.querySelector("[data-status=failed]")).toBeNull();
+    act(() => { store.dispatch(reportAssistantAvatar({ ownerKey, runId: "first", state: "waiting" })); });
+    for (const surface of [icon, header, panel]) expect(surface.querySelector("[data-status=waiting]")).toBeTruthy();
+    expect(icon.querySelector("canvas")).toBeNull();
+    expect(header.querySelector("canvas")).toBeTruthy();
+    expect(header.getAttribute("aria-description")).toBe("Waiting for your input");
+    expect(screen.getByRole("button", { name: "About Website" }).querySelector("[data-status=queued]")).toBeTruthy();
+    act(() => { store.dispatch(reportAssistantAvatar({ ownerKey, runId: "second" })); });
+    expect(header.querySelector("[data-status=waiting]")).toBeTruthy();
+    act(() => { store.dispatch(reportAssistantAvatar({ ownerKey, runId: "first" })); });
+    expect(header.querySelector("[data-status=waiting]")).toBeNull();
+  });
+
   it("lists native plugins, opens their tools in a dialog, and assigns them to one Mate", async () => {
     mocks.assistants[0].requiredIntegrations = ["github", "codex:calendar@fixture"];
     setup("/assistants?assistant=release&run=first&tab=tools");

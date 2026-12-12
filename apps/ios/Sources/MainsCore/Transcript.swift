@@ -178,25 +178,38 @@ public struct Transcript: Sendable {
         return SubagentProjection.flow(for: agent, page: page, previews: isHistorical ? [] : Array(childStreams.values), dates: streamDates)
     }
 
-    public var activity: AgentActivity? {
-        guard !isHistorical else { return nil }
-        let artifacts = (page?.artifacts ?? []).filter { AgentActivity.foreground($0.metadata ?? .null) }
-        let prompt = artifacts.last { $0.kind == "user-prompt" }
+    private var activityTurn: (Date, Int?) -> Bool {
+        let prompt = page?.artifacts.last { $0.kind == "user-prompt" && AgentActivity.foreground($0.metadata ?? .null) }
         let turnID = prompt.flatMap { Self.turnID($0.metadata ?? .null) } ?? page?.turns.last?.id
-        func current(_ date: Date, _ candidateTurn: Int?) -> Bool {
+        return { date, candidateTurn in
             if let turnID, let candidateTurn { return candidateTurn == turnID }
             return prompt.map { date >= $0.createdAt } ?? true
         }
-        // Use the same display projection as the rows/group. A stale persisted
-        // call must not reappear as a second "Searching" footer after it settles.
-        if let row = rows.last(where: { $0.kind == .tool && $0.live && current($0.date, $0.turnID) }),
-           let tool = row.tool { return AgentActivity(tool: tool) }
+    }
+
+    private func activeTool(in current: (Date, Int?) -> Bool) -> ToolCall? {
+        // Avoid rebuilding the transcript for each reply delta. Only a possible
+        // live tool requires the full display projection to exclude stale calls.
+        guard page?.toolCalls.contains(where: { ["queued", "running"].contains($0.statusForDisplay()) }) == true else { return nil }
+        return rows.last { $0.kind == .tool && $0.live && current($0.date, $0.turnID) }?.tool
+    }
+
+    var isStreamingReply: Bool {
+        guard !isHistorical, !streams.isEmpty else { return false }
+        let current = activityTurn
+        return streams.values.contains { $0.live && !$0.voice && current($0.date, $0.turnID) } && activeTool(in: current) == nil
+    }
+
+    public var activity: AgentActivity? {
+        guard !isHistorical else { return nil }
+        let current = activityTurn
+        if let tool = activeTool(in: current) { return AgentActivity(tool: tool) }
         if streams.values.contains(where: { $0.live && current($0.date, $0.turnID) }) { return nil }
         if let thought = thoughts.values.filter({ current($0.date, $0.turnID) }).max(by: { $0.sequence < $1.sequence }) {
             return AgentActivity(thinking: thought.text)
         }
         if !suppressStoredThoughts {
-            for artifact in artifacts.reversed() {
+            for artifact in (page?.artifacts ?? []).reversed() where AgentActivity.foreground(artifact.metadata ?? .null) {
                 if artifact.kind == "user-prompt" { break }
                 guard current(artifact.createdAt, Self.turnID(artifact.metadata ?? .null)) else { continue }
                 let text = artifact.content ?? ""

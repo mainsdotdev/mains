@@ -19,7 +19,10 @@ import { AssistantMonogram } from "./assistant-monogram";
 import { AssistantAvatar } from "./assistant-avatar";
 import { AssistantArchiveMenu } from "./assistant-archive-menu";
 import { AssistantChatsMenu } from "./assistant-chats-menu";
-import { assistantIdsWithPendingSetup, errorText, isAssistantWorking } from "../lib/assistant-ui";
+import { useAssistantAvatarActivity } from "../hooks/use-assistant-avatar-activity";
+import { assistantConversationOwner } from "@/lib/redux/slices/assistantsSlice";
+import { avatarDescription, isAvatarWorking, overviewAvatarState, type AssistantAvatarState } from "../lib/assistant-avatar-activity";
+import { assistantIdsWithPendingSetup, errorText } from "../lib/assistant-ui";
 
 const SHOW_TEAM_ASSIGNMENTS_ACTION = false;
 const CHATS_HOVER_OPEN_MS = 220;
@@ -33,6 +36,9 @@ export function AssistantsSidebar({ hidden = false }: { hidden?: boolean }) {
   const [searchExpanded, setSearchExpanded] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [params, setParams] = useSearchParams();
+  const selectedOwner = assistantConversationOwner(backendId ?? "local", account?.id ?? "", params.get("assistant") ?? "");
+  const selectedRun = params.get("run");
+  const { connected, live } = useAssistantAvatarActivity(selectedOwner, selectedRun === "new" ? null : selectedRun);
   const location = useLocation();
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
@@ -115,7 +121,8 @@ export function AssistantsSidebar({ hidden = false }: { hidden?: boolean }) {
   };
   const renderMate = (assistant: Assistant) => <AssistantItem key={assistant.id} assistant={assistant}
     needsSetup={pendingSetup.has(assistant.id)} lastReply={overview?.lastReplyByAssistantId?.[assistant.id]}
-    working={isAssistantWorking(overview, assistant.id)} active={params.get("assistant") === assistant.id}
+    avatarState={connected ? overviewAvatarState(overview, assistant.id, params.get("assistant") === assistant.id ? live : undefined) : "idle"}
+    active={params.get("assistant") === assistant.id}
     open={open} onOpenDetails={() => open(`${assistantHref(assistant.id, params.get("assistant") === assistant.id ? params.get("run") : null)}&tab=profile`)}
     chatsMenuId={menuMate?.id === assistant.id ? chatsMenuId : undefined}
     onOpenChats={(anchor, focus) => openChatsMenu(assistant.id, anchor, focus)} onLeaveChats={leaveChatsMenu}
@@ -178,8 +185,8 @@ export function AssistantsSidebar({ hidden = false }: { hidden?: boolean }) {
   );
 }
 
-function AssistantItem({ assistant, needsSetup, lastReply, working, active, open, onOpenDetails, chatsMenuId, onOpenChats, onLeaveChats, onTogglePin, changingPin }: {
-  assistant: Assistant; needsSetup: boolean; lastReply?: string; working: boolean; active: boolean; open(href: string): void; onOpenDetails(): void;
+function AssistantItem({ assistant, needsSetup, lastReply, avatarState, active, open, onOpenDetails, chatsMenuId, onOpenChats, onLeaveChats, onTogglePin, changingPin }: {
+  assistant: Assistant; needsSetup: boolean; lastReply?: string; avatarState: AssistantAvatarState; active: boolean; open(href: string): void; onOpenDetails(): void;
   chatsMenuId?: string; onOpenChats(anchor: DOMRect, focus: boolean): void; onLeaveChats(): void;
   onTogglePin?: () => void; changingPin: boolean;
 }) {
@@ -211,10 +218,10 @@ function AssistantItem({ assistant, needsSetup, lastReply, working, active, open
       onPointerLeave={event => { if (event.pointerType === "mouse") onLeaveChats(); }}
       className={`group/assistant relative min-w-0 rounded-2xl transition-colors ${pinned ? "" : "flex items-center gap-2 px-2.5 py-2.5"} ${active || chatsMenuId ? "glass-outline-soft glass-outline bg-primary/50 dark:bg-primary/5" : "hover:bg-primary/50 dark:hover:bg-primary/5"}`}>
       {pinned ?
-        <Button variant="bare" title={assistant.name} aria-label={`Open ${assistant.name}${needsSetup ? ", finish setup" : ""}`}
+        <Button variant="bare" title={assistant.name} aria-description={avatarDescription[avatarState]} aria-label={`Open ${assistant.name}${needsSetup ? ", finish setup" : ""}`}
           aria-current={active ? "page" : undefined} onClick={select} {...chatShortcut}
           className="flex w-full min-w-0 flex-col items-center gap-1 rounded-2xl px-1 py-2.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent">
-          <AssistantAvatar avatar={assistant.avatar} working={working} seed={assistant.name} className="size-11 max-w-full shrink-0" />
+          <AssistantAvatar avatar={assistant.avatar} working={isAvatarWorking(avatarState)} robotState={avatarState} seed={assistant.name} className="size-11 max-w-full shrink-0" />
           <span className="flex w-full min-w-0 items-center justify-center gap-1">
             <Text as="span" size="xs" weight="medium" className="min-w-0 truncate">{assistant.name}</Text>
             {needsSetup && (
@@ -223,7 +230,7 @@ function AssistantItem({ assistant, needsSetup, lastReply, working, active, open
           </span>
         </Button>
       : <>
-        <AssistantMonogram avatar={assistant.avatar} name={assistant.name} providerId={assistant.providerId} working={working} onClick={onOpenDetails} />
+        <AssistantMonogram avatar={assistant.avatar} name={assistant.name} providerId={assistant.providerId} working={isAvatarWorking(avatarState)} robotState={avatarState} onClick={onOpenDetails} />
         <Button variant="bare" className={`flex min-w-0 flex-1 items-center gap-2.5 text-left ${pinPadding}`}
           aria-current={active ? "page" : undefined} onClick={select} {...chatShortcut}>
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">

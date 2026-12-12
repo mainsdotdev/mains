@@ -936,10 +936,12 @@ files, update them in Xcode or regenerate with `npm run project:generate`
 directly from desktop's current `iconRegistry` into the asset catalogue with
 `node scripts/sync-icons.mjs`. This includes new names, strokes and masks;
 full-viewport SVG wrappers are flattened for native template rendering.
-Mate robot thumbnails come from the desktop asset directory. After changing a
-robot preset, mesh, shader or motion, run `node scripts/export-ios-mate-avatars.mjs`
-from `apps/desktop` to regenerate the bundled preview renderer and preset catalogue.
-Add `--check` to verify both generated files.
+Mate robot thumbnails and the motion player are shared with desktop.
+From `apps/desktop`, run `node scripts/generate-mate-thumbnails.cjs` after
+changing a robot preset, mesh or shader. This updates the bundled preview,
+catalogue and WebP thumbnails using Electron with WebGL. For motion-only
+changes, run `node scripts/export-ios-mate-avatars.mjs`. Add `--check` to the
+export command to verify the renderer and catalogue without rewriting them.
 
 The filled Mains mark, Bridge status mark, Atlas navigation icons and model brand marks are included from their desktop components as well.
 Current-colour alpha masks use white mask paint so native luminance rendering

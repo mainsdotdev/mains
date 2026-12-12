@@ -86,7 +86,7 @@ beforeEach(() => {
   mocks.events = []; mocks.approval = false; mocks.question = false;
   HTMLElement.prototype.scrollIntoView = vi.fn();
 });
-afterEach(() => { cleanup(); if (originalScrollIntoView) HTMLElement.prototype.scrollIntoView = originalScrollIntoView; else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); });
+afterEach(() => { cleanup(); vi.useRealTimers(); if (originalScrollIntoView) HTMLElement.prototype.scrollIntoView = originalScrollIntoView; else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); });
 
 function ChatStage() {
   const { isExpanded, setChatHost } = useBrowserPanel();
@@ -283,6 +283,23 @@ describe("assistant avatar activity", () => {
     mocks.run = { ...run, status: "succeeded" };
     view.update();
     expect(onAvatarState).toHaveBeenLastCalledWith("done");
+  });
+
+  it("clears the completed state once without hiding a subsequent reply", () => {
+    vi.useFakeTimers();
+    const onAvatarState = vi.fn();
+    mocks.run = { ...run, status: "running" };
+    const view = setup({ selectedRunId: "existing", onAvatarState });
+    mocks.run = { ...run, status: "succeeded" };
+    view.update();
+    act(() => { vi.advanceTimersByTime(1680); });
+    expect(onAvatarState).toHaveBeenLastCalledWith("idle");
+    for (const status of ["running", "succeeded", "running"]) {
+      mocks.run = { ...run, status };
+      view.update();
+    }
+    act(() => { vi.advanceTimersByTime(2000); });
+    expect(onAvatarState).toHaveBeenLastCalledWith("thinking");
   });
 
   it("shows older completions as idle and treats cancellation as idle", () => {

@@ -67,6 +67,7 @@ struct ConversationView: View {
     @State private var goalSummary: (owner: Int, value: MobileGoalSummary)?
     @State private var editingGoal: GoalEditRequest?
     @State private var mateAvatarFrame = CGRect.zero
+    @State private var avatarActivity = MateAvatarActivity()
     @State private var presentedMateProfile: MateInfoProfile?
     @State private var presentedMateTask: MateAssignmentLink?
     @State private var mateRouteAfterDismissal: (owner: Int, route: AppRoute)?
@@ -114,6 +115,16 @@ struct ConversationView: View {
         return conversationMate
         #endif
     }
+    private var avatarSignal: MateAvatarActivity.Signal? {
+        guard isMateConversation, !archivedMate, session.isConnected, session.viewingRunID == runID,
+              !session.transcript.isHistorical, let run, !run.isArchived, run.isReplica != true else { return nil }
+        let waiting = session.waitingForDecision ||
+            (session.pendingPlanDecision?.runID == runID && session.pendingPlanDecision?.uncertain == true) ||
+            (!run.isActive && session.pendingQuestions != nil)
+        return .init(owner: session.ownership, runID: runID, status: run.status, awaitingInput: waiting,
+                     replying: !waiting && run.status == "running" && session.transcript.isStreamingReply)
+    }
+
     private var archivedMate: Bool { conversationMate?.isArchived == true }
     private var canRestoreMateHere: Bool {
         guard let run, let conversationMate else { return false }
@@ -252,7 +263,7 @@ struct ConversationView: View {
 
     private func mateInfoPage(_ profile: MateInfoProfile) -> some View {
         NavigationStack {
-            MateInfoView(session: session, mateID: profile.id, initialProfile: profile, openChat: { id, mateID in
+            MateInfoView(session: session, mateID: profile.id, initialProfile: profile, avatarMotion: avatarActivity.motion, openChat: { id, mateID in
                 if id != runID {
                     mateRouteAfterDismissal = (session.ownership, .conversation(id, mate: mateID.map(MateConversationSource.profile) ?? .assignment))
                 }
@@ -338,6 +349,12 @@ struct ConversationView: View {
         .task(id: "\(run?.providerId ?? ""):\(session.isConnected)") {
             if let run { await session.loadModels(run.providerId, force: true) }
         }
+        .onChange(of: avatarSignal, initial: true) { _, signal in avatarActivity.update(signal) }
+        .task(id: avatarActivity.motion) {
+            guard avatarActivity.motion == .done else { return }
+            do { try await Task.sleep(for: .milliseconds(1680)) } catch { return }
+            avatarActivity.finishAcknowledgement()
+        }
         .task(id: mateHeaderRequest) { await refreshConversationMate(mateHeaderRequest) }
         .task(id: goalRequest) {
             let request = goalRequest
@@ -362,6 +379,7 @@ struct ConversationView: View {
         }
         .modifier(ConversationActionPrompts(session: session, request: $conversationAction))
         .onDisappear {
+            avatarActivity.finishAcknowledgement()
             if let launch = promptLaunch { promptHandoff?.finish(launch.id) }
             if selectedFile == nil && presentedMateProfile == nil && presentedMateTask == nil { session.leaveConversation(runID) }
         }
@@ -554,7 +572,7 @@ struct ConversationView: View {
 
     private var mateChatHeader: some View {
         let openInfo: (() -> Void)? = archivedMate ? nil : { presentMateInfo() }
-        return MateConversationTitle(mate: conversationMate, avatarFrame: $mateAvatarFrame,
+        return MateConversationTitle(mate: conversationMate, motion: avatarActivity.motion, avatarFrame: $mateAvatarFrame,
                                      zoomNamespace: archivedMate ? nil : mateInfoZoom, openInfo: openInfo)
     }
 
@@ -881,6 +899,7 @@ struct MateConversationTitle: View {
     @ObserveHotReload private var hotReload
     #endif
     let mate: Mate?
+    var motion: MateAvatarMotion = .greeting
     var avatarFrame: Binding<CGRect>? = nil
     var zoomNamespace: Namespace.ID? = nil
     var openInfo: (() -> Void)? = nil
@@ -912,6 +931,7 @@ struct MateConversationTitle: View {
                 .buttonStyle(.plain)
                 .offset(y: -11)
                 .accessibilityLabel(archived ? "\(name), archived Mate" : name)
+                .accessibilityValue(archived ? "" : motion.accessibilityDescription)
                 .accessibilityHint(mate == nil || openInfo == nil ? "" : "Opens Mate Details")
                 .accessibilityRemoveTraits(mate == nil || openInfo == nil ? .isButton : [])
                 .accessibilityAddTraits(.isHeader)
@@ -924,13 +944,18 @@ struct MateConversationTitle: View {
         let artwork = Group {
             if let mate, let preset = MateRobotAssets.catalogue?.preset(for: mate.avatar, mateID: mate.id) {
                 if mate.isArchived == true { MateRobotThumbnail(preset: preset).saturation(0.25) }
-                else { MateRobotPreview(preset: preset, acceptsDrag: false, motion: .greeting) }
+                else { MateRobotPreview(preset: preset, acceptsDrag: false, motion: motion) }
             } else {
                 RegistryIcon(token: "icon:assistant-steps", size: 27)
                     .frame(width: 56, height: 56)
                     .background(.quaternary, in: .circle)
             }
         }.frame(width: 84, height: 84)
+            .overlay(alignment: .bottomTrailing) {
+                if let mate, mate.isArchived != true {
+                    MateAvatarBadge(motion: motion).padding(.trailing, 3).padding(.bottom, 13)
+                }
+            }
         if let mate, let zoomNamespace {
             artwork.background(alignment: .center) {
                 // Use the avatar's bounds as the source without enlarging a second copy of the robot.

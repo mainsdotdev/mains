@@ -1916,8 +1916,10 @@ final class MainsUITests: XCTestCase {
         if allow.waitForExistence(timeout: 2) { allow.tap() }
         let thinking = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Thinking")).firstMatch
         XCTAssertTrue(thinking.waitForExistence(timeout: 5))
+        XCTAssertEqual(header.value as? String, "Thinking")
         attachScreenshot(app, name: "Mate chat – avatar while thinking")
         XCTAssertTrue(thinking.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(header.value as? String, "Replying")
         let stop = app.buttons["Stop reply"]
         XCTAssertTrue(stop.waitForExistence(timeout: 10))
         XCTAssertEqual(try actionFill(stop), sendFill)

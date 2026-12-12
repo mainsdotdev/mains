@@ -339,7 +339,7 @@ struct ConversationTranscript: View {
             if !session.isConnected {
                 ChatActivity(title: "Reply continues on your computer", symbol: "sparkle")
             } else if !session.transcript.isHistorical, run?.status == "queued" {
-                AgentActivityView(activity: AgentActivity(thinking: "Queued"), artwork: activityArtwork)
+                AgentActivityView(activity: AgentActivity(thinking: "Queued"), artwork: activityArtwork, queued: true)
             } else if !session.transcript.isHistorical, session.viewingRunID == runID, let activity = session.transcript.activity,
                       !toolIsVisible(activity.toolID) {
                 AgentActivityView(activity: activity, artwork: activityArtwork)

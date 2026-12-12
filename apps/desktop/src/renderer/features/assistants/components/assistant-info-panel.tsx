@@ -24,9 +24,9 @@ import { AssistantRoutines } from "./assistant-routines";
 import { AssistantTools } from "./assistant-tools";
 import { AssistantTeamEditor } from "./assistant-team-editor";
 import { AssistantRuntimeFields, assistantRuntimeDraft, type AssistantRuntimeDraft } from "./assistant-runtime-fields";
-import { errorText, isAssistantWorking } from "../lib/assistant-ui";
+import { errorText } from "../lib/assistant-ui";
 import { downloadMatePackage, SHOW_MATE_PACKAGE_ACTIONS } from "../lib/mate-package-file";
-import type { AssistantAvatarState } from "../lib/assistant-avatar-activity";
+import { isAvatarWorking, type AssistantAvatarState } from "../lib/assistant-avatar-activity";
 
 type EditableProfile = AssistantProfile & Pick<Assistant, "teamId" | "model" | "effort"> & AssistantRuntimeDraft;
 
@@ -281,7 +281,7 @@ export function AssistantInfoPanel({ assistant, overview, avatarState, chats, se
       <div className={`flex h-full min-h-0 flex-col transition-[translate,opacity] ease-out motion-reduce:translate-y-0 motion-reduce:transition-none ${isAnimatedIn ? "translate-y-0 opacity-100 duration-200 delay-75" : "translate-y-3 opacity-0 duration-100 delay-0"}`}>
       {/* Match the title bar action's right inset after the content gutter. */}
       <div className="flex shrink-0 items-start gap-3 pt-5 pr-2.25 pb-4 pl-5">
-        <AssistantAvatar avatar={assistant.avatar} working={isAssistantWorking(overview, assistant.id)} robotState={avatarState} seed={assistant.id} className="size-10" />
+        <AssistantAvatar avatar={assistant.avatar} working={isAvatarWorking(avatarState)} robotState={avatarState} seed={assistant.id} className="size-10" />
         <div className="min-w-0 flex-1"><h2 className="truncate text-base font-medium text-primary-950 dark:text-primary-50">{assistant.name}</h2>{assistant.description && <p className="mt-1.5 text-sm leading-relaxed text-primary-700 dark:text-primary-300">{assistant.description}</p>}</div>
         <Button ref={closeRef} variant="icon" aria-label="Close mate panel" tooltip="Close mate panel"
           tooltipPosition="bottom-left" onClick={onClose}><Close className="size-4" /></Button>

@@ -1,5 +1,50 @@
 import Foundation
 
+enum MateAvatarMotion: String, Sendable {
+    case idle, greeting, creating, queued, thinking, replying, waiting, done, failed
+}
+
+/// Only the current live chat can start a completion gesture. An old result
+/// loaded from history or a previous backend never counts as an observed run.
+struct MateAvatarActivity: Equatable {
+    struct Signal: Equatable {
+        let owner: Int
+        let runID: String
+        let status: String
+        let awaitingInput: Bool
+        let replying: Bool
+    }
+
+    private var observed: Signal?
+    private(set) var motion: MateAvatarMotion = .idle
+
+    mutating func update(_ signal: Signal?) {
+        guard let signal else {
+            observed = nil
+            motion = .idle
+            return
+        }
+        if observed?.owner != signal.owner || observed?.runID != signal.runID || signal.status == "canceled" {
+            observed = nil
+        }
+        if signal.status == "running" || signal.status == "queued" { observed = signal }
+        if signal.awaitingInput { motion = .waiting; return }
+        switch signal.status {
+        case "queued": motion = .queued
+        case "running": motion = signal.replying ? .replying : .thinking
+        case "succeeded" where observed != nil: motion = .done
+        case "failed" where observed != nil: motion = .failed
+        default: motion = .greeting
+        }
+    }
+
+    mutating func finishAcknowledgement() {
+        guard motion == .done else { return }
+        observed = nil
+        motion = .idle
+    }
+}
+
 public struct MateDirectory: Codable, Sendable {
     public let mates: [Mate]
     public let teams: [MateTeam]

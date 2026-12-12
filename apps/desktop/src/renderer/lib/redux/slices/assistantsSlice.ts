@@ -1,4 +1,5 @@
 import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
+import type { AssistantAvatarState } from "@/features/assistants/lib/assistant-avatar-activity";
 
 export interface AssistantConversationView {
   runIds: string[];
@@ -8,6 +9,7 @@ export interface AssistantConversationView {
 
 export interface AssistantsState {
   views: Record<string, AssistantConversationView>;
+  avatarActivity?: { ownerKey: string; runId: string | null; state: AssistantAvatarState };
 }
 
 export function assistantConversationOwner(backendId: string, accountId: string, assistantId: string): string {
@@ -30,6 +32,16 @@ const assistantsSlice = createSlice({
   name: "assistants",
   initialState: { views: {} } as AssistantsState,
   reducers: {
+    reportAssistantAvatar(state, { payload }: PayloadAction<{ ownerKey: string; runId: string | null; state?: AssistantAvatarState }>) {
+      const { ownerKey, runId, state: activity } = payload;
+      const current = state.avatarActivity;
+      const sameChat = current?.ownerKey === ownerKey && current.runId === runId;
+      if (!activity) {
+        if (sameChat) delete state.avatarActivity;
+      } else if (!sameChat || current.state !== activity) {
+        state.avatarActivity = { ownerKey, runId, state: activity };
+      }
+    },
     visitAssistantConversation(state, { payload }: PayloadAction<{ ownerKey: string; runId: string; initialIds: string[] }>) {
       const current = state.views[payload.ownerKey] ??= { runIds: [...payload.initialIds], activeRunId: payload.runId, draftOpen: false };
       if (payload.runId === "new") current.draftOpen = true;
@@ -51,5 +63,5 @@ const assistantsSlice = createSlice({
   },
 });
 
-export const { visitAssistantConversation, closeAssistantConversation, replaceAssistantConversationDraft } = assistantsSlice.actions;
+export const { reportAssistantAvatar, visitAssistantConversation, closeAssistantConversation, replaceAssistantConversationDraft } = assistantsSlice.actions;
 export default assistantsSlice.reducer;

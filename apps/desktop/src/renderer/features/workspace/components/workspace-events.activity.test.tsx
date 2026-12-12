@@ -201,6 +201,25 @@ it("shows assistant messages as a conversation without technical groups or activ
   ]);
 });
 
+it("hides stale Mate activity after the backend disconnects", () => {
+  const assistant = { id: "gezici", name: "Gezici", avatar: { shape: "kite", color: "lime" } } as const;
+  setTransport({ kind: "test", invoke: vi.fn(), status: () => "offline", onStatusChange: () => () => {}, subscribe: () => () => {} });
+  try {
+    const view = render(<WorkspaceEvents {...props} appearance="assistant" assistant={assistant} />);
+    expect(view.queryByRole("status", { name: "Gezici is responding" })).toBeNull();
+    view.unmount();
+  } finally {
+    resetTransport();
+  }
+});
+
+it("labels a queued Mate separately from an active thought", () => {
+  const assistant = { id: "gezici", name: "Gezici", avatar: { shape: "kite", color: "lime" } } as const;
+  const view = render(<WorkspaceEvents {...props} appearance="assistant" assistant={assistant} runs={[{ ...run, status: "queued" }]} />);
+  const status = view.getByRole("status", { name: "Gezici is queued" });
+  expect(status.textContent).toBe("Queued");
+});
+
 it("shows the active assistant's avatar and live activity until a reply streams or input is required", () => {
   const assistant = { id: "gezici", name: "Gezici", avatar: { shape: "kite", color: "lime" } } as const;
   const assistantProps = { ...props, appearance: "assistant" as const, assistant };

@@ -63,6 +63,7 @@ export function AssistantTaskCard({ assignmentId, runId }: { assignmentId: strin
             onClick={() => setDisclosure({ taskKey, expanded: !expanded })}
             className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-xl px-2 py-1.5 text-left hover:bg-primary-300/20 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent dark:hover:bg-primary/5">
             <AssistantAvatar avatar={assistant?.avatar} working={running && !archived} animated={!archived}
+              robotState={!archived && task.status === "queued" ? "queued" : undefined}
               seed={task.toAssistantId} className={cn("size-6", archived && "grayscale")} />
             <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
               <span className="truncate text-sm font-medium">{name}</span>

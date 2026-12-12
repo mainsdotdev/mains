@@ -5,7 +5,7 @@ import { SquareCell, squareCellStyle, SQUARE_PULSE_DURATION_MS } from "@/compone
 import { assistantAvatarDesign } from "../lib/assistant-avatar-design";
 import { avatarPhase, type MosaicTile } from "../lib/assistant-mosaic";
 import type { AssistantAvatarState } from "../lib/assistant-avatar-activity";
-import { AssistantRobotAvatar } from "./assistant-robot-avatar";
+import { AssistantRobotAvatar, AssistantRobotPreview } from "./assistant-robot-avatar";
 import "./assistant-avatar.css";
 
 export const AVATAR_COLORS = {
@@ -47,8 +47,10 @@ export function AssistantAvatar({ avatar, robotState, animateRobotState, ...prop
   const selected = normalizeAssistantAvatar(avatar);
   const shape = assistantAvatarDesign(selected.shape);
   if (shape.family === "robot") {
-    return <AssistantRobotAvatar shape={shape.shape} working={props.working} state={robotState}
-      animateState={animateRobotState} className={props.className} />;
+    const state = robotState ?? (props.working ? "thinking" : "idle");
+    return animateRobotState && props.animated !== false
+      ? <AssistantRobotPreview shape={shape.shape} state={state} presentation="header" className={props.className} />
+      : <AssistantRobotAvatar shape={shape.shape} state={state} className={props.className} />;
   }
   return <ClassicAssistantAvatar {...props} selected={selected} shape={shape} />;
 }

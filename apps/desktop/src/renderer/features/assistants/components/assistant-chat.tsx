@@ -286,7 +286,7 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
     layout={expanded ? "floating" : chatRunId || waitingWelcome ? "default" : "centered"}
     floatingChatMode={chatMode} floatingAutoFocus={expanded && chatMode === "details"} onFloatingFocus={() => setChatMode("details")} />;
   const welcomeCard = waitingWelcome && <div ref={welcomeColumnRef} className="mx-auto w-full max-w-210">
-    <AssistantMonogram name={assistant.name} providerId={assistant.providerId} avatar={assistant.avatar} working={working} size="xl" welcome onClick={onOpenDetails} />
+    <AssistantMonogram name={assistant.name} providerId={assistant.providerId} avatar={assistant.avatar} working={working} robotState={welcomeAvatarState(waitingWelcome)} size="xl" welcome onClick={onOpenDetails} />
     {waitingWelcome.question?.profileSetup && waitingWelcome.state !== "starting"
       ? <AssistantProfileSetupCard accountId={assistant.accountId} welcome={waitingWelcome}
           animateIntro={animateIntro} columnRef={welcomeColumnRef} busy={welcomePreparation.isLoading} onRetry={retryWelcome} />
@@ -321,7 +321,7 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
   return <PluginLogoProvider providerId={assistant.providerId}>
     <AsyncQuestionDialogProvider ownerKey={ownerKey} runId={chatRunId} runStatus={run?.status} turns={turns} events={events} historical={history.historical || archived}>
       {onAvatarState && <ReportAvatarState onChange={onAvatarState} status={belongs ? run?.status : undefined}
-        hasApproval={!!approval} historical={history.historical} streamingReply={streamingReply}
+        hasApproval={!!approval} historical={history.historical || archived || !!run?.isArchived} streamingReply={streamingReply}
         fallback={waitingWelcome ? welcomeAvatarState(waitingWelcome) : chatRunId ? undefined : "idle"} />}
       {browser.nativeOverlay && !browserWindow && <AssistantBrowserChatHost files={files}
         content={{ assistant, selectedRunId, welcome, ownerKey, draft: message, draftRevision, contextItems: context.items,
@@ -332,7 +332,7 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
           {welcomeCard}
           {waitingWelcome.state === "skipped" ? <div className="w-full">{failureNotice}{composer}</div> : failureNotice}
         </div> : !chatRunId ? <div className={`flex min-h-0 flex-1 flex-col items-center justify-center gap-5 overflow-y-auto py-10 ${CONTENT_COLUMN_GUTTER}`}>
-          <div className="text-center"><AssistantMonogram name={assistant.name} providerId={assistant.providerId} avatar={assistant.avatar} working={working} size="lg" onClick={onOpenDetails} /><h1 className="text-2xl font-medium">{assistant.name}</h1><p className="mx-auto mt-2 max-w-md text-sm text-primary-500">{assistant.description || "How can I help?"}</p></div>
+          <div className="text-center"><AssistantMonogram name={assistant.name} providerId={assistant.providerId} avatar={assistant.avatar} working={working} size="lg" welcome onClick={onOpenDetails} /><h1 className="text-2xl font-medium">{assistant.name}</h1><p className="mx-auto mt-2 max-w-md text-sm text-primary-500">{assistant.description || "How can I help?"}</p></div>
           <div className="relative w-full">
             {failure && <div className="absolute inset-x-0 bottom-full z-10 mx-auto max-w-210 rounded-xl bg-primary dark:bg-primary-950">{failureNotice}</div>}
             {composer}
@@ -350,6 +350,7 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
 }
 
 function welcomeAvatarState(welcome: AssistantWelcome): AssistantAvatarState {
+  if (welcome.state === "failed") return "failed";
   if (welcome.state === "starting") return "queued";
   if (welcome.state === "generating") return "thinking";
   if (welcome.state === "ready" && welcome.question && !welcome.question.profileSetup?.saved) return "waiting";
@@ -370,10 +371,20 @@ function ReportAvatarState({ status, fallback, hasApproval, historical, streamin
   const observedRun = useRef(false);
   useEffect(() => () => onChange(undefined), [onChange]);
   useEffect(() => {
-    if (active) observedRun.current = true;
-    onChange(status ? conversationAvatarState({
+    if (historical || !status || status === "canceled") observedRun.current = false;
+    else if (active) observedRun.current = true;
+    const state = historical ? "idle" : status ? conversationAvatarState({
       status, awaitingInput: hasApproval || needsAnswer, streamingReply, observedRun: observedRun.current,
-    }) : fallback);
-  }, [status, fallback, active, hasApproval, needsAnswer, streamingReply, onChange]);
+    }) : fallback;
+    onChange(state);
+    if (state === "done") {
+      const timer = window.setTimeout(() => {
+        observedRun.current = false;
+        onChange("idle");
+      }, 1680);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [status, fallback, active, historical, hasApproval, needsAnswer, streamingReply, onChange]);
   return null;
 }
