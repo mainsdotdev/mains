@@ -46,6 +46,37 @@ const image: RunEvent = { id: "view", type: "tool_call", content: "ImageView:", 
 const props = { runs: [run], activeTab: run.id, currentEvents: [prompt, read, command], currentWorkspace: null,
   eventsEndRef: createRef<HTMLDivElement>() as RefObject<HTMLDivElement>, issueTabs: [], variant: "codex" as const };
 
+it("forks at the clicked Codex reply, including saved replies before this chat's first message", () => {
+  const finished: Run = { ...run, status: "succeeded" };
+  const turns = [1, 2].map((id) => ({
+    id, runId: run.id, turnIndex: id - 1, promptContent: `Q${id}`, responseContent: `A${id}`,
+    startedAt: 1000, endedAt: 1000, elapsedMs: 0, status: "completed" as const,
+    model: null, createdAt: 1000, inputTokens: null, outputTokens: null, cacheReadTokens: null,
+    cacheWriteTokens: null, costMicros: null, modelUsage: null, metadata: { providerTurnId: `native-${id}` },
+  }));
+  const currentEvents = turns.flatMap(({ id }) => [
+    { ...prompt, id: `q${id}`, content: `Q${id}`, metadata: { kind: "user-prompt", turnId: id } },
+    { ...prompt, id: `a${id}`, content: `A${id}`, metadata: { kind: "report", source: "agent_message", turnId: id, messagePhase: "final_answer" } },
+  ]);
+  const onForkRun = vi.fn().mockResolvedValue("branch");
+  const view = render(<WorkspaceEvents {...props} runs={[finished]} currentEvents={currentEvents} turns={turns} onForkRun={onForkRun} />);
+  const buttons = () => view.queryAllByRole("button", { name: "Fork from here" });
+  expect(buttons()).toHaveLength(2);
+  fireEvent.click(buttons()[0]);
+  expect(onForkRun).toHaveBeenCalledExactlyOnceWith(run.id, "native-1");
+  view.rerender(<WorkspaceEvents {...props} currentEvents={currentEvents} turns={turns} onForkRun={onForkRun} />);
+  expect(buttons()).toHaveLength(0);
+
+  const inherited = currentEvents.slice(0, 2).map((item) => ({
+    ...item, metadata: { ...item.metadata, turnId: undefined, forkHistory: true, forkTurnId: "native-1" },
+  }));
+  view.rerender(<WorkspaceEvents {...props} runs={[{ ...finished, id: "branch" }]} activeTab="branch"
+    currentEvents={inherited} turns={[]} onForkRun={onForkRun} />);
+  expect(buttons()).toHaveLength(1);
+  fireEvent.click(buttons()[0]);
+  expect(onForkRun).toHaveBeenLastCalledWith("branch", "native-1");
+});
+
 it("mounts the follow-up anchor after the latest reply inside the scrolling transcript", () => {
   const reply: RunEvent = { id: "reply", type: "artifact", content: "The tests are configured.", timestamp: new Date(4000),
     metadata: { kind: "report", messagePhase: "final_answer" } };

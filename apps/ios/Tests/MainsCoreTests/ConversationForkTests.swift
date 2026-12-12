@@ -86,9 +86,40 @@ import Testing
         #expect(session.existingMessageQueue(for: id) == nil && !session.draft(for: id).hasContent)
         let call = try #require(probe.calls.first)
         #expect(call.commandID?.isEmpty == false)
-        #expect(call.args == [.object(["sourceRunId": .string(sourceID), "accountId": .string("demo-account"), "message": .string("Continue from where this session left off.")])])
+        #expect(call.args == [.object(["sourceRunId": .string(sourceID), "accountId": .string("demo-account")])])
         await session.selectConversation(id)
-        #expect(session.transcript.rows.contains { $0.kind == .prompt && $0.text == "Continue from where this session left off." })
+        #expect(!child.isActive && session.transcript.page?.turns.isEmpty == true)
+        #expect(session.transcript.rows.filter { $0.kind == .prompt }.map(\.text) == ["Source conversation"])
+        #expect(session.transcript.rows.contains { $0.kind == .response })
+    }
+
+    @Test @MainActor func anEarlierReplyOpensIdleAndOnlyTheNextExplicitMessageStartsATurn() async throws {
+        let (session, backend, probe, sourceID) = try await setup()
+        defer { session.exitDemo(); backend.shutdown() }
+        _ = try await session.send("Later question", runID: sourceID)
+        try await eventually { session.pendingMessage == nil && session.transcript.page?.turns.last?.status == "completed" &&
+            session.transcript.page?.turns.count == 2 && session.canForkConversation(sourceID) }
+        let targets = TranscriptForkAnchor.targets(in: session.transcript.rows, page: session.transcript.page, providerID: "codex",
+                                                   active: false, hasLocalContinuation: false)
+        let first = try #require(session.transcript.page?.turns.first?.metadata?["providerTurnId"].string)
+        #expect(targets.count == 2 && targets.values.contains(.through(first)))
+        probe.failAfter = .timeout
+        await #expect(throws: MainsError.self) { try await session.forkConversation(sourceID, from: .through(first)) }
+        let attempt = try #require(session.pendingFork)
+        #expect(attempt.payload["lastTurnId"].string == first && attempt.payload["message"] == .null)
+        let id = try await session.checkForkDelivery()
+        #expect(probe.calls.count == 2 && probe.calls.allSatisfy { $0.commandID == attempt.id && $0.args == [attempt.payload] })
+        _ = try await session.readQueuedRun(id)
+        await session.selectConversation(id)
+        #expect(session.transcript.rows.filter { $0.kind == .prompt }.map(\.text) == ["Source conversation"])
+        #expect(session.transcript.page?.turns.isEmpty == true && !session.draft(for: id).hasContent)
+        #expect(TranscriptForkAnchor.targets(in: session.transcript.rows, page: session.transcript.page, providerID: "codex",
+            active: false, hasLocalContinuation: false).values.contains(.through(first)))
+        _ = try await session.send("My new direction", runID: id)
+        try await eventually { session.transcript.page?.turns.count == 1 && session.transcript.page?.turns.last?.status == "completed" }
+        #expect(session.transcript.rows.filter { $0.kind == .prompt }.map(\.text) == ["Source conversation", "My new direction"])
+        await session.selectConversation(sourceID)
+        #expect(session.transcript.rows.filter { $0.kind == .prompt }.map(\.text) == ["Source conversation", "Later question"])
     }
 
     @Test @MainActor func consentOfflineAndActiveOrReplicaRunsCannotStartAFork() async throws {
@@ -139,7 +170,7 @@ import Testing
         let forkID = try await session.checkForkDelivery()
         #expect(session.pendingFork == nil && probe.calls.count == 2)
         #expect(probe.calls.allSatisfy { $0.commandID == original.id && $0.args == [original.payload] })
-        #expect(probe.acceptedIDs == [forkID, forkID], "The demo receipt replays one child, even while it is already active.")
+        #expect(probe.acceptedIDs == [forkID, forkID], "The demo receipt replays one idle child.")
     }
 
     @Test @MainActor func aDefiniteForkRefusalLeavesTheSourceUsable() async throws {
@@ -196,9 +227,12 @@ extension SessionIntegrationTests {
         #expect(child.mode == source.mode && child.providerId == source.providerId && child.spaceId == source.spaceId)
         #expect(child.workspaceId == source.workspaceId && child.collectionId == source.collectionId)
         #expect(session.settings(forRunID: firstID) == settings)
-        #expect(!session.transcript.rows.contains { $0.text == "Continue from where this session left off." })
+        let original = session.transcript.rows.filter { $0.kind == .prompt || $0.kind == .response }.map(\.text)
+        #expect(!original.isEmpty && session.transcript.rows.contains { $0.kind == .tool })
         await session.selectConversation(firstID)
-        #expect(session.transcript.rows.filter { $0.kind == .prompt && $0.text == "Continue from where this session left off." }.count == 1)
+        #expect(!child.isActive)
+        #expect(session.transcript.rows.map(\.text) == original)
+        #expect(pending.payload["message"] == .null && !session.draft(for: firstID).hasContent)
         await session.selectConversation(source.id)
         try await fault("disconnect")
         let secondID = try await session.forkConversation(source.id)

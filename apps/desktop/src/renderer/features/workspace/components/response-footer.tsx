@@ -23,7 +23,7 @@ export function ResponseFooter({ content, receivedAt, duration, onFork, revealOn
       <CopyButton text={content} tooltip="Copy response" variant="bare"
         className="flex items-center gap-1 hover:text-primary-900 dark:hover:text-primary-100 transition-colors cursor-pointer" />
     </>}
-    {onFork && <Button tooltip="Fork run from here" onClick={onFork}
+    {onFork && <Button tooltip="Fork from here" aria-label="Fork from here" onClick={onFork}
       className="flex items-center gap-1 ml-0.5 hover:text-primary-900 dark:hover:text-primary-100 transition-colors cursor-pointer">
       <Fork className="size-3.5 rotate-90" />
     </Button>}

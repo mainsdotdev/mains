@@ -6,7 +6,7 @@ import type { BackendOwnership } from "../bridge";
 import type { ModeId } from "@mains/contracts/modes";
 import type { ConversationSettings } from "@mains/contracts/run-settings";
 import type { ProviderTurnLineage } from "@mains/contracts/realtime";
-import type { FileAttachment } from "@mains/contracts/runs";
+import type { FileAttachment, ForkRunPayload as ForkRequest } from "@mains/contracts/runs";
 import type { AsyncQuestionReply } from "@mains/contracts/async-questions";
 import type { TreeDiffFile } from "../git";
 
@@ -478,12 +478,7 @@ export interface SetRunPinnedPayload {
 }
 
 /** Payload for forking an existing run's session into a new run */
-export interface ForkRunPayload {
-  /** The source run whose session will be forked */
-  sourceRunId: string;
-  accountId: string;
-  /** The message/goal for the forked session */
-  message: string;
+export interface ForkRunPayload extends ForkRequest {
   /** Additional context to add */
   additionalContext?: StartRunContextItem[];
   /** File attachments (images/documents) serialized as base64 for IPC */

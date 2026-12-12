@@ -647,13 +647,14 @@ underlying tooling.
   assistant prose), and acknowledges with a checkmark for two seconds. Tool output
   is excluded; truncated answers are labeled as previews. Long-press message and
   code-block copy remain available.
-- Fork a completed local conversation from the last settled response or the
-  conversation menu. The computer branches its provider session and inherits the
-  source's workspace, space, mode, model and policy; the new conversation opens
-  with the same continuation message as desktop. The original draft, files,
-  reading position and queued messages stay with their source. Historical pages
-  do not label an old response as a fork point. Running/replica/offline conversations
-  cannot fork. Provider support and session expiry are checked by the computer.
+- **Fork from here** opens a separate conversation through the selected Codex
+  reply, including replies on older pages with a saved provider turn ID. The
+  conversation menu forks the whole session. Other supported providers offer
+  the whole session at the latest reply. The new chat shows the inherited
+  messages and waits for you to write. Nothing is sent automatically.
+  The workspace, mode and settings carry over. Drafts, reading position and
+  queued messages stay in the original. Forking requires a connected computer
+  with `idleConversationFork` and a local conversation without an active turn.
   Forks use the normal provider-sharing disclosure. An unconfirmed fork blocks
   fresh sends and exposes an app-wide **Check fork** action that reuses its
   original command identity, including after reconnection. Pending fork receipts

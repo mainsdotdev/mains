@@ -48,8 +48,9 @@ export interface TranscriptActions {
   liveResponseKey: string | null;
   /** The latest settled response from which the provider session can branch. */
   forkKey: string | null;
+  forkTargets?: ReadonlyMap<string, string>;
   /** Branch a new run off this one; absent when the Mac is out of reach. */
-  onFork?: () => Promise<void>;
+  onFork?: (lastTurnId?: string) => Promise<void>;
   /** A continuation is running, so preserve the fork button without accepting taps. */
   forkDisabled: boolean;
   /** A conversation's file link opens on its own native screen. */
@@ -143,7 +144,8 @@ function AgentMessage({
   turn?: TurnActions;
 }) {
   const isLiveResponse = item.key === actions?.liveResponseKey;
-  const isForkPoint = item.key === actions?.forkKey;
+  const lastTurnId = actions?.forkTargets?.get(item.key);
+  const isForkPoint = !!lastTurnId || item.key === actions?.forkKey;
   // Only the turn's last message carries the row, and a message the agent is
   // still writing isn't a message yet: no copy of a half-answer, and nothing
   // to fork from until the session settles.
@@ -161,7 +163,7 @@ function AgentMessage({
       {showActions ? (
         <MessageActions
           text={turn?.text ?? item.text}
-          onFork={isForkPoint ? actions.onFork : undefined}
+          onFork={isForkPoint && actions.onFork ? () => actions.onFork!(lastTurnId) : undefined}
           forkDisabled={isForkPoint && actions.forkDisabled}
         />
       ) : null}

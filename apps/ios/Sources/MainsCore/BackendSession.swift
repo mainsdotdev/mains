@@ -223,6 +223,7 @@ public final class BackendSession {
     public var supportsChatOrganization: Bool { connectedDescriptor?.capabilities.contains("mobileChatOrganization") == true }
     public var supportsWorkspaceManagement: Bool { connectedDescriptor?.capabilities.contains("mobileWorkspaceManagement") == true }
     public var supportsPlanDecisions: Bool { connectedDescriptor?.capabilities.contains("mobilePlanDecision") == true }
+    public var supportsIdleFork: Bool { connectedDescriptor?.capabilities.contains("idleConversationFork") == true }
     public var supportsPluginIcons: Bool { connectedDescriptor?.capabilities.contains("mobilePluginIcons") == true }
     private var homeCardSnapshots: [HomeCardProvider: HomeCardSnapshot] = [:]
     private var homeCardSnapshot: HomeCardSnapshot {
@@ -2705,6 +2706,7 @@ public final class BackendSession {
     }
 
     public func canForkConversation(_ id: String) -> Bool {
+        guard supportsIdleFork else { return false }
         #if MAINS_GPT_LIVE || SWIFT_PACKAGE
         guard pendingVoiceConversation == nil, !(voice.ownsCall && voice.runID == id) else { return false }
         #endif
@@ -2713,15 +2715,19 @@ public final class BackendSession {
         !decisionDeliveries.contains { $0.value.attempt?.runID == id && [.sending, .uncertain].contains($0.value.phase) }
     }
 
-    public func forkConversation(_ id: String) async throws -> String {
+    public func forkConversation(_ id: String, from anchor: TranscriptForkAnchor = .latest) async throws -> String {
         guard canForkConversation(id), pairing != nil, let accountID,
               let run = conversations.first(where: { $0.id == id }) else {
             throw MainsError.server("Fork a finished, local conversation while connected. Resolve any pending delivery first.")
         }
         guard hasConsent(providerID: run.providerId) else { throw MainsError.server("Allow data sharing with \(Provider.recipient(run.providerId)) before forking.") }
+        var payload: [String: JSONValue] = ["sourceRunId": .string(id), "accountId": .string(accountID)]
+        if let turnID = anchor.lastTurnID {
+            guard run.providerId == "codex", !turnID.isEmpty else { throw MainsError.server("Select a completed Codex reply.") }
+            payload["lastTurnId"] = .string(turnID)
+        }
         let attempt = PendingFork(sourceRunID: id, status: .sending, commandID: UUID().uuidString,
-                                  payload: .object(["sourceRunId": .string(id), "accountId": .string(accountID),
-                                                    "message": .string("Continue from where this session left off.")]), owner: pairingOwner)
+                                  payload: .object(payload), owner: pairingOwner)
         return try await deliverFork(attempt)
     }
 

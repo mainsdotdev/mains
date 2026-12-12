@@ -845,6 +845,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     createSession: sessionAcquisition.createSession,
     resumeSession: sessionAcquisition.resumeSession,
     forkSession: sessionAcquisition.forkSession,
+    forkIdleSession: sessionAcquisition.forkIdleSession,
     reviewSession: sessionAcquisition.reviewSession,
     startRealtime: realtime.start,
     stopRealtime: realtime.stop,

@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 
 import { toWebSocketUrl } from "@mains/contracts/backend";
+import { IDLE_FORK_CAPABILITY } from "@mains/contracts/runs";
 import { setHistoryFollowing } from "./run-history";
 import { CHANNELS } from "@mains/contracts/channels";
 import type { ListRunOutputsPayload, ReadRunOutputPayload, ReadRunAttachmentPayload, RunAttachmentFile, RunOutputsPage, RunOutputChunk } from "@mains/contracts/run-outputs";
@@ -651,18 +652,18 @@ class BackendSession {
     return { ok: true, accountId, backendId: backend.backendId };
   }
 
-  /**
-   * Branch a finished run into a new one. The Mac forks the provider session,
-   * so the new run inherits the source's workspace, mode, policy and model —
-   * only the opening message is ours to send. Resolves the new run's id.
-   */
+  /** Open a provider-backed branch and wait for the user's next message. */
   async forkRun(
     sourceRunId: string,
-    message: string,
+    lastTurnId?: string,
   ): Promise<ServiceResponse<ForkRunResponse>> {
+    const connection = this.snapshot.connection;
+    if (connection.kind !== "connected" || !connection.descriptor.capabilities.includes(IDLE_FORK_CAPABILITY)) {
+      return { success: false, error: "Update Mains on the connected computer to fork without sending a message." };
+    }
     const target = this.sendableRun(sourceRunId);
     if (!target.ok) return { success: false, error: target.error };
-    const payload: ForkRunPayload = { sourceRunId, accountId: target.accountId, message };
+    const payload: ForkRunPayload = { sourceRunId, accountId: target.accountId, ...(lastTurnId !== undefined ? { lastTurnId } : {}) };
     const result = await this.command<ForkRunResponse>(CHANNELS.runs.fork, [payload]);
     if (result.success && this.transport) {
       // The new run has no row in the projection yet; pull it before the

@@ -33,7 +33,7 @@ interface UseTabHandlersParams {
   closeOnly?: boolean;
   selectTab: (runId: string) => void;
   setActiveRunId: (id: string | null) => void;
-  forkRun: (sourceRunId: string, message: string) => Promise<string | null>;
+  forkRun: (sourceRunId: string, lastTurnId?: string) => Promise<string | null>;
   setGoal: (goal: string) => void;
   setRuns: React.Dispatch<React.SetStateAction<any[]>>;
 }
@@ -263,8 +263,8 @@ export function useTabHandlers({
   );
 
   const handleForkRun = useCallback(
-    async (sourceRunId: string, message: string) => {
-      const newRunId = await forkRun(sourceRunId, message);
+    async (sourceRunId: string, lastTurnId?: string) => {
+      const newRunId = await forkRun(sourceRunId, lastTurnId);
       if (newRunId) {
         dispatch(setActiveTab(newRunId));
       }

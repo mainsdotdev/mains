@@ -155,7 +155,7 @@ function reset(longHistory = false, home = false, design = false, workspaceList 
   completedHomeCards.clear(); homeCardRevision = randomUUID(); homeCardUpdatedAt = new Date().toISOString();
   completedClaudeHomeCards.clear(); claudeHomeCardSettings = null; claudeHomeCardRevision = randomUUID();
   descriptor.backendId = 'ios-fixture';
-  descriptor.capabilities = ['runs', 'space', 'workspace', 'assistants', 'mobileGoalSummary', 'mobileGoalControls', 'mobileProviderSettings'];
+  descriptor.capabilities = ['runs', 'space', 'workspace', 'assistants', 'mobileGoalSummary', 'mobileGoalControls', 'mobileProviderSettings', 'idleConversationFork'];
   queueProjections.clear();
   tools = new Map();
   spaces = [{ id: 'fixture-space', name: 'Codex', providerId: 'codex', icon: 'icon:codex', mode: 'chat', model: null, isArchived: false },
@@ -419,6 +419,16 @@ const server = http.createServer(async (request, response) => {
   if (request.method === 'POST' && request.url === '/test/fork') {
     const body = JSON.parse(Buffer.concat(parts).toString());
     forkBehavior = ['disconnect', 'unknown', 'refuse'].includes(body.behavior) ? body.behavior : null;
+    if (body.behavior === 'two-replies') {
+      const runId = 'fixture-run', at = seconds => new Date(1780000000000 + seconds * 1000);
+      const turns = [1, 2].map(id => ({ id, turnIndex: id - 1, runId, status: 'completed',
+        startedAt: at(2 * id), endedAt: at(2 * id + 1), metadata: { providerTurnId: 'native-' + id } }));
+      storedTurns.set(runId, turns);
+      artifacts.set(runId, turns.flatMap(({ id, startedAt, endedAt }) => [
+        { id: nextID++, runId, kind: 'user-prompt', content: 'Question ' + id, createdAt: startedAt, metadata: { source: 'user', turnId: id } },
+        { id: nextID++, runId, kind: 'report', content: 'Answer ' + id, createdAt: endedAt, metadata: { source: 'agent_message', turnId: id } },
+      ]));
+    }
     response.end('{}'); return;
   }
   if (request.method === 'POST' && request.url === '/test/long-activity') {
@@ -1294,12 +1304,18 @@ wss.on('connection', (socket, request) => {
           if (!commandId || !source || input.accountId !== source.accountId) throw new Error('Missing fork identity or account');
           if (behavior === 'refuse') throw new Error('Provider does not support session forking');
           if (source.isReplica || source.isArchived || ['running', 'queued'].includes(source.status)) throw new Error('Fork a finished local conversation');
+          if ("message" in input) throw new Error("A fork must wait for the user's message");
+          const history = artifacts.get(source.id) ?? [];
+          const turns = storedTurns.get(source.id) ?? [];
+          const nativeID = row => row.metadata?.forkTurnId ?? turns.find(turn => turn.id === row.metadata?.turnId)?.metadata?.providerTurnId;
+          const end = input.lastTurnId ? history.findLastIndex(row => nativeID(row) === input.lastTurnId) : history.length - 1;
+          if (input.lastTurnId && end < 0) throw new Error('Unknown turn');
           const runId = `fixture-run-${nextID++}`;
           runs.push({ ...source, id: runId, title: 'Fork of ' + source.title, status: 'succeeded', createdAt: new Date(), updatedAt: new Date() });
-          artifacts.set(runId, []);
+          artifacts.set(runId, history.slice(0, end + 1).filter(row => ['report', 'user-prompt'].includes(row.kind))
+            .map(row => ({ ...row, id: nextID++, runId, metadata: { source: row.metadata?.source, forkHistory: true, forkTurnId: nativeID(row) } })));
           result = { runId, sourceRunId: source.id };
           receipts.set(commandId, { success: true, data: result });
-          startReply(runId, input.message, commandId, input);
           if (behavior === 'disconnect') { socket.terminate(); return; }
           if (behavior === 'unknown') {
             send(socket, { kind: 'response', id, result: { success: false, error: 'Command outcome is unknown. Check the original fork.' } }); return;

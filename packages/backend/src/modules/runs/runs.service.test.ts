@@ -4420,6 +4420,148 @@ describe("runsService", () => {
   // forkRun
   // ─────────────────────────────────────────────────────────────
   describe("forkRun", () => {
+    function sourceWithReplies() {
+      const source = createRun(db, { id: "source", title: "Example", status: "succeeded", sessionId: "thread",
+        providerId: "codex", mode: "work", goal: "Question 1" });
+      for (const index of [1, 2]) {
+        const turn = createRunTurn(db, { runId: source.id, status: "completed", turnIndex: index - 1, model: `model-${index}`,
+          metadata: JSON.stringify({ providerTurnId: `turn-${index}` }) });
+        const attachmentId = `attachment-${index}`;
+        runsRepo.retainAttachment(source.id, `key-${index}`, 0, { id: attachmentId, type: "document",
+          name: `${index}.txt`, mimeType: "text/plain", byteSize: 5, storageKey: attachmentId, contentHash: attachmentId });
+        createRunArtifact(db, { runId: source.id, kind: "user-prompt" as "report", content: `Question ${index}`,
+          metadata: JSON.stringify({ source: "user", turnId: turn.id, clientUserMessageId: `delivery-${index}`, attachments: [{ attachmentId }] }) });
+        createRunArtifact(db, { runId: source.id, kind: "report", content: `Reply ${index}`,
+          metadata: JSON.stringify({ source: "agent_message", turnId: turn.id, streamId: "old", questions: [{}] }) });
+        createRunArtifact(db, { runId: source.id, kind: "prompt_suggestion", content: "Keep going" });
+      }
+      return { sourceRunId: source.id, accountId: source.accountId };
+    }
+
+    it("opens an independent idle fork through a completed reply and only runs the user's own message", async () => {
+      const source = sourceWithReplies();
+      const forkIdleSession = vi.fn().mockResolvedValue({ sessionId: "branch-thread" });
+      const continueRun = vi.fn().mockResolvedValue({ status: "succeeded", providerTurnId: "next" });
+      const adapter = setupForkAdapter({ forkIdleSession, continueRun });
+      const { runId } = await runsService.forkRun({ ...source, lastTurnId: "turn-1" });
+      expect(forkIdleSession).toHaveBeenCalledWith(expect.objectContaining({ sourceRunId: "source", lastTurnId: "turn-1", model: "model-1" }));
+      expect(forkIdleSession.mock.calls[0][0]).not.toHaveProperty("message");
+      expect(adapter.forkRun).not.toHaveBeenCalled();
+      expect(adapter.generateTitle).not.toHaveBeenCalled();
+      expect(continueRun).not.toHaveBeenCalled();
+      expect(runSessionRegistry.get(runId)).toBeUndefined();
+      expect(await runsRepo.findRunById(runId)).toMatchObject({ status: "succeeded", sessionId: "branch-thread",
+        title: "Fork of Example", goal: null, startedAt: null, endedAt: null, model: "model-1" });
+      expect(await runsRepo.findTurnsByRun(runId)).toEqual([]);
+      expect(await runsService.canResumeRun(runId)).toBe(true);
+      for (const profile of [undefined, "mobile"] as const) {
+        const page = runsRepo.findHistoryPage({ runId, profile });
+        expect(page.artifacts.map((row) => row.content)).toEqual(["Question 1", "Reply 1"]);
+        expect(page.artifacts[0].metadata).not.toHaveProperty("clientUserMessageId");
+        expect(page.artifacts[1].metadata).toEqual({ forkHistory: true, source: "agent_message", forkTurnId: "turn-1" });
+      }
+      expect(runsRepo.listAttachments(runId).map((item) => item.id)).toEqual(["attachment-1"]);
+      expect(runsRepo.findHistoryPage({ runId: "source", profile: "mobile" }).turns[0].metadata).toMatchObject({ providerTurnId: "turn-1" });
+      await runsService.continueRun({ runId, accountId: "default", message: "My own question" });
+      await flushBackground();
+      expect(continueRun).toHaveBeenCalledTimes(1);
+      expect(continueRun.mock.calls[0][0]).toMatchObject({ runId, message: "My own question", hasForkHistory: true });
+      expect((await runsRepo.findTurnsByRun(runId)).map((turn) => turn.promptContent)).toEqual(["My own question"]);
+      expect((await runsRepo.findRunById(runId))?.goal).toBe("My own question");
+      expect(await runsRepo.findRunById("source")).toMatchObject({ sessionId: "thread", status: "succeeded", goal: "Question 1" });
+      expect(await runsRepo.findTurnsByRun("source")).toHaveLength(2);
+    });
+
+    it.each(["  ", "Continue from where this session left off."])("opens idle on an old client's placeholder (%s)", async (message) => {
+      const source = sourceWithReplies();
+      const forkIdleSession = vi.fn().mockResolvedValue({ sessionId: "idle-branch" });
+      const adapter = setupForkAdapter({ forkIdleSession });
+      const result = await runsService.forkRun({ ...source, message });
+      expect((await runsRepo.findRunById(result.runId))?.goal).toBeNull();
+      expect(forkIdleSession).toHaveBeenCalledOnce();
+      expect(adapter.forkRun).not.toHaveBeenCalled();
+      expect(adapter.generateTitle).not.toHaveBeenCalled();
+    });
+
+    it("can branch an inherited reply after deleting the original and never copies later attachments", async () => {
+      const source = sourceWithReplies();
+      const forkIdleSession = vi.fn().mockResolvedValueOnce({ sessionId: "all" }).mockResolvedValueOnce({ sessionId: "partial" });
+      setupForkAdapter({ forkIdleSession });
+      const all = await runsService.forkRun(source);
+      expect(runsRepo.findHistoryPage({ runId: all.runId }).artifacts.map((row) => row.content))
+        .toEqual(["Question 1", "Reply 1", "Question 2", "Reply 2"]);
+      await runsRepo.deleteRun("source");
+      const partial = await runsService.forkRun({ ...source, sourceRunId: all.runId, lastTurnId: "turn-1" });
+      expect(runsRepo.findHistoryPage({ runId: partial.runId }).artifacts.map((row) => row.content)).toEqual(["Question 1", "Reply 1"]);
+      expect(runsRepo.listAttachments(partial.runId).map((item) => item.id)).toEqual(["attachment-1"]);
+    });
+
+    it("requires a settled foreground answer and preserves a recovered prompt without its delivery ID", async () => {
+      const source = sourceWithReplies();
+      const turn = createRunTurn(db, { runId: source.sourceRunId, status: "completed", turnIndex: 2,
+        metadata: JSON.stringify({ providerTurnId: "turn-3" }) });
+      createRunArtifact(db, { runId: source.sourceRunId, kind: "user-prompt" as "report", content: "Recovered question",
+        metadata: JSON.stringify({ source: "user", providerTurnId: "turn-3", clientUserMessageId: "recovered" }) });
+      const report = (content: string, metadata: Record<string, unknown>) => createRunArtifact(db, {
+        runId: source.sourceRunId, kind: "report", content,
+        metadata: JSON.stringify({ source: "agent_message", turnId: turn.id, ...metadata }),
+      });
+      report("Progress", { messagePhase: "commentary" });
+      report("Child output", { parentToolUseId: "child" });
+      report("Partial output", { streaming: true });
+      const forkIdleSession = vi.fn().mockResolvedValue({ sessionId: "branch-thread" });
+      setupForkAdapter({ forkIdleSession });
+      const request = { ...source, lastTurnId: "turn-3" };
+      await expect(runsService.forkRun(request)).rejects.toThrow(/completed turn/);
+      expect(forkIdleSession).not.toHaveBeenCalled();
+      report("Final answer", { messagePhase: "final_answer" });
+      const { runId } = await runsService.forkRun(request);
+      const page = runsRepo.findHistoryPage({ runId });
+      expect(page.artifacts.slice(4).map((row) => row.content)).toEqual(["Recovered question", "Progress", "Final answer"]);
+      expect(page.artifacts[4].metadata).toEqual({ source: "user", forkHistory: true, forkTurnId: "turn-3" });
+    });
+
+    it("never acknowledges or recovers a parent's delivery into a fork", async () => {
+      const source = sourceWithReplies();
+      const getInputStatus = vi.fn().mockResolvedValueOnce({ accepted: true, turnId: "turn-1" })
+        .mockResolvedValueOnce({ accepted: true, turnId: "branch-turn" });
+      setupForkAdapter({ getInputStatus, forkIdleSession: vi.fn().mockResolvedValue({ sessionId: "branch-thread" }) });
+      const { runId } = await runsService.forkRun({ ...source, lastTurnId: "turn-1" });
+      const query = { runId, accountId: source.accountId, clientUserMessageId: "delivery-1", input: { message: "Question 1" } };
+      await expect(runsService.getInputStatus(query)).resolves.toEqual({ accepted: false });
+      expect(await runsRepo.findArtifactsByRun(runId)).toHaveLength(2);
+      const own = { ...query, clientUserMessageId: "new-delivery", input: { message: "A real follow-up" } };
+      await expect(runsService.getInputStatus(own)).resolves.toEqual({ accepted: true });
+      await expect(runsService.getInputStatus(own)).resolves.toEqual({ accepted: true });
+      expect(getInputStatus).toHaveBeenCalledTimes(2);
+      expect((await runsRepo.findArtifactsByRun(runId)).map((item) => item.content))
+        .toEqual(["Question 1", "Reply 1", "A real follow-up"]);
+    });
+
+    it("rejects stale, foreign and active boundaries instead of forking the full session", async () => {
+      const source = sourceWithReplies();
+      const forkIdleSession = vi.fn();
+      setupForkAdapter({ forkIdleSession });
+      for (const lastTurnId of ["", " ", "absent", "turn-3"]) {
+        await expect(runsService.forkRun({ ...source, lastTurnId })).rejects.toThrow(/completed/);
+      }
+      await expect(runsService.forkRun({ ...source, lastTurnId: "turn-1", message: "silent?" })).rejects.toThrow();
+      await runsRepo.updateRun("source", { status: "running" });
+      await expect(runsService.forkRun(source)).rejects.toThrow();
+      expect(forkIdleSession).not.toHaveBeenCalled();
+      expect(await runsRepo.findAllRuns()).toHaveLength(1);
+    });
+
+    it("leaves no failed chat when the native fork fails or returns the source session", async () => {
+      const source = sourceWithReplies();
+      const forkIdleSession = vi.fn().mockRejectedValueOnce(new Error("Missing turn")).mockResolvedValueOnce({ sessionId: "thread" });
+      setupForkAdapter({ forkIdleSession });
+      await expect(runsService.forkRun({ ...source, lastTurnId: "turn-1" })).rejects.toThrow("Missing turn");
+      await expect(runsService.forkRun(source)).rejects.toThrow("independent");
+      expect(await runsRepo.findAllRuns()).toHaveLength(1);
+      expect((await runsRepo.findRunById("source"))?.status).toBe("succeeded");
+    });
+
     function setupForkAdapter(overrides: Record<string, unknown> = {}) {
       const mockAdapter = {
         forkRun: vi.fn().mockResolvedValue({

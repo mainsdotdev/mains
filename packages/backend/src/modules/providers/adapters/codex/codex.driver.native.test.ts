@@ -5,23 +5,31 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { text } from "node:stream/consumers";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import type { AcquiredSession, CodexAdapterConfig, WorkRunRequest } from "../../../../../shared/adapter.types";
 import { CodexAppServer } from "./codex-app-server.client";
 import { createCodexDriver } from "./codex.driver";
+import { createTestDb } from "../../../../../test/setup-db";
+import { createProvider, createSpace, createWorkspace } from "../../../../../test/factories";
+import * as client from "../../../../db/client";
+import * as adapters from "../index";
+import { createWorkRunAdapter } from "../work-run-core";
+import { runsService } from "../../../runs/runs.service";
+import { runSessionRegistry } from "../../../runs/run-session-registry";
+import { runsRepo } from "../../../runs/runs.repo";
 
 // Run with CODEX_BINARY set to the CLI path to exercise the real app server.
 const binary = process.env.CODEX_BINARY;
 type ResponsesTool = { type: string; external_web_access?: boolean };
 
-it.skipIf(!binary)("checks input history and Web Search on a real Codex thread, its continuation, and its fork", async () => {
+/** Local Responses fixture. No model account or user thread is needed. */
+async function localCodex() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "mains-native-codex-"));
   const home = path.join(root, "codex");
   const cwd = path.join(root, "workspace");
   const webSearchRequests: ResponsesTool[][] = [];
+  const inputs: string[] = [];
   const requests = vi.spyOn(CodexAppServer.prototype, "sendRequest");
-  const historyViews = () => requests.mock.calls.flatMap(([method, params]) =>
-    method === "thread/turns/list" && params && "itemsView" in params ? [params.itemsView] : []);
   let beforeNextResponse: (() => Promise<void>) | undefined;
   const api = createServer(async (request, response) => {
     if (request.method !== "POST" || request.url !== "/v1/responses") {
@@ -29,15 +37,20 @@ it.skipIf(!binary)("checks input history and Web Search on a real Codex thread, 
       return;
     }
     try {
-      const { tools } = JSON.parse(await text(request)) as { tools: ResponsesTool[] };
+      const { tools, input } = JSON.parse(await text(request)) as { tools: ResponsesTool[]; input: unknown };
+      inputs.push(JSON.stringify(input));
       webSearchRequests.push(tools.filter((tool) => tool.type === "web_search"));
       const beforeResponse = beforeNextResponse;
       beforeNextResponse = undefined;
       await beforeResponse?.();
+      const reply = {
+        id: `msg_mains_${inputs.length}`, role: "assistant", type: "message", status: "completed",
+        content: [{ type: "output_text", text: `answer-number-${inputs.length}`, annotations: [] }],
+      };
       const result = {
         id: `resp_mains_smoke_${webSearchRequests.length}`,
         status: "completed",
-        output: [],
+        output: [reply],
         usage: {
           input_tokens: 5,
           input_tokens_details: { cached_tokens: 0 },
@@ -47,7 +60,8 @@ it.skipIf(!binary)("checks input history and Web Search on a real Codex thread, 
         },
       };
       const events = [
-        { type: "response.created", response: { ...result, status: "in_progress" } },
+        { type: "response.created", response: { ...result, output: [], status: "in_progress" } },
+        { type: "response.output_item.done", output_index: 0, item: reply },
         { type: "response.completed", response: result },
       ];
       response.writeHead(200, { "Content-Type": "text/event-stream" })
@@ -64,31 +78,49 @@ it.skipIf(!binary)("checks input history and Web Search on a real Codex thread, 
     approvalMode: "never",
     timeout: 10_000,
   } satisfies CodexAdapterConfig;
+  onTestFinished(async () => {
+    const closed = new Promise<void>((resolve) => api.close(() => resolve()));
+    api.closeAllConnections();
+    await closed;
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  api.listen(0, "127.0.0.1");
+  await once(api, "listening");
+  const apiUrl = `http://127.0.0.1:${(api.address() as AddressInfo).port}/v1`;
+  fs.mkdirSync(home);
+  fs.mkdirSync(cwd);
+  fs.writeFileSync(path.join(home, "config.toml"), [
+    `openai_base_url = "${apiUrl}"`,
+    `chatgpt_base_url = "${apiUrl}"`,
+    "check_for_update_on_startup = false",
+    'model_provider = "mains-smoke"',
+    "[model_providers.mains-smoke]",
+    'name = "Mains smoke"',
+    `base_url = "${apiUrl}"`,
+    'env_key = "OPENAI_API_KEY"',
+    "supports_websockets = false",
+    "[features]",
+    "apps = false",
+    "plugins = false",
+  ].join("\n"));
+  vi.stubEnv("CODEX_HOME", home);
+  vi.stubEnv("OPENAI_BASE_URL", apiUrl);
+  vi.stubEnv("NO_PROXY", "127.0.0.1,localhost");
+
+  return {
+    config, cwd, inputs, requests, webSearchRequests,
+    holdNextResponse(callback: () => Promise<void>) { beforeNextResponse = callback; },
+  };
+}
+
+it.skipIf(!binary)("checks input history and Web Search on a real Codex thread, its continuation, and its fork", async () => {
+  const { config, cwd, requests, webSearchRequests, holdNextResponse } = await localCodex();
+  const historyViews = () => requests.mock.calls.flatMap(([method, params]) =>
+    method === "thread/turns/list" && params && "itemsView" in params ? [params.itemsView] : []);
   let driver = createCodexDriver({ ...config });
   try {
-    api.listen(0, "127.0.0.1");
-    await once(api, "listening");
-    const apiUrl = `http://127.0.0.1:${(api.address() as AddressInfo).port}/v1`;
-    fs.mkdirSync(home);
-    fs.mkdirSync(cwd);
-    fs.writeFileSync(path.join(home, "config.toml"), [
-      `openai_base_url = "${apiUrl}"`,
-      `chatgpt_base_url = "${apiUrl}"`,
-      "check_for_update_on_startup = false",
-      'model_provider = "mains-smoke"',
-      "[model_providers.mains-smoke]",
-      'name = "Mains smoke"',
-      `base_url = "${apiUrl}"`,
-      'env_key = "OPENAI_API_KEY"',
-      "supports_websockets = false",
-      "[features]",
-      "apps = false",
-      "plugins = false",
-    ].join("\n"));
-    vi.stubEnv("CODEX_HOME", home);
-    vi.stubEnv("OPENAI_BASE_URL", apiUrl);
-    vi.stubEnv("NO_PROXY", "127.0.0.1,localhost");
-
     await driver.getCodexPermissions!(cwd);
     const request: WorkRunRequest = {
       runId: "native-search-source",
@@ -144,7 +176,7 @@ it.skipIf(!binary)("checks input history and Web Search on a real Codex thread, 
     const steerId = "native-steer";
     let release!: () => void;
     const modelRequested = new Promise<void>((ready) => {
-      beforeNextResponse = () => new Promise<void>((resolve) => { release = resolve; ready(); });
+      holdNextResponse(() => new Promise<void>((resolve) => { release = resolve; ready(); }));
     });
     const running = execute(steered);
     await Promise.race([modelRequested, running.then(() => { throw new Error("Turn finished before the steer"); })]);
@@ -170,15 +202,85 @@ it.skipIf(!binary)("checks input history and Web Search on a real Codex thread, 
     expect(historyViews()).toEqual([expectsSummary ? "summary" : "full"]);
     expect(requests.mock.calls.map(([method]) => method)).toEqual(["initialize", "thread/turns/list"]);
   } finally {
-    try {
-      await driver.shutdown?.();
-    } finally {
-      const closed = new Promise<void>((resolve) => api.close(() => resolve()));
-      api.closeAllConnections();
-      await closed;
-      requests.mockRestore();
-      vi.unstubAllEnvs();
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    await driver.shutdown?.();
+  }
+}, 35_000);
+
+it.skipIf(!binary)("forks at a saved reply, resumes after a restart and isolates message receipts", async () => {
+  const { config, cwd, requests, inputs } = await localCodex();
+  const { db, cleanup } = createTestDb();
+  vi.spyOn(client, "getDb").mockReturnValue(db);
+  let adapter = createWorkRunAdapter(createCodexDriver({ ...config }));
+  adapter.generateTitle = undefined;
+  const factory = vi.spyOn(adapters, "createWorkAdapter").mockReturnValue(adapter);
+  const accountId = "default";
+  const providerId = "codex";
+  createProvider(db, { id: providerId });
+  const ws = createWorkspace(db, { rootPath: cwd });
+  const space = createSpace(db, { providerId, mode: "developer" });
+  const completed = async (runId: string) => {
+    await vi.waitFor(async () => {
+      const run = await runsRepo.findRunById(runId);
+      expect(run?.status, run?.lastError ?? undefined).toBe("succeeded");
+      expect(runSessionRegistry.get(runId)).toBeUndefined();
+    }, { timeout: 5500, interval: 50 });
+  };
+  try {
+    const { runId } = await runsService.executeRun({
+      accountId, providerId, workspaceId: ws.id, spaceId: space.id, goal: "Question number one", model: config.defaultModel,
+    });
+    await completed(runId);
+    await runsService.continueRun({ runId, accountId, message: "Question number two", clientUserMessageId: "parent-only" });
+    await completed(runId);
+    await runsService.continueRun({ runId, accountId, message: "Should be excluded", clientUserMessageId: "excluded" });
+    await completed(runId);
+    const turns = await runsRepo.findTurnsByRun(runId);
+    const lastTurnId = turns[1].metadata?.providerTurnId;
+    if (typeof lastTurnId !== "string") throw new Error("Missing saved provider turn");
+    expect(inputs).toHaveLength(3);
+    requests.mockClear();
+    const branch = await runsService.forkRun({ accountId, sourceRunId: runId, lastTurnId });
+    expect(inputs).toHaveLength(3);
+    expect(requests.mock.calls.filter(([method]) => method === "turn/start")).toHaveLength(0);
+    const source = await runsRepo.findRunById(runId);
+    const idle = await runsRepo.findRunById(branch.runId);
+    expect(idle?.sessionId).toBeTruthy();
+    expect(idle?.sessionId).not.toBe(source?.sessionId);
+    expect(requests.mock.calls.find(([method]) => method === "thread/fork")?.[1]).toMatchObject({
+      threadId: source?.sessionId, lastTurnId, deferGoalContinuation: true, excludeTurns: true,
+    });
+    expect(requests.mock.calls.some(([method]) => method === "thread/goal/set")).toBe(false);
+    const page = runsRepo.findHistoryPage({ runId: branch.runId, profile: "mobile" });
+    expect(page.artifacts.map((item) => item.content)).toEqual([
+      "Question number one", "answer-number-1", "Question number two", "answer-number-2",
+    ]);
+    expect(page.turns).toEqual([]);
+    // Only the saved session ID and the read-only history survive a restart.
+    await adapter.shutdown?.();
+    adapter = createWorkRunAdapter(createCodexDriver({ ...config }));
+    factory.mockReturnValue(adapter);
+    expect(await runsService.canResumeRun(branch.runId)).toBe(true);
+    const own = { runId: branch.runId, accountId, clientUserMessageId: "new-branch-input" };
+    await runsService.continueRun({ ...own, message: "My own question" });
+    await completed(branch.runId);
+    expect(inputs).toHaveLength(4);
+    expect(inputs[3]).toContain("Question number one");
+    expect(inputs[3]).toContain("answer-number-2");
+    expect(inputs[3]).not.toContain("Should be excluded");
+    expect(inputs[3]).not.toContain("answer-number-3");
+    expect(inputs[3]).toContain("My own question");
+    expect((await runsService.getInputStatus(own)).accepted).toBe(true);
+    expect((await runsService.getInputStatus({ ...own, runId })).accepted).toBe(false);
+    expect((await runsService.getInputStatus({ ...own, clientUserMessageId: "parent-only" })).accepted).toBe(false);
+    expect(await runsRepo.findTurnsByRun(branch.runId)).toHaveLength(1);
+    expect(await runsRepo.findTurnsByRun(runId)).toHaveLength(3);
+    expect((await runsRepo.findRunById(branch.runId))?.sessionId).toBe(idle?.sessionId);
+    const nested = await runsService.forkRun({ accountId, sourceRunId: branch.runId, lastTurnId });
+    expect((await runsRepo.findRunById(nested.runId))?.sessionId).not.toBe(idle?.sessionId);
+    expect(requests.mock.calls.filter(([method]) => method === "turn/start")).toHaveLength(1);
+    expect(inputs).toHaveLength(4);
+  } finally {
+    await adapter.shutdown?.();
+    cleanup();
   }
 }, 35_000);

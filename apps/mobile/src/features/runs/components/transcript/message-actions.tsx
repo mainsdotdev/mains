@@ -17,10 +17,8 @@ const COPIED_FOR_MS = 2000;
  * transcript has no time bar to hang them on.
  *
  * Copy sits under the last message of each agent turn and takes the whole
- * turn with it. Fork is rarer still: the Mac branches the provider's
- * *session*, not a point inside it, so it can only ever start from the run's
- * closing message — the caller decides which one that is and passes `onFork`
- * there alone.
+ * turn with it. The caller supplies a fork action for each completed Codex
+ * reply or the latest reply on providers that fork the whole session.
  */
 export function MessageActions({
   text,
@@ -29,7 +27,7 @@ export function MessageActions({
 }: {
   /** The message, as written — the copy is the raw markdown, not the render. */
   text: string;
-  /** Omitted wherever a fork can't start: mid-transcript or offline. */
+  /** Omitted when the session is unavailable or the device is offline. */
   onFork?: () => Promise<void>;
   /** Keeps the settled fork point visible, but inert, while its next turn runs. */
   forkDisabled?: boolean;
@@ -72,7 +70,7 @@ export function MessageActions({
       </ActionButton>
       {onFork ? (
         <ActionButton
-          accessibilityLabel="Fork run from here"
+          accessibilityLabel="Fork from here"
           busy={forking}
           disabled={forkDisabled}
           onPress={() => void fork()}

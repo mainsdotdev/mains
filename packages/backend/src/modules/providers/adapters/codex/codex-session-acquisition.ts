@@ -2,6 +2,7 @@ import { buildCodexTurnInput } from "./codex-turn-input";
 import { resolveProviderTurnLineage } from "../../../../../shared/provider-turn-lineage";
 import type {
   AcquiredSession,
+  IdleForkRequest,
   CodexAdapterConfig,
   RunExecutionContext,
   WorkRunContinueRequest,
@@ -541,7 +542,7 @@ export function createCodexSessionAcquisition(
       if (isCodexArchivedThreadError(resumeError)) {
         throw normalizeCodexResumeError(resumeError);
       }
-      if (!isCodexMissingThreadError(resumeError)) {
+      if (request.hasForkHistory || !isCodexMissingThreadError(resumeError)) {
         throw normalizeCodexResumeError(resumeError);
       }
       logger.warn(
@@ -639,10 +640,8 @@ export function createCodexSessionAcquisition(
     };
   }
 
-  async function forkSession(
-    request: WorkRunForkRequest,
-  ): Promise<AcquiredSession> {
-    const { runId, sourceRunId, message } = request;
+  async function forkThread(request: IdleForkRequest, idle: boolean) {
+    const { runId, sourceRunId } = request;
     let model = await effectiveModel(request.model);
     logger.info(
       `Forking session from run ${sourceRunId} into new run ${runId}`,
@@ -664,6 +663,8 @@ export function createCodexSessionAcquisition(
     const settings = await threadSettingsFor(forkOverrides, request.execution.cwd, request.mode, request.mateApprovalMode, request.mateMcpServers, request.mateIntegrations);
     const forkResult = await server.sendRequest("thread/fork", {
       threadId: sourceThreadId,
+      ...(request.lastTurnId ? { lastTurnId: request.lastTurnId } : {}),
+      ...(idle ? { deferGoalContinuation: true } : {}),
       excludeTurns: true,
       cwd: request.execution.cwd,
       ...settings,
@@ -672,7 +673,27 @@ export function createCodexSessionAcquisition(
     });
     model = resolveSessionModel(model, forkResult.model, "thread/fork");
     const forkedThreadId = forkResult.thread.id;
+    if (!forkedThreadId || forkedThreadId === sourceThreadId) {
+      throw new Error("Codex did not create a separate thread for the fork.");
+    }
     await assertCodexMateMcpScope(server, forkedThreadId, settings.config);
+    return { server, forkedThreadId, model, forkOverrides };
+  }
+
+  async function forkIdleSession(request: IdleForkRequest) {
+    const { server, forkedThreadId, model } = await forkThread(request, true);
+    // No run, goal, or input listener owns this thread yet. Release its writer
+    // so that the first explicit message can resume with the user's settings.
+    await server.sendRequest("thread/unsubscribe", { threadId: forkedThreadId }, 5_000)
+      .catch((error) => logger.warn(`Unable to unsubscribe from fork: ${codexErrorMessage(error)}`));
+    return { sessionId: forkedThreadId, model };
+  }
+
+  async function forkSession(
+    request: WorkRunForkRequest,
+  ): Promise<AcquiredSession> {
+    const { runId, message } = request;
+    const { server, forkedThreadId, model, forkOverrides } = await forkThread(request, false);
     runCoordinator.attachThread(runId, forkedThreadId);
     const forkToggles = runTogglesFor(forkOverrides);
     await establishGoal(
@@ -864,6 +885,7 @@ export function createCodexSessionAcquisition(
     prepareRealtimeSession,
     createSession,
     forkSession,
+    forkIdleSession,
     resumeSession,
     reviewSession,
   };

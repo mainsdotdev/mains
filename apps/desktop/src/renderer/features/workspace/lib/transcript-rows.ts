@@ -29,6 +29,8 @@ export interface SessionInfo {
   responseContent: string;
   receivedAt?: Date;
   turn?: RunTurn;
+  /** Verified native boundary for a completed Codex reply (including inherited history). */
+  forkTurnId?: string;
 }
 
 export type TranscriptLayout = "turns" | "conversation";
@@ -73,16 +75,61 @@ export function matchTurnsToGroups(
 ): Map<number, SessionInfo> {
   const result = new Map<number, SessionInfo>();
 
+  // Inherited messages precede this chat's own turns. Keep them readable
+  // without attributing their text, duration or usage to the first new turn.
+  if (groups[0]?.events[0]?.metadata?.forkHistory === true) {
+    let offset = 0;
+    let start = 0;
+    while (groups[offset]?.events[0]?.metadata?.forkHistory === true) {
+      const group = groups[offset];
+      if (isTurnStartingPromptGroup(group)) start = offset;
+      const next = groups[offset + 1];
+      if (group.type === "response" && (!next || isTurnStartingPromptGroup(next) || !next.events[0]?.metadata?.forkHistory)) {
+        const id = group.events[0]?.metadata?.forkTurnId;
+        result.set(offset, { elapsed: 0, receivedAt: group.endTime,
+          responseContent: collectResponseContent(groups, start, offset),
+          forkTurnId: typeof id === "string" && id.trim() ? id : undefined });
+      }
+      offset++;
+    }
+    const history = layout === "conversation" ? result : sessionBarsInRenderOrder(groups.slice(0, offset), result);
+    if (offset < groups.length) {
+      for (const [index, info] of matchTurnsToGroups(groups.slice(offset), turns, runStartedAt, isRunCompleted, layout)) {
+        history.set(offset + index, info);
+      }
+    }
+    return history;
+  }
+
   if (turns.length === 0) {
     // Fallback: no turns from backend yet — compute from events like before
     const sessions = computeSessionTimesFromEvents(groups, runStartedAt, isRunCompleted);
     return layout === "conversation" ? sessions : sessionBarsInRenderOrder(groups, sessions);
   }
 
+  // Provider turn ownership survives rounding of SQLite timestamps, failed
+  // attempts before a reply, and partial pages that start mid-turn.
+  const prompts = new Map<number, number>();
+  const replies = new Map<number, number>();
+  groups.forEach((group, index) => {
+    const owner = group.events[0]?.metadata?.turnId;
+    if (typeof owner === "number" && isTurnStartingPromptGroup(group)) prompts.set(owner, index);
+    if (group.type !== "response") return;
+    for (const { metadata } of group.events) {
+      if (typeof metadata?.turnId === "number" && metadata.source === "agent_message" &&
+          metadata.messagePhase !== "commentary" && !metadata.streaming && !metadata.voice && !metadata.voiceWorkId) {
+        replies.set(metadata.turnId, index);
+      }
+    }
+  });
+
   // For each turn, find the group range and place the session bar
   let lastGroupIdx = 0;
   for (const turn of turns) {
-    if (turn.status !== "completed" || !turn.elapsedMs || turn.elapsedMs <= 0) continue;
+    if (turn.status !== "completed") continue;
+    const nativeId = turn.metadata?.providerTurnId;
+    const forkTurnId = typeof nativeId === "string" && nativeId.trim() ? nativeId : undefined;
+    if (!forkTurnId && (!turn.elapsedMs || turn.elapsedMs <= 0)) continue;
 
     const workIndices = groups.flatMap((group, index) =>
       group.events.some((event) => event.metadata?.voiceWorkTurnId === turn.id) ? [index] : [],
@@ -92,7 +139,7 @@ export function matchTurnsToGroups(
       if (last !== undefined) {
         const workGroups = workIndices.map((index) => groups[index]);
         result.set(last, {
-          elapsed: turn.elapsedMs,
+          elapsed: turn.elapsedMs ?? 0,
           responseContent: turn.responseContent || collectResponseContent(workGroups, 0, workGroups.length - 1),
           receivedAt: lastResponseReceivedAt(workGroups, 0, workGroups.length - 1),
           turn,
@@ -101,6 +148,9 @@ export function matchTurnsToGroups(
       }
       continue;
     }
+
+    const reply = replies.get(turn.id);
+    if (reply !== undefined) lastGroupIdx = Math.max(lastGroupIdx, prompts.get(turn.id) ?? lastGroupIdx);
 
     // Find the best group index for this turn's end time
     const turnEndMs = turn.endedAt
@@ -112,6 +162,10 @@ export function matchTurnsToGroups(
       // Timestamps from DB are in epoch seconds, but Date constructor handles both
       const endMs = turnEndMs < 1e12 ? turnEndMs * 1000 : turnEndMs;
       for (let i = lastGroupIdx; i < groups.length; i++) {
+        // Adjacent turns can share the same SQLite timestamp. Never take
+        // the next turn's answer as the target of this footer.
+        const owner = groups[i].events[0]?.metadata?.turnId;
+        if (typeof owner === "number" && owner !== turn.id && isTurnStartingPromptGroup(groups[i])) break;
         const groupEndMs = new Date(groups[i].endTime).getTime();
         if (groupEndMs <= endMs) {
           bestIdx = i;
@@ -134,6 +188,9 @@ export function matchTurnsToGroups(
       }
     }
 
+    // The response may have millisecond precision while endedAt only has seconds.
+    if (reply !== undefined) bestIdx = Math.max(bestIdx, reply);
+
     // Skip if this group is a user-prompt itself
     const groupAtBest = groups[bestIdx];
     if (groupAtBest && isUserPromptGroup(groupAtBest)) {
@@ -153,7 +210,8 @@ export function matchTurnsToGroups(
       group.events.every((event) => event.metadata?.voice !== true && !event.metadata?.voiceWorkId),
     );
     result.set(bestIdx, {
-      elapsed: turn.elapsedMs,
+      elapsed: turn.elapsedMs ?? 0,
+      forkTurnId: reply !== undefined && reply >= lastGroupIdx ? forkTurnId : undefined,
       responseContent:
         turn.responseContent || collectResponseContent(normalGroups, 0, normalGroups.length - 1),
       receivedAt: lastResponseReceivedAt(normalGroups, 0, normalGroups.length - 1),
@@ -305,7 +363,7 @@ export function matchModelChangesToPromptGroups(
 ): Map<number, ModelChangeMarker> {
   const result = new Map<number, ModelChangeMarker>();
   const promptGroupIndices = groups.reduce<number[]>((indices, group, index) => {
-    if (isTurnStartingPromptGroup(group)) indices.push(index);
+    if (isTurnStartingPromptGroup(group) && !group.events[0]?.metadata?.forkHistory) indices.push(index);
     return indices;
   }, []);
   const orderedTurns = [...turns].sort((a, b) => a.turnIndex - b.turnIndex);

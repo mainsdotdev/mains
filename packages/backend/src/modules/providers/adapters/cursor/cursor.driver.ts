@@ -1385,13 +1385,18 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
    * the original goal plus the assistant's persisted messages. Used to seed a
    * forked session, since cursor-agent has no native server-side fork.
    */
-  async function buildSourceTranscript(sourceRunId: string): Promise<string | null> {
+  async function buildSourceTranscript(sourceRunId: string, frozen: boolean): Promise<string | null> {
     try {
       const [run, artifacts] = await Promise.all([
         runsRepo.findRunById(sourceRunId),
         runsRepo.findArtifactsByRun(sourceRunId),
       ]);
       const parts: string[] = [];
+      if (frozen) {
+        const transcript = artifacts.filter((row) => row.metadata?.forkHistory === true && row.content)
+          .map((row) => `${row.metadata?.source === "user" ? "User" : "Assistant"}: ${row.content}`).join("\n\n");
+        return transcript.slice(-6000);
+      }
       if (run?.goal?.trim()) parts.push(`## Original task\n${run.goal.trim()}`);
 
       const assistantMessages = artifacts
@@ -1424,7 +1429,9 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
     const modePrefix = request.extraInstructions
       ? `<mode_instructions>\n${request.extraInstructions}\n</mode_instructions>\n\n`
       : "";
-    const transcript = await buildSourceTranscript(request.sourceRunId);
+    const frozen = request.sourceRunId === request.runId;
+    const transcript = await buildSourceTranscript(request.sourceRunId, frozen);
+    if (frozen && !transcript) throw new Error("The saved Cursor fork history is unavailable.");
     const preamble = modePrefix + (transcript
       ? "This run was forked from a previous Cursor conversation. Cursor has no native " +
         "session fork, so the prior context is replayed below for continuity.\n\n" +
@@ -1646,8 +1653,17 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       });
     },
 
+    // Cursor has no native session/fork. Defer session/new until the user
+    // writes, then replay the branch's frozen snapshot, even after a restart.
+    async forkIdleSession() {
+      return { sessionId: null };
+    },
+
     async resumeSession(request: WorkRunContinueRequest): Promise<AcquiredSession> {
       const { runId } = request;
+      if (request.hasForkHistory && !sessionIdMap.has(runId) && !(await runsRepo.findRunById(runId))?.sessionId) {
+        return this.forkSession!({ ...request, sourceRunId: runId });
+      }
       const resolvedModel = request.model || config.defaultModel || undefined;
 
       const mainsCtx: MainsToolContext = {
@@ -1682,7 +1698,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
           )) as Record<string, unknown>;
         } catch (loadErr) {
           const errMsg = loadErr instanceof Error ? loadErr.message : String(loadErr);
-          if (/not found|unknown|does not exist/i.test(errMsg)) {
+          if (!request.hasForkHistory && /not found|unknown|does not exist/i.test(errMsg)) {
             logWarn(`Session load failed (${errMsg}), creating new session`);
             const newResult = (await server.sendRequest("session/new", {
               cwd: request.execution.cwd,
@@ -1738,6 +1754,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
     async forkSession(request: WorkRunForkRequest): Promise<AcquiredSession> {
       const { runId, sourceRunId } = request;
       const resolvedModel = request.model || config.defaultModel || undefined;
+      const prompt = await buildForkPrompt(request);
 
       // Cursor ACP has no native fork (`session/fork` is unsupported), so we
       // create a fresh session and seed it with the source run's transcript.
@@ -1792,7 +1809,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
 
         return {
           session,
-          prompt: await buildForkPrompt(request),
+          prompt,
           sessionId,
         };
       });
@@ -1962,7 +1979,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
         sessionIdMap.set(runId, run.sessionId);
         return true;
       }
-      return false;
+      return !!run && runsRepo.hasForkHistory(runId);
     },
 
     async deleteSession(runId: string): Promise<void> {

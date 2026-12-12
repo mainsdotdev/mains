@@ -134,6 +134,14 @@ describe("backendService", () => {
       expect((await backendService.describe({ pairedDevice: true })).capabilities).toContain(MANAGED_CLAUDE_HOME_CARDS_CAPABILITY);
     });
 
+    it("advertises idle forks only to clients that can reach the fork handler", async () => {
+      expect((await backendService.describe()).capabilities).not.toContain("idleConversationFork");
+      registerHandler(CHANNELS.runs.fork, async () => ok(null));
+      for (const pairedDevice of [true, false]) {
+        expect((await backendService.describe({ pairedDevice })).capabilities).toContain("idleConversationFork");
+      }
+    });
+
     it("advertises the mobile goal summary when the reader is registered", async () => {
       registerHandler("providers:getMobileGoalSummary", async () => ok(null));
       expect((await backendService.describe({ pairedDevice: true })).capabilities).toContain("mobileGoalSummary");

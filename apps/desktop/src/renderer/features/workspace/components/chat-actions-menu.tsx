@@ -23,6 +23,7 @@ import { useModeConfig } from "@/hooks/use-mode-config";
 import { useSuppressBrowserView } from "@/hooks/use-suppress-browser-view";
 import { isRunTab } from "../lib/repo-utils";
 import { useChatActions } from "../hooks/use-chat-actions";
+import { getProviderVariantById } from "@/lib/provider-variants";
 
 /** Same rule the sidebar row prints by: title, else the goal's first line. */
 function chatTitle(run: { title: string | null; goal: string | null }): string {
@@ -166,10 +167,11 @@ export function ChatActionsMenu({ aboveBrowser = false }: { aboveBrowser?: boole
           <span>{isPinned ? "Unpin" : "Pin"}</span>
         </DropdownMenuItem>
         <MenuSeparator />
-        <DropdownMenuItem onClick={act(() => void forkChat(run))}>
+        {getProviderVariantById(run.providerId)?.enableForkRun && !run.isArchived &&
+          run.status !== "running" && run.status !== "queued" && <DropdownMenuItem onClick={act(() => void forkChat(run))}>
           <Fork className="size-3.5 rotate-90" />
           <span>Fork</span>
-        </DropdownMenuItem>
+        </DropdownMenuItem>}
         <DropdownMenuItem onClick={act(() => void copyLastMessage(run))}>
           <Clipboard className="size-3.5" />
           <span>Copy recent message</span>

@@ -882,10 +882,7 @@ const api = {
       return () => ipcRenderer.removeListener(CHANNELS.runs.realtimeEvent, listener);
     },
     canResume: (runId: string) => ipcRenderer.invoke(CHANNELS.runs.canResume, runId),
-    fork: (payload: {
-      sourceRunId: string;
-      accountId: string;
-      message: string;
+    fork: (payload: import("@mains/contracts/runs").ForkRunPayload & {
       additionalContext?: Array<{
         kind: "file" | "diff" | "selection" | "note";
         ref?: string;

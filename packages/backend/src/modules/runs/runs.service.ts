@@ -117,6 +117,7 @@ import { resolveAtlasPageContext } from "./run-atlas-page";
 import { emit } from "../../ipc-kit";
 import { runSessionRegistry } from "./run-session-registry";
 import { previewRunHandoff, startRunHandoff } from "./run-handoff";
+import { formatRunLabel } from "./runs.dto";
 import type { StartRunHandoffPayload } from "@mains/contracts/run-handoff";
 import { assertRecordAvailable, finishRecordDeletion, isRecordTransitioning, recordKey, transitionRecord } from "../../runtime/record-lifecycle";
 import { restoreRecordStorage, stageRecordStorage } from "../../runtime/record-storage";
@@ -2870,6 +2871,7 @@ export const runsService = {
         );
 
         const existingTurns = await runsRepo.findTurnsByRun(runId);
+        const hasForkHistory = runsRepo.hasForkHistory(runId);
         const seedTurnIndex = existingTurns.reduce(
           (max, t) => Math.max(max, t.turnIndex),
           -1,
@@ -2924,7 +2926,7 @@ export const runsService = {
           runId,
           {
             status: "running",
-            ...(startAppEdit && !run.goal ? { goal: message } : {}),
+            ...(!run.goal && (startAppEdit || hasForkHistory) ? { goal: message } : {}),
             startedAt: new Date(),
             endedAt: null,
             lastError: null,
@@ -3025,6 +3027,7 @@ export const runsService = {
           : adapter.continueRun({
               ...request,
               message,
+              ...(hasForkHistory ? { hasForkHistory: true } : {}),
               asyncQuestionReply: payload.asyncQuestionReply,
               ...(waitForInput ? {
                 clientUserMessageId: payload.clientUserMessageId,
@@ -3160,6 +3163,12 @@ export const runsService = {
       payload.clientUserMessageId,
       run.sessionId ?? undefined,
     )) ?? { accepted: false };
+    // A native fork retains the parent's input IDs. A match in that prefix
+    // cannot acknowledge or recreate an input in this chat.
+    if (result.accepted && result.turnId && artifacts.some(({ metadata }) =>
+      metadata?.forkHistory === true && metadata.forkTurnId === result.turnId)) {
+      return { accepted: false };
+    }
     if (result.accepted && payload.input) {
       const input = payload.input;
       const delivery = result.delivery ?? payload.delivery;
@@ -3200,19 +3209,26 @@ export const runsService = {
     return { accepted: result.accepted };
   },
 
-  /**
-   * Fork a completed run's session into a new run that branches from the source.
-   * Creates a new run row, then spawns a RunSession wired to adapter.forkRun.
-   */
+  /** A fork opens idle unless the caller explicitly submitted a first prompt. */
   async forkRun(payload: ForkRunPayload, hiddenProviderId?: string): Promise<ForkRunResponse> {
     assertOwnedRecord("runs", payload.sourceRunId);
-    const { sourceRunId, accountId, message } = payload;
-    const uploads = sanitizeRunAttachments(
-      payload.attachments,
-      await browserCaptureDir(),
-    );
+    const { sourceRunId, accountId, lastTurnId } = payload;
+    if (payload.message !== undefined && typeof payload.message !== "string") throw new Error("Invalid fork message.");
+    // Pre-idle clients sent this fixed UI placeholder on every fork. Never
+    // submit it to a model, even when an older phone issues the command.
+    const message = !payload.message?.trim() || payload.message === "Continue from where this session left off."
+      ? undefined : payload.message;
+    if (lastTurnId !== undefined && (typeof lastTurnId !== "string" || !lastTurnId.trim() ||
+        lastTurnId.length > 512 || message !== undefined)) {
+      throw new Error("Select a completed reply to fork without a message.");
+    }
+    if (message === undefined && (payload.attachments?.length || payload.additionalContext?.length)) {
+      throw new Error("Send attachments and context with the first message in the new chat.");
+    }
+    const uploads = message === undefined ? [] : sanitizeRunAttachments(payload.attachments, await browserCaptureDir());
     const newRunId = generateRunId();
-    const releaseResponse = claimRunResponse(newRunId);
+    // Hold the source still while taking both the provider and display snapshots.
+    const releaseResponse = claimRunResponse(message === undefined ? sourceRunId : newRunId);
     try {
       const sourceRun = await runsRepo.findRunById(sourceRunId);
       if (!sourceRun) throw new Error("Source run not found");
@@ -3220,6 +3236,13 @@ export const runsService = {
         throw new Error("Source run does not belong to this account");
       }
       assertProviderVisible(sourceRun.providerId, hiddenProviderId);
+      if (message === undefined) {
+        assertRecordAvailable(recordKey("run", sourceRunId));
+        assertRunCanContinue(sourceRun, runSessionRegistry.get(sourceRunId)?.phase, realtimeConnections.has(sourceRunId));
+        if (lastTurnId !== undefined && sourceRun.providerId !== PROVIDER_IDS.codex) {
+          throw new Error("This provider cannot fork from an earlier reply.");
+        }
+      }
 
       const provider = await providersService.getById(sourceRun.providerId);
       if (!provider) {
@@ -3246,7 +3269,7 @@ export const runsService = {
       }
 
       const adapter = createWorkAdapter(provider);
-      if (!adapter.forkRun) {
+      if (message === undefined ? !adapter.forkIdleSession : !adapter.forkRun) {
         throw new Error("Provider does not support session forking");
       }
       if (adapter.canResumeSession) {
@@ -3259,17 +3282,18 @@ export const runsService = {
       }
 
       const sourceTurns = await runsRepo.findTurnsByRun(sourceRunId);
+      const history = message === undefined ? runsRepo.readForkHistory(sourceRunId, sourceTurns, lastTurnId) : undefined;
       const assistant = sourceRun.assistantId ? assistantsService.require(sourceRun.assistantId, accountId) : null;
       const conversationSettings = resolveConversationSettings(
         sourceRun.providerId,
         provider.config,
         sourceRun.configSnapshot,
-        latestKnownModel(sourceTurns, sourceRun.model),
+        latestKnownModel(history?.turns ?? sourceTurns, sourceRun.model),
         assistant?.conversationSettings,
       );
       const sourceModel = conversationSettings.model || undefined;
 
-      if (workspace) {
+      if (workspace && message !== undefined) {
         await workspaceService.update(workspace.id, { status: "in_progress" });
       }
 
@@ -3287,7 +3311,7 @@ export const runsService = {
         },
       );
 
-      await runsRepo.insertRun({
+      const branch = {
         id: newRunId,
         assistantId: sourceRun.assistantId ?? undefined,
         accountId,
@@ -3297,12 +3321,52 @@ export const runsService = {
         providerId: sourceRun.providerId,
         mode: sourceRun.mode,
         model: sourceModel,
-        goal: message,
-        status: "running",
         systemPrompt: sourceRun.systemPrompt ?? undefined,
         configSnapshot: configSnapshot ?? undefined,
         toolPolicySnapshot: toolPolicy ?? undefined,
-      });
+      };
+      if (message === undefined) {
+        if (!history || !adapter.forkIdleSession) throw new Error("Provider does not support idle forks");
+        if (!history.messages.length && sourceRun.providerId === PROVIDER_IDS.cursor) {
+          throw new Error("Cursor needs a saved conversation to fork.");
+        }
+        const execution = resolveRunExecution({ runId: newRunId, mode: sourceRun.mode, workspace });
+        try {
+          const fork = await adapter.forkIdleSession({
+            runId: newRunId, sourceRunId, accountId, execution, lastTurnId,
+            model: sourceModel, mode: sourceRun.mode, toolPolicy, configSnapshot,
+            mateApprovalMode: assistant?.codexApprovalMode,
+            ...mateToolSelection(assistant),
+          });
+          if ((!fork.sessionId && sourceRun.providerId !== PROVIDER_IDS.cursor) ||
+              (fork.sessionId && fork.sessionId === sourceRun.sessionId)) {
+            throw new Error("The provider did not create an independent session.");
+          }
+          if (workspace) {
+            const fresh = await workspaceService.get(workspace.id);
+            if (!fresh) throw new Error("Run workspace no longer exists");
+            assertRecordAvailable(recordKey("workspace", workspace.id));
+            assertWorkspaceCanExecute(fresh);
+          }
+          const current = await runsRepo.findRunById(sourceRunId);
+          if (!current || current.sessionId !== sourceRun.sessionId) throw new Error("The source session changed during the fork.");
+          assertRecordAvailable(recordKey("run", sourceRunId));
+          assertRunCanContinue(current, runSessionRegistry.get(sourceRunId)?.phase, realtimeConnections.has(sourceRunId));
+          const label = formatRunLabel(sourceRun);
+          await runsRepo.insertRun({
+            ...branch, status: "succeeded", model: fork.model || sourceModel,
+            title: label ? `Fork of ${label.slice(0, 100)}` : "Forked chat",
+          }, { sourceRunId, sessionId: fork.sessionId, history });
+        } catch (error) {
+          if (!workspace) removeManagedRunDir(newRunId, sourceRun.mode);
+          throw error;
+        }
+        emit(CHANNELS.runs.updated, { runId: newRunId, ts: Date.now() });
+        return { runId: newRunId, sourceRunId };
+      }
+
+      if (!adapter.forkRun) throw new Error("Provider does not support session forking");
+      await runsRepo.insertRun({ ...branch, goal: message, status: "running" });
 
       runsRepo.inheritAttachmentRefs(sourceRunId, newRunId);
       const attachments = await prepareRunAttachments(newRunId, uploads);
@@ -3398,7 +3462,7 @@ export const runsService = {
 
       return { runId: newRunId, sourceRunId };
     } catch (error) {
-      await handlePreSessionFailure(newRunId, error);
+      if (message !== undefined) await handlePreSessionFailure(newRunId, error);
       throw error;
     } finally { releaseResponse(); }
   },

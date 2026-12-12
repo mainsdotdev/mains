@@ -210,6 +210,7 @@ export function createWorkRunAdapter(driver: ProviderDriver): WorkRunAdapter {
     adapter.forkRun = (request, onEvent) =>
       runLifecycle(request.runId, () => fork(request), request, onEvent);
   }
+  if (driver.forkIdleSession) adapter.forkIdleSession = driver.forkIdleSession.bind(driver);
 
   if (driver.reviewSession) {
     const review = driver.reviewSession.bind(driver);

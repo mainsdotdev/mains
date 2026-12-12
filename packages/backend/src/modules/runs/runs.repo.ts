@@ -11,6 +11,7 @@ import { historyEntryTurn } from "@mains/contracts/run-progress";
 import { readAsyncQuestions, type AsyncQuestionAnswer } from "@mains/contracts/async-questions";
 import { PLAN_TOOL_NAMES } from "@mains/contracts/plan-decision";
 import { historyWindow, compareHistoryCursors as compareCursor, mobileHistoryLimits } from "./run-history";
+import { forkHistory, type ForkHistory } from "./run-fork";
 import type { SQLWrapper, SQL } from "drizzle-orm";
 import {
   chatSections,
@@ -259,11 +260,30 @@ export const runsRepo = {
     });
   },
 
-  inheritAttachmentRefs(sourceRunId: string, runId: string) {
+  readForkHistory(sourceRunId: string, turns: RunTurnResponse[], lastTurnId?: string) {
+    const rows = getDb().select({
+      kind: runArtifacts.kind, content: runArtifacts.content, contentHash: runArtifacts.contentHash,
+      createdAt: runArtifacts.createdAt, metadata: runArtifacts.metadata,
+    }).from(runArtifacts).where(and(eq(runArtifacts.runId, sourceRunId),
+      sql`${runArtifacts.kind} IN ('user-prompt', 'report')`)).orderBy(asc(runArtifacts.id)).all();
+    return forkHistory(rows.map((row) => ({ ...row, metadata: safeJsonParse<Record<string, unknown>>(row.metadata) })), turns, lastTurnId);
+  },
+
+  hasForkHistory(runId: string): boolean {
+    // The immutable prefix is inserted with the run. Inspect one row even
+    // when an existing conversation has thousands of later artifacts.
+    const first = getDb().select({ inherited: sql<number>`CASE WHEN json_valid(${runArtifacts.metadata})
+      THEN json_extract(${runArtifacts.metadata}, '$.forkHistory') END` })
+      .from(runArtifacts).where(eq(runArtifacts.runId, runId)).orderBy(asc(runArtifacts.id)).limit(1).get();
+    return first?.inherited === 1;
+  },
+
+  inheritAttachmentRefs(sourceRunId: string, runId: string, allowed?: Set<string>) {
     getDb().transaction((tx) => {
       if (!tx.select({ id: runs.id }).from(runs).where(eq(runs.id, sourceRunId)).get()) throw new Error("Source run not found");
       const refs = tx.select().from(runAttachmentRefs).where(eq(runAttachmentRefs.runId, sourceRunId)).all();
       for (const { attachmentId } of refs) {
+        if (allowed && !allowed.has(attachmentId)) continue;
         tx.insert(runAttachmentRefs).values({ runId, attachmentId, inputKey: `fork:${sourceRunId}:${attachmentId}`, ordinal: 0 }).onConflictDoNothing().run();
       }
     });
@@ -533,7 +553,8 @@ export const runsRepo = {
     return rows.map(mapRunRowToResponse);
   },
 
-  async insertRun(payload: CreateRunPayload, initialReport?: { content: string; source: string }): Promise<string> {
+  async insertRun(payload: CreateRunPayload, initial?: { content: string; source: string } |
+    { sourceRunId: string; sessionId: string | null; history: ForkHistory }): Promise<string> {
     const db = getDb();
     const row = {
       ownerBackendId: getLocalBackendId(db),
@@ -555,14 +576,26 @@ export const runsRepo = {
         ? JSON.stringify(payload.toolPolicySnapshot)
         : null,
     };
-    if (initialReport) {
+    if (initial && "history" in initial) {
+      db.transaction((tx) => {
+        tx.insert(runs).values({ ...row, sessionId: initial.sessionId }).run();
+        for (const message of initial.history.messages) {
+          tx.insert(runArtifacts).values({
+            runId: payload.id, kind: message.kind as RunArtifactResponse["kind"],
+            content: message.content, contentHash: message.contentHash,
+            createdAt: message.createdAt, metadata: JSON.stringify(message.metadata),
+          }).run();
+        }
+        this.inheritAttachmentRefs(initial.sourceRunId, payload.id, initial.history.attachmentIds);
+      });
+    } else if (initial) {
       db.transaction((tx) => {
         tx.insert(runs).values(row).run();
         tx.insert(runArtifacts).values({
           runId: payload.id,
           kind: "report",
-          content: initialReport.content,
-          metadata: JSON.stringify({ source: initialReport.source }),
+          content: initial.content,
+          metadata: JSON.stringify({ source: initial.source }),
         }).run();
       });
     } else {
@@ -1184,6 +1217,9 @@ function mobileMetadata(column: SQLWrapper, kind?: SQLWrapper): SQL<string | nul
       'parentToolCallId', substr(json_extract(${column}, '$.parentToolCallId'), 1, 512),
       'parentToolUseId', substr(json_extract(${column}, '$.parentToolUseId'), 1, 512),
       'turnId', CASE WHEN json_type(${column}, '$.turnId') = 'integer' THEN json_extract(${column}, '$.turnId') ELSE NULL END,
+      'forkHistory', json(CASE WHEN json_extract(${column}, '$.forkHistory') = 1 THEN 'true' ELSE 'false' END),
+      'forkTurnId', substr(json_extract(${column}, '$.forkTurnId'), 1, 512),
+      'messagePhase', substr(json_extract(${column}, '$.messagePhase'), 1, 32),
       'planStatus', substr(json_extract(${column}, '$.planStatus'), 1, 16),
       'voice', json(CASE WHEN json_extract(${column}, '$.voice') = 1 THEN 'true' ELSE 'false' END),
       'inputSource', substr(json_extract(${column}, '$.inputSource'), 1, 16),
@@ -1368,7 +1404,8 @@ function selectMobileTurns(runId: string, range?: { first: number; last: number;
       metadata: sql<string | null>`CASE WHEN json_valid(${runTurns.metadata}) THEN
         json_patch(CASE WHEN length(json_extract(${runTurns.metadata}, '$.codexPlan')) <= 16384
           THEN json_object('codexPlan', json_extract(${runTurns.metadata}, '$.codexPlan')) ELSE '{}' END,
-        CASE WHEN json_extract(${runTurns.metadata}, '$.inputSource') IN ('voice', 'text') THEN json_object(
+        CASE WHEN json_extract(${runTurns.metadata}, '$.inputSource') IN ('voice', 'text')
+          OR json_type(${runTurns.metadata}, '$.providerTurnId') = 'text' THEN json_object(
           'inputSource', json_extract(${runTurns.metadata}, '$.inputSource'),
           'providerTurnId', substr(json_extract(${runTurns.metadata}, '$.providerTurnId'), 1, 512),
           'realtimeSessionId', substr(json_extract(${runTurns.metadata}, '$.realtimeSessionId'), 1, 512)) ELSE '{}' END)

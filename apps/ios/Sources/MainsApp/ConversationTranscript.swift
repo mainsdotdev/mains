@@ -86,7 +86,7 @@ struct ConversationTranscript: View {
     let scroll: TranscriptScrollState
     let openFile: (RunTurn, TurnFileChange) -> Void
     let openSubagents: () -> Void
-    let fork: () -> Void
+    let fork: (TranscriptForkAnchor) -> Void
     var searchCursor: HistoryCursor? = nil
     var mate: Mate? = nil
     var hidesEmptyPrompt = false
@@ -157,8 +157,8 @@ struct ConversationTranscript: View {
         let centersEmptyState = showsEmptyState && page?.hasOlder != true && page?.hasNewer != true && page?.activity == nil
         let sections = TranscriptSection.build(rows, foldsResponses: !isMate)
         let liveSectionID = run?.isActive == true && !session.transcript.isHistorical ? sections.last?.id : nil
-        let forkRowID = isMate || run?.isReplica == true ? nil : TranscriptForkAnchor.rowID(
-            in: rows, atLatest: page?.hasNewer != true, active: run?.isActive == true,
+        let forkTargets = isMate || run?.isReplica == true || !session.supportsIdleFork ? [:] : TranscriptForkAnchor.targets(
+            in: rows, page: page, providerID: providerID, active: run?.isActive == true,
             hasLocalContinuation: pending != nil && pending?.isSteering != true)
         let footers = isMate || run?.mode == "chat" ? [:] : TurnChangeFooters.build(sections: sections, turns: page?.turns ?? [], atLatest: page?.hasNewer != true)
         return ScrollView {
@@ -198,7 +198,7 @@ struct ConversationTranscript: View {
                         ChatTurnView(session: session, section: section, providerID: providerID, isMate: isMate,
                                      live: section.id == liveSectionID,
                                      readContent: readContent, openSubagents: openSubagents,
-                                     forkRowID: forkRowID, forkRunID: runID, fork: fork, searchRowID: searchRowID)
+                                     forkTargets: forkTargets, forkRunID: runID, fork: fork, searchRowID: searchRowID)
                         ForEach(footers[section.id] ?? [], id: \.id) { turn in
                             TurnChangesCard(turn: turn) { openFile(turn, $0) }
                         }
@@ -520,9 +520,9 @@ private struct ChatTurnView: View {
     let live: Bool
     let readContent: (Int) -> Void
     let openSubagents: () -> Void
-    let forkRowID: String?
+    let forkTargets: [String: TranscriptForkAnchor]
     let forkRunID: String
-    let fork: () -> Void
+    let fork: (TranscriptForkAnchor) -> Void
     let searchRowID: String?
     @State private var disclosure = TranscriptDisclosure()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -559,7 +559,8 @@ private struct ChatTurnView: View {
                 else if group.rows.first?.kind == .media { ChatMediaGallery(session: session, media: group.rows.flatMap(\.media)) }
                 else if let row = group.rows.first {
                     ChatMessage(session: session, row: row, providerID: providerID, readContent: readContent, isMate: isMate, openSubagents: openSubagents,
-                                forkRunID: row.id == forkRowID ? forkRunID : nil, fork: fork)
+                                forkRunID: forkTargets[row.id] != nil ? forkRunID : nil,
+                                fork: { if let target = forkTargets[row.id] { fork(target) } })
                         .background(row.id == searchRowID ? Color.accentColor.opacity(0.08) : .clear, in: .rect(cornerRadius: 8))
                 }
             }

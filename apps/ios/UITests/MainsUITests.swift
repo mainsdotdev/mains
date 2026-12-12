@@ -3710,7 +3710,7 @@ final class MainsUITests: XCTestCase {
         XCTAssertTrue(consent.waitForExistence(timeout: 5))
         consent.tap()
 
-        XCTAssertTrue(app.buttons["forkFromLastResponse"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["forkFromHere"].waitForExistence(timeout: 15))
         XCTAssertFalse(app.buttons["copyAnswer"].exists)
 
         let copyCode = app.buttons["Copy code"]
@@ -5638,6 +5638,41 @@ final class MainsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["sidebarMode-chat"].isSelected)
         app.buttons["closeSidebar"].tap()
         forgetFixture(app)
+    }
+
+    func testForkFromHereOpensAnIdleBranchThroughTheSelectedReply() async throws {
+        continueAfterFailure = false
+        let app = makeApplication()
+        let conversation = pairFixture(app, code: "ios-test")
+        let host = "http://127.0.0.1:18787"
+        var request = URLRequest(url: URL(string: host + "/test/fork")!)
+        request.httpMethod = "POST"
+        request.httpBody = Data(#"{"behavior":"two-replies"}"#.utf8)
+        _ = try await URLSession.shared.data(for: request)
+        conversation.tap()
+        XCTAssertTrue(app.staticTexts["Answer 2"].waitForExistence(timeout: 10))
+        let buttons = app.buttons.matching(identifier: "forkFromHere")
+        XCTAssertEqual(buttons.count, 2)
+        buttons.element(boundBy: 0).tap()
+        let consent = app.buttons["allowDataSharing"]
+        if consent.waitForExistence(timeout: 3) { consent.tap() }
+        XCTAssertTrue(app.staticTexts["Answer 2"].waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Answer 1"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Question 2"].exists)
+        XCTAssertFalse(app.buttons["stopReply"].exists)
+        let input = app.textViews["messageInput"]
+        XCTAssertEqual(input.value as? String, "")
+        let (data, _) = try await URLSession.shared.data(from: URL(string: host + "/observations")!)
+        let calls = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        let writes = calls.filter { ["runs:fork", "runs:execute", "runs:continue"].contains($0["channel"] as? String ?? "") }
+        XCTAssertEqual(writes.count, 1)
+        let payload = try XCTUnwrap((writes.first?["args"] as? [[String: Any]])?.first)
+        XCTAssertEqual(payload["lastTurnId"] as? String, "native-1")
+        XCTAssertNil(payload["message"])
+        input.tap(); input.typeText("My own continuation")
+        app.buttons["sendMessage"].tap()
+        XCTAssertTrue(app.staticTexts["Native reply delivered."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["My own continuation"].exists)
     }
 
     func testConversationOutputsOpenFromOptions() {

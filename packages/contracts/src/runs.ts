@@ -653,16 +653,17 @@ export interface ContinueRunResponse {
   resumed: boolean;
 }
 
-/**
- * The subset of `runs:fork`'s payload the phone sends. A fork branches the
- * source run's *session* into a new run — everything else (workspace, mode,
- * model, policy) is inherited from the source on the Mac, so the phone only
- * names the run to branch from and the message the branch opens with.
- */
+/** Older Mains hosts unconditionally run a prompt on runs:fork. */
+export const IDLE_FORK_CAPABILITY = "idleConversationFork";
+
+/** The backend inherits the session, workspace, mode, model and policy. */
 export interface ForkRunPayload {
   sourceRunId: string;
   accountId: string;
-  message: string;
+  /** Inclusive, completed Codex turn. Omit to branch the whole session. */
+  lastTurnId?: string;
+  /** Legacy callers can explicitly submit a prompt. Omit to open an idle chat. */
+  message?: string;
 }
 
 export interface ForkRunResponse {

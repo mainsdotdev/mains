@@ -503,6 +503,18 @@ describe("OpenCode driver", () => {
     expect((await result)[0].status).toBe("rejected");
   });
 
+  it("creates a distinct idle fork without sending a prompt or starting a new tool bridge", async () => {
+    const first = await driver.createSession(request("run-a"));
+    await driver.cleanup?.(first.session);
+    const fork = await driver.forkIdleSession!({ ...request("branch"), sourceRunId: "run-a" });
+    expect(fork.sessionId).toBeTruthy();
+    expect(fork.sessionId).not.toBe(first.sessionId);
+    const calls = processes.flatMap((process) => process.calls);
+    expect(calls.find((call) => call.method === "session/fork")?.params)
+      .toMatchObject({ sessionId: first.sessionId, mcpServers: [] });
+    expect(calls.some((call) => call.method === "session/prompt")).toBe(false);
+  });
+
   it.each(["create", "resume", "fork"] as const)("isolates %s from another active run in the same directory", async (method) => {
     let first = await driver.createSession(request("run-a"));
     if (method !== "create") {

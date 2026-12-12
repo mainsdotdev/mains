@@ -243,23 +243,15 @@ function SessionTimeBar({
   revealOnHover = false,
 }: {
   info: SessionInfo;
-  onFork?: (responseContent: string) => void;
+  onFork?: () => void;
   revealOnHover?: boolean;
 }) {
-  const handleFork = useCallback(() => {
-    if (onFork) {
-      onFork(info.responseContent);
-    }
-  }, [onFork, info.responseContent]);
-
-  if (info.elapsed <= 0) return null;
-
   const turn = info.turn;
   const hasUsage = turn && (turn.inputTokens || turn.outputTokens || turn.cacheReadTokens || turn.cacheWriteTokens || turn.costMicros);
 
   return (
-    <ResponseFooter content={info.responseContent} receivedAt={info.receivedAt} revealOnHover={revealOnHover} onFork={onFork ? handleFork : undefined}
-      duration={hasUsage ? (
+    <ResponseFooter content={info.responseContent} receivedAt={info.receivedAt} revealOnHover={revealOnHover} onFork={onFork}
+      duration={info.elapsed <= 0 ? undefined : hasUsage ? (
         <Tooltip
           content={<UsageTooltipContent turn={turn} />}
           position="top-right"
@@ -416,7 +408,7 @@ interface WorkspaceEventsProps {
   signalTabs?: SignalWithEntity[];
   turns?: RunTurn[];
   variant?: ProviderVariant;
-  onForkRun?: (sourceRunId: string, message: string) => Promise<string | null>;
+  onForkRun?: (sourceRunId: string, lastTurnId?: string) => Promise<string | null>;
   onSuggestionSelect?: (suggestion: string) => void;
   onFollowUpAnchorChange?: (anchor: FollowUpAnchor | null) => void;
   onApplyPlan?: (toolCallId: number) => Promise<PlanDecisionResult>;
@@ -573,7 +565,7 @@ export function WorkspaceEvents({
     [eventGroups, turns],
   );
 
-  // Last session time index — fork button only shown on the last one
+  // Providers without per-turn forks can only branch the latest session.
   const lastSessionIndex = useMemo(() => {
     let last = -1;
     for (const idx of sessionTimes.keys()) {
@@ -591,13 +583,7 @@ export function WorkspaceEvents({
       label: typeof event.metadata?.label === "string" ? event.metadata.label : undefined,
     })) ?? [], [lastSuggestionGroup]);
 
-  const handleFork = useCallback(
-    (_responseContent: string) => {
-      if (!activeRun || !onForkRun) return;
-      onForkRun(activeRun.id, "Continue from where this session left off.");
-    },
-    [activeRun, onForkRun],
-  );
+  const canFork = !!onForkRun && isRunCompleted && !isRunning && !replica && !activeRun?.isReplica;
 
   const modeConfig = useModeConfig(mode);
   const showTurnChanges = modeConfig.showTurnChanges && !hideTurnChanges && appearance !== "assistant";
@@ -657,6 +643,11 @@ export function WorkspaceEvents({
       const firstEvent = group.events[0];
       const isMateWelcome = appearance === "assistant" && firstEvent?.metadata?.source === "assistant_welcome";
       const sessionBarForThis = isMateWelcome ? undefined : sessionTimes.get(index);
+      const target = sessionBarForThis?.forkTurnId;
+      const forkHere = canFork && activeRun &&
+        (variant === "codex" ? !!target : index === lastSessionIndex && !history?.historical)
+        ? () => { void onForkRun(activeRun.id, variant === "codex" ? target : undefined); }
+        : undefined;
       const mateReply = appearance === "assistant" && group.type === "response" && firstEvent?.metadata?.kind === "report" &&
         !isMateWelcome && firstEvent.metadata.source !== "codex_async_questions" && firstEvent.metadata.source !== "assistant_assignment" &&
         firstEvent.metadata.streaming !== true && firstEvent.content.trim() ? firstEvent : undefined;
@@ -694,7 +685,7 @@ export function WorkspaceEvents({
                 <SessionTimeBar
                   info={sessionBarForThis}
                   revealOnHover={appearance === "assistant"}
-                  onFork={index === lastSessionIndex && isRunCompleted && onForkRun ? handleFork : undefined}
+                  onFork={forkHere}
                 />
               )}
               {isRunCompleted && index === lastSuggestionIndex && (storedFollowUp
@@ -747,7 +738,7 @@ export function WorkspaceEvents({
             <SessionTimeBar
               info={mateReply ? { ...sessionBarForThis, responseContent: mateReply.content, receivedAt: mateReply.timestamp } : sessionBarForThis}
               revealOnHover={appearance === "assistant"}
-              onFork={index === lastSessionIndex && isRunCompleted && onForkRun ? handleFork : undefined}
+              onFork={forkHere}
             />
           ) : mateReply && <ResponseFooter content={mateReply.content} receivedAt={mateReply.timestamp} revealOnHover />)}
         </TranscriptItemScope>
@@ -768,7 +759,8 @@ export function WorkspaceEvents({
       sessionTimes,
       lastSessionIndex,
       onForkRun,
-      handleFork,
+      canFork,
+      history?.historical,
       variant,
       onApplyPlan,
       onDismissPlan,

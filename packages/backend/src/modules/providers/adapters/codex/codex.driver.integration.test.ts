@@ -462,6 +462,45 @@ describe("codex.driver / app-server protocol", () => {
     expect(readProtocolLog(logPath)).toContainEqual(expect.objectContaining({ id: 904, result: { decision: "accept" } }));
   });
 
+  it("defers inherited goal continuation without creating or starting a turn", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-idle-")); tempDirs.push(dir);
+    const logPath = path.join(dir, "protocol.jsonl"); vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_FORK_GOAL", "1");
+    const driver = createCodexDriver({ binary: fixtureBinary, timeout: 2000, goalMode: true }); drivers.push(driver);
+    await driver.createSession(request("source"));
+    const start = readProtocolLog(logPath).length;
+    const fork = await driver.forkIdleSession!({ ...request("branch"), sourceRunId: "source", lastTurnId: "earlier" });
+    expect(fork.sessionId).toBe("thread-1-fork");
+    const calls = readProtocolLog(logPath).slice(start);
+    expect(calls.find((call) => call.method === "thread/fork")?.params).toMatchObject({
+      threadId: "thread-1", lastTurnId: "earlier", deferGoalContinuation: true, excludeTurns: true,
+    });
+    expect(calls.find((call) => call.method === "thread/unsubscribe")?.params).toEqual({ threadId: fork.sessionId });
+    expect(calls.some((call) => ["turn/start", "thread/start", "thread/goal/set"].includes(String(call.method)))).toBe(false);
+  });
+
+  it("never retries a rejected boundary as a whole-thread fork", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-unavailable-")); tempDirs.push(dir);
+    const logPath = path.join(dir, "protocol.jsonl"); vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_RPC_ERROR", JSON.stringify({ method: "thread/fork", code: -32602, message: "Invalid lastTurnId" }));
+    const driver = createCodexDriver({ binary: fixtureBinary, timeout: 2000 }); drivers.push(driver);
+    await driver.createSession(request("source"));
+    await expect(driver.forkIdleSession!({ ...request("branch"), sourceRunId: "source", lastTurnId: "missing" }))
+      .rejects.toThrow(/lastTurnId/);
+    expect(readProtocolLog(logPath).filter((call) => call.method === "thread/fork")).toHaveLength(1);
+  });
+
+  it("does not replace unavailable fork context with a blank thread on the first send", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-expired-")); tempDirs.push(dir);
+    const logPath = path.join(dir, "protocol.jsonl"); vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_RPC_ERROR", JSON.stringify({ method: "thread/resume", code: -32600, message: "thread not found" }));
+    const driver = createCodexDriver({ binary: fixtureBinary, timeout: 2000 }); drivers.push(driver);
+    vi.spyOn(runsRepo, "findRunById").mockResolvedValue({ sessionId: "forked-thread" } as never);
+    await expect(driver.resumeSession!({ ...request("branch"), message: "Use my history", hasForkHistory: true }))
+      .rejects.toThrow(/thread not found/);
+    expect(readProtocolLog(logPath).some((call) => call.method === "thread/start" || call.method === "turn/start")).toBe(false);
+  });
+
   it.each(["active", "paused", "blocked", "usageLimited", "budgetLimited"])("preserves a native %s goal on continuation and an inheriting fork", async (status) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-goal-inherit-")); tempDirs.push(dir);
     const logPath = path.join(dir, "protocol.jsonl"); vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);

@@ -5,8 +5,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   mode: "developer" as "developer" | "work" | "chat",
+  transport: { kind: "ipc", invoke: vi.fn() },
   dispatch: vi.fn(),
   execute: vi.fn(),
+  fork: vi.fn(),
   continue: vi.fn(),
   getById: vi.fn(),
   createRealtimeConversation: vi.fn(),
@@ -14,11 +16,12 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/transport", () => ({
-  getTransport: () => ({}),
+  getTransport: () => mocks.transport,
   appApi: {
     account: { get: mocks.getAccount },
     runs: {
       execute: mocks.execute,
+      fork: mocks.fork,
       continue: mocks.continue,
       getById: mocks.getById,
       createRealtimeConversation: mocks.createRealtimeConversation,
@@ -52,9 +55,11 @@ vi.mock("@/hooks/use-active-space", () => ({
 import { useRunOperations } from "./use-run-operations";
 
 beforeEach(() => {
+  mocks.transport = { kind: "ipc", invoke: vi.fn() };
   mocks.mode = "developer";
   mocks.dispatch.mockReset();
   mocks.execute.mockReset();
+  mocks.fork.mockReset().mockResolvedValue({ success: true, data: { runId: "branch" } });
   mocks.continue.mockReset();
   mocks.continue.mockResolvedValue({ success: true, data: { runId: "run-1", resumed: true } });
   mocks.getById.mockResolvedValue({ success: true, data: null });
@@ -80,6 +85,30 @@ function renderOperations() {
     }),
   );
 }
+
+describe("forking a conversation", () => {
+  it("does not let an older remote host turn a bounded fork into an automatic send", async () => {
+    mocks.transport = { kind: "ws", invoke: vi.fn().mockResolvedValue({ success: true, data: { capabilities: ["runs"] } }) };
+    const { result } = renderOperations();
+    await act(async () => { expect(await result.current.forkRun("original", "turn-1")).toBeNull(); });
+    expect(mocks.fork).not.toHaveBeenCalled();
+  });
+
+  it("forwards an exact boundary to an idle-fork capable server", async () => {
+    mocks.transport = { kind: "ws", invoke: vi.fn().mockResolvedValue({ success: true, data: { capabilities: ["idleConversationFork"] } }) };
+    const { result } = renderOperations();
+    await act(async () => { expect(await result.current.forkRun("original", "turn-1")).toBe("branch"); });
+    expect(mocks.fork.mock.calls).toEqual([[{ sourceRunId: "original", accountId: "account-1", lastTurnId: "turn-1" }]]);
+  });
+
+  it.each(["turn-1", undefined])("opens the selected branch without submitting a prompt (%s)", async (lastTurnId) => {
+    const { result } = renderOperations();
+    await act(async () => { expect(await result.current.forkRun("original", lastTurnId)).toBe("branch"); });
+    expect(mocks.fork.mock.calls).toEqual([[{ sourceRunId: "original", accountId: "account-1", ...(lastTurnId ? { lastTurnId } : {}) }]]);
+    expect(mocks.execute).not.toHaveBeenCalled();
+    expect(mocks.continue).not.toHaveBeenCalled();
+  });
+});
 
 describe("useRunOperations collection payload", () => {
   it("sends Atlas page identity separately from the user's first and follow-up messages", async () => {

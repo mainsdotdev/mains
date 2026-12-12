@@ -128,7 +128,7 @@ final class DemoBackend {
 
     var pairing: PairedBackend {
         PairedBackend(descriptor: BackendDescriptor(backendId: Self.backendID, name: "Demo Mac",
-                      appVersion: "Demo", protocolVersion: Wire.protocolVersion, capabilities: ["runs","workspace","providers","space","projects","collections","mobileGoalSummary","mobileGoalControls","workspaceFileSearch","mobilePlanDecision","assistants","mobileChatOrganization","mobileWorkspaceManagement"],
+                      appVersion: "Demo", protocolVersion: Wire.protocolVersion, capabilities: ["runs","workspace","providers","space","projects","collections","mobileGoalSummary","mobileGoalControls","workspaceFileSearch","mobilePlanDecision","assistants","mobileChatOrganization","mobileWorkspaceManagement","idleConversationFork"],
                       serverTime: Date().ISO8601Format()),
                       endpoints: [Self.endpoint], deviceId: "native-demo-device", deviceToken: "on-device-demo", pairedAt: Date())
     }
@@ -699,14 +699,35 @@ final class DemoBackend {
               source["isReplica"] != .bool(true), source["isArchived"] != .bool(true), !isRunning(sourceID) else {
             throw MainsError.server("Fork a finished, local demo conversation.")
         }
-        guard runs.filter({ $0["status"]?.string == "running" }).count < 8 else { throw MainsError.server("Finish a demo reply before starting another.") }
         let id = "demo-run-" + UUID().uuidString.lowercased()
+        let boundary = payload["lastTurnId"].string
+        var history: [[String: JSONValue]] = []
+        var found = false
+        for item in artifacts[sourceID] ?? [] {
+            let meta = item["metadata"] ?? .null
+            guard item["kind"] == .string("user-prompt") || (item["kind"] == .string("report") &&
+                  ["assistant.message", "agent_message"].contains(meta["source"].string ?? "")) else { continue }
+            let turn = turns[sourceID]?.first { $0["id"] == meta["turnId"] }
+            let native = meta["forkTurnId"].string ?? turn?["metadata"]?["providerTurnId"].string
+            if found && native != boundary { break }
+            if boundary != nil && native == boundary && item["kind"] == .string("report") { found = true }
+            var snapshot = item
+            snapshot["id"] = .number(Double(takeID())); snapshot["runId"] = .string(id)
+            snapshot["metadata"] = .object(["source": meta["source"], "forkHistory": .bool(true),
+                "forkTurnId": native.map(JSONValue.string) ?? .null, "attachments": meta["attachments"]])
+            history.append(snapshot)
+        }
+        guard boundary == nil || found else { throw MainsError.server("This reply is unavailable.") }
+        for item in history {
+            for attachment in item["metadata"]?["attachments"].array ?? [] {
+                if let key = attachment["attachmentId"].string { attachments[id + ":" + key] = attachments[sourceID + ":" + key] }
+            }
+        }
         source["id"] = .string(id); source["status"] = .string("succeeded")
         source["title"] = .string("Fork of " + (source["title"]?.string ?? "conversation"))
         source["createdAt"] = Self.now; source["updatedAt"] = Self.now; source["endedAt"] = .null; source["lastError"] = .null
-        runs.append(source); artifacts[id] = []; tools[id] = []; turns[id] = []
-        do { try start(id, prompt: payload["message"].string ?? "", files: []) }
-        catch { runs.removeAll { $0["id"]?.string == id }; artifacts[id] = nil; tools[id] = nil; turns[id] = nil; throw error }
+        source["startedAt"] = .null; source["goal"] = .null; source["pinnedAt"] = .null
+        runs.append(source); artifacts[id] = history; tools[id] = []; turns[id] = []
         trimRuns()
         return .object(["runId": .string(id), "sourceRunId": .string(sourceID)])
     }
@@ -738,7 +759,8 @@ final class DemoBackend {
     }
 
     private func start(_ runID: String, prompt: String, files: [JSONValue], promptMetadata: [String: JSONValue] = [:]) throws {
-        try recordPrompt(runID, prompt: prompt, files: files, promptMetadata: promptMetadata)
+        let turnID = takeID()
+        try recordPrompt(runID, prompt: prompt, files: files, promptMetadata: promptMetadata.merging(["turnId": .number(Double(turnID))]) { _, new in new })
         if let index = runs.firstIndex(where: { $0["id"]?.string == runID }) {
             runs[index]["status"] = .string("running"); runs[index]["updatedAt"] = Self.now; runs[index]["endedAt"] = .null
             let run = JSONValue.object(runs[index])
@@ -749,7 +771,7 @@ final class DemoBackend {
                 setGoal(runID, objective: objective, status: "active")
             }
             let count = turns[runID]?.count ?? 0
-            turns[runID, default: []].append(["id": .number(Double(takeID())), "turnIndex": .number(Double(count)),
+            turns[runID, default: []].append(["id": .number(Double(turnID)), "turnIndex": .number(Double(count)),
                 "status": .string("active"), "model": runs[index]["model"] ?? .null, "startedAt": Self.now, "createdAt": Self.now])
         }
         let contextNames = promptMetadata["skills"]?.array.compactMap { $0["displayName"].string ?? $0["name"].string } ?? []
@@ -966,6 +988,11 @@ final class DemoBackend {
         if let last = turns[runID]?.indices.last {
             turns[runID]![last]["status"] = .string(status == "succeeded" ? "completed" : "canceled")
             turns[runID]![last]["endedAt"] = Self.now
+            if status == "succeeded", let number = turns[runID]?[last]["id"]?.number {
+                var metadata = turns[runID]?[last]["metadata"]?.objectValue ?? [:]
+                metadata["providerTurnId"] = .string("demo-turn-\(Int(number))")
+                turns[runID]![last]["metadata"] = .object(metadata)
+            }
         }
         if status == "succeeded", let goal = goals[runID], goal.status == "active" {
             setGoal(runID, objective: goal.objective, status: "complete", truncated: goal.objectiveTruncated == true)
@@ -1107,6 +1134,8 @@ final class DemoBackend {
     }
 
     private func append(_ runID: String, kind: String, text: String, metadata: [String: JSONValue]) {
+        var metadata = metadata
+        if kind == "report", metadata["turnId"] == nil { metadata["turnId"] = turns[runID]?.last?["id"] }
         artifacts[runID, default: []].append(["id": .number(Double(takeID())), "runId": .string(runID), "kind": .string(kind),
                                             "content": .string(text), "metadata": .object(metadata), "createdAt": Self.now, "path": .null])
         if let index = runs.firstIndex(where: { $0["id"]?.string == runID }) { runs[index]["updatedAt"] = Self.now }

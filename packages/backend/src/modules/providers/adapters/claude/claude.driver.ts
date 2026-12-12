@@ -2995,6 +2995,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
         parent_agent_id?: string | null;
       }>>)
     | null = null;
+  let forkSdkSession: typeof import("@anthropic-ai/claude-agent-sdk").forkSession | undefined;
   // Standalone SDK fn that removes a persisted session: `{sessionId}.jsonl` plus
   // the `{sessionId}/` subagent-transcript subdirectory. Clearing our own DB
   // column does not touch either, so without this the transcripts accumulate.
@@ -3249,6 +3250,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
       toolFn = (ClaudeSDK as any).tool ?? null;
       getSessionInfoFn = (ClaudeSDK as any).getSessionInfo ?? null;
       getSessionMessagesFn = (ClaudeSDK as any).getSessionMessages ?? null;
+      forkSdkSession = "forkSession" in ClaudeSDK ? ClaudeSDK.forkSession : undefined;
       deleteSdkSessionFn = (ClaudeSDK as any).deleteSession ?? null;
       sdkLoaded = true;
       logInfo("SDK loaded successfully");
@@ -4569,6 +4571,19 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
         !message.parent_agent_id && isClaudeUserInput(message.message)) };
     },
 
+    async forkIdleSession(request) {
+      const assert = queryLifecycle.checkpoint();
+      await ensureSDK();
+      const source = await lookupSessionId(request.sourceRunId);
+      assert();
+      if (!source || !forkSdkSession) throw new Error("Claude cannot fork this session.");
+      // A Work or Chat fork has its own new cwd. Look up the source by UUID
+      // across projects instead of looking for it in the empty directory.
+      const fork = await forkSdkSession(source, request.execution.workspaceId ? { dir: request.execution.cwd } : undefined);
+      assert();
+      return { sessionId: fork.sessionId };
+    },
+
     async forkSession(request: WorkRunForkRequest): Promise<AcquiredSession> {
       const assert = queryLifecycle.checkpoint();
       await mcpHosts.close(request.runId);
@@ -5091,6 +5106,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
       queryFn = null;
       getSessionInfoFn = null;
       getSessionMessagesFn = null;
+      forkSdkSession = undefined;
       deleteSdkSessionFn = null;
       modelsCache.invalidate();
       invalidatePluginCaches();

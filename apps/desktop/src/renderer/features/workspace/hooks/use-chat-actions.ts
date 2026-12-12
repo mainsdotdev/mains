@@ -11,7 +11,7 @@
 import { useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "@/components/ui";
-import { appApi } from "@/lib/transport";
+import { forkConversation } from "../lib/fork-conversation";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import {
@@ -31,19 +31,13 @@ import {
 import { WORKSPACE_BASE_PATH } from "@/lib/route-utils";
 import { useJumpToRun } from "./use-jump-to-run";
 
-/**
- * What a fork is told to do. A fork resumes the provider session, so it needs
- * a prompt — this is the neutral one the transcript's fork button sends too.
- */
-const FORK_MESSAGE = "Continue from where this session left off.";
-
 type PinnableChat = { id: string; pinnedAt?: Date | number | string | null };
 
 export interface ChatActions {
   renameChat: (run: Run, title: string) => Promise<void>;
   toggleChatPin: (run: PinnableChat) => Promise<void>;
   moveChat: (run: Run, collectionId: string | null) => Promise<void>;
-  /** Resumes the session in a new chat and opens it. */
+  /** Open an idle copy of the whole conversation. */
   forkChat: (run: Run) => Promise<void>;
   /** The last answer the agent gave, onto the clipboard. */
   copyLastMessage: (run: Run) => Promise<void>;
@@ -133,20 +127,13 @@ export function useChatActions(): ChatActions {
     async (run: Run) => {
       if (!account) return;
       try {
-        const result = await appApi.runs.fork({
-          sourceRunId: run.id,
-          accountId: account.id,
-          message: FORK_MESSAGE,
-        });
-        if (!result.success) {
-          throw new Error(result.error || "Failed to fork chat");
-        }
+        const id = await forkConversation(run.id, account.id);
         // A fork keeps its source's space, mode, and project, so the jump
         // target is the source run wearing the new id.
-        await jumpToRun({ ...run, id: result.data.runId });
+        await jumpToRun({ ...run, id });
       } catch (error) {
         console.error("Failed to fork chat:", error);
-        toast.error("Failed to fork chat");
+        toast.error(error instanceof Error ? error.message : "Failed to fork chat");
       }
     },
     [account, jumpToRun],

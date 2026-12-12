@@ -48,7 +48,7 @@ struct ConversationView: View {
     @State private var consent: ConsentContext?
     @State private var consentQueuesMessage = false
     @State private var consentResumesQueue = false
-    @State private var consentForksConversation = false
+    @State private var consentFork: TranscriptForkAnchor?
     @State private var content: ContentReference?
     @State private var acceptedCount = 0
     @State private var modelSheet = false
@@ -390,7 +390,7 @@ struct ConversationView: View {
             ConsentView(context: context) {
                 guard owner == session.ownership else { return }
                 session.grantConsent(providerID: context.providerID, backendID: context.backendID)
-                if consentForksConversation { Task { await fork() } }
+                if let consentFork { Task { await fork(consentFork) } }
                 else if consentResumesQueue { Task { await session.resumeMessageQueue(runID) } }
                 else { Task { await send(queued: consentQueuesMessage) } }
             }
@@ -788,7 +788,7 @@ struct ConversationView: View {
         }
         #endif
         if !session.hasConsent(providerID: run.providerId) {
-            consentQueuesMessage = queued; consentResumesQueue = false; consentForksConversation = false
+            consentQueuesMessage = queued; consentResumesQueue = false; consentFork = nil
             consent = ConsentContext(backendID: backendID, providerID: run.providerId, isDemo: session.isDemo)
         } else { Task { await send(queued: queued, origin: origin) } }
     }
@@ -820,7 +820,7 @@ struct ConversationView: View {
     private func prepareQueueResume() {
         guard !archivedMate, let run, let backendID = session.pairing?.descriptor.backendId, owner == session.ownership else { return }
         if !session.hasConsent(providerID: run.providerId) {
-            consentResumesQueue = true; consentForksConversation = false
+            consentResumesQueue = true; consentFork = nil
             consent = ConsentContext(backendID: backendID, providerID: run.providerId, isDemo: session.isDemo)
         } else { Task { await session.resumeMessageQueue(runID) } }
     }
@@ -869,19 +869,19 @@ struct ConversationView: View {
         }
     }
 
-    private func prepareFork() {
+    private func prepareFork(_ anchor: TranscriptForkAnchor) {
         guard !archivedMate, session.canForkConversation(runID), let run, owner == session.ownership,
               let backendID = session.pairing?.descriptor.backendId else { return }
         if !session.hasConsent(providerID: run.providerId) {
-            consentForksConversation = true; consentResumesQueue = false
+            consentFork = anchor; consentResumesQueue = false
             consent = ConsentContext(backendID: backendID, providerID: run.providerId, isDemo: session.isDemo)
-        } else { Task { await fork() } }
+        } else { Task { await fork(anchor) } }
     }
 
-    private func fork() async {
+    private func fork(_ anchor: TranscriptForkAnchor) async {
         guard !archivedMate, owner == session.ownership, session.viewingRunID == runID else { return }
         do {
-            let id = try await session.forkConversation(runID)
+            let id = try await session.forkConversation(runID, from: anchor)
             guard owner == session.ownership, session.viewingRunID == runID else { return }
             onFork(id)
         } catch { if owner == session.ownership { session.actionError = error.localizedDescription } }

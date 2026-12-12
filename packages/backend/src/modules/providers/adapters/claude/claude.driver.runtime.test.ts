@@ -30,6 +30,7 @@ const sdk = vi.hoisted(() => ({
   usage: vi.fn(),
   close: vi.fn(),
   getSessionMessages: vi.fn(),
+  forkSession: vi.fn(),
   deleteSession: vi.fn(),
   getSessionInfo: undefined as ReturnType<typeof vi.fn> | undefined,
   createSdkMcpServer: undefined as ReturnType<typeof vi.fn> | undefined,
@@ -43,6 +44,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
   get getSessionInfo() { return sdk.getSessionInfo; },
   deleteSession: sdk.deleteSession,
   getSessionMessages: sdk.getSessionMessages,
+  forkSession: sdk.forkSession,
 }));
 
 describe("Claude runtime without a system CLI", () => {
@@ -774,6 +776,19 @@ esac
     sdk.deleteSession.mockRejectedValueOnce(new Error(`Session ${prepared.sessionId} not found in any project directory`));
     await expect(driver.deleteSession!("missing-delete")).resolves.toBeUndefined();
     expect(update).toHaveBeenCalledWith("missing-delete", { sessionId: null });
+    await driver.shutdown?.();
+  });
+
+  it("clones an idle session through the SDK without executing a new query", async () => {
+    const driver = createClaudeDriver({ settingSources: [] });
+    const source = await finishEmptyTurn(driver, "fork-source");
+    sdk.query.mockClear();
+    sdk.forkSession.mockResolvedValueOnce({ sessionId: "idle-session" });
+    const fork = await driver.forkIdleSession!({ runId: "fork-target", sourceRunId: "fork-source", accountId: "account-1",
+      execution: { workspaceId: null, cwd: fixture } });
+    expect(sdk.forkSession).toHaveBeenCalledWith(source.sessionId, undefined);
+    expect(fork).toEqual({ sessionId: "idle-session" });
+    expect(sdk.query).not.toHaveBeenCalled();
     await driver.shutdown?.();
   });
 

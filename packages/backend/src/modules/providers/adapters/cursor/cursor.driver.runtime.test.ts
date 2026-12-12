@@ -16,7 +16,8 @@ const mocks = vi.hoisted(() => ({ spawn: vi.fn(), updateRun: vi.fn(), approval: 
 vi.mock("node:child_process", async (original) => ({
   ...await original<typeof import("node:child_process")>(), spawn: mocks.spawn,
 }));
-vi.mock("../../../runs/runs.repo", () => ({ runsRepo: { updateRun: mocks.updateRun } }));
+vi.mock("../../../runs/runs.repo", () => ({ runsRepo: { updateRun: mocks.updateRun,
+  findRunById: vi.fn(), findArtifactsByRun: vi.fn(), hasForkHistory: vi.fn() } }));
 vi.mock("../../../runs/user-input-broker", () => ({ requestToolApproval: mocks.approval, cancelPendingRequests: vi.fn() }));
 vi.mock("../mains-mcp-server", () => ({
   MainsMcpStdioServer: class {
@@ -89,6 +90,41 @@ describe("Cursor ACP transcript", () => {
     await driver.shutdown?.(); restoreRuntime();
     fs.rmSync(temporary, { recursive: true, force: true });
     vi.restoreAllMocks(); vi.clearAllMocks();
+  });
+
+  it("replays the frozen Cursor snapshot only when the first user message arrives", async () => {
+    const { runsRepo } = await import("../../../runs/runs.repo");
+    const branch = { sessionId: null } as NonNullable<Awaited<ReturnType<typeof runsRepo.findRunById>>>;
+    vi.mocked(runsRepo.findRunById).mockResolvedValueOnce(branch).mockResolvedValueOnce(branch).mockResolvedValueOnce(branch);
+    vi.mocked(runsRepo.hasForkHistory).mockReturnValueOnce(true);
+    const base = { runId: "branch", kind: "report" as const, path: null, contentHash: null,
+      blobData: null, entityId: null, createdAt: new Date() };
+    vi.mocked(runsRepo.findArtifactsByRun).mockResolvedValueOnce([
+      { ...base, id: 1, content: "Earlier question", metadata: { forkHistory: true, source: "user" } },
+      { ...base, id: 2, content: "Earlier answer", metadata: { forkHistory: true, source: "agent_message" } },
+      { ...base, id: 3, content: "My question", metadata: { source: "user" } },
+    ]);
+    const request = { runId: "branch", accountId: "account", execution: { cwd: "/fixture", workspaceId: null } };
+    expect(await driver.forkIdleSession!({ ...request, sourceRunId: "original" })).toEqual({ sessionId: null });
+    expect(await driver.canResumeSession!(request.runId)).toBe(true);
+    expect(fixture.calls).toEqual([]);
+    const acquired = await driver.resumeSession!({ ...request, message: "My question", hasForkHistory: true });
+    expect(runsRepo.findArtifactsByRun).toHaveBeenCalledWith("branch");
+    expect(acquired.prompt).toContain("Earlier question");
+    expect(acquired.prompt).toContain("Earlier answer");
+    expect(acquired.prompt.match(/My question/g)).toHaveLength(1);
+    expect(fixture.calls.filter((call) => call.method === "session/new")).toHaveLength(1);
+    await driver.cleanup?.(acquired.session);
+  });
+
+  it("does not open an empty Cursor session if the saved fork history is unavailable", async () => {
+    const { runsRepo } = await import("../../../runs/runs.repo");
+    vi.mocked(runsRepo.findArtifactsByRun).mockResolvedValueOnce([]);
+    await expect(driver.resumeSession!({
+      runId: "branch", accountId: "account", execution: { cwd: "/fixture", workspaceId: null },
+      message: "My question", hasForkHistory: true,
+    })).rejects.toThrow(/fork history/);
+    expect(fixture.calls).toEqual([]);
   });
 
   async function acquire(runId = "run-1", cwd = "/fixture") {

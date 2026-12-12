@@ -461,6 +461,8 @@ export type WorkRunEventHandler = (event: WorkRunEvent) => void | Promise<void>;
  * Request to continue an existing run (resume session)
  */
 export interface WorkRunContinueRequest {
+  /** This run already has inherited context. Never silently restart it empty. */
+  hasForkHistory?: boolean;
   mateApprovalMode?: MateCodexApprovalMode;
   mateMcpServers?: readonly string[];
   mateIntegrations?: readonly AssistantIntegrationId[];
@@ -564,6 +566,17 @@ export interface WorkRunForkRequest {
   hooks?: HooksConfig;
   /** Per-run subagents configuration */
   agents?: AgentsConfig;
+}
+
+/** Clone provider state without starting a turn or acquiring an execution lease. */
+export type IdleForkRequest = Omit<WorkRunForkRequest, "message" | "context" | "attachments"> & {
+  lastTurnId?: string;
+};
+
+export interface IdleForkSession {
+  /** Cursor replays the saved history on the first user message. */
+  sessionId: string | null;
+  model?: string | null;
 }
 
 /**
@@ -675,6 +688,7 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
    * @returns Promise resolving to the final result when the forked run completes
    */
   forkRun?(request: WorkRunForkRequest, onEvent: WorkRunEventHandler): Promise<WorkRunResult>;
+  forkIdleSession?(request: IdleForkRequest): Promise<IdleForkSession>;
 
   /**
    * Start a native code review run using the provider's built-in review mode.
@@ -981,6 +995,7 @@ export interface ProviderDriver extends RealtimeAdapterControls {
 
   /** Fork an existing session into a new run and build the prompt. */
   forkSession?(request: WorkRunForkRequest): Promise<AcquiredSession>;
+  forkIdleSession?(request: IdleForkRequest): Promise<IdleForkSession>;
 
   /** Acquire a session for a native code review. */
   reviewSession?(request: WorkRunReviewRequest): Promise<AcquiredSession>;

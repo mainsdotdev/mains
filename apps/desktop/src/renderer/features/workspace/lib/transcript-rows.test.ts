@@ -571,6 +571,47 @@ describe("follow-up transcript layout", () => {
 });
 
 describe("matchTurnsToGroups", () => {
+  it("binds the exact Codex reply even when two turns end within the same second", () => {
+    const groups = groupEvents([1, 2].flatMap((id) => [
+      ev({ id: `p${id}`, timestamp: new Date(1000), content: "question", metadata: { kind: "user-prompt", turnId: id } }),
+      ev({ id: `a${id}`, timestamp: new Date(1000), content: `answer ${id}`, metadata: { kind: "report", source: "agent_message", turnId: id } }),
+    ]));
+    const turns = [0, 1].map((index) => ({ ...turn(index, "codex"), endedAt: 1, elapsedMs: 200, metadata: { providerTurnId: `native-${index}` } }));
+    const sessions = matchTurnsToGroups(groups, turns, undefined, true);
+    expect([...sessions].map(([index, info]) => [groups[index].events[0].id, info.forkTurnId, info.responseContent]))
+      .toEqual([["a1", "native-0", "answer 1"], ["a2", "native-1", "answer 2"]]);
+    expect(matchTurnsToGroups(groups, [{ ...turns[0], metadata: null }, turns[1]]).get(1)?.forkTurnId).toBeUndefined();
+    expect(matchTurnsToGroups(groups, [{ ...turns[0], status: "active" }]).size).toBe(0);
+  });
+
+  it("keeps a verified reply after an aborted attempt and a rounded end timestamp", () => {
+    const groups = groupEvents([
+      ev({ id: "aborted", timestamp: new Date(1000), metadata: { kind: "user-prompt", turnId: 1 } }),
+      ev({ id: "retry", timestamp: new Date(1200), metadata: { kind: "user-prompt", turnId: 2 } }),
+      ev({ id: "reply", timestamp: new Date(1875), content: "answer", metadata: { kind: "report", source: "agent_message", turnId: 2 } }),
+    ]);
+    const sessions = matchTurnsToGroups(groups, [
+      { ...turn(0, "codex"), endedAt: 1, elapsedMs: 0, metadata: null },
+      { ...turn(1, "codex"), endedAt: 1, elapsedMs: 675, metadata: { providerTurnId: "retry-turn" } },
+    ]);
+    expect(sessions.get(2)).toMatchObject({ responseContent: "answer", forkTurnId: "retry-turn" });
+  });
+
+  it("keeps inherited history copyable and separate from this chat's first real answer", () => {
+    const groups = groupEvents([
+      ev({ id: "parent-p", content: "previous", metadata: { kind: "user-prompt", forkHistory: true } }),
+      ev({ id: "parent-a", content: "context", metadata: { kind: "report", forkHistory: true, forkTurnId: "original" } }),
+      ev({ id: "p", content: "new", metadata: { kind: "user-prompt", turnId: 1 } }),
+      ev({ id: "a", content: "reply", metadata: { kind: "report", turnId: 1, source: "agent_message" } }),
+    ]);
+    const idle = matchTurnsToGroups(groups.slice(0, 2), [], undefined, true);
+    expect(idle.get(1)).toMatchObject({ responseContent: "context", forkTurnId: "original", elapsed: 0 });
+    const resumed = matchTurnsToGroups(groups, [{ ...turn(0, "codex"), endedAt: 50, elapsedMs: 100,
+      metadata: { providerTurnId: "fresh" } }], undefined, true);
+    expect(resumed.get(1)).toEqual(idle.get(1));
+    expect(resumed.get(3)).toMatchObject({ responseContent: "reply", forkTurnId: "fresh" });
+  });
+
   it.each([true, false])("keeps the footer below the final answer and above its follow-up (backend turn: %s)", (withTurn) => {
     const groups = groupEvents([
       ev({ id: "prompt", timestamp: new Date(1000), metadata: { kind: "user-prompt" } }),
