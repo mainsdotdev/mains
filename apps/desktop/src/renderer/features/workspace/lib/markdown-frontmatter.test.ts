@@ -35,6 +35,16 @@ describe("Markdown document frontmatter", () => {
     expect(result.body).toBe("# Body");
   });
 
+  it("keeps quoted identifiers literal while normalizing unquoted YAML scalars", () => {
+    const metadata = "---\nindex: 001\nlabel: '001'\nenabled: TRUE\nmissing: NULL\n---\n";
+    expect(splitMarkdownFrontmatter(metadata).frontmatter?.entries).toEqual([
+      { key: "index", value: "1" },
+      { key: "label", value: "001" },
+      { key: "enabled", value: "true" },
+      { key: "missing", value: "null" },
+    ]);
+  });
+
   it("accepts a BOM, CRLF and a YAML end marker", () => {
     expect(splitMarkdownFrontmatter("\uFEFF---\r\nname: skill\r\n...\r\n# Body\r\n"))
       .toEqual({ body: "# Body\r\n", frontmatter: { source: "name: skill", entries: [{ key: "name", value: "skill" }] } });
