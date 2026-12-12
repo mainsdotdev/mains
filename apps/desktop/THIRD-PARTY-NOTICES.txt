@@ -20468,7 +20468,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-nanoid@6.0.1
+nanoid@6.0.2
 License: MIT
 Repository: ai/nanoid
 ========================================================================

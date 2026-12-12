@@ -161,7 +161,7 @@
     "katex": "0.18.10",
     "mermaid": "^12.4.1",
     "motion": "^13.5.1",
-    "nanoid": "^6.0.1",
+    "nanoid": "^6.0.2",
     "node-pty": "^1.1.0",
     "pdfjs-dist": "^6.5.438",
     "pptx-preview": "^1.0.7",
