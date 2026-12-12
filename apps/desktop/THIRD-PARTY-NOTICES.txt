@@ -14611,7 +14611,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-framer-motion@13.2.0
+framer-motion@13.5.1
 License: MIT
 Repository: https://github.com/motiondivision/motion/
 ========================================================================
@@ -20328,7 +20328,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
 IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ========================================================================
-motion-dom@13.2.0
+motion-dom@13.5.1
 License: MIT
 Repository: https://github.com/motiondivision/motion
 ========================================================================
@@ -20356,7 +20356,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-motion-utils@13.0.0
+motion-utils@13.5.0
 License: MIT
 Repository: https://github.com/motiondivision/motion
 ========================================================================
@@ -20384,7 +20384,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-motion@13.2.0
+motion@13.5.1
 License: MIT
 Repository: https://github.com/motiondivision/motion
 ========================================================================
