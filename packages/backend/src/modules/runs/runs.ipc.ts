@@ -5,6 +5,7 @@ import { handle } from "../../ipc-kit/handle";
 import { ok } from "@mains/contracts/service-response";
 import type { IpcInvokeContext } from "../../ipc-kit/handler-registry";
 import { runsService } from "./runs.service";
+import { createHistorySync } from "./run-history-sync";
 import { chatSectionsService } from "./chat-sections.service";
 import { runForPairedDevice } from "./runs.device-projection";
 import { runQueueProjections } from "./run-queue-projection";
@@ -65,9 +66,13 @@ export function registerRunsIpc(): void {
     return { queues: runQueueProjections.read(runId) };
   }));
   openUserDecisions();
-  const getHistory = handle((payload: ReadRunHistoryPayload, hiddenProviderId?: string) => runsService.getHistoryPage(payload, hiddenProviderId));
+  const syncHistory = createHistorySync();
+  const getHistory = handle(async (payload: ReadRunHistoryPayload, ctx: IpcInvokeContext) => {
+    const page = await runsService.getHistoryPage(payload, ctx.hiddenProviderId);
+    return syncHistory(ctx, payload, page);
+  });
   ipcMain.handle(CHANNELS.runs.getHistory, (ctx: IpcInvokeContext, payload: ReadRunHistoryPayload) =>
-    getHistory(ctx, ctx?.deviceId ? { ...payload, profile: "mobile" } : payload, ctx?.hiddenProviderId));
+    getHistory(ctx, ctx?.deviceId ? { ...payload, profile: "mobile" } : payload, ctx ?? {}));
   ipcMain.handle(CHANNELS.runs.readHistoryContent, handle((payload: ReadRunHistoryContentPayload) => runsService.readHistoryContent(payload)));
   ipcMain.handle(CHANNELS.runs.listOutputs, handle((payload: ListRunOutputsPayload) => runsService.listOutputs(payload)));
   ipcMain.handle(CHANNELS.runs.readOutputFile, handle((payload: ReadRunOutputPayload) => runsService.readOutputFile(payload)));

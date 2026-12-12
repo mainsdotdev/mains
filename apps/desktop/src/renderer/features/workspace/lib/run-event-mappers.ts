@@ -109,7 +109,7 @@ function eventNumericId(e: RunEvent): number {
 }
 
 /** Compare JSON-like payloads without allocating two full serialized copies. */
-function stableEqual(a: unknown, b: unknown, depth = 0): boolean {
+export function stableEqual(a: unknown, b: unknown, depth = 0): boolean {
   if (Object.is(a, b)) return true;
   if (!a || !b || typeof a !== "object" || typeof b !== "object" || depth > 100) return false;
   if (Array.isArray(a) || Array.isArray(b)) {

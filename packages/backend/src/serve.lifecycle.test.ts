@@ -20,12 +20,12 @@ import { execFileSync } from "node:child_process";
 import WebSocket from "ws";
 import { buildSubprotocols } from "@mains/contracts/ws-protocol";
 import { CHANNELS } from "@mains/contracts/channels";
-import type { PendingApproval } from "@mains/contracts/runs";
+import type { PendingApproval, ReadRunHistoryPayload, RunHistoryPage } from "@mains/contracts/runs";
 import { MOBILE_MATE_INFO_CAPABILITY, MOBILE_MATE_PINNING_CAPABILITY, MOBILE_MATE_RUNTIME_SETTINGS_CAPABILITY, MOBILE_MATE_TEAM_CREATION_CAPABILITY, type AssistantSkill, type MobileMateChange, type MobileMateDirectory, type MobileMateRoutines } from "@mains/contracts/assistants";
 import { getDb } from "./db/client";
-import { providers as providerTable } from "./db/schema";
+import { providers as providerTable, toolCalls } from "./db/schema";
 import { eq } from "drizzle-orm";
-import { createSpace, createWorkspace } from "../test/factories";
+import { createRun, createRunArtifact, createSpace, createToolCall, createWorkspace } from "../test/factories";
 import * as providerAdapters from "./modules/providers/adapters";
 import { createFakeDriver } from "./modules/providers/adapters/fake.driver";
 import { createWorkRunAdapter } from "./modules/providers/adapters/work-run-core";
@@ -64,18 +64,57 @@ afterEach(async () => {
   await DatabaseClient.reset(); restoreIpc(); restoreRuntime(); fs.rmSync(directory, { recursive: true, force: true });
 });
 
+async function pairPhone(host: BackendServer) {
+  const endpoint = `http://127.0.0.1:${host.port}`;
+  const { code } = await host.createPairingCode([endpoint]);
+  const pairing = await fetch(`${endpoint}/pair`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code, deviceName: "QA iPhone", platform: "ios" }),
+  });
+  expect(pairing.status).toBe(200);
+  const { deviceToken } = await pairing.json() as { deviceToken: string };
+  return () => new WebSocket(`ws://127.0.0.1:${host.port}`, buildSubprotocols(deviceToken));
+}
+
 describe("backend host acquisition and shutdown", () => {
+  it("sends only changed rows to a paired phone and a complete window after reconnect", async () => {
+    server = await start();
+    const openDevice = await pairPhone(server);
+    const db = getDb(), runId = createRun(db, { providerId: "codex" }).id;
+    const artifact = createRunArtifact(db, { runId, kind: "report", content: "unchanged", blobData: Buffer.from("pixels") });
+    const call = createToolCall(db, { runId, status: "running" });
+    let socket = openDevice(), id = 0;
+    const read = async (request: Partial<ReadRunHistoryPayload>) => {
+      const result = await socketInvoke(socket, ++id, CHANNELS.runs.getHistory, [{ runId, conversationWindow: true, ...request }]);
+      expect(result).toMatchObject({ success: true });
+      return (result as { data: RunHistoryPage }).data;
+    };
+    try {
+      await once(socket, "open");
+      const legacy = await read({});
+      expect(legacy).not.toHaveProperty("historySync");
+      const initial = await read({ historySync: { version: 1 } });
+      expect(initial).toMatchObject({ ...legacy, artifacts: [{ id: artifact.id, blobData: null }] });
+      const refresh = { direction: "refresh", cursor: initial.start! } as const;
+      db.update(toolCalls).set({ status: "done" }).where(eq(toolCalls.id, call.id)).run();
+      const delta = await read({ ...refresh, historySync: { version: 1, base: initial.historySync!.token } });
+      expect(delta).toMatchObject({
+        artifacts: [], turns: [], toolCalls: [{ id: call.id, status: "done" }],
+        historySync: { base: initial.historySync!.token, order: { artifacts: [artifact.id], toolCalls: [call.id], turns: [] } },
+      });
+      socket.close();
+      await once(socket, "close");
+      socket = openDevice();
+      await once(socket, "open");
+      const resumed = await read({ ...refresh, historySync: { version: 1, base: delta.historySync!.token } });
+      expect(resumed.historySync).not.toHaveProperty("base");
+      expect(resumed).toMatchObject({ artifacts: [{ id: artifact.id, blobData: null }], toolCalls: [{ status: "done" }] });
+    } finally { socket.close(); }
+  });
+
   it("serves the first Mate flows to an actual paired device with command receipts", async () => {
     server = await start();
-    const endpoint = `http://127.0.0.1:${server.port}`;
-    const { code } = await server.createPairingCode([endpoint]);
-    const pairing = await fetch(`${endpoint}/pair`, {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ code, deviceName: "QA iPhone", platform: "ios" }),
-    });
-    expect(pairing.status).toBe(200);
-    const { deviceToken } = await pairing.json() as { deviceToken: string };
-    const openDevice = () => new WebSocket(`ws://127.0.0.1:${server!.port}`, buildSubprotocols(deviceToken));
+    const openDevice = await pairPhone(server);
     let socket = openDevice();
     let id = 0;
     const invoke = (channel: string, args: unknown[], commandId?: string) => socketInvoke(socket, ++id, channel, args, commandId);

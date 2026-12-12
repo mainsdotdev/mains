@@ -51,6 +51,20 @@ export interface RunHistoryCursor {
   id: number;
 }
 
+/** Only send a base for a refresh of a complete, retained page. */
+export interface RunHistorySyncRequest {
+  version: 1;
+  base?: string;
+}
+
+/** A delta lists all retained ids in final order, including unchanged rows.
+ * Its page arrays carry only replacements and insertions. Omitted ids are
+ * removed. Page bounds, flags and activity always replace the prior values. */
+export type RunHistorySync = { version: 1; token: string } & (
+  | { base?: never; order?: never }
+  | { base: string; order: { artifacts: number[]; toolCalls: number[]; turns: number[] } }
+);
+
 export interface ReadRunHistoryPayload {
   runId: string;
   direction?: "latest" | "older" | "newer" | "refresh";
@@ -66,6 +80,8 @@ export interface ReadRunHistoryPayload {
   conversationWindow?: boolean;
   /** Bounded detail navigation within a previously returned activity window. */
   range?: { start: RunHistoryCursor; end: RunHistoryCursor };
+  /** Opt in to full pages with a token and, on refresh, optional deltas. */
+  historySync?: RunHistorySyncRequest;
 }
 
 export interface ReadRunHistoryContentPayload {
@@ -95,6 +111,8 @@ export function isDeferredToolOutput(value: unknown): value is DeferredToolOutpu
 }
 
 export interface RunHistoryPage<A = RunArtifactResponse, C = ToolCallResponse, T = RunTurnResponse> {
+  /** Absence, including on older servers, means a complete page. */
+  historySync?: RunHistorySync;
   artifacts: A[];
   toolCalls: C[];
   turns: T[];

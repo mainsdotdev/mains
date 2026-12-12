@@ -348,6 +348,7 @@ public final class BackendSession {
     @ObservationIgnored private var historySequence = 0
     @ObservationIgnored private var initialHistoryCursor: HistoryCursor?
     @ObservationIgnored private var historySelection = UUID()
+    @ObservationIgnored private var historyBase: HistoryWindowRead?
     @ObservationIgnored private var offlineAtlasFavoritesRead: (generation: Int, revision: Int)?
     @ObservationIgnored private var historyRefreshNeeded = false
     @ObservationIgnored private var snapshotRefreshNeeded = false
@@ -1963,7 +1964,7 @@ public final class BackendSession {
         homeCardWrite?.cancel(); homeCardWrite = nil
         workInbox = WorkInboxSnapshot()
         runQueues.clear()
-        initialHistoryCursor = nil
+        initialHistoryCursor = nil; historyBase = nil
         activeEndpoint = nil; connectedDescriptor = nil; lastSyncedAt = nil
         consentRevision += 1
         conversations = []; spaceRecords = []; preferredSpaceModes = [:]; workspaces = []; histories = [:]; historyOrder = []; offlineAtlasFavoritesRead = nil
@@ -2001,7 +2002,7 @@ public final class BackendSession {
         connectionTask = nil; eventRefresh = nil; listRefresh = nil; historyTask = nil
         transport?.onDisconnect = nil
         transport?.close(); transport = nil
-        historyLoading = false; refreshing = false
+        historyLoading = false; historyBase = nil; refreshing = false
         loadingModels = []
         historyRefreshNeeded = false; snapshotRefreshNeeded = false
         transcript.clearStreams()
@@ -2268,7 +2269,7 @@ public final class BackendSession {
         historyTask?.cancel()
         historyRefreshNeeded = false
         let selection = UUID(), owner = pairingOwner
-        historySelection = selection
+        historySelection = selection; historyBase = nil
         viewingRunID = id
         initialHistoryCursor = cursor
         startRemoteQueueWatch(id)
@@ -2294,7 +2295,7 @@ public final class BackendSession {
     public func leaveConversation(_ id: String) {
         guard viewingRunID == id else { return }
         viewingRunID = nil
-        initialHistoryCursor = nil
+        initialHistoryCursor = nil; historyBase = nil
         stopRemoteQueueWatch()
         pendingApprovals = []; approvalExpiryTask?.cancel(); approvalExpiryTask = nil
         historyTask?.cancel(); eventRefresh?.cancel(); historyLoading = false
@@ -2307,13 +2308,23 @@ public final class BackendSession {
         if direction == "refresh", historyTask != nil { historyRefreshNeeded = true; return false }
         let previous = historyTask
         let initialCursor = initialCursor ?? (transcript.page == nil ? initialHistoryCursor : nil)
-        let current = generation
+        let current = generation, owner = pairingOwner, selection = historySelection
         historySequence += 1
         let sequence = historySequence
         let job = Task { [weak self] in
             _ = await previous?.value
-            guard let self, !Task.isCancelled, self.generation == current, self.viewingRunID == runID else { return false }
+            guard let self else { return false }
+            let actionRevision = self.conversationActionRevision
+            let ownsRead = {
+                !Task.isCancelled && self.generation == current && self.pairingOwner == owner &&
+                self.historySelection == selection && self.viewingRunID == runID &&
+                self.transport === transport && self.conversationActionRevision == actionRevision
+            }
+            guard ownsRead() else { return false }
             self.historyLoading = true; self.historyError = nil
+            // Consume the base before starting. Only a confirmed response can restore it.
+            let previousWindow = self.historyBase
+            self.historyBase = nil
             defer { if self.generation == current, self.viewingRunID == runID { self.historyLoading = false } }
             do {
                 let request: JSONValue
@@ -2322,13 +2333,12 @@ public final class BackendSession {
                 } else { request = try self.transcript.request(runID: runID, direction: self.transcript.page == nil ? "latest" : direction) }
                 let settingsReadVersion = self.settingsRevision
                 let decisionReadVersion = self.decisionRevision
-                let actionRevision = self.conversationActionRevision
-                async let pageValue = transport.invoke("runs:getHistory", args: [request])
+                let base = request["direction"].string == "refresh" ? previousWindow : nil
+                async let pageValue = transport.invoke("runs:getHistory", args: [HistoryWindowRead.request(request, base: base)])
                 async let runValue = transport.invoke("runs:getById", args: [.string(runID)])
                 async let approvalValue = transport.invoke("runs:listPendingApprovals", args: [.string(runID)])
                 let (pageJSON, runJSON, approvalJSON) = try await (pageValue, runValue, approvalValue)
-                guard !Task.isCancelled, self.generation == current, self.viewingRunID == runID, self.transport === transport,
-                      actionRevision == self.conversationActionRevision else { return false }
+                guard ownsRead() else { return false }
                 if runJSON == .null {
                     self.historySelection = UUID()
                     self.conversations.removeAll { $0.id == runID }; self.histories.removeValue(forKey: runID)
@@ -2337,13 +2347,26 @@ public final class BackendSession {
                     self.pendingApprovals = []; self.approvalExpiryTask?.cancel(); self.approvalExpiryTask = nil
                     self.saveCache(history: .remove(runID: runID)); return false
                 }
-                let (page, run, approvals) = try await Wire.decodeOffMain {
-                    try (pageJSON.decode(HistoryPage.self), runJSON.decode(Conversation.self), approvalJSON.decode([PendingApproval].self))
+                let (initial, run, approvals) = try await Wire.decodeOffMain {
+                    let initial = try? HistoryWindowRead(pageJSON, runID: runID, base: base)
+                    return try (initial, runJSON.decode(Conversation.self), approvalJSON.decode([PendingApproval].self))
                 }
-                guard self.generation == current, self.viewingRunID == runID, self.transport === transport,
-                      actionRevision == self.conversationActionRevision else { return false }
+                guard ownsRead(), run.id == runID else { return false }
+                let window: HistoryWindowRead
+                if let initial { window = initial }
+                else {
+                    // A missing or malformed patch cannot be presented as a full history.
+                    guard pageJSON.objectValue["historySync"] != nil else { throw MainsError.invalidReply }
+                    let full = try await transport.invoke("runs:getHistory", args: [HistoryWindowRead.request(request, base: nil)])
+                    window = try await Wire.decodeOffMain { try HistoryWindowRead(full, runID: runID, base: nil) }
+                    guard ownsRead() else { return false }
+                }
+                let page = window.page
+                self.historyBase = window.token == nil ? nil : window
                 self.upsert(self.keepingSettings(run, readVersion: settingsReadVersion))
-                self.transcript.replace(page, direction: direction, pending: self.pendingMessage)
+                if !window.unchanged || self.pendingMessage != nil {
+                    self.transcript.replace(page, direction: direction, pending: self.pendingMessage)
+                }
                 self.initialHistoryCursor = nil
                 if self.decisionRevision == decisionReadVersion {
                     self.pendingApprovals = run.isReadOnly ? [] : approvals.filter { $0.runId == runID && $0.expiresAt > Date() }.map {
@@ -2357,17 +2380,17 @@ public final class BackendSession {
                 self.histories[runID] = page
                 self.historyOrder.removeAll { $0 == runID }; self.historyOrder.append(runID)
                 while self.historyOrder.count > 4 { self.histories.removeValue(forKey: self.historyOrder.removeFirst()) }
-                self.saveCache(history: .replace(runID: runID, page: page))
+                self.saveCache(history: window.unchanged ? nil : .replace(runID: runID, page: page))
                 return true
             } catch {
-                if !Task.isCancelled, self.generation == current, self.viewingRunID == runID {
+                if ownsRead() {
                     self.historyError = error.localizedDescription; self.historyRetryDirection = direction
                 }
                 return false
             }
         }
         historyTask = job
-        let loaded = await job.value
+        let loaded = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
         if historySequence == sequence {
             historyTask = nil
             if historyRefreshNeeded { historyRefreshNeeded = false; scheduleHistoryRefresh() }
