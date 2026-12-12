@@ -316,7 +316,10 @@ export interface ProviderUsageRow {
   /** Optional bucket heading used when a provider exposes multiple allowances. */
   group?: string;
   label: string;
-  usedPercent: number;
+  /** Null means explicitly unlimited. */
+  usedPercent: number | null;
+  amount?: string;
+  reached?: boolean;
   resetsAt?: number;
   used?: number;
   total?: number;
@@ -349,32 +352,43 @@ function UsageRateLimitRow({
   row: ProviderUsageRow;
   readout: UsageReadout;
 }) {
-  const remaining = 100 - row.usedPercent;
+  const remaining = row.usedPercent === null ? null : Math.round(100 - Math.min(100, Math.max(0, row.usedPercent)));
   const hasCounts = typeof row.used === "number" && typeof row.total === "number";
   // Clamped: a provider that reports more used than it entitles (or a snapshot
   // caught mid-reset) shouldn't render a negative remainder.
   const remainingCount = hasCounts ? Math.max(0, row.total! - row.used!) : 0;
 
   return (
-    <div className="flex items-center justify-between py-3">
-      <div className="flex flex-col gap-0.5">
+    <div className="flex flex-wrap items-center justify-between gap-2 py-3">
+      <div className="flex min-w-0 flex-col gap-0.5">
         <Text as="span" weight="medium">
           {row.label}
         </Text>
-        {row.resetsAt && (
+        {row.amount && (
+          <Text as="span" size="xs" tone="subtle" className="tabular-nums [overflow-wrap:anywhere]">
+            {row.amount}
+          </Text>
+        )}
+        {!!row.resetsAt && (
           <Text as="span" size="xs" tone="subtle">
             {formatResetDate(row.resetsAt)}
           </Text>
         )}
       </div>
-      <div className="flex items-center gap-3">
-        <UsageTicks usedPercent={row.usedPercent} label={row.label} />
-        {readout === "counts" && hasCounts ? (
-          <Text as="span" tone="subtle" align="right" className="w-28 tabular-nums">
+      <div className="flex min-w-0 max-w-full items-center gap-3">
+        {row.usedPercent !== null && (
+          <UsageTicks usedPercent={row.usedPercent} label={row.label} className="w-47 min-w-0 justify-between gap-0" />
+        )}
+        {remaining === null ? (
+          <Text as="span" tone="subtle">Unlimited</Text>
+        ) : row.reached ? (
+          <Text as="span" tone="warning" className="shrink-0">Limit reached</Text>
+        ) : readout === "counts" && hasCounts ? (
+          <Text as="span" tone="subtle" align="right" className="w-28 shrink-0 tabular-nums">
             {`${remainingCount.toLocaleString()} / ${row.total!.toLocaleString()}`}
           </Text>
         ) : (
-          <Text as="span" tone="subtle" align="right" className="w-16">
+          <Text as="span" tone="subtle" align="right" className="w-16 shrink-0">
             {remaining}% left
           </Text>
         )}
@@ -485,8 +499,8 @@ export function ProviderUsageSection({
             </div>
           ) : null}
           {summary && (
-            <div className="flex items-center justify-between border-t border-primary-200/60 py-3 dark:border-primary-800/20">
-              <div className="flex flex-col gap-0.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-primary-200/60 py-3 dark:border-primary-800/20">
+              <div className="flex min-w-0 flex-col gap-0.5 [overflow-wrap:anywhere]">
                 <Text as="span" weight="medium">
                   {summary.label}
                 </Text>
@@ -496,7 +510,7 @@ export function ProviderUsageSection({
                   </Text>
                 )}
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex shrink-0 items-center gap-3 whitespace-nowrap">
                 <Text as="span" tone="subtle" align="right">
                   {summary.value}
                 </Text>

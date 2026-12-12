@@ -329,6 +329,37 @@ describe("codex.driver / mapSandboxMode", () => {
 });
 
 describe("codex.driver / mapRateLimitSnapshot", () => {
+  it("retains exact USD and credit amounts in root and per-model usage", () => {
+    const cap = { used: "6.001", limit: "20.00", remainingPercent: 70, resetsAt: 1817800000 };
+    const result = mapRateLimitResponse({
+      accountId: "account-A", ordinaryUsageAllowed: false,
+      rateLimits: { limitId: "codex", individualLimit: { ...cap, unit: "usd" } },
+      rateLimitsByLimitId: {
+        codex: { individualLimit: { ...cap, unit: "usd" } },
+        reserve: { individualLimit: { ...cap, unit: "credit", limit: "unlimited", remainingPercent: 100 } },
+        legacy: { individualLimit: cap },
+      },
+      rateLimitResetCredits: { availableCount: 2, credits: [] },
+    });
+    expect(result).toMatchObject({
+      accountId: "account-A", ordinaryUsageAllowed: false,
+      individualLimit: { ...cap, unit: "usd" },
+      rateLimitsByLimitId: {
+        codex: { individualLimit: { ...cap, unit: "usd" } },
+        reserve: { individualLimit: { unit: "credit", limit: "unlimited" } },
+      },
+      rateLimitResetCredits: { availableCount: 2, credits: [] },
+    });
+    expect(result?.rateLimitsByLimitId?.legacy.individualLimit).toEqual(cap);
+  });
+
+  it("distinguishes absent spend fields from explicit clears on live pushes", () => {
+    const cleared = mapRateLimitSnapshot({ individualLimit: null, spendControlReached: null });
+    expect(cleared).toMatchObject({ individualLimit: null, spendControlReached: null });
+    expect(mapRateLimitSnapshot({})).not.toHaveProperty("individualLimit");
+    expect(mapRateLimitSnapshot({})).not.toHaveProperty("spendControlReached");
+  });
+
   it("returns null for a missing snapshot", () => {
     expect(mapRateLimitSnapshot(undefined)).toBeNull();
   });

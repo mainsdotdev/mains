@@ -11,6 +11,7 @@ import type {
 } from "./providers.dto";
 import { isEffortLevel } from "@mains/contracts/effort-levels";
 import { isProviderId, PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import type { RateLimitReadMode } from "@mains/contracts/provider-usage";
 import type { SetCodexHookEnabledInput } from "@mains/contracts/codex-hooks";
 import { CLAUDE_OUTPUT_STYLES, type ClaudeOutputStyle, type MobileProviderSettings } from "@mains/contracts/mobile-provider-settings";
 import type { MobileGoalChange, MobileGoalSummary } from "@mains/contracts/provider-goals";
@@ -312,8 +313,9 @@ export const providersService = {
     return skills;
   },
 
-  async getRateLimits(id: string): Promise<RateLimitInfo | null> {
+  async getRateLimits(id: string, mode?: RateLimitReadMode): Promise<RateLimitInfo | null> {
     const provider = await requireEnabledProvider(id);
+    if (id === PROVIDER_IDS.codex && mode === "summary") return getRateLimitsForProvider(provider, mode);
     return getRateLimitsForProvider(provider);
   },
 

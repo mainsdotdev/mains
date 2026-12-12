@@ -18,7 +18,38 @@ vi.mock("@/lib/redux/api", () => ({
   useUpdateProviderCliMutation: () => [mocks.updateCli, { isLoading: false }],
 }));
 
-import { ProviderAccountSection, ProviderCliSection } from "./provider-settings-shared";
+import { ProviderAccountSection, ProviderCliSection, ProviderUsageSection } from "./provider-settings-shared";
+import { buildCodexUsageRows } from "../lib/codex-usage";
+
+it("presents a USD meter and a credit cap without losing ordinary usage or showing a fake unlimited percentage", () => {
+  const cap = { used: "25", limit: "100", remainingPercent: 75, resetsAt: 1800000000 };
+  const rows = buildCodexUsageRows({
+    primary: { usedPercent: 96, windowDurationMins: 300 },
+    individualLimit: { ...cap, unit: "usd" },
+    rateLimitsByLimitId: {
+      base_model_inference: { individualLimit: { ...cap, limit: "unlimited", remainingPercent: 100 }, spendControlReached: true },
+    },
+  });
+  render(<ProviderUsageSection isLoading={false} rows={rows} readout="percentLeft" />);
+  expect(screen.getByText("$25.00 of $100.00 used")).toBeTruthy();
+  expect(screen.getByText("25 credits used")).toBeTruthy();
+  expect(screen.getByText("Unlimited")).toBeTruthy();
+  expect(screen.queryByText("100% left")).toBeNull();
+  expect(screen.queryByText("Limit reached")).toBeNull();
+  expect(screen.getByText("4% left")).toBeTruthy();
+  expect(screen.getAllByRole("progressbar")).toHaveLength(2);
+  expect(screen.getByRole("progressbar", { name: "Spending limit" }).getAttribute("aria-valuenow")).toBe("75");
+});
+
+it("shows a reported finite spend block while retaining the ordinary allowance notice", () => {
+  const rows = buildCodexUsageRows({ spendControlReached: true,
+    individualLimit: { used: "8", limit: "8", remainingPercent: 0, resetsAt: 1800000000 },
+  });
+  render(<ProviderUsageSection isLoading={false} rows={rows} readout="percentLeft" notice="Advanced usage is temporarily unavailable." />);
+  expect(screen.getByRole("status").textContent).toContain("temporarily unavailable");
+  expect(screen.getByText("Limit reached")).toBeTruthy();
+  expect(screen.getByText("8 of 8 credits used")).toBeTruthy();
+});
 
 const ALL_INSTALLED: DetectedClis = { claude: true, copilot: true, codex: true, cursor: true, opencode: true };
 

@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import type { RealtimeVoiceCatalog } from "@mains/contracts/realtime";
 import { toast } from "@/components/ui";
-import type { AccountInfo } from "@/lib/redux/api/providersApi";
+import type { AccountInfo, RateLimitInfo } from "@/lib/redux/api/providersApi";
 import type { CodexAdapterConfig } from "../../../../shared/adapter.types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -12,6 +12,10 @@ const mocks = vi.hoisted(() => ({
   updateConfig: vi.fn(),
   setMemorySetting: vi.fn(),
   resetMemories: vi.fn(),
+  usage: vi.fn(),
+  creditDetails: vi.fn(),
+  consumeCredit: vi.fn(),
+  dispatch: vi.fn(),
   selectVoice: vi.fn(),
   webSearchMode: undefined as CodexAdapterConfig["webSearchMode"],
   accountInfo: undefined as AccountInfo | undefined,
@@ -28,13 +32,14 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/transport", () => ({
   appEvents: { providers: { onRateLimitsUpdated: () => () => {} } },
 }));
-vi.mock("@/lib/redux/hooks", () => ({ useAppDispatch: () => vi.fn() }));
+vi.mock("@/lib/redux/hooks", () => ({ useAppDispatch: () => mocks.dispatch }));
 vi.mock("@/lib/redux/api", () => ({
-  useGetProviderRateLimitsQuery: () => ({ data: undefined, isLoading: false }),
+  useGetProviderRateLimitsQuery: mocks.usage,
+  useGetCodexResetCreditDetailsQuery: mocks.creditDetails,
   useGetProviderAccountInfoQuery: () => ({ data: mocks.accountInfo, isLoading: false }),
   useGetProviderRealtimeVoicesQuery: mocks.voiceCatalog,
   useSelectProviderRealtimeVoiceMutation: () => [mocks.selectVoice, { isLoading: false }],
-  useConsumeProviderRateLimitResetCreditMutation: () => [vi.fn(), { isLoading: false }],
+  useConsumeProviderRateLimitResetCreditMutation: () => [mocks.consumeCredit, { isLoading: false }],
   useGetCodexPermissionsQuery: () => ({ currentData: mocks.permissionCatalog, refetch: vi.fn() }),
   useListWorkspacesQuery: () => ({ currentData: [] }),
   useListCodexHooksQuery: () => ({ currentData: { supported: true, hooks: [], notices: [] }, refetch: vi.fn() }),
@@ -56,7 +61,8 @@ vi.mock("./provider-settings-shared", () => ({
   ProviderAccountSection: ({ signedIn }: { signedIn: { title: string; description: string; plan: string } | null }) =>
     signedIn ? <div>{signedIn.title}<span>{signedIn.description}</span><span>{signedIn.plan}</span></div> : null,
   ProviderCliSection: () => null,
-  ProviderUsageSection: () => null,
+  ProviderUsageSection: ({ summaryAction, summary }: { summaryAction: ReactNode; summary?: { description?: string } }) =>
+    <div>{summary?.description}{summaryAction}</div>,
   selectedSchemaLabel: () => "None",
 }));
 vi.mock("./structured-outputs-modal", () => ({ StructuredOutputsModal: () => null }));
@@ -66,6 +72,10 @@ vi.mock("./home-card-settings", () => ({ HomeCardSettings: () => null }));
 import CodexSettings from "./codex";
 
 beforeEach(() => {
+  mocks.usage.mockReset().mockReturnValue({ data: undefined, isLoading: false });
+  mocks.creditDetails.mockReset().mockReturnValue({ currentData: null, isFetching: false });
+  mocks.consumeCredit.mockReset().mockReturnValue({ unwrap: async () => "reset" });
+  mocks.dispatch.mockClear();
   mocks.updateConfig.mockReset().mockResolvedValue(true);
   mocks.webSearchMode = undefined;
   mocks.permissionCatalog = { profilesSupported: true, profiles: [], allowedSandboxModes: null, allowedApprovalPolicies: null, requiresNamedProfile: false };
@@ -110,6 +120,127 @@ describe("Codex account settings", () => {
     render(<CodexSettings />);
     expect(screen.getByText("Mains team")).toBeTruthy();
     expect(screen.getByText("Pro")).toBeTruthy();
+  });
+});
+
+describe("Codex reset credits", () => {
+  const credit = { id: "earned", title: "Weekly reset", grantedAt: 10, expiresAt: 2_000_000_000,
+    resetType: "codexRateLimits", status: "available" };
+  const usage: RateLimitInfo = { accountId: "account-A", primary: { usedPercent: 92 },
+    rateLimitResetCredits: { availableCount: 1, detailsSkipped: true } };
+  const confirm = async () => {
+    const alert = await screen.findByRole("alertdialog");
+    await act(async () => { fireEvent.click(within(alert).getByRole("button", { name: /Use reset/ })); });
+  };
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("requests details only for positive summary-only reads and never consumes a credit on open", () => {
+    const view = render(<CodexSettings />);
+    expect(mocks.creditDetails.mock.lastCall?.[1].skip).toBe(true);
+    for (const rateLimitResetCredits of [{ availableCount: 0 }, { availableCount: 1, credits: [credit] }, { availableCount: 1 }]) {
+      mocks.usage.mockReturnValue({ data: { ...usage, rateLimitResetCredits } });
+      view.rerender(<CodexSettings />);
+      expect(mocks.creditDetails.mock.lastCall?.[1].skip).toBe(true);
+    }
+    mocks.usage.mockReturnValue({ data: usage });
+    mocks.creditDetails.mockReturnValue({ isFetching: true });
+    view.rerender(<CodexSettings />);
+    expect(mocks.creditDetails).toHaveBeenLastCalledWith({ accountId: "account-A", availableCount: 1 },
+      expect.objectContaining({ skip: false, refetchOnFocus: false }));
+    expect((screen.getByRole("button", { name: "Use reset" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(mocks.consumeCredit).not.toHaveBeenCalled();
+  });
+
+  it("preserves the selected credit and idempotency key through an uncertain reply", async () => {
+    vi.spyOn(toast, "error").mockReturnValue("");
+    vi.spyOn(toast, "success").mockReturnValue("");
+    mocks.usage.mockReturnValue({ data: usage });
+    mocks.creditDetails.mockReturnValue({ currentData: { availableCount: 1, credits: [credit] }, isFetching: false });
+    mocks.consumeCredit.mockReturnValueOnce({ unwrap: async () => { throw new Error("Lost response"); } });
+    const view = render(<CodexSettings />);
+    expect(screen.getByText(/Weekly reset · Expires/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Use reset" }));
+    expect(mocks.consumeCredit).not.toHaveBeenCalled();
+    await confirm();
+    expect(mocks.consumeCredit).toHaveBeenCalledExactlyOnceWith({
+      providerId: "codex", params: { idempotencyKey: expect.any(String), creditId: "earned" },
+    });
+    mocks.usage.mockReturnValue({ data: { ...usage, rateLimitResetCredits: { availableCount: 0 } } });
+    view.rerender(<CodexSettings />);
+    await confirm();
+    expect(mocks.consumeCredit.mock.calls[1]).toEqual(mocks.consumeCredit.mock.calls[0]);
+  });
+
+  it.each(["expired", "replaced", "reset"] as const)("rechecks eligibility before confirming a reset (%s)", async (change) => {
+    vi.spyOn(toast, "error").mockReturnValue("");
+    mocks.usage.mockReturnValue({ data: usage });
+    const current = { ...credit, expiresAt: Math.floor(Date.now() / 1000) + 60 };
+    mocks.creditDetails.mockReturnValue({ currentData: { availableCount: 1, credits: [current] }, isFetching: false });
+    const view = render(<CodexSettings />);
+    fireEvent.click(screen.getByRole("button", { name: "Use reset" }));
+    if (change === "expired") vi.spyOn(Date, "now").mockReturnValue(current.expiresAt * 1000);
+    if (change === "replaced") mocks.creditDetails.mockReturnValue({
+      currentData: { availableCount: 1, credits: [{ ...credit, id: "replacement" }] }, isFetching: false,
+    });
+    if (change === "reset") mocks.usage.mockReturnValue({ data: { ...usage, primary: { usedPercent: 0 } } });
+    view.rerender(<CodexSettings />);
+    await confirm();
+    expect(mocks.dispatch).toHaveBeenCalled();
+    expect(mocks.consumeCredit).not.toHaveBeenCalled();
+  });
+
+  it("refreshes a credit that expires between summary polls without opening a redemption", () => {
+    mocks.usage.mockReturnValue({ data: usage, fulfilledTimeStamp: 90_000 });
+    mocks.creditDetails.mockReturnValue({
+      currentData: { availableCount: 1, credits: [{ ...credit, expiresAt: 100 }] }, isFetching: false,
+    });
+    const view = render(<CodexSettings />);
+    fireEvent.click(screen.getByRole("button", { name: "Use reset" }));
+    expect(mocks.dispatch).toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    mocks.usage.mockReturnValue({ data: usage, fulfilledTimeStamp: 110_000 });
+    view.rerender(<CodexSettings />);
+    expect(screen.getByRole("button", { name: "Refresh credits" })).toBeTruthy();
+    expect(screen.queryByText(/Weekly reset/)).toBeNull();
+    expect(mocks.consumeCredit).not.toHaveBeenCalled();
+  });
+
+  it("offers a refresh when the credit count conflicts with an explicitly empty detail list", () => {
+    mocks.usage.mockReturnValue({ data: usage });
+    mocks.creditDetails.mockReturnValue({ currentData: { availableCount: 1, credits: [] }, isFetching: false });
+    render(<CodexSettings />);
+    expect(screen.queryByRole("button", { name: "Use reset" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Refresh credits" })).toBeTruthy();
+    expect(mocks.consumeCredit).not.toHaveBeenCalled();
+  });
+
+  it("retains the legacy count-only redemption path and requests no detail read", async () => {
+    vi.spyOn(toast, "success").mockReturnValue("");
+    mocks.usage.mockReturnValue({ data: { ...usage, rateLimitResetCredits: { availableCount: 1 } } });
+    render(<CodexSettings />);
+    fireEvent.click(screen.getByRole("button", { name: "Use reset" }));
+    await confirm();
+    expect(mocks.consumeCredit).toHaveBeenCalledExactlyOnceWith({
+      providerId: "codex", params: { idempotencyKey: expect.any(String) },
+    });
+    expect(mocks.creditDetails.mock.lastCall?.[1].skip).toBe(true);
+  });
+
+  it("allows a read-only retry for mismatched details and refuses an open confirmation after an account change", async () => {
+    vi.spyOn(toast, "error").mockReturnValue("");
+    mocks.usage.mockReturnValue({ data: usage });
+    const view = render(<CodexSettings />);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh credits" }));
+    expect(mocks.dispatch).toHaveBeenCalled();
+    expect(mocks.consumeCredit).not.toHaveBeenCalled();
+    mocks.creditDetails.mockReturnValue({ currentData: { availableCount: 1, credits: [credit] }, isFetching: false });
+    view.rerender(<CodexSettings />);
+    fireEvent.click(screen.getByRole("button", { name: "Use reset" }));
+    mocks.usage.mockReturnValue({ data: { ...usage, accountId: "account-B" } });
+    view.rerender(<CodexSettings />);
+    await confirm();
+    expect(mocks.consumeCredit).not.toHaveBeenCalled();
   });
 });
 

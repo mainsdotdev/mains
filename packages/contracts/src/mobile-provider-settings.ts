@@ -28,6 +28,15 @@ export interface MobileProviderSettings {
       used?: number | null;
       total?: number | null;
     }>;
+    /** Optional and separate so older clients still decode every ordinary window. */
+    spending?: Array<{
+      group?: string | null;
+      label: string;
+      amount?: string;
+      usedPercent: number | null;
+      resetsAt?: number;
+      reached?: boolean;
+    }>;
     resetCredits?: number | null;
     resetCreditsExpireAt?: number | null;
     ordinaryUsageAllowed?: boolean | null;

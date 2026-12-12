@@ -12,6 +12,7 @@ import {
 import { SETTINGS_SEARCH } from "../lib/settings-search";
 import {
   useGetProviderRateLimitsQuery,
+  useGetCodexResetCreditDetailsQuery,
   useGetProviderAccountInfoQuery,
   useConsumeProviderRateLimitResetCreditMutation,
   useGetProviderRealtimeVoicesQuery,
@@ -23,7 +24,7 @@ import {
 } from "@/lib/redux/api";
 import { providersApi } from "@/lib/redux/api/providersApi";
 import { useAppDispatch } from "@/lib/redux/hooks";
-import type { RateLimitInfo } from "../../../../shared/adapter.types";
+import type { ConsumeRateLimitResetCreditParams, RateLimitInfo } from "../../../../shared/adapter.types";
 import { StructuredOutputsModal } from "./structured-outputs-modal";
 import { HomeCardSettings } from "./home-card-settings";
 import { CodexVoiceSettings } from "./codex-voice-settings";
@@ -240,10 +241,19 @@ export default function CodexSettings() {
       return false;
     }
   };
-  const { data: rateLimits, isLoading: isLoadingRateLimits } =
+  const { data: rateLimits, isLoading: isLoadingRateLimits, fulfilledTimeStamp: usageReadAt } =
     useGetProviderRateLimitsQuery(PROVIDER_IDS.codex, {
       pollingInterval: 60000,
+      skipPollingIfUnfocused: true,
     });
+  const summary = rateLimits?.rateLimitResetCredits;
+  const creditDetails = useGetCodexResetCreditDetailsQuery({
+    accountId: rateLimits?.accountId,
+    availableCount: summary?.availableCount ?? 0,
+  }, {
+    skip: !summary?.detailsSkipped || summary.availableCount <= 0,
+    refetchOnFocus: false,
+  });
 
   // Codex streams `account/rateLimits/updated` while a run is active; patch the
   // query cache so this panel reflects the fresh snapshot instead of waiting
@@ -276,8 +286,10 @@ export default function CodexSettings() {
   const [isFullAccessConfirmationOpen, setIsFullAccessConfirmationOpen] =
     useState(false);
   const [resetAttempt, setResetAttempt] = useState<{
-    idempotencyKey: string;
-    creditId?: string;
+    transport: ReturnType<typeof getTransport>;
+    accountId?: string;
+    params: ConsumeRateLimitResetCreditParams;
+    retrying?: boolean;
   } | null>(null);
   const [consumeResetCredit, { isLoading: isConsumingResetCredit }] =
     useConsumeProviderRateLimitResetCreditMutation();
@@ -294,37 +306,71 @@ export default function CodexSettings() {
   const account = accountInfo?.account;
 
   const usageRows: ProviderUsageRow[] = buildCodexUsageRows(rateLimits);
-  const resetCreditSummary = buildCodexResetCreditSummary(rateLimits);
-  const resetCredits = rateLimits?.rateLimitResetCredits;
-  const availableResetCredit = resetCredits?.credits?.find(
-    (credit) => credit.status === "available",
+  const details = summary?.detailsSkipped ? creditDetails.currentData : summary;
+  const availableResetCredit = details?.credits?.find(
+    (credit) => credit.status === "available" && credit.id,
   );
+  // An expired credit can be replaced without changing the available count.
+  // Do not present its cached ID as eligible, even between two summary polls.
+  const expiredDetails = (at: number) => details?.credits?.some(
+    (credit) => credit.status === "available" && credit.expiresAt !== undefined && credit.expiresAt * 1000 <= at,
+  );
+  // A missing list means count-only support. An explicit empty list means
+  // the detailed lookup found no available credit despite a positive count.
+  const needsCreditRefresh = summary && summary.availableCount > 0 && !creditDetails.isFetching &&
+    (!details || (summary.detailsSkipped && creditDetails.isError) ||
+      (details.credits !== undefined && !availableResetCredit) || expiredDetails(usageReadAt ?? 0));
+  const resetCredits = summary && (needsCreditRefresh || creditDetails.isFetching)
+    ? { availableCount: summary.availableCount } : details;
+  const refreshCredits = () => dispatch(providersApi.util.invalidateTags([{ type: "ProviderRateLimits", id: PROVIDER_IDS.codex }]));
+  const resetCreditSummary = buildCodexResetCreditSummary({ rateLimitResetCredits: resetCredits ?? undefined });
   const coreUsage = rateLimits?.rateLimitsByLimitId?.codex ?? rateLimits;
   const canResetUsage = [coreUsage?.primary, coreUsage?.secondary].some(
     (window) => window !== undefined && window.usedPercent >= 90,
   );
   const canUseResetCredit =
-    (resetCredits?.availableCount ?? 0) > 0 && canResetUsage;
+    (resetCredits?.availableCount ?? 0) > 0 && canResetUsage && !creditDetails.isFetching && !needsCreditRefresh;
 
   const openResetConfirmation = () => {
     if (!canUseResetCredit) return;
+    if (expiredDetails(Date.now())) {
+      refreshCredits();
+      return;
+    }
     setResetAttempt({
-      idempotencyKey: globalThis.crypto.randomUUID(),
-      ...(availableResetCredit?.id
-        ? { creditId: availableResetCredit.id }
-        : {}),
+      transport: getTransport(),
+      accountId: rateLimits?.accountId,
+      params: {
+        idempotencyKey: globalThis.crypto.randomUUID(),
+        ...(availableResetCredit?.id ? { creditId: availableResetCredit.id } : {}),
+      },
     });
   };
 
   const confirmReset = async () => {
     if (!resetAttempt || isConsumingResetCredit) return;
+    if (getTransport() !== resetAttempt.transport || resetAttempt.accountId !== rateLimits?.accountId) {
+      setResetAttempt(null);
+      toast.error("The Codex account or connection changed. Check usage before trying again.");
+      return;
+    }
+    // Usage can change while the confirmation is open. After an uncertain
+    // response the original key and credit must still be used to reconcile it.
+    if (!resetAttempt.retrying && (!canUseResetCredit || expiredDetails(Date.now()) ||
+      resetAttempt.params.creditId !== availableResetCredit?.id)) {
+      setResetAttempt(null);
+      refreshCredits();
+      toast.error("Codex usage changed. Check the refreshed credits before trying again.");
+      return;
+    }
     try {
       const outcome = await consumeResetCredit({
         providerId: PROVIDER_IDS.codex,
-        params: resetAttempt,
+        params: resetAttempt.params,
       }).unwrap();
 
       setResetAttempt(null);
+      if (getTransport() !== resetAttempt.transport) return;
       if (outcome === "reset") {
         toast.success("Codex usage limit reset.");
       } else if (outcome === "alreadyRedeemed") {
@@ -335,8 +381,13 @@ export default function CodexSettings() {
         toast.error("No eligible usage limit can be reset yet.");
       }
     } catch (err: unknown) {
+      if (getTransport() !== resetAttempt.transport) {
+        setResetAttempt(null);
+        return;
+      }
       // Keep the dialog and idempotency key alive: retrying an uncertain call
       // must not create a second redemption attempt.
+      setResetAttempt((current) => current === resetAttempt ? { ...current, retrying: true } : current);
       toast.error(extractErrorMessage(err, "Failed to use reset credit"));
     }
   };
@@ -419,13 +470,21 @@ export default function CodexSettings() {
         readout="percentLeft"
         summary={resetCreditSummary}
         summaryAction={
-          (resetCredits?.availableCount ?? 0) > 0 ? (
+          needsCreditRefresh ? (
+            <Button
+              variant="secondary"
+              tooltip="Couldn’t verify the available credits. Refresh usage and try again."
+              onClick={refreshCredits}
+            >
+              Refresh credits
+            </Button>
+          ) : (resetCredits?.availableCount ?? 0) > 0 ? (
             <Button
               variant="secondary"
               onClick={openResetConfirmation}
               disabled={!canUseResetCredit}
               tooltip={
-                canUseResetCredit
+                creditDetails.isFetching ? "Loading reset credits…" : canUseResetCredit
                   ? "Spend one earned reset credit"
                   : "A five-hour or weekly limit can be reset at 10% remaining"
               }

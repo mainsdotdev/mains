@@ -50,6 +50,32 @@ async function startServer(
   return server;
 }
 
+it.each([
+  [-32602, "Invalid params", true],
+  [-32600, "Unknown field excludeResetCreditDetails", true],
+  [-32600, "codex account authentication required to read rate limits", false],
+  [-32001, "Server disconnected", false],
+] as const)("handles %s errors for summary reads (%s)", async (code, message, retry) => {
+  const sendRequest = vi.fn().mockRejectedValueOnce(Object.assign(new Error(message), { code }))
+    .mockResolvedValue({ rateLimits: { limitId: "codex" }, ordinaryUsageAllowed: false });
+  const server = { sendRequest } as unknown as CodexAppServer;
+  const replacement = { sendRequest } as unknown as CodexAppServer;
+  let current = server;
+  const service = createCodexCapabilities({ ensureServer: async () => current, getRunningServer: () => current,
+    getCliHealth: vi.fn(), logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } });
+  service.enableRateLimitSummary(server);
+  const result = await service.getRateLimits("summary");
+  if (retry) expect(result?.ordinaryUsageAllowed).toBe(false);
+  else expect(result).toBeNull();
+  expect(sendRequest).toHaveBeenCalledTimes(retry ? 2 : 1);
+  await service.getRateLimits("summary");
+  expect(sendRequest).toHaveBeenLastCalledWith("account/rateLimits/read", retry ? undefined : { excludeResetCreditDetails: true });
+  current = replacement;
+  service.enableRateLimitSummary(current);
+  await service.getRateLimits("summary");
+  expect(sendRequest).toHaveBeenLastCalledWith("account/rateLimits/read", { excludeResetCreditDetails: true });
+});
+
 afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => server.stop()));
   for (const dir of tempDirs.splice(0)) {

@@ -158,9 +158,9 @@ describe("space usage hover cards", () => {
     });
     renderSelector();
     await hover("Codex");
-    expect(mocks.invoke).toHaveBeenCalledWith(
+    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith(
       CHANNELS.providers.getRateLimits,
-      ["codex"],
+      ["codex", "summary"],
     );
     const card = within(screen.getByRole("tooltip"));
     expect(card.getByText("Advanced usage")).toBeTruthy();
@@ -169,6 +169,34 @@ describe("space usage hover cards", () => {
     expect(card.getByText("Weekly usage limit")).toBeTruthy();
     expect(card.getByText("70% left")).toBeTruthy();
     expect(card.getByText("85% left")).toBeTruthy();
+  });
+
+  it("polls only summaries on hover and renders finite and unlimited Codex spending", async () => {
+    const cap = { used: "1.50", limit: "30", remainingPercent: 95, resetsAt: 1810000000 };
+    mocks.invoke.mockResolvedValue({ success: true, data: {
+      rateLimitsByLimitId: {
+        codex: { individualLimit: { ...cap, unit: "usd" } },
+        base_model_inference: { individualLimit: { ...cap, limit: "unlimited", remainingPercent: 100 }, spendControlReached: true },
+      },
+      rateLimitResetCredits: { availableCount: 1, detailsSkipped: true },
+    } });
+    renderSelector();
+    expect(mocks.invoke).not.toHaveBeenCalled();
+    await hover("Codex");
+    const card = within(screen.getByRole("tooltip"));
+    expect(card.getByText("$1.50 of $30.00 used")).toBeTruthy();
+    expect(card.getByText("1.50 credits used")).toBeTruthy();
+    expect(card.getByText("95% left")).toBeTruthy();
+    expect(card.getByText("Unlimited")).toBeTruthy();
+    expect(card.getAllByRole("progressbar")).toHaveLength(1);
+    expect(card.queryByText("100% left")).toBeNull();
+    expect(card.queryByText("Limit reached")).toBeNull();
+    expect(card.queryByText("Use reset")).toBeNull();
+    await advance(60_100);
+    expect(mocks.invoke.mock.calls).toEqual([
+      [CHANNELS.providers.getRateLimits, ["codex", "summary"]],
+      [CHANNELS.providers.getRateLimits, ["codex", "summary"]],
+    ]);
   });
 
   it("shows remaining Copilot counts and clamps exhausted quotas", async () => {
@@ -185,6 +213,7 @@ describe("space usage hover cards", () => {
     });
     renderSelector();
     await hover("Copilot");
+    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith(CHANNELS.providers.getRateLimits, ["copilot_cli"]);
     expect(screen.getByText("0% left")).toBeTruthy();
     expect(screen.getByText("0 / 200 left")).toBeTruthy();
   });

@@ -1,5 +1,6 @@
 import type { PlanDecisionPayload, PlanDecisionResult } from "@mains/contracts/plan-decision";
 import type { SetCodexHookEnabledInput } from "@mains/contracts/codex-hooks";
+import type { RateLimitReadMode } from "@mains/contracts/provider-usage";
 import type { WriteFileTextOptions } from "@mains/contracts/file-text";
 import type { BridgeSignInInput, BridgeApprovalRequest } from "@mains/contracts/bridge-auth";
 import type { AtlasAutoTagging, AtlasSaveBookmark, AtlasCreatePage, AtlasGeneratedOptions, AtlasIdentity, AtlasLibraryOptions, AtlasListOptions, AtlasSaveFile, AtlasSavePage, AtlasSetCoverPreset, AtlasUpdateItem, AtlasUploadFile, AtlasRestorePage, AtlasResolveConflict } from "@mains/contracts/atlas";
@@ -552,7 +553,8 @@ const api = {
       ipcRenderer.on(CHANNELS.providers.skillsUpdated, listener);
       return () => ipcRenderer.removeListener(CHANNELS.providers.skillsUpdated, listener);
     },
-    getRateLimits: (id: string) => ipcRenderer.invoke(CHANNELS.providers.getRateLimits, id),
+    getRateLimits: (id: string, mode?: RateLimitReadMode) =>
+      ipcRenderer.invoke(CHANNELS.providers.getRateLimits, id, ...(mode ? [mode] : [])),
     getRealtimeVoices: (id: string) => ipcRenderer.invoke(CHANNELS.providers.getRealtimeVoices, id),
     getCodexPermissions: (id: string, cwd?: string) => ipcRenderer.invoke(CHANNELS.providers.getCodexPermissions, id, cwd),
     listCodexHooks: (workspaceId?: string) => ipcRenderer.invoke(CHANNELS.providers.listCodexHooks, workspaceId),

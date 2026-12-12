@@ -11,6 +11,7 @@ import type { ModeId } from "@mains/contracts/modes";
 import type { AntigravityPermissionMode, ModelServiceTier } from "@mains/contracts/run-settings";
 import type { StoredAttachment } from "@mains/contracts/runs";
 import type { ProviderCliInfo } from "@mains/contracts/provider-cli";
+import type { RateLimitReadMode, SpendControlLimit } from "@mains/contracts/provider-usage";
 import type { ConnectorOAuthStartResult } from "@mains/contracts/provider-connectors";
 import type { GoalMutationOrigin, GoalSetParams } from "@mains/contracts/provider-goals";
 export type { ConnectorOAuthStartResult } from "@mains/contracts/provider-connectors";
@@ -788,7 +789,7 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
    * Get current rate limit information from the provider.
    * @returns Promise resolving to rate limit data, or null if not supported
    */
-  getRateLimits?(): Promise<RateLimitInfo | null>;
+  getRateLimits?(mode?: RateLimitReadMode): Promise<RateLimitInfo | null>;
 
   /** List the voices supported by the native voice conversation protocol. */
   listRealtimeVoices?(): Promise<RealtimeVoiceCatalog>;
@@ -1046,7 +1047,7 @@ export interface ProviderDriver extends RealtimeAdapterControls {
     opts?: { system?: string; model?: string; effort?: string; signal?: AbortSignal; isolated?: boolean },
   ): Promise<string>;
   generateHomeCardImage?(subject: string, model: string, signal: AbortSignal): Promise<Buffer | undefined>;
-  getRateLimits?(): Promise<RateLimitInfo | null>;
+  getRateLimits?(mode?: RateLimitReadMode): Promise<RateLimitInfo | null>;
   listRealtimeVoices?(): Promise<RealtimeVoiceCatalog>;
   selectRealtimeVoice?(voice: string): Promise<"account" | "local">;
   consumeRateLimitResetCredit?(
@@ -1120,15 +1121,7 @@ export interface GoalWriteGuard {
   matches(goal: GoalInfo): boolean;
 }
 
-/**
- * Rate limit information from a provider
- */
-export interface SpendControlLimitInfo {
-  limit: string;
-  used: string;
-  remainingPercent: number;
-  resetsAt: number;
-}
+export type SpendControlLimitInfo = SpendControlLimit;
 
 export interface RateLimitSnapshotInfo {
   limitId?: string;
@@ -1139,8 +1132,8 @@ export interface RateLimitSnapshotInfo {
   primary?: RateLimitWindow;
   secondary?: RateLimitWindow;
   credits?: { hasCredits: boolean; balance?: string; unlimited: boolean };
-  individualLimit?: SpendControlLimitInfo;
-  spendControlReached?: boolean;
+  individualLimit?: SpendControlLimitInfo | null;
+  spendControlReached?: boolean | null;
   rateLimitReachedType?: string;
 }
 
@@ -1155,12 +1148,16 @@ export interface RateLimitResetCreditInfo {
 }
 
 export interface RateLimitInfo extends RateLimitSnapshotInfo {
+  /** Identity of the provider account that reported this usage, when supplied. */
+  accountId?: string;
   /** Whether the account may currently consume the ordinary Codex allowance. */
   ordinaryUsageAllowed?: boolean | null;
   /** Complete multi-bucket view keyed by the provider's metered limit id. */
   rateLimitsByLimitId?: Record<string, RateLimitSnapshotInfo>;
   rateLimitResetCredits?: {
     availableCount: number;
+    /** The caller requested only a count. Detailed reads may also return no rows. */
+    detailsSkipped?: true;
     /** Undefined means the backend only returned a count. */
     credits?: RateLimitResetCreditInfo[];
   };

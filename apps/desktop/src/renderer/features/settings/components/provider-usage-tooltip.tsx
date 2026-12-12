@@ -29,6 +29,7 @@ function ProviderUsageContent({
     {
       refetchOnMountOrArgChange: 30,
       pollingInterval: 60000,
+      skipPollingIfUnfocused: true,
     },
   );
   const rows: ProviderUsageRow[] =
@@ -39,7 +40,7 @@ function ProviderUsageContent({
         : [data?.primary, data?.secondary].flatMap((window) =>
             window ? [{ ...window, label: window.label ?? "Usage limit" }] : [],
           );
-  const validRows = rows.filter((row) => Number.isFinite(row.usedPercent));
+  const validRows = rows.filter((row) => row.usedPercent === null || Number.isFinite(row.usedPercent));
 
   return (
     <div className="w-64 max-w-[calc(100vw-3rem)] space-y-3 whitespace-normal p-3">
@@ -53,7 +54,7 @@ function ProviderUsageContent({
       </div>
       {validRows.length > 0 ? (
         validRows.map((row, index) => {
-          const remaining = Math.round(
+          const remaining = row.usedPercent === null ? null : Math.round(
             100 - Math.min(100, Math.max(0, row.usedPercent)),
           );
           const counts =
@@ -76,16 +77,24 @@ function ProviderUsageContent({
                   as="span"
                   size="xs"
                   weight="medium"
+                  tone={row.reached ? "warning" : undefined}
                   className="shrink-0 tabular-nums"
                 >
-                  {remaining}% left
+                  {remaining === null ? "Unlimited" : row.reached ? "Limit reached" : `${remaining}% left`}
                 </Text>
               </div>
-              <UsageTicks
-                usedPercent={row.usedPercent}
-                label={row.label}
-                className="justify-between gap-0"
-              />
+              {row.usedPercent !== null && (
+                <UsageTicks
+                  usedPercent={row.usedPercent}
+                  label={row.label}
+                  className="justify-between gap-0"
+                />
+              )}
+              {row.amount && (
+                <Text as="div" size="xxs" tone="subtle" className="tabular-nums [overflow-wrap:anywhere]">
+                  {row.amount}
+                </Text>
+              )}
               <div className="flex flex-wrap justify-between gap-x-2 gap-y-0.5">
                 {row.resetsAt && Number.isFinite(row.resetsAt) ? (
                   <Text as="span" size="xxs" tone="subtle">

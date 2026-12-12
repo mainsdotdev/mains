@@ -1,6 +1,7 @@
 import type { MobileProviderSettings } from "@mains/contracts/mobile-provider-settings";
 import { PROVIDER_IDS, type ProviderId } from "@mains/contracts/provider-ids";
 import type { AccountInfo, RateLimitInfo } from "../../../shared/adapter.types";
+import { codexSpendingRow, codexUsageBuckets } from "../../../shared/codex-spending";
 
 function label(value: string | null | undefined, limit = 160): string | undefined {
   return value?.slice(0, limit).trim() || undefined;
@@ -35,15 +36,17 @@ export function mobileProviderCli(cli: AccountInfo["cli"], installed: boolean | 
 
 export function mobileProviderUsage(id: ProviderId, usage: RateLimitInfo): NonNullable<MobileProviderSettings["usage"]> {
   const codex = id === PROVIDER_IDS.codex;
-  const buckets = new Map(Object.entries(usage.rateLimitsByLimitId ?? {}));
-  const rootId = usage.limitId ?? "codex";
-  if (!buckets.size || (codex && !buckets.has(rootId) && (usage.primary || usage.secondary))) buckets.set(rootId, usage);
+  const buckets = codex ? codexUsageBuckets(usage) : new Map(Object.entries(usage.rateLimitsByLimitId ?? {}));
+  if (!buckets.size) buckets.set(usage.limitId ?? "codex", usage);
   const priority = (id: string) => id === "codex" ? 0 : id === "base_model_inference" ? 1 : 2;
   const snapshots = Array.from(buckets).sort(([a], [b]) => codex ? priority(a) - priority(b) : 0).slice(0, 16);
+  const spending: NonNullable<MobileProviderSettings["usage"]>["spending"] = [];
   const windows = snapshots.flatMap(([id, snapshot]) => {
     const group = codex ? id === "codex" ? "Advanced usage"
       : id === "base_model_inference" || snapshot.limitName === "gpt-reserve" ? "Model Reserve"
         : label((snapshot.limitName ?? id).replace(/[-_]/gu, " ")) : undefined;
+    const cap = codex && codexSpendingRow(snapshot);
+    if (cap) spending.push({ ...cap, group: group ?? null });
     return [snapshot.primary, snapshot.secondary].flatMap((window, index) => {
       if (!window || !Number.isFinite(window.usedPercent)) return [];
       const duration = window.windowDurationMins;
@@ -59,7 +62,7 @@ export function mobileProviderUsage(id: ProviderId, usage: RateLimitInfo): NonNu
   });
   const expiry = usage.rateLimitResetCredits?.credits?.reduce<number | undefined>((earliest, credit) =>
     credit.status === "available" && credit.expiresAt !== undefined ? Math.min(earliest ?? Infinity, credit.expiresAt) : earliest, undefined);
-  return { windows, resetCredits: usage.rateLimitResetCredits?.availableCount ?? null, resetCreditsExpireAt: expiry ?? null,
+  return { windows, ...(spending.length ? { spending } : {}), resetCredits: usage.rateLimitResetCredits?.availableCount ?? null, resetCreditsExpireAt: expiry ?? null,
     ordinaryUsageAllowed: usage.ordinaryUsageAllowed ?? null };
 }
 

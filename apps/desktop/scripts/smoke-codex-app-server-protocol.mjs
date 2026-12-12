@@ -36,6 +36,10 @@ function supportsAccountVoiceSettings(version) {
   return compareVersions(version, "0.174.0") >= 0 && !version.includes("0.174.0-");
 }
 
+function supportsRateLimitSummary(version) {
+  return compareVersions(version, "0.167.0") >= 0 && !version.includes("0.167.0-");
+}
+
 function supportsVoicePreviews(version) {
   return compareVersions(version, "0.176.0") >= 0 && !version.includes("0.176.0-");
 }
@@ -209,6 +213,12 @@ async function smokeRuntime(cliVersion) {
       throw new Error("hooks/list did not return a hook inventory");
     }
 
+    // A signed-out server must reach the authentication check for both forms.
+    const usageAuth = /authentication required to read rate limits/i;
+    await assert.rejects(request("account/rateLimits/read"), usageAuth);
+    if (supportsRateLimitSummary(cliVersion)) {
+      await assert.rejects(request("account/rateLimits/read", { excludeResetCreditDetails: true }), usageAuth);
+    }
     if (supportsAccountVoiceSettings(cliVersion)) {
       const params = supportsVoicePreviews(cliVersion) ? { spokenLanguage: "en" } : undefined;
       await assert.rejects(request("account/voiceSettings/read", params), /ChatGPT authentication required for voice settings/);
@@ -310,6 +320,13 @@ try {
     "rateLimitsByLimitId:",
     "rateLimitResetCredits:",
   ]);
+  if (supportsRateLimitSummary(versionOutput)) {
+    assertContains("v2/GetAccountRateLimitsParams.ts", ["excludeResetCreditDetails?: boolean"]);
+  }
+  if (compareVersions(versionOutput, "0.175.0") >= 0 && !versionOutput.includes("0.175.0-")) {
+    assertContains("v2/SpendControlLimitSnapshot.ts", ["unit: SpendControlUnit"]);
+    assertContains("v2/SpendControlUnit.ts", ['"credit"', '"usd"']);
+  }
   assertContains("v2/ThreadStartParams.ts", [
     "dynamicTools?: Array<DynamicToolSpec>",
   ]);

@@ -195,6 +195,11 @@ describe("providersService", () => {
   });
 
   describe("mobile provider settings", () => {
+    beforeEach(async () => {
+      const { getRateLimitsForProvider } = await import("./adapters");
+      vi.mocked(getRateLimitsForProvider).mockReset();
+    });
+
     it("projects Gemini's advertised permission modes to paired clients", async () => {
       createProvider(db, { id: "antigravity", isEnabled: true });
       vi.spyOn(providersService, "detectInstalled").mockResolvedValue({
@@ -208,6 +213,49 @@ describe("providersService", () => {
       const result = await providersService.getMobileSettings("antigravity");
       expect(result.antigravityPermissionModes).toEqual(["default", "plan"]);
       expect(result).not.toHaveProperty("config");
+    });
+
+    it("only opts Codex background rate-limit reads into summary mode and leaves full reads compatible", async () => {
+      createProvider(db, { id: "codex", isEnabled: true });
+      createProvider(db, { id: "claude_code", isEnabled: true });
+      const { getRateLimitsForProvider } = await import("./adapters");
+      const read = vi.mocked(getRateLimitsForProvider).mockResolvedValue(null);
+      await providersService.getRateLimits("codex", "summary");
+      expect(read).toHaveBeenLastCalledWith(expect.objectContaining({ id: "codex" }), "summary");
+      await providersService.getRateLimits("codex");
+      expect(read).toHaveBeenLastCalledWith(expect.objectContaining({ id: "codex" }));
+      await providersService.getRateLimits("claude_code", "summary");
+      expect(read).toHaveBeenLastCalledWith(expect.objectContaining({ id: "claude_code" }));
+    });
+
+    it("keeps device usage bounded and supplies spending and reset expiry without private identifiers", async () => {
+      createProvider(db, { id: "codex", isEnabled: true });
+      vi.spyOn(providersService, "detectInstalled").mockResolvedValue({ claude: false, codex: true, copilot: false, cursor: false, opencode: false });
+      const { getAccountInfoForProvider, getRateLimitsForProvider } = await import("./adapters");
+      vi.mocked(getAccountInfoForProvider).mockResolvedValueOnce({ account: null, requiresOpenaiAuth: false });
+      const cap = { limit: "100", used: "25.00", remainingPercent: 75, resetsAt: 1_800_000_000 };
+      vi.mocked(getRateLimitsForProvider).mockResolvedValueOnce({
+        accountId: "private-account", limitId: "codex", ordinaryUsageAllowed: false,
+        individualLimit: { ...cap, unit: "usd" },
+        rateLimitsByLimitId: {
+          codex: { primary: { usedPercent: 97, windowDurationMins: 300 } },
+          base_model_inference: { individualLimit: { ...cap, limit: "unlimited" }, spendControlReached: true },
+          ...Object.fromEntries(Array.from({ length: 26 }, (_, index) => [`model-${index}`, { individualLimit: cap }])),
+        },
+        rateLimitResetCredits: { availableCount: 1, credits: [
+          { id: "private-credit", status: "available", resetType: "codexRateLimits", grantedAt: 10, expiresAt: 77 },
+        ] },
+      });
+      const settings = await providersService.getMobileSettings("codex");
+      expect(getRateLimitsForProvider).toHaveBeenLastCalledWith(expect.objectContaining({ id: "codex" }));
+      expect(settings.usage).toMatchObject({
+        windows: [{ usedPercent: 97 }], resetCredits: 1, resetCreditsExpireAt: 77, ordinaryUsageAllowed: false,
+      });
+      expect(settings.usage?.spending).toHaveLength(16);
+      expect(settings.usage?.spending?.[0]).toMatchObject({ amount: "$25.00 of $100.00 used", usedPercent: 25 });
+      expect(settings.usage?.spending?.[1]).toMatchObject({ group: "Model Reserve", amount: "25.00 credits used", usedPercent: null });
+      expect(settings.usage?.spending?.[1]).not.toHaveProperty("reached");
+      expect(JSON.stringify(settings)).not.toContain("private-");
     });
 
     it("projects only display data for Claude and leaves usage out of the Cursor page", async () => {

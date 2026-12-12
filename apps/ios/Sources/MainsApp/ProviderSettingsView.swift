@@ -182,13 +182,21 @@ struct ProviderSettingsView: View {
                     }
                     usageWindow(window)
                 }
+                ForEach(Array((value.spending ?? []).enumerated()), id: \.offset) { _, limit in
+                    let label = limit.group.map { "\($0) · \(limit.label)" } ?? limit.label
+                    let remaining = limit.usedPercent.map { max(0, min(100, 100 - $0)) }
+                    let readout = remaining.map {
+                        limit.reached == true ? "Limit reached" : "\($0.formatted(.number.precision(.fractionLength(0))))% left"
+                    } ?? "Unlimited"
+                    usageRow(label: label, remaining: remaining, readout: readout, amount: limit.amount, resetsAt: limit.resetsAt)
+                }
                 if let credits = value.resetCredits {
                     let expiry = value.resetCreditsExpireAt.map { Date(timeIntervalSince1970: $0).formatted(date: .abbreviated, time: .omitted) }
                     SettingsRow(title: "Reset credits", subtitle: expiry.map { "Expires \($0)" }, value: "\(credits) available")
                 }
                 if value.ordinaryUsageAllowed == false {
                     SettingsRow(title: "Advanced usage is temporarily unavailable")
-                } else if value.windows.isEmpty && value.resetCredits == nil {
+                } else if value.windows.isEmpty && value.spending?.isEmpty != false && value.resetCredits == nil {
                     SettingsRow(title: "Usage unavailable")
                 }
             } else {
@@ -204,14 +212,19 @@ struct ProviderSettingsView: View {
         if provider == .copilot, let used = window.used, let total = window.total {
             readout = "\(max(0, total - used).formatted()) / \(total.formatted())"
         } else { readout = "\(remaining.formatted(.number.precision(.fractionLength(0))))% left" }
-        return VStack(alignment: .leading, spacing: 8) {
+        return usageRow(label: window.label, remaining: remaining, readout: readout, amount: nil, resetsAt: window.resetsAt)
+    }
+
+    private func usageRow(label: String, remaining: Double?, readout: String, amount: String?, resetsAt: TimeInterval?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(window.label)
+                Text(label)
                 Spacer(minLength: 12)
                 Text(readout).foregroundStyle(.secondary).monospacedDigit()
             }
-            ProgressView(value: remaining, total: 100).tint(AppBrand.accent).accessibilityHidden(true)
-            if let reset = window.resetsAt {
+            if let amount { Text(amount).font(.footnote).foregroundStyle(.secondary).monospacedDigit() }
+            if let remaining { ProgressView(value: remaining, total: 100).tint(AppBrand.accent).accessibilityHidden(true) }
+            if let reset = resetsAt {
                 let date = Date(timeIntervalSince1970: reset)
                 let display = Calendar.current.isDateInToday(date) ? date.formatted(date: .omitted, time: .shortened)
                     : date.formatted(date: .abbreviated, time: .omitted)

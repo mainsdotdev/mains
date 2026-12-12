@@ -3,6 +3,7 @@ import { readCodexPermissions } from "./codex-permissions";
 import { listCodexHooks, setCodexHookEnabled } from "./codex-hooks";
 import { createCodexVoicePreferences } from "./codex-voice-preferences";
 import type { SetCodexHookEnabledInput } from "@mains/contracts/codex-hooks";
+import { readSpendControlLimit, type RateLimitReadMode } from "@mains/contracts/provider-usage";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import os from "node:os";
 import path from "node:path";
@@ -74,6 +75,12 @@ function isUnsupportedRpc(error: unknown): boolean {
   return /method not found|unknown method|not supported|unsupported method|experimental api/i.test(message);
 }
 
+function rejectsRateLimitParams(error: unknown): boolean {
+  if (!(error instanceof Error) || !("code" in error)) return false;
+  return error.code === -32602 || (error.code === -32600 &&
+    /unknown (field|parameter).*excludeResetCreditDetails|invalid type: map, expected unit/i.test(error.message));
+}
+
 let appDirectoryMemo: {
   mtimeMs: number;
   map: Map<string, AppDirectoryEntry>;
@@ -83,15 +90,13 @@ let appDirectoryMemo: {
 export function mapRateLimitSnapshot(
   rateLimit: Record<string, unknown> | undefined,
 ): RateLimitInfo | null {
-  if (!rateLimit) return null;
+  if (!rateLimit || typeof rateLimit !== "object") return null;
   const primary = rateLimit.primary as Record<string, unknown> | undefined;
   const secondary = rateLimit.secondary as
     | Record<string, unknown>
     | undefined;
   const credits = rateLimit.credits as Record<string, unknown> | undefined;
-  const individualLimit = rateLimit.individualLimit as
-    | Record<string, unknown>
-    | undefined;
+  const individualLimit = readSpendControlLimit(rateLimit.individualLimit);
 
   return {
     ...(typeof rateLimit.limitId === "string"
@@ -143,17 +148,9 @@ export function mapRateLimitSnapshot(
           unlimited: credits.unlimited as boolean,
         }
       : undefined,
-    ...(individualLimit
-      ? {
-          individualLimit: {
-            limit: individualLimit.limit as string,
-            used: individualLimit.used as string,
-            remainingPercent: individualLimit.remainingPercent as number,
-            resetsAt: individualLimit.resetsAt as number,
-          },
-        }
-      : {}),
-    ...(typeof rateLimit.spendControlReached === "boolean"
+    // Explicit null clears a previous cap or warning in a live update.
+    ...("individualLimit" in rateLimit ? { individualLimit: individualLimit ?? null } : {}),
+    ...(typeof rateLimit.spendControlReached === "boolean" || rateLimit.spendControlReached === null
       ? { spendControlReached: rateLimit.spendControlReached }
       : {}),
     ...(typeof rateLimit.rateLimitReachedType === "string"
@@ -214,6 +211,7 @@ export function mapRateLimitResponse(
 
   return {
     ...rateLimits,
+    ...(typeof response.accountId === "string" ? { accountId: response.accountId } : {}),
     ...(typeof response.ordinaryUsageAllowed === "boolean" ||
     response.ordinaryUsageAllowed === null
       ? {
@@ -662,6 +660,7 @@ export function createCodexCapabilities(
   const logger =
     options.logger ?? createLogger("[CodexCapabilities]");
   const voicePreferences = createCodexVoicePreferences(options.ensureServer);
+  const summaryReaders = new WeakSet<CodexAppServer>();
   let catalogRevision = 0;
   let discoveryScope = new AbortController();
 
@@ -997,7 +996,7 @@ export function createCodexCapabilities(
             serviceTiers,
           };
         });
-      return filterCodexModelsForUsage(models, await getRateLimits());
+      return filterCodexModelsForUsage(models, await getRateLimits("summary"));
     } catch (error) {
       const message =
         error instanceof Error ? error.message : String(error);
@@ -1023,17 +1022,24 @@ export function createCodexCapabilities(
     }
   }
 
-  async function getRateLimits(): Promise<RateLimitInfo | null> {
+  async function getRateLimits(mode: RateLimitReadMode = "details"): Promise<RateLimitInfo | null> {
     try {
       const server = options.getRunningServer();
       if (!server) return null;
-      const result = await server.sendRequest(
-        "account/rateLimits/read",
-        undefined,
-      );
-      return mapRateLimitResponse(
-        result as unknown as Record<string, unknown>,
-      );
+      if (mode === "summary" && summaryReaders.has(server)) {
+        try {
+          const result = await server.sendRequest("account/rateLimits/read", { excludeResetCreditDetails: true });
+          const usage = mapRateLimitResponse(result);
+          const credits = usage?.rateLimitResetCredits;
+          if (credits && !credits.credits && credits.availableCount > 0) credits.detailsSkipped = true;
+          return usage;
+        } catch (error) {
+          // Retry only parameter rejections. Remember the older contract on this process.
+          if (!rejectsRateLimitParams(error)) throw error;
+          summaryReaders.delete(server);
+        }
+      }
+      return mapRateLimitResponse(await server.sendRequest("account/rateLimits/read", undefined));
     } catch (error) {
       logger.error("Failed to get rate limits:", error);
       return null;
@@ -1720,6 +1726,7 @@ export function createCodexCapabilities(
     usesAccountVoicePreferences: voicePreferences.usesAccountPreferences,
     getAccountInfo,
     getRateLimits,
+    enableRateLimitSummary(server: CodexAppServer) { summaryReaders.add(server); },
     getCodexPermissions: async (cwd?: string) => readCodexPermissions(await options.ensureServer(cwd), cwd),
     listCodexHooks: async (cwd?: string) => listCodexHooks(await options.ensureServer(), cwd),
     setCodexHookEnabled: async (input: SetCodexHookEnabledInput, cwd?: string) =>

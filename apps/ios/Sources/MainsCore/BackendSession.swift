@@ -3119,7 +3119,8 @@ public final class BackendSession {
         let settings = try await value.decodeOffMain(MobileProviderSettings.self)
         try Task.checkCancellation()
         guard pairingOwner == owner, generation == current, isConnected, transport === candidate else { throw MainsError.disconnected }
-        guard settings.id == provider, (settings.usage?.windows.count ?? 0) <= 32 else { throw MainsError.invalidReply }
+        guard settings.id == provider, (settings.usage?.windows.count ?? 0) <= 32,
+              (settings.usage?.spending?.count ?? 0) <= 16 else { throw MainsError.invalidReply }
         return settings
     }
 

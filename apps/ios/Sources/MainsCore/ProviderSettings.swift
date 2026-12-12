@@ -41,7 +41,17 @@ public struct MobileProviderSettings: Decodable, Sendable {
             public let total: Double?
         }
 
+        public struct Spending: Decodable, Sendable {
+            public let group: String?
+            public let label: String
+            public let amount: String?
+            public let usedPercent: Double?
+            public let resetsAt: TimeInterval?
+            public let reached: Bool?
+        }
+
         public let windows: [Window]
+        public let spending: [Spending]?
         public let resetCredits: Int?
         public let resetCreditsExpireAt: TimeInterval?
         public let ordinaryUsageAllowed: Bool?

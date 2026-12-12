@@ -95,6 +95,7 @@ export {
 export const CODEX_APP_SERVER_PROTOCOL_VERSION = "0.177.1";
 /** Oldest CLI whose app-server contract Mains accepts. */
 export const CODEX_MIN_CLI_VERSION = "0.153.0";
+const CODEX_RATE_LIMIT_SUMMARY_VERSION = "0.167.0";
 const CODEX_ANSWER_MODERATION_VERSION = "0.169.0";
 const CODEX_REALTIME_HISTORY_VERSION = "0.171.0";
 const CODEX_ACCOUNT_VOICE_SETTINGS_VERSION = "0.174.0";
@@ -425,7 +426,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
   ): Promise<string | undefined> {
     const preferredModel = requestedModel || config.defaultModel || undefined;
     await ensureServer();
-    const rateLimits = await capabilities.getRateLimits();
+    const rateLimits = await capabilities.getRateLimits("summary");
     if (rateLimits?.ordinaryUsageAllowed === false) {
       if (getCodexReserveModelSlugs(rateLimits).length > 0) {
         throw new Error(
@@ -693,6 +694,10 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     const serverVersion = initializeResponse.userAgent.match(/^[^/\s]+\/(\d+\.\d+\.\d+(?:-[\w.-]+)?)/)?.[1] ?? cliVersion;
     const moderationComparison = serverVersion ? compareCodexVersions(serverVersion, CODEX_ANSWER_MODERATION_VERSION) : null;
     runCoordinator.installDispatcher(server, (moderationComparison ?? 0) >= 0);
+    if (serverVersion && (compareCodexVersions(serverVersion, CODEX_RATE_LIMIT_SUMMARY_VERSION) ?? -1) >= 0 &&
+      !serverVersion.startsWith(`${CODEX_RATE_LIMIT_SUMMARY_VERSION}-`)) {
+      capabilities.enableRateLimitSummary(server);
+    }
     if (serverVersion && (compareCodexVersions(serverVersion, CODEX_REALTIME_HISTORY_VERSION) ?? -1) >= 0) {
       serversWithRealtimeHistory.add(server);
     }

@@ -6,6 +6,7 @@
 import { createPluginMutationLifecycle, type PluginMutation } from "../../../../shared/plugin-mutation-lifecycle";
 import { ResourceCleanupError } from "../../../runtime/resource-lifecycle";
 import type { ProviderResponse } from "../providers.dto";
+import type { RateLimitReadMode } from "@mains/contracts/provider-usage";
 import { providerAccountCacheKey, providerCatalogConfigKey } from "../../../../shared/provider-catalog";
 import type {
   WorkRunAdapter,
@@ -560,10 +561,11 @@ export async function startConnectorOAuthForProvider(
 
 export async function getRateLimitsForProvider(
   provider: ProviderResponse,
+  mode?: RateLimitReadMode,
 ): Promise<import("../../../../shared/adapter.types").RateLimitInfo | null> {
   const adapter = createWorkAdapter(provider);
   if (!adapter.getRateLimits) return null;
-  return adapter.getRateLimits();
+  return mode === "summary" ? adapter.getRateLimits(mode) : adapter.getRateLimits();
 }
 
 export async function listRealtimeVoicesForProvider(

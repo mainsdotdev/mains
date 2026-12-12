@@ -42,6 +42,14 @@ describe("providers IPC for paired devices", () => {
     cleanup();
   });
 
+  it("forwards optional rate-limit summaries through the existing read channel", async () => {
+    const read = vi.spyOn(providersService, "getRateLimits").mockResolvedValue({ rateLimitResetCredits: { availableCount: 1 } });
+    await invokeHandler(CHANNELS.providers.getRateLimits, ["codex", "summary"]);
+    expect(read).toHaveBeenLastCalledWith("codex", "summary");
+    await invokeHandler(CHANNELS.providers.getRateLimits, ["codex"]);
+    expect(read).toHaveBeenLastCalledWith("codex", undefined);
+  });
+
   it("serves every skill to a paired phone when full-size plugin artwork exceeds the wire limit", async () => {
     const icon = "data:image/png;base64," + "A".repeat(160_000);
     const skills: SkillInfo[] = Array.from({ length: 24 }, (_, index) => ({

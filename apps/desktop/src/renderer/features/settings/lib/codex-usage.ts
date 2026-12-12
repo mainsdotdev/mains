@@ -1,3 +1,4 @@
+import { codexSpendingRow, codexUsageBuckets } from "@mains/backend/shared/codex-spending";
 import type {
   RateLimitInfo,
   RateLimitSnapshotInfo,
@@ -8,7 +9,9 @@ export interface CodexUsageRow {
   key: string;
   group: string;
   label: string;
-  usedPercent: number;
+  usedPercent: number | null;
+  amount?: string;
+  reached?: boolean;
   resetsAt?: number;
 }
 
@@ -93,16 +96,7 @@ function bucketPriority(
 function collectBuckets(
   rateLimits: RateLimitInfo,
 ): Array<[string, RateLimitSnapshotInfo]> {
-  const buckets = new Map<string, RateLimitSnapshotInfo>(
-    Object.entries(rateLimits.rateLimitsByLimitId ?? {}),
-  );
-  const rootLimitId = rateLimits.limitId ?? "codex";
-  if (
-    !buckets.has(rootLimitId) &&
-    (rateLimits.primary || rateLimits.secondary)
-  ) {
-    buckets.set(rootLimitId, rateLimits);
-  }
+  const buckets = codexUsageBuckets(rateLimits);
 
   return [...buckets.entries()].sort(([leftId, left], [rightId, right]) => {
     const priority =
@@ -139,13 +133,15 @@ export function buildCodexUsageRows(
 
   return collectBuckets(rateLimits).flatMap(([limitId, snapshot]) => {
     const group = codexUsageBucketLabel(limitId, snapshot);
+    const spending = codexSpendingRow(snapshot);
     return [
-      ...(snapshot.primary
+      ...(snapshot.primary && Number.isFinite(snapshot.primary.usedPercent)
         ? [usageRow(limitId, group, "primary", snapshot.primary)]
         : []),
-      ...(snapshot.secondary
+      ...(snapshot.secondary && Number.isFinite(snapshot.secondary.usedPercent)
         ? [usageRow(limitId, group, "secondary", snapshot.secondary)]
         : []),
+      ...(spending ? [{ ...spending, key: `${limitId}:spending`, group }] : []),
     ];
   });
 }
@@ -193,6 +189,7 @@ export function buildCodexResetCreditSummary(
 
 function snapshotOnly(rateLimits: RateLimitInfo): RateLimitSnapshotInfo {
   const {
+    accountId: _accountId,
     ordinaryUsageAllowed: _ordinaryUsageAllowed,
     rateLimitsByLimitId: _rateLimitsByLimitId,
     rateLimitResetCredits: _rateLimitResetCredits,
@@ -207,7 +204,7 @@ export function mergeCodexRateLimitUpdate(
   update: RateLimitInfo,
 ): RateLimitInfo {
   const incomingSnapshot = snapshotOnly(update);
-  if (!current) {
+  if (!current || (update.accountId && update.accountId !== current.accountId)) {
     return {
       ...update,
       ...(update.limitId
@@ -225,14 +222,15 @@ export function mergeCodexRateLimitUpdate(
     ...current.rateLimitsByLimitId,
     ...update.rateLimitsByLimitId,
   };
-  if (update.limitId) {
-    buckets[update.limitId] = {
-      ...buckets[update.limitId],
+  const rootLimitId = current.limitId ?? "codex";
+  const updatedId = update.limitId ?? rootLimitId;
+  if (update.limitId || buckets[updatedId]) {
+    buckets[updatedId] = {
+      ...buckets[updatedId],
       ...incomingSnapshot,
     };
   }
 
-  const rootLimitId = current.limitId ?? "codex";
   const updatesRoot =
     update.limitId === undefined ||
     update.limitId === rootLimitId ||

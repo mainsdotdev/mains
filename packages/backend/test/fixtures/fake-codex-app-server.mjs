@@ -904,6 +904,10 @@ input.on("line", (line) => {
       break;
 
     case "account/rateLimits/read":
+      if (params.excludeResetCreditDetails && process.env.MAINS_CODEX_FIXTURE_REJECT_RATE_SUMMARY) {
+        respondError(id, -32600, "Invalid request: invalid type: map, expected unit");
+        break;
+      }
       respond(id, {
         ordinaryUsageAllowed: true,
         rateLimits: {
@@ -958,7 +962,9 @@ input.on("line", (line) => {
         },
         rateLimitResetCredits: {
           availableCount: 1,
-          credits: null,
+          credits: !params.excludeResetCreditDetails && process.env.MAINS_CODEX_FIXTURE_RESET_CREDIT
+            ? [{ id: "credit-1", title: "Weekly reset", resetType: "codexRateLimits", status: "available", grantedAt: 100, expiresAt: 200 }]
+            : null,
         },
       });
       break;

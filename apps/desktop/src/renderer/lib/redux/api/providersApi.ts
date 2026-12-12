@@ -615,11 +615,27 @@ export const providersApi = baseApi.injectEndpoints({
     getProviderRateLimits: builder.query<RateLimitInfo | null, string>({
       query: (id) => ({
         handler: CHANNELS.providers.getRateLimits,
-        args: [id],
+        args: id === PROVIDER_IDS.codex ? [id, "summary"] : [id],
       }),
       providesTags: (_result, _error, providerId) => [
         { type: "ProviderRateLimits", id: providerId },
       ],
+    }),
+
+    // Only visible settings with available credits need titles, expiry and IDs.
+    // Cache separately so minute-by-minute usage polls never replay this lookup.
+    getCodexResetCreditDetails: builder.query<
+      RateLimitInfo["rateLimitResetCredits"] | null,
+      { accountId?: string; availableCount: number }
+    >({
+      query: () => ({ handler: CHANNELS.providers.getRateLimits, args: [PROVIDER_IDS.codex] }),
+      transformResponse: (usage: RateLimitInfo | null, _meta, expected) => {
+        const details = usage?.rateLimitResetCredits;
+        return details && usage?.accountId === expected.accountId && details.availableCount === expected.availableCount
+          ? details : null;
+      },
+      keepUnusedDataFor: 0,
+      providesTags: [{ type: "ProviderRateLimits", id: PROVIDER_IDS.codex }],
     }),
 
     consumeProviderRateLimitResetCredit: builder.mutation<
@@ -708,6 +724,7 @@ export const {
   useSetProviderPluginEnabledMutation,
   useUpdateProviderPluginMutation,
   useGetProviderRateLimitsQuery,
+  useGetCodexResetCreditDetailsQuery,
   useConsumeProviderRateLimitResetCreditMutation,
   useGetProviderGoalQuery,
   useLazyGetProviderGoalQuery,

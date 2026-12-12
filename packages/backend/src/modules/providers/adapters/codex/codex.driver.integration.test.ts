@@ -1768,6 +1768,65 @@ describe("codex.driver / app-server protocol", () => {
     warn.mockRestore();
   });
 
+  it.each([
+    ["0.153.0", "0.153.0", false],
+    ["0.177.1", "0.166.0", false],
+    ["0.167.0", "0.167.0-alpha.1", false],
+    ["0.167.0", "0.167.0", true],
+    ["0.153.0", "0.177.1", true],
+  ] as const)("uses the running server for rate limits with CLI %s and server %s", async (cli, server, summaries) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-rate-limits-"));
+    tempDirs.push(dir);
+    const log = path.join(dir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", log);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", cli);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_USER_AGENT", `codex/${server}`);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_RESET_CREDIT", "1");
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+    // A usage poll alone must not spawn the CLI.
+    await expect(driver.getRateLimits!("summary")).resolves.toBeNull();
+    expect(readProtocolLog(log)).toEqual([]);
+    await driver.listModels!();
+    const summary = await driver.getRateLimits!("summary");
+    expect(summary?.rateLimitResetCredits).toMatchObject({ availableCount: 1 });
+    if (summaries) expect(summary?.rateLimitResetCredits).toEqual({ availableCount: 1, detailsSkipped: true });
+    else expect(summary?.rateLimitResetCredits?.credits?.[0]?.id).toBe("credit-1");
+    expect(summary?.ordinaryUsageAllowed).toBe(true);
+    expect(summary?.rateLimitsByLimitId?.base_model_inference.normalModelSlug).toBe("gpt-5.6-luna");
+    await driver.createSession(request("run-usage-check"));
+    const full = await driver.getRateLimits!();
+    expect(full?.rateLimitResetCredits?.credits?.[0]).toMatchObject({ id: "credit-1", title: "Weekly reset", expiresAt: 200 });
+    expect(full?.rateLimitResetCredits).not.toHaveProperty("detailsSkipped");
+    const calls = readProtocolLog(log);
+    const reads = calls.filter(({ method }) => method === "account/rateLimits/read");
+    expect(reads.length).toBeGreaterThanOrEqual(4);
+    for (const read of reads.slice(0, -1)) {
+      if (summaries) expect(read.params).toEqual({ excludeResetCreditDetails: true });
+      else expect(read).not.toHaveProperty("params");
+    }
+    expect(reads.at(-1)).not.toHaveProperty("params");
+    expect(calls.some(({ method }) => method === "account/rateLimitResetCredit/consume")).toBe(false);
+  });
+
+  it("retries a rejected rate-limit summary once and remembers the parameterless form", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-rate-retry-"));
+    tempDirs.push(dir);
+    const log = path.join(dir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", log);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.177.1");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_REJECT_RATE_SUMMARY", "1");
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+    await driver.getAccountInfo!();
+    for (let i = 0; i < 2; i++) {
+      const result = await driver.getRateLimits!("summary");
+      expect(result?.rateLimitResetCredits).toEqual({ availableCount: 1 });
+    }
+    const reads = readProtocolLog(log).filter(({ method }) => method === "account/rateLimits/read");
+    expect(reads.map(({ params }) => params)).toEqual([{ excludeResetCreditDetails: true }, undefined, undefined]);
+  });
+
   it("maps current account variants and complete rate-limit responses", async () => {
     process.env.MAINS_CODEX_FIXTURE_ACCOUNT = "bedrock";
     const driver = createCodexDriver({

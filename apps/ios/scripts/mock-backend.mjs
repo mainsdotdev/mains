@@ -1056,6 +1056,7 @@ wss.on('connection', (socket, request) => {
           if (id === 'claude_code') result.usage = { windows: [{ label: '5 hour usage limit', usedPercent: 30 }] };
           if (id === 'codex') result.usage = {
             windows: [{ group: 'Advanced usage', label: 'Weekly usage limit', usedPercent: 96, resetsAt: Date.UTC(2026, 11, 9, 12) / 1000 }],
+            spending: [{ group: 'Advanced usage', label: 'Spending limit', amount: '$25.00 of $100.00 used', usedPercent: 25 }],
             resetCredits: 2, resetCreditsExpireAt: Date.UTC(2026, 11, 13, 12) / 1000,
           };
           if (id === 'copilot_cli') result.usage = { windows: [{ label: 'Premium requests', usedPercent: 25, used: 50, total: 200 }] };

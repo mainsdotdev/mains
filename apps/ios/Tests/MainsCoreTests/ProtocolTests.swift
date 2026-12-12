@@ -2,6 +2,30 @@ import Foundation
 import Testing
 @testable import MainsCore
 
+@Test
+func codexSpendingLimitsRemainIndependentOfUsageWindows() throws {
+    let data = Data("""
+    {"id":"codex","enabled":true,"cli":{},"usage":{
+      "windows":[{"label":"Weekly usage limit","usedPercent":96}],"resetCredits":2,
+      "spending":[
+        {"label":"Spending limit","group":"Advanced usage","usedPercent":25,"amount":"$25.00 of $100.00 used"},
+        {"label":"Spending limit","group":"Model Reserve","usedPercent":null,"amount":"3 credits used"}
+      ]}}
+    """.utf8)
+    let result = try JSONDecoder().decode(MobileProviderSettings.self, from: data)
+    let usage = try #require(result.usage)
+    let spending = try #require(usage.spending)
+    #expect(spending.count == 2)
+    #expect(spending.first?.amount == "$25.00 of $100.00 used")
+    #expect(spending.first?.usedPercent == 25)
+    #expect(spending.last?.usedPercent == nil)
+    #expect(usage.windows.first?.usedPercent == 96)
+    #expect(usage.resetCredits == 2)
+
+    let legacy = Data(#"{"id":"codex","enabled":true,"cli":{},"usage":{"windows":[]}}"#.utf8)
+    #expect(try JSONDecoder().decode(MobileProviderSettings.self, from: legacy).usage?.spending == nil)
+}
+
 @Test(arguments: ["codex", "claude_code"])
 func mateChatProfileAcceptsUndefinedApprovalOverrides(provider: String) throws {
     let undefined: JSONValue = .object(["$undefined": .bool(true)])
