@@ -48,6 +48,27 @@ function copyFile(source, destination) {
   fs.copyFileSync(source, destination);
 }
 
+// Filter only the release copy. Local builds retain their source maps and the
+// full public tree shared with Electron.
+function copyBuild(source, directory, include) {
+  fs.cpSync(source, path.join(packageRoot, directory), {
+    recursive: true,
+    filter(file) {
+      const relative = path.relative(source, file).split(path.sep).join("/");
+      return !relative.endsWith(".map") && include(relative);
+    },
+  });
+}
+
+function includeWebAsset(relative) {
+  if (["icon.icns", "icon.ico", "icon.iconset"].includes(relative)) return false;
+  if (/^dmg-background(?:-v\d+)?(?:@2x)?\.png$/.test(relative)) return false;
+  // Icon Composer projects and Dock picker previews are macOS-only. Keep
+  // the PWA and onboarding icons, connection logos and any other web icons.
+  if (/^icons\/[^/]+\.icon$/.test(relative)) return false;
+  return !/^icons\/(?:atlas|bridge|mains-default|mains-staging|mate)(?:-dark)?\.png$/.test(relative);
+}
+
 function generateThirdPartyNotices(destination) {
   const generated = spawnSync(
     process.execPath,
@@ -80,8 +101,11 @@ if (path.dirname(outputRoot) !== appRoot || path.basename(outputRoot) !== "dist"
 fs.rmSync(outputRoot, { recursive: true, force: true });
 fs.mkdirSync(packageRoot, { recursive: true });
 
-fs.cpSync(serverBuild, path.join(packageRoot, "server"), { recursive: true });
-fs.cpSync(webBuild, path.join(packageRoot, "dist-web"), { recursive: true });
+// Drizzle only needs the SQL files and _journal.json to apply migrations.
+copyBuild(serverBuild, "server", (relative) =>
+  !/^migrations\/meta\/\d+_snapshot\.json$/.test(relative),
+);
+copyBuild(webBuild, "dist-web", includeWebAsset);
 fs.cpSync(packageTemplate, packageRoot, { recursive: true });
 copyFile(path.join(repositoryRoot, "LICENSE"), path.join(packageRoot, "LICENSE"));
 generateThirdPartyNotices(

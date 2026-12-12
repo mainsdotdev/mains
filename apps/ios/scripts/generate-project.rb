@@ -108,6 +108,8 @@ app.build_configurations.each do |configuration|
     configuration.build_settings['COMPILATION_CACHE_ENABLE_CACHING[sdk=iphonesimulator*]'] = 'NO'
     configuration.build_settings['SWIFT_ENABLE_OPAQUE_TYPE_ERASURE[sdk=iphonesimulator*]'] = 'YES'
   else
+    # Compress the full Icon Composer catalog without filtering devices or appearances.
+    configuration.build_settings['ASSETCATALOG_COMPILER_OPTIMIZATION'] = 'space'
     configuration.build_settings['EXCLUDED_SOURCE_FILE_NAMES'] = 'DeveloperHotReload.swift'
   end
 end

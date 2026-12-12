@@ -161,7 +161,9 @@ module.exports = {
         }
       }
 
-      console.log(`Total saved: ${(totalSaved / 1024 / 1024).toFixed(1)} MB`);
+      console.log(`Native directories removed: ${(totalSaved / 1024 / 1024).toFixed(1)} MiB`);
+      // Run only after the native rebuild has finished using its sources.
+      require('./scripts/package-assets.cjs').prunePackageAssets(buildPath, platform, arch);
     },
   },
   packagerConfig: {
@@ -189,12 +191,10 @@ module.exports = {
       'src/renderer/public/icon.icns',
       'src/renderer/public/icons/mains-default.icon',
     ],
+    // Vite already includes migrations, Atlas covers, Home Card references
+    // and the Dock icon picker assets inside app.asar.
     extraResource: [
-      '../../packages/backend/src/db/migrations',
-      '../../packages/backend/assets/atlas-covers',
-      '../../packages/backend/assets/home-card-style',
       'src/renderer/public/icon.png',
-      'src/renderer/public/icons',
       // Menu-bar icon: both representations, so the packaged app resolves them
       // from `resourcesPath` instead of falling through to the renderer build.
       'src/renderer/public/menu-iconTemplate.png',

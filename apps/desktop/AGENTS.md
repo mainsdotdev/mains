@@ -372,7 +372,7 @@ Core tables:
 
 - `drizzle.config.ts` — Drizzle Kit config (dev database: `.data/mains.db`)
 - `drizzle.config.runtime.ts` — Runtime database config (`~/Library/Application Support/mains/mains.db`)
-- Migration `.sql` files are copied into the build via Vite plugin and bundled as `extraResource`
+- Vite copies migrations to `.vite/build/db/migrations`. Forge keeps the SQL and `meta/_journal.json` in `app.asar` and removes schema snapshots from the staging copy after native rebuilds.
 - `forge.config.js`, `vite.{main,preload,renderer}.config.mjs`, `entitlements.plist`
 
 ### Frontend Conventions

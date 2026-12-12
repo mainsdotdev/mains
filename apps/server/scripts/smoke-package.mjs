@@ -157,6 +157,42 @@ async function stopChild(processHandle) {
   });
 }
 
+function probeInstalledAssets() {
+  for (const directory of ["server", "dist-web"]) {
+    const root = path.join(installedPackageRoot, directory);
+    for (const file of fs.readdirSync(root, { recursive: true })) {
+      if (
+        file.endsWith(".map") ||
+        file.endsWith("_snapshot.json") ||
+        file.endsWith(".icon") ||
+        ["icon.iconset", "icon.icns", "icon.ico"].includes(file) ||
+        file.startsWith("dmg-background") ||
+        file === path.join("icons", "atlas.png")
+      ) {
+        throw new Error(`Unexpected release asset: ${directory}/${file}`);
+      }
+      if (/\.(?:[cm]?js|css)$/.test(file)) {
+        const code = fs.readFileSync(path.join(root, file), "utf8");
+        if (/^(?:\/\/|\/\*)[#@]\s*sourceMappingURL=\S+\.map\b/m.test(code)) {
+          throw new Error(`Dangling source map reference in ${directory}/${file}`);
+        }
+      }
+    }
+  }
+  for (const file of [
+    "LICENSE",
+    "THIRD-PARTY-NOTICES.txt",
+    "server/migrations/meta/_journal.json",
+    "dist-web/fonts/LICENSE.txt",
+    "dist-web/icon-no-bg.png",
+    "dist-web/connections/apple-music.png",
+  ]) {
+    if (!fs.existsSync(path.join(installedPackageRoot, file))) {
+      throw new Error(`Missing release asset: ${file}`);
+    }
+  }
+}
+
 function probeInstalledDependencies() {
   const probePath = path.join(
     installedPackageRoot,
@@ -288,6 +324,7 @@ try {
       `Packaged CLI version check failed for ${path.basename(installedCommand)}:\n${version.stderr || version.stdout || `exit ${version.status}`}`,
     );
   }
+  probeInstalledAssets();
   probeInstalledDependencies();
   const dataDir = path.join(temporaryRoot, "data");
   // The server starts in a directory holding its own `dist-web`, as a cloned
@@ -343,7 +380,8 @@ try {
     throw new Error(`Packaged Atlas conversion failed: ${JSON.stringify(atlasPage)}`);
   }
 
-  const page = await fetch(`http://127.0.0.1:${port}/`);
+  const browserOrigin = `http://127.0.0.1:${port}`;
+  const page = await fetch(`${browserOrigin}/`);
   const pageText = await page.text();
   if (pageText.includes(decoyMarker)) {
     throw new Error("Packaged server served a web UI from its working directory");
@@ -352,6 +390,20 @@ try {
     throw new Error(
       `Packaged web UI failed its HTTP smoke test (${page.status})`,
     );
+  }
+
+  const manifestResponse = await fetch(`${browserOrigin}/manifest.webmanifest`);
+  const manifest = await manifestResponse.json();
+  if (!manifest.icons?.length) throw new Error("Packaged web manifest has no icons");
+  for (const { src } of manifest.icons) {
+    const url = new URL(src, browserOrigin);
+    if (url.origin !== browserOrigin) throw new Error(`External PWA icon: ${src}`);
+    const icon = await fetch(url);
+    // A missing asset falls back to index.html with HTTP 200.
+    if (!icon.ok || !icon.headers.get("content-type")?.startsWith("image/") ||
+        !(await icon.arrayBuffer()).byteLength) {
+      throw new Error(`Missing packaged PWA icon: ${src}`);
+    }
   }
 
   const paired = spawnSync(
@@ -373,7 +425,6 @@ try {
     );
   }
 
-  const browserOrigin = `http://127.0.0.1:${port}`;
   const browserLogin = spawnSync(
     process.execPath,
     [

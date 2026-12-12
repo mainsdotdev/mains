@@ -193,6 +193,21 @@ class ReleaseTest < Minitest::Test
     assert_equal config.local_build + 1, config.next_build(config.local_build)
   end
 
+  def test_release_optimizes_the_full_app_icon_catalog
+    project = Xcodeproj::Project.open(File.join(MainsRelease::ROOT, 'Mains.xcodeproj'))
+    app = project.targets.find { |target| target.name == 'Mains' }
+    release = app.build_configurations.find { |config| config.name == 'Release' }.build_settings
+    debug = app.build_configurations.find { |config| config.name == 'Debug' }.build_settings
+    assert_equal 'space', release.fetch('ASSETCATALOG_COMPILER_OPTIMIZATION')
+    refute debug.key?('ASSETCATALOG_COMPILER_OPTIMIZATION')
+    icons = [release.fetch('ASSETCATALOG_COMPILER_APPICON_NAME'),
+             *Array(release.fetch('ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES')).flat_map(&:split)]
+    assert_equal 'mains-default', icons.first
+    assert_equal %w[atlas bridge mate], icons.drop(1).sort
+    resources = app.resources_build_phase.files_references.map { |file| File.basename(file.path) }
+    icons.each { |icon| assert_includes resources, "#{icon}.icon" }
+  end
+
   def test_export_command_contains_authentication_flags_only_once
     run_lane
     archive = @harness.actions.assoc(:archive).last

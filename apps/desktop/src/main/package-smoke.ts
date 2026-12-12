@@ -4,20 +4,41 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createServer } from "node:http";
-import { app, nativeTheme, type BrowserWindow } from "electron";
+import { app, nativeImage, nativeTheme, type BrowserWindow } from "electron";
 import os from "node:os";
 import Database from "better-sqlite3";
 import * as pty from "node-pty";
 import { rgPath } from "@vscode/ripgrep";
+import { ATLAS_COVER_PRESETS } from "@mains/contracts/atlas-covers";
 import { SUPPORTED_PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { resolveClaudeRuntime } from "@mains/backend/modules/providers/providers.utils";
 import { gitService } from "@mains/backend/modules/git";
+import { APP_ICON_IDS, appIconAssetPath } from "../shared/app-icons";
 
 const execFileAsync = promisify(execFile);
 
 /** Runs inside the packaged Electron binary, with its real ABI, ASAR and preload. */
 export async function runPackageSmoke(window: BrowserWindow): Promise<void> {
   assert(app.isPackaged, "The smoke check requires a packaged app");
+  const vite = path.join(app.getAppPath(), ".vite");
+  for (const { file } of ATLAS_COVER_PRESETS) {
+    assert(fs.readFileSync(path.join(vite, "build/atlas-covers", file)).length, file);
+  }
+  // Codex receives real files copied out of ASAR into a temporary directory.
+  for (const file of ["package.png", "mains.png", "alarm-clock.png", "git-branch.png"]) {
+    const copy = path.join(app.getPath("userData"), file);
+    await fs.promises.copyFile(path.join(vite, "build/home-card-style", file), copy);
+    assert(fs.statSync(copy).size, file);
+  }
+  if (process.platform === "darwin") {
+    for (const id of APP_ICON_IDS) {
+      for (const appearance of ["light", "dark"] as const) {
+        const file = path.join(vite, "renderer", appIconAssetPath(id, appearance));
+        assert(!nativeImage.createFromPath(file).isEmpty(), file);
+      }
+    }
+  }
+
   const database = new Database(":memory:");
   try { assert.equal((database.prepare("SELECT 42 AS value").get() as { value: number }).value, 42); }
   finally { database.close(); }
