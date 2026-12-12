@@ -104,7 +104,7 @@ Onboarding shows where each agent stands and signs you in.
 
 Mains Server runs the backend and browser UI without Electron. Release builds
 are portable npm packages; platform-specific dependencies are installed for the
-host machine. Node.js 22.12+ is required.
+host machine. Use Node.js 24 LTS, 22.x from 22.14, or 26 and later.
 
 ```bash
 npm install --global https://github.com/mainsdotdev/mains/releases/latest/download/mains-server.tgz
@@ -166,7 +166,7 @@ so editing them needs no build step.
 
 ## Development
 
-**Prerequisites:** [Node.js](https://nodejs.org/) 22.12+, Git
+**Prerequisites:** Git and [Node.js](https://nodejs.org/) 24 LTS, 22.x from 22.17, or 26 and later.
 
 ```bash
 git clone https://github.com/mainsdotdev/mains.git

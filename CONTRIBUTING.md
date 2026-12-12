@@ -4,7 +4,7 @@ Thanks for your interest in contributing! This guide will help you get started.
 
 ## Development Setup
 
-**Requirements.** Install Git and Node.js **22.17+** for desktop development. The server package accepts Node.js 22.12+. The native iPhone app uses Xcode 26+.
+**Requirements.** Install Git and Node.js **24 LTS** for development. On Node.js 22, desktop development requires 22.17+ and the server requires 22.14+. Node.js 26 and later are also supported. The native iPhone app uses Xcode 26+.
 
 There is no root install. Each app and package has its own `node_modules`, so run every npm command from that directory. `packages/backend` and `packages/contracts` are linked with `file:` dependencies.
 

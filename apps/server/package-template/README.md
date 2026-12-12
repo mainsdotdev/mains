@@ -5,7 +5,7 @@ Mains data and exposes the same backend contract as the desktop app.
 
 ## Requirements
 
-- Node.js 22.12 or newer
+- Node.js 24 LTS (recommended), 22.x from 22.14, or 26 and later
 - macOS or Linux
 - Git and any provider CLIs you use (`claude`, `codex`, `cursor-agent`, or `gh`)
 

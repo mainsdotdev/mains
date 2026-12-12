@@ -26,9 +26,8 @@ function readArgument(name) {
   return process.argv[index + 1];
 }
 
-const root = path.resolve(
-  readArgument("--project-root") ?? path.resolve(import.meta.dirname, ".."),
-);
+const desktopRoot = path.resolve(import.meta.dirname, "..");
+const root = path.resolve(readArgument("--project-root") ?? desktopRoot);
 const outputIndex = process.argv.indexOf("--output");
 if (outputIndex >= 0 && !process.argv[outputIndex + 1]) {
   throw new Error("--output requires a path");
@@ -75,15 +74,22 @@ function findLicenseText(dir) {
   }
 }
 
-const raw = execSync("npm ls --omit=dev --all --parseable", {
-  cwd: root,
-  encoding: "utf8",
-  maxBuffer: 64 * 1024 * 1024,
-});
+function productionDirs(cwd) {
+  const raw = execSync("npm ls --omit=dev --all --parseable", {
+    cwd,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return raw.split("\n").filter((dir) => dir && dir !== cwd);
+}
 
-const dirs = [...new Set(raw.split("\n").filter(Boolean))]
-  .filter((d) => d !== root)
-  .sort();
+// Vite bundles code from the linked backend, which is a devDependency in
+// Desktop. The standalone server declares its runtime packages directly.
+const dirs = productionDirs(root);
+if (root === desktopRoot) {
+  dirs.push(...productionDirs(path.resolve(root, "../../packages/backend")));
+}
+dirs.sort();
 
 const packages = [];
 const seen = new Set();

@@ -169,8 +169,18 @@ function probeInstalledDependencies() {
 const path = require("node:path");
 const { createRequire } = require("node:module");
 const { spawnSync } = require("node:child_process");
+const { once } = require("node:events");
+const { spawn: crossSpawn } = require("cross-spawn");
 const pty = require("node-pty");
 (async () => {
+  // Exercise the ESM export from the packaged CommonJS runtime on every OS.
+  const child = crossSpawn(process.execPath, [
+    "-e", "if (process.argv[1] !== 'Mains & Türkçe') process.exit(1)", "Mains & Türkçe",
+  ], { stdio: "ignore", timeout: 10000, windowsHide: true });
+  const [code] = await once(child, "close");
+  if (code !== 0) throw new Error("Packaged cross-spawn failed (exit " + code + ")");
+  console.log("Packaged cross-spawn and argv passed");
+
   // Loading the native addon succeeds even if macOS cannot execute spawn-helper.
   // Use Node itself so the probe works on hosts without the user's shell.
   await new Promise((resolve, reject) => {

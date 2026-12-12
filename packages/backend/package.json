@@ -5,6 +5,9 @@
   "description": "Electron-free Mains execution backend shared by desktop and server hosts",
   "type": "commonjs",
   "license": "MIT",
+  "engines": {
+    "node": "^22.14.0 || ^24.0.0 || >=26.0.0"
+  },
   "exports": {
     "./serve": "./src/serve.ts",
     "./web-root": "./src/web-root.ts",
@@ -53,7 +56,6 @@
     "@mains/contracts": "file:../contracts",
     "@octokit/rest": "22.0.1",
     "@types/better-sqlite3": "^9.6.0",
-    "@types/cross-spawn": "^6.0.6",
     "@types/node": "^22.20.8",
     "@types/ws": "^8.18.2",
     "@vscode/ripgrep": "1.18.0",
@@ -77,7 +79,7 @@
     "@blocknote/server-util": "0.55.0",
     "@hpcc-js/wasm-zstd": "1.17.0",
     "@noble/post-quantum": "0.8.0",
-    "cross-spawn": "^7.1.2",
+    "cross-spawn": "^8.0.0",
     "mdast-util-from-markdown": "^2.0.3",
     "parse5": "8.0.1",
     "undici": "7.30.5",
