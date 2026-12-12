@@ -8889,7 +8889,7 @@ Apache License
    limitations under the License.
 
 ========================================================================
-better-sqlite3@13.0.3
+better-sqlite3@13.2.0
 License: MIT
 Repository: git://github.com/WiseLibs/better-sqlite3.git
 ========================================================================
@@ -12451,7 +12451,7 @@ Apache License
    limitations under the License.
 
 ========================================================================
-drizzle-orm@0.45.2
+drizzle-orm@0.45.4
 License: Apache-2.0
 Repository: git+https://github.com/drizzle-team/drizzle-orm.git
 ========================================================================
