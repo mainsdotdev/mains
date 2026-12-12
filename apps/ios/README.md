@@ -6,7 +6,7 @@ the system Reduce Transparency preference retains an opaque accessible surface.
 The native app supports on-device microphone dictation and GPT Live. The Xcode
 project pins WebRTC 157.0.0 and bundles its license.
 The portable MainsCore package remains dependency-free. Math messages use the
-bundled KaTeX 0.18.7 assets inside an offline WebKit surface.
+bundled KaTeX 0.18.10 assets inside an offline WebKit surface.
 
 ## Run
 

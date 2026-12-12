@@ -16641,7 +16641,7 @@ copy of the Program in return for a fee.
                      END OF TERMS AND CONDITIONS
 
 ========================================================================
-katex@0.18.7
+katex@0.18.10
 License: MIT
 Repository: https://github.com/KaTeX/KaTeX.git
 ========================================================================
