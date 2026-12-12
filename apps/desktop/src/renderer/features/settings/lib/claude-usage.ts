@@ -14,6 +14,7 @@ export function buildClaudeUsageRows(
         ? [{
             label: window.label ?? snapshot.limitName ?? "Usage limit",
             usedPercent: window.usedPercent,
+            percentDigits: 1 as const,
             resetsAt: window.resetsAt,
           }]
         : [],

@@ -3,6 +3,39 @@ import Testing
 @testable import MainsCore
 
 @Test
+func claudeUsageShowsLocalTenthsAndKeepsLegacyWholePercentages() throws {
+    let data = Data("""
+    {"id":"claude_code","enabled":true,"cli":{},"usage":{"windows":[
+      {"label":"5 hour usage limit","usedPercent":99.4,"resetsAt":1800000000},
+      {"label":"Weekly usage limit","usedPercent":65.3},
+      {"label":"Opus weekly usage limit","usedPercent":87.7},
+      {"label":"Fable weekly usage limit","usedPercent":99.9},
+      {"label":"Legacy","usedPercent":25},
+      {"label":"Unused","usedPercent":0},
+      {"label":"Exhausted","usedPercent":100}
+    ]}}
+    """.utf8)
+    let settings = try JSONDecoder().decode(MobileProviderSettings.self, from: data)
+    let windows = try #require(settings.usage?.windows)
+    let english = Locale(identifier: "en_US")
+    let turkish = Locale(identifier: "tr_TR")
+    #expect(windows.map { $0.readout(for: settings.id, locale: english) } ==
+            ["0.6% left", "34.7% left", "12.3% left", "0.1% left", "75% left", "100% left", "0% left"])
+    let session = try #require(windows.first)
+    #expect(session.readout(for: .claude, locale: turkish) == "0,6% left")
+    #expect(abs(session.remainingPercent - 0.6) < 0.000001)
+    #expect(session.resetsAt == 1800000000)
+    #expect(session.readout(for: .codex, locale: english) == "1% left")
+}
+
+@Test
+func copilotUsageStillPrefersRemainingCounts() throws {
+    let data = Data(#"{"label":"Requests","usedPercent":11.8,"used":24,"total":200}"#.utf8)
+    let window = try JSONDecoder().decode(MobileProviderSettings.Usage.Window.self, from: data)
+    #expect(window.readout(for: .copilot, locale: Locale(identifier: "en_US")) == "176 / 200")
+}
+
+@Test
 func codexSpendingLimitsRemainIndependentOfUsageWindows() throws {
     let data = Data("""
     {"id":"codex","enabled":true,"cli":{},"usage":{

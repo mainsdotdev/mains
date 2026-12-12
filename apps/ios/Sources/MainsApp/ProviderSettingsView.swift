@@ -207,12 +207,8 @@ struct ProviderSettingsView: View {
     }
 
     private func usageWindow(_ window: MobileProviderSettings.Usage.Window) -> some View {
-        let remaining = max(0, min(100, 100 - window.usedPercent))
-        let readout: String
-        if provider == .copilot, let used = window.used, let total = window.total {
-            readout = "\(max(0, total - used).formatted()) / \(total.formatted())"
-        } else { readout = "\(remaining.formatted(.number.precision(.fractionLength(0))))% left" }
-        return usageRow(label: window.label, remaining: remaining, readout: readout, amount: nil, resetsAt: window.resetsAt)
+        usageRow(label: window.label, remaining: window.remainingPercent, readout: window.readout(for: provider),
+                 amount: nil, resetsAt: window.resetsAt)
     }
 
     private func usageRow(label: String, remaining: Double?, readout: String, amount: String?, resetsAt: TimeInterval?) -> some View {

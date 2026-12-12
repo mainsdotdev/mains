@@ -265,11 +265,11 @@ describe("providersService", () => {
       const { getAccountInfoForProvider, getRateLimitsForProvider } = await import("./adapters");
       vi.mocked(getAccountInfoForProvider).mockResolvedValueOnce({ account: { type: "claude", email: "user@example.test", planType: "Max" },
         requiresOpenaiAuth: false, cli: { version: "2.1.0", channel: "stable", outdated: false, updateMethod: "app", authLoginCommand: "/private/path login" } });
-      vi.mocked(getRateLimitsForProvider).mockResolvedValueOnce({ primary: { usedPercent: 25, label: "Session limit", resetsAt: 1_800_000_000 } });
+      vi.mocked(getRateLimitsForProvider).mockResolvedValueOnce({ primary: { usedPercent: 99.4, label: "Session limit", resetsAt: 1_800_000_000 } });
       const settings = await providersService.getMobileSettings("claude_code");
       expect(settings).toMatchObject({ id: "claude_code", enabled: true, account: { title: "user@example.test", plan: "Max" },
         cli: { installed: true, version: "2.1.0", updatesWithMains: true }, outputStyle: "Custom style",
-        usage: { windows: [{ label: "Session limit", usedPercent: 25, resetsAt: 1_800_000_000 }] } });
+        usage: { windows: [{ label: "Session limit", usedPercent: 99.4, resetsAt: 1_800_000_000 }] } });
       expect(settings.cli).not.toHaveProperty("authLoginCommand");
       expect(settings).not.toHaveProperty("config");
       vi.mocked(getAccountInfoForProvider).mockResolvedValueOnce({ account: null, requiresOpenaiAuth: false });

@@ -2958,6 +2958,49 @@ describe("claude.driver / account usage", () => {
   const resetsAt = "2026-10-12T18:00:00Z";
   const resetSec = Date.parse(resetsAt) / 1000;
 
+  it("keeps tenths for Claude windows and replaces a named meter with its model-scoped value", () => {
+    const mapped = mapClaudeRateLimits({ rate_limits: {
+      five_hour: { utilization: 99, utilization_precise: 99.4, resets_at: resetsAt },
+      seven_day: { utilization: 65, utilization_precise: 65.3 },
+      seven_day_oauth_apps: { utilization: 1, utilization_precise: 0.8 },
+      seven_day_opus: { utilization: 88, utilization_precise: 87.7 },
+      seven_day_sonnet: { utilization: 17 },
+      model_scoped: [
+        { display_name: "Sonnet", utilization: 18, utilization_precise: 18.2 },
+        { display_name: "Fable", utilization: null, utilization_precise: 0.1 },
+      ],
+    } });
+    expect(mapped?.primary).toMatchObject({ usedPercent: 99.4, resetsAt: resetSec });
+    expect(mapped?.secondary?.usedPercent).toBe(65.3);
+    expect(Object.values(mapped!.rateLimitsByLimitId!).map(bucket => bucket.primary?.usedPercent))
+      .toEqual([99.4, 65.3, 0.8, 87.7, 18.2, 0.1]);
+  });
+
+  it("honors an exhausted window even if the display estimate is below 100", () => {
+    const mapped = mapClaudeRateLimits({ rate_limits: {
+      five_hour: { utilization: 100, utilization_precise: 99.9 },
+      seven_day: { utilization: 99, utilization_precise: 99.9 },
+    } });
+    expect(mapped?.primary?.usedPercent).toBe(100);
+    expect(mapped?.secondary?.usedPercent).toBe(99.9);
+  });
+
+  it("accepts precise zero and falls back per window for older or invalid readings", () => {
+    const mapped = mapClaudeRateLimits({ rate_limits: {
+      five_hour: { utilization: 1, utilization_precise: 0 },
+      seven_day: { utilization: 13.6, utilization_precise: null },
+      seven_day_sonnet: { utilization: 14, utilization_precise: Infinity },
+      seven_day_opus: { utilization: 45, utilization_precise: "45.5" },
+      model_scoped: [
+        { display_name: "Old", utilization: 80 },
+        { display_name: "Invalid", utilization: 12, utilization_precise: -1 },
+        { display_name: "Unknown", utilization: null, utilization_precise: NaN },
+      ],
+    } });
+    expect(Object.values(mapped!.rateLimitsByLimitId!).map(bucket => bucket.primary?.usedPercent))
+      .toEqual([0, 14, 45, 14, 80, 12]);
+  });
+
   it("reads account percentages directly and keeps them separate from session token totals", () => {
     const mapped = mapClaudeRateLimits({
       session: { total_cost_usd: 12, model_usage: { opus: { inputTokens: 100_000 } } },

@@ -125,7 +125,7 @@ describe("space usage hover cards", () => {
     const limits: RateLimitInfo = {
       primary: {
         label: "Current session",
-        usedPercent: 25,
+        usedPercent: 99.4,
         resetsAt: 1900000000,
       },
       secondary: { label: "Weekly", usedPercent: 80 },
@@ -134,14 +134,14 @@ describe("space usage hover cards", () => {
       resolve({ success: true, data: limits });
     });
     await advance(50);
-    expect(screen.getByText("75% left")).toBeTruthy();
+    expect(screen.getByText(`${(0.6).toLocaleString()}% left`)).toBeTruthy();
     expect(screen.getByText("20% left")).toBeTruthy();
     expect(screen.getByText(/^Resets /)).toBeTruthy();
     expect(
       screen
         .getByRole("progressbar", { name: "Current session" })
         .getAttribute("aria-valuenow"),
-    ).toBe("75");
+    ).toBe("0.6");
   });
 
   it("uses the hovered provider and retains separate Codex allowance buckets", async () => {

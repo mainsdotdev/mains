@@ -821,6 +821,7 @@ interface SDKRateLimitInfo {
 interface SDKUsageWindow {
   /** The /usage response uses 0-100, unlike rate_limit_event's 0-1 share. */
   utilization?: number | null;
+  utilization_precise?: number | null;
   resets_at?: string | null;
 }
 
@@ -1781,6 +1782,14 @@ export function mapClaudeSessionTotals(response: unknown): ClaudeSessionTotals |
   return { costUsd: session.total_cost_usd, modelUsage };
 }
 
+function claudeUsagePercent({ utilization, utilization_precise: precise }: SDKUsageWindow): number | undefined {
+  const reported = typeof utilization === "number" && Number.isFinite(utilization) ? utilization : undefined;
+  // The display estimate can still be below 100 on a blocked account.
+  if (reported !== undefined && reported >= 100) return 100;
+  if (typeof precise === "number" && precise >= 0 && precise <= 100) return Math.round(precise * 10) / 10;
+  return reported === undefined ? undefined : Math.max(0, Math.round(reported));
+}
+
 /** Map account allowances separately from the /usage response's session totals. */
 export function mapClaudeRateLimits(response: unknown): RateLimitInfo | null {
   const usage = response as SDKUsageResponse | null | undefined;
@@ -1794,16 +1803,16 @@ export function mapClaudeRateLimits(response: unknown): RateLimitInfo | null {
     window: SDKUsageWindow | null | undefined,
     windowDurationMins?: number,
   ): void {
-    const percent = window?.utilization;
-    // Null means unknown, including on a plan that does not include this meter.
-    if (typeof percent !== "number" || !Number.isFinite(percent)) return;
-    const resetMs = typeof window?.resets_at === "string" ? Date.parse(window.resets_at) : NaN;
+    if (!window) return;
+    const usedPercent = claudeUsagePercent(window);
+    if (usedPercent === undefined) return;
+    const resetMs = typeof window.resets_at === "string" ? Date.parse(window.resets_at) : NaN;
     buckets[limitId] = {
       limitId,
       limitName: label,
       primary: {
         label,
-        usedPercent: Math.max(0, Math.min(100, Math.round(percent))),
+        usedPercent,
         ...(windowDurationMins !== undefined ? { windowDurationMins } : {}),
         ...(Number.isFinite(resetMs) ? { resetsAt: Math.floor(resetMs / 1000) } : {}),
       },

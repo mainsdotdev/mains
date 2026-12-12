@@ -1302,12 +1302,12 @@ if (command === "plugin") {
     sdk.usage.mockResolvedValueOnce({
       rate_limits_available: true,
       rate_limits: {
-        five_hour: { utilization: 25, resets_at: "2026-10-12T18:00:00Z" },
+        five_hour: { utilization: 25, utilization_precise: 25.3, resets_at: "2026-10-12T18:00:00Z" },
         seven_day: { utilization: 60, resets_at: null },
       },
     });
     const limits = await createClaudeDriver({ binary: configured }).getRateLimits!();
-    expect(limits).toMatchObject({ primary: { usedPercent: 25 }, secondary: { usedPercent: 60 } });
+    expect(limits).toMatchObject({ primary: { usedPercent: 25.3 }, secondary: { usedPercent: 60 } });
     expect(sdk.usage).toHaveBeenCalledExactlyOnceWith({ skipBehaviors: true });
     expect(sdk.query).toHaveBeenCalledExactlyOnceWith({
       prompt: "",

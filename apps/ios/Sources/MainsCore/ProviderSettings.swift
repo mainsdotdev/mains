@@ -39,6 +39,17 @@ public struct MobileProviderSettings: Decodable, Sendable {
             public let resetsAt: TimeInterval?
             public let used: Double?
             public let total: Double?
+
+            public var remainingPercent: Double { max(0, min(100, 100 - usedPercent)) }
+
+            public func readout(for provider: MobileProvider, locale: Locale = .current) -> String {
+                if provider == .copilot, let used, let total {
+                    return "\(max(0, total - used).formatted(.number.locale(locale))) / \(total.formatted(.number.locale(locale)))"
+                }
+                let digits = provider == .claude ? 1 : 0
+                let percent = remainingPercent.formatted(.number.precision(.fractionLength(0...digits)).locale(locale))
+                return "\(percent)% left"
+            }
         }
 
         public struct Spending: Decodable, Sendable {

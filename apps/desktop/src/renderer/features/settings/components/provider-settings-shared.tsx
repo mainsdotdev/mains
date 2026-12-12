@@ -318,6 +318,8 @@ export interface ProviderUsageRow {
   label: string;
   /** Null means explicitly unlimited. */
   usedPercent: number | null;
+  /** Maximum decimal places in the remaining percentage. Defaults to whole percentages. */
+  percentDigits?: 0 | 1;
   amount?: string;
   reached?: boolean;
   resetsAt?: number;
@@ -337,6 +339,12 @@ export interface ProviderUsageSummary {
  */
 export type UsageReadout = "percentLeft" | "counts";
 
+export function formatUsageRemaining({ usedPercent, percentDigits = 0 }: ProviderUsageRow): string | null {
+  if (usedPercent === null) return null;
+  const remaining = 100 - Math.min(100, Math.max(0, usedPercent));
+  return remaining.toLocaleString(undefined, { maximumFractionDigits: percentDigits });
+}
+
 /**
  * One rate-limit row. The meter always draws what's left; `readout` only picks
  * the number beside it — a bare percentage (Codex) or, where a provider reports
@@ -352,7 +360,7 @@ function UsageRateLimitRow({
   row: ProviderUsageRow;
   readout: UsageReadout;
 }) {
-  const remaining = row.usedPercent === null ? null : Math.round(100 - Math.min(100, Math.max(0, row.usedPercent)));
+  const remaining = formatUsageRemaining(row);
   const hasCounts = typeof row.used === "number" && typeof row.total === "number";
   // Clamped: a provider that reports more used than it entitles (or a snapshot
   // caught mid-reset) shouldn't render a negative remainder.
@@ -377,7 +385,7 @@ function UsageRateLimitRow({
       </div>
       <div className="flex min-w-0 max-w-full items-center gap-3">
         {row.usedPercent !== null && (
-          <UsageTicks usedPercent={row.usedPercent} label={row.label} className="w-47 min-w-0 justify-between gap-0" />
+          <UsageTicks usedPercent={row.usedPercent} percentDigits={row.percentDigits} label={row.label} className="w-47 min-w-0 justify-between gap-0" />
         )}
         {remaining === null ? (
           <Text as="span" tone="subtle">Unlimited</Text>
@@ -388,7 +396,7 @@ function UsageRateLimitRow({
             {`${remainingCount.toLocaleString()} / ${row.total!.toLocaleString()}`}
           </Text>
         ) : (
-          <Text as="span" tone="subtle" align="right" className="w-16 shrink-0">
+          <Text as="span" tone="subtle" align="right" className="min-w-16 shrink-0 whitespace-nowrap tabular-nums">
             {remaining}% left
           </Text>
         )}

@@ -614,6 +614,10 @@ _Avoid_: rebuilding adapters to clear discovery; invalidating another provider's
 The executable selected by `resolveClaudeRuntime` in `providers.utils.ts`: a valid explicit `config.binary` override, otherwise the Agent SDK's version-matched native dependency. Packaged Electron resolves the executable outside ASAR; development and the standalone Node host resolve it beside the SDK. Runs, model/command discovery, account/version probes, plugin commands, login and onboarding availability all use this selection. Login receives a shell-quoted command through CLI metadata. The bundled runtime updates with Mains, while an explicit external executable retains its own update action. Control queries use the run's authentication environment and release their processes after reading metadata; the version-free model list is only a discovery-failure fallback.
 _Avoid_: auto-selecting the system `claude` for discovery while runs use the SDK bundle; treating the absence of a system install as unavailable or signed out; self-updating the SDK-matched bundled executable.
 
+**Claude usage limits**
+
+`mapClaudeRateLimits` reads percentages on a 0–100 scale from the SDK usage response. It keeps up to one decimal from `utilization_precise` on each plan or model window. A reported `utilization` of 100 or higher takes precedence because the display estimate can lag behind a block. Older CLIs retain whole percentages. Desktop settings, space tooltips and iPhone settings show the remaining share from the same `usedPercent` value. The separate `rate_limit_event` uses a 0–1 fraction.
+
 **Claude questions and skipped actions**
 
 When Claude reports an answered `AskUserQuestion` followed by a cancelled tool in the same model message, the later action can be marked `skippedAfterQuestion`. It contributes no file diff and Mains never retries it automatically. Only a successful final result clears this cancellation. A denied question, user interruption, unrelated cancellation or failed result keeps its usual outcome.

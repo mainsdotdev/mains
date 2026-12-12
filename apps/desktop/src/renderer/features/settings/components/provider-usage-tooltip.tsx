@@ -12,6 +12,7 @@ import { buildClaudeUsageRows } from "../lib/claude-usage";
 import { buildCodexUsageRows } from "../lib/codex-usage";
 import {
   formatResetDate,
+  formatUsageRemaining,
   type ProviderUsageRow,
 } from "./provider-settings-shared";
 
@@ -54,9 +55,7 @@ function ProviderUsageContent({
       </div>
       {validRows.length > 0 ? (
         validRows.map((row, index) => {
-          const remaining = row.usedPercent === null ? null : Math.round(
-            100 - Math.min(100, Math.max(0, row.usedPercent)),
-          );
+          const remaining = formatUsageRemaining(row);
           const counts =
             Number.isFinite(row.used) && Number.isFinite(row.total);
           return (
@@ -86,6 +85,7 @@ function ProviderUsageContent({
               {row.usedPercent !== null && (
                 <UsageTicks
                   usedPercent={row.usedPercent}
+                  percentDigits={row.percentDigits}
                   label={row.label}
                   className="justify-between gap-0"
                 />
