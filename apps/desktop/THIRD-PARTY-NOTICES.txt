@@ -23133,7 +23133,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-tailwind-merge@3.6.0
+tailwind-merge@3.7.3
 License: MIT
 Repository: https://github.com/dcastil/tailwind-merge.git
 ========================================================================
@@ -23161,7 +23161,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-tailwindcss@4.3.3
+tailwindcss@4.3.5
 License: MIT
 Repository: https://github.com/tailwindlabs/tailwindcss.git
 ========================================================================
