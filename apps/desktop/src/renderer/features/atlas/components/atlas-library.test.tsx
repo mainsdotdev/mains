@@ -308,8 +308,9 @@ describe("Atlas library pagination", () => {
     const search = screen.getByRole<HTMLInputElement>("textbox", { name: "Search Atlas" });
     expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
     fireEvent.change(search, { target: { value: "Report" } });
-    await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, query: "Report" })));
-    expect(screen.getByTestId("url").textContent).toBe("/atlas?type=file&view=saved&q=Report");
+    // The list hook runs during render, before the router commits the new URL.
+    await waitFor(() => expect(screen.getByTestId("url").textContent).toBe("/atlas?type=file&view=saved&q=Report"));
+    expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, query: "Report" }));
     fireEvent.click(screen.getByRole("radio", { name: "Favorites" }));
     expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, scope: "favorites" }));
 

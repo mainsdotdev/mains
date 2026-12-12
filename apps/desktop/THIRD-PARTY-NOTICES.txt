@@ -7767,7 +7767,7 @@ MIT License
     SOFTWARE
 
 ========================================================================
-@types/react-dom@19.2.7
+@types/react-dom@19.3.0
 License: MIT
 Repository: https://github.com/DefinitelyTyped/DefinitelyTyped.git
 ========================================================================
@@ -7795,7 +7795,7 @@ MIT License
     SOFTWARE
 
 ========================================================================
-@types/react@19.2.18
+@types/react@19.3.3
 License: MIT
 Repository: https://github.com/DefinitelyTyped/DefinitelyTyped.git
 ========================================================================
@@ -21149,7 +21149,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-react-dom@19.2.8
+react-dom@19.3.1
 License: MIT
 Repository: https://github.com/react/react.git
 ========================================================================
@@ -21357,7 +21357,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-react@19.2.8
+react@19.3.1
 License: MIT
 Repository: https://github.com/react/react.git
 ========================================================================
@@ -22361,9 +22361,9 @@ Repository: https://github.com/lddubeau/saxes.git
 (No license file shipped in the package; see the repository above for the full ISC text.)
 
 ========================================================================
-scheduler@0.27.0
+scheduler@0.28.0
 License: MIT
-Repository: https://github.com/facebook/react.git
+Repository: https://github.com/react/react.git
 ========================================================================
 
 MIT License
