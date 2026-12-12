@@ -4271,7 +4271,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-@noble/ciphers@2.4.0
+@noble/ciphers@2.5.0
 License: MIT
 Repository: git+https://github.com/paulmillr/noble-ciphers.git
 ========================================================================
@@ -4300,7 +4300,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-@noble/curves@2.4.0
+@noble/curves@2.5.0
 License: MIT
 Repository: git+https://github.com/paulmillr/noble-curves.git
 ========================================================================
@@ -4328,7 +4328,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-@noble/hashes@2.4.0
+@noble/hashes@2.5.0
 License: MIT
 Repository: git+https://github.com/paulmillr/noble-hashes.git
 ========================================================================
@@ -4356,7 +4356,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-@noble/post-quantum@0.7.1
+@noble/post-quantum@0.8.0
 License: MIT
 Repository: git+https://github.com/paulmillr/noble-post-quantum.git
 ========================================================================
