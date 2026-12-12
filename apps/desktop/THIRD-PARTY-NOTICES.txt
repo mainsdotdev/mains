@@ -6658,14 +6658,14 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-@simple-git/argv-parser@2.0.1
+@simple-git/argv-parser@3.1.3
 License: MIT
 Repository: git+https://github.com/steveukx/git-js.git
 ========================================================================
 
 The MIT License (MIT)
 
-Copyright (c) 2025 Steve King
+Copyright (c) 2026 Steve King
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of
 this software and associated documentation files (the "Software"), to deal in
@@ -23540,14 +23540,14 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-simple-git@4.0.2
+simple-git@4.3.0
 License: MIT
 Repository: https://github.com/steveukx/git-js.git
 ========================================================================
 
 The MIT License (MIT)
 
-Copyright (c) 2025 Steve King
+Copyright (c) 2026 Steve King
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of
 this software and associated documentation files (the "Software"), to deal in

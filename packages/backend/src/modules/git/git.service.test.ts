@@ -450,6 +450,17 @@ describe("importLocalRepo", () => {
 });
 
 describe("importLocalRepoDirect", () => {
+  it("preserves distinct fetch and push paths containing spaces", async () => {
+    const repo = makeRepo();
+    const fetchUrl = path.join(sandbox, "Tasarım Ekibi", "kaynak.git");
+    const pushUrl = path.join(sandbox, "Yayın Alanı", "hedef.git");
+    git(repo, "remote", "add", "origin", fetchUrl);
+    git(repo, "remote", "set-url", "--push", "origin", pushUrl);
+
+    expect((await gitService.importLocalRepoDirect(repo)).originUrl).toBe(fetchUrl);
+    expect(await gitService.getRemotes(repo)).toEqual([{ name: "origin", fetchUrl, pushUrl }]);
+  });
+
   it("returns the active branch and origin metadata without creating a worktree", async () => {
     const repo = makeRepo();
     git(repo, "remote", "add", "origin", "https://github.com/foo/bar.git");

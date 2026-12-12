@@ -163,12 +163,20 @@ function generateFruitName(): string {
   return `${fruit}-${suffix}`;
 }
 
+async function remoteUrl(git: SimpleGit, remote: RemoteWithRefs, direction: "fetch" | "push"): Promise<string> {
+  if (remote.refs[direction]) return remote.refs[direction];
+  // simple-git can leave a URL empty when a local remote path contains spaces.
+  const flags = direction === "push" ? ["--push"] : [];
+  const url = await git.raw(["remote", "get-url", ...flags, "--", remote.name]);
+  return url.replace(/\r?\n$/, "");
+}
+
 /** The `origin` fetch/push URL, or null when the repo has no origin remote. */
 async function readOriginUrl(git: SimpleGit): Promise<string | null> {
   try {
     const remotes: RemoteWithRefs[] = await git.getRemotes(true);
     const origin = remotes.find((r) => r.name === "origin");
-    return origin ? origin.refs.fetch || origin.refs.push || null : null;
+    return origin ? (await remoteUrl(git, origin, "fetch")) || origin.refs.push || null : null;
   } catch {
     // No remotes, that's fine
     return null;
@@ -262,12 +270,13 @@ export const gitService = {
 
   /** Configured remotes. */
   async getRemotes(rootPath: string): Promise<GitRemote[]> {
-    const remotes: RemoteWithRefs[] = await getGit(rootPath).getRemotes(true);
-    return remotes.map((remote) => ({
+    const git = getGit(rootPath);
+    const remotes: RemoteWithRefs[] = await git.getRemotes(true);
+    return Promise.all(remotes.map(async (remote) => ({
       name: remote.name,
-      fetchUrl: remote.refs.fetch,
-      pushUrl: remote.refs.push,
-    }));
+      fetchUrl: await remoteUrl(git, remote, "fetch"),
+      pushUrl: await remoteUrl(git, remote, "push"),
+    })));
   },
 
   /** Working-tree diff, optionally scoped to one file. */
