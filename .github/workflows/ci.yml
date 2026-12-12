@@ -184,7 +184,7 @@ jobs:
       fail-fast: false
       matrix:
         # Minimum supported CLI, feature boundaries, schema snapshot, and current stable.
-        codex-version: ["0.153.0", "0.167.0", "0.171.0", "0.172.0", "0.173.0", "0.174.0", "latest"]
+        codex-version: ["0.153.0", "0.167.0", "0.171.0", "0.172.0", "0.173.0", "0.174.0", "0.175.0", "0.176.0", "0.177.1", "latest"]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5

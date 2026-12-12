@@ -619,6 +619,23 @@ describe("codex.driver / app-server protocol", () => {
       expect(readProtocolLog(logPath).filter((message) => message.method === "thread/turns/list")).toHaveLength(2);
     });
 
+    it("uses the user message ID even when a different turn has that clientTurnId", async () => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", CODEX_APP_SERVER_PROTOCOL_VERSION);
+      const { driver } = setup([{
+        cursor: null,
+        result: {
+          data: [
+            { ...turn("decoy", "other-input"), clientTurnId: "input-1", metadata: null },
+            { ...turn("accepted-turn", "input-1"), clientTurnId: null, metadata: { data: [], nextCursor: null } },
+          ],
+          nextCursor: null,
+          backwardsCursor: null,
+        },
+      }]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread"))
+        .resolves.toEqual({ accepted: true, turnId: "accepted-turn" });
+    });
+
     it("stops reading as soon as acceptance is confirmed", async () => {
       const { driver, logPath } = setup([
         { cursor: null, result: { data: [turn("accepted-turn", "input-1")], nextCursor: "unneeded-page" } },
@@ -866,12 +883,13 @@ describe("codex.driver / app-server protocol", () => {
     expect(fs.existsSync(bridgeScript)).toBe(false);
     expect(events).toContainEqual(expect.objectContaining({ type: "closed", reason: "ended" }));
   });
-  it("reads and writes the Codex 0.174 account voice without passing the old override to the call", async () => {
+
+  it.each(["0.174.0", CODEX_APP_SERVER_PROTOCOL_VERSION])("uses the Codex %s account voice without a per-call override", async (version) => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-account-voice-"));
     tempDirs.push(tempDir);
     const logPath = path.join(tempDir, "protocol.jsonl");
     vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
-    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.174.0");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", version);
     vi.stubEnv("MAINS_CODEX_FIXTURE_ACCOUNT_VOICE", "rio");
 
     const driver = createCodexDriver({ binary: fixtureBinary, realtimeVoice: "cove" });
@@ -1426,8 +1444,8 @@ describe("codex.driver / app-server protocol", () => {
     });
   });
 
-  it("reports the generated app-server version as supported", async () => {
-    process.env.MAINS_CODEX_FIXTURE_VERSION = CODEX_APP_SERVER_PROTOCOL_VERSION;
+  it.each(["0.153.0", "0.173.0", "0.176.0", CODEX_APP_SERVER_PROTOCOL_VERSION])("reports Codex %s as supported", async (version) => {
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", version);
 
     const driver = createCodexDriver({
       binary: fixtureBinary,
@@ -1438,7 +1456,7 @@ describe("codex.driver / app-server protocol", () => {
     const accountInfo = await driver.getAccountInfo?.();
 
     expect(accountInfo?.cli).toMatchObject({
-      version: CODEX_APP_SERVER_PROTOCOL_VERSION,
+      version,
       outdated: false,
       compatibility: "supported",
       minimumVersion: "0.153.0",

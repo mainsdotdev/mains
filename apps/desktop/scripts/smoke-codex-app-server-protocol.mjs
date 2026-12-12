@@ -36,8 +36,12 @@ function supportsAccountVoiceSettings(version) {
   return compareVersions(version, "0.174.0") >= 0 && !version.includes("0.174.0-");
 }
 
+function readBinding(relativePath) {
+  return fs.readFileSync(path.join(temporaryRoot, relativePath), "utf8");
+}
+
 function assertContains(relativePath, snippets) {
-  const source = fs.readFileSync(path.join(temporaryRoot, relativePath), "utf8");
+  const source = readBinding(relativePath);
   for (const snippet of snippets) {
     if (!source.includes(snippet)) {
       throw new Error(
@@ -45,6 +49,34 @@ function assertContains(relativePath, snippets) {
       );
     }
   }
+}
+
+function assertTurnHistory() {
+  assertContains("v2/ThreadTurnsListParams.ts", [
+    "threadId: string", "cursor?: string | null", "limit?: number | null",
+    "sortDirection?: SortDirection | null", "itemsView?: TurnItemsView | null",
+  ]);
+  assertContains("v2/SortDirection.ts", ['"desc"']);
+  assertContains("v2/TurnItemsView.ts", ['"full"']);
+
+  // Follow both array element types. Their names can change independently
+  // without changing the wire fields used by getInputStatus.
+  const page = readBinding("v2/ThreadTurnsListResponse.ts");
+  assert.match(page, /\bnextCursor:\s*string \| null\s*[,;}]/, "thread/turns/list must return nextCursor");
+  const turnType = page.match(/\bdata:\s*Array<(\w+)>\s*[,;}]/)?.[1];
+  assert.ok(turnType, "thread/turns/list must return data[]");
+
+  const turn = readBinding(`v2/${turnType}.ts`);
+  assert.match(turn, /\bid:\s*string\s*[,;}]/, "thread/turns/list must return a string id for each turn");
+  const itemType = turn.match(/\bitems:\s*Array<(\w+)>\s*[,;}]/)?.[1];
+  assert.ok(itemType, "thread/turns/list must return items[] for each turn");
+
+  const item = readBinding(`v2/${itemType}.ts`);
+  assert.match(
+    item,
+    /"type":\s*"userMessage"[^}]*\bclientId:\s*string \| null\s*[,;}]/,
+    "thread/turns/list must expose userMessage.clientId",
+  );
 }
 
 async function smokeRuntime(cliVersion) {
@@ -249,10 +281,7 @@ try {
     '"method": "account/rateLimits/read"',
     '"method": "plugin/list"',
   ]);
-  assertContains("v2/ThreadTurnsListParams.ts", [
-    "threadId: string", "cursor?: string | null", "itemsView?: TurnItemsView | null",
-  ]);
-  assertContains("v2/ThreadTurnsListResponse.ts", ["data: Array<Turn>", "nextCursor: string | null"]);
+  assertTurnHistory();
   assertContains("v2/ModelListParams.ts", ["cursor?: string | null"]);
   assertContains("v2/SkillsListParams.ts", [
     "cwds?: Array<string>",

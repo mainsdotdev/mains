@@ -13,7 +13,7 @@ import { createCodexDriver } from "./codex.driver";
 const binary = process.env.CODEX_BINARY;
 type ResponsesTool = { type: string; external_web_access?: boolean };
 
-it.skipIf(!binary)("applies Web Search on a real Codex thread, its continuation, and its fork", async () => {
+it.skipIf(!binary)("checks input history and Web Search on a real Codex thread, its continuation, and its fork", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "mains-native-codex-"));
   const home = path.join(root, "codex");
   const cwd = path.join(root, "workspace");
@@ -91,15 +91,22 @@ it.skipIf(!binary)("applies Web Search on a real Codex thread, its continuation,
     const execute = async (acquired: AcquiredSession) => {
       const result = await driver.executePrompt(acquired.session, acquired.prompt, () => {}, new AbortController().signal);
       expect(result).toMatchObject({ status: "succeeded", providerTurnId: expect.any(String) });
+      return result.providerTurnId;
     };
 
     const created = await driver.createSession(request);
     await execute(created);
 
     driver.updateConfig!({ ...config, webSearchMode: "disabled" });
-    const resumed = await driver.resumeSession!({ ...request, message: "Continue." });
+    const clientUserMessageId = "native-continuation";
+    const resumed = await driver.resumeSession!({ ...request, message: "Continue.", clientUserMessageId });
     expect(resumed.sessionId).toBe(created.sessionId);
-    await execute(resumed);
+    const resumedTurnId = await execute(resumed);
+
+    await expect(driver.getInputStatus!(request.runId, clientUserMessageId, created.sessionId))
+      .resolves.toEqual({ accepted: true, turnId: resumedTurnId });
+    await expect(driver.getInputStatus!(request.runId, "never-submitted", created.sessionId))
+      .resolves.toEqual({ accepted: false });
 
     driver.updateConfig!({ ...config, webSearchMode: "cached" });
     const forked = await driver.forkSession!({
