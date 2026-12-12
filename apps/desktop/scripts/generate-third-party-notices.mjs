@@ -67,8 +67,14 @@ function findLicenseText(dir) {
   }
   const match = entries.find((f) => LICENSE_FILES.test(f));
   if (!match) return null;
+  // The Anthropic SDK ships Apache-2.0 in LICENSE and keeps a separate
+  // MIT notice for contributions made before the v1 license change.
+  const files = [match];
+  if (entries.includes("LICENSE-MIT")) files.push("LICENSE-MIT");
   try {
-    return fs.readFileSync(path.join(dir, match), "utf8").replace(/\r\n/g, "\n").replace(/[ \t]+$/gm, "").trim();
+    return files.map((file) =>
+      fs.readFileSync(path.join(dir, file), "utf8").replace(/\r\n/g, "\n").replace(/[ \t]+$/gm, "").trim()
+    ).join("\n\n");
   } catch {
     return null;
   }
