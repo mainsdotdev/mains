@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import readline from "node:readline";
+import { fileURLToPath } from "node:url";
 
 const configuredBinary = process.env.CODEX_BINARY || "codex";
 const codexBinary = configuredBinary === path.basename(configuredBinary) ? configuredBinary : path.resolve(configuredBinary);
@@ -38,6 +39,14 @@ function supportsAccountVoiceSettings(version) {
 
 function supportsRateLimitSummary(version) {
   return compareVersions(version, "0.167.0") >= 0 && !version.includes("0.167.0-");
+}
+
+function supportsMcpServerFilter(version) {
+  return compareVersions(version, "0.167.0") >= 0 && !version.includes("0.167.0-");
+}
+
+function supportsMcpConnectorFilter(version) {
+  return compareVersions(version, "0.174.0") >= 0 && !version.includes("0.174.0-");
 }
 
 function supportsVoicePreviews(version) {
@@ -106,6 +115,11 @@ async function smokeRuntime(cliVersion) {
   const cwd = path.join(temporaryRoot, "workspace");
   fs.mkdirSync(codexHome);
   fs.mkdirSync(cwd);
+  const peer = fileURLToPath(new URL("../../../packages/backend/test/fixtures/mcp-scope-server.mjs", import.meta.url));
+  const servers = ["mains_scope_a", "mains_scope_b"];
+  fs.writeFileSync(path.join(codexHome, "config.toml"), servers.map(name => [
+    `[mcp_servers.${name}]`, `command = ${JSON.stringify(process.execPath)}`, `args = ${JSON.stringify([peer])}`,
+  ].join("\n")).join("\n"));
   const child = spawn(codexBinary, ["app-server", "-c", "check_for_update_on_startup=false"], {
     cwd,
     env: { ...process.env, CODEX_HOME: codexHome, OPENAI_API_KEY: "", CODEX_API_KEY: "" },
@@ -263,6 +277,21 @@ async function smokeRuntime(cliVersion) {
     ) {
       throw new Error("thread/start did not return thread.id and model");
     }
+    const filter = {
+      threadId: started.thread.id, detail: "toolsAndAuthOnly", limit: 100,
+      ...(supportsMcpServerFilter(cliVersion) ? { serverName: servers[0] } : {}),
+      ...(supportsMcpConnectorFilter(cliVersion) ? { connectorId: "canvas" } : {}),
+    };
+    const statuses = await request("mcpServerStatus/list", filter);
+    const fixtures = statuses.data.filter(({ name }) => servers.includes(name));
+    assert.deepEqual(fixtures.map(({ name }) => name).sort(), filter.serverName ? [filter.serverName] : servers);
+    for (const server of fixtures) {
+      assert.deepEqual(Object.keys(server.tools).sort(), filter.connectorId ? ["canvas"] : ["calendar", "canvas"]);
+    }
+    if (filter.connectorId) {
+      const missing = await request("mcpServerStatus/list", { ...filter, connectorId: "absent" });
+      assert.deepEqual(missing.data.map(({ name, tools }) => [name, Object.keys(tools)]), [[filter.serverName, []]]);
+    }
   } finally {
     output.close();
     child.kill("SIGTERM");
@@ -411,6 +440,16 @@ try {
     if (supportsVoicePreviews(versionOutput)) {
       assertContains("v2/AccountVoiceSettingsReadParams.ts", ["spokenLanguage?: string | null"]);
       assertContains("v2/AccountVoiceOption.ts", ["accent: string | null", "description: string | null", "previewUrl: string | null"]);
+    }
+  }
+  assertContains("v2/ListMcpServerStatusParams.ts", [
+    "threadId?: string | null", "detail?: McpServerStatusDetail",
+    ...(supportsMcpServerFilter(versionOutput) ? ["serverName?: string | null"] : []),
+    ...(supportsMcpConnectorFilter(versionOutput) ? ["connectorId?: string | null", "environmentId?: string | null"] : []),
+  ]);
+  if (supportsMcpConnectorFilter(versionOutput)) {
+    for (const binding of ["McpServerStatus", "McpResourceReadParams", "McpServerToolCallParams"]) {
+      assertContains(`v2/${binding}.ts`, ["environmentId?: string | null"]);
     }
   }
   assertContains("v2/McpResourceReadParams.ts", [

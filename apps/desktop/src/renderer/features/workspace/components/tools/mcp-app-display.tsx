@@ -267,7 +267,10 @@ function McpAppRuntime({
   const isPanel = panelDisplayMode !== undefined;
   const resourceOwner = sessionId ?? sourceRunId ?? runId;
   const resourceRunId = sessionId ? undefined : (sourceRunId ?? runId);
-  const resourceKey = `${resourceOwner}:${app.server}:${app.resourceUri}:${app.originCallId ?? ""}`;
+  const resourceIdentity = app.environmentId
+    ? JSON.stringify([resourceOwner, app.server, app.environmentId, app.resourceUri, app.connectorId, app.linkId])
+    : `${resourceOwner}:${app.server}:${app.resourceUri}`;
+  const resourceKey = `${resourceIdentity}:${app.originCallId ?? ""}`;
   const messageOwnerKey = JSON.stringify([resourceKey, conversationKey ?? runId ?? null]);
   const messagePreview = useMcpAppMessagePreview(messageOwnerKey);
   const { review: reviewMessage, cancel: cancelMessage } = messagePreview;
@@ -414,10 +417,7 @@ function McpAppRuntime({
     returnFocusRef: expandButtonRef,
   });
   useSuppressBrowserView(isFullscreen && !!resource);
-  const widgetStateKey = useMemo(
-    () => `mcp-app-state:${resourceOwner}:${app.server}:${app.resourceUri}`,
-    [resourceOwner, app.server, app.resourceUri],
-  );
+  const widgetStateKey = `mcp-app-state:${resourceIdentity}`;
 
   useEffect(() => {
     if (!windowChrome) return;
@@ -445,6 +445,7 @@ function McpAppRuntime({
         runId: resourceRunId,
         sessionId,
         server: app.server,
+        ...(app.environmentId && { environmentId: app.environmentId }),
         resourceUri: app.resourceUri,
         originCallId: app.originCallId,
         connectorId: app.connectorId,
@@ -471,6 +472,7 @@ function McpAppRuntime({
     resourceRunId,
     sessionId,
     app.server,
+    app.environmentId,
     app.resourceUri,
     app.originCallId,
     app.connectorId,
@@ -501,6 +503,7 @@ function McpAppRuntime({
         runId: resourceRunId ?? conversationRef.current.runId,
         sessionId,
         server: app.server,
+        ...(app.environmentId && { environmentId: app.environmentId }),
         tool: mcpAppToolName(app.server, app.tool, tool),
         arguments: args,
         meta,
@@ -911,6 +914,7 @@ function McpAppRuntime({
     isPage,
     isPanel,
     app.server,
+    app.environmentId,
     app.tool,
     app.originCallId,
     widgetStateKey,

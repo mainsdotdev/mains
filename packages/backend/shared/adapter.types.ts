@@ -610,6 +610,7 @@ export interface WorkRunReviewRequest {
 export interface McpAppReadResourceRequest {
   runId: string;
   server: string;
+  environmentId?: string;
   mateMcpServers?: readonly string[];
   uri: string;
   originCallId?: string;
@@ -633,6 +634,7 @@ export interface McpAppReadResourceResult {
 export interface McpAppCallToolRequest {
   runId: string;
   server: string;
+  environmentId?: string;
   mateMcpServers?: readonly string[];
   tool: string;
   arguments?: Record<string, unknown>;

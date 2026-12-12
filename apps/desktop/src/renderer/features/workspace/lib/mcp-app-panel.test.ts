@@ -24,7 +24,7 @@ describe("MCP App panel routing", () => {
   it("keeps UI ownership distinct for different servers, resources, connectors and accounts", () => {
     const app = { server: "codex_apps", resourceUri: "ui://canvas", connectorId: "connector", linkId: "account" };
     expect(sameMcpApp(app, { ...app })).toBe(true);
-    for (const change of [{ server: "other" }, { resourceUri: "ui://other" }, { connectorId: "other" }, { linkId: "other" }])
+    for (const change of [{ server: "other" }, { environmentId: "other" }, { resourceUri: "ui://other" }, { connectorId: "other" }, { linkId: "other" }])
       expect(sameMcpApp(app, { ...app, ...change })).toBe(false);
   });
   it("returns to the normal conversation route in each mode", () => {

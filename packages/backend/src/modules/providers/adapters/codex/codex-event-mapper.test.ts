@@ -486,6 +486,7 @@ describe("Codex event mapper", () => {
           id: "mcp-call-1",
           type: "mcpToolCall",
           server: "codex_apps",
+          environmentId: "remote-1",
           tool: "skyscanner.flights-live-prices-create-search",
           arguments: { origin_iata: "TYO", destination_iata: "SEL" },
           appContext: {
@@ -512,6 +513,7 @@ describe("Codex event mapper", () => {
         metadata: expect.objectContaining({
           mcpApp: {
             server: "codex_apps",
+            environmentId: "remote-1",
             tool: "skyscanner.flights-live-prices-create-search",
             resourceUri: "ui://widgets/flights.html",
             originCallId: "mcp-call-1",

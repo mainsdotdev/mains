@@ -9,6 +9,8 @@ export interface McpAppEntrypoint {
   id: string;
   name: string;
   server: string;
+  /** An exact registration when the same server is present in multiple environments. */
+  environmentId?: string;
   tool: string;
   resourceUri: string;
   pluginId?: string;
@@ -22,6 +24,7 @@ export interface McpAppEntrypoint {
 /** The completed tool call that owns an app resource and its UI result. */
 export interface McpAppToolMetadata {
   server: string;
+  environmentId?: string;
   tool: string;
   resourceUri: string;
   originCallId?: string;

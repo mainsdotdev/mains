@@ -185,6 +185,30 @@ describe("MCP App tool synchronization", () => {
     _meta: { searchId: "search-1" },
   };
 
+  it("binds the resource and UI callbacks to one environment and retires the old bridge on change", async () => {
+    mocks.readResource.mockResolvedValue({ success: true, data: {
+      url: "about:blank", mimeType: "text/html;profile=mcp-app", meta: { availableDisplayModes: ["inline", "fullscreen"] },
+    } });
+    mocks.callTool.mockResolvedValue({ success: true, data: { content: [] } });
+    const display = (environmentId: string) => createElement(McpAppDisplay, {
+      ...props, app: { ...app, environmentId }, output,
+    });
+    const view = render(display("local"));
+    await waitFor(() => expect(mocks.bridges).toHaveLength(1));
+    const local = mocks.bridges[0];
+    expect(mocks.readResource).toHaveBeenCalledWith(expect.objectContaining({ environmentId: "local" }));
+    await act(async () => { await local.oncalltool?.({ name: "lookup" }); });
+    expect(mocks.callTool).toHaveBeenCalledWith(expect.objectContaining({ environmentId: "local" }));
+    view.rerender(display("remote"));
+    await waitFor(() => expect(mocks.bridges).toHaveLength(2));
+    expect(local.close).toHaveBeenCalledOnce();
+    expect(mocks.readResource).toHaveBeenLastCalledWith(expect.objectContaining({ environmentId: "remote" }));
+    await expect(local.oncalltool?.({ name: "lookup" })).rejects.toThrow("closed");
+    await act(async () => { await mocks.bridges[1].oncalltool?.({ name: "lookup" }); });
+    expect(mocks.callTool).toHaveBeenLastCalledWith(expect.objectContaining({ environmentId: "remote" }));
+    expect(mocks.callTool).toHaveBeenCalledTimes(2);
+  });
+
   it.each([
     new McpError(ErrorCode.InternalError, "Could not save the draft"),
     new McpError(ErrorCode.RequestTimeout, "App save timed out"),

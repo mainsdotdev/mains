@@ -24,6 +24,7 @@ export interface CodexThreadItem {
 
 interface CodexMcpAppMetadata {
   server: string;
+  environmentId?: string;
   tool: string;
   resourceUri: string;
   originCallId: string;
@@ -151,6 +152,7 @@ function mcpAppMetadata(
   const preferredDisplayMode =
     mcpAppUi?.preferredModelDisplayMode ?? mcpAppUi?.preferred_model_display_mode;
   const optional = {
+    environmentId: optionalString(item.environmentId ?? item.environment_id),
     connectorId: optionalString(
       appContext?.connectorId ?? appContext?.connector_id,
     ),

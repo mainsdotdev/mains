@@ -35,7 +35,8 @@ import type { CodexAppServer } from "./codex-app-server.client";
 import type { CodexAppServerResult } from "./codex-app-server-protocol/rpc";
 import { awaitResourceResult, createAsyncResourceLifecycle, type ResourceReadContext } from "../../../../runtime/async-resource-lifecycle";
 import type { McpServerStatus } from "./codex-app-server-protocol/generated/v2/McpServerStatus";
-import { discoverMcpAppEntrypoints, installedMcpAppEntrypoints, type McpAppPluginSource } from "./codex-mcp-apps";
+import { discoverMcpAppEntrypoints, installedMcpAppEntrypoints, type McpAppPluginSource, type McpAppLaunchTarget } from "./codex-mcp-apps";
+import { createCodexMcpInventory, type McpInventoryFilter } from "./codex-mcp-inventory";
 import { connectedHomeCardTargets, isAtlassianHomeCardPlugin } from "./codex-home-cards";
 import { HOME_CARD_SUPPORTED_PLUGINS } from "@mains/contracts/mobile-home-cards";
 
@@ -67,8 +68,6 @@ interface RemotePluginReference {
 
 const PLUGIN_CATALOG_TTL_MS = 15 * 60 * 1000;
 const INSTALLED_PLUGINS_TTL_MS = 5 * 60 * 1000;
-// Cold discovery can wait for remote MCP servers to initialize.
-const MCP_DISCOVERY_TIMEOUT_MS = 60_000;
 
 function isUnsupportedRpc(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
@@ -739,7 +738,8 @@ export function createCodexCapabilities(
       return { connectorIds: detail.apps.map((app) => app.id), mcpServers: detail.mcpServers, skills: detail.skills };
     },
   });
-  const mcpInventory = createAsyncResourceLifecycle<McpServerStatus[]>({ load: loadMcpInventory });
+  const mcpInventory = createCodexMcpInventory();
+  const appLaunchTargets = new Map<string, McpAppLaunchTarget>();
 
   // ── Session install overlay ──────────────────────────────────
   // `plugin/installed` is answered from an install registry the app-server
@@ -925,7 +925,7 @@ export function createCodexCapabilities(
   function invalidatePluginCaches(): void {
     catalogRevision++;
     pluginCatalog.invalidate(); rawCatalog.invalidate(); installedPlugins.invalidate();
-    mcpAppPluginSources.invalidate(); mcpInventory.invalidate();
+    mcpAppPluginSources.invalidate(); mcpInventory.invalidate(); appLaunchTargets.clear();
   }
 
   async function listModels(): Promise<ModelInfo[]> {
@@ -1255,7 +1255,14 @@ export function createCodexCapabilities(
         NonNullable<PluginDetail["mcpServerStatuses"]>[number]
       >();
       try {
-        for (const status of await readMcpInventory()) {
+        // A native server can own tools unrelated to the plugin's hosted apps.
+        // Only codex_apps can be narrowed by a single hosted connector here.
+        const [serverName] = wantedNames;
+        const filter = wantedNames.size === 1 ? {
+          serverName,
+          ...(serverName === "codex_apps" && detail.apps.length === 1 ? { connectorId: detail.apps[0].id } : {}),
+        } : undefined;
+        for (const status of await readMcpInventory(filter)) {
           if (!wantedNames.has(status.name)) continue;
           runtimeByName.set(status.name, {
             name: status.name,
@@ -1614,8 +1621,16 @@ export function createCodexCapabilities(
     });
   }
 
-  function readMcpInventory(): Promise<McpServerStatus[]> {
-    return readCurrentDiscovery(() => mcpInventory.read()).then((snapshot) => snapshot.value);
+  async function loadMcpInventory(filter?: McpInventoryFilter, owner?: CodexAppServer) {
+    const scope = discoveryScope.signal;
+    const server = owner ?? await options.ensureServer();
+    scope.throwIfAborted();
+    if (owner && owner !== options.getRunningServer()) throw new Error("The Codex app connection closed");
+    return mcpInventory.read(server, filter);
+  }
+
+  function readMcpInventory(filter?: McpInventoryFilter) {
+    return readCurrentDiscovery(() => loadMcpInventory(filter));
   }
 
   async function listMatePluginSources(ids?: ReadonlySet<string>) {
@@ -1638,24 +1653,24 @@ export function createCodexCapabilities(
     });
   }
 
-  async function loadMcpInventory(_key: string, context: ResourceReadContext): Promise<McpServerStatus[]> {
-    const server = await options.ensureServer(); context.assertCurrent();
-    const inventory: McpServerStatus[] = [];
-    const cursors = new Set<string>(); let cursor: string | null = null;
-    do {
-      context.assertCurrent();
-      const page: CodexAppServerResult<"mcpServerStatus/list"> = await server.sendRequest("mcpServerStatus/list", {
-        cursor, limit: 100, detail: "toolsAndAuthOnly",
-      }, MCP_DISCOVERY_TIMEOUT_MS);
-      context.assertCurrent(); inventory.push(...page.data); cursor = page.nextCursor;
-      if (cursor && cursors.has(cursor)) throw new Error("Codex returned a repeated MCP inventory cursor.");
-      if (cursor) cursors.add(cursor);
-    } while (cursor);
-    return inventory;
+  function readMcpAppCatalog(owner?: CodexAppServer, filter?: McpInventoryFilter) {
+    // A plugin/account change during ownership validation retires the tools too.
+    return readCurrentDiscovery(async () => {
+      const inventory = await loadMcpInventory(filter, owner);
+      const entries = await loadMcpAppEntrypoints(inventory);
+      return { inventory, entries };
+    });
   }
 
-  async function listMcpAppEntrypoints(inventory?: McpServerStatus[]) {
-    return readCurrentDiscovery(() => loadMcpAppEntrypoints(inventory));
+  async function listMcpAppEntrypoints() {
+    const { entries } = await readMcpAppCatalog();
+    // Only the complete rail discovery supplies hints. A launch always rechecks
+    // ownership and tool visibility against a single fresh inventory.
+    appLaunchTargets.clear();
+    for (const { id, server, connectorId, environmentId } of entries) {
+      appLaunchTargets.set(id, { serverName: server, connectorId, environmentId });
+    }
+    return entries;
   }
 
   async function readHomeCardTargets() {
@@ -1683,8 +1698,8 @@ export function createCodexCapabilities(
     });
   }
 
-  async function loadMcpAppEntrypoints(inventory?: McpServerStatus[]) {
-    const entries = discoverMcpAppEntrypoints(inventory ?? await readMcpInventory());
+  async function loadMcpAppEntrypoints(inventory: McpServerStatus[]) {
+    const entries = discoverMcpAppEntrypoints(inventory);
     if (!entries.length) return [];
     const installed = await listInstalledPlugins(true);
     if (installed.remoteSyncError) throw new Error(installed.remoteSyncError);
@@ -1744,7 +1759,12 @@ export function createCodexCapabilities(
     setPluginEnabled,
     listConnectors,
     startConnectorOAuth,
+    enableMcpFilters: mcpInventory.enable,
+    getMcpAppLaunchTarget(server: CodexAppServer, entrypointId: string) {
+      return mcpInventory.supportsNamedReads(server) ? appLaunchTargets.get(entrypointId) : undefined;
+    },
     readMcpInventory,
+    readMcpAppCatalog,
     listMatePluginSources,
     listMcpAppEntrypoints,
     readHomeCardTargets,
@@ -1757,7 +1777,7 @@ export function createCodexCapabilities(
     shutdown(): void {
       discoveryScope.abort(new DOMException("Codex discovery was shut down.", "AbortError"));
       pluginFeature.dispose(); pluginCatalog.dispose(); rawCatalog.dispose(); installedPlugins.dispose();
-      mcpAppPluginSources.dispose(); mcpInventory.dispose();
+      mcpAppPluginSources.dispose(); mcpInventory.dispose(); appLaunchTargets.clear();
       marketplacePathCache.clear();
       remotePluginRefCache.clear();
     },

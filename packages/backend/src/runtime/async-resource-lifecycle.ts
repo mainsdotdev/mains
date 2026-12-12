@@ -16,6 +16,8 @@ export function awaitResourceResult<T>(promise: Promise<T>, signal: AbortSignal)
 
 /** Keyed discovery ownership. Native I/O and response validation stay in adapters. */
 export function createAsyncResourceLifecycle<T>(options: {
+  /** Share concurrent discovery without retaining per-session keys, errors or results. */
+  inFlightOnly?: boolean;
   ttlMs?: number;
   retryMs?: number;
   /** Double the delay on consecutive failures up to this limit. */
@@ -69,7 +71,7 @@ export function createAsyncResourceLifecycle<T>(options: {
           if (!loader) throw new Error("No discovery loader was provided.");
           const value = await loader(context); context.assertCurrent();
           const snapshot = { value, fetchedAt: Date.now() };
-          if (options.cacheIf && !options.cacheIf(value)) return snapshot;
+          if (options.inFlightOnly || (options.cacheIf && !options.cacheIf(value))) return snapshot;
           // A replacement cannot publish ahead of an older admitted native write.
           const previous = publications.get(key) ?? Promise.resolve();
           const publication = previous.catch(() => {}).then(async () => {
@@ -91,7 +93,12 @@ export function createAsyncResourceLifecycle<T>(options: {
         }),
       };
       owned.flight = flight;
-      const settle = () => { flight.settled = true; if (owned.flight === flight) owned.flight = undefined; };
+      const settle = () => {
+        flight.settled = true;
+        if (owned.flight !== flight) return;
+        owned.flight = undefined;
+        if (options.inFlightOnly && entries.get(key) === owned) entries.delete(key);
+      };
       void flight.promise.then(settle, settle);
     }
     const flight = owned.flight;
@@ -104,6 +111,7 @@ export function createAsyncResourceLifecycle<T>(options: {
         flight.consumers--;
         if (!flight.consumers && !flight.settled && !flight.retained) {
           if (owned.flight === flight) owned.flight = undefined;
+          if (options.inFlightOnly && entries.get(key) === owned && !owned.flight) entries.delete(key);
           flight.controller.abort();
         }
         if (success) resolve(value as ResourceSnapshot<T>); else reject(value);
@@ -120,6 +128,7 @@ export function createAsyncResourceLifecycle<T>(options: {
     for (const [id, entry] of targets) { entries.delete(id); entry.flight?.controller.abort(retired()); }
   }
   return { read, invalidate,
+    isReading: (key = "") => Boolean(entries.get(key)?.flight),
     peek: (key = "") => entries.get(key)?.snapshot,
     dispose() { closed = true; invalidate(); },
   };

@@ -1045,6 +1045,12 @@ input.on("line", (line) => {
       break;
 
     case "mcpServerStatus/list": {
+      // Deliberately return all supplied registrations, like older servers
+      // that accept unknown filters but ignore them.
+      if (process.env.MAINS_CODEX_FIXTURE_MCP_INVENTORY) {
+        respond(id, { data: JSON.parse(process.env.MAINS_CODEX_FIXTURE_MCP_INVENTORY), nextCursor: null });
+        break;
+      }
       const servers = threadMcpServers.get(params.threadId) ?? configuredMcpServers;
       const data = Object.entries(servers).map(([name, server]) => ({ name, tools: {}, runtimeStatus: server.enabled === false ? "disabled" : "connected" }));
       if ((mateGitHub || matePluginPath) && threadApps.has(params.threadId)) data.push({ name: "codex_apps", tools: {}, runtimeStatus: "connected" });

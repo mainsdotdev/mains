@@ -96,6 +96,8 @@ export const CODEX_APP_SERVER_PROTOCOL_VERSION = "0.177.1";
 /** Oldest CLI whose app-server contract Mains accepts. */
 export const CODEX_MIN_CLI_VERSION = "0.153.0";
 const CODEX_RATE_LIMIT_SUMMARY_VERSION = "0.167.0";
+const CODEX_MCP_SERVER_FILTER_VERSION = "0.167.0";
+const CODEX_MCP_CONNECTOR_FILTER_VERSION = "0.174.0";
 const CODEX_ANSWER_MODERATION_VERSION = "0.169.0";
 const CODEX_REALTIME_HISTORY_VERSION = "0.171.0";
 const CODEX_ACCOUNT_VOICE_SETTINGS_VERSION = "0.174.0";
@@ -351,6 +353,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
   let codexCompatibilityPromise: Promise<void> | null = null;
   const mcpThreadResumePromises = new Map<string, Promise<void>>();
   const serversWithRealtimeHistory = new WeakSet<CodexAppServer>();
+  const serversWithMcpEnvironments = new WeakSet<CodexAppServer>();
   const serversWithSteerMetadata = new WeakSet<CodexAppServer>();
   const suggestFollowUp = createCodexFollowUpSuggestions();
   // One-shot generation model (titles, commit messages, PR bodies): Codex's
@@ -406,8 +409,8 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
   });
   const mcpApps = createCodexMcpApps({
     ensureServer: () => ensureServer(),
-    readInventory: capabilities.readMcpInventory,
-    listEntrypoints: capabilities.listMcpAppEntrypoints,
+    getLaunchTarget: capabilities.getMcpAppLaunchTarget,
+    readCatalog: capabilities.readMcpAppCatalog,
   });
 
   /**
@@ -694,23 +697,27 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     const serverVersion = initializeResponse.userAgent.match(/^[^/\s]+\/(\d+\.\d+\.\d+(?:-[\w.-]+)?)/)?.[1] ?? cliVersion;
     const moderationComparison = serverVersion ? compareCodexVersions(serverVersion, CODEX_ANSWER_MODERATION_VERSION) : null;
     runCoordinator.installDispatcher(server, (moderationComparison ?? 0) >= 0);
-    if (serverVersion && (compareCodexVersions(serverVersion, CODEX_RATE_LIMIT_SUMMARY_VERSION) ?? -1) >= 0 &&
-      !serverVersion.startsWith(`${CODEX_RATE_LIMIT_SUMMARY_VERSION}-`)) {
+    const supportsStable = (minimum: string) => !!serverVersion &&
+      (compareCodexVersions(serverVersion, minimum) ?? -1) >= 0 && !serverVersion.startsWith(`${minimum}-`);
+    if (supportsStable(CODEX_MCP_SERVER_FILTER_VERSION)) {
+      const connectors = supportsStable(CODEX_MCP_CONNECTOR_FILTER_VERSION);
+      if (connectors) serversWithMcpEnvironments.add(server);
+      capabilities.enableMcpFilters(server, connectors ? "connector" : "server");
+    }
+    if (supportsStable(CODEX_RATE_LIMIT_SUMMARY_VERSION)) {
       capabilities.enableRateLimitSummary(server);
     }
     if (serverVersion && (compareCodexVersions(serverVersion, CODEX_REALTIME_HISTORY_VERSION) ?? -1) >= 0) {
       serversWithRealtimeHistory.add(server);
     }
-    if (serverVersion && (compareCodexVersions(serverVersion, CODEX_STEER_METADATA_VERSION) ?? -1) >= 0 &&
-      !serverVersion.startsWith(`${CODEX_STEER_METADATA_VERSION}-`)) {
+    if (supportsStable(CODEX_STEER_METADATA_VERSION)) {
       serversWithSteerMetadata.add(server);
     }
     const voiceVersion = serverVersion ? compareCodexVersions(serverVersion, CODEX_ACCOUNT_VOICE_SETTINGS_VERSION) : null;
     if (serverVersion && voiceVersion !== null && voiceVersion >= 0) {
       capabilities.enableAccountVoicePreferences(server, {
         maySupportLegacyVoice: serverVersion.startsWith(`${CODEX_ACCOUNT_VOICE_SETTINGS_VERSION}-`),
-        supportsPreviewLanguage: (compareCodexVersions(serverVersion, CODEX_VOICE_PREVIEW_LANGUAGE_VERSION) ?? -1) >= 0 &&
-          !serverVersion.startsWith(`${CODEX_VOICE_PREVIEW_LANGUAGE_VERSION}-`),
+        supportsPreviewLanguage: supportsStable(CODEX_VOICE_PREVIEW_LANGUAGE_VERSION),
       });
     }
     server.sendNotification("initialized");
@@ -832,15 +839,21 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     operation: (server: CodexAppServer) => Promise<Result>,
     readWithoutThread?: (server: CodexAppServer) => Promise<Result>,
     mateMcpServers?: readonly string[],
+    environmentId?: string,
   ): Promise<Result> {
     const server = await ensureServer();
+    // A card saved by a newer CLI must not silently call a same-named
+    // registration in another environment after a downgrade.
+    if (environmentId && !serversWithMcpEnvironments.has(server)) {
+      throw new Error("This app needs a Codex version that supports MCP environments.");
+    }
     try {
       return await operation(server);
     } catch (error) {
       if (!isCodexMissingThreadError(error)) throw error;
       // A hosted app's resource can be read through its explicit account target.
       // This lets old cards reload when another Codex client owns the thread writer.
-      if (readWithoutThread) return readWithoutThread(server);
+      if (readWithoutThread && !environmentId) return readWithoutThread(server);
       await resumeMcpThread(server, threadId, mateMcpServers);
       return operation(server);
     }
@@ -962,6 +975,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
       const params: CodexAppServerParams<"mcpServer/resource/read"> = {
         threadId,
         server: request.server,
+        ...(request.environmentId ? { environmentId: request.environmentId } : {}),
         uri: request.uri,
         ...(request.originCallId
           ? { originCallId: request.originCallId }
@@ -982,7 +996,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
               target,
             })
           : undefined,
-        selection,
+        selection, request.environmentId,
       );
     },
 
@@ -994,6 +1008,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
       const params: CodexAppServerParams<"mcpServer/tool/call"> = {
         threadId,
         server: request.server,
+        ...(request.environmentId ? { environmentId: request.environmentId } : {}),
         tool: request.tool,
         ...(request.arguments !== undefined
           ? {
@@ -1008,7 +1023,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
       };
       return withLoadedMcpThread(threadId, (server) =>
         server.sendRequest("mcpServer/tool/call", params, 60_000),
-        undefined, request.mateMcpServers,
+        undefined, request.mateMcpServers, request.environmentId,
       );
     },
 

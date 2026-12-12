@@ -240,8 +240,10 @@ export function McpAppPanelProvider({ children }: { children: ReactNode }) {
     const ownerKey = composerOwnerKey(scope, result.runId);
     if (automatic && composerKey !== ownerKey) return;
     const app: McpAppPanelDocument["app"] = entries.find((entry) => sameMcpApp(entry, result.app)) ?? {
-      id: JSON.stringify([result.app.server, result.app.resourceUri, result.app.connectorId ?? null, result.app.linkId ?? null]),
+      id: JSON.stringify([result.app.server, result.app.resourceUri, result.app.connectorId ?? null, result.app.linkId ?? null,
+        ...(result.app.environmentId ? [result.app.environmentId] : [])]),
       name: result.app.appName ?? result.title, server: result.app.server, tool: result.app.tool,
+      environmentId: result.app.environmentId,
       resourceUri: result.app.resourceUri, connectorId: result.app.connectorId, linkId: result.app.linkId,
       entrypoints: ["thread"], preferredModelDisplayMode: result.app.preferredModelDisplayMode ?? "fullscreen",
     };

@@ -201,6 +201,9 @@ describe("codex.driver / app-server protocol", () => {
     } });
     expect(other).toMatchObject({ config: { "features.apps": false } });
     expect(revoked).toMatchObject({ config: { "features.apps": false } });
+    const inventories = calls.filter(call => call.method === "mcpServerStatus/list");
+    // Only the initial listMateIntegrations overview requires global discovery.
+    expect(inventories.filter(call => !(call.params as { threadId?: string }).threadId)).toHaveLength(1);
     expect(calls.some(({ method }) => method === "config/value/write")).toBe(false);
   });
 
@@ -239,6 +242,74 @@ describe("codex.driver / app-server protocol", () => {
       "fixture-app": { enabled: true, tools: { update_record: { approval_mode: "prompt" } } },
     });
     for (const unassigned of [other, resumed]) expect(unassigned.params).toMatchObject({ config: { "features.apps": false, mcp_servers: {} } });
+    const inventory = readProtocolLog(logPath).filter(call => call.method === "mcpServerStatus/list")
+      .map(call => call.params as { serverName?: string; threadId?: string });
+    expect(inventory.filter(params => !params.threadId).map(params => params.serverName)).toEqual([undefined, "fixture-mcp"]);
+    expect(inventory.filter(params => params.threadId).every(params => !params.serverName)).toBe(true);
+  });
+
+  it.each([
+    ["0.177.1", "0.153.0", "legacy"],
+    ["0.167.0", "0.167.0-alpha.1", "legacy"],
+    ["0.167.0", "0.167.0", "server"],
+    ["0.177.1", "0.174.0-alpha.1", "server"],
+    ["0.153.0", "0.174.0", "connector"],
+    ["0.177.1", "0.177.1", "connector"],
+  ] as const)("scopes plugin and app discovery to the live server (CLI %s, server %s)", async (cli, version, mode) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-mcp-scope-"));
+    tempDirs.push(dir);
+    const log = path.join(dir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", log);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", cli);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_USER_AGENT", `codex/${version}`);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_MCP_REQUIRE_ACTIVE_THREAD", "1");
+    const registration = mode === "connector" ? { environmentId: "local" } : {};
+    const meta = { connector_id: "fixture-app", link_id: "account-1" };
+    vi.stubEnv("MAINS_CODEX_FIXTURE_MCP_INVENTORY", JSON.stringify([
+      { name: "fixture-mcp", runtimeStatus: "connected", tools: { native: { name: "native" } } },
+      ...(mode === "connector" ? [{ name: "codex_apps", environmentId: "remote",
+        tools: { leak: { name: "fixture.remote", _meta: meta } } }] : []),
+      { name: "codex_apps", ...registration, tools: {
+        home: { name: "fixture.home", _meta: { ...meta, ui: { resourceUri: "ui://fixture/home" },
+          "openai/ui": { entrypoints: [{ type: "global" }] } } },
+        list: { name: "fixture.list", _meta: { connectorId: "fixture-app", link_id: "account-1" } },
+        private: { name: "fixture.private", _meta: { ...meta, link_id: "account-2" } },
+        other: { name: "fixture.other", _meta: { ...meta, connector_id: "other" } },
+        model: { name: "fixture.model", _meta: { ...meta, ui: { visibility: ["model"] } } },
+      } },
+    ]));
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+    await driver.listPlugins!();
+    const detail = await driver.readPlugin!("fixture-plugin@fixture-remote", "");
+    expect(detail.mcpServerStatuses).toMatchObject([{ name: "fixture-mcp", toolCount: 1 }]);
+    const [entry] = await driver.listMcpAppEntrypoints!();
+    expect(entry).toMatchObject({ server: "codex_apps", connectorId: "fixture-app", ...registration });
+    const session = await driver.openMcpAppSession!(entry.id);
+    await driver.callMcpAppSessionTool!(session.id, "list");
+    for (const name of ["private", "other", "model", "remote"]) {
+      await expect(driver.callMcpAppSessionTool!(session.id, name)).rejects.toThrow("not available");
+    }
+    await driver.closeMcpAppSession!(session.id);
+    const calls = readProtocolLog(log);
+    const base = { cursor: null, limit: 100, detail: "toolsAndAuthOnly" };
+    const selected = { threadId: "thread-1", serverName: "codex_apps" };
+    expect(calls.filter(({ method }) => method === "mcpServerStatus/list").map(call => call.params)).toEqual([
+      mode === "legacy" ? base : { ...base, serverName: "fixture-mcp" },
+      base,
+      mode === "legacy" ? base : { ...base, ...selected,
+        ...(mode === "connector" ? { connectorId: "fixture-app", ...registration } : {}) },
+    ]);
+    const binding = { server: "codex_apps", threadId: "thread-1", ...registration };
+    expect(calls.filter(call => call.method === "mcpServer/resource/read").map(c => c.params)).toMatchObject([{
+      ...binding, target: { connectorId: "fixture-app", linkId: "account-1" },
+    }]);
+    expect(calls.filter(call => call.method === "mcpServer/tool/call").map(c => c.params)).toMatchObject([
+      { ...binding, tool: "fixture.home" }, { ...binding, tool: "fixture.list" },
+    ]);
+    expect(calls.filter(call => call.method === "thread/start")).toHaveLength(1);
+    expect(calls.filter(call => call.method === "thread/unsubscribe")).toHaveLength(1);
+    expect(calls.some(call => call.method === "turn/start")).toBe(false);
   });
 
   it("loads only the Mate’s assigned MCP servers on start, resume, and fork", async () => {
@@ -1498,6 +1569,31 @@ describe("codex.driver / app-server protocol", () => {
         }),
       ]),
     );
+  });
+
+  it.each(["0.153.0", "0.177.1"])("keeps a saved MCP App bound to its registration with Codex %s", async version => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-mcp-registration-"));
+    tempDirs.push(dir);
+    const log = path.join(dir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", log);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", version);
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+    const scope = { runId: "run-mcp-env", server: "canvas", environmentId: "remote" };
+    await driver.createSession(request(scope.runId));
+    const read = () => driver.readMcpAppResource!({ ...scope, uri: "ui://canvas/board" });
+    const call = () => driver.callMcpAppTool!({ ...scope, tool: "list" });
+    if (version === "0.153.0") {
+      await expect(read()).rejects.toThrow("MCP environments");
+      await expect(call()).rejects.toThrow("MCP environments");
+      expect(readProtocolLog(log).some(({ method }) => String(method).startsWith("mcpServer/"))).toBe(false);
+    } else {
+      await read();
+      await call();
+      const registration = { threadId: "thread-1", server: "canvas", environmentId: "remote" };
+      expect(readProtocolLog(log).filter(({ method }) => String(method).startsWith("mcpServer/")).map(c => c.params))
+        .toEqual([{ ...registration, uri: "ui://canvas/board" }, { ...registration, tool: "list" }]);
+    }
   });
 
   it("targets the selected MCP App account on the tested Codex protocol", async () => {
