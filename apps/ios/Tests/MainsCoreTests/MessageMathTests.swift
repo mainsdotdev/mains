@@ -2,6 +2,16 @@ import Foundation
 import Testing
 @testable import MainsCore
 
+@Test func streamedProseRecognizesEitherMathOpenerWhenItArrives() throws {
+    let prose = String(repeating: "Özet 👩🏽‍💻 **Markdown** and [notes](report.pdf).\n\n", count: 64)
+    #expect(MathMarkdown.prepare(prose) == nil)
+    let inline = try #require(MathMarkdown.prepare(prose + "$x$"))
+    let display = try #require(MathMarkdown.prepare(prose + #"\[y\]"#))
+    #expect(inline.formulas.map(\.tex) == ["x"])
+    #expect(display.formulas.map(\.tex) == ["y"])
+    #expect(display.formulas.first?.display == true)
+}
+
 @Test func mathTablesKeepSemanticHeaderAndBodyRowsIncludingEmptyCells() throws {
     let document = try #require(MathMarkdown.prepare("$x$\n\n| Measure | Current state | Target |\n|---|---|---|\n| | | |"))
     let html = document.html

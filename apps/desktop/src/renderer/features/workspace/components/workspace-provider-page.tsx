@@ -61,7 +61,7 @@ import {
   isExitPlanApproval,
   submitPlanDecision,
 } from "@/features/workspace/lib/plan-approval";
-import { WorkspaceReview } from "./workspace-review";
+import { LazyWorkspaceReview } from "./lazy-workspace-review";
 import { useSuppressBrowserView } from "@/hooks/use-suppress-browser-view";
 import type { FloatingChatMode } from "../../../../shared/floating-chat";
 import { FloatingChatOverlay } from "./floating-chat-overlay";
@@ -899,12 +899,13 @@ function InteractiveWorkspaceProviderPage({
           terminal below them: the session box only covers the top-right of the
           content, so the terminal keeps the full width. */}
       <div className="content-inset flex-1 overflow-hidden noscrollbar min-h-0">
-        {reviewVisible && ws.currentWorkspace ? <WorkspaceReview key={ws.currentWorkspace.id}
-          workspaceId={ws.currentWorkspace.id} rootPath={ws.currentWorkspace.rootPath}
-          isExpanded={reviewExpanded} onToggleExpanded={() => setExpandedReviewWorkspace(reviewExpanded ? null : ws.currentWorkspace!.id)}
-          chatVisible={reviewChatVisible} onToggleChat={() => setReviewChatVisible(!reviewChatVisible)}
-          setChatHost={setReviewChatHost} onCommentAdded={showReviewChat} />
-          : floatingPanel.isExpanded ? null : useCenteredPromptLayout ? (
+        {reviewVisible && ws.currentWorkspace ? (
+          <LazyWorkspaceReview key={ws.currentWorkspace.id}
+            workspaceId={ws.currentWorkspace.id} rootPath={ws.currentWorkspace.rootPath}
+            isExpanded={reviewExpanded} onToggleExpanded={() => setExpandedReviewWorkspace(reviewExpanded ? null : ws.currentWorkspace!.id)}
+            chatVisible={reviewChatVisible} onToggleChat={() => setReviewChatVisible(!reviewChatVisible)}
+            setChatHost={setReviewChatHost} onCommentAdded={showReviewChat} />
+        ) : floatingPanel.isExpanded ? null : useCenteredPromptLayout ? (
           <div
             className={`flex h-full min-h-0 flex-col items-center justify-center-safe gap-4 overflow-y-auto overscroll-none py-10 noscrollbar ${CONTENT_COLUMN_GUTTER}`}
           >

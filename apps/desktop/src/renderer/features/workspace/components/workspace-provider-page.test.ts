@@ -50,6 +50,7 @@ const page = vi.hoisted(() => ({
   toggleChatPin: vi.fn(),
   isMobile: false,
   workspaceLoading: false,
+  loadReview: vi.fn(),
   workspaceView: {} as { activeTab?: string; workspaceViewKey?: string; workspaceViews?: Record<string, { activeTab: string }> },
 }));
 vi.mock("../hooks/use-chat-actions", () => ({ useChatActions: () => ({ toggleChatPin: page.toggleChatPin }) }));
@@ -67,6 +68,13 @@ vi.mock("@/features/bridge/components/replica-workspace-view", () => ({
   ReplicaWorkspaceView: ({ initialRun }: { initialRun?: { id: string } }) =>
     createElement("div", { "data-testid": "replica-view", "data-run": initialRun?.id }, "Read-only"),
 }));
+vi.mock("./workspace-review", () => {
+  page.loadReview();
+  return {
+    WorkspaceReview: ({ workspaceId }: { workspaceId: string }) =>
+      createElement("div", { "data-testid": "review-view" }, workspaceId),
+  };
+});
 
 vi.mock("@/hooks/use-browser-panel", () => ({
   useBrowserPanel: () => ({
@@ -161,7 +169,7 @@ vi.mock("@/hooks/use-bottom-terminal", () => ({
   useBottomTerminal: () => ({ isOpen: false }),
 }));
 vi.mock("@/hooks/use-mode-config", () => ({
-  useModeConfig: () => ({ mode: page.mode, showTabs: page.mode === "developer", showTerminal: false }),
+  useModeConfig: () => ({ mode: page.mode, showTabs: page.mode === "developer", showChangesTab: page.mode === "developer", showTerminal: false }),
 }));
 vi.mock("@/hooks/use-workspace-route-top-rounding", () => ({
   useWorkspaceRouteTopRounding: () => "",
@@ -189,21 +197,23 @@ function AssistantLocation() {
   return createElement("output", { "data-testid": "assistant-route" }, useLocation().search);
 }
 
-function renderPage(browserChatOnly = false) {
-  return render(
-    createElement(
-      MemoryRouter,
-      null,
-      createElement(MainHeaderProvider, null,
-        createElement(Header),
-        createElement(WorkspaceProviderPage, {
-          providerId: "codex",
-          variant: "codex",
-          browserChatOnly,
-        }),
-      ),
+function pageElement(browserChatOnly = false) {
+  return createElement(
+    MemoryRouter,
+    null,
+    createElement(MainHeaderProvider, null,
+      createElement(Header),
+      createElement(WorkspaceProviderPage, {
+        providerId: "codex",
+        variant: "codex",
+        browserChatOnly,
+      }),
     ),
   );
+}
+
+function renderPage(browserChatOnly = false) {
+  return render(pageElement(browserChatOnly));
 }
 
 afterEach(() => {
@@ -236,6 +246,37 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     )),
   );
   const route = () => render(linkedRun());
+
+  it("loads Review on demand and keeps the tab bar mounted while the viewer loads", async () => {
+    const run = { id: "run-1", status: "succeeded", providerId: "codex", mode: "developer" };
+    page.state = {
+      runs: [run], activeTab: run.id, activeRunId: run.id, activeRun: run, composerRun: run,
+      currentEvents: [], currentWorkspace: { id: "ws", rootPath: "/repo" },
+      openIssueTabs: [], openSignalTabs: [], openNoteTabs: [], reviewTabOpen: true,
+      showInput: true, goal: "", uploadedFiles: [],
+    };
+    const view = renderPage();
+    const tabs = screen.getByTestId("tabs");
+    expect(page.loadReview).not.toHaveBeenCalled();
+
+    page.state.activeTab = "review";
+    view.rerender(pageElement());
+    expect(screen.getByText("Loading changes…")).toBeTruthy();
+    expect(screen.getByTestId("tabs")).toBe(tabs);
+    expect((await screen.findByTestId("review-view")).textContent).toBe("ws");
+    expect(page.loadReview).toHaveBeenCalledOnce();
+
+    page.state.activeTab = run.id;
+    view.rerender(pageElement());
+    expect(screen.queryByTestId("review-view")).toBeNull();
+    expect(screen.getByTestId("pinned-input")).toBeTruthy();
+
+    page.state.activeTab = "review";
+    view.rerender(pageElement());
+    expect(screen.getByTestId("review-view").textContent).toBe("ws");
+    expect(screen.queryByText("Loading changes…")).toBeNull();
+    expect(page.loadReview).toHaveBeenCalledOnce();
+  });
 
   it("redirects an old assistant Code link before mounting the workspace composer", async () => {
     page.state = { runs: [{ id: "run-1", assistantId: "testflight", mode: "developer", workspaceId: "mains" }] };

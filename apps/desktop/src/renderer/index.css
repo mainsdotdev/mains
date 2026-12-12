@@ -30,9 +30,8 @@
 
 /* Suppress all animations/transitions until the app signals readiness, so
    opens/closes during the launch churn are instant instead of stuttery.
-   `.app-ready` is added to <html> by main.tsx once fonts are loaded and the
-   main thread has gone idle after the startup mount/query storm (time-bounded
-   to ~2.5s) — see markAppReady() in lib/app-ready.ts. */
+   After the renderer mounts, lib/app-ready.ts waits for idle time and fonts
+   before adding `.app-ready` to <html> (up to 2.5 seconds). */
 html:not(.app-ready) *,
 html:not(.app-ready) *::before,
 html:not(.app-ready) *::after {

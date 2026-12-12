@@ -215,6 +215,38 @@ func mateChatProfileAcceptsUndefinedApprovalOverrides(provider: String) throws {
     #expect(try Wire.webSocketURL(URL(string: "https://mac.example.com:8787/socket")!).absoluteString == "wss://mac.example.com:8787/socket")
 }
 
+@Test func wireDatesPreserveEveryServerMillisecond() throws {
+    let encoder = JSONEncoder(), decoder = Wire.decoder()
+    for ms in 0..<1000 {
+        let text = String(format: "2023-11-14T22:13:20.%03dZ", ms)
+        let expected = Date(timeIntervalSince1970: Double(1_700_000_000_000 + ms) / 1000)
+        let tagged = try encoder.encode(["$date": text])
+        let bare = try encoder.encode(text)
+        #expect(try decoder.decode(Date.self, from: tagged) == expected)
+        #expect(try decoder.decode(Date.self, from: bare) == expected)
+    }
+    #expect(try decoder.decode(Date.self, from: Data("1250".utf8)) == Date(timeIntervalSince1970: 1.25))
+}
+
+@Test func wireDateFallbackRetainsLegacyParsingAndRejection() throws {
+    let fractional = ISO8601DateFormatter(), whole = ISO8601DateFormatter()
+    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    whole.formatOptions = [.withInternetDateTime]
+    let encoder = JSONEncoder(), decoder = Wire.decoder()
+    for text in [
+        "1969-12-31T23:59:59.999Z", "1970-01-01T00:00:00.000Z", "2000-02-29T12:00:00.123Z",
+        "2024-02-29T11:11:11Z", "2024-02-29T10:11:11.456-01:00", "2026-12-31T14:01:00.888543Z",
+        "2025-02-29T10:20:13.018Z", "2025-12-31T23:59:60.543Z", "2026-13-01T14:01:00.599Z",
+        "2026-01-01T24:00:00.000Z", "2100-02-29T00:00:01.100Z", "2026-01-01T00:00:00.12xZ", "invalid",
+    ] {
+        let expected = fractional.date(from: text) ?? whole.date(from: text)
+        let tagged = try encoder.encode(["$date": text])
+        let bare = try encoder.encode(text)
+        #expect((try? decoder.decode(Date.self, from: tagged)) == expected, "\(text)")
+        #expect((try? decoder.decode(Date.self, from: bare)) == expected, "\(text)")
+    }
+}
+
 @Test @MainActor func largeWireDecodeRunsOutsideTheMainThread() async throws {
     let payload = JSONValue.array(Array(repeating: .string(String(repeating: "x", count: 5_000)), count: 400))
     let (isMainThread, values) = try await Wire.decodeOffMain {

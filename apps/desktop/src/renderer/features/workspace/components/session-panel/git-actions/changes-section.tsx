@@ -5,6 +5,7 @@ import { Alert, Button, Text, toast } from "@/components/ui";
 import { useAppDispatch } from "@/lib/redux/hooks";
 import { setSessionPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
 import { openReviewTab } from "@/lib/redux/slices/workspaceSlice";
+import { preloadWorkspaceReview } from "../../lazy-workspace-review";
 import {
   useResyncWorkspaceDiffMutation,
   useDiscardWorkspacePathsMutation,
@@ -218,6 +219,8 @@ export function ChangesSection({ panel }: { panel: GitActionsPanel }) {
         {hasChanges && (
           <div className="p-1.5 pb-1">
             <Button
+              onPointerEnter={preloadWorkspaceReview}
+              onFocus={preloadWorkspaceReview}
               onClick={() => {
                 dispatch(openReviewTab());
                 dispatch(setSessionPanelOpen(false));

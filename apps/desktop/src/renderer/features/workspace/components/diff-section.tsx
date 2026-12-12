@@ -22,6 +22,7 @@ import { extractErrorMessage } from "@/lib/extract-error-message";
 import { DIFF_ADDED_TEXT, DIFF_REMOVED_TEXT, SEVERITY_TEXT } from "../lib/severity";
 import { parseFileDiffSegment, parsePerFileStats } from "../lib/parse-diff";
 import { FileStatusLetter } from "./file-status-letter";
+import { preloadWorkspaceReview } from "./lazy-workspace-review";
 import { normalizePath, pathsMatch } from "../lib/path-utils";
 import { describeDiscard, type DiscardTarget } from "../lib/describe-discard";
 
@@ -192,6 +193,7 @@ export function DiffSection({
   return (
     <div className="flex-1 flex flex-col min-h-0">
       <Button type="button" onClick={() => dispatch(openReviewTab())}
+        onPointerEnter={preloadWorkspaceReview} onFocus={preloadWorkspaceReview}
         className="button-neutral border-0 bg-primary-200/60 dark:bg-primary/6 hover:bg-primary-200/80 dark:hover:bg-primary/8! mb-2 flex shrink-0 items-center justify-center gap-2 rounded-xl px-3 py-1.5 text-s text-primary-900 dark:text-primary-100">
         <Review className="size-4" />Review mode
       </Button>

@@ -40,7 +40,7 @@ import { SpaceModeProvider } from "./hooks/use-active-space";
 import { ReduxProvider } from "./providers/redux-provider";
 import { ErrorBoundary, Toaster } from "@/components/ui";
 import { useAppSelector, useAppDispatch } from "./lib/redux/hooks";
-import { onAppReady } from "./lib/app-ready";
+import { onAppReady, scheduleAppReady } from "./lib/app-ready";
 import { isWeb, useIsMobile } from "./lib/platform";
 import {
   setSidebarCollapsed,
@@ -115,6 +115,13 @@ function useDropdownAnimationPrewarm() {
       el?.remove();
     };
   }, []);
+}
+
+// Mount inside the active screen so a suspended first-run import cannot
+// signal readiness while its fallback is still blank.
+function StartupReady() {
+  useEffect(scheduleAppReady, []);
+  return null;
 }
 
 function AppContent() {
@@ -304,6 +311,7 @@ function AppContent() {
         <Toaster />
         <Suspense fallback={null}>
           <OnboardingScreen />
+          <StartupReady />
         </Suspense>
       </>
     );
@@ -331,6 +339,7 @@ function AppContent() {
 
   return (
     <>
+      <StartupReady />
       <Toaster />
       <CommandMenu />
       <AtlasBookmarkModal />

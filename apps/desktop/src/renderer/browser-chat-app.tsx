@@ -11,6 +11,7 @@ import { WorkspaceProviderPage } from "@/features/workspace/components/workspace
 import { AssistantChat } from "@/features/assistants/components/assistant-chat";
 import { getProviderVariantById } from "@/lib/provider-variants";
 import { applyGlassEffects } from "@/lib/app-themes";
+import { scheduleAppReady } from "@/lib/app-ready";
 import { useAppDispatch } from "@/lib/redux/hooks";
 import { persistor } from "@/lib/redux";
 import { mirrorRunQueue, type ConversationQueue } from "@/lib/redux/slices/runQueueSlice";
@@ -38,6 +39,7 @@ function ChatHost() {
 }
 
 function SyncContext({ context }: { context: BrowserChatContext }) {
+  useEffect(scheduleAppReady, []);
   const navigate = useNavigate();
   const location = useLocation();
   const dispatch = useAppDispatch();

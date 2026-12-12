@@ -8,7 +8,11 @@ public struct MathMarkdown: Sendable {
     /// Extract TeX before Markdown interprets backslashes, pipes or underscores.
     /// Code spans/fences, escaped dollars and ordinary currency remain literal.
     public static func prepare(_ source: String) -> Self? {
-        guard source.utf8.count <= 128 * 1024 else { return nil }
+        // Every supported opener starts with one of these ASCII bytes. Skip the
+        // character array and placeholder allocation for ordinary streamed prose.
+        let bytes = source.utf8
+        guard bytes.count <= 128 * 1024,
+              bytes.contains(UInt8(ascii: "$")) || bytes.contains(UInt8(ascii: "\\")) else { return nil }
         let chars = Array(source), prefix = "MAINSFORMULA" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
         var output = "", formulas: [Formula] = [], i = 0, budget = 2_000_000
         func has(_ value: String, at index: Int) -> Bool {
