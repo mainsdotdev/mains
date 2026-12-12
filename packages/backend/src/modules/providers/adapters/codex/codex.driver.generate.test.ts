@@ -10,7 +10,7 @@ import { configureBackendRuntime } from "../../../../runtime/backend-runtime";
 import { createNodeBackendRuntime } from "../../../../runtime/node-backend-runtime";
 import { spawnProvider, killProviderProcess } from "../provider-process";
 vi.mock("../provider-process", () => ({ spawnProvider: vi.fn(), killProviderProcess: vi.fn() }));
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => vi.clearAllMocks());
 function processFixture() {
     const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), stdin: new PassThrough() });
     vi.mocked(spawnProvider).mockReturnValue(child as unknown as ReturnType<typeof spawnProvider>);
@@ -18,7 +18,6 @@ function processFixture() {
 }
 describe("Codex isolated one-shot generation", () => {
     it("attaches the bundled style references and collects only the new image thread's PNG", async () => {
-        vi.mocked(spawnProvider).mockClear();
         const child = processFixture();
         const home = fs.mkdtempSync(path.join(os.tmpdir(), "mains-card-native-test-"));
         const restore = configureBackendRuntime(createNodeBackendRuntime({ dataDir: home, appVersion: "test" }));
@@ -34,6 +33,8 @@ describe("Codex isolated one-shot generation", () => {
                 "package.png", "mains.png", "alarm-clock.png", "git-branch.png",
             ]);
             expect(inputs.every((file) => path.dirname(file) === cwd && fs.existsSync(file))).toBe(true);
+            expect(argv).toContain("read-only");
+            expect(argv).not.toContainEqual(expect.stringMatching(/^include_apply_patch_tool=/));
             for (const flag of ["features.image_generation=true", "features.code_mode_host=true", "features.code_mode=false", "features.shell_tool=false"]) {
                 expect(argv).toContain(flag);
             }
@@ -53,7 +54,6 @@ describe("Codex isolated one-shot generation", () => {
         } finally {
             restore();
             fs.rmSync(home, { recursive: true, force: true });
-            vi.mocked(spawnProvider).mockClear();
         }
     });
     it("uses the chosen model/effort in an empty read-only directory with work tools disabled", async () => {
@@ -66,6 +66,7 @@ describe("Codex isolated one-shot generation", () => {
         expect(argv).toContain('model_reasoning_effort="high"');
         expect(argv).toContain("read-only");
         expect(argv).toContain("--ignore-user-config");
+        expect(argv).not.toContainEqual(expect.stringMatching(/^include_apply_patch_tool=/));
         expect(argv).toContain('web_search="disabled"');
         for (const feature of ["shell_tool", "unified_exec", "multi_agent", "apps", "plugins", "hooks", "computer_use", "image_generation"])
             expect(argv).toContain(`features.${feature}=false`);

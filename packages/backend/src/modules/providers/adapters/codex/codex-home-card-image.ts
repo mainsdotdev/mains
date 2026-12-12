@@ -13,7 +13,7 @@ export function isolatedCodexConfig(imageGeneration = false): string[] {
   const disabled = ["shell_tool", "unified_exec", "apps", "plugins", "multi_agent", "multi_agent_v2",
     "computer_use", "browser_use", "browser_use_external", "in_app_browser", "code_mode",
     "goals", "memories", "hooks", "skill_search", "tool_suggest", "workspace_dependencies", "view_image"];
-  return ["-c", 'web_search="disabled"', "-c", "include_apply_patch_tool=false", "-c", "project_doc_max_bytes=0", "-c", "mcp_servers={}",
+  return ["-c", 'web_search="disabled"', "-c", "project_doc_max_bytes=0", "-c", "mcp_servers={}",
     "-c", `features.image_generation=${imageGeneration}`,
     // The native image tool uses this host even with general code mode turned off.
     "-c", `features.code_mode_host=${imageGeneration}`,
