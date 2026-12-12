@@ -592,7 +592,26 @@ describe("codex.driver / app-server protocol", () => {
       return { driver, logPath };
     }
 
-    it.each(["0.153.0", "0.166.0"])("finds accepted input by identity on a later page with CLI %s", async (version) => {
+    function historyRequests(logPath: string) {
+      return readProtocolLog(logPath).filter(({ method }) =>
+        method === "thread/turns/list" || method === "thread/metadata/list");
+    }
+
+    function historyViews(logPath: string) {
+      return historyRequests(logPath).map(({ method, params }) =>
+        method === "thread/metadata/list" ? "metadata" : (params as { itemsView: string }).itemsView);
+    }
+
+    function summary(id: string, clientId: string, data: unknown[] = [], nextCursor: string | null = null) {
+      return { ...turn(id, clientId), itemsView: "summary", metadata: { data, nextCursor } };
+    }
+
+    function steer(turnId: string, type = "steer", contentIndex = 0) {
+      return { turnId, sourceItemId: "item-1", firstSeenOrdinal: 1,
+        record: { type, contentIndex, clientId: "input-1", input: { type: "text", text: "Another message", text_elements: [] } } };
+    }
+
+    it.each(["0.153.0", "0.166.0", "0.176.1", "0.177.0-alpha.1", "unknown"])("finds accepted input by identity on a later page with CLI %s", async (version) => {
       vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", version);
       const { driver, logPath } = setup([
         { cursor: null, result: { data: [turn("decoy", "another-input")], nextCursor: "empty-page" } },
@@ -608,6 +627,142 @@ describe("codex.driver / app-server protocol", () => {
           ...(cursor ? { cursor } : {}),
         })));
       expect(messages.some((message) => message.method === "thread/read")).toBe(false);
+    });
+
+    it.each(["0.177.0", CODEX_APP_SERVER_PROTOCOL_VERSION, NEWER_THAN_TESTED])("confirms a queued message from summaries alone with CLI %s", async (version) => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", version);
+      const { driver, logPath } = setup([
+        { itemsView: "summary", cursor: null, result: { data: [summary("decoy", "another-input")], nextCursor: "empty" } },
+        { itemsView: "summary", cursor: "empty", result: { data: [], nextCursor: "older" } },
+        { itemsView: "summary", cursor: "older", result: { data: [summary("accepted-turn", "input-1")], nextCursor: "unused" } },
+      ]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread"))
+        .resolves.toEqual({ accepted: true, turnId: "accepted-turn" });
+      expect(historyRequests(logPath).map(({ params }) => params)).toEqual([undefined, "empty", "older"].map((cursor) => ({
+        threadId: "stored-thread", limit: 50, sortDirection: "desc", itemsView: "summary", ...(cursor ? { cursor } : {}),
+      })));
+    });
+
+    it.each(["steer", "steerInlineImage"])("confirms a %s from the matching turn's embedded metadata", async (type) => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", CODEX_APP_SERVER_PROTOCOL_VERSION);
+      const { driver, logPath } = setup([{ itemsView: "summary", cursor: null, result: {
+        data: [
+          summary("unrelated", "input-2", [steer("other-turn", type)], "unused-metadata"),
+          summary("accepted-turn", "input-3", [steer("accepted-turn", type)]),
+        ],
+        nextCursor: "unused-turns",
+      } }]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread"))
+        .resolves.toEqual({ accepted: true, turnId: "accepted-turn" });
+      expect(historyRequests(logPath)).toHaveLength(1);
+    });
+
+    it("follows empty metadata pages in the same turn scope and keeps cursor sets separate", async () => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", CODEX_APP_SERVER_PROTOCOL_VERSION);
+      const turnId = "accepted-turn";
+      const method = "thread/metadata/list";
+      const { driver, logPath } = setup([
+        { itemsView: "summary", cursor: null, result: { data: [], nextCursor: "cursor-1" } },
+        { itemsView: "summary", cursor: "cursor-1", result: { data: [summary(turnId, "other", [], "cursor-1")], nextCursor: "unused" } },
+        { method, turnId, cursor: "cursor-1", result: { data: [], nextCursor: "cursor-2", unavailableTurnIds: [] } },
+        { method, turnId, cursor: "cursor-2", result: { data: [steer(turnId)], nextCursor: "unused", unavailableTurnIds: [] } },
+      ]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).resolves.toEqual({ accepted: true, turnId });
+      const requests = historyRequests(logPath);
+      expect(requests).toHaveLength(4);
+      expect(requests.slice(2)).toMatchObject(["cursor-1", "cursor-2"].map((cursor) => ({
+        method, params: { threadId: "stored-thread", turnId, cursor },
+      })));
+    });
+
+    it.each([
+      { probe: "0.177.1", running: "0.176.1", view: "full" },
+      { probe: "0.176.1", running: "0.177.0", view: "summary" },
+    ])("uses the running server's version $running if it differs from $probe", async ({ probe, running, view }) => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", probe);
+      vi.stubEnv("MAINS_CODEX_FIXTURE_USER_AGENT", `mains/${running} (macOS)`);
+      const { driver, logPath } = setup([{
+        cursor: null, itemsView: view, result: { data: [view === "full" ? turn("t", "input-1") : summary("t", "input-1")], nextCursor: null },
+      }]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).resolves.toEqual({ accepted: true, turnId: "t" });
+      expect(historyViews(logPath)).toEqual([view]);
+    });
+
+    it.each([
+      { reason: "no matching entry", data: [summary("t", "other")] },
+      { reason: "unavailable metadata", data: [{ ...summary("t", "other"), metadata: null }] },
+      { reason: "a live turn", data: [{ ...summary("t", "other", [steer("t")]), status: "inProgress" }] },
+      { reason: "an interrupted turn", data: [{ ...summary("t", "other", [steer("t")]), status: "interrupted" }] },
+      { reason: "an empty summary", data: [] },
+    ])("recovers a steer from full user messages after $reason", async ({ data }) => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", CODEX_APP_SERVER_PROTOCOL_VERSION);
+      const full = turn("t", "other");
+      full.items.push({ ...full.items[0], id: "second-message", clientId: "input-1" });
+      const { driver, logPath } = setup([
+        { itemsView: "summary", cursor: null, result: { data, nextCursor: null } },
+        { itemsView: "full", cursor: null, result: { data: [full], nextCursor: "unneeded" } },
+      ]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).resolves.toEqual({ accepted: true, turnId: "t" });
+      expect(historyViews(logPath)).toEqual(["summary", "full"]);
+    });
+
+    it.each([
+      { reason: "unsupported", reply: { error: { code: -32601, message: "Method not found" } } },
+      { reason: "a repeated cursor", reply: { result: { data: [], nextCursor: "next", unavailableTurnIds: [] } } },
+      { reason: "an unavailable turn", reply: { result: { data: [steer("t")], nextCursor: null, unavailableTurnIds: ["t"] } } },
+      { reason: "a foreign turn", reply: { result: { data: [steer("foreign")], nextCursor: null, unavailableTurnIds: [] } } },
+    ])("restarts full history when metadata reports $reason", async ({ reply }) => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", CODEX_APP_SERVER_PROTOCOL_VERSION);
+      const { driver, logPath } = setup([
+        { itemsView: "summary", cursor: null, result: { data: [summary("t", "other", [], "next")], nextCursor: null } },
+        { method: "thread/metadata/list", turnId: "t", cursor: "next", ...reply },
+        { itemsView: "full", cursor: null, result: { data: [], nextCursor: "next" } },
+        { itemsView: "full", cursor: "next", result: { data: [turn("real", "input-1")], nextCursor: null } },
+      ]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).resolves.toEqual({ accepted: true, turnId: "real" });
+      expect(historyViews(logPath)).toEqual(["summary", "metadata", "full", "full"]);
+    });
+
+    it("rejects lookalike IDs and checks all original pages before reporting absence", async () => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", CODEX_APP_SERVER_PROTOCOL_VERSION);
+      const decoy = { ...summary("t", "other", [
+        steer("foreign"), steer("t", "attachment"), steer("t", "webSearch"), steer("t", "steer", 1),
+      ]), clientTurnId: "input-1" };
+      const { driver, logPath } = setup([
+        { itemsView: "summary", cursor: null, result: { data: [decoy], nextCursor: null } },
+        { itemsView: "full", cursor: null, result: { data: [turn("t", "other")], nextCursor: "last" } },
+        { itemsView: "full", cursor: "last", result: { data: [], nextCursor: null } },
+      ]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).resolves.toEqual({ accepted: false });
+      expect(historyViews(logPath)).toEqual(["summary", "full", "full"]);
+      expect(readProtocolLog(logPath).map(({ method }) => method)).toEqual([
+        "initialize", "initialized", "thread/turns/list", "thread/turns/list", "thread/turns/list",
+      ]);
+    });
+
+    it("keeps delivery unknown if full history fails after a summary cursor loop", async () => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", CODEX_APP_SERVER_PROTOCOL_VERSION);
+      const { driver, logPath } = setup([
+        { itemsView: "summary", cursor: null, result: { data: [], nextCursor: "loop" } },
+        { itemsView: "summary", cursor: "loop", result: { data: [], nextCursor: "loop" } },
+        { itemsView: "full", cursor: null, error: { code: -32603, message: "Full history unavailable" } },
+      ]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).rejects.toThrow("Full history unavailable");
+      expect(historyViews(logPath)).toEqual(["summary", "summary", "full"]);
+    });
+
+    it.each([
+      { data: [summary("partial", "other")], nextCursor: null },
+      { data: [], nextCursor: "" },
+      { data: [] },
+    ])("never treats partial full history as proof of absence (%#)", async (result) => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", CODEX_APP_SERVER_PROTOCOL_VERSION);
+      const { driver, logPath } = setup([
+        { itemsView: "summary", cursor: null, error: { code: -32602, message: "Unsupported view" } },
+        { itemsView: "full", cursor: null, result },
+      ]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).rejects.toThrow(/incomplete|invalid pagination/);
+      expect(historyViews(logPath)).toEqual(["summary", "full"]);
     });
 
     it("reports unaccepted input only after the last history page", async () => {

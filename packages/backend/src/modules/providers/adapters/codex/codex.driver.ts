@@ -54,8 +54,9 @@ import { logWorkspaceActivity } from "../../../workspace";
 // through the SaveReview/SaveFinding tools.
 import { workspaceRepo } from "../../../workspace/workspace.repo";
 import { adoptConfig, createLogger, resolveCatalogDefaultId } from "../adapter.shared";
-import type { CodexAppServerParams, CodexAppServerResult } from "./codex-app-server-protocol/rpc";
+import type { CodexAppServerParams } from "./codex-app-server-protocol/rpc";
 import { CodexAppServer } from "./codex-app-server.client";
+import { getCodexInputStatus } from "./codex-input-history";
 import { codexMcpResourceTarget, createCodexMcpApps } from "./codex-mcp-apps";
 import { assertCodexMateMcpScope, codexMateMcpConfig, readCodexMateMcpServers } from "./codex-mate-mcp";
 import { readCodexMatePlugins, readCodexMatePluginSkills } from "./codex-mate-plugins";
@@ -97,6 +98,7 @@ export const CODEX_MIN_CLI_VERSION = "0.153.0";
 const CODEX_ANSWER_MODERATION_VERSION = "0.169.0";
 const CODEX_REALTIME_HISTORY_VERSION = "0.171.0";
 const CODEX_ACCOUNT_VOICE_SETTINGS_VERSION = "0.174.0";
+const CODEX_STEER_METADATA_VERSION = "0.177.0";
 
 function compareCodexVersions(left: string, right: string): number | null {
   const parse = (value: string): [number, number, number] | null => {
@@ -347,6 +349,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
   let codexCompatibilityPromise: Promise<void> | null = null;
   const mcpThreadResumePromises = new Map<string, Promise<void>>();
   const serversWithRealtimeHistory = new WeakSet<CodexAppServer>();
+  const serversWithSteerMetadata = new WeakSet<CodexAppServer>();
   const suggestFollowUp = createCodexFollowUpSuggestions();
   // One-shot generation model (titles, commit messages, PR bodies): Codex's
   // "fast and affordable agentic coding model" tier, at medium effort.
@@ -692,6 +695,10 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     if (serverVersion && (compareCodexVersions(serverVersion, CODEX_REALTIME_HISTORY_VERSION) ?? -1) >= 0) {
       serversWithRealtimeHistory.add(server);
     }
+    if (serverVersion && (compareCodexVersions(serverVersion, CODEX_STEER_METADATA_VERSION) ?? -1) >= 0 &&
+      !serverVersion.startsWith(`${CODEX_STEER_METADATA_VERSION}-`)) {
+      serversWithSteerMetadata.add(server);
+    }
     const voiceVersion = serverVersion ? compareCodexVersions(serverVersion, CODEX_ACCOUNT_VOICE_SETTINGS_VERSION) : null;
     if (voiceVersion !== null && voiceVersion >= 0) {
       const maySupportLegacyVoice = serverVersion?.startsWith(`${CODEX_ACCOUNT_VOICE_SETTINGS_VERSION}-`) ?? false;
@@ -848,25 +855,9 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
 
     async getInputStatus(runId, clientUserMessageId, sessionId) {
       const threadId = runCoordinator.getSessionThread(runId) ?? sessionId;
-      if (!threadId) return { accepted: false };
+      if (!threadId || !clientUserMessageId) return { accepted: false };
       const server = await ensureServer();
-      const cursors = new Set<string>();
-      let cursor: string | null = null;
-      do {
-        const page: CodexAppServerResult<"thread/turns/list"> = await server.sendRequest("thread/turns/list", {
-          threadId, limit: 50, sortDirection: "desc", itemsView: "full",
-          ...(cursor ? { cursor } : {}),
-        });
-        const turn = page.data.find((turn) => turn.items.some((item) =>
-          item.type === "userMessage" && item.clientId === clientUserMessageId));
-        if (turn) return { accepted: true, turnId: turn.id };
-        cursor = page.nextCursor;
-        if (cursor) {
-          if (cursors.has(cursor)) throw new Error("Codex history returned a repeated pagination cursor");
-          cursors.add(cursor);
-        }
-      } while (cursor);
-      return { accepted: false };
+      return getCodexInputStatus(server, threadId, clientUserMessageId, serversWithSteerMetadata.has(server));
     },
 
     async executePrompt(

@@ -169,7 +169,7 @@ input.on("line", (line) => {
         process.env.MAINS_CODEX_FIXTURE_LEGACY_INITIALIZE === "1"
           ? { userAgent: "mains-test-codex-app-server" }
           : {
-              userAgent: "mains-test-codex-app-server",
+              userAgent: process.env.MAINS_CODEX_FIXTURE_USER_AGENT ?? "mains-test-codex-app-server",
               codexHome: "/tmp/mains-test-codex-home",
               platformFamily: "unix",
               platformOs: "macos",
@@ -184,9 +184,14 @@ input.on("line", (line) => {
       break;
     }
 
+    case "thread/metadata/list":
     case "thread/turns/list": {
       const pages = JSON.parse(process.env.MAINS_CODEX_FIXTURE_HISTORY_PAGES ?? '[{"cursor":null,"result":{"data":[],"nextCursor":null,"backwardsCursor":null}}]');
-      const page = pages.find((page) => page.cursor === (params.cursor ?? null));
+      const page = pages.find((page) =>
+        (page.method ?? "thread/turns/list") === method &&
+        page.cursor === (params.cursor ?? null) &&
+        page.turnId === params.turnId &&
+        (page.itemsView === undefined || page.itemsView === params.itemsView));
       if (!page) respondError(id, -32602, "Invalid fixture history cursor");
       else if (page.error) respondError(id, page.error.code, page.error.message);
       else respond(id, page.result);

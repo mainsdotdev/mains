@@ -51,7 +51,7 @@ function assertContains(relativePath, snippets) {
   }
 }
 
-function assertTurnHistory() {
+function assertTurnHistory(version) {
   assertContains("v2/ThreadTurnsListParams.ts", [
     "threadId: string", "cursor?: string | null", "limit?: number | null",
     "sortDirection?: SortDirection | null", "itemsView?: TurnItemsView | null",
@@ -68,6 +68,7 @@ function assertTurnHistory() {
 
   const turn = readBinding(`v2/${turnType}.ts`);
   assert.match(turn, /\bid:\s*string\s*[,;}]/, "thread/turns/list must return a string id for each turn");
+  assert.match(turn, /\bitemsView:\s*TurnItemsView\b/, "thread/turns/list must report the returned items view");
   const itemType = turn.match(/\bitems:\s*Array<(\w+)>\s*[,;}]/)?.[1];
   assert.ok(itemType, "thread/turns/list must return items[] for each turn");
 
@@ -77,6 +78,19 @@ function assertTurnHistory() {
     /"type":\s*"userMessage"[^}]*\bclientId:\s*string \| null\s*[,;}]/,
     "thread/turns/list must expose userMessage.clientId",
   );
+
+  // 0.176 exposes metadata for searches, but not for steering inputs.
+  if (compareVersions(version, "0.177.0") >= 0 && !version.includes("0.177.0-")) {
+    assertContains("v2/TurnItemsView.ts", ['"summary"']);
+    assertContains("v2/TurnStatus.ts", ['"completed"', '"inProgress"']);
+    assert.match(turn, /\bmetadata:\s*\w+\s*\| null\b/, "summary turns must expose nullable metadata");
+    assertContains("ClientRequest.ts", ['"method": "thread/metadata/list"']);
+    assertContains("v2/ThreadMetadataListParams.ts", ["threadId: string", "turnId?: string | null", "cursor?: string | null"]);
+    assertContains("v2/ThreadMetadataListResponse.ts", ["nextCursor: string | null", "unavailableTurnIds: Array<string>"]);
+    assertContains("v2/ThreadMetadataEntry.ts", ["turnId: string", "record:"]);
+    assertContains("v2/ThreadTurnMetadataRecord.ts", ['"type": "steer"', '"type": "steerInlineImage"', "clientId?: string"]);
+    assertContains("v2/ThreadTurnMetadataSteer.ts", ["contentIndex: number", "clientId?: string"]);
+  }
 }
 
 async function smokeRuntime(cliVersion) {
@@ -281,7 +295,7 @@ try {
     '"method": "account/rateLimits/read"',
     '"method": "plugin/list"',
   ]);
-  assertTurnHistory();
+  assertTurnHistory(versionOutput);
   assertContains("v2/ModelListParams.ts", ["cursor?: string | null"]);
   assertContains("v2/SkillsListParams.ts", [
     "cwds?: Array<string>",

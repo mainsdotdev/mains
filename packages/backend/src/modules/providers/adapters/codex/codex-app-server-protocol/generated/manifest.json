@@ -1374,6 +1374,14 @@
       "sha256": "12a488ddd5d1bc54436ff1523fba38a38a6de7c6d1b4e9ccddc126b95cbf323d"
     },
     {
+      "path": "v2/ThreadMetadataListParams.ts",
+      "sha256": "cda1675ed3ff7a6cc8549f77d70ab73aad22323e948745c4b6101647d147cc82"
+    },
+    {
+      "path": "v2/ThreadMetadataListResponse.ts",
+      "sha256": "1029f0dd0eb1f704f5f6dc973b53ef60a25cd83a8ec4df72127bce3336abc9e6"
+    },
+    {
       "path": "v2/ThreadReadParams.ts",
       "sha256": "c24743cb5655b4c71a853a2a290412d78e1a27e0278f2a0cde9bd9d9b78118a8"
     },

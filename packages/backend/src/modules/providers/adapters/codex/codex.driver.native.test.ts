@@ -7,6 +7,7 @@ import path from "node:path";
 import { text } from "node:stream/consumers";
 import { expect, it, vi } from "vitest";
 import type { AcquiredSession, CodexAdapterConfig, WorkRunRequest } from "../../../../../shared/adapter.types";
+import { CodexAppServer } from "./codex-app-server.client";
 import { createCodexDriver } from "./codex.driver";
 
 // Run with CODEX_BINARY set to the CLI path to exercise the real app server.
@@ -18,6 +19,10 @@ it.skipIf(!binary)("checks input history and Web Search on a real Codex thread, 
   const home = path.join(root, "codex");
   const cwd = path.join(root, "workspace");
   const webSearchRequests: ResponsesTool[][] = [];
+  const requests = vi.spyOn(CodexAppServer.prototype, "sendRequest");
+  const historyViews = () => requests.mock.calls.flatMap(([method, params]) =>
+    method === "thread/turns/list" && params && "itemsView" in params ? [params.itemsView] : []);
+  let beforeNextResponse: (() => Promise<void>) | undefined;
   const api = createServer(async (request, response) => {
     if (request.method !== "POST" || request.url !== "/v1/responses") {
       response.writeHead(404).end();
@@ -26,6 +31,9 @@ it.skipIf(!binary)("checks input history and Web Search on a real Codex thread, 
     try {
       const { tools } = JSON.parse(await text(request)) as { tools: ResponsesTool[] };
       webSearchRequests.push(tools.filter((tool) => tool.type === "web_search"));
+      const beforeResponse = beforeNextResponse;
+      beforeNextResponse = undefined;
+      await beforeResponse?.();
       const result = {
         id: `resp_mains_smoke_${webSearchRequests.length}`,
         status: "completed",
@@ -56,7 +64,7 @@ it.skipIf(!binary)("checks input history and Web Search on a real Codex thread, 
     approvalMode: "never",
     timeout: 10_000,
   } satisfies CodexAdapterConfig;
-  const driver = createCodexDriver({ ...config });
+  let driver = createCodexDriver({ ...config });
   try {
     api.listen(0, "127.0.0.1");
     await once(api, "listening");
@@ -103,10 +111,17 @@ it.skipIf(!binary)("checks input history and Web Search on a real Codex thread, 
     expect(resumed.sessionId).toBe(created.sessionId);
     const resumedTurnId = await execute(resumed);
 
+    const version = (await driver.getAccountInfo!())?.cli?.version ?? "";
+    const [major, minor] = version.split(".").map(Number);
+    const expectsSummary = major > 0 || (major === 0 && minor >= 177 && !version.startsWith("0.177.0-"));
+    requests.mockClear();
     await expect(driver.getInputStatus!(request.runId, clientUserMessageId, created.sessionId))
       .resolves.toEqual({ accepted: true, turnId: resumedTurnId });
+    expect(historyViews()).toEqual([expectsSummary ? "summary" : "full"]);
+    requests.mockClear();
     await expect(driver.getInputStatus!(request.runId, "never-submitted", created.sessionId))
       .resolves.toEqual({ accepted: false });
+    expect(historyViews()).toEqual(expectsSummary ? ["summary", "full"] : ["full"]);
 
     driver.updateConfig!({ ...config, webSearchMode: "cached" });
     const forked = await driver.forkSession!({
@@ -123,6 +138,37 @@ it.skipIf(!binary)("checks input history and Web Search on a real Codex thread, 
       [],
       [{ type: "web_search", external_web_access: false }],
     ]);
+
+    // Hold the local model response so the steer is definitely sent to a live turn.
+    const steered = await driver.resumeSession!({ ...request, message: "Start another turn." });
+    const steerId = "native-steer";
+    let release!: () => void;
+    const modelRequested = new Promise<void>((ready) => {
+      beforeNextResponse = () => new Promise<void>((resolve) => { release = resolve; ready(); });
+    });
+    const running = execute(steered);
+    await Promise.race([modelRequested, running.then(() => { throw new Error("Turn finished before the steer"); })]);
+    let receipt: { turnId: string };
+    try {
+      receipt = await driver.steerRun!({ runId: request.runId, message: "Change direction.", clientUserMessageId: steerId });
+      requests.mockClear();
+      // An acknowledged steer can still be pending in the live history.
+      const live = await driver.getInputStatus!(request.runId, steerId, created.sessionId);
+      if (live.accepted) expect(live.turnId).toBe(receipt.turnId);
+      expect(historyViews()).toEqual(expectsSummary ? ["summary", "full"] : ["full"]);
+    } finally {
+      release();
+    }
+    expect(await running).toBe(receipt.turnId);
+
+    // Reconcile after reconnect with only the persisted thread ID, without replaying the input.
+    await driver.shutdown?.();
+    driver = createCodexDriver({ ...config });
+    requests.mockClear();
+    await expect(driver.getInputStatus!(request.runId, steerId, created.sessionId))
+      .resolves.toEqual({ accepted: true, turnId: receipt.turnId });
+    expect(historyViews()).toEqual([expectsSummary ? "summary" : "full"]);
+    expect(requests.mock.calls.map(([method]) => method)).toEqual(["initialize", "thread/turns/list"]);
   } finally {
     try {
       await driver.shutdown?.();
@@ -130,6 +176,7 @@ it.skipIf(!binary)("checks input history and Web Search on a real Codex thread, 
       const closed = new Promise<void>((resolve) => api.close(() => resolve()));
       api.closeAllConnections();
       await closed;
+      requests.mockRestore();
       vi.unstubAllEnvs();
       fs.rmSync(root, { recursive: true, force: true });
     }

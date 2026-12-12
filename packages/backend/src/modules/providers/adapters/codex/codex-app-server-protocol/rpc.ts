@@ -68,6 +68,8 @@ import type { ThreadGoalGetParams } from "./generated/v2/ThreadGoalGetParams";
 import type { ThreadGoalGetResponse } from "./generated/v2/ThreadGoalGetResponse";
 import type { ThreadGoalSetParams } from "./generated/v2/ThreadGoalSetParams";
 import type { ThreadGoalSetResponse } from "./generated/v2/ThreadGoalSetResponse";
+import type { ThreadMetadataListParams } from "./generated/v2/ThreadMetadataListParams";
+import type { ThreadMetadataListResponse } from "./generated/v2/ThreadMetadataListResponse";
 import type { ThreadReadParams } from "./generated/v2/ThreadReadParams";
 import type { ThreadReadResponse } from "./generated/v2/ThreadReadResponse";
 import type { ThreadTurnsListParams } from "./generated/v2/ThreadTurnsListParams";
@@ -183,6 +185,7 @@ export interface CodexAppServerRpc {
   >;
   "thread/goal/get": RpcMethod<ThreadGoalGetParams, ThreadGoalGetResponse>;
   "thread/goal/set": RpcMethod<ThreadGoalSetParams, ThreadGoalSetResponse>;
+  "thread/metadata/list": RpcMethod<ThreadMetadataListParams, ThreadMetadataListResponse>;
   "thread/read": RpcMethod<ThreadReadParams, ThreadReadResponse>;
   "thread/turns/list": RpcMethod<ThreadTurnsListParams, ThreadTurnsListResponse>;
   // Servers before 0.174 accept a per-call voice. Newer servers use account preferences.
