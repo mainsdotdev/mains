@@ -119,8 +119,8 @@ provider/auth controller, filesystem panel or terminal.
 
 ## Run locally
 
-Use the repository's Node version (22.12 or later). Install each package in its
-own directory; there is no root install.
+Wrangler and Miniflare require Node.js 22.19.0 or later. Install each package
+in its own directory. There is no root install.
 
 ```sh
 cd packages/backend

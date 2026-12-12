@@ -96,6 +96,11 @@ npm run smoke:package
 so the desktop dependencies must be installed when using either command from a
 source checkout.
 
+The server pins `node-pty` to `1.2.0-beta.19` because the macOS prebuild in
+`1.1.0` can install without execute permission on `spawn-helper`. When moving
+back to a stable release, run `npm run smoke:package` on macOS to verify that
+the installed archive can open a terminal and read its output.
+
 The executable host lives here; the shared implementation lives in
 `packages/backend` and is consumed through `@mains/backend`. The backend package
 has an ESLint guard against Electron imports, and this app's Vite build also

@@ -170,8 +170,30 @@ const path = require("node:path");
 const { createRequire } = require("node:module");
 const { spawnSync } = require("node:child_process");
 const pty = require("node-pty");
-if (typeof pty.spawn !== "function") throw new Error("node-pty did not load");
 (async () => {
+  // Loading the native addon succeeds even if macOS cannot execute spawn-helper.
+  // Use Node itself so the probe works on hosts without the user's shell.
+  await new Promise((resolve, reject) => {
+    const terminal = pty.spawn(process.execPath, [
+      "-e", "if (!process.stdin.isTTY || !process.stdout.isTTY) process.exit(1); process.stdout.write('mains-pty-ok')",
+    ]);
+    const timeout = setTimeout(() => {
+      terminal.kill();
+      reject(new Error("Packaged PTY timed out"));
+    }, 10000);
+    let output = "";
+    terminal.onData((data) => { output += data; });
+    terminal.onExit(({ exitCode, signal }) => {
+      clearTimeout(timeout);
+      if (exitCode !== 0 || signal || !output.includes("mains-pty-ok")) {
+        reject(new Error("Packaged PTY failed (exit " + exitCode + ", signal " + signal + ")"));
+      } else {
+        resolve();
+      }
+    });
+  });
+  console.log("Packaged PTY spawn and output passed");
+
   const claude = await import("@anthropic-ai/claude-agent-sdk");
   if (typeof claude.query !== "function") throw new Error("Claude SDK did not load");
   const claudeEntry = require.resolve("@anthropic-ai/claude-agent-sdk");
@@ -231,7 +253,7 @@ if (typeof pty.spawn !== "function") throw new Error("node-pty did not load");
   const probe = spawnSync(process.execPath, [probePath], {
     cwd: temporaryRoot,
     stdio: "inherit",
-    timeout: 30000,
+    timeout: 40000,
   });
   if (probe.status !== 0) {
     throw new Error(`Installed dependency probe failed (exit ${probe.status})`);

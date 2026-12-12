@@ -188,8 +188,9 @@ class ReleaseTest < Minitest::Test
     assert_equal 'dev.mains.ios.dev', debug.build_settings.fetch('PRODUCT_BUNDLE_IDENTIFIER')
     config = MainsRelease::Config.new
     assert_equal '1.0.0', config.version
-    assert_equal 10, config.next_build(9)
-    assert_equal 13, config.next_build(12)
+    assert_operator config.local_build, :>=, 10
+    assert_equal config.local_build, config.next_build(9)
+    assert_equal config.local_build + 1, config.next_build(config.local_build)
   end
 
   def test_export_command_contains_authentication_flags_only_once
