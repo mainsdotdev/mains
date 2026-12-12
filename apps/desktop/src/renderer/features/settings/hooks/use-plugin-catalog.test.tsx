@@ -99,8 +99,23 @@ describe("plugin catalog page lifetime", () => {
         expect(first.result.current.data?.marketplaces[0].name).toBe("new backend");
         expect(second.result.current.data?.marketplaces[0].name).toBe("new backend");
       });
+      expect(replacement.requests).toHaveLength(1);
       expect(remote.invoke).toHaveBeenCalledWith(CHANNELS.providers.cancelPluginCatalog, remote.requests[0].args);
       expect(replacement.invoke.mock.calls.filter(([channel]) => channel === CHANNELS.providers.cancelPluginCatalog)).toHaveLength(0);
+    } finally { off(); }
+  });
+
+  it("does not start a replacement request when the page closes during a backend switch", async () => {
+    const off = onTransportChange(() => store.dispatch(baseApi.util.resetApiState()));
+    try {
+      const page = renderHook(() => usePluginCatalog("codex"), { wrapper: Wrapper });
+      await waitFor(() => expect(remote.requests).toHaveLength(1));
+      const replacement = backend();
+      await act(async () => {
+        setTransport(replacement.transport);
+        page.unmount();
+      });
+      expect(replacement.requests).toHaveLength(0);
     } finally { off(); }
   });
 

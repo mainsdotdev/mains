@@ -52,7 +52,11 @@ export function usePluginCatalog(providerId: string) {
             providersApi.endpoints.getProviderPlugins.select(providerId)(getState()).isError);
           request = load(providerId, useCache && !failed);
         };
-        if (previous) void previous.then(run); else run();
+        // A cache reset can clear the running query synchronously. On a switch,
+        // let every old reader release its subscription before starting a new
+        // request with the same key, or the last reader can abort that request.
+        if (previous || !preferCache) void Promise.resolve(previous).then(run);
+        else run();
       };
       const restart = () => start(false);
       retry.current = restart;
