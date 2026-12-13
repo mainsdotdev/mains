@@ -6,9 +6,14 @@ import { Provider } from "react-redux";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { McpAppEntrypoint } from "@mains/contracts/mcp-apps";
+import type { Space } from "@/lib/redux/api";
 
-const mocks = vi.hoisted(() => ({ openGlobal: vi.fn(), closePanel: vi.fn(), homeClick: vi.fn(),
+const mocks = vi.hoisted(() => ({ openGlobal: vi.fn(), closePanel: vi.fn(), homeClick: vi.fn(), spaceChange: vi.fn(),
   entries: [] as McpAppEntrypoint[], providerId: "codex", panelOpen: false, expanded: false }));
+const spaces = [
+  { id: "codex-space", name: "Codex", providerId: "codex", icon: "icon:codex" },
+  { id: "claude-space", name: "Claude", providerId: "claude_code", icon: "icon:claude" },
+] as Space[];
 const app: McpAppEntrypoint = {
   id: "magicpath/account-1", name: "MagicPath", server: "codex_apps", tool: "magicpath.open_canvas",
   resourceUri: "ui://magicpath/canvas", entrypoints: ["global"], preferredModelDisplayMode: "fullscreen",
@@ -37,14 +42,16 @@ import { getProviderVariantById } from "@/lib/provider-variants";
 function railStore() { return configureStore({ reducer: { appSettings: appSettingsReducer } }); }
 function tree(state: ReturnType<typeof railStore>, helpMenuOpen = false) {
   return <Provider store={state}><MemoryRouter initialEntries={["/code/ws-1"]}>
-    <NavigationRail showTasks={false} pluginsAvailable atlasAvailable={!!getProviderVariantById(mocks.providerId)?.supportsAtlas} spaces={[]} activeSpaceId={null}
-      onHomeClick={mocks.homeClick} onSpaceChange={vi.fn()} onSettingsClick={vi.fn()} onHelpClick={vi.fn()} helpMenuOpen={helpMenuOpen} />
+    <NavigationRail showTasks pluginsAvailable atlasAvailable={!!getProviderVariantById(mocks.providerId)?.supportsAtlas} spaces={spaces} activeSpaceId={spaces[0].id}
+      onHomeClick={mocks.homeClick} onSpaceChange={mocks.spaceChange} onSettingsClick={vi.fn()} onHelpClick={vi.fn()} helpMenuOpen={helpMenuOpen} />
     <Routes>
       <Route path="/code/:workspaceId" element={<div>Conversation</div>} />
       <Route path="/assistants" element={<div>Mates page</div>} />
       <Route path="/apps/:appId" element={<McpAppPage />} />
       <Route path="/plugins" element={<div>Plugins page</div>} />
       <Route path="/atlas" element={<div>Atlas page</div>} />
+      <Route path="/pulse" element={<div>Pulse page</div>} />
+      <Route path="/tasks" element={<div>Tasks page</div>} />
     </Routes>
   </MemoryRouter></Provider>;
 }
@@ -64,6 +71,15 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("rail app navigation", () => {
+  it.each(["Mates", "Pulse", "Atlas", "Tasks"])("keeps spaces selectable without highlighting a provider on %s", (page) => {
+    renderRail();
+    expect(screen.getByRole("button", { name: "Codex", pressed: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: page }));
+    expect(screen.getByRole("button", { name: "Codex", pressed: false })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Claude", pressed: false }));
+    expect(mocks.spaceChange).toHaveBeenCalledWith("claude-space");
+  });
+
   it("fills the Mates icon while Mates is the current page", () => {
     renderRail();
     const assistants = screen.getByRole("button", { name: "Mates" });
@@ -121,7 +137,7 @@ describe("rail app navigation", () => {
     expect(mocks.homeClick).toHaveBeenCalledOnce();
   });
 
-  it.each([false, true])("deactivates Home while an MCP app is open (expanded: %s), then restores it on close", (expanded) => {
+  it.each([false, true])("restores Home and the selected space after closing an MCP app (expanded: %s)", (expanded) => {
     const h = renderRail();
     act(() => h.state.dispatch(setMcpAppPinned({ providerId: "codex", pinKey: mcpAppPinKey(app), pinned: true,
       availablePinKeys: [mcpAppPinKey(app)] })));
@@ -129,10 +145,12 @@ describe("rail app navigation", () => {
     mocks.panelOpen = true; mocks.expanded = expanded;
     h.rerender(tree(h.state));
     expect(screen.getByRole("button", { name: "Home" }).getAttribute("aria-current")).toBeNull();
+    expect(screen.getByRole("button", { name: "Codex", pressed: false })).toBeTruthy();
     expect(screen.getByRole("button", { name: "MagicPath" }).getAttribute("aria-current")).toBe("page");
     mocks.panelOpen = false;
     h.rerender(tree(h.state));
     expect(screen.getByRole("button", { name: "Home" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("button", { name: "Codex", pressed: true })).toBeTruthy();
     expect(screen.getByRole("button", { name: "MagicPath" }).getAttribute("aria-current")).toBeNull();
   });
 

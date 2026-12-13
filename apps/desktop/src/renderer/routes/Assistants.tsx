@@ -1,25 +1,40 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useStore } from "react-redux";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import type { RootState } from "@/lib/redux";
 import { useGetAccountQuery } from "@/lib/redux/api";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { setWorkspaceGroupExpanded } from "@/lib/redux/slices/appSettingsSlice";
+import { setPreviewOpen } from "@/lib/redux/slices/previewSlice";
 import { useAssistantOverviewQuery, useAssistantConversationsQuery, useArchiveAssistantMutation } from "@/lib/redux/api/assistantsApi";
 import { Button } from "@/components/ui";
 import { Bot, Plus } from "@/components/ui/icons";
 import { AssistantProfileHeader } from "@/features/assistants/components/assistant-profile-header";
-import { assistantConversationOwner, reportAssistantAvatar, visitAssistantConversation, replaceAssistantConversationDraft } from "@/lib/redux/slices/assistantsSlice";
+import { assistantAccountOwner, assistantConversationOwner, rememberAssistantScreen, reportAssistantAvatar, visitAssistantConversation, replaceAssistantConversationDraft } from "@/lib/redux/slices/assistantsSlice";
 import { AssistantProfileForm } from "@/features/assistants/components/assistant-profile-form";
-import { ASSISTANT_INFO_TABS, AssistantInfoPanel } from "@/features/assistants/components/assistant-info-panel";
+import { AssistantInfoPanel } from "@/features/assistants/components/assistant-info-panel";
 import { AssistantChat } from "@/features/assistants/components/assistant-chat";
 import { AssistantTeamWork } from "@/features/assistants/components/assistant-team-work";
 import { AssistantRobotAvatar } from "@/features/assistants/components/assistant-robot-avatar";
 import { useAssistantAvatarActivity } from "@/features/assistants/hooks/use-assistant-avatar-activity";
 import { useAssistantUpdates } from "@/features/assistants/hooks/use-assistant-updates";
 import { usePreviewPanel } from "@/hooks/use-preview-panel";
-import { assistantHref, assistantTeamGroupKey } from "@/features/assistants/lib/assistant-navigation";
+import { ASSISTANT_INFO_TABS, assistantHref, assistantTeamGroupKey, type AssistantInfoTab } from "@/features/assistants/lib/assistant-navigation";
 import { errorText } from "@/features/assistants/lib/assistant-ui";
 import { isAvatarWorking, overviewAvatarState, type AssistantAvatarState } from "@/features/assistants/lib/assistant-avatar-activity";
 import { composerOwnerKey } from "@/features/workspace/lib/ui-context";
+import { runOwnerKey } from "../../shared/ui-state-keys";
+
+function writePanelTab(params: URLSearchParams, tab?: AssistantInfoTab) {
+  if (tab) {
+    params.set("tab", tab);
+    params.delete("panel");
+  } else {
+    params.delete("tab");
+    // History can distinguish an explicitly closed panel from a link that restores the saved view.
+    params.set("panel", "closed");
+  }
+}
 
 export default function AssistantsPage() {
   const backendId = useAppSelector(state => state.backends.activeBackendId ?? "local");
@@ -51,6 +66,7 @@ export default function AssistantsPage() {
 
 function AssistantConversations({ accountId, backendId }: { accountId: string; backendId: string }) {
   const dispatch = useAppDispatch();
+  const store = useStore<RootState>();
   const chatColumnRef = useRef<HTMLDivElement>(null);
   const { currentData: overview, error, isLoading, isFetching, refetch } = useAssistantOverviewQuery(accountId);
   const [params, setParams] = useSearchParams();
@@ -60,12 +76,19 @@ function AssistantConversations({ accountId, backendId }: { accountId: string; b
   const selectedId = params.get("assistant");
   const selected = overview?.assistants.find(a => a.id === selectedId);
   const firstActiveMate = overview?.assistants.find(a => !a.isArchived);
+  const accountKey = assistantAccountOwner(backendId, accountId);
+  const screenView = useAppSelector(state => state.assistants.screens[accountKey]);
+  const savedMate = overview?.assistants.find(a => !a.isArchived && a.id === screenView?.lastActiveMateId);
+  const savedPanel = selectedId ? screenView?.panels[selectedId] : undefined;
   const setupWelcome = selected?.isArchived ? undefined : overview?.welcomes?.find(welcome => welcome.assistantId === selectedId &&
     welcome.question?.profileSetup && !welcome.question.profileSetup.saved);
   const requestedRun = params.get("run");
   const runParam = setupWelcome?.runId ?? requestedRun;
   const runId = runParam && runParam !== "new" ? runParam : null;
-  const tab = params.get("tab");
+  const requestedTab = params.get("tab");
+  const tab = requestedTab ? ASSISTANT_INFO_TABS.find(option => option.value === requestedTab)?.value ?? "profile" : undefined;
+  const lastPanelTab = tab ?? savedPanel?.tab ?? "profile";
+  const hasPanelState = params.has("tab") || params.get("panel") === "closed";
   const creating = params.get("new") === "1";
   const emptyRequested = params.get("empty") === "1";
   const createdMateId = (location.state as { createdMateId?: string } | null)?.createdMateId;
@@ -82,6 +105,20 @@ function AssistantConversations({ accountId, backendId }: { accountId: string; b
     if (chats) dispatch(visitAssistantConversation({ ownerKey, runId: id, initialIds: chats.map(chat => chat.id) }));
     navigateChat(id);
   }, [dispatch, ownerKey, selectedId, chats, navigateChat]);
+  const openAssignmentChat = (id: string, chatId?: string | null) => {
+    if (id !== selectedId || !chatId) {
+      navigate(assistantHref(id, chatId));
+      return;
+    }
+    if (chatId === runId) return;
+
+    // Keep Assignments visible as the destination chat takes over preview ownership.
+    const targetOwner = runOwnerKey(backendId, chatId);
+    if (store.getState().preview.byOwner[targetOwner]?.open) {
+      dispatch(setPreviewOpen({ ownerKey: targetOwner, open: false }));
+    }
+    openChat(chatId);
+  };
   const visitedRoute = useRef("");
   useEffect(() => {
     if (!selected || !chats || !runParam) return;
@@ -103,20 +140,36 @@ function AssistantConversations({ accountId, backendId }: { accountId: string; b
     // Keep the outgoing chat hidden until the route has committed.
     if (archiveSucceeded && archiveRequest?.archived && archiveRequest.id !== selectedId) resetArchive();
   }, [archiveRequest, archiveSucceeded, resetArchive, selectedId]);
+  useLayoutEffect(() => {
+    if (!selected || !hasPanelState) return;
+    dispatch(rememberAssistantScreen({ accountKey, assistantId: selected.id, archived: selected.isArchived,
+      panel: { open: !!tab, tab: lastPanelTab } }));
+  }, [accountKey, dispatch, hasPanelState, lastPanelTab, selected, tab]);
   useEffect(() => {
     // A refresh can see the new Mate before the wizard has handled the create response.
     if (!overview || creating) return;
     if (!selectedId) {
-      if (!emptyRequested && firstActiveMate) {
-        setParams({ assistant: firstActiveMate.id }, { replace: true });
-      }
-    } else if (setupWelcome && requestedRun !== setupWelcome.runId) {
-      setParams(previous => { const next = new URLSearchParams(previous); next.set("run", setupWelcome.runId); return next; }, { replace: true });
-    } else if (selected && !selected.isArchived && chats && !runParam) {
-      setParams(previous => { const next = new URLSearchParams(previous); next.set("run", savedView?.activeRunId ?? chats[0]?.id ?? "new"); return next; }, { replace: true });
+      const fallback = savedMate ?? firstActiveMate;
+      if (!emptyRequested && fallback) setParams({ assistant: fallback.id }, { replace: true });
+      return;
     }
-  }, [overview, creating, emptyRequested, firstActiveMate, selectedId, selected, chats, runParam, requestedRun, setupWelcome, savedView?.activeRunId, setParams]);
-  const changeTab = useCallback((value?: string, replace = false) => setParams(previous => { const next = new URLSearchParams(previous); if (value) next.set("tab", value); else next.delete("tab"); return next; }, { replace }), [setParams]);
+    if (!selected) return;
+    const nextRun = setupWelcome?.runId ?? (!selected.isArchived && chats && !requestedRun
+      ? savedView?.activeRunId ?? chats[0]?.id ?? "new" : requestedRun);
+    if (hasPanelState && nextRun === requestedRun) return;
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      if (nextRun && nextRun !== requestedRun) next.set("run", nextRun);
+      if (!hasPanelState) writePanelTab(next, savedPanel?.open ? savedPanel.tab : undefined);
+      return next;
+    }, { replace: true, state: nextRun === requestedRun ? location.state : undefined });
+  }, [overview, creating, emptyRequested, savedMate, firstActiveMate, selectedId, selected, chats, requestedRun,
+    setupWelcome?.runId, savedView?.activeRunId, hasPanelState, savedPanel, location.state, setParams]);
+  const changeTab = useCallback((value?: AssistantInfoTab, replace = false) => setParams(previous => {
+    const next = new URLSearchParams(previous);
+    writePanelTab(next, value);
+    return next;
+  }, { replace }), [setParams]);
   const panelRequested = !!selected && !!tab;
   const panelOpen = panelRequested && !previewOpen;
   const chatOwner = selected && (!selected.isArchived || runId) ? composerOwnerKey({
@@ -150,7 +203,7 @@ function AssistantConversations({ accountId, backendId }: { accountId: string; b
   const { connected, live } = useAssistantAvatarActivity(ownerKey, runId);
   const avatarState = !connected || !selected || selected.isArchived ? "idle" : live ?? overviewAvatarState(overview, selected.id);
   const working = isAvatarWorking(avatarState);
-  const toggleInfoPanel = useCallback(() => changeTab(panelOpen ? undefined : "profile"), [changeTab, panelOpen]);
+  const toggleInfoPanel = useCallback(() => changeTab(panelOpen ? undefined : lastPanelTab), [changeTab, lastPanelTab, panelOpen]);
   const toggleArchive = async () => {
     if (!selected) return;
     const { id, isArchived } = selected;
@@ -182,7 +235,7 @@ function AssistantConversations({ accountId, backendId }: { accountId: string; b
         </div>
       ) : runParam ? <>
         <AssistantChat key={avatarScope} assistant={selected} welcome={overview?.welcomes?.find(w => w.assistantId === selected.id && w.runId === runId)}
-          animateWelcome={animateWelcome} selectedRunId={runId} onAvatarState={connected ? reportAvatarState : undefined} onOpenDetails={() => changeTab("profile")}
+          animateWelcome={animateWelcome} selectedRunId={runId} onAvatarState={connected ? reportAvatarState : undefined} onOpenDetails={() => changeTab(lastPanelTab)}
           onOpenChats={() => changeTab("chats")} onSelectRun={id => {
             if (selected.isArchived) return;
             if (!id) { openChat("new"); return; }
@@ -223,10 +276,11 @@ function AssistantConversations({ accountId, backendId }: { accountId: string; b
       </>}
     </div>}
     </div>
-    {selected && overview && !previewOpen && <AssistantInfoPanel key={selected.id} assistant={selected} overview={overview} avatarState={avatarState} isOpen={panelOpen}
+    {/* Let Details release its width as the preview reserves space in MainContent. */}
+    {selected && overview && <AssistantInfoPanel key={selected.id} assistant={selected} overview={overview} avatarState={avatarState} isOpen={panelOpen}
       chats={chats} selectedRunId={runId} chatsError={chatsError} onSelectChat={openChat} onRetryChats={() => void refetchChats()}
-      tab={ASSISTANT_INFO_TABS.find(option => option.value === tab)?.value ?? "profile"} onTabChange={changeTab} onClose={closeInfoPanel}
-      onToggleArchive={() => void toggleArchive()} archiving={archiveLoading || archivingSelected} error={failure}
-      openAssistant={(id, chatId) => navigate(assistantHref(id, chatId))} />}
+      tab={lastPanelTab} onTabChange={changeTab} onClose={closeInfoPanel}
+      onToggleArchive={toggleArchive} archiving={archiveLoading || archivingSelected} error={failure}
+      openAssistant={openAssignmentChat} />}
   </div>;
 }

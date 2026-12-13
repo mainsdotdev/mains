@@ -1,4 +1,5 @@
-import type { CreatePulseInput, UpdatePulseInput, PulseFrequency } from "./pulse.dto";
+import type { CreatePulseInput, UpdatePulseInput } from "./pulse.dto";
+import { PULSE_FREQUENCIES } from "@mains/contracts/routine-schedule";
 import { isEffortLevel } from "@mains/contracts/effort-levels";
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import {
@@ -8,11 +9,30 @@ import {
   providerSupportsMode,
 } from "@mains/contracts/modes";
 
-const FREQUENCIES: PulseFrequency[] = ["hourly", "daily", "weekdays", "weekly"];
-
 function validEffort(providerId: string, level: unknown): boolean {
   return typeof level === "string" &&
     (providerId === PROVIDER_IDS.codex || level === "" || isEffortLevel(level));
+}
+
+function validateRecurrence(input: CreatePulseInput): string | null {
+  const schedule = input.schedule;
+  if (input.frequency === "monthly" && !input.assistantId) return "Monthly schedules require a Mate routine";
+  if (schedule == null) return input.frequency === "monthly" ? "Choose a start date for a monthly routine" : null;
+  if (!input.assistantId) return "Calendar recurrence requires a Mate routine";
+  if (typeof schedule !== "object" || Array.isArray(schedule)) return "Invalid routine schedule";
+
+  const { startDate, interval, daysOfWeek } = schedule;
+  if (typeof startDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) return "Choose a valid start date";
+  const date = new Date(`${startDate}T00:00:00Z`);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== startDate) return "Choose a valid start date";
+  if (!Number.isSafeInteger(interval) || interval < 1) return "Repeat interval must be a positive whole number";
+  if (!Array.isArray(daysOfWeek) || daysOfWeek.length > 7 || new Set(daysOfWeek).size !== daysOfWeek.length ||
+      [...daysOfWeek].some(day => !Number.isInteger(day) || day < 0 || day > 6)) return "Choose valid days of the week";
+  if (input.frequency === "weekly" && (input.dayOfWeek == null || !daysOfWeek.includes(input.dayOfWeek))) {
+    return "Choose at least one weekly day, including the primary day";
+  }
+  if (input.frequency !== "weekly" && daysOfWeek.length) return "Selected days require a weekly schedule";
+  return null;
 }
 
 export function validateCreate(input: CreatePulseInput): string | null {
@@ -39,7 +59,7 @@ export function validateCreate(input: CreatePulseInput): string | null {
   if (!input.model) return "model is required";
   if (!input.title?.trim()) return "title is required";
   if (!input.prompt?.trim()) return "prompt is required";
-  if (!FREQUENCIES.includes(input.frequency)) return `Invalid frequency: ${input.frequency}`;
+  if (!PULSE_FREQUENCIES.includes(input.frequency)) return `Invalid frequency: ${input.frequency}`;
 
   if (input.frequency === "weekly") {
     if (input.dayOfWeek == null || input.dayOfWeek < 0 || input.dayOfWeek > 6) {
@@ -57,15 +77,16 @@ export function validateCreate(input: CreatePulseInput): string | null {
     return `Invalid effortLevel: ${input.effortLevel}`;
   }
 
-  return null;
+  return validateRecurrence(input);
 }
 
 /** Validate the merged settings so an effort-only patch uses the saved provider. */
-export function validateUpdate(input: UpdatePulseInput & { providerId: string }): string | null {
+export function validateUpdate(input: UpdatePulseInput & { providerId: string; assistantId?: string | null }): string | null {
   if (input.scheduleEnabled !== undefined && typeof input.scheduleEnabled !== "boolean") return "Invalid schedule setting";
-  if (input.frequency !== undefined && !FREQUENCIES.includes(input.frequency)) {
+  if (input.frequency !== undefined && !PULSE_FREQUENCIES.includes(input.frequency)) {
     return `Invalid frequency: ${input.frequency}`;
   }
+  if (input.frequency === "monthly" && !input.assistantId) return "Monthly schedules require a Mate routine";
   if (input.hour !== undefined && (input.hour < 0 || input.hour > 23)) {
     return "hour must be 0-23";
   }

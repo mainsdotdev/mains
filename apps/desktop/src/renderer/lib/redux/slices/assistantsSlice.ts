@@ -1,5 +1,6 @@
 import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
 import type { AssistantAvatarState } from "@/features/assistants/lib/assistant-avatar-activity";
+import type { AssistantInfoTab } from "@/features/assistants/lib/assistant-navigation";
 
 export interface AssistantConversationView {
   runIds: string[];
@@ -7,9 +8,24 @@ export interface AssistantConversationView {
   draftOpen: boolean;
 }
 
+interface AssistantPanelView {
+  open: boolean;
+  tab: AssistantInfoTab;
+}
+
+interface AssistantScreenView {
+  lastActiveMateId: string | null;
+  panels: Record<string, AssistantPanelView>;
+}
+
 export interface AssistantsState {
   views: Record<string, AssistantConversationView>;
+  screens: Record<string, AssistantScreenView>;
   avatarActivity?: { ownerKey: string; runId: string | null; state: AssistantAvatarState };
+}
+
+export function assistantAccountOwner(backendId: string, accountId: string): string {
+  return JSON.stringify([backendId, accountId]);
 }
 
 export function assistantConversationOwner(backendId: string, accountId: string, assistantId: string): string {
@@ -30,8 +46,17 @@ export function closeAssistantTab(view: AssistantConversationView, id: string): 
 
 const assistantsSlice = createSlice({
   name: "assistants",
-  initialState: { views: {} } as AssistantsState,
+  initialState: { views: {}, screens: {} } as AssistantsState,
   reducers: {
+    rememberAssistantScreen(state, { payload }: PayloadAction<{
+      accountKey: string; assistantId: string; archived: boolean; panel: AssistantPanelView;
+    }>) {
+      const { accountKey, assistantId, archived, panel } = payload;
+      const screen = state.screens[accountKey] ??= { lastActiveMateId: null, panels: {} };
+      if (!archived) screen.lastActiveMateId = assistantId;
+      const previous = screen.panels[assistantId];
+      if (previous?.open !== panel.open || previous.tab !== panel.tab) screen.panels[assistantId] = panel;
+    },
     reportAssistantAvatar(state, { payload }: PayloadAction<{ ownerKey: string; runId: string | null; state?: AssistantAvatarState }>) {
       const { ownerKey, runId, state: activity } = payload;
       const current = state.avatarActivity;
@@ -63,5 +88,5 @@ const assistantsSlice = createSlice({
   },
 });
 
-export const { reportAssistantAvatar, visitAssistantConversation, closeAssistantConversation, replaceAssistantConversationDraft } = assistantsSlice.actions;
+export const { rememberAssistantScreen, reportAssistantAvatar, visitAssistantConversation, closeAssistantConversation, replaceAssistantConversationDraft } = assistantsSlice.actions;
 export default assistantsSlice.reducer;

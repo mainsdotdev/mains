@@ -13,6 +13,7 @@ import {
 import { LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS, SUPPORTED_PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { DEFAULT_MODE_ID, MODE_IDS } from "@mains/contracts/modes";
 import { ISSUE_STATUS_CATEGORIES } from "@mains/contracts/issue-status";
+import { PULSE_FREQUENCIES, type RoutineSchedule } from "@mains/contracts/routine-schedule";
 
 /* -----------------------------
    ACCOUNTS / SETTINGS
@@ -1748,13 +1749,14 @@ export const pulses = sqliteTable(
     prompt: text("prompt").notNull(),
 
     frequency: text("frequency", {
-      enum: ["hourly", "daily", "weekdays", "weekly"],
+      enum: PULSE_FREQUENCIES,
     }).notNull(),
 
     dayOfWeek: integer("day_of_week"), // 0=Sun..6=Sat, only for weekly
     hour: integer("hour").notNull().default(9), // 0-23, ignored for hourly
     minute: integer("minute").notNull().default(0), // 0-59
     timezone: text("timezone").notNull(),
+    schedule: text("schedule", { mode: "json" }).$type<RoutineSchedule>(),
 
     thinkingMode: integer("thinking_mode", { mode: "boolean" })
       .notNull()
@@ -1815,6 +1817,7 @@ export const pulseWebhookReceipts = sqliteTable("pulse_webhook_receipts", {
   hookId: text("hook_id").notNull().references(() => pulseWebhooks.id, { onDelete: "cascade" }),
   receivedAt: integer("received_at").notNull(),
   status: text("status", { enum: ["starting", "started", "failed", "skipped", "uncertain"] }).notNull(),
+  isTest: integer("is_test", { mode: "boolean" }).notNull().default(false),
   runId: text("run_id"),
   error: text("error"),
 }, (table) => [index("idx_pulse_webhook_receipts_hook_time").on(table.hookId, table.receivedAt)]);

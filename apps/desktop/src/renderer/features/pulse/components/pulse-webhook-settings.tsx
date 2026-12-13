@@ -1,7 +1,7 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { PulseWebhookSettings as Settings } from "@mains/contracts/pulse-webhooks";
 import { Button, Caption, CopyButton, ErrorText, Input, Label, Muted, StatusBadge, Text, toast, type StatusTone } from "@/components/ui";
-import { ArrowUp } from "@/components/ui/icons";
+import { ArrowUp, Eye, EyeClosed } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 import { extractErrorMessage } from "@/lib/extract-error-message";
 import { formatAbsoluteDate } from "@/lib/format-date";
@@ -15,27 +15,44 @@ const DELIVERY_STATUS: Record<NonNullable<Settings["lastDelivery"]>["status"], {
   uncertain: { label: "Launch unconfirmed", tone: "warning" },
 };
 
-function WebhookCredentials({ webhook, disabled }: { webhook: NonNullable<Settings["webhook"]>; disabled?: boolean }) {
+function WebhookCredentials({ webhook, disabled, action }: {
+  webhook: NonNullable<Settings["webhook"]>; disabled?: boolean; action?: ReactNode;
+}) {
   const id = useId();
   const [transport] = useState(getTransport);
+  const [secretVisible, setSecretVisible] = useState(false);
   const [exampleOpen, setExampleOpen] = useState(false);
   const canCopy = () => getTransport() === transport;
 
   return <>
     <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5">
       <label htmlFor={`${id}-url`}><Caption>URL</Caption></label>
-      <Input id={`${id}-url`} aria-label="Webhook URL" value={webhook.url} readOnly className="px-2.5 py-1.5 font-mono text-xs focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent" />
+      <Input id={`${id}-url`} aria-label="Webhook URL" value={webhook.url} readOnly
+        className="font-mono focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent" />
       <CopyButton text={webhook.url} tooltip="Copy URL" copiedTooltip="URL copied" disabled={disabled} canCopy={canCopy} onError={() => toast.error("Could not copy webhook URL")} />
       <label htmlFor={`${id}-secret`}><Caption>Secret</Caption></label>
-      <Input id={`${id}-secret`} aria-label="Webhook secret" type="password" value={webhook.secret} autoComplete="off" readOnly className="px-2.5 py-1.5 text-xs focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent" />
+      <div className="relative min-w-0">
+        <Input id={`${id}-secret`} aria-label="Webhook secret" type={secretVisible ? "text" : "password"}
+          value={webhook.secret} autoComplete="off" spellCheck={false} readOnly
+          className="pr-9 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent" />
+        <Button variant="icon" iconSize="sm" aria-label={secretVisible ? "Hide secret" : "Show secret"}
+          aria-controls={`${id}-secret`} disabled={disabled} onClick={() => setSecretVisible(visible => !visible)}
+          className="absolute right-1.5 top-1/2 -translate-y-1/2">
+          {secretVisible ? <EyeClosed aria-hidden="true" /> : <Eye aria-hidden="true" />}
+        </Button>
+      </div>
       <CopyButton text={webhook.secret} tooltip="Copy secret" copiedTooltip="Secret copied" disabled={disabled} canCopy={canCopy} onError={() => toast.error("Could not copy webhook secret")} />
     </div>
     <div>
-      <Button variant="ghost" className="min-h-7 gap-1.5 px-1.5 text-xs text-primary-600 dark:text-primary-400"
-        aria-expanded={exampleOpen} aria-controls={`${id}-example`} onClick={() => setExampleOpen(open => !open)}>
-        <ArrowUp aria-hidden="true" className={cn("size-3 transition-transform motion-reduce:transition-none", exampleOpen ? "rotate-180" : "rotate-90")} />
-        Request example
-      </Button>
+      <div className="flex items-center justify-between gap-2">
+        <Button variant="bare"
+          className="inline-flex min-h-8 items-center gap-1.5 rounded-lg px-1.5 text-xs font-medium text-primary-600 hover:text-primary-900 dark:text-primary-400 dark:hover:text-primary-100"
+          aria-expanded={exampleOpen} aria-controls={`${id}-example`} onClick={() => setExampleOpen(open => !open)}>
+          Request example
+          <ArrowUp aria-hidden="true" className={cn("size-3 shrink-0 transition-transform motion-reduce:transition-none", exampleOpen ? "rotate-180" : "rotate-90")} />
+        </Button>
+        {action}
+      </div>
       <div id={`${id}-example`} role="region" aria-label="Webhook request example" hidden={!exampleOpen} className="mt-2 space-y-2">
         <Muted size="xs">Send a JSON POST to the webhook URL. Use a unique <code>eventId</code> for each event.</Muted>
         <Text as="pre" size="xs" tone="subtle" className="overflow-x-auto rounded-lg bg-primary-100 p-2.5 leading-relaxed dark:bg-primary-900"><code>{`Authorization: Bearer <secret>
@@ -61,22 +78,23 @@ export function PulseWebhookSetup({ webhook, busy, error, canRetry, onRetry, onC
 }) {
   return <section aria-label="Webhook setup" className="space-y-3">
     {busy && <Muted role="status">Registering webhook…</Muted>}
-    {webhook && <WebhookCredentials webhook={webhook} />}
     {error && <>
       <Muted>The routine is saved.</Muted>
       <ErrorText role="alert" className="wrap-anywhere">{error}</ErrorText>
     </>}
-    <div className="flex justify-end gap-2">
-      <Button type="button" variant={webhook ? "primary" : "ghost"} disabled={busy} onClick={onClose}>{webhook ? "Done" : "Close"}</Button>
-      {!webhook && !busy && canRetry && <Button type="button" variant="primary" onClick={onRetry}>Retry registration</Button>}
-    </div>
+    {webhook ? <WebhookCredentials webhook={webhook}
+      action={<Button variant="primary" disabled={busy} onClick={onClose}>Done</Button>} /> : <div className="flex justify-end gap-2">
+      <Button variant="ghost" disabled={busy} onClick={onClose}>Close</Button>
+      {!busy && canRetry && <Button variant="primary" onClick={onRetry}>Retry registration</Button>}
+    </div>}
   </section>;
 }
 
-export function PulseWebhookSettings({ pulseId, disabled, onOpenChat }: {
+export function PulseWebhookSettings({ pulseId, disabled, onOpenChat, onWebhookPresenceChange }: {
   pulseId: string;
   disabled?: boolean;
   onOpenChat(runId: string): void;
+  onWebhookPresenceChange?(configured: boolean | null): void;
 }) {
   const testDescriptionId = useId();
   const [transport] = useState(getTransport);
@@ -157,6 +175,11 @@ export function PulseWebhookSettings({ pulseId, disabled, onOpenChat }: {
   }, "Could not send the webhook test event");
 
   const hook = settings?.webhook;
+  const configured = settings || readError ? Boolean(hook) : null;
+  useEffect(() => {
+    onWebhookPresenceChange?.(configured);
+  }, [configured, onWebhookPresenceChange]);
+
   const busy = action !== null;
   const error = actionError || readError;
   const deliveries = settings?.recentDeliveries ?? (settings?.lastDelivery ? [{ ...settings.lastDelivery, id: "last-delivery" }] : []);
@@ -179,17 +202,17 @@ export function PulseWebhookSettings({ pulseId, disabled, onOpenChat }: {
         <Button type="button" variant="secondary" aria-describedby={testDescriptionId} disabled={disabled || busy || !settings.canSendTest} isLoading={action === "test"} onClick={() => void sendTest()}>
           Send test event
         </Button>
-        <Muted id={testDescriptionId} size="xs" tone="subtle">{settings.canSendTest ? "A test event starts a real run." : "Resume the automation to send a test event."}</Muted>
+        <Muted id={testDescriptionId} size="xs" tone="subtle">{settings.canSendTest ? "A test event starts a run to confirm delivery." : "Resume the automation to send a test event."}</Muted>
         {testDeliveryId && action !== "test" && !actionError && <Muted role="status" size="xs">Test event accepted by the relay.</Muted>}
       </div>}
       {(hook?.registered || deliveries.length > 0) && <div className="space-y-1.5 rounded-xl bg-primary-100 p-2.5 dark:bg-primary-950/65">
         <Label as="span" size="xs" className="block">Recent deliveries</Label>
         {deliveries.length === 0 ? <Muted size="xs" tone="subtle">No deliveries yet.</Muted> : (
           <ul aria-label="Recent deliveries" className="max-h-56 space-y-1.5 overflow-y-auto">
-            {deliveries.map(({ id, status, receivedAt, runId, error: deliveryError }) => (
+            {deliveries.map(({ id, status, receivedAt, runId, isTest, error: deliveryError }) => (
               <li key={id} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 py-1.5 text-xs">
                 <div className="grid min-w-0 justify-items-start gap-1">
-                  <StatusBadge tone={DELIVERY_STATUS[status].tone}>{id === testDeliveryId && "Test event · "}{DELIVERY_STATUS[status].label}</StatusBadge>
+                  <StatusBadge tone={DELIVERY_STATUS[status].tone}>{(isTest || id === testDeliveryId) && "Test event · "}{DELIVERY_STATUS[status].label}</StatusBadge>
                   <time dateTime={new Date(receivedAt).toISOString()} className="text-primary-500">{formatAbsoluteDate(receivedAt)}</time>
                   {deliveryError && <Muted size="xs" tone="subtle" className="wrap-anywhere">{deliveryError}</Muted>}
                 </div>

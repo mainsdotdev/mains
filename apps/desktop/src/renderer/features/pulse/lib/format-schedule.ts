@@ -1,4 +1,5 @@
 import type { PulseFrequency } from "@/lib/redux/api/pulseApi";
+import type { RoutineSchedule } from "@mains/contracts/routine-schedule";
 
 const DAY_NAMES = [
   "Sunday",
@@ -24,24 +25,32 @@ export function formatSchedule(args: {
   hour: number;
   minute: number;
   dayOfWeek?: number | null;
+  schedule?: RoutineSchedule | null;
   short?: boolean;
 }): string {
-  const { frequency, hour, minute, dayOfWeek, short } = args;
+  const { frequency, hour, minute, dayOfWeek, schedule, short } = args;
   const time = formatTime(hour, minute);
+  const interval = schedule?.interval ?? 1;
 
   switch (frequency) {
     case "hourly":
-      return "Every hour";
+      if (!schedule) return "Every hour";
+      return `Every ${interval === 1 ? "hour" : `${interval} hours`} from ${time}`;
     case "daily":
-      return `Daily at ${time}`;
+      return `${interval === 1 ? "Daily" : `Every ${interval} days`} at ${time}`;
     case "weekdays":
-      return `Weekdays at ${time}`;
+      return `${interval === 1 ? "Weekdays" : `Every ${interval} weekdays`} at ${time}`;
+    case "monthly": {
+      const repeat = interval === 1 ? "Monthly" : `Every ${interval} months`;
+      const day = schedule ? ` on day ${Number(schedule.startDate.slice(-2))}` : "";
+      return `${repeat}${day} at ${time}`;
+    }
     case "weekly": {
-      const day = dayOfWeek ?? 1;
-      const dayName = (short ? DAY_NAMES_SHORT : DAY_NAMES)[day] ?? "Mon";
-      return short
-        ? `${dayName} ${time}`
-        : `Weekly on ${dayName} at ${time}`;
+      const names = short ? DAY_NAMES_SHORT : DAY_NAMES;
+      const days = schedule?.daysOfWeek ?? [dayOfWeek ?? 1];
+      const weekdays = WEEK_DAYS.filter(day => days.includes(day.value)).map(day => names[day.value]).join(", ") || names[1];
+      const repeat = interval === 1 ? "Weekly" : `Every ${interval} weeks`;
+      return short && interval === 1 ? `${weekdays} ${time}` : `${repeat} on ${weekdays} at ${time}`;
     }
   }
 }
@@ -51,6 +60,7 @@ export const FREQUENCY_OPTIONS: { value: PulseFrequency; label: string }[] = [
   { value: "daily", label: "Daily" },
   { value: "weekdays", label: "Weekdays" },
   { value: "weekly", label: "Weekly" },
+  { value: "monthly", label: "Monthly" },
 ];
 
 export const WEEK_DAYS: { value: number; label: string; short: string }[] = [

@@ -7,6 +7,7 @@ import { appSettingsService } from "../appSettings";
 import { spaceService } from "../space";
 import { LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { assistantsService } from "../assistants";
 import { computeRoutineNextRunAt } from "./routine-schedule";
 import { pulseWebhookService, type PulseWebhookExecution } from "./pulse-webhooks";
@@ -17,6 +18,8 @@ import type {
   PulseFrequency,
   UpdatePulseInput,
 } from "./pulse.dto";
+
+const WEBHOOK_TEST_PROMPT = "Mains sent this webhook test to verify delivery. The test is complete when this run receives the event. Keep the run limited to confirming receipt in a short reply.";
 
 function assertPulseProvider(providerId: string): void {
   if (providerId === LEGACY_COPILOT_PROVIDER_ID) {
@@ -103,6 +106,8 @@ export function computeNextRunAt(spec: ScheduleSpec, from: Date): Date {
       }
       return next;
     }
+    case "monthly":
+      throw new Error("Monthly schedules require a Mate routine");
   }
 }
 
@@ -189,8 +194,8 @@ export const pulseService = {
     return pulseRepo.findAll();
   },
 
-  getById(id: string): Pulse | null {
-    return pulseRepo.findById(id) ?? null;
+  getById(id: string, { legacyMobile = false } = {}): Pulse | null {
+    return pulseRepo.findById(id, legacyMobile) ?? null;
   },
 
   /** The active pulse due soonest — what the scheduler's timer is waiting on. */
@@ -213,7 +218,10 @@ export const pulseService = {
       for (const key of ["title", "prompt", "frequency", "hour", "minute", "timezone", "mode"] as const) {
         if (existing[key] !== input[key]) throw new Error("This routine request already exists with different settings. Read and update it instead.");
       }
-      if (existing.workspaceId !== (input.workspaceId ?? null) || existing.dayOfWeek !== (input.dayOfWeek ?? null) || existing.isActive !== (input.isActive ?? true)) throw new Error("This routine request already exists with different settings. Read and update it instead.");
+      if (existing.workspaceId !== (input.workspaceId ?? null) || existing.dayOfWeek !== (input.dayOfWeek ?? null) ||
+          existing.isActive !== (input.isActive ?? true) || !isDeepStrictEqual(existing.schedule, input.schedule ?? null)) {
+        throw new Error("This routine request already exists with different settings. Read and update it instead.");
+      }
       return existing;
     }
     const nextRunAt = nextTime(input, new Date());
@@ -228,11 +236,11 @@ export const pulseService = {
     return this.create(accountId, { ...input, assistantId, providerId: "", model: "" }, requestKey);
   },
 
-  forAssistant(accountId: string, assistantId: string, offset = 0, { includeArchivedMate = false } = {}): Pulse[] {
+  forAssistant(accountId: string, assistantId: string, offset = 0, { includeArchivedMate = false, legacyMobile = false } = {}): Pulse[] {
     if (includeArchivedMate) {
       if (!assistantsService.get(assistantId, accountId)) throw new Error("Assistant is unavailable");
     } else assistantsService.require(assistantId, accountId);
-    return pulseRepo.findForAssistant(accountId, assistantId, offset);
+    return pulseRepo.findForAssistant(accountId, assistantId, offset, legacyMobile);
   },
 
   update(id: string, input: UpdatePulseInput): Pulse | null {
@@ -240,8 +248,9 @@ export const pulseService = {
     const existing = pulseRepo.findById(id);
     if (!existing) throw new Error("Pulse not found");
     if ("assistantId" in input || "mode" in input) throw new Error("A pulse keeps its original assistant and mode");
-    const allowed = new Set(["workspaceId", "collectionId", "providerId", "model", "title", "prompt", "frequency", "dayOfWeek", "hour", "minute", "timezone", "thinkingMode", "effortLevel", "isActive", "scheduleEnabled"]);
+    const allowed = new Set(["workspaceId", "collectionId", "providerId", "model", "title", "prompt", "frequency", "dayOfWeek", "hour", "minute", "timezone", "schedule", "thinkingMode", "effortLevel", "isActive", "scheduleEnabled"]);
     if (Object.keys(input).some(key => !allowed.has(key))) throw new Error("Unknown pulse setting");
+    if (input.schedule != null && !existing.assistantId) throw new Error("Calendar recurrence requires a Mate routine");
     if (existing.assistantId) {
       if (input.isActive !== undefined && typeof input.isActive !== "boolean") throw new Error("Routine activity must be true or false");
       if (input.isActive !== false) assistantsService.require(existing.assistantId, existing.accountId);
@@ -260,6 +269,14 @@ export const pulseService = {
       if (input.hour != null && !Number.isInteger(input.hour) || input.minute != null && !Number.isInteger(input.minute) || input.dayOfWeek != null && !Number.isInteger(input.dayOfWeek)) throw new Error("Choose a valid routine time");
     }
 
+    // Older editors send a single day. Keep the recurrence unless they change that choice.
+    if (existing.schedule && input.schedule === undefined) {
+      const frequency = input.frequency ?? existing.frequency;
+      const day = input.dayOfWeek === undefined ? existing.dayOfWeek : input.dayOfWeek;
+      if (frequency !== existing.frequency || day !== existing.dayOfWeek) {
+        input = { ...input, schedule: { ...existing.schedule, daysOfWeek: frequency === "weekly" && day != null ? [day] : [] } };
+      }
+    }
     if (input.workspaceId) assertOwnedRecord("workspaces", input.workspaceId);
     const merged = { ...existing, ...input };
     if (merged.isActive || input.providerId !== undefined) assertPulseProvider(merged.providerId);
@@ -272,12 +289,12 @@ export const pulseService = {
 
     // Recompute nextRunAt if any scheduling field changed
     const scheduleChanged =
-      input.scheduleEnabled !== undefined && input.scheduleEnabled !== existing.scheduleEnabled ||
-      input.frequency !== undefined ||
-      input.hour !== undefined ||
-      input.minute !== undefined ||
-      input.dayOfWeek !== undefined ||
-      !!existing.assistantId && input.timezone !== undefined ||
+      merged.scheduleEnabled !== existing.scheduleEnabled ||
+      merged.frequency !== existing.frequency ||
+      merged.hour !== existing.hour ||
+      merged.minute !== existing.minute ||
+      merged.dayOfWeek !== existing.dayOfWeek ||
+      !!existing.assistantId && (merged.timezone !== existing.timezone || !isDeepStrictEqual(merged.schedule, existing.schedule)) ||
       input.isActive === true && !existing.isActive;
 
     // Mode is fixed at creation; an update must keep the target shape
@@ -341,7 +358,9 @@ export const pulseService = {
 
       const now = new Date();
       const nextRunAt = !webhook && pulse.scheduleEnabled !== false ? nextTime(pulse, now) : undefined;
-      const initialContext = webhook ? [{ kind: "note" as const, content: webhook.content, metadata: { source: "pulse-webhook" } }] : undefined;
+      const isTest = webhook?.isTest === true;
+      const initialContext = webhook ? [{ kind: "note" as const, content: webhook.content,
+        metadata: { source: isTest ? "pulse-webhook-test" : "pulse-webhook" } }] : undefined;
 
       // Claim the pulse synchronously BEFORE awaiting anything so that a
       // concurrent scheduleNext()/tick() pass cannot see it as still due
@@ -354,7 +373,7 @@ export const pulseService = {
           const { assistantWork } = await import("../assistants");
           if (!current()) return null;
           assistantsService.require(pulse.assistantId, pulse.accountId);
-          const previous = pulse.lastAssignmentId ? assistantsService.assignment(pulse.accountId, pulse.lastAssignmentId) : null;
+          const previous = !isTest && pulse.lastAssignmentId ? assistantsService.assignment(pulse.accountId, pulse.lastAssignmentId) : null;
           if (previous && !["completed", "failed", "canceled"].includes(previous.status)) {
             throw new Error("The previous routine task is still open. Review it before starting another run.");
           }
@@ -362,11 +381,13 @@ export const pulseService = {
           const task = await assistantWork.assign({
             accountId: pulse.accountId, toAssistantId: pulse.assistantId,
             taskKey: manualTaskKey ?? `pulse:${pulse.id}:${occurrence}`,
-            title: pulse.title, prompt: pulse.prompt,
+            title: isTest ? `Webhook test · ${pulse.title}`.slice(0, 200) : pulse.title,
+            prompt: isTest ? `${WEBHOOK_TEST_PROMPT} Use ReportAssistantTask to mark the test completed with the receipt confirmation.` : pulse.prompt,
             execution: pulse.mode === "developer" ? { mode: "developer", workspaceId: pulse.workspaceId } : { mode: "work" },
           }, undefined, () => { if (!current()) throw new Error("Routine changed before dispatch"); },
           initialContext ? { kind: "pulse-webhook", context: { initialContext } } : undefined);
           launched = true;
+          if (isTest) return { ...pulse, lastRunId: task.workerRunId };
           pulseRepo.markRun(id, { lastRunAt: now, nextRunAt: current() ? nextRunAt : undefined, lastAssignmentId: task.id, lastError: null });
           const latest = pulseRepo.findById(id);
           return latest && webhook ? { ...latest, lastRunId: task.workerRunId } : latest ?? null;
@@ -401,10 +422,11 @@ export const pulseService = {
           mode: pulse.mode,
           providerId: pulse.providerId,
           model: pulse.model,
-          goal: pulse.prompt,
+          goal: isTest ? WEBHOOK_TEST_PROMPT : pulse.prompt,
           configSnapshot,
           ...(webhook ? { reservedRunId: webhook.id, initialContext } : {}),
         });
+        if (isTest) return { ...pulse, lastRunId: result.runId };
 
         pulseRepo.markRun(id, {
           lastRunAt: now,
@@ -416,7 +438,7 @@ export const pulseService = {
       } catch (err: any) {
         if (!launched && !current()) return null;
         const message = err?.message ?? String(err);
-        pulseRepo.markRun(id, { lastRunAt: now, nextRunAt: current() ? nextRunAt : undefined, lastError: message });
+        if (!isTest) pulseRepo.markRun(id, { lastRunAt: now, nextRunAt: current() ? nextRunAt : undefined, lastError: message });
         throw err instanceof Error ? err : new Error(message);
       } finally {
         if (nextRunAt && !launched && !current()) pulseRepo.releaseClaim(id, nextRunAt, pulse.nextRunAt);

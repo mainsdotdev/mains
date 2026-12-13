@@ -317,9 +317,9 @@ describe("codex.driver / app-server protocol", () => {
     tempDirs.push(tempDir);
     const logPath = path.join(tempDir, "protocol.jsonl");
     vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
-    const github = { command: "github-fixture" };
+    const github = { command: "github-fixture", startup_timeout_sec: 5 };
     vi.stubEnv("MAINS_CODEX_FIXTURE_MCP_SERVERS", JSON.stringify({
-      github, analytics: { command: "analytics-fixture" }, disabled: { ...github, enabled: false },
+      github: { ...github, tool_timeout_sec: null }, analytics: { command: "analytics-fixture" }, disabled: { ...github, enabled: false },
     }));
     const allowed = request("github-mate");
     vi.stubEnv("MAINS_CODEX_FIXTURE_PROJECT_MCP", JSON.stringify({ cwd: allowed.execution.cwd, servers: { workspace: { command: "workspace-fixture" } } }));

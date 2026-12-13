@@ -53,16 +53,15 @@ export function MainContent({
     // Clip the tab corner gutter at the main area's edge as tabs scroll.
     // The collapsed-sidebar inset still leaves room for the leading curve.
     <main
-      className="flex-1 min-w-0 overflow-hidden mx-1.25 mt-(--shell-header-top) mb-1.25 flex flex-col"
+      className="flex-1 min-w-0 overflow-hidden mx-1.25 mt-(--shell-header-top) mb-1.25 flex flex-col transition-[margin-left,margin-right] ease-out motion-reduce:transition-none"
       style={{
         marginLeft,
         marginRight,
         // Expanded workspace surfaces inherit the same gap as the tab strip.
         "--shell-header-inset-left": headerPaddingLeft ?? "0px",
         "--tab-leading-corner-opacity": sidebarCollapsed ? 1 : 0,
-        // Content margins track the panels as they slide — same duration so the
-        // two edges never drift apart mid-animation.
-        transition: `margin-left ${LAYOUT_PANEL_ANIM_MS}ms ease-out, margin-right ${LAYOUT_PANEL_ANIM_MS}ms ease-out`,
+        // Match the duration and easing of the adjacent panels.
+        transitionDuration: `${LAYOUT_PANEL_ANIM_MS}ms`,
       } as CSSProperties}
     >
       {(header || browserTabsInHeader || headerActions) && (

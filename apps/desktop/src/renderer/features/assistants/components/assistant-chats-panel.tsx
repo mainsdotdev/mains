@@ -12,14 +12,14 @@ export function AssistantChatsPanel({ chats, selectedRunId, error, disabled, onS
   onSelect(runId: string): void;
   onRetry(): void;
 }) {
-  return <AssistantPanelSection action={{ label: "New task", disabled, onClick: () => onSelect("new") }}>
+  return <AssistantPanelSection heading="Recent chats" action={{ label: "New chat", disabled, onClick: () => onSelect("new") }}>
     {!!error && <div role="alert" className="rounded-2xl glass-card p-4">
       <p className="text-sm text-danger">{errorText(error)}</p>
       <Button variant="ghost" className="mt-2" onClick={onRetry}>Retry</Button>
     </div>}
     {!chats && !error && <div role="status" className="flex items-center gap-2 py-6 text-sm text-primary-600 dark:text-primary-400"><AsciiSpinner variant="inherit" />Loading chats…</div>}
-    {chats?.length === 0 && !error && <AssistantPanelEmptyState>No conversations yet. Start a new task to begin.</AssistantPanelEmptyState>}
-    {!!chats?.length && <ul aria-label="Mate chats" className="space-y-0.5">
+    {chats?.length === 0 && !error && <AssistantPanelEmptyState>No conversations yet.</AssistantPanelEmptyState>}
+    {!!chats?.length && <ul aria-label="Mate chats" className="space-y-1">
       {chats.map(chat => {
         const active = chat.id === selectedRunId;
         return <li key={chat.id}>

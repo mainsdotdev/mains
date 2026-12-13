@@ -29,6 +29,10 @@ export async function codexMateMcpConfig(server: CodexAppServer, selection: read
     if (!isDeepStrictEqual(effective[name], config)) {
       throw new Error(`The workspace overrides the MCP server “${name}”. Use the provider’s MCP configuration for this Mate.`);
     }
+    if (config && typeof config === "object" && !Array.isArray(config)) {
+      // Codex reports unset options such as tool_timeout_sec as null, which become empty strings in TOML overrides.
+      selected[name] = Object.fromEntries(Object.entries(config).filter(([, value]) => value !== null));
+    }
   }
   for (const plugin of catalog?.plugins ?? []) for (const [name, config] of Object.entries(plugin.servers)) {
     if (Object.prototype.hasOwnProperty.call(effective, name) || Object.prototype.hasOwnProperty.call(selected, name)) {

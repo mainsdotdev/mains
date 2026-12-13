@@ -60,7 +60,7 @@ export function AssistantSkillList({ skills, disabled, onRemove, unavailable = f
   return <ul ref={viewport} aria-label={unavailable ? "Unavailable skill list" : "Active skills"} tabIndex={hasOverflow ? 0 : undefined}
     onScroll={updateScrollFade} className={cn(
       "min-h-14 max-h-60.5 space-y-1.5 overflow-y-auto",
-      hasMoreBelow && "[mask-image:linear-gradient(to_bottom,black_calc(100%_-_1.25rem),transparent)]",
+      hasMoreBelow && "mask-[linear-gradient(to_bottom,black_calc(100%-1.25rem),transparent)]",
     )}>
     {skills.map(skill => <li key={skill.id} className={cn(
       "flex h-14 min-w-0 items-center gap-2.5 rounded-xl px-3 py-0.5",

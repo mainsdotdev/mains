@@ -375,6 +375,7 @@ describe("assistant creation", () => {
 
     const plugins = within(screen.getByRole("region", { name: "Plugins" }));
     const manage = plugins.getByRole("button", { name: "Manage plugins" });
+    expect(plugins.getByText("No connected plugins").nextElementSibling).toBe(manage);
     expect(plugins.getByRole("heading", { name: "Plugins" }).parentElement?.contains(manage)).toBe(false);
     await user.click(manage);
     expect(onManagePlugins).toHaveBeenCalledExactlyOnceWith("claude_code");

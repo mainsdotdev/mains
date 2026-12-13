@@ -180,7 +180,7 @@ export function NavigationRail({
           <div className="mt-1 flex min-h-0 max-h-[35vh] flex-col items-center">
             <SpaceSelector
               spaces={spaces}
-              activeSpaceId={activeSpaceId}
+              activeSpaceId={homeActive ? activeSpaceId : null}
               onSpaceChange={onSpaceChange}
               orientation="vertical"
             />

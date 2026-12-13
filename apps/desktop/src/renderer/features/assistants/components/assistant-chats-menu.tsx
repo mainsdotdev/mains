@@ -26,7 +26,7 @@ export function AssistantChatsMenu({ id, assistant, anchor, selectedRunId, setup
     onClose={onClose} onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave}>
     <DropdownMenuItem className={`${itemClass} font-medium text-primary-900 dark:text-primary-100`} onClick={() => onSelect(setupRunId ?? "new")}>
       <ActionIcon aria-hidden="true" className="size-4 shrink-0" />
-      {setupRunId ? "Finish setup" : "New task"}
+      {setupRunId ? "Finish setup" : "New chat"}
     </DropdownMenuItem>
     <div role="separator" className="mx-2 my-1.5 border-t border-primary-200/70 dark:border-primary-800" />
     {!!error && <>

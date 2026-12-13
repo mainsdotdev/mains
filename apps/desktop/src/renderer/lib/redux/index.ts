@@ -127,12 +127,12 @@ const persistedAtlasReducer = persistReducer({
   whitelist: ["coverPositions"],
 }, atlasReducer);
 
-// Assistant views and unsent execution choices are scoped to backend/account/assistant.
+// Mate selection, panels and chat views are scoped to the owning backend and account.
 const persistedAssistantsReducer = persistReducer({
   key: "assistants",
   storage,
   version: 1,
-  whitelist: ["views"],
+  whitelist: ["views", "screens"],
 }, assistantsReducer);
 
 export const store = configureStore({

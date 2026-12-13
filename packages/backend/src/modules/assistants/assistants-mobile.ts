@@ -43,19 +43,21 @@ function memoryNote({ id, title, content, pinned, revision, assistantId }: Assis
 }
 
 function ownRoutine(mate: Assistant, id: string) {
-    const pulse = pulseService.getById(id);
+    const pulse = pulseService.getById(id, { legacyMobile: true });
     if (!pulse || pulse.accountId !== mate.accountId || pulse.assistantId !== mate.id) throw new Error("Routine is unavailable for this Mate");
     assertOwnedRecord("pulses", id);
     return pulse;
 }
 
-function routineRevision({ title, prompt, frequency, dayOfWeek, hour, minute, timezone }: Pulse) {
-    return createHash("sha256").update(JSON.stringify([title, prompt, frequency, dayOfWeek, hour, minute, timezone])).digest("hex");
+function routineRevision({ title, prompt, frequency, dayOfWeek, hour, minute, timezone, schedule }: Pulse) {
+    const settings = [title, prompt, frequency, dayOfWeek, hour, minute, timezone];
+    return createHash("sha256").update(JSON.stringify(schedule ? [...settings, schedule] : settings)).digest("hex");
 }
 
 function mobileRoutine(pulse: Pulse, full: boolean): MobileMateRoutine {
     const { id, title, prompt, frequency, dayOfWeek, hour, minute, timezone, workspaceId, isActive,
         nextRunAt, lastRunId, lastAssignmentStatus, lastError } = pulse;
+    if (frequency === "monthly") throw new Error("Monthly routines are available in the desktop app");
     return { id, title, prompt: full ? prompt : prompt.slice(0, 400), frequency, dayOfWeek, hour, minute, timezone, workspaceId,
         isActive, nextRunAt, lastRunId, lastAssignmentStatus: lastAssignmentStatus ?? null, lastError: lastError?.slice(0, 1000) ?? null,
         revision: routineRevision(pulse) };
@@ -187,7 +189,7 @@ export const assistantsMobile = {
         const mate = await ownedMate(accountId, mateId);
         if (typeof selection === "string") return mobileRoutine(ownRoutine(mate, text(selection, "Routine")), true);
         const start = offset(selection);
-        const routines = pulseService.forAssistant(accountId, mate.id, start, { includeArchivedMate: true });
+        const routines = pulseService.forAssistant(accountId, mate.id, start, { includeArchivedMate: true, legacyMobile: true });
         return { items: routines.slice(0, 100).map(pulse => mobileRoutine(pulse, false)), nextOffset: routines.length > 100 ? start + 100 : null };
     },
     async manage(accountId: string, mateId: string, change: unknown, requestId: string): Promise<void> {

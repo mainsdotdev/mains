@@ -4,6 +4,7 @@ import { createTestDb } from "../../../test/setup-db";
 import { appSettings } from "../../db/schema";
 import { clearHandlers, registerHandler } from "../../ipc-kit";
 import { CHANNELS } from "@mains/contracts/channels";
+import { ROUTINE_MONTHLY_CAPABILITY } from "@mains/contracts/routine-schedule";
 import { MANAGED_CLAUDE_HOME_CARDS_CAPABILITY } from "@mains/contracts/mobile-home-cards";
 import { WS_PROTOCOL_VERSION } from "@mains/contracts/ws-protocol";
 import { PENDING_COMMAND_RESULT } from "../../ipc-kit/command-delivery";
@@ -119,6 +120,15 @@ describe("backendService", () => {
     it("lists no capabilities when nothing is registered", async () => {
       const descriptor = await backendService.describe();
       expect(descriptor.capabilities).toEqual([]);
+    });
+
+    it("advertises monthly schedules to clients that can create and edit calendar routines", async () => {
+      const api = CHANNELS.pulse;
+      registerHandler(api.createRoutine, async () => ok(null));
+      expect((await backendService.describe()).capabilities).not.toContain(ROUTINE_MONTHLY_CAPABILITY);
+      registerHandler(api.update, async () => ok(null));
+      expect((await backendService.describe()).capabilities).toContain(ROUTINE_MONTHLY_CAPABILITY);
+      expect((await backendService.describe({ pairedDevice: true })).capabilities).not.toContain(ROUTINE_MONTHLY_CAPABILITY);
     });
 
     it("advertises Claude Home Cards to desktop when settings are reachable and to phones with the full feed", async () => {

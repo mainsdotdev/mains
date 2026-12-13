@@ -23,8 +23,8 @@ export function CheckboxMark({ checked, className }: { checked: boolean; classNa
       className={cn(
         "pointer-events-none flex size-4 shrink-0 items-center justify-center rounded-md transition-[color,background-color,box-shadow] duration-200",
         checked
-          ? "glass-outline bg-primary-800 dark:bg-primary-200"
-          : "border border-primary-500 bg-primary-100 dark:border-primary-600 dark:bg-primary-800",
+          ? "glass-outline bg-primary-500 dark:bg-primary-200"
+          : " bg-primary-200 dark:bg-primary-700",
         className,
       )}
     >

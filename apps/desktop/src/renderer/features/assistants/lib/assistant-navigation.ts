@@ -1,6 +1,18 @@
-export function assistantHref(assistantId: string, runId?: string | null): string {
+export const ASSISTANT_INFO_TABS = [
+  { value: "profile", label: "Overview" },
+  { value: "tools", label: "Tools" },
+  { value: "chats", label: "Chats" },
+  { value: "memory", label: "Memory" },
+  { value: "tasks", label: "Assignments" },
+  { value: "routines", label: "Routines" },
+] as const;
+
+export type AssistantInfoTab = typeof ASSISTANT_INFO_TABS[number]["value"];
+
+export function assistantHref(assistantId: string, runId?: string | null, tab?: AssistantInfoTab): string {
   const params = new URLSearchParams({ assistant: assistantId });
   if (runId) params.set("run", runId);
+  if (tab) params.set("tab", tab);
   return `/assistants?${params}`;
 }
 

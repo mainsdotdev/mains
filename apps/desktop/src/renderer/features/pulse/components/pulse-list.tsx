@@ -186,12 +186,7 @@ function PulseRow({
   const retired = pulse.providerId === LEGACY_COPILOT_PROVIDER_ID;
   const status = describePulseStatus(pulse, now);
   const statusStyle = PULSE_STATUS[status.state];
-  const schedule = pulse.scheduleEnabled === false ? "Schedule off" : formatSchedule({
-    frequency: pulse.frequency,
-    hour: pulse.hour,
-    minute: pulse.minute,
-    dayOfWeek: pulse.dayOfWeek,
-  });
+  const schedule = pulse.scheduleEnabled === false ? "Schedule off" : formatSchedule(pulse);
 
   const handleToggle = async (isActive: boolean) => {
     try {
@@ -235,7 +230,7 @@ function PulseRow({
               <MetaDot />
             </>
           )}
-          <span className="shrink-0 whitespace-nowrap">{schedule}</span>
+          <span title={schedule} className="min-w-0 truncate">{schedule}</span>
           <StatusBadge tone={statusStyle.tone} icon={statusStyle.icon} title={pulse.lastError ?? undefined}>
             {retired ? "Choose a new agent" : status.label ?? "Active"}
           </StatusBadge>

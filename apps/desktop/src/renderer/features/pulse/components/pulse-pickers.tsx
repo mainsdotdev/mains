@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { Button, DropdownWrapper, Select, Text } from "@/components/ui";
+import { Button, DropdownWrapper, SegmentedTabs, Select, Text } from "@/components/ui";
 import {
   ArrowUp,
   Bot,
@@ -35,7 +35,8 @@ import {
   FREQUENCY_OPTIONS,
   WEEK_DAYS,
 } from "../lib/format-schedule";
-import type { PulseFrequency } from "@/lib/redux/api/pulseApi";
+import type { Pulse, PulseFrequency } from "@/lib/redux/api/pulseApi";
+import { ScheduleDatePicker } from "./schedule-date-picker";
 import type { Workspace } from "@/lib/redux/api/workspaceApi";
 import {
   PROVIDER_IDS,
@@ -175,6 +176,24 @@ const TIME_OPTIONS: { value: string; label: string }[] = (() => {
 const DAY_OPTIONS: { value: string; label: string }[] = WEEK_DAYS.map((d) => ({
   value: String(d.value),
   label: d.label,
+}));
+
+const REPEAT_UNITS: Record<PulseFrequency, string> = {
+  hourly: "hour",
+  daily: "day",
+  weekdays: "weekday",
+  weekly: "week",
+  monthly: "month",
+};
+
+const REPEAT_INTERVAL_OPTIONS = Array.from({ length: 12 }, (_, index) => {
+  const interval = String(index + 1);
+  return { value: interval, label: interval };
+});
+
+const DAY_SEGMENTS = WEEK_DAYS.map(day => ({
+  value: String(day.value),
+  label: <><span aria-hidden="true">{day.short}</span><span className="sr-only">{day.label}</span></>,
 }));
 
 
@@ -540,47 +559,24 @@ export function ModelPicker({
 
 // ── Schedule picker ────────────────────────────────────────────
 
-export function SchedulePicker({
-  frequency,
-  hour,
-  minute,
-  dayOfWeek,
-  onChange,
-}: {
-  frequency: PulseFrequency;
-  hour: number;
-  minute: number;
-  dayOfWeek: number | null;
-  onChange: (next: {
-    frequency: PulseFrequency;
-    hour: number;
-    minute: number;
-    dayOfWeek: number | null;
-  }) => void;
-}) {
-  const { open, ref, toggle } = usePickerState();
+const SCHEDULE_BRANCH_CLASS = "pointer-events-none absolute left-0.5 top-1.5 h-3 w-2.5 rounded-bl-md border-b border-l border-primary-300 dark:border-primary/15";
 
-  const update = (
-    patch: Partial<{
-      frequency: PulseFrequency;
-      hour: number;
-      minute: number;
-      dayOfWeek: number | null;
-    }>,
-  ) => {
-    const next = {
-      frequency,
-      hour,
-      minute,
-      dayOfWeek,
-      ...patch,
-    };
-    if (next.frequency === "weekly" && next.dayOfWeek == null) next.dayOfWeek = 1;
-    if (next.frequency !== "weekly") next.dayOfWeek = null;
-    // Hourly always fires on the hour (no minute control in the UI).
-    if (next.frequency === "hourly") next.minute = 0;
-    onChange(next);
-  };
+type PulseSchedule = Pick<Pulse, "frequency" | "hour" | "minute" | "dayOfWeek">;
+type SchedulePickerProps = PulseSchedule & { onChange(next: PulseSchedule): void };
+type RecurrenceFields = {
+  dateText: string;
+  timezone: string;
+  savedDate?: string;
+  supportsMonthly: boolean;
+  interval: string;
+  daysOfWeek: readonly number[];
+  onDateTextChange(value: string): void;
+  onInterval(value: string): void;
+  onDaysOfWeek(value: number[]): void;
+};
+
+export function SchedulePicker(props: SchedulePickerProps) {
+  const { open, ref, toggle } = usePickerState();
 
   return (
     <div className="relative" ref={ref}>
@@ -593,7 +589,7 @@ export function SchedulePicker({
       >
         <Clock className="size-4" />
         <span className="truncate max-w-55">
-          {formatSchedule({ frequency, hour, minute, dayOfWeek })}
+          {formatSchedule(props)}
         </span>
       </PickerTrigger>
       <DropdownWrapper
@@ -602,58 +598,87 @@ export function SchedulePicker({
         aria-label="Schedule settings"
         minWidth="min-w-44"
       >
-        <div className="p-3 space-y-3">
-          {/* Frequency */}
-          <div>
-            <FieldLabel>
-              Frequency
-            </FieldLabel>
-            <Select<PulseFrequency>
-              size="sm"
-              value={frequency}
-              aria-label="Frequency"
-              options={FREQUENCY_OPTIONS}
-              onChange={(val) => update({ frequency: val })}
-            />
-          </div>
-
-          {/* Day of week — only for weekly */}
-          {frequency === "weekly" && (
-            <div>
-              <FieldLabel>
-                Day
-              </FieldLabel>
-              <Select<string>
-                value={String(dayOfWeek ?? 1)}
-                aria-label="Day of week"
-                options={DAY_OPTIONS}
-                onChange={(val) => update({ dayOfWeek: Number(val) })}
-              />
-            </div>
-          )}
-
-          {/* Time — hourly fires on the hour, no minute picker */}
-          {frequency !== "hourly" && (
-            <div>
-              <FieldLabel>
-                Time
-              </FieldLabel>
-              <Select<string>
-                size="sm"
-                value={`${hour}:${minute}`}
-                aria-label="Time"
-                options={TIME_OPTIONS}
-                onChange={(val) => {
-                  const [h, m] = val.split(":").map(Number);
-                  update({ hour: h, minute: m });
-                }}
-              />
-            </div>
-          )}
-        </div>
+        <ScheduleFields {...props} />
       </DropdownWrapper>
     </div>
   );
+}
+
+export function ScheduleFields({ frequency, hour, minute, dayOfWeek, onChange, inline = false, disabled = false, recurrence, keepWeekdays = false }:
+  SchedulePickerProps & { inline?: boolean; disabled?: boolean; recurrence?: RecurrenceFields; keepWeekdays?: boolean }) {
+  function update(patch: Partial<PulseSchedule>) {
+    const next = { frequency, hour, minute, dayOfWeek, ...patch };
+    next.dayOfWeek = next.frequency === "weekly" ? next.dayOfWeek ?? 1 : null;
+    if (next.frequency === "hourly" && !recurrence?.dateText && frequency !== "hourly") next.minute = 0;
+    onChange(next);
+  }
+
+  const currentTime = `${hour}:${minute}`;
+  // A routine created through the API can have a minute outside the picker grid.
+  const nextQuarter = hour * 4 + Math.floor(minute / 15) + 1;
+  const timeOptions = minute % 15 === 0 ? TIME_OPTIONS : [
+    ...TIME_OPTIONS.slice(0, nextQuarter), { value: currentTime, label: formatTime(hour, minute) }, ...TIME_OPTIONS.slice(nextQuarter),
+  ];
+  const frequencyOptions = FREQUENCY_OPTIONS
+    .filter(({ value }) => (value !== "weekdays" || !inline || keepWeekdays) && (value !== "monthly" || recurrence?.supportsMonthly))
+    .map(({ value, label }) => ({
+      value,
+      label: recurrence ? REPEAT_UNITS[value] + (Number(recurrence.interval) === 1 ? "" : "s")
+        : inline && value === "hourly" ? "Every hour" : label,
+    }));
+  const frequencyControl = <Select<PulseFrequency> size="sm" value={frequency} aria-label={recurrence ? "Repeat unit" : inline ? "Repeat" : "Frequency"}
+    options={frequencyOptions} disabled={disabled} className={inline ? "min-w-28" : undefined}
+    onChange={value => update({ frequency: value })} />;
+  const timeControl = (frequency !== "hourly" || !!recurrence?.dateText) && <Select size="sm" value={currentTime} aria-label="Time" options={timeOptions} disabled={disabled}
+    onChange={value => {
+      const [hour, minute] = value.split(":").map(Number);
+      update({ hour, minute });
+    }} />;
+  const dayValue = String(dayOfWeek ?? 1);
+  const changeDay = (value: string) => update({ dayOfWeek: Number(value) });
+
+  if (inline) return <div className="space-y-2">
+    <div className="relative flex flex-wrap items-center gap-2 pl-4">
+      <span aria-hidden="true" className={SCHEDULE_BRANCH_CLASS} />
+      {recurrence && <ScheduleDatePicker value={recurrence.dateText} timezone={recurrence.timezone}
+        savedDate={recurrence.savedDate} disabled={disabled} required={frequency === "monthly"}
+        onChange={recurrence.onDateTextChange} />}
+      <div className="flex items-center gap-2">
+        <Text as="span" size="s" tone="secondary">{recurrence ? "every" : "Repeat"}</Text>
+        {recurrence && <Select size="sm" aria-label="Repeat interval" value={recurrence.interval}
+          placeholder={recurrence.interval} options={REPEAT_INTERVAL_OPTIONS} disabled={disabled} onChange={recurrence.onInterval} />}
+        {frequencyControl}
+      </div>
+      {timeControl && <div className="flex items-center gap-2">
+        <Text as="span" size="s" tone="secondary">at</Text>
+        {timeControl}
+      </div>}
+    </div>
+    {frequency === "weekly" && <div className="relative ml-5 flex min-w-0 flex-wrap items-center gap-2 pl-4">
+      <span aria-hidden="true" className={SCHEDULE_BRANCH_CLASS} />
+      <Text as="span" size="s" tone="secondary" className="flex h-8 items-center">On</Text>
+      {recurrence ? <div role="group" aria-label="Days of week" className="flex min-w-0 flex-wrap gap-1">
+        {WEEK_DAYS.map(day => {
+          const selected = recurrence.daysOfWeek.includes(day.value);
+          return <Button key={day.value} aria-label={day.label} aria-pressed={selected} disabled={disabled}
+            className="w-11 shrink-0 rounded-full px-0 text-xs" variant={selected ? "primary" : "secondary"}
+            onClick={() => recurrence.onDaysOfWeek(selected
+              ? recurrence.daysOfWeek.filter(value => value !== day.value)
+              : [...recurrence.daysOfWeek, day.value])}>{day.short}</Button>;
+        })}
+      </div> : <SegmentedTabs variant="plain" semantics="radiogroup" aria-label="Day of week" value={dayValue}
+        className="min-w-0 flex-wrap [&>button]:px-1.5" options={DAY_SEGMENTS} disabled={disabled} onChange={changeDay} />}
+    </div>}
+  </div>;
+
+  return <div className="space-y-3 p-3">
+    <div><FieldLabel>Frequency</FieldLabel>{frequencyControl}</div>
+    {frequency === "weekly" && <div>
+      <FieldLabel>Day</FieldLabel>
+      <Select value={dayValue} aria-label="Day of week" options={DAY_OPTIONS} disabled={disabled} onChange={changeDay} />
+    </div>}
+    {timeControl && <div><FieldLabel>Time</FieldLabel>{timeControl}</div>}
+  </div>;
 }
 
 // ── Effort picker (model-aware) ────────────────────────────────────────────

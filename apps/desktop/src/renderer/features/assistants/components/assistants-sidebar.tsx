@@ -20,7 +20,7 @@ import { AssistantAvatar } from "./assistant-avatar";
 import { AssistantArchiveMenu } from "./assistant-archive-menu";
 import { AssistantChatsMenu } from "./assistant-chats-menu";
 import { useAssistantAvatarActivity } from "../hooks/use-assistant-avatar-activity";
-import { assistantConversationOwner } from "@/lib/redux/slices/assistantsSlice";
+import { assistantAccountOwner, assistantConversationOwner } from "@/lib/redux/slices/assistantsSlice";
 import { avatarDescription, isAvatarWorking, overviewAvatarState, type AssistantAvatarState } from "../lib/assistant-avatar-activity";
 import { assistantIdsWithPendingSetup, errorText } from "../lib/assistant-ui";
 
@@ -37,6 +37,8 @@ export function AssistantsSidebar({ hidden = false }: { hidden?: boolean }) {
   const [searchQuery, setSearchQuery] = useState("");
   const [params, setParams] = useSearchParams();
   const selectedOwner = assistantConversationOwner(backendId ?? "local", account?.id ?? "", params.get("assistant") ?? "");
+  const accountOwner = assistantAccountOwner(backendId ?? "local", account?.id ?? "");
+  const savedPanels = useAppSelector(state => state.assistants.screens[accountOwner]?.panels);
   const selectedRun = params.get("run");
   const { connected, live } = useAssistantAvatarActivity(selectedOwner, selectedRun === "new" ? null : selectedRun);
   const location = useLocation();
@@ -123,7 +125,8 @@ export function AssistantsSidebar({ hidden = false }: { hidden?: boolean }) {
     needsSetup={pendingSetup.has(assistant.id)} lastReply={overview?.lastReplyByAssistantId?.[assistant.id]}
     avatarState={connected ? overviewAvatarState(overview, assistant.id, params.get("assistant") === assistant.id ? live : undefined) : "idle"}
     active={params.get("assistant") === assistant.id}
-    open={open} onOpenDetails={() => open(`${assistantHref(assistant.id, params.get("assistant") === assistant.id ? params.get("run") : null)}&tab=profile`)}
+    open={open} onOpenDetails={() => open(assistantHref(assistant.id, params.get("assistant") === assistant.id ? selectedRun : null,
+      savedPanels?.[assistant.id]?.tab ?? "profile"))}
     chatsMenuId={menuMate?.id === assistant.id ? chatsMenuId : undefined}
     onOpenChats={(anchor, focus) => openChatsMenu(assistant.id, anchor, focus)} onLeaveChats={leaveChatsMenu}
     onTogglePin={assistant.pinnedAt !== undefined ? () => void changePin(assistant) : undefined} changingPin={changingPin} />;
