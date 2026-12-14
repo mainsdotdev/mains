@@ -1,6 +1,6 @@
 import { ComponentType, SVGProps } from "react";
 import * as Icons from "@/components/ui/icons/space";
-import { Antigravity, Codex, Cursor, Gemini, Handoff, MainsStroke, OpenCode, Palm, Slash, Sparkles } from "@/components/ui/icons";
+import { Antigravity, Codex, Cursor, Handoff, MainsStroke, OpenCode, Palm, Slash, Sparkles } from "@/components/ui/icons";
 
 export type IconComponent = ComponentType<SVGProps<SVGSVGElement>>;
 
@@ -84,7 +84,7 @@ export const iconRegistry: Record<string, IconComponent> = {
   cursor: Cursor,
   opencode: OpenCode,
   antigravity: Antigravity,
-  gemini: Gemini,
+  gemini: Antigravity, // Existing spaces store icon:gemini.
 };
 
 /**

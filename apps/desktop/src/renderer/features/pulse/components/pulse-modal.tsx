@@ -37,7 +37,6 @@ import {
 } from "./pulse-pickers";
 import type { PulseTemplate } from "../templates";
 import type { ModeId } from "../../../../shared/modes";
-import { useModeConfig } from "@/hooks/use-mode-config";
 import { Calendar, Webhook } from "@/components/ui/icons";
 import { Clock } from "@/components/ui/icons/space";
 import { PulseWebhookSettings, PulseWebhookSetup } from "./pulse-webhook-settings";
@@ -54,6 +53,7 @@ type PulseWizardData = PulseFormState;
 interface PulseModalProps {
   isOpen: boolean;
   onClose: () => void;
+  mode: ModeId;
   pulse?: Pulse | null;
   initialTemplate?: PulseTemplate | null;
 }
@@ -63,8 +63,7 @@ function buildInitialData(
   pulse?: Pulse | null,
   template?: PulseTemplate | null,
 ): PulseWizardData {
-  // An existing pulse keeps the mode it was created with; a new one adopts
-  // the active space's mode.
+  // Existing pulses retain their execution mode. New pulses use the page's mode.
   if (pulse) return pulseToForm(pulse);
   const timezone = getLocalTimezone();
   const initial = {
@@ -313,11 +312,11 @@ function PulseStep({ pulse, accountId, onOpenChat }: { pulse?: Pulse | null; acc
 export function PulseModal({
   isOpen,
   onClose,
+  mode,
   pulse,
   initialTemplate,
 }: PulseModalProps) {
   const { data: account } = useGetAccountQuery();
-  const { mode } = useModeConfig();
   const isEditing = !!pulse;
   const jumpToRun = useJumpToRun();
 

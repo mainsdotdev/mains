@@ -10,8 +10,15 @@ import { pulseApi, type Pulse } from "@/lib/redux/api/pulseApi";
 import { resetTransport, setTransport, type Transport } from "@/lib/transport";
 import PulsePage from "./Pulse";
 
-vi.mock("@/hooks/use-mode-config", () => ({ useModeConfig: () => ({ mode: "developer" }) }));
-vi.mock("@/features/pulse/components/pulse-modal", () => ({ PulseModal: () => null }));
+const mocks = vi.hoisted(() => ({ activeMode: "developer" as Pulse["mode"] }));
+vi.mock("@/hooks/use-mode-config", () => ({ useModeConfig: () => ({ mode: mocks.activeMode }) }));
+vi.mock("@/features/pulse/components/pulse-modal", () => ({
+  PulseModal: ({ isOpen, mode, onClose }: { isOpen: boolean; mode: Pulse["mode"]; onClose(): void }) =>
+    isOpen ? <div role="dialog" aria-label="Pulse form">
+      <output aria-label="Creation mode">{mode}</output>
+      <button onClick={onClose}>Close form</button>
+    </div> : null,
+}));
 
 const pulse: Pulse = {
   id: "pulse-1",
@@ -59,6 +66,8 @@ function createStore() {
 let store: ReturnType<typeof createStore>;
 
 beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  mocks.activeMode = "developer";
   listPulses.mockReset();
   store = createStore();
   setTransport({
@@ -76,6 +85,7 @@ afterEach(() => {
   cleanup();
   store.dispatch(baseApi.util.resetApiState());
   resetTransport();
+  vi.unstubAllGlobals();
 });
 
 function renderPage() {
@@ -133,4 +143,34 @@ it("keeps the load error and retry available while searching", async () => {
   expect(screen.getByRole("alert").textContent).toBe("Unable to load pulses.");
   expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   expect(screen.queryByText(/Nothing matches/)).toBeNull();
+});
+
+it("uses the active mode on entry and switches the list, templates, and creation mode within Pulse", async () => {
+  mocks.activeMode = "work";
+  const work = { ...pulse, id: "work-pulse", title: "Work automation", mode: "work" };
+  const chat = { ...pulse, id: "chat-pulse", title: "Chat automation", mode: "chat" };
+  listPulses.mockResolvedValue({ success: true, data: [pulse, work, chat] });
+  const page = renderPage();
+
+  expect(screen.getByRole("tab", { name: "Work", selected: true })).toBeTruthy();
+  expect(await screen.findByText(work.title)).toBeTruthy();
+  expect(screen.getByText(chat.title)).toBeTruthy();
+  expect(screen.queryByText(pulse.title)).toBeNull();
+  expect(screen.getByText("Daily document digest")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "New Pulse" }));
+  expect(screen.getByLabelText("Creation mode").textContent).toBe("work");
+  fireEvent.click(screen.getByRole("button", { name: "Close form" }));
+
+  fireEvent.click(screen.getByRole("tab", { name: "Code" }));
+  expect(screen.getByRole("tabpanel", { name: "Code" })).toBeTruthy();
+  expect(screen.getByText(pulse.title)).toBeTruthy();
+  expect(screen.queryByText(work.title)).toBeNull();
+  expect(screen.getByText("Daily standup digest")).toBeTruthy();
+  expect(screen.queryByText("Daily document digest")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "New Pulse" }));
+  expect(screen.getByLabelText("Creation mode").textContent).toBe("developer");
+
+  page.unmount();
+  renderPage();
+  expect(screen.getByRole("tab", { name: "Work", selected: true })).toBeTruthy();
 });

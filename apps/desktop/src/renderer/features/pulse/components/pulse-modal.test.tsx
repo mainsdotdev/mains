@@ -17,11 +17,11 @@ vi.mock("@/lib/redux/api/pulseApi", () => ({
   useGetRoutineScheduleSupportQuery: () => ({ currentData: { pulseCalendar: mocks.calendar } }),
 }));
 vi.mock("@/lib/redux/api/accountApi", () => ({ useGetAccountQuery: () => ({ data: { id: "account" } }) }));
-vi.mock("@/hooks/use-mode-config", () => ({ useModeConfig: () => ({ mode: "work" }) }));
 vi.mock("@/features/workspace/hooks/use-jump-to-run", () => ({ useJumpToRun: () => vi.fn() }));
 vi.mock("./pulse-pickers", async (importOriginal) => ({
   ...await importOriginal<typeof import("./pulse-pickers")>(),
-  CollectionPicker: () => null,
+  CollectionPicker: () => <button>Select collection</button>,
+  WorkspacePicker: ({ onChange }: { onChange(id: string): void }) => <button onClick={() => onChange("workspace")}>Select workspace</button>,
   ProviderPicker: ({ onChange }: { onChange(id: string): void }) => <button onClick={() => onChange("codex")}>Select Codex</button>,
   ModelPicker: ({ onChange }: { onChange(id: string): void }) => <button onClick={() => onChange("codex-model")}>Select model</button>,
   PulseEffortPicker: () => null,
@@ -59,10 +59,11 @@ it("shows Pulse webhook credentials in the creation wizard before it closes", as
   mocks.create.mockReturnValue({ unwrap: () => Promise.resolve({ id: "new-pulse" }) });
   const user = userEvent.setup();
   const onClose = vi.fn();
-  render(<PulseModal isOpen onClose={onClose} />);
+  render(<PulseModal isOpen mode="work" onClose={onClose} />);
 
   const headerIcon = () => screen.getByRole("heading", { name: "New pulse" }).parentElement?.querySelector("svg");
   expect(screen.getByRole("radio", { name: "Scheduled" }).getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByRole("button", { name: "Select collection" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Choose schedule" })).toBeTruthy();
   expect(headerIcon()?.getAttribute("stroke")).toBeNull();
   await user.click(screen.getByRole("radio", { name: "Webhook" }));
@@ -81,6 +82,26 @@ it("shows Pulse webhook credentials in the creation wizard before it closes", as
   expect(onClose).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "Done" }));
   expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("creates a Code Pulse in the selected workspace when the page supplies Code mode", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  mocks.create.mockReturnValue({ unwrap: async () => ({ id: "new-pulse" }) });
+  const user = userEvent.setup();
+  render(<PulseModal isOpen mode="developer" onClose={vi.fn()} />);
+
+  expect(screen.queryByRole("button", { name: "Select collection" })).toBeNull();
+  await user.type(screen.getByLabelText("Automation title"), "Release check");
+  await user.type(screen.getByLabelText("Automation prompt"), "Summarize changes");
+  await user.click(screen.getByRole("button", { name: "Select workspace" }));
+  await user.click(screen.getByRole("button", { name: "Select Codex" }));
+  await user.click(screen.getByRole("button", { name: "Select model" }));
+  await user.click(screen.getByRole("button", { name: "Create" }));
+
+  expect(mocks.create).toHaveBeenCalledWith({ accountId: "account", input: expect.objectContaining({
+    mode: "developer", workspaceId: "workspace", collectionId: null,
+  }) });
 });
 
 it("requires an explicit replacement before saving a retired Copilot schedule", () => {
@@ -104,7 +125,7 @@ it("saves a calendar schedule with the selected start date, interval, weekdays a
   mocks.calendar = true;
   mocks.create.mockReturnValue({ unwrap: async () => ({ id: "new-pulse" }) });
   const user = userEvent.setup();
-  render(<PulseModal isOpen onClose={vi.fn()} />);
+  render(<PulseModal isOpen mode="work" onClose={vi.fn()} />);
   await user.type(screen.getByLabelText("Automation title"), "Release check");
   await user.type(screen.getByLabelText("Automation prompt"), "Summarize changes");
   await user.click(screen.getByRole("button", { name: "Select Codex" }));
@@ -141,7 +162,7 @@ it.each([true, false])("edits a schedule-only Pulse without the footer toggle (s
   const pulse = savedPulse({ frequency: "monthly", schedule, hasWebhook: false, scheduleEnabled });
   mocks.update.mockReturnValue({ unwrap: async () => pulse });
   const user = userEvent.setup();
-  render(<PulseModal isOpen pulse={pulse} onClose={vi.fn()} />);
+  render(<PulseModal isOpen mode="work" pulse={pulse} onClose={vi.fn()} />);
 
   expect(screen.queryByRole("region", { name: "Webhook" })).toBeNull();
   expect(screen.queryByRole("switch", { name: "Scheduled runs" })).toBeNull();
@@ -164,7 +185,7 @@ it.each([false, true])("lets saved webhooks be managed without adding triggers (
   setTransport({ kind: "test", invoke, status: () => "connected", onStatusChange: () => () => {}, subscribe: () => () => {} });
   const pulse = savedPulse({ hasWebhook: true, scheduleEnabled });
   const user = userEvent.setup();
-  render(<PulseModal isOpen pulse={pulse} onClose={vi.fn()} />);
+  render(<PulseModal isOpen mode="work" pulse={pulse} onClose={vi.fn()} />);
 
   const headerIcon = screen.getByRole("heading", { name: "Edit automation" }).parentElement?.querySelector("svg");
   expect(headerIcon?.getAttribute("stroke")).toBe("currentColor");
@@ -186,7 +207,7 @@ it("uses a Monday–Friday weekly schedule for weekday templates without offerin
   mocks.create.mockReturnValue({ unwrap: async () => ({ id: "new-pulse" }) });
   const user = userEvent.setup();
   const template = PULSE_TEMPLATES.find(item => item.id === "standup-summary");
-  render(<PulseModal isOpen initialTemplate={template} onClose={vi.fn()} />);
+  render(<PulseModal isOpen mode="work" initialTemplate={template} onClose={vi.fn()} />);
 
   const unit = screen.getByRole("button", { name: "Repeat unit" });
   expect(unit.textContent).toBe("week");
