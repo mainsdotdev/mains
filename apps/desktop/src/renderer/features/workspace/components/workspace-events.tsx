@@ -13,6 +13,7 @@ import {
 } from "./tools/tool-call-group";
 import { ToolCallItem } from "./tools/tool-call-item";
 import { ContextCompactionActivity, ContextCompactionSeparator } from "./context-compaction-separator";
+import { ModelChangeNotice } from "./model-change-notice";
 import { PlanDisplay } from "./tools/plan-display";
 import { demoteStaleRunningTools } from "./tools/_shared";
 import { EditorContent } from "./editor-content";
@@ -35,13 +36,12 @@ import type {
   IssueWithEntity,
   SignalWithEntity,
   RunTurn,
-  ModelInfo,
   ModelUsageEntry,
 } from "@/lib/redux/api";
 import {
   buildTurnRenderRows,
   matchTurnsToGroups,
-  matchModelChangesToPromptGroups,
+  matchPromptTurns,
   isUserPromptGroup,
   hasLatestAssistantReply,
   lastPromptSuggestionIndex,
@@ -56,7 +56,7 @@ import { selectActiveTool } from "../lib/select-active-tool";
 import { selectActiveCompaction } from "../lib/select-active-compaction";
 import { ProviderAuthNotice } from "./provider-auth-notice";
 import { classifyRunErrorKind } from "../../../../shared/run-errors";
-import { ArrowUp, Brain, BrowserCursor, ChevronDown } from "@/components/ui/icons";
+import { ArrowUp, BrowserCursor, ChevronDown } from "@/components/ui/icons";
 import {
   useGetAppSettingsQuery,
   useGetProviderAccountInfoQuery,
@@ -65,7 +65,6 @@ import {
 import { getProviderVariant } from "@/lib/provider-variants";
 import { isDocumentRenderImage } from "@/lib/document-viewer";
 import { dedupeGeneratedImageCopies } from "../lib/dedupe-generated-images";
-import { resolveModelDisplayName } from "@/lib/model-display";
 import { Button, Text, Tooltip } from "@/components/ui";
 import { formatCostFromMicros, formatDurationMs } from "@/lib/format";
 import { ResponseFooter } from "./response-footer";
@@ -179,61 +178,6 @@ function UsageTooltipContent({ turn }: { turn: RunTurn }) {
         </Text>
       )}
     </Text>
-  );
-}
-
-function ModelChangeNotice({
-  fromModel,
-  toModel,
-  variant,
-  models,
-}: {
-  fromModel: string;
-  toModel: string;
-  variant: NonNullable<WorkspaceEventsProps["variant"]>;
-  models: ModelInfo[];
-}) {
-  const fromLabel = resolveModelDisplayName(fromModel, models, variant);
-  const toLabel = resolveModelDisplayName(toModel, models, variant);
-
-  return (
-    <div
-      role="note"
-      aria-label={`Model changed from ${fromLabel} to ${toLabel}`}
-      className="flex items-center gap-3 py-1"
-    >
-      <div className="min-w-6 flex-1 border-t border-dashed border-primary-300/80 dark:border-primary-800" />
-      <Text
-        as="div"
-        size="s"
-        tone="faint"
-        className="flex shrink-0 items-center gap-1.5"
-      >
-        <Brain className="size-4 shrink-0" aria-hidden />
-        <span>
-          Model changed from {fromLabel} to {toLabel}.
-        </span>
-        <Tooltip
-          position="top-left"
-          className="max-w-72 whitespace-normal px-3 py-2 text-center"
-          content={
-            <span>
-              A different model may interpret the conversation differently.
-              <br />
-              Earlier context may be condensed to fit the new model.
-            </span>
-          }
-        >
-          <Button
-            aria-label="About changing models"
-            className="flex size-4 shrink-0 items-center justify-center rounded-full border border-current text-[10px] font-semibold leading-none opacity-90 transition-opacity hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none"
-          >
-            i
-          </Button>
-        </Tooltip>
-      </Text>
-      <div className="min-w-6 flex-1 border-t border-dashed border-primary-300/80 dark:border-primary-800" />
-    </div>
   );
 }
 
@@ -561,9 +505,16 @@ export function WorkspaceEvents({
     () => matchTurnsToGroups(eventGroups, turns, activeRun?.startedAt, isRunCompleted, appearance === "assistant" ? "conversation" : "turns"),
     [eventGroups, turns, activeRun?.startedAt, isRunCompleted, appearance],
   );
-  const modelChanges = useMemo(
-    () => matchModelChangesToPromptGroups(eventGroups, turns),
-    [eventGroups, turns],
+  // The run can switch providers before its refreshed history arrives. Keep
+  // the fallback tied to the displayed turns until their provider stamps arrive.
+  const [historyProviders] = useState(() => new WeakMap<RunTurn[], string>());
+  const historyProviderId = historyProviders.get(turns) ?? activeRun?.providerId;
+  useEffect(() => {
+    if (turns.length && historyProviderId) historyProviders.set(turns, historyProviderId);
+  }, [historyProviders, turns, historyProviderId]);
+  const { promptProviders, modelChanges } = useMemo(
+    () => matchPromptTurns(eventGroups, turns, historyProviderId),
+    [eventGroups, turns, historyProviderId],
   );
 
   // Providers without per-turn forks can only branch the latest session.
@@ -584,7 +535,8 @@ export function WorkspaceEvents({
       label: typeof event.metadata?.label === "string" ? event.metadata.label : undefined,
     })) ?? [], [lastSuggestionGroup]);
 
-  const canFork = !!onForkRun && isRunCompleted && !isRunning && !replica && !activeRun?.isReplica;
+  const canFork = !!onForkRun && isRunCompleted && !isRunning && !replica && !activeRun?.isReplica &&
+    !activeRun?.configSnapshot?.handoffPending;
 
   const modeConfig = useModeConfig(mode);
   const showTurnChanges = modeConfig.showTurnChanges && !hideTurnChanges && appearance !== "assistant";
@@ -647,7 +599,7 @@ export function WorkspaceEvents({
       const artifactId = sessionBarForThis?.forkMessageArtifactId;
       const target: ForkTarget | undefined = variant === "codex" ? sessionBarForThis?.forkTurnId
         : variant === "claude" && artifactId ? { lastMessageArtifactId: artifactId } : undefined;
-      const forkHere = canFork && activeRun &&
+      const forkHere = canFork && activeRun && !sessionBarForThis?.turn?.metadata?.handoffProviderId &&
         (variant === "codex" || variant === "claude" ? !!target : index === lastSessionIndex && !history?.historical)
         ? () => { void onForkRun(activeRun.id, target); }
         : undefined;
@@ -674,12 +626,7 @@ export function WorkspaceEvents({
       return (
         <TranscriptItemScope key={group.id} id={group.id}>
           {modelChange && appearance !== "assistant" && (
-            <ModelChangeNotice
-              fromModel={modelChange.fromModel}
-              toModel={modelChange.toModel}
-              variant={variant}
-              models={providerModels}
-            />
+            <ModelChangeNotice {...modelChange} variant={variant} models={providerModels} />
           )}
           {group.type === "prompt_suggestion" ? (
             <>
@@ -732,7 +679,7 @@ export function WorkspaceEvents({
               group={group}
               bubble={appearance === "assistant"}
               runId={activeRun?.id}
-              providerId={transcriptProviderId}
+              providerId={promptProviders.get(index) ?? transcriptProviderId}
               floatingChat={floatingChat}
             />
           )}
@@ -770,6 +717,7 @@ export function WorkspaceEvents({
       hasPendingPlanApproval,
       isRunning,
       floatingChat,
+      promptProviders,
       modelChanges,
       providerModels,
       activeCompaction,

@@ -13,8 +13,9 @@ const EMPTY_PROVIDERS: never[] = [];
 export function useWorkspaceData(providerId?: string, mode?: ModeId) {
   const { workspaceId } = useParams<{ workspaceId?: string }>();
 
-  const savedWorkspaceIdByProvider = useAppSelector(
-    (state) => state.workspace.activeWorkspaceIdByProvider,
+  const savedWorkspaceId = useAppSelector((state) =>
+    state.workspace.lastWorkspaceByBackend?.[state.backends?.activeBackendId ?? "local"] ??
+      (providerId ? state.workspace.activeWorkspaceIdByProvider[providerId] : undefined),
   );
 
   const [userSelectedProvider, setSelectedProvider] =
@@ -22,7 +23,7 @@ export function useWorkspaceData(providerId?: string, mode?: ModeId) {
 
   const { data: workspaces = [], isLoading: loadingWorkspaces } = useListWorkspacesQuery();
 
-  const { data: allProviders = EMPTY_PROVIDERS } =
+  const { data: allProviders = EMPTY_PROVIDERS, isLoading: loadingProviders } =
     useGetProvidersByKindQuery("agent_runtime");
 
   const providers = useMemo(
@@ -34,12 +35,9 @@ export function useWorkspaceData(providerId?: string, mode?: ModeId) {
   const effectiveWorkspaceId = useMemo(() => {
     if (mode && mode !== "developer") return undefined;
     if (workspaceId) return workspaceId;
-    if (providerId) {
-      const saved = savedWorkspaceIdByProvider[providerId];
-      if (saved && workspaces.some((w) => w.id === saved && !w.isReplica)) return saved;
-    }
+    if (savedWorkspaceId && workspaces.some((w) => w.id === savedWorkspaceId && !w.isReplica)) return savedWorkspaceId;
     return workspaces.find((workspace) => !workspace.isReplica)?.id;
-  }, [mode, workspaceId, providerId, savedWorkspaceIdByProvider, workspaces]);
+  }, [mode, workspaceId, savedWorkspaceId, workspaces]);
 
   const { currentData: fetchedWorkspace, isLoading: loadingWorkspace, isFetching: fetchingWorkspace } = useGetWorkspaceQuery(effectiveWorkspaceId!, {
     skip: !effectiveWorkspaceId,
@@ -66,6 +64,7 @@ export function useWorkspaceData(providerId?: string, mode?: ModeId) {
 
   return {
     loading: loadingWorkspaces || (!!effectiveWorkspaceId && !currentWorkspace && (loadingWorkspace || fetchingWorkspace)),
+    loadingProviders,
     workspaceId: effectiveWorkspaceId,
     workspaces,
     providers,

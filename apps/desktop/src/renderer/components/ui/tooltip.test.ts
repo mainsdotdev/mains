@@ -100,6 +100,7 @@ describe("Tooltip", () => {
       "getBoundingClientRect",
     ).mockReturnValue({
       top: window.innerHeight - 100,
+      left: 8,
       right: 40,
       height: 32,
     } as DOMRect);
@@ -110,6 +111,22 @@ describe("Tooltip", () => {
     act(() => resize());
     expect(tooltip.style.top).toBe(`${window.innerHeight - 208}px`);
     expect(tooltip.style.left).toBe("48px");
+  });
+
+  it("flips a usage card before it can cover a provider button near the left edge", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(256);
+    render(createElement(Tooltip, {
+      content: "Usage", position: "left", delay: 0, interactive: true, constrainToViewport: true,
+    }, createElement("button", null, "Codex")));
+    vi.spyOn(screen.getByRole("button"), "getBoundingClientRect").mockReturnValue(
+      new DOMRect(60, 200, 32, 32),
+    );
+    fireEvent.mouseEnter(screen.getByRole("presentation"));
+    act(() => vi.advanceTimersByTime(50));
+    // The left-facing tooltip's transform subtracts its own width.
+    expect(screen.getByRole("tooltip").style.left).toBe("356px");
   });
 
   it("keeps an interactive card open while reading or scrolling it", () => {

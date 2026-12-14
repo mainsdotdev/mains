@@ -116,37 +116,16 @@ describe("sidebar chat Page navigation", () => {
     expect(store.getState().workspace.pendingRunId).toBe(run.id);
   });
 
-  it("waits for the chat's own Space before opening its Page without changing the saved mode", async () => {
+  it("opens the linked chat in Atlas without changing the workspace Space", async () => {
     mocks.activeSpaceId = "other-space";
-    let finishSwitch!: () => void;
-    const switching = new Promise<void>((resolve) => { finishSwitch = resolve; });
-    mocks.setActiveSpace.mockReturnValue({ unwrap: () => switching });
     const { store, user } = setup();
     await user.click(screen.getByRole("button", { name: "Open page" }));
-    expect(mocks.setActiveSpace).toHaveBeenCalledExactlyOnceWith("page-space");
-    expect(store.getState().atlas.byOwner[ownerKey]).toBeUndefined();
-    expect(screen.getByTestId("location").textContent).toBe("/");
-    await act(async () => finishSwitch());
     await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/atlas/tokyo-page"));
-    expect(store.getState().atlas.byOwner[ownerKey].chats["tokyo-page"].runId).toBe(run.id);
-    expect(mocks.updateSpace).not.toHaveBeenCalled();
-    expect(store.getState().workspace.pendingRunId).toBeNull();
-  });
-
-  it("keeps the previous Page chat selection when switching Space fails", async () => {
-    mocks.activeSpaceId = "other-space";
-    const failure = new Error("Switch failed");
-    mocks.setActiveSpace.mockReturnValue({ unwrap: () => Promise.reject(failure) });
-    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
-    const { store, user } = setup();
-    act(() => store.dispatch(updateAtlasPageChat({ ownerKey, id: "tokyo-page",
-      patch: { runId: "previous-chat", spaceId: "page-space", draft: "Keep draft", mode: "input" } })));
-    await user.click(screen.getByRole("button", { name: "Open page" }));
-    await waitFor(() => expect(errorLog).toHaveBeenCalledWith("Failed to switch space for page:", failure));
-    expect(store.getState().atlas.byOwner[ownerKey].chats["tokyo-page"]).toEqual({
-      runId: "previous-chat", spaceId: "page-space", draft: "Keep draft", mode: "input",
+    expect(store.getState().atlas.byOwner[ownerKey].chats["tokyo-page"]).toMatchObject({
+      runId: run.id, spaceId: "page-space", mode: "details",
     });
-    expect(screen.getByTestId("location").textContent).toBe("/");
+    expect(mocks.setActiveSpace).not.toHaveBeenCalled();
+    expect(mocks.updateSpace).not.toHaveBeenCalled();
     expect(store.getState().workspace.pendingRunId).toBeNull();
   });
 });

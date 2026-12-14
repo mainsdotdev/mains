@@ -19,7 +19,7 @@ export function DeveloperChatSection({ section, query, recentById, workspaceIds,
   const nameMatchesSearch = !!query.search && section.name.toLocaleLowerCase().includes(query.search);
   const { currentData, isFetching, isError, hasNextPage, fetchNextPage, refetch } =
     useListChatSectionChatsInfiniteQuery(nameMatchesSearch
-      ? { accountId: query.accountId, providerId: query.providerId, sectionId: section.id }
+      ? { accountId: query.accountId, sectionId: section.id }
       : { ...query, sectionId: section.id }, { refetchOnMountOrArgChange: true });
   const chats = new Map<string, RecentRun>();
   for (const page of currentData?.pages ?? []) {

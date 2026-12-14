@@ -4,7 +4,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import {
   Button,
@@ -28,19 +28,12 @@ import {
   useListCollectionsQuery,
   useRemoveCollectionMutation,
   useReorderCollectionsMutation,
-  useSetActiveSpaceMutation,
   type Collection,
   type RecentRun,
 } from "@/lib/redux/api";
-import {
-  setPendingRunId,
-  setSelectedCollectionId,
-} from "@/lib/redux/slices/workspaceSlice";
+import { useJumpToRun } from "@/features/workspace/hooks/use-jump-to-run";
 import { updateAtlasPageChat } from "@/lib/redux/slices/atlasSlice";
-import { useActiveSpace } from "@/hooks/use-active-space";
-import { resolveRunSpaceTarget } from "@/features/workspace/lib/background-runs";
 import { getProviderVariantById } from "@/lib/provider-variants";
-import { WORKSPACE_BASE_PATH } from "@/lib/route-utils";
 import { SIDEBAR_PROJECT_CHILD_ROW_CLASS } from "@/lib/sidebar-layout";
 import { useChatActions } from "@/features/workspace/hooks/use-chat-actions";
 import { SidebarGroupSection } from "./sidebar-group-section";
@@ -63,7 +56,7 @@ interface SidebarChatListProps {
 /**
  * The chat shell's sidebar list (work/chat modes): Projects — collapsible,
  * chats inside — over a flat Recents section, ChatGPT-style. Chats are runs
- * of the active account/provider/mode. Collection membership groups them;
+ * of the active account and mode. Collection membership groups them;
  * standalone runs remain available in Recents.
  */
 export function SidebarChatList({
@@ -73,10 +66,8 @@ export function SidebarChatList({
 }: SidebarChatListProps) {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
-  const location = useLocation();
-  const { spaces, activeSpaceId } = useActiveSpace();
+  const handleSelectChat = useJumpToRun();
   const { data: account } = useGetAccountQuery();
-  const [setActiveSpace] = useSetActiveSpaceMutation();
   const { renameChat, toggleChatPin, moveChat, archiveChat, deleteChat } =
     useChatActions();
   const [removeCollection] = useRemoveCollectionMutation();
@@ -169,62 +160,11 @@ export function SidebarChatList({
       });
   };
 
-  const handleSelectChat = async (run: RecentRun) => {
-    dispatch(setSelectedCollectionId(run.collectionId));
-
-    // The page shows one provider and one mode at a time — a chat from another
-    // space needs that switch first, same flow as the background dock.
-    const target = resolveRunSpaceTarget(run, spaces, activeSpaceId || null);
-    if (!target) {
-      toast.error("No space is set up for this chat's agent");
-      return;
-    }
-    const needsSpaceSwitch = target.id !== activeSpaceId;
-    if (needsSpaceSwitch) {
-      try {
-        navigate("/", { replace: true });
-        await setActiveSpace(target.id).unwrap();
-      } catch (error) {
-        console.error("Failed to switch space for chat:", error);
-        toast.error("Failed to switch space");
-        return;
-      }
-    }
-
-    // Set the one-shot request only after the target space is known and any
-    // switch succeeded; a failed jump must not open this run later by surprise.
-    dispatch(setPendingRunId(run.id));
-    const targetPath = `${WORKSPACE_BASE_PATH}/runs/${run.id}`;
-    if (!needsSpaceSwitch && location.pathname === targetPath) {
-      return;
-    }
-    navigate(targetPath);
-  };
-
-  const handleOpenPage = async (run: RecentRun, pageId: string) => {
-    const space = spaces.find(
-      (candidate) => candidate.id === run.spaceId && candidate.providerId === run.providerId,
-    );
-    if (!space) {
-      toast.error("No space is set up for this page's chat");
-      return;
-    }
-    // Atlas projects the run's own Space to Work locally. Opening its Page
-    // switches to that Space without changing the Space's saved mode.
-    if (space.id !== activeSpaceId) {
-      try {
-        navigate("/", { replace: true });
-        await setActiveSpace(space.id).unwrap();
-      } catch (error) {
-        console.error("Failed to switch space for page:", error);
-        toast.error("Failed to switch space");
-        return;
-      }
-    }
+  const handleOpenPage = (run: RecentRun, pageId: string) => {
     dispatch(updateAtlasPageChat({
       ownerKey: JSON.stringify([backendId ?? "local", run.accountId]),
       id: pageId,
-      patch: { runId: run.id, spaceId: space.id, mode: "details" },
+      patch: { runId: run.id, spaceId: run.spaceId, mode: "details" },
     }));
     navigate(`/atlas/${encodeURIComponent(pageId)}`);
   };

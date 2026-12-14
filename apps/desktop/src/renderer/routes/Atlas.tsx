@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useGetAccountQuery } from "@/lib/redux/api";
 import { PageShell } from "@/components/layout/page-shell";
-import { Button, Heading3, Muted, Text, toast } from "@/components/ui";
+import { Button, Muted, Text, toast } from "@/components/ui";
 import { AtlasLibrary } from "@/features/atlas/components/atlas-library";
 import { AtlasPageTabs } from "@/features/atlas/components/atlas-page-tabs";
 import type { AtlasPageEditorHandle } from "@/features/atlas/components/atlas-page-editor";
@@ -12,7 +12,6 @@ import { useSetMainHeader } from "@/hooks/use-main-header";
 import { useCreateAtlasPageMutation } from "@/lib/redux/api/atlasApi";
 import { useAppDispatch } from "@/lib/redux/hooks";
 import { closeAtlasPageTab, renameAtlasPageTab } from "@/lib/redux/slices/atlasSlice";
-import { useSpaceProviderVariant } from "@/hooks/use-space-provider-variant";
 import { getTransport } from "@/lib/transport";
 import { subscribeAtlasPageRequests, type AtlasPendingPageAction } from "@/features/atlas/lib/page-actions";
 import { ActiveSpaceOverrideProvider, useActiveSpace } from "@/hooks/use-active-space";
@@ -22,14 +21,8 @@ const AtlasPageEditor = lazy(() => import("@/features/atlas/components/atlas-pag
 const AtlasImageCreator = lazy(() => import("@/features/atlas/components/atlas-image-creator"));
 
 export default function Atlas({ imageCreation = false }: { imageCreation?: boolean }) {
-  const provider = useSpaceProviderVariant();
-  const { itemId } = useParams();
   const { activeSpace } = useActiveSpace();
   const workSpace = useMemo(() => activeSpace ? { ...activeSpace, mode: "work" as const } : null, [activeSpace]);
-  if (!provider.supportsAtlas && itemId && !imageCreation) return <PageShell>
-    <Heading3 className="mb-6 font-sf-expanded">Atlas</Heading3>
-    <Muted>Atlas isn&apos;t available for this agent yet.</Muted>
-  </PageShell>;
   return workSpace ? <ActiveSpaceOverrideProvider space={workSpace}>
     <AtlasContent imageCreation={imageCreation} />
   </ActiveSpaceOverrideProvider> : <AtlasContent imageCreation={imageCreation} />;

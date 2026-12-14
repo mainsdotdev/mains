@@ -12,7 +12,7 @@ import { Command } from "cmdk";
 import fuzzysort from "fuzzysort";
 import type { GlobalSearchResult } from "@mains/contracts/search";
 import { isStoredProviderId, LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
-import { providerModes } from "@mains/contracts/modes";
+import { MODE_IDS, providerModes } from "@mains/contracts/modes";
 import {
   Chat,
   Clock,
@@ -241,7 +241,7 @@ export function CommandMenu() {
   const documentViewer = useDocumentViewer();
   const { nativeDialogs } = useCapabilities();
   const { darkMode, toggleDarkMode } = useDarkMode();
-  const { activeSpace } = useActiveSpace();
+  const { activeSpace, spaces } = useActiveSpace();
   const mode = activeSpace?.mode ?? "developer";
   const { newChat, openRun, openWorkspace, switchMode } =
     useCommandNavigation();
@@ -354,7 +354,8 @@ export function CommandMenu() {
     }
 
     if (activeSpace) {
-      for (const targetMode of providerModes(activeSpace.providerId)) {
+      for (const targetMode of MODE_IDS) {
+        if (!(spaces ?? [activeSpace]).some((space) => providerModes(space.providerId).includes(targetMode))) continue;
         if (targetMode === activeSpace.mode) continue;
         const config = MODE_CONFIGS[targetMode];
         items.push({
@@ -380,7 +381,7 @@ export function CommandMenu() {
       });
     }
     return items;
-  }, [activeSpace, bottomTerminal.isOpen, bottomTerminal.toggle, darkMode, mode, navigate, runAndClose, switchMode, toggleDarkMode]);
+  }, [activeSpace, spaces, bottomTerminal.isOpen, bottomTerminal.toggle, darkMode, mode, navigate, runAndClose, switchMode, toggleDarkMode]);
 
   const quickActions = useMemo<MenuItemModel[]>(() => {
     const items: MenuItemModel[] = [];

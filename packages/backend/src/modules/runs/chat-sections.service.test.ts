@@ -60,6 +60,16 @@ describe("Code chat sections", () => {
     expect(chatSectionsService.list(accountId)).toEqual([section]);
   });
 
+  it("includes every provider by default and honors transport visibility", () => {
+    const workspace = createWorkspace(db);
+    const first = createRun(db, { mode: "developer", workspaceId: workspace.id });
+    const section = chatSectionsService.create({ accountId, runId: first.id, name: "Mixed" });
+    const identity = { accountId, sectionId: section.id };
+    createRun(db, { mode: "developer", workspaceId: workspace.id, providerId: "codex", chatSectionId: section.id });
+    expect(chatSectionsService.listChats(identity).chats).toHaveLength(2);
+    expect(chatSectionsService.listChats(identity, "codex").chats.map(run => run.id)).toEqual([first.id]);
+  });
+
   it("pages older section members independently, searches across pages and yields to Pinned", () => {
     const workspace = createWorkspace(db);
     const first = createRun(db, { id: "chat-00", mode: "developer", workspaceId: workspace.id, title: "Önemli düzeltme" });

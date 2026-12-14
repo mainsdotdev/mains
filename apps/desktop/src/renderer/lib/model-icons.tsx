@@ -54,13 +54,13 @@ export function getModelIcon(modelName: string, variant?: ProviderVariant) {
     return modelIcon(GeminiColor);
   }
   if (name.includes("composer")) {
-    return modelIcon(Cursor, "size-3.25 dark:text-primary text-primary-950");
+    return modelIcon(Cursor, "dark:text-primary text-primary-950");
   }
   if (name.includes("auto")) {
     if (variant === "history") {
       return modelIcon(CopilotStatic, "size-3.25 dark:text-primary text-primary-950");
     }
-    return modelIcon(Cursor, "size-3.25 dark:text-primary text-primary-950");
+    return modelIcon(Cursor, "dark:text-primary text-primary-950");
   }
   if (name.includes("codex")) {
     return modelIcon(Gpt, "size-3.25 text-primary-950 dark:text-primary");

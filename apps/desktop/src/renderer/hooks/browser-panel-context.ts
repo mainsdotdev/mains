@@ -13,6 +13,7 @@ export interface BrowserPanelContextValue {
   ownerKey: string;
   tabOwnerKey: string;
   composerDirectories?: string[];
+  providerSpaceIds?: string[];
   open: () => void;
   newTab: () => Promise<void>;
   openUrl: (url: string) => Promise<void>;

@@ -190,6 +190,29 @@ describe("runsRepo", () => {
   });
 
   describe("findRecentRunsByExperience", () => {
+    it("returns distinct previous providers in last-use order, skipping current and hidden providers", async () => {
+      const scope = { accountId: "default", mode: "developer" as const };
+      const workspace = createWorkspace(db, { id: "handoff-project" });
+      const run = createRun(db, { ...scope, workspaceId: workspace.id, providerId: "claude_code" });
+      for (const [turnIndex, handoffProviderId] of ["codex", "cursor", "claude_code", "codex"].entries()) {
+        createRunTurn(db, { runId: run.id, turnIndex, metadata: JSON.stringify({ handoffProviderId }) });
+      }
+      createRunTurn(db, { runId: run.id, turnIndex: 4 });
+      expect((await runsRepo.findRecentRunsByExperience(scope))[0].previousProviderIds).toEqual(["cursor", "codex"]);
+      expect((await runsRepo.findRunsByWorkspace(workspace.id))[0].previousProviderIds).toEqual(["cursor", "codex"]);
+      expect((await runsRepo.findRecentRunsByExperience(scope, "codex"))[0].previousProviderIds).toEqual(["cursor"]);
+      expect((await runsRepo.findRunById(run.id, "cursor"))?.previousProviderIds).toEqual(["codex"]);
+    });
+
+    it("combines providers before limiting, retaining the mode and transport visibility", async () => {
+      const scope = { accountId: "default", mode: "work" as const };
+      const first = createRun(db, { ...scope, providerId: "claude_code", updatedAt: new Date(1000) });
+      const second = createRun(db, { ...scope, providerId: "codex", updatedAt: new Date(2000) });
+      createRun(db, { ...scope, mode: "chat", providerId: "codex" });
+      expect((await runsRepo.findRecentRunsByExperience(scope)).map(run => run.id)).toEqual([second.id, first.id]);
+      expect((await runsRepo.findRecentRunsByExperience({ ...scope, limit: 1 }, "codex")).map(run => run.id)).toEqual([first.id]);
+    });
+
     it("filters Page and Space before limiting results, retaining older Page chats among unrelated recent runs", async () => {
       const space = createSpace(db, { id: "page-space", providerId: "claude_code", mode: "work" });
       const otherSpace = createSpace(db, { id: "other-space", name: "Other Space", providerId: "claude_code", mode: "work" });

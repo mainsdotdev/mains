@@ -1,19 +1,29 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
-import { useRef, useState } from "react";
+import { configureStore } from "@reduxjs/toolkit";
+import { Provider } from "react-redux";
+import { useRef, useState, type PropsWithChildren } from "react";
 import type { RunSettingConfig } from "@mains/contracts/run-settings";
 import { ModelSelectDropdown } from "@/components/ui";
+import workspace from "@/lib/redux/slices/workspaceSlice";
 import { useProviderModels } from "./use-provider-models";
 
 const catalog = vi.hoisted(() => ({ models: [] as any[], fetching: false, error: undefined as unknown }));
-vi.mock("@/lib/redux/hooks", () => ({ useAppDispatch: () => vi.fn(), useAppSelector: () => "" }));
 vi.mock("@/lib/transport", () => ({ appEvents: { providers: { onModelsUpdated: () => vi.fn() } } }));
 vi.mock("@/lib/redux/api/providersApi", () => ({
-  useGetProviderModelsQuery: () => ({ data: catalog.models, isFetching: catalog.fetching, error: catalog.error, refetch: vi.fn() }),
-  useGetProviderCommandsQuery: () => ({ data: [] }), useGetProviderSkillsQuery: () => ({ data: [] }),
-  useGetProviderByIdQuery: () => ({ data: { config: {} } }),
+  useGetProviderModelsQuery: (_id: string, { skip }: { skip: boolean }) => skip ? {} :
+    { currentData: catalog.models, isFetching: catalog.fetching, error: catalog.error, refetch: vi.fn() },
+  useGetProviderCommandsQuery: () => ({ currentData: [] }), useGetProviderSkillsQuery: () => ({ currentData: [] }),
+  useGetProviderByIdQuery: () => ({ currentData: { config: {} } }),
 }));
+
+function Wrapper({ children }: PropsWithChildren) {
+  const [store] = useState(() => configureStore({
+    reducer: { workspace, backends: () => ({ activeBackendId: null }) },
+  }));
+  return <Provider store={store}>{children}</Provider>;
+}
 
 afterEach(cleanup);
 beforeEach(() => {
@@ -22,6 +32,31 @@ beforeEach(() => {
     { id: "a", displayName: "Model A", supportedEffortLevels: [], serviceTiers: [{ id: "fast", name: "Fast" }, { id: "ultrafast", name: "Ultrafast" }] },
     { id: "b", displayName: "Model B", supportedEffortLevels: [], serviceTiers: [] },
   ];
+});
+
+it("keeps the selected label and effort when the provider is turned off, even for opaque ids", () => {
+  const change = vi.fn();
+  function Picker({ inactive, id }: { inactive: boolean; id: string }) {
+    const ref = useRef<HTMLDivElement>(null);
+    const models = useProviderModels("antigravity", "antigravity", id, change, undefined,
+      { effortLevel: "low", thinkingMode: true }, change, !inactive, inactive);
+    return <ModelSelectDropdown model={models.selectedModelDisplayName} models={models.modelDisplayNames}
+      modelEffortLevelsByModel={models.modelEffortLevelsByDisplayName} onModelChange={models.handleModelChange}
+      thinkingMode={models.thinkingMode} effortLevel={models.effortLevel} providerInactive={inactive}
+      onEffortLevelChange={models.handleEffortLevelChange} onThinkingModeToggle={models.handleThinkingModeToggle}
+      isOpen={false} onToggle={vi.fn()} dropdownRef={ref} variant="antigravity" />;
+  }
+  catalog.models = [{ id: "hydrogen", displayName: "Gemini 4 Hydrogen", supportedEffortLevels: ["low", "high"] }];
+  const view = render(<Picker inactive={false} id="hydrogen" />, { wrapper: Wrapper });
+  const trigger = () => screen.getByRole("button", { name: /Gemini 4 Hydrogen\s*Low/ });
+  expect(trigger().classList.contains("opacity-60")).toBe(false);
+  catalog.models = [];
+  view.rerender(<Picker key="reopened" inactive id="hydrogen" />);
+  expect(trigger().classList.contains("opacity-60")).toBe(true);
+  // Existing chats may predate the stored label.
+  view.rerender(<Picker inactive id="gemini-4-hydrogen" />);
+  expect(trigger().classList.contains("opacity-60")).toBe(true);
+  expect(change).not.toHaveBeenCalled();
 });
 
 it("shows the Gemini effort selected in the model menu using the conversation's effortLevel", () => {
@@ -45,7 +80,7 @@ it("shows the Gemini effort selected in the model menu using the conversation's 
       isOpen={open} onToggle={() => setOpen(!open)} onClose={() => setOpen(false)} dropdownRef={ref} variant="antigravity" />;
   }
 
-  render(<Picker />);
+  render(<Picker />, { wrapper: Wrapper });
   const trigger = screen.getByRole("button", { name: /Gemini 4 Hydrogen/ });
   const openEffortMenu = () => {
     fireEvent.click(trigger);
@@ -64,7 +99,7 @@ describe("Codex speed preferences", () => {
   it("keeps native profile preferences distinct and clears them when a legacy sandbox is selected", async () => {
     const change = vi.fn();
     const h = renderHook(() => useProviderModels("codex", "codex", "a", undefined, undefined,
-      { permissionProfile: "project-edit", sandboxMode: "read-only" }, change));
+      { permissionProfile: "project-edit", sandboxMode: "read-only" }, change), { wrapper: Wrapper });
     expect(h.result.current.permissionMode).toBe("profile:project-edit");
     await act(() => h.result.current.handlePermissionModeChange("profile:other-project"));
     expect(change).toHaveBeenLastCalledWith({ permissionProfile: "other-project" });
@@ -74,7 +109,7 @@ describe("Codex speed preferences", () => {
 
   it("stores the advertised Ultrafast id as a user choice", async () => {
     const change = vi.fn();
-    const h = renderHook(() => useProviderModels("codex", "codex", "a", undefined, undefined, { serviceTier: "fast" }, change));
+    const h = renderHook(() => useProviderModels("codex", "codex", "a", undefined, undefined, { serviceTier: "fast" }, change), { wrapper: Wrapper });
     await act(() => h.result.current.handleServiceTierChange("ultrafast"));
     expect(change).toHaveBeenCalledExactlyOnceWith({ serviceTier: "ultrafast" }, "user");
     await act(() => h.result.current.handleServiceTierChange("invented-tier"));
@@ -84,7 +119,7 @@ describe("Codex speed preferences", () => {
   it("corrects an unsupported tier on model change without changing new-chat defaults", () => {
     const change = vi.fn();
     const h = renderHook(({ model }) => useProviderModels("codex", "codex", model, undefined, undefined,
-      { serviceTier: "ultrafast" }, change), { initialProps: { model: "a" } });
+      { serviceTier: "ultrafast" }, change), { wrapper: Wrapper, initialProps: { model: "a" } });
     expect(h.result.current.serviceTier).toBe("ultrafast");
     expect(change).not.toHaveBeenCalled();
     h.rerender({ model: "b" });
@@ -94,7 +129,7 @@ describe("Codex speed preferences", () => {
   it.each(["fetching", "error"])("keeps the stored tier while the catalog has an %s state", (state) => {
     catalog.fetching = state === "fetching"; catalog.error = state === "error" ? { message: "Offline" } : undefined;
     const change = vi.fn();
-    renderHook(() => useProviderModels("codex", "codex", "b", undefined, undefined, { serviceTier: "ultrafast" }, change));
+    renderHook(() => useProviderModels("codex", "codex", "b", undefined, undefined, { serviceTier: "ultrafast" }, change), { wrapper: Wrapper });
     expect(change).not.toHaveBeenCalled();
   });
 });

@@ -98,8 +98,8 @@ Mains is an Electron 45 desktop app (React 19 renderer, SQLite + Drizzle ORM). C
 **Renderer** (`src/renderer/`)
 - React app with Redux Toolkit, React Router (HashRouter), `@/` alias → `src/renderer/`
 - Routes: `/` (default route), `/code[/:workspaceId]` (unified agent workspace — all providers), `/settings` (including Mains Connect remote control), `/plugins`, `/pulse`, `/bridge` (account sync), `/tasks` (issue + pull-request inbox). Legacy `/relay` redirects to Settings › Mains Connect.
-- `/code` hosts every agent provider. The space picker switches the active space and its `providerId`. [Provider IDs](../../packages/contracts/src/provider-ids.ts)
-- The space's `mode` column (`developer`, `work`, `chat` — see `@mains/contracts/modes`) selects the UI shape via `src/renderer/lib/mode-config.ts` (`MODE_CONFIGS`, read through `useModeConfig`). This includes the `/` redirect and capability flags such as `showGitActions`, `showSources`, `showDeliverables`, and `showTerminal`. Developer shows workspace tools and run sources. Work shows sources and deliverables. Chat keeps a read-only conversation surface. The Running servers list is available across the app and opens the owning terminal in Code. The agent-side half of a mode is the **mode harness** (`src/shared/mode-harness.ts`, see Provider Adapters).
+- `/code` hosts every agent provider. The composer lists compatible Space profiles beside their models. Sidebar chats and workspace tabs span providers within the selected mode. [Provider IDs](../../packages/contracts/src/provider-ids.ts)
+- The effective workspace mode (`developer`, `work`, `chat` — see `@mains/contracts/modes`) selects the UI shape via `src/renderer/lib/mode-config.ts` (`MODE_CONFIGS`, read through `useModeConfig`). This includes the `/` redirect and capability flags such as `showGitActions`, `showSources`, `showDeliverables`, and `showTerminal`. Developer shows workspace tools and run sources. Work shows sources and deliverables. Chat keeps a read-only conversation surface. The Running servers list is available across the app and opens the owning terminal in Code. The agent-side half of a mode is the **mode harness** (`src/shared/mode-harness.ts`, see Provider Adapters).
 - Route table lives in `src/renderer/components/layout/main/main-routes.tsx`; page components in `src/renderer/routes/`
 
 ### IPC Transport (`../../packages/backend/src/ipc-kit/`, `@mains/contracts`)
@@ -310,9 +310,9 @@ Core tables:
 - `assistant-work.ts` owns dispatch/recovery/shutdown; native execution and approvals stay in runs/providers. Space/provider/model/effort profiles are immutable in V1; team membership is editable. Delivery checks preserve the original dispatch error and explicit terminal task reports; receipt uncertainty never replays work or erases a reported completion. Native Codex writer conflicts explain that another Codex application holds the session; do not steal that lock or fork a replacement conversation.
 
 **Space System** (`../../packages/backend/src/modules/space/`)
-- User-defined profiles with systemPrompt, model, icon, themeConfig, `providerId`, `mode`, sortOrder, archive flag; `mode` is the backend default. `SpaceModePicker` remembers the Home mode locally per backend and Space. A conversation route displays the run’s mode for that visit. `systemPrompt` reaches every run through the mode-harness composition
+- User-defined profiles with systemPrompt, model, icon, themeConfig, `providerId`, `mode`, sortOrder, archive flag; `mode` is the backend default. `SpaceModePicker` remembers the Home mode locally per backend, independently of the selected Space. A conversation route displays the run’s mode for that visit. `systemPrompt` reaches every run through the mode-harness composition
 - Space-level overrides for connections, resources, apps, and tool permissions
-- Active space set via `appSettings.activeSpaceId`
+- `appSettings.activeSpaceId` follows the selected draft profile, active local chat and successful handoff. New Run prefers the Space, provider, model and effort of the last accepted workspace message on this backend. If unavailable for this mode, it uses the active compatible Space or the first compatible profile. Each existing chat retains its own Space, provider and mode.
 
 **Tools System** (`../../packages/backend/src/modules/tools/`)
 - Registry for local and provider-builtin tools; tool call tracking with nested calls (`parentToolCallId`)
@@ -358,7 +358,7 @@ Core tables:
 **Atlas bookmarks** (`../../packages/backend/src/modules/atlas/`; `features/atlas/`)
 - Bookmarks are `atlas_items` rows, alongside Pages, documents and images; tags have stable ids in `atlas_tags`, with user/AI provenance and exclusions in `atlas_item_tags`.
 - Bookmark URL/description/note columns are shared-contract fields; OG details use `metadata.bookmark`. `bookmark_job` is durable device-local enrichment work and never syncs. The Atlas IPC lifecycle owns its worker.
-- Atlas library, bookmarks and image creation are available from every provider's Space. `supportsAtlas` gates Page editing/chat. New non-file kinds require explicit handling wherever callers previously assumed a non-Page was a file.
+- Atlas library, Page editing, bookmarks and image creation are available from every Space. `supportsAtlas` limits the Page chat composer to enabled Claude and Codex profiles. Each Page owns its chat selection. New non-file kinds require explicit handling wherever callers previously assumed a non-Page was a file.
 - Automatic tagging is configured in Settings › Atlas (`/settings?section=atlas`), is opt-in and uses an independently chosen provider/model. See CONTEXT.md for queue, metadata, tag and Bridge semantics.
 
 **Stats Module** (`../../packages/backend/src/modules/stats/`) — Dashboard statistics and analytics (joins `workspace_diffs` via its own repo)
@@ -399,7 +399,7 @@ Core tables:
 
 ### Provider Variants (renderer)
 
-The `/code` route uses a renderer **provider variant**. `useSpaceProviderVariant` maps the active space's database `ProviderId` to its renderer variant. [Provider variants](src/renderer/lib/provider-variants.ts)
+The `/code` route uses a renderer **provider variant**. `useSpaceProviderVariant` maps the current conversation or draft Space to its renderer variant. Resolve each chat row and tab from its own `providerId`. [Provider variants](src/renderer/lib/provider-variants.ts)
 
 `src/renderer/lib/provider-variants.ts` is the single **variant descriptor** table: each variant's `providerId`, icon/accent classes, and capability facts (`permissionKey`, `permissionDefault`, `effortKey`, `thinkingCoupledToEffort`, `fastMode`, `authLoginCommand`, `supportsUltracode` / `supportsPlanMode` / `supportsGoalMode` / `supportsSkills`, plus `/code` wiring like `planExit`, `enableForkRun`, `enableSuggestions`). Read fields from `getProviderVariant(variant)` — never branch with an inline `variant === "..."` ternary or re-declare the union.
 

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
@@ -10,22 +10,26 @@ import {
 } from "@mains/contracts/run-handoff";
 import { SUPPORTED_PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { createTestDb } from "../../../test/setup-db";
-import { createProvider, createRun, createRunArtifact, createRunContext, createSpace, createToolCall, createWorkspace } from "../../../test/factories";
+import { createCollection, createRunTurn, createProvider, createRun, createRunArtifact, createRunContext, createSpace, createToolCall, createWorkspace } from "../../../test/factories";
 import { installTestBackendRuntime } from "../../../test/backend-runtime";
 import { getLocalBackendId } from "../../db/backend-identity";
 import { providers, spaces } from "../../db/schema";
 import type { DatabaseInstance } from "../../db/types";
+import { atlasService } from "../atlas";
 import { providersService } from "../providers";
+import { statsRepo } from "../stats/stats.repo";
+import { resolveDashboardRange } from "../stats/stats.range";
 import { runsService } from "./runs.service";
 import { runsRepo } from "./runs.repo";
 import { insertRunInputArtifact } from "./run-input-artifact";
 import { runSessionRegistry } from "./run-session-registry";
 
-const adapter = vi.hoisted(() => ({ startRun: vi.fn() }));
+const adapter = vi.hoisted(() => ({ startRun: vi.fn(), continueRun: vi.fn(), canResumeSession: vi.fn(), detachSession: vi.fn() }));
 vi.mock("../../db/client", () => ({ getDb: () => db }));
 vi.mock("../providers/adapters", async (load) => ({
   ...await load<typeof import("../providers/adapters")>(),
   createWorkAdapter: () => adapter,
+  getWorkAdapter: () => adapter,
 }));
 
 let db: DatabaseInstance;
@@ -65,11 +69,15 @@ beforeEach(() => {
   vi.spyOn(providersService, "getModels").mockImplementation(async (id) => [{
     id: `${id}-model`, displayName: `${id} model`, supportedEffortLevels: ["medium", "high"],
   }]);
+  adapter.detachSession.mockReset();
+  adapter.continueRun.mockReset().mockResolvedValue({ status: "succeeded" });
+  adapter.canResumeSession.mockReset().mockResolvedValue(false);
   adapter.startRun.mockReset().mockResolvedValue({ status: "succeeded" });
 });
 
 afterEach(async () => {
   await runSessionRegistry.whenIdle(`handoff-${requestId}`);
+  await runSessionRegistry.whenIdle(sourceRunId);
   vi.restoreAllMocks();
   restoreRuntime();
   cleanup();
@@ -222,5 +230,164 @@ describe("Code provider handoff", () => {
     vi.mocked(providersService.getModels).mockResolvedValue([]);
     const unavailable = await runsService.previewHandoff(sourceRunId);
     expect(unavailable.targets).toEqual([]);
+  });
+});
+
+describe("in-place handoff", () => {
+  const change = { runId: sourceRunId, sourceProviderId: "claude_code", targetSpaceId: "space-codex" };
+
+  it("validates an explicit model and effort before leaving the disabled provider", async () => {
+    db.update(spaces).set({ isArchived: true }).where(eq(spaces.id, "space-claude_code")).run();
+    vi.mocked(providersService.getModels).mockResolvedValue([
+      { id: "default", displayName: "Default", isDefault: true },
+      { id: "chosen", displayName: "Chosen", supportedEffortLevels: ["medium", "high"], serviceTiers: [{ id: "fast", name: "Fast" }] },
+    ]);
+    const config = { sandboxMode: "read-only", permissionProfile: "", serviceTier: "fast", goalMode: true };
+    const selection = { model: "chosen", effort: "high", thinkingMode: true, config };
+    for (const stale of [{ model: "removed" }, { effort: "low" }, { effort: "ultracode" }]) {
+      await expect(runsService.handoffInPlace({ ...change, selection: { ...selection, ...stale } }))
+        .rejects.toThrow(RUN_HANDOFF_MODEL_UNAVAILABLE);
+    }
+    await expect(runsService.handoffInPlace({ ...change, selection: { ...selection, config: { sandboxMode: "agent" } } }))
+      .rejects.toThrow("Unknown permission mode");
+    expect(adapter.detachSession).not.toHaveBeenCalled();
+    expect((await runsRepo.findRunById(sourceRunId))?.providerId).toBe("claude_code");
+    const result = await runsService.handoffInPlace({ ...change, selection });
+    expect(result.configSnapshot?.conversationSettings).toMatchObject({
+      model: "chosen", config: { ...config, modelReasoningEffort: "high", thinkingMode: true },
+    });
+    await runsService.continueRun({ runId: sourceRunId, accountId: "default", message: "Use this model" });
+    await runSessionRegistry.whenIdle(sourceRunId);
+    expect(adapter.startRun.mock.calls[0][0]).toMatchObject({ runId: sourceRunId, model: "chosen", configSnapshot: config });
+  });
+
+  it("keeps Chat permissions and mode restrictions on a staged provider switch", async () => {
+    const { id: runId } = createRun(db, { mode: "chat", providerId: "claude_code", spaceId: "space-claude_code",
+      status: "succeeded", sessionId: "native" });
+    const updated = await runsService.handoffInPlace({ ...change, runId, selection: {
+      model: "codex-model", effort: "medium", thinkingMode: true,
+      config: { permissionProfile: "other", sandboxMode: "workspace-write", goalMode: true, planMode: true },
+    } });
+    const expected = { permissionProfile: "", sandboxMode: "read-only", goalMode: false, planMode: false };
+    expect(updated.configSnapshot).toMatchObject({ ...expected, conversationSettings: { config: expected } });
+  });
+
+  it("can leave a disabled provider but cannot hand back to it", async () => {
+    db.update(spaces).set({ isArchived: true }).where(eq(spaces.id, "space-claude_code")).run();
+    db.update(providers).set({ isEnabled: false }).where(eq(providers.id, "claude_code")).run();
+    await expect(runsService.handoffInPlace(change)).resolves.toMatchObject({
+      id: sourceRunId, providerId: "codex", spaceId: "space-codex", configSnapshot: { handoffPending: true },
+    });
+    expect(adapter.startRun).not.toHaveBeenCalled();
+    await runsService.continueRun({ runId: sourceRunId, accountId: "default", message: "Continue here" });
+    await runSessionRegistry.whenIdle(sourceRunId);
+    expect(adapter.startRun.mock.calls[0][0]).toMatchObject({ runId: sourceRunId, goal: "Continue here", model: "codex-model" });
+    await expect(runsService.handoffInPlace({ runId: sourceRunId, sourceProviderId: "codex", targetSpaceId: "space-claude_code" }))
+      .rejects.toThrow(RUN_HANDOFF_AGENT_UNAVAILABLE);
+  });
+
+  it("keeps the chat idle and starts only the next message with bounded context, then resumes normally", async () => {
+    await runsRepo.updateRun(sourceRunId, { title: "My export", sessionId: "old-claude",
+      configSnapshot: { permissionMode: "bypassPermissions", outputStyle: "old", additionalDirectories: [worktree] } });
+    createRunTurn(db, { runId: sourceRunId, turnIndex: 0, model: "claude-model", status: "completed" });
+    createToolCall(db, { runId: sourceRunId, toolName: "Read" });
+    createRunArtifact(db, { runId: sourceRunId, kind: "report", content: "Export is ready." });
+    createRunArtifact(db, { runId: sourceRunId, kind: "report", content: "Private worker output",
+      metadata: JSON.stringify({ isFromSubagent: true }) });
+    const result = await runsService.handoffInPlace(change);
+    expect(result).toMatchObject({ id: sourceRunId, title: "My export", workspaceId, mode: "developer", previousProviderIds: ["claude_code"],
+      sessionId: null, status: "succeeded", spaceId: "space-codex", providerId: "codex", model: "codex-model",
+      configSnapshot: { handoffPending: true, additionalDirectories: [realpathSync(worktree)],
+        conversationSettings: { model: "codex-model", config: { modelReasoningEffort: "medium" } } } });
+    expect(result.configSnapshot).not.toHaveProperty("permissionMode");
+    expect(result.configSnapshot).not.toHaveProperty("outputStyle");
+    expect(adapter.detachSession).toHaveBeenCalledExactlyOnceWith(sourceRunId);
+    expect(adapter.startRun).not.toHaveBeenCalled();
+    expect(await runsService.canResumeRun(sourceRunId)).toBe(true);
+    expect(await runsRepo.findTurnsByRun(sourceRunId)).toHaveLength(1);
+    await expect(runsService.handoffInPlace(change)).rejects.toThrow(RUN_HANDOFF_STALE);
+
+    adapter.startRun.mockImplementationOnce(async () => {
+      await runsRepo.updateRun(sourceRunId, { sessionId: "new-codex" });
+      return { status: "succeeded" };
+    });
+    await runsService.continueRun({ runId: sourceRunId, accountId: "default", message: "Check the export." });
+    await runSessionRegistry.whenIdle(sourceRunId);
+    expect(adapter.startRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      runId: sourceRunId, goal: "Check the export.", model: "codex-model", execution: { cwd: worktree, workspaceId },
+    }), expect.any(Function));
+    const note = adapter.startRun.mock.calls[0][0].context[0].content;
+    expect(note).toContain("Export is ready.");
+    expect(note).toContain("edit.ts");
+    expect(note).not.toContain("Private worker output");
+    expect((await runsRepo.findRunById(sourceRunId))?.configSnapshot).not.toHaveProperty("handoffPending");
+    await runsRepo.updateRun(sourceRunId, { title: "New native title" }, { generatedTitle: true });
+    expect((await runsRepo.findRunById(sourceRunId))?.title).toBe("My export");
+    expect((await runsService.updateRun(sourceRunId, { title: "Renamed" })).title).toBe("Renamed");
+    expect((await runsRepo.findTurnsByRun(sourceRunId)).map((turn) => turn.turnIndex)).toEqual([0, 1]);
+    adapter.canResumeSession.mockResolvedValue(true);
+    await runsService.continueRun({ runId: sourceRunId, accountId: "default", message: "Thanks" });
+    await runSessionRegistry.whenIdle(sourceRunId);
+    expect(adapter.continueRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      runId: sourceRunId, message: "Thanks", context: undefined,
+    }), expect.any(Function));
+    expect((await runsService.handoffInPlace({ runId: sourceRunId, sourceProviderId: "codex",
+      targetSpaceId: "space-claude_code" }))).toMatchObject({ id: sourceRunId, sessionId: null, model: "claude_code-model", previousProviderIds: ["codex"] });
+    expect((await runsRepo.findTurnsByRun(sourceRunId)).map(turn => turn.metadata?.handoffProviderId))
+      .toEqual(["claude_code", "codex", "codex"]);
+    const claude = resolveDashboardRange("claude_code");
+    const codex = resolveDashboardRange("codex");
+    expect((await statsRepo.listActivityRows(claude)).map((row) => row.model)).toEqual(["claude-model"]);
+    expect(await statsRepo.listActivityRows(codex)).toHaveLength(2);
+    expect(await statsRepo.listToolRows(claude)).toHaveLength(1);
+    expect(await statsRepo.listToolRows(codex)).toHaveLength(0);
+  });
+
+  it.each(["work", "chat"] as const)("preserves %s mode and collection without a worktree", async (mode) => {
+    const { id: collectionId } = createCollection(db);
+    const { id: runId } = createRun(db, { mode, collectionId, sessionId: "native", status: "succeeded",
+      spaceId: "space-claude_code", goal: "Draft the report" });
+    await expect(runsService.handoffInPlace({ ...change, runId, targetSpaceId: "space-cursor" }))
+      .rejects.toThrow(RUN_HANDOFF_AGENT_UNAVAILABLE);
+    const updated = await runsService.handoffInPlace({ ...change, runId });
+    expect(updated).toMatchObject({ id: runId, mode, workspaceId: null, collectionId, providerId: "codex", sessionId: null });
+    if (mode === "chat") expect(updated.configSnapshot).toMatchObject({ sandboxMode: "read-only", goalMode: false });
+    await runsService.continueRun({ runId, accountId: "default", message: "Shorten it" });
+    await runSessionRegistry.whenIdle(runId);
+    const request = adapter.startRun.mock.calls[0][0];
+    expect(request).toMatchObject({ runId, goal: "Shorten it", mode, execution: { workspaceId: null } });
+    expect(request.context[0].content).toContain("Draft the report");
+    expect(request.context[0].content).not.toContain("Current worktree");
+  });
+
+  it("keeps the same Atlas Page chat and passes its context on the next message", async () => {
+    const page = await atlasService.createPage({ accountId: "default", title: "Outline", markdown: "Original draft" });
+    const atlasPageId = page.item.id;
+    const { id: runId } = createRun(db, { mode: "work", providerId: "claude_code", spaceId: "space-claude_code",
+      goal: "Draft the report", status: "succeeded", sessionId: "native", configSnapshot: JSON.stringify({ atlasPageId }) });
+    const updated = await runsService.handoffInPlace({ ...change, runId });
+    expect(updated).toMatchObject({ id: runId, mode: "work", providerId: "codex", spaceId: "space-codex",
+      configSnapshot: { atlasPageId, handoffPending: true } });
+    expect(adapter.startRun).not.toHaveBeenCalled();
+    expect(adapter.continueRun).not.toHaveBeenCalled();
+
+    await runsService.continueRun({ runId, accountId: "default", message: "Shorten it", atlasPageId });
+    await runSessionRegistry.whenIdle(runId);
+    const request = adapter.startRun.mock.calls[0][0];
+    expect(request).toMatchObject({ runId, goal: "Shorten it", configSnapshot: { atlasPageId } });
+    expect(request.context[0].content).toContain("Draft the report");
+    expect(request.extraInstructions).toContain("pageId: " + atlasPageId);
+    const chats = await runsService.listRecentRuns({ accountId: "default", mode: "work", atlasPageId });
+    expect(chats.map((chat) => chat.id)).toEqual([runId]);
+  });
+
+  it("refuses active or unavailable targets and preserves the old session on failure", async () => {
+    await runsRepo.updateRun(sourceRunId, { status: "running", sessionId: "old" });
+    await expect(runsService.handoffInPlace(change)).rejects.toThrow();
+    await runsRepo.updateRun(sourceRunId, { status: "succeeded" });
+    vi.mocked(providersService.getModels).mockResolvedValue([]);
+    await expect(runsService.handoffInPlace(change)).rejects.toThrow(RUN_HANDOFF_MODEL_UNAVAILABLE);
+    expect(await runsRepo.findRunById(sourceRunId)).toMatchObject({ providerId: "claude_code", sessionId: "old" });
+    expect(adapter.detachSession).not.toHaveBeenCalled();
   });
 });

@@ -8,7 +8,9 @@ import workspaceReducer, {
   setDraftText,
   setRunDirectoryDraft,
   setConversationSettings,
+  rememberModelDisplayName,
   rememberRunSettings,
+  rememberSentModel,
   beginRunSettingsIntent,
   setSelectedFile,
   setActiveTab,
@@ -64,6 +66,31 @@ describe("workspace persistence — open chats", () => {
     const restored = await persistedWorkspace(storage);
     expect(restored.store.getState().composerContextKey).toBe(newKey);
     expect(restored.store.getState().draftTextByKey).toEqual({ [newKey]: "$imagegen A mountain", other: "An unrelated draft" });
+    restored.persistor.pause();
+  });
+
+  it("merges older profile views while keeping the current tab and closed chats intact", async () => {
+    const storage = memoryStorage();
+    const claude = JSON.stringify(["local", "s1", "claude_code", "developer", "repo"]);
+    const codex = JSON.stringify(["local", "s2", "codex", "developer", "repo"]);
+    const other = JSON.stringify(["other", "s1", "claude_code", "developer", "repo"]);
+    await storage.setItem("persist:workspace", JSON.stringify({
+      workspaceViewKey: JSON.stringify(claude),
+      activeTab: JSON.stringify("current"),
+      openRunIds: JSON.stringify(["current"]),
+      workspaceViews: JSON.stringify({
+        [claude]: { activeTab: "closed", openRunIds: ["closed"] },
+        [codex]: { activeTab: "codex-chat", openRunIds: ["codex-chat"] },
+        [other]: { activeTab: "remote", openRunIds: ["remote"] },
+      }),
+      _persist: JSON.stringify({ version: 3, rehydrated: true }),
+    }));
+    const restored = await persistedWorkspace(storage);
+    const state = restored.store.getState();
+    expect(state.workspaceViewKey).toBe(JSON.stringify(["local", null, null, "developer", "repo"]));
+    expect(state.openRunIds).toEqual(["codex-chat", "current"]);
+    expect(state.activeTab).toBe("current");
+    expect(state.workspaceViews[JSON.stringify(["other", null, null, "developer", "repo"])].openRunIds).toEqual(["remote"]);
     restored.persistor.pause();
   });
 
@@ -220,6 +247,57 @@ describe("workspace persistence — reviewed files", () => {
 });
 
 describe("workspace persistence — conversation settings", () => {
+  it("restores model labels separately for providers and backends that share a model id", async () => {
+    const storage = memoryStorage();
+    const { store, persistor } = await persistedWorkspace(storage);
+    const labels = {
+      [JSON.stringify(["local", "antigravity", "hydrogen"])]: "Gemini 4 Hydrogen",
+      [JSON.stringify(["local", "cursor", "hydrogen"])]: "Hydrogen",
+      [JSON.stringify(["remote", "antigravity", "hydrogen"])]: "Hydrogen Preview",
+    };
+    for (const [key, name] of Object.entries(labels)) store.dispatch(rememberModelDisplayName({ key, name }));
+    await persistor.flush();
+    persistor.pause();
+    const restored = await persistedWorkspace(storage);
+    expect(restored.store.getState().modelDisplayNameByKey).toEqual(labels);
+    restored.persistor.pause();
+  });
+
+  it("keeps the previous single-model preference on upgrade", async () => {
+    const storage = memoryStorage();
+    const sent = { providerId: "codex", spaceId: "codex-work", model: "astra", effort: { modelReasoningEffort: "high" } };
+    await storage.setItem("persist:workspace", JSON.stringify({
+      lastSentModelByBackend: JSON.stringify({ local: sent }),
+      _persist: JSON.stringify({ version: 4, rehydrated: true }),
+    }));
+    const restored = await persistedWorkspace(storage);
+    expect(restored.store.getState().recentSentModelsByBackend).toEqual({ local: [sent] });
+    restored.persistor.pause();
+  });
+
+  it("persists the last accepted model per provider and backend in submission order", async () => {
+    const storage = memoryStorage();
+    const { store, persistor } = await persistedWorkspace(storage);
+    const astra = { spaceId: "codex-work", providerId: "codex", settings: { model: "astra", config: { modelReasoningEffort: "high" } } };
+    const haiku = { spaceId: "claude", providerId: "claude_code", settings: { model: "haiku", config: { effortLevel: "medium" } } };
+    store.dispatch(rememberSentModel({ ...astra, backendId: null, order: 2 }));
+    store.dispatch(rememberSentModel({ ...haiku, backendId: null, order: 1 }));
+    store.dispatch(rememberSentModel({ ...haiku, backendId: "remote", order: 1 }));
+    store.dispatch(rememberSentModel({ ...astra, backendId: null, order: 0, settings: { model: "older", config: {} } }));
+    await persistor.flush();
+    persistor.pause();
+    const restored = await persistedWorkspace(storage);
+    expect(restored.store.getState().recentSentModelsByBackend).toMatchObject({
+      local: [
+        { providerId: "codex", spaceId: "codex-work", model: "astra", effort: { modelReasoningEffort: "high" } },
+        { providerId: "claude_code", model: "haiku" },
+      ],
+      remote: [{ providerId: "claude_code", model: "haiku", effort: { effortLevel: "medium" } }],
+    });
+    expect(restored.store.getState().lastSentOrderByProvider).toEqual({});
+    restored.persistor.pause();
+  });
+
   it("restores last-used preferences for each provider/backend with Plan and Goal off", async () => {
     const storage = memoryStorage();
     const { store, persistor } = await persistedWorkspace(storage);

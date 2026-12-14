@@ -62,6 +62,15 @@ describe("SpaceModePicker", () => {
     expect(screen.queryByRole("radio")).toBeNull();
   });
 
+  it("can leave a historical Work chat when only a Code agent remains", () => {
+    const onChange = vi.fn();
+    render(createElement(SpaceModePicker, { value: "work", providerIds: ["cursor"], onChange }));
+    expect(screen.getByRole("radio", { name: "Work" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByRole("radio", { name: "Chat" })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Code" }));
+    expect(onChange).toHaveBeenCalledWith("developer");
+  });
+
   it("ignores the shortcut for a mode the provider does not drive", () => {
     const onChange = vi.fn();
     render(

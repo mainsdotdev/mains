@@ -30,7 +30,7 @@ export function forkHistory(
   const byNativeId = new Map<string, RunTurnResponse>();
   for (const turn of turns) {
     const nativeId = turn.metadata?.providerTurnId;
-    if (turn.status === "completed" && typeof nativeId === "string") byNativeId.set(nativeId, turn);
+    if (!turn.metadata?.handoffProviderId && turn.status === "completed" && typeof nativeId === "string") byNativeId.set(nativeId, turn);
   }
   let boundary = lastTurnId === undefined ? undefined : byNativeId.get(lastTurnId);
   let claudeReply: ClaudeForkReply | undefined;
@@ -39,7 +39,7 @@ export function forkHistory(
     const target = rows[index];
     const meta = target?.metadata;
     boundary = typeof meta?.turnId === "number" ? byId.get(meta.turnId) : undefined;
-    if (target?.kind !== "report" || !target.content?.trim() || !meta || !isClaudeForkReply(meta) ||
+    if (boundary?.metadata?.handoffProviderId || target?.kind !== "report" || !target.content?.trim() || !meta || !isClaudeForkReply(meta) ||
         (meta.forkHistory !== true && boundary?.status !== "completed")) {
       throw new Error("The selected message is not a completed Claude reply in this conversation.");
     }
@@ -62,7 +62,7 @@ export function forkHistory(
     // its provider ID. Look it up in this conversation's completed turns.
     const turn = typeof meta.turnId === "number" ? byId.get(meta.turnId) :
       prompt && typeof meta.providerTurnId === "string" ? byNativeId.get(meta.providerTurnId) : undefined;
-    const nativeId = inherited ? meta.forkTurnId : turn?.status === "completed" ? turn.metadata?.providerTurnId : undefined;
+    const nativeId = inherited ? meta.forkTurnId : turn?.status === "completed" && !turn.metadata?.handoffProviderId ? turn.metadata?.providerTurnId : undefined;
     if (claudeReply && !inherited && (!boundary || turn && turn.turnIndex > boundary.turnIndex)) continue;
     if (lastTurnId !== undefined) {
       // Never include an unassigned or later message in a bounded fork.
@@ -84,7 +84,7 @@ export function forkHistory(
       if (meta.messagePhase) metadata.messagePhase = meta.messagePhase;
       // Claude rewrites message UUIDs on a fork. The model's message id
       // survives and can be resolved again against the new session.
-      if ((inherited || turn?.status === "completed") && isClaudeForkReply(meta)) {
+      if (!turn?.metadata?.handoffProviderId && (inherited || turn?.status === "completed") && isClaudeForkReply(meta)) {
         metadata.providerMessageId = meta.providerMessageId;
       }
     }

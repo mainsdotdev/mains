@@ -813,6 +813,8 @@ const api = {
       ipcRenderer.invoke(CHANNELS.runs.getHistory, payload),
     previewHandoff: (runId: string): Promise<ServiceResponse<import("@mains/contracts/run-handoff").RunHandoffPreview>> =>
       ipcRenderer.invoke(CHANNELS.runs.previewHandoff, runId),
+    handoffInPlace: (payload: import("@mains/contracts/run-handoff").HandoffInPlacePayload) =>
+      ipcRenderer.invoke(CHANNELS.runs.handoffInPlace, payload),
     startHandoff: (payload: import("@mains/contracts/run-handoff").StartRunHandoffPayload): Promise<ServiceResponse<import("@mains/contracts/run-handoff").StartRunHandoffResponse>> =>
       ipcRenderer.invoke(CHANNELS.runs.startHandoff, payload),
     execute: (payload: {

@@ -31,13 +31,12 @@ import { useSidebarData } from "@/hooks/use-sidebar-data";
 import { useSidebarActions } from "@/hooks/use-sidebar-actions";
 import { useSidebarConfig } from "@/hooks/use-sidebar-config";
 import { useModeConfig } from "@/hooks/use-mode-config";
-import { useActiveSpace, useRememberSpaceMode } from "@/hooks/use-active-space";
-import { useSpaceProviderVariant } from "@/hooks/use-space-provider-variant";
+import { useActiveSpace, useRememberMode } from "@/hooks/use-active-space";
+import { usePluginProviders } from "@/hooks/use-plugin-providers";
 import { useScriptNotifications } from "@/hooks/use-script-notifications";
-import { useSidebarSpaceSwipe } from "@/hooks/use-sidebar-space-swipe";
 import { UpdateBanner } from "./update-banner";
 import { BackgroundRunsDock } from "@/features/workspace/components/background-runs";
-import { Button, Text, Tooltip } from "@/components/ui";
+import { Button, Text } from "@/components/ui";
 import { ResizeHandle } from "@/components/layout/resize-handle";
 import { useAppSelector, useAppDispatch } from "@/lib/redux/hooks";
 import { setSidebarCollapsed, setSidebarWidth } from "@/lib/redux/slices/appSettingsSlice";
@@ -73,6 +72,7 @@ export default function Sidebar({ collapsed }: SidebarProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const dispatch = useAppDispatch();
+  const sidebarRef = useRef<HTMLElement>(null);
   const sidebarWidth = useAppSelector((s) => s.appSettings.sidebarWidth);
   const sidebarConfig = useSidebarConfig();
   const modeConfig = useModeConfig();
@@ -81,9 +81,9 @@ export default function Sidebar({ collapsed }: SidebarProps) {
   const sidebarPanelRoute = hasSidebarPanel(location.pathname);
   const isHomeRoute = isWorkspaceRoute(location.pathname);
   const settingsRoute = isSettingsRoute(location.pathname);
-  const { spaces, activeSpaceId, activeSpace } = useActiveSpace();
-  const rememberSpaceMode = useRememberSpaceMode();
-  const spaceProvider = useSpaceProviderVariant();
+  const { spaces, activeSpace } = useActiveSpace();
+  const rememberMode = useRememberMode();
+  const { disabledReason: pluginsDisabledReason } = usePluginProviders();
   const assistantsRoute = isAssistantsRoute(location.pathname);
   const atlasRoute = isAtlasRoute(location.pathname);
 
@@ -92,15 +92,11 @@ export default function Sidebar({ collapsed }: SidebarProps) {
   const { isSettingsOpen, handleOpenSettings, handleCloseSettings } =
     useSettingsNavigation();
 
-  const lastHomePath = useRef<{ spaceId: string | null; path: string } | null>(null);
+  const backendId = useAppSelector((state) => state.backends.activeBackendId);
+  const lastHomePath = useRef<{ backendId: string | null; path: string } | null>(null);
   useEffect(() => {
-    if (isHomeRoute) {
-      lastHomePath.current = {
-        spaceId: activeSpaceId,
-        path: location.pathname + location.search,
-      };
-    }
-  }, [isHomeRoute, activeSpaceId, location.pathname, location.search]);
+    if (isHomeRoute) lastHomePath.current = { backendId, path: location.pathname + location.search };
+  }, [isHomeRoute, backendId, location.pathname, location.search]);
 
   const openSettings = () => {
     dispatch(setSidebarCollapsed(false));
@@ -110,11 +106,7 @@ export default function Sidebar({ collapsed }: SidebarProps) {
     dispatch(setSidebarCollapsed(false));
     if (isHomeRoute) return;
     const previous = lastHomePath.current;
-    navigate(
-      previous?.spaceId === activeSpaceId
-        ? previous.path
-        : sidebarConfig.defaultRoute,
-    );
+    navigate(previous?.backendId === backendId ? previous.path : sidebarConfig.defaultRoute);
   };
   useKeyboardShortcut("app.openSettings", openSettings, {
     allowInEditable: true,
@@ -153,7 +145,6 @@ export default function Sidebar({ collapsed }: SidebarProps) {
   const isMobile = useIsMobile();
 
   const {
-    handleSpaceChange,
     handleOpenAddProjectModal,
     handleAddProjectViewChange,
     handleCloseAddProjectModal,
@@ -230,12 +221,6 @@ export default function Sidebar({ collapsed }: SidebarProps) {
   const deleteWorkspace = useDeleteWorkspace();
   const archiveWorkspace = useArchiveWorkspace();
 
-  const swipeRef = useSidebarSpaceSwipe({
-    spaces,
-    activeSpaceId,
-    onSpaceChange: handleSpaceChange,
-  });
-
   // The resize handle lives inside the <aside>, so it slides out with it. Drop
   // it only once the sidebar is fully off-screen — pulling it on the `collapsed`
   // flag alone would strip it (and its tab stop) on the first animation frame.
@@ -258,21 +243,19 @@ export default function Sidebar({ collapsed }: SidebarProps) {
   // Suppress unused variable warning for handleRefreshConnections
   void handleRefreshConnections;
 
-  const isPluginsRoute =
-    location.pathname === "/plugins" ||
-    location.pathname.startsWith("/plugins/");
+  const isPluginsRoute = !pluginsDisabledReason &&
+    (location.pathname === "/plugins" || location.pathname.startsWith("/plugins/"));
   const isPulseRoute =
     location.pathname === "/pulse" || location.pathname.startsWith("/pulse/");
   const tasksRoute = isTasksRoute(location.pathname);
   const isBridgeRoute =
     location.pathname === "/bridge" || location.pathname.startsWith("/bridge/");
-  const isPluginsDisabledForAgent = !spaceProvider.supportsPlugins;
   // Mobile keeps the home list: its drawer is also where Pulse/Plugins/Bridge
   // are reached from, and the page's own filter menu covers the scope there.
   const showTasksSidebar = tasksRoute && !isMobile && modeConfig.showTasksNav;
 
   const handleModeChange = (mode: ModeId) => {
-    if (!activeSpace || !rememberSpaceMode(activeSpace, mode)) return;
+    if (!activeSpace || !rememberMode(mode)) return;
     if (mode !== activeSpace.mode && isHomeRoute && location.pathname !== WORKSPACE_BASE_PATH) {
       navigate(WORKSPACE_BASE_PATH, { replace: true });
     }
@@ -283,18 +266,11 @@ export default function Sidebar({ collapsed }: SidebarProps) {
       {!isMobile && (
         <NavigationRail
           showTasks={modeConfig.showTasksNav}
-          pluginsAvailable={!isPluginsDisabledForAgent}
-          atlasAvailable={spaceProvider.supportsAtlas}
-          spaces={spaces}
-          activeSpaceId={activeSpaceId}
+          pluginsDisabledReason={pluginsDisabledReason}
           onHomeClick={handleHomeClick}
           onAtlasClick={() => {
             dispatch(setSidebarCollapsed(false));
             navigate("/atlas");
-          }}
-          onSpaceChange={(spaceId) => {
-            dispatch(setSidebarCollapsed(false));
-            void handleSpaceChange(spaceId);
           }}
           onSettingsClick={openSettings}
           onHelpClick={handleOpenHelpMenu}
@@ -313,7 +289,7 @@ export default function Sidebar({ collapsed }: SidebarProps) {
         }}
       >
       <aside
-        ref={swipeRef}
+        ref={sidebarRef}
         className={`absolute z-(--z-sidebar) transition-[transform,opacity,left] duration-150 ease-out will-change-transform ${
           isMobile
             ? "bg-primary dark:bg-primary-950 shadow-2xl"
@@ -350,7 +326,7 @@ export default function Sidebar({ collapsed }: SidebarProps) {
             <SidebarTopRows header={
               <SidebarHeader
                 mode={activeSpace?.mode}
-                providerId={activeSpace?.providerId}
+                providerIds={spaces.map((space) => space.providerId)}
                 onModeChange={handleModeChange}
               />
             }>
@@ -432,56 +408,17 @@ export default function Sidebar({ collapsed }: SidebarProps) {
               </div>
             )}
             {isMobile && (
-              <div className="px-3 mb-px ">
-              {isPluginsDisabledForAgent ? (
-                <Tooltip
-                  content="Not available for this agent yet."
-                  position="top"
-                >
-                  <span className="block w-full">
-                    <Button
-                      variant="subtle"
-                      tooltip={`${isPluginsDisabledForAgent ? "Not available for this agent yet." : "View plugins"}`}
-                      disabled
-                      className={`justify-start flex items-center gap-2 w-full rounded-xl transition-colors pointer-events-none opacity-50 ${
-                        isPluginsRoute
-                          ? "bg-primary/50 dark:bg-primary/5 glass-outline"
-                          : ""
-                      }`}
-                      aria-current={isPluginsRoute ? "page" : undefined}
-                    >
-                      <Plugin
-                        className={`w-4 h-4 -ml-1 -rotate-45 ${
-                          isPluginsRoute
-                            ? "text-primary-950 dark:text-primary"
-                            : "text-primary-900 dark:text-primary-100"
-                        }`}
-                      />
-                      <Text
-                        as="span"
-                        size="s"
-                        weight="normal"
-                        tone={isPluginsRoute ? "contrast" : "default"}
-                        align="left"
-                        className="flex-1"
-                      >
-                        Plugins
-                      </Text>
-                    </Button>
-                  </span>
-                </Tooltip>
-              ) : (
+              <div className="px-3 mb-px">
                 <Button
                   variant="subtle"
-                  tooltip="View plugins"
+                  tooltip={pluginsDisabledReason ?? "View plugins"}
+                  disabled={!!pluginsDisabledReason}
                   className={`justify-start flex items-center gap-2 w-full rounded-xl transition-colors ${
                     isPluginsRoute
                       ? " glass-outline bg-primary/50 dark:bg-primary/5 hover:bg-primary/90 dark:hover:bg-primary/10"
                       : ""
                   }`}
-                  onClick={() => {
-                    navigate("/plugins");
-                  }}
+                  onClick={() => navigate("/plugins")}
                   aria-current={isPluginsRoute ? "page" : undefined}
                 >
                   <Plugin
@@ -502,7 +439,6 @@ export default function Sidebar({ collapsed }: SidebarProps) {
                     Plugins
                   </Text>
                 </Button>
-              )}
               </div>
             )}
 
@@ -560,9 +496,6 @@ export default function Sidebar({ collapsed }: SidebarProps) {
             <UpdateBanner />
             {isMobile && (
               <SidebarFooter
-                spaces={spaces}
-                activeSpaceId={activeSpaceId}
-                onSpaceChange={handleSpaceChange}
                 onSettingsClick={openSettings}
                 onHelpClick={handleOpenHelpMenu}
                 helpMenuOpen={helpMenuState.isOpen}
@@ -577,7 +510,7 @@ export default function Sidebar({ collapsed }: SidebarProps) {
             min={SIDEBAR_WIDTH_MIN}
             max={SIDEBAR_WIDTH_MAX}
             computeWidth={(clientX) =>
-              clientX - (swipeRef.current?.getBoundingClientRect().left ?? 0)
+              clientX - (sidebarRef.current?.getBoundingClientRect().left ?? 0)
             }
             onPreview={(w) => setLayoutWidthVar(SIDEBAR_WIDTH_VAR, w)}
             onCommit={(w) => dispatch(setSidebarWidth(w))}

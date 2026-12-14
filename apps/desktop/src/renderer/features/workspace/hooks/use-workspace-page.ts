@@ -1,6 +1,11 @@
+import { isProviderId } from "@mains/contracts/provider-ids";
+import { conversationSettingsFrom } from "@mains/contracts/run-settings";
+import { composerProviderSpaces, handoffRun, type ComposerHandoff } from "../lib/run-handoff";
+import { resolveRunSpaceTarget } from "../lib/background-runs";
+import { moveDraftAttachments } from "../lib/move-draft-attachments";
 import { previewOwnerKey } from "../lib/preview-tabs";
 import { useComposerRunQueue, type QueueMessageSnapshot } from "./use-composer-run-queue";
-import { composerAnnotationPrompt, hasComposerMessage } from "../lib/composer-message";
+import { composerAnnotationPrompt, hasComposerMessage, messageSubmissionOrder } from "../lib/composer-message";
 import { runMessageQueue } from "../lib/run-message-queue";
 import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { toast } from "@/components/ui";
@@ -13,8 +18,10 @@ import {
   setReviewRunId,
   activateWorkspaceView,
   setComposerContextKey,
+  setComposerRunSpace,
   setDraftText,
   setRunDirectoryDraft,
+  rememberSentModel,
   setContextItemsForKey,
   clearPendingGoal,
   clearPendingReviewTarget,
@@ -32,6 +39,7 @@ import { composerOwnerKey, workspaceViewKey, type NewConversationContext } from 
 import { WORKSPACE_BASE_PATH } from "@/lib/route-utils";
 import { useActiveSpace } from "@/hooks/use-active-space";
 import { getProviderVariantById } from "@/lib/provider-variants";
+import { activateSpace } from "@/lib/redux/api/appSettingsApi";
 import { setRightPaneContextKey, transferRightPaneContext } from "@/lib/redux/slices/appSettingsSlice";
 import { useWorkspaceData } from "./use-workspace-data";
 import { useWorkspaceRuns } from "./use-workspace-runs";
@@ -43,7 +51,7 @@ import { store } from "@/lib/redux";
 import { useMcpAppPanel } from "@/hooks/use-mcp-app-panel";
 import { withoutSubmittedContext } from "../lib/composer-context";
 import type { McpAppMessageOptions } from "../lib/mcp-app-context";
-import { workspaceBrowserExpansionKey } from "../../../../shared/ui-state-keys";
+import { providerSettingsKey, workspaceBrowserExpansionKey } from "../../../../shared/ui-state-keys";
 import { useConversationSettings } from "./use-conversation-settings";
 import { useRealtimeVoice } from "./use-realtime-voice";
 import { useSubmittedPrompts } from "./use-submitted-prompts";
@@ -51,7 +59,7 @@ import { useSubmittedPrompts } from "./use-submitted-prompts";
 const EMPTY_DIRECTORIES: string[] = [];
 
 
-export function useWorkspacePage(providerId: string, mirrorOnly = false) {
+export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mirroredSpaceIds?: string[]) {
   const dispatch = useAppDispatch();
   const voice = useRealtimeVoice();
   const mcpPanel = useMcpAppPanel();
@@ -103,10 +111,11 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
     (state) => state.workspace.selectedCollectionId,
   );
   const { mode, showTabs } = useModeConfig();
-  const { activeSpaceId } = useActiveSpace();
+  const { activeSpaceId, draftSpace, spaces = [], allSpaces = [] } = useActiveSpace();
+  const draftProviderId = draftSpace?.providerId ?? pageProviderId;
   const backendId = useAppSelector((state) => state.backends.activeBackendId);
 
-  const [canResume, setCanResume] = useState(false);
+  const [sessionResumable, setCanResume] = useState(false);
   const [autoExecute, setAutoExecute] = useState(false);
   const autoExecuteConsumed = useRef(false);
   const [composeTargetOverride, setComposeTargetOverride] = useState<{
@@ -115,33 +124,19 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
     value: string | "new";
   } | null>(null);
 
-  const { workspaceId, selectedWorkspace, currentWorkspace, workspaces } =
-    useWorkspaceData(providerId, mode);
+  const { workspaceId, selectedWorkspace, currentWorkspace, workspaces, providers = [], loadingProviders } =
+    useWorkspaceData(draftProviderId, mode);
   const switchableWorkspaceIds = useMemo(
     () => (mode === "developer" ? workspaces.filter((w) => !w.isReplica).map((w) => w.id) : []),
     [mode, workspaces],
   );
 
-  const contextParts = useMemo(() => ({
-    backendId,
-    spaceId: activeSpaceId,
-    providerId,
-    mode,
-    workspaceId,
-    collectionId: selectedCollectionId,
-  }), [backendId, activeSpaceId, providerId, mode, workspaceId, selectedCollectionId]);
-  const viewKey = workspaceViewKey(contextParts);
-
-  // Store one workspace view per backend/space/workspace, then restore it
-  // before paint when navigation changes the active workspace.
+  const viewKey = workspaceViewKey({ backendId, mode, workspaceId });
   useLayoutEffect(() => {
-    dispatch(activateWorkspaceView({ key: viewKey, workspaceId: workspaceId ?? null, providerId }));
-  }, [viewKey, workspaceId, providerId, dispatch]);
+    dispatch(activateWorkspaceView({ key: viewKey, workspaceId: workspaceId ?? null, backendId, providerId: pageProviderId }));
+  }, [viewKey, workspaceId, backendId, pageProviderId, dispatch]);
 
-  // Work/Chat runs have no workspace to reload from. When a space's saved view
-  // restores its selected chat on /code, load that run just as a run URL would.
-  // Wait for the matching view to be active so a departing space's tab cannot
-  // be fetched under the incoming provider.
+  // Tab-less modes restore their selected chat by id when returning Home.
   const visibleRunId = routeRunId ?? (
     !showTabs && activeViewKey === viewKey && isRunTab(activeTab)
       ? activeTab
@@ -190,7 +185,7 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
     setRuns,
   } = useWorkspaceRuns(
     workspaceId,
-    providerId,
+    undefined, // The workspace list includes every provider in this mode.
     mode,
     visibleRunId,
     switchableWorkspaceIds,
@@ -238,9 +233,37 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
   const composeTargetRun = composeTargetRunId
     ? runs.find((r) => r.id === composeTargetRunId)
     : undefined;
+  const providerId = composeTargetRun?.providerId ?? draftProviderId;
+  const composerSpace = composeTargetRun
+    ? resolveRunSpaceTarget(composeTargetRun, spaces, draftSpace?.id ?? activeSpaceId, allSpaces)
+    : draftSpace;
+  const spaceId = composerSpace?.id ?? composeTargetRun?.spaceId ?? activeSpaceId;
+  const contextParts = useMemo(() => ({
+    backendId, spaceId, providerId, mode, workspaceId, collectionId: selectedCollectionId,
+  }), [backendId, spaceId, providerId, mode, workspaceId, selectedCollectionId]);
   const ownerKey = composerOwnerKey(contextParts, composeTargetRunId);
+
+  // Keep the exact run profile in the shell. Only selectable, locally owned
+  // profiles can become the default for the next conversation.
+  const hasRun = !!composeTargetRun;
+  useLayoutEffect(() => {
+    if (mirrorOnly || !hasRun || activeViewKey !== viewKey || !isProviderId(providerId)) return;
+    dispatch(setComposerRunSpace({ backendId, spaceId, providerId, mode }));
+    return () => { dispatch(setComposerRunSpace(null)); };
+  }, [dispatch, mirrorOnly, hasRun, activeViewKey, viewKey, backendId, spaceId, providerId, mode]);
+  // Preserve the run's own profile even if it was turned off. Only the
+  // destinations, and the ability to send, depend on current availability.
+  const providerSpaces = useMemo(() => {
+    // The floating renderer may still have the previous archive flags cached.
+    if (mirrorOnly && mirroredSpaceIds) return allSpaces.filter((space) => mirroredSpaceIds.includes(space.id));
+    return composerProviderSpaces(spaces, providers, mode, spaceId, hasRun ? providerId : undefined);
+  }, [mirrorOnly, mirroredSpaceIds, allSpaces, spaces, providers, mode, spaceId, hasRun, providerId]);
+  const available = providerSpaces.some((space) => space.providerId === providerId && space.id === spaceId);
+  const selectable = available && !composeTargetRun?.isReplica;
+  const providerInactive = !available && !composeTargetRun?.isReplica && (!loadingProviders || !!composerSpace?.isArchived);
   const conversation = useConversationSettings({
-    backendId, providerId, ownerKey, runId: composeTargetRunId, run: composeTargetRun, mirrorOnly,
+    backendId, providerId, ownerKey, runId: composeTargetRunId, run: composeTargetRun, mirrorOnly, providerInactive,
+    draftModel: draftSpace?.model,
     latestModel: composeTargetRunId
       ? runTurns[composeTargetRunId]?.slice().reverse().find((turn) => turn.model)?.model : undefined,
     loadingRun: !!composeTargetRunId && !isRunDetailsLoaded(composeTargetRunId),
@@ -248,6 +271,9 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
   useEffect(() => {
     if (composeTargetRunId && composeTargetRun && !conversation.ready) void loadRunDetails(composeTargetRunId);
   }, [composeTargetRunId, composeTargetRun, conversation.ready, loadRunDetails]);
+  const handingOff = useAppSelector((state) => !!state.workspace.pendingRunHandoffs[ownerKey]);
+  const conversationSettingsReady = conversation.ready && !loadingProviders && !handingOff;
+  const readyToSend = conversationSettingsReady && !providerInactive;
   const conversationSettings = conversation.settings;
   const saveDraftSettingsToRun = conversation.saveDraftSettingsToRun;
   const beginSettingsIntent = conversation.beginSettingsIntent;
@@ -298,6 +324,7 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
     conversationSettings, setSettings: conversation.changeSettings,
   });
   const handleQueueSnapshot = (snapshot: QueueMessageSnapshot) => {
+    if (!readyToSend) return false;
     const text = snapshot.text.trim() || composerAnnotationPrompt(snapshot.contextItems);
     if (!hasComposerMessage(text, snapshot.files.length, snapshot.contextItems)) return false;
     return runQueue.submitSnapshot({ ...snapshot, text,
@@ -305,10 +332,94 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
     });
   };
 
+  // Apply the last send once on entering a draft. Browsing chats changes the
+  // active Space, and an explicit choice inside this draft must still stick.
+  const openedDraft = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (mirrorOnly || activeViewKey !== viewKey ||
+        (pendingRunId && pendingRunId !== composeTargetRunId) ||
+        (routeRunId && routeRunId !== composeTargetRunId)) return;
+    if (composeTargetRunId) {
+      openedDraft.current = null;
+      if (hasRun && selectable) void dispatch(activateSpace(spaceId));
+      return;
+    }
+    const newChat = isNewRunTab(activeTab);
+    const emptyWorkspace = activeTab === "editor" && runsLoaded && !runs.length && !selectedFile;
+    if (openedDraft.current === viewKey || loadingProviders ||
+        (!newChat && !emptyWorkspace && overrideValue !== "new" && !isReviewTab(activeTab))) return;
+    const workspace = store.getState().workspace;
+    const recent = workspace.recentSentModelsByBackend[backendId ?? "local"] ?? [];
+    const latest = recent[0];
+    // An enabled Code-only provider still leaves Work/Chat on the active
+    // profile. If it was turned off, try the last available send instead.
+    const latestEnabled = latest && providers.some((provider) => provider.id === latest.providerId) &&
+      spaces.some((space) => space.providerId === latest.providerId);
+    const sent = latestEnabled ? latest : recent.find((item) =>
+      providerSpaces.some((space) => space.providerId === item.providerId));
+    const preferred = sent && resolveRunSpaceTarget(sent, providerSpaces, spaceId);
+    const destination = preferred ?? (!selectable ? providerSpaces[0] : undefined);
+    if (destination && destination.id !== spaceId) {
+      void dispatch(activateSpace(destination.id));
+      return;
+    }
+    if (preferred && !conversation.ready) return;
+    openedDraft.current = viewKey;
+    if (preferred && sent) {
+      const remembered = workspace.lastRunSettingsByProvider[providerSettingsKey(backendId, providerId)];
+      const settings = { model: sent.model, config: {
+        ...(remembered ?? conversationSettings).config, ...sent.effort, goalMode: false, planMode: false,
+      } };
+      dispatch(setRunConversationSettings({ key: ownerKey, settings }));
+    }
+    if (selectable && newChat) void dispatch(activateSpace(spaceId));
+  }, [mirrorOnly, activeViewKey, viewKey, pendingRunId, routeRunId, composeTargetRunId, hasRun, selectable, spaceId,
+    loadingProviders, activeTab, runsLoaded, runs.length, selectedFile, overrideValue, backendId, providerSpaces, spaces, providers,
+    conversation.ready, conversationSettings, providerId, ownerKey, dispatch]);
+  const handleHandoff = useCallback(async (targetSpaceId: string) => {
+    if (mirrorOnly || providerInactive || sendingRef.current || !composeTargetRun || targetSpaceId === spaceId ||
+        !providerSpaces.some((space) => space.id === targetSpaceId)) return;
+    const updated = await dispatch(handoffRun(composeTargetRun, targetSpaceId));
+    if (updated) setRuns((current) => current.map((run) => run.id === updated.id ? updated : run));
+  }, [mirrorOnly, providerInactive, composeTargetRun, spaceId, providerSpaces, dispatch, setRuns]);
+
+  const handleDraftSpaceChange = useCallback((nextId: string) => {
+    const next = providerSpaces.find((space) => space.id === nextId);
+    if (mirrorOnly || composeTargetRunId || sendingRef.current || nextId === spaceId ||
+        !next) return;
+    const nextParts = { ...contextParts, spaceId: next.id, providerId: next.providerId };
+    const nextKey = composerOwnerKey(nextParts, null);
+    const state = store.getState().workspace;
+    if (state.composerContextKey !== ownerKey) return;
+    const text = state.draftTextByKey[ownerKey];
+    // Old installations may have two independent drafts in the same project.
+    // Keep the target draft intact instead of silently replacing it.
+    if (text && state.draftTextByKey[nextKey]) {
+      toast.error("This agent already has a draft here. Clear the current message before switching.");
+      return;
+    }
+    if (text) {
+      dispatch(setDraftText({ key: nextKey, text }));
+      dispatch(setDraftText({ key: ownerKey, text: "" }));
+    }
+    dispatch(moveDraftAttachments(ownerKey, nextKey));
+    setDirectoryDrafts((current) => ({ ...current, [nextKey]: additionalDirectories }));
+    dispatch(transferRightPaneContext({ fromKey: ownerKey, toKey: nextKey }));
+    const currentPreview = previewOwnerKey(contextParts, ownerKey);
+    const nextPreview = previewOwnerKey(nextParts, nextKey);
+    if (currentPreview !== nextPreview) {
+      void window.api?.browser?.reassignTabs?.(currentPreview, nextPreview)
+        .catch((error) => console.error("Could not move the draft's browser tabs", error));
+    }
+    void dispatch(activateSpace(next.id));
+  }, [providerSpaces, mirrorOnly, composeTargetRunId, spaceId, contextParts, ownerKey, additionalDirectories, dispatch]);
+
   const handleNewConversationContextChange = useCallback((selection: NewConversationContext) => {
     if ((mode === "developer") !== ("workspaceId" in selection)) return;
     const nextParts = { ...contextParts, ...selection };
     const nextOwnerKey = composerOwnerKey(nextParts, null);
+    // Moving an existing draft to another project keeps its explicit choices.
+    openedDraft.current = workspaceViewKey(nextParts);
     dispatch(transferConversationSettings({ fromKey: ownerKey, toKey: nextOwnerKey }));
     dispatch(setDraftText({ key: nextOwnerKey, text: goal }));
     moveTransientUploadsToOwner(ownerKey, nextOwnerKey);
@@ -316,6 +427,7 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
     // Workspace navigation normally restores its selected run. Choosing here
     // instead keeps the destination's new-run composer on screen.
     dispatch(activateWorkspaceView({
+      backendId,
       key: workspaceViewKey(nextParts),
       workspaceId: nextParts.workspaceId ?? null,
       providerId,
@@ -328,7 +440,7 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
     navigate("workspaceId" in selection
       ? `${WORKSPACE_BASE_PATH}/${selection.workspaceId}`
       : WORKSPACE_BASE_PATH);
-  }, [mode, contextParts, dispatch, goal, ownerKey, additionalDirectories, contextItems, providerId, navigate]);
+  }, [mode, contextParts, dispatch, goal, ownerKey, additionalDirectories, contextItems, providerId, navigate, backendId]);
 
   useLayoutEffect(() => {
     if (activeViewKey !== viewKey) return;
@@ -361,8 +473,9 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
   // Handle pending review target (native code review) — developer-only UI,
   // gated defensively so a stale target can't hijack the tab-less view.
   useEffect(() => {
-    if (activeViewKey !== viewKey || !showTabs || !pendingReviewTarget || !workspaceId || !selectedWorkspace || !conversation.ready) return;
+    if (activeViewKey !== viewKey || !showTabs || !pendingReviewTarget || !workspaceId || !selectedWorkspace || !conversation.ready || loadingProviders) return;
     dispatch(clearPendingReviewTarget());
+    if (!readyToSend) return;
 
     const run = async () => {
       const revision = beginSettingsIntent();
@@ -374,7 +487,7 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
       }
     };
     run();
-  }, [activeViewKey, viewKey, showTabs, pendingReviewTarget, workspaceId, selectedWorkspace, providerId, selectedModel, newRunSettings, conversation.ready, beginSettingsIntent, rememberSettings, executeReview, dispatch, contextParts]);
+  }, [activeViewKey, viewKey, showTabs, pendingReviewTarget, workspaceId, selectedWorkspace, providerId, selectedModel, newRunSettings, conversation.ready, loadingProviders, readyToSend, beginSettingsIntent, rememberSettings, executeReview, dispatch, contextParts]);
 
   useLayoutEffect(() => {
     if (activeViewKey !== viewKey || !showTabs) return; // tab-less neutral state is the new-chat screen
@@ -434,7 +547,6 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
     selectTab,
     setActiveRunId,
     forkRun,
-    setGoal,
     setRuns,
   });
 
@@ -450,12 +562,16 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
   // the target is simply that run, as before.
   // The override is stamped with the tab/workspace it was chosen on and
   // simply ignored once either changes — no reset effect needed.
+  // An idle handoff has no native session yet. Never fall back to a new
+  // conversation while the backend resume check is still in flight.
+  const canResume = !providerInactive && (sessionResumable || (composeTargetRun?.configSnapshot?.handoffPending === true &&
+    composeTargetRun.status !== "running" && composeTargetRun.status !== "queued"));
   const composerVoicePhase = voice.state.runId === composeTargetRunId ? voice.state.phase : "idle";
   useEffect(() => {
     let canceled = false;
     const checkResume = async () => {
       if (
-        composeTargetRunId &&
+        !providerInactive && composeTargetRunId &&
         composeTargetRun &&
         composeTargetRun.status !== "running" &&
         composeTargetRun.status !== "queued"
@@ -469,7 +585,7 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
     checkResume();
     return () => { canceled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [composeTargetRunId, composeTargetRun?.status, composerVoicePhase, checkCanResume]);
+  }, [composeTargetRunId, composeTargetRun?.status, providerId, providerInactive, composerVoicePhase, checkCanResume]);
 
   const clearAutomaticInput = useCallback(() => {
     setGoal("");
@@ -485,7 +601,7 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
   }, [setGoal, clearContext, composeTargetRunId, ownerKey]);
 
   const handleCreateVoiceConversation = useCallback(async () => {
-    if (!conversation.ready || sendingRef.current) return null;
+    if (!readyToSend || sendingRef.current) return null;
     if (mode === "developer" && !workspaceId) {
       toast.error("Select a workspace before starting voice chat.");
       return null;
@@ -518,12 +634,19 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
       if (mode !== "developer") navigate(`/code/runs/${runId}`);
       return runId;
     } finally { sendingRef.current = false; }
-  }, [conversation.ready, mode, workspaceId, createVoiceConversation, selectedWorkspace, selectedCollectionId,
+  }, [readyToSend, mode, workspaceId, createVoiceConversation, selectedWorkspace, selectedCollectionId,
     runAdditionalDirectories, newRunSettings, composeTargetRunId, beginSettingsIntent, rememberSettings, saveDraftSettingsToRun, contextParts, ownerKey, dispatch, attachAppRun, viewKey, navigate]);
 
-  const handleExecute = useCallback(async (message?: string, options: McpAppMessageOptions = {}) => {
-    if (!conversation.ready) return null;
+  const handoffDisabled = handingOff || composerVoicePhase !== "idle" || !!runQueue.controls?.queue?.messages.length;
+  const handleExecute = useCallback(async (message?: string, options: McpAppMessageOptions & { handoff?: ComposerHandoff } = {}) => {
+    const { handoff } = options;
+    const destination = handoff && providerSpaces.find((space) => space.id === handoff.targetSpaceId);
+    if (handoff) {
+      if (!providerInactive || !conversationSettingsReady || handoffDisabled || !destination ||
+          message !== undefined || options.target === "new" || !composeTargetRunId || !composeTargetRun) return null;
+    } else if (!readyToSend) return null;
     const currentState = store.getState().workspace;
+    if (currentState.pendingRunHandoffs[ownerKey]) return null;
     const draft = currentState.draftTextByKey[ownerKey] ?? goal;
     const files = getTransientUploadsForOwner(ownerKey);
     const items = currentState.composerContextKey === ownerKey ? currentState.contextItems : currentState.contextItemsByKey[ownerKey] ?? contextItems;
@@ -537,6 +660,8 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
     const targetRun = targetRunId ? composeTargetRun : undefined;
     if (targetRunId && !targetRun) return null;
     const appEdit = targetRun && !targetRun.isReplica && targetRun.configSnapshot?.htmlAppEditRunId === targetRunId;
+    if (handoff && (runQueue.controls?.editing || store.getState().runQueue?.byOwner[ownerKey]?.messages.length ||
+        targetRun?.status === "running" || targetRun?.status === "queued")) return null;
     if (message === undefined && runQueue.controls?.editing) {
       runQueue.saveEdit(text, [...items]);
       return targetRunId;
@@ -567,22 +692,38 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
     let clientPromptId: string | undefined;
     let accepted = false;
     try {
-      const revision = beginSettingsIntent();
+      const submittedProviderId = destination?.providerId ?? providerId;
+      const revision = beginSettingsIntent(submittedProviderId);
+      const order = messageSubmissionOrder();
       const runContext = [...submitted, ...(appContext?.(ownerKey) ?? [])];
-      const continuing = !!targetRunId && !!targetRun && (canResume || appEdit);
+      const continuing = !!targetRunId && !!targetRun && (canResume || appEdit || !!handoff);
       clientPromptId = beginPrompt(text, runContext, files, continuing ? targetRunId : null);
       if (continuing && (history.historical || !history.following)) void history.loadLatest();
       const attachments = uploadSubmission.files.length > 0 ? await serializeAttachments(uploadSubmission.files) : undefined;
+      let submittedSettings = continuing ? conversationSettings : newRunSettings;
+      if (handoff && targetRun) {
+        const updated = await dispatch(handoffRun(targetRun, handoff.targetSpaceId, handoff.selection));
+        if (!updated) return null;
+        setRuns((current) => current.map((run) => run.id === updated.id ? updated : run));
+        const settings = conversationSettingsFrom(updated.configSnapshot);
+        if (!settings || settings.model !== handoff.selection.model || updated.providerId !== submittedProviderId) {
+          toast.error("The selected model is unavailable. Choose a model and send again.");
+          return null;
+        }
+        submittedSettings = settings;
+      }
       let nextRunId: string | null;
       if (continuing) {
-        const success = await continueRun(targetRunId!, text, selectedModel, attachments, runContext, runAdditionalDirectories, conversationSettings, clientPromptId);
+        const directories = getProviderVariantById(submittedProviderId)?.supportsAdditionalDirectories ? additionalDirectories : undefined;
+        const success = await continueRun(targetRunId!, text, submittedSettings.model, attachments, runContext, directories, submittedSettings, clientPromptId);
         nextRunId = success ? targetRunId : null;
       } else {
         nextRunId = await executeRun(text, selectedWorkspace, providerId, selectedModel, attachments,
           runContext, selectedCollectionId, runAdditionalDirectories, newRunSettings, clientPromptId);
       }
       if (!nextRunId) return null;
-      rememberSettings(continuing ? conversationSettings : newRunSettings, revision);
+      rememberSettings(submittedSettings, revision, submittedProviderId);
+      dispatch(rememberSentModel({ backendId, providerId: submittedProviderId, spaceId: destination?.id ?? spaceId, settings: submittedSettings, order }));
       acceptPrompt(clientPromptId, nextRunId);
       accepted = true;
 
@@ -626,24 +767,26 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
       if (!accepted && clientPromptId) rejectPrompt(clientPromptId);
       sendingRef.current = false;
     }
-  }, [goal, contextItems, runAdditionalDirectories, mode, workspaceId, selectedWorkspace,
-    selectedModel, conversationSettings, newRunSettings, conversation.ready, beginSettingsIntent, rememberSettings, saveDraftSettingsToRun, executeRun, continueRun, composeTargetRunId, composeTargetRun, selectTab, canResume,
-    setUploadedFiles, dispatch, providerId, selectedCollectionId, navigate, ownerKey, contextParts, appContext, attachAppRun, viewKey, supportsTurnSteer, runQueue, beginPrompt, acceptPrompt, rejectPrompt, history]);
+  }, [goal, contextItems, runAdditionalDirectories, additionalDirectories, mode, workspaceId, selectedWorkspace,
+    providerInactive, providerSpaces, conversationSettingsReady, handoffDisabled, setRuns,
+    selectedModel, conversationSettings, newRunSettings, readyToSend, beginSettingsIntent, rememberSettings, saveDraftSettingsToRun, executeRun, continueRun, composeTargetRunId, composeTargetRun, selectTab, canResume,
+    setUploadedFiles, dispatch, providerId, spaceId, backendId, selectedCollectionId, navigate, ownerKey, contextParts, appContext, attachAppRun, viewKey, supportsTurnSteer, runQueue, beginPrompt, acceptPrompt, rejectPrompt, history]);
 
   // Auto-execute when pendingAutoExecute was set (e.g. "Review Changes" button, suggestion chips)
   useEffect(() => {
     if (!autoExecute) { autoExecuteConsumed.current = false; return; }
     if (autoExecuteConsumed.current) return;
-    if (autoExecute && goal && conversation.ready) {
+    if (goal && conversation.ready && !loadingProviders) {
       // Claim this request before dispatching intent: that dispatch can rerender
       // the page before the scheduled state update consumes autoExecute.
       autoExecuteConsumed.current = true;
       queueMicrotask(() => setAutoExecute(false));
-      if (mode === "developer" && !workspaceId) return;
+      if (!readyToSend || (mode === "developer" && !workspaceId)) return;
       // Same rule as handleExecute: a live run is not a place to start another.
       if (activeRun && (activeRun.status === "running" || activeRun.status === "queued")) return;
       const run = async () => {
         const revision = beginSettingsIntent();
+        const order = messageSubmissionOrder();
         if (activeRunId && canResume && activeRun && activeRun.status !== "running") {
           const success = (await continueRun(
             activeRunId,
@@ -656,6 +799,7 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
           )) ?? false;
           if (success) {
             rememberSettings(conversationSettings, revision);
+            dispatch(rememberSentModel({ backendId, providerId, spaceId, settings: conversationSettings, order }));
             clearAutomaticInput();
           }
         } else {
@@ -672,6 +816,7 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
           );
           if (newRunId) {
             rememberSettings(newRunSettings, revision);
+            dispatch(rememberSentModel({ backendId, providerId, spaceId, settings: newRunSettings, order }));
             const nextOwnerKey = composerOwnerKey(contextParts, newRunId);
             if (!composeTargetRunId) {
               void saveDraftSettingsToRun(newRunId, newRunSettings);
@@ -693,7 +838,7 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
       };
       run();
     }
-  }, [autoExecute, goal, executeRun, continueRun, mode, workspaceId, selectedWorkspace, providerId, selectedModel, conversationSettings, newRunSettings, conversation.ready, beginSettingsIntent, rememberSettings, saveDraftSettingsToRun, selectedCollectionId, runAdditionalDirectories, navigate, dispatch, activeRunId, canResume, activeRun, clearAutomaticInput, ownerKey, contextParts, composeTargetRunId]);
+  }, [autoExecute, goal, executeRun, continueRun, mode, workspaceId, selectedWorkspace, providerId, spaceId, backendId, selectedModel, conversationSettings, newRunSettings, conversation.ready, loadingProviders, readyToSend, beginSettingsIntent, rememberSettings, saveDraftSettingsToRun, selectedCollectionId, runAdditionalDirectories, navigate, dispatch, activeRunId, canResume, activeRun, clearAutomaticInput, ownerKey, contextParts, composeTargetRunId]);
 
   const runLabel = (r: { title?: string; goal: string }) =>
     r.title?.trim() ? r.title : r.goal;
@@ -763,7 +908,8 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
     canResume,
     selectedModel,
     conversationSettings,
-    conversationSettingsReady: conversation.ready,
+    providerInactive,
+    conversationSettingsReady,
     setConversationSettings: conversation.changeSettings,
     handleSettingsConfigChange: conversation.changeConfig,
     activeTab,
@@ -783,7 +929,7 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
     currentEvents: submittedPrompts.currentEvents,
     isTranscriptLoading,
     currentTurns,
-    isLoading: isLoading || submittedPrompts.isSubmitting,
+    isLoading: isLoading || submittedPrompts.isSubmitting || handingOff,
     isSubmitting: submittedPrompts.isSubmitting,
     eventsEndRef,
     history,
@@ -798,6 +944,10 @@ export function useWorkspacePage(providerId: string, mirrorOnly = false) {
     handleCreateVoiceConversation,
     handleQueueSnapshot,
     handleSendTargetChange,
+    providerSpaces,
+    handleDraftSpaceChange,
+    handleHandoff,
+    handoffDisabled,
     handleNewConversationContextChange,
     setAutoExecute,
     ...tabHandlers,

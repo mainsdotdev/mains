@@ -5,7 +5,6 @@ import { Provider } from "react-redux";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CHANNELS } from "@mains/contracts/channels";
 import type { ChatSection } from "@mains/contracts/chat-sections";
 import { setTransport, resetTransport } from "@/lib/transport";
 import type { Project, RecentRun, Workspace } from "@/lib/redux/api";
@@ -32,7 +31,7 @@ vi.mock("@/lib/redux/api", () => ({
   useSetChatSectionMutation: () => [state.setChatSection],
 }));
 vi.mock("./use-recent-chats", () => ({ useRecentChats: () => ({ data: state.chats, isLoading: false, isFetching: false, refetch: state.refetch }) }));
-vi.mock("@/hooks/use-active-space", () => ({ useActiveSpace: () => ({ activeSpaceId: "codex-space", activeSpace: { id: "codex-space", providerId: "codex" } }) }));
+vi.mock("@/hooks/use-active-space", () => ({ useActiveSpace: () => ({ activeSpace: { id: "codex-space", providerId: "codex" } }) }));
 vi.mock("@/features/workspace/hooks/use-jump-to-run", () => ({ useJumpToRun: () => state.jump }));
 vi.mock("@/features/workspace/hooks/use-chat-actions", () => ({ useChatActions: () => ({
   renameChat: vi.fn(), toggleChatPin: state.toggleChatPin, archiveChat: vi.fn(), deleteChat: vi.fn(),
@@ -223,55 +222,13 @@ describe("developer project chat sidebar", () => {
     expect(screen.getByRole("status", { name: "Location" }).textContent).toBe("/code/local");
   });
 
-  it("selects the target model and effort and recovers the new chat in the same worktree", async () => {
-    let starts = 0;
-    const invoke = vi.fn().mockImplementation(async (channel: string) => {
-      if (channel === CHANNELS.runs.previewHandoff) return { success: true, data: {
-        sourceTitle: "Fix login", workspaceName: "Login", branch: "codex/login",
-        revision: "revision",
-        targets: [{ providerId: "opencode", spaceId: "opencode-space", model: null }],
-      } };
-      if (channel === CHANNELS.providers.getModels) return { success: true, data: [
-        { id: "opencode/first", displayName: "First" },
-        { id: "opencode/second", displayName: "Second", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
-      ] };
-      if (++starts === 1) throw new Error("The socket closed before replying");
-      return { success: true, data: { runId: "new-chat", workspaceId: "tree", providerId: "opencode", spaceId: "opencode-space" } };
-    });
-    setTransport({ kind: "test", invoke, status: () => "connected", onStatusChange: () => () => {}, subscribe: () => () => {} });
+  it("leaves provider handoff to the composer when opening chat options", () => {
     setup();
     const row = screen.getByRole("button", { name: /^Fix login/ });
     fireEvent.click(within(row).getByRole("button", { name: "Chat options" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Handoff" }));
-    const target = await screen.findByRole("button", { name: "Target agent" });
-    expect(screen.queryByRole("textbox", { name: "Context to send" })).toBeNull();
-    expect(invoke).toHaveBeenCalledExactlyOnceWith(CHANNELS.runs.previewHandoff, ["fix"]);
-    expect(target.textContent).toContain("Choose an agent");
-    fireEvent.click(target);
-    fireEvent.click(screen.getByRole("option", { name: "OpenCode" }));
-    const model = screen.getByRole("button", { name: "Model" });
-    await waitFor(() => expect((model as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(model);
-    fireEvent.click(screen.getByRole("option", { name: /Second/i }));
-    fireEvent.click(screen.getByRole("button", { name: "Effort" }));
-    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["Low", "Medium", "High", "Extra High", "Max"]);
-    fireEvent.click(screen.getByRole("option", { name: "High" }));
-    expect(screen.getByRole("textbox", { name: "Next instruction (optional)" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Continue in new chat" }));
-    const check = await screen.findByRole("button", { name: "Check handoff" });
-    expect(state.jump).not.toHaveBeenCalled();
-    const firstStart = invoke.mock.calls.at(-1);
-    fireEvent.click(check);
-    await waitFor(() => expect(state.jump).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      id: "new-chat", workspaceId: "tree", providerId: "opencode", mode: "developer",
-    })));
-    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.runs.startHandoff, [expect.objectContaining({
-      sourceRunId: "fix", targetSpaceId: "opencode-space", revision: "revision",
-      model: "opencode/second", effort: "high",
-    })]);
-    expect(invoke.mock.calls.at(-1)?.[1][0]).not.toHaveProperty("context");
-    expect(invoke.mock.calls.at(-1)?.[1][0]).not.toHaveProperty("message");
-    expect(invoke.mock.calls.at(-1)).toEqual(firstStart);
+    const menu = within(screen.getByRole("menu", { name: "Chat actions" }));
+    expect(menu.queryByRole("menuitem", { name: "Handoff" })).toBeNull();
+    expect(menu.getByRole("menuitem", { name: "Section" })).toBeTruthy();
   });
 
   it("places project options before New chat and opens the project's settings without collapsing it", () => {

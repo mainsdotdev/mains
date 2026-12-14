@@ -28,7 +28,9 @@ import {
 } from "@/components/ui/icons";
 import type { Collection, RecentRun } from "@/lib/redux/api";
 import { useSuppressBrowserView } from "@/hooks/use-suppress-browser-view";
+import { getProviderVariantById } from "@/lib/provider-variants";
 import { getModeConfig } from "@/lib/mode-config";
+import { RunProviderIcons } from "@/features/workspace/components/run-provider-icons";
 import { ProjectIcon } from "./project-icon";
 import { SidebarItemHoverCard } from "./sidebar-item-hover-card";
 import type { BridgeBackendInfo } from "@mains/contracts/bridge";
@@ -58,7 +60,6 @@ interface ChatItemProps {
   onSelect: () => void;
   /** Opens the linked Atlas Page with this chat selected. */
   onOpenPage?: () => void;
-  onHandoff?: () => void;
   /** Reversible: the chat leaves the list but is restorable in Settings → Archive. */
   onArchive: () => void;
   /** Permanent: the run row and its turns go for good. Confirmed by the caller. */
@@ -82,7 +83,6 @@ export function ChatItem({
   isActive,
   onSelect,
   onOpenPage,
-  onHandoff,
   onArchive,
   onDelete,
   onRename,
@@ -213,6 +213,7 @@ export function ChatItem({
             </span>
           </span>
         )}
+        <RunProviderIcons small provider={getProviderVariantById(run.providerId)} previousProviderIds={run.previousProviderIds} />
         <span className="relative flex min-w-0 flex-1 items-center gap-0.5">
           {onOpenPage && !isEditing && (
             <Button
@@ -333,13 +334,6 @@ export function ChatItem({
         >
           <Pin className="size-3.5" />
           <span>{isPinned ? "Unpin" : "Pin"}</span>
-        </DropdownMenuItem>}
-        {onHandoff && <DropdownMenuItem disabled={isLive} onClick={() => {
-          setIsMenuOpen(false);
-          onHandoff();
-        }}>
-          <OpenWith className="size-3.5" />
-          <span>Handoff</span>
         </DropdownMenuItem>}
         {sectionActions && <DropdownMenuSub label={<><List className="size-3.5" /><span>Section</span></>}>
           {sectionActions.sections.map((section) => {

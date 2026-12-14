@@ -47,11 +47,11 @@ vi.mock("@/lib/redux/api/atlasApi", () => ({ useAtlasLibraryQuery: () => ({}) })
 vi.mock("@/lib/redux/api/providersApi", () => ({
   useGetProviderInstalledPluginsQuery: () => ({ data: mocks.installed, isLoading: false, refetch: vi.fn() }),
   useGetProviderPluginsQuery: () => ({ data: mocks.catalog }),
-  useGetProviderByIdQuery: () => ({ data: mocks.settings }),
+  useGetProviderByIdQuery: () => ({ data: mocks.settings, currentData: mocks.settings }),
   useGetProviderAccountInfoQuery: () => ({ data: { account: { type: "cursor" } } }),
-  useGetProviderModelsQuery: () => ({ data: mocks.models }),
-  useGetProviderCommandsQuery: () => ({ data: mocks.empty }),
-  useGetProviderSkillsQuery: () => ({ data: mocks.skills, isLoading: mocks.skillsLoading, isFetching: mocks.skillsFetching, error: mocks.skillsError, refetch: mocks.refreshSkills }),
+  useGetProviderModelsQuery: () => ({ data: mocks.models, currentData: mocks.models }),
+  useGetProviderCommandsQuery: () => ({ data: mocks.empty, currentData: mocks.empty }),
+  useGetProviderSkillsQuery: () => ({ data: mocks.skills, currentData: mocks.skills, isLoading: mocks.skillsLoading, isFetching: mocks.skillsFetching, error: mocks.skillsError, refetch: mocks.refreshSkills }),
 }));
 vi.mock("@/features/workspace/hooks/use-workspace-runs", () => ({
   useWorkspaceRuns: (_workspace: unknown, provider: string, mode: string, runId: string, _prefetch: unknown, selection: unknown) => {

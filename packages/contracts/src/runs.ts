@@ -26,10 +26,10 @@ export function modeLabel(mode: ModeId): string {
 export type RunStatus = "queued" | "running" | "succeeded" | "failed" | "canceled";
 export type RunTurnStatus = "active" | "completed";
 
-/** Recent conversations in one experience, optionally scoped to a Page and Space. */
+/** Recent conversations in one mode, optionally scoped to a provider, Page and Space. */
 export interface RunExperienceOptions {
   accountId: string;
-  providerId: string;
+  providerId?: string;
   mode: ModeId;
   spaceId?: string;
   atlasPageId?: string;
@@ -164,6 +164,8 @@ export interface RunResponse {
   collectionId: string | null;
   spaceId: string | null;
   providerId: string;
+  /** Other providers that handled turns in this chat, ordered by last use. */
+  previousProviderIds?: string[];
   mode: ModeId;
   model: string | null;
   /** Includes the conversation's next-message preferences and legacy execution settings. */

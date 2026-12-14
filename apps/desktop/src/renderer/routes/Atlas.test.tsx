@@ -25,7 +25,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/redux/api", () => ({
   useGetAppSettingsQuery: () => ({ data: { activeSpaceId: "active-space" }, isLoading: false }),
-  useGetSpacesQuery: () => ({ data: [{ id: "active-space", accountId: "account-1", providerId: "codex", mode: mocks.spaceMode }], isLoading: false }),
+  useGetSpacesQuery: () => ({ data: [{ id: "active-space", accountId: "account-1", providerId: mocks.providerVariant === "claude" ? "claude_code" : mocks.providerVariant, mode: mocks.spaceMode }], isLoading: false }),
   useGetAccountQuery: () => {
   mocks.readAccount();
   return { data: { id: "account-1" } };
@@ -129,20 +129,11 @@ describe("Atlas page tabs", () => {
     expect(screen.getByTestId("home-mode").textContent).toBe(mode);
     expect(mocks.spaceMode).toBe(mode);
   });
-  it.each(["opencode", "cursor"] as const)("blocks direct Page URLs for %s before mounting Atlas data and tabs", (provider) => {
+  it.each(["opencode", "cursor", "claude"] as const)("opens direct Page URLs for %s", async (provider) => {
     mocks.providerVariant = provider;
     setup();
-    expect(screen.getByText("Atlas isn't available for this agent yet.")).toBeTruthy();
-    expect(mocks.readAccount).not.toHaveBeenCalled();
-    expect(screen.queryByTestId("editor")).toBeNull();
-    expect(screen.queryAllByRole("tab")).toHaveLength(0);
-  });
-
-  it("allows Claude to open an existing Atlas Page", async () => {
-    mocks.providerVariant = "claude";
-    setup();
     expect(await screen.findByTestId("editor")).toBeTruthy();
-    expect(screen.queryByText("Atlas isn't available for this agent yet.")).toBeNull();
+    expect(screen.getByRole("tab", { name: "Page One" })).toBeTruthy();
   });
 
   it("opens existing pages once, keeps the strip in the library, and switches between them", async () => {

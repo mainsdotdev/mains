@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { ASSISTANT_INFO_PANEL_WIDTH_DEFAULT } from "../layout";
-import { migrateAssistantInfoPanelWidth, migrateMcpAppPinSettings } from "./app-settings-persistence";
+import { migrateActiveMode, migrateAssistantInfoPanelWidth, migrateMcpAppPinSettings } from "./app-settings-persistence";
 
 it("preserves old pin order for live reconciliation and removes the retired persisted field", () => {
   const saved = { _persist: { version: 3, rehydrated: true }, sidebarCollapsed: true,
@@ -29,4 +29,17 @@ it("updates the previous Mate Details default width", () => {
   const resized = { ...saved, assistantInfoPanelWidth: 550 };
   expect(migrateAssistantInfoPanelWidth(resized)).toBe(resized);
   expect(migrateAssistantInfoPanelWidth(undefined)).toBeUndefined();
+});
+
+it("keeps one mode per backend and removes the former per-mode draft profiles", () => {
+  const legacy = {
+    _persist: { version: 5, rehydrated: true },
+    preferredSpaceModes: { '[null,"claude"]': "chat", '["other","claude"]': "work", bad: "chat" },
+    composerSpaces: { '[null,"work"]': "codex" },
+    sidebarCollapsed: true,
+  };
+  const migrated = migrateActiveMode(legacy);
+  expect(migrated).toEqual({ _persist: legacy._persist, sidebarCollapsed: true,
+    activeModeByBackend: { local: "chat", other: "work" } });
+  expect(migrateActiveMode(migrated)).toEqual(migrated);
 });

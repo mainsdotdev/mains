@@ -33,7 +33,7 @@ import {
 } from "./user-input-broker";
 import { CHANNELS } from "@mains/contracts/channels";
 import type { ConversationSettings } from "@mains/contracts/run-settings";
-import type { StartRunHandoffPayload } from "@mains/contracts/run-handoff";
+import type { HandoffInPlacePayload, StartRunHandoffPayload } from "@mains/contracts/run-handoff";
 import type { ListRunOutputsPayload, ReadRunOutputPayload, ReadRunAttachmentPayload } from "@mains/contracts/run-outputs";
 import type { AnswerAsyncQuestionsPayload, DismissAsyncQuestionsPayload } from "@mains/contracts/async-questions";
 import type { CreateRealtimeConversationPayload, RunRealtimeStartPayload, RunRealtimeStopPayload } from "@mains/contracts/realtime";
@@ -119,13 +119,15 @@ export function registerRunsIpc(): void {
   ipcMain.handle(
     CHANNELS.runs.listRecent,
     (ctx: IpcInvokeContext, options: RunExperienceOptions) => handle(() =>
-      ctx?.hiddenProviderId && options?.providerId === ctx.hiddenProviderId ? [] : runsService.listRecentRuns(options),
+      runsService.listRecentRuns(options, ctx?.hiddenProviderId),
     )(ctx),
   );
   ipcMain.handle(CHANNELS.runs.listPinned,
     handle(async () => (await runsService.listPinnedChats()).map(runForPairedDevice)));
   ipcMain.handle(CHANNELS.runs.listChatSections, handle(chatSectionsService.list));
-  ipcMain.handle(CHANNELS.runs.listChatSectionChats, handle(chatSectionsService.listChats));
+  ipcMain.handle(CHANNELS.runs.listChatSectionChats,
+    (ctx: IpcInvokeContext, input: Parameters<typeof chatSectionsService.listChats>[0]) =>
+      handle(() => chatSectionsService.listChats(input, ctx?.hiddenProviderId))(ctx));
   ipcMain.handle(CHANNELS.runs.createChatSection, handle(chatSectionsService.create));
   ipcMain.handle(CHANNELS.runs.renameChatSection, handle(chatSectionsService.rename));
   ipcMain.handle(CHANNELS.runs.deleteChatSection, handle(chatSectionsService.delete));
@@ -251,6 +253,9 @@ export function registerRunsIpc(): void {
     (ctx: IpcInvokeContext, payload: ForkRunPayload) => handle(() => runsService.forkRun(payload, ctx?.hiddenProviderId))(ctx),
   );
   ipcMain.handle(CHANNELS.runs.previewHandoff, handle((runId: string) => runsService.previewHandoff(runId)));
+  ipcMain.handle(CHANNELS.runs.handoffInPlace,
+    (ctx: IpcInvokeContext, payload: HandoffInPlacePayload) =>
+      handle(() => runsService.handoffInPlace(payload, ctx?.hiddenProviderId))(ctx));
   ipcMain.handle(CHANNELS.runs.startHandoff, handle((payload: StartRunHandoffPayload) => runsService.startHandoff(payload)));
 
   ipcMain.handle(CHANNELS.runs.steer, (ctx: IpcInvokeContext, payload: RunSteerPayload) =>
@@ -424,6 +429,7 @@ export function unregisterRunsIpc(): void {
     CHANNELS.runs.fork,
     CHANNELS.runs.previewHandoff,
     CHANNELS.runs.startHandoff,
+    CHANNELS.runs.handoffInPlace,
     CHANNELS.runs.executeReview,
     CHANNELS.runs.canResume,
     CHANNELS.runs.deleteSession,

@@ -526,6 +526,7 @@ export const CHANNELS = {
     fork: "runs:fork",
     previewHandoff: "runs:previewHandoff",
     startHandoff: "runs:startHandoff",
+    handoffInPlace: "runs:handoffInPlace",
     getAll: "runs:getAll",
     listArchived: "runs:listArchived",
     listPinned: "runs:listPinned",

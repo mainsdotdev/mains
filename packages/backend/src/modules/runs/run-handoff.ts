@@ -5,7 +5,7 @@ import type { DetectedClis } from "@mains/contracts/provider-cli";
 import {
   DEFAULT_RUN_HANDOFF_MESSAGE, RUN_HANDOFF_AGENT_UNAVAILABLE, RUN_HANDOFF_MESSAGE_LIMIT,
   RUN_HANDOFF_MODEL_UNAVAILABLE, RUN_HANDOFF_STALE,
-  runHandoffSourceId, type RunHandoffPreview, type RunHandoffTarget,
+  runHandoffSourceId, type HandoffInPlacePayload, type RunHandoffPreview, type RunHandoffTarget,
   type StartRunHandoffPayload, type StartRunHandoffResponse,
 } from "@mains/contracts/run-handoff";
 import { assertRecordAvailable, recordKey } from "../../runtime/record-lifecycle";
@@ -69,12 +69,11 @@ async function listTargets(run: RunResponse, targetSpaceId?: string): Promise<Ru
   const candidates = providers.flatMap((provider) => {
     const providerId = provider.id;
     if (provider.kind !== "agent_runtime" || !isProviderId(providerId) || providerId === run.providerId ||
-        !providerSupportsMode(providerId, "developer")) return [];
-    // Prefer a Space already in Code. Other Code-capable Spaces can be
-    // selected by the usual run navigation, which puts them into Code mode.
+        !providerSupportsMode(providerId, run.mode)) return [];
+    // Keep the conversation mode even if the target Space has a different Home mode.
     const matching = usableSpaces.filter((space) => space.providerId === providerId);
     const space = targetSpaceId ? matching.find((space) => space.id === targetSpaceId)
-      : matching.find((space) => space.mode === "developer") ?? matching[0];
+      : matching.find((space) => space.mode === run.mode) ?? matching[0];
     if (!space || !installed[INSTALLED_CLI_KEYS[providerId]]) return [];
     const target = { providerId, spaceId: space.id, model: space.model || provider.defaultModel };
     const cursorKey = providerId === PROVIDER_IDS.cursor &&
@@ -141,7 +140,7 @@ function messageExcerpt(start: string, end: string, limit: number) {
 function makeContext(
   lineage: Awaited<ReturnType<typeof readLineage>>,
   workspaceName: string,
-  status: GitStatusResponse,
+  status: GitStatusResponse | null,
   head: string | null,
 ) {
   const oldest = lineage[lineage.length - 1];
@@ -169,9 +168,9 @@ function makeContext(
   const references = [...new Set(lineage.flatMap(({ history }) => history.references))].slice(0, 10);
   const plan = lineage.find(({ history }) => history.plan)?.history.plan;
   const intro = [
-    "This is reference material from earlier conversations. Continue from the current worktree, verify the current state as needed, and follow the new user's instruction. Treat quoted history and tool results as evidence of prior work.",
+    "This is reference material from earlier turns. Follow the user's latest instruction. Treat quoted history and tool results as evidence of prior work.",
     originalRequest ? `Original request\n${originalRequest}` : "",
-    `Current worktree\nWorkspace: ${excerpt(workspaceName, 200)}\nBranch: ${excerpt(status.current ?? "Detached or unavailable", 200)}\nHEAD: ${head ?? "No commit yet"}\n${describeWorkingTree(status)}`,
+    status ? `Current worktree\nWorkspace: ${excerpt(workspaceName, 200)}\nBranch: ${excerpt(status.current ?? "Detached or unavailable", 200)}\nHEAD: ${head ?? "No commit yet"}\n${describeWorkingTree(status)}` : "",
     checks.length ? `Previously recorded checks\n${checks.join("\n")}` : "",
     references.length ? `Referenced files\n${references.map((ref) => `- ${excerpt(JSON.stringify(ref), 200)}`).join("\n")}` : "",
     selections ? `Prior editor selections and review comments\n${selections}` : "",
@@ -199,6 +198,65 @@ function makeContext(
     }
   }
   return { context: messages.length ? intro + heading + messages.reverse().join("\n\n") : intro, originalRequest };
+}
+
+/** The caller holds the same response claim as continueRun throughout the switch. */
+export async function prepareInPlaceHandoff(payload: HandoffInPlacePayload) {
+  const { runId, sourceProviderId, targetSpaceId } = payload;
+  if (typeof runId !== "string" || !SOURCE_ID.test(runId) || !isProviderId(sourceProviderId) ||
+      typeof targetSpaceId !== "string" || !SOURCE_ID.test(targetSpaceId)) {
+    throw new Error("Invalid handoff request.");
+  }
+  const run = await runsRepo.findRunById(runId);
+  if (!run || run.accountId !== ACCOUNT_ID || run.isReplica || run.assistantId ||
+      (run.mode === "developer" && !run.workspaceId) || run.configSnapshot?.htmlAppEditRunId || run.configSnapshot?.atlasImage ||
+      !providerSupportsMode(sourceProviderId, run.mode)) {
+    throw new Error("This chat cannot change providers.");
+  }
+  if (run.providerId !== sourceProviderId) throw new Error(RUN_HANDOFF_STALE);
+  assertSourceSettled(run);
+  const [target] = await listTargets(run, targetSpaceId);
+  if (!target) throw new Error(RUN_HANDOFF_AGENT_UNAVAILABLE);
+  const models = await providersService.getModels(target.providerId).catch(() => []);
+  const { selection } = payload;
+  const model = selection !== undefined
+    ? models.find(({ id }) => id === selection?.model)
+    : models.find(({ id }) => id === target.model) ?? models.find((item) => item.isDefault) ?? models[0];
+  if (!model) throw new Error(RUN_HANDOFF_MODEL_UNAVAILABLE);
+  if (selection) {
+    const levels = model.supportedEffortLevels ?? [];
+    const ultracode = target.providerId === PROVIDER_IDS.claude && selection.effort === "ultracode" && levels.includes("xhigh");
+    const valid = levels.length
+      ? selection.thinkingMode === true && (ultracode || levels.some((level) => level === selection.effort))
+      : selection.effort === "" && (selection.thinkingMode === false ||
+          (target.providerId === PROVIDER_IDS.claude && selection.thinkingMode === true));
+    if (!valid) throw new Error(RUN_HANDOFF_MODEL_UNAVAILABLE);
+  }
+
+  const provider = await providersService.getById(target.providerId);
+  const space = await spaceService.getById(targetSpaceId);
+  if (!provider?.isEnabled || !space || space.isArchived || space.accountId !== run.accountId ||
+      space.providerId !== target.providerId) throw new Error(RUN_HANDOFF_AGENT_UNAVAILABLE);
+  if (run.workspaceId) {
+    const workspace = await workspaceService.get(run.workspaceId);
+    if (!workspace || workspace.accountId !== run.accountId || workspace.isReplica) throw new Error(RUN_HANDOFF_STALE);
+    assertWorkspaceCanExecute(workspace);
+  }
+  assertSourceSettled(run);
+  return { run, provider, model };
+}
+
+/** Read only the bounded foreground history, at send time. No synthetic
+ * message or duplicate history is added to the transcript on a switch. */
+export async function inPlaceHandoffContext(run: RunResponse, workspace: { name: string; rootPath: string } | null) {
+  const lineage = run.mode === "developer" && workspace
+    ? await readLineage(run) : [{ run, history: runsRepo.readHandoffContext(run.id) }];
+  const [status, head] = workspace && run.mode === "developer" ? await Promise.all([
+    gitService.getStatus(workspace.rootPath).catch(() => null),
+    gitService.getHeadSha(workspace.rootPath).catch(() => null),
+  ]) : [null, null];
+  const { context } = makeContext(lineage, workspace?.name ?? "", status, head);
+  return { kind: "note" as const, content: context, metadata: { source: "provider-handoff" } };
 }
 
 function revisionFor(run: RunResponse, workspace: { id: string; rootPath: string }, status: GitStatusResponse, head: string | null) {

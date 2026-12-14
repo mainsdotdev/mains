@@ -134,6 +134,7 @@ export function BrowserChatWindowProvider({
     if (!result.success) throw new Error(result.error);
   }, [context.ownerKey]);
   const directories = context.assistant ? undefined : context.additionalDirectories;
+  const providerSpaceIds = context.assistant ? undefined : context.providerSpaceIds;
   const value = useMemo<BrowserPanelContextValue>(() => ({
     isOpen: true,
     isExpanded: true,
@@ -145,6 +146,7 @@ export function BrowserChatWindowProvider({
     ownerKey: context.ownerKey,
     tabOwnerKey: context.ownerKey,
     composerDirectories: directories,
+    providerSpaceIds,
     open: () => {},
     newTab: async () => {},
     openUrl: async () => {},
@@ -156,6 +158,6 @@ export function BrowserChatWindowProvider({
     setChatMode,
     setChatVisible: () => {},
     setChatHost,
-  }), [chatHost, context.ownerKey, context.mode, directories, setChatMode, openHtmlAppPreview]);
+  }), [chatHost, context.ownerKey, context.mode, directories, providerSpaceIds, setChatMode, openHtmlAppPreview]);
   return <BrowserPanelContext.Provider value={value}>{children}</BrowserPanelContext.Provider>;
 }

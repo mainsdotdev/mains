@@ -25,6 +25,7 @@ import { useSidebarActions } from "./use-sidebar-actions";
 vi.mock("@/features/bridge/hooks/use-bridge", () => ({ useBridgeStatus: () => ({ data: undefined }) }));
 
 vi.mock("@/hooks/use-active-space", () => ({
+  useRememberMode: () => vi.fn(),
   useActiveSpace: () => ({ spaces: [], activeSpace: { id: "space", providerId: "codex", mode: "developer" } }),
 }));
 let nativeDialogs = false;

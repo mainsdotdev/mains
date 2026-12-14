@@ -76,7 +76,7 @@ export const statsService = {
       if (!session) {
         session = {
           ...emptyUsage(), runId: row.runId, title: row.title, goal: row.goal,
-          status: row.status, providerId: row.providerId, projectName: row.projectName,
+          status: row.status, providerId: row.currentProviderId ?? row.providerId, projectName: row.projectName,
           lastActivityAt: row.activityAt,
         };
         sessions.set(row.runId, session);

@@ -100,8 +100,8 @@ export function groupModelsByOpenCodeProvider(
   return order.map((provider) => ({ provider, models: groups.get(provider) ?? [] }));
 }
 
-function removeGptNameSeparators(model: string): string {
-  if (!/^gpt-/i.test(model)) return model;
+function formatKnownModelId(model: string): string {
+  if (!/^(?:gpt-|gemini-\d)/i.test(model)) return model;
   return model.replace(/^gpt-/i, "GPT ").replace(/-/g, " ")
     .replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
 }
@@ -124,7 +124,7 @@ export function formatModelDisplayName(model: string, variant?: ProviderVariant)
   }
   const formatted =
     variant === "cursor" ? formatCursorModelName(model) : model;
-  return removeGptNameSeparators(formatted);
+  return formatKnownModelId(formatted);
 }
 
 /** Compact composer text only; picker keys and full labels retain the provider. */

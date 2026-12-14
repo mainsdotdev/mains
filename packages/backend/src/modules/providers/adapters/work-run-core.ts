@@ -235,6 +235,7 @@ export function createWorkRunAdapter(driver: ProviderDriver): WorkRunAdapter {
     adapter.archiveSession = driver.archiveSession.bind(driver);
   if (driver.unarchiveSession)
     adapter.unarchiveSession = driver.unarchiveSession.bind(driver);
+  if (driver.detachSession) adapter.detachSession = driver.detachSession.bind(driver);
   if (driver.deleteSession)
     adapter.deleteSession = driver.deleteSession.bind(driver);
   if (driver.listModels) adapter.listModels = driver.listModels.bind(driver);

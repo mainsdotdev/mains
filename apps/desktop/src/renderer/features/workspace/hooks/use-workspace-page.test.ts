@@ -10,6 +10,7 @@ import { createElement, type ComponentProps, type ReactNode } from "react";
 import workspaceReducer, {
   activateWorkspaceView,
   setActiveTab,
+  rememberSentModel,
   setSelectedFile,
   openNewRunTab,
   openReviewTab,
@@ -41,11 +42,14 @@ const mocks = vi.hoisted(() => ({
   executeReview: vi.fn(),
   createVoiceConversation: vi.fn(),
   continueRun: vi.fn(),
+  handoffInPlace: vi.fn(),
   steer: vi.fn(),
   checkCanResume: vi.fn(),
   appContext: vi.fn(),
   moveUploads: vi.fn(),
   attachAppRun: vi.fn(),
+  archivedSpaceId: "",
+  disabledProviderId: "",
   panel: false,
   mode: "work",
   workspaceId: undefined as string | undefined,
@@ -62,13 +66,15 @@ vi.mock("@/lib/redux/hooks", () => ({
 vi.mock("@/lib/redux", () => ({ store: { getState: () => mocks.getState() } }));
 vi.mock("@/hooks/use-mcp-app-panel", () => ({ useMcpAppPanel: () => mocks.panel
   ? { appContext: mocks.appContext, attachRun: mocks.attachAppRun } : null }));
+const transport = { invoke: mocks.writeSettings };
 vi.mock("@/lib/transport", () => ({
-  getTransport: () => ({ invoke: mocks.writeSettings }),
+  getTransport: () => transport,
   appEvents: { runs: { onUpdated: () => () => {} } },
   appApi: {
     account: { get: () => Promise.resolve({ success: true, data: { id: "account-1" } }) },
     runs: {
       getById: mocks.getById,
+      handoffInPlace: mocks.handoffInPlace,
       getByWorkspace: mocks.getByWorkspace,
       getToolCalls: mocks.getToolCalls,
       getHistory: mocks.getHistory,
@@ -78,7 +84,7 @@ vi.mock("@/lib/transport", () => ({
   },
 }));
 vi.mock("@/lib/redux/api/providersApi", () => ({
-  useGetProviderByIdQuery: () => ({ data: { config: {} } }),
+  useGetProviderByIdQuery: () => ({ currentData: { config: {} } }),
 }));
 vi.mock("@/lib/redux/api", () => ({
   workspaceApi: { util: { invalidateTags: () => ({ type: "test/invalidateWorkspaces" }) } },
@@ -87,8 +93,22 @@ vi.mock("@/lib/redux/api", () => ({
   useUpdateRunMutation: () => [vi.fn()],
 }));
 vi.mock("@/components/ui", () => ({ toast: { error: vi.fn() } }));
+vi.mock("@/lib/redux/api/appSettingsApi", () => ({
+  activateSpace: (spaceId: string) => ({ type: "test/activateSpace", payload: spaceId }),
+}));
 vi.mock("@/hooks/use-active-space", () => ({
-  useActiveSpace: () => ({ activeSpaceId: "claude-space" }),
+  useActiveSpace: () => {
+    const allSpaces = [
+      { id: "claude-space", providerId: "claude_code" },
+      { id: "codex-space", providerId: "codex", model: "codex-default" },
+      { id: "cursor-space", providerId: "cursor" },
+      { id: "opencode-space", providerId: "opencode" },
+    ].map((space) => ({ ...space, isArchived: space.id === mocks.archivedSpaceId }));
+    const spaces = allSpaces.filter((space) => !space.isArchived);
+    const profileId = useSelector((state: { activeSpaceId?: string }) => state.activeSpaceId);
+    const draftSpace = spaces.find(({ id }) => id === profileId);
+    return { spaces, allSpaces, activeSpaceId: draftSpace?.id ?? "claude-space", draftSpace };
+  },
 }));
 vi.mock("@/hooks/use-mode-config", () => ({
   useModeConfig: () => ({ mode: mocks.mode, showTabs: mocks.mode === "developer" }),
@@ -99,6 +119,8 @@ vi.mock("./use-workspace-data", () => ({
     selectedWorkspace: mocks.workspaceId ?? "",
     currentWorkspace: null,
     workspaces: [],
+    providers: ["claude_code", "codex", "cursor", "opencode"]
+      .filter((id) => id !== mocks.disabledProviderId).map((id) => ({ id })),
   }),
 }));
 vi.mock("./use-composer-context", () => ({
@@ -144,18 +166,7 @@ vi.mock("./use-realtime-voice", () => ({ useRealtimeVoice: () => ({ state: mocks
 
 import { useWorkspacePage } from "./use-workspace-page";
 
-const claudeView = workspaceViewKey({
-  backendId: null,
-  spaceId: "claude-space",
-  providerId: "claude_code",
-  mode: "work",
-});
-const codexView = workspaceViewKey({
-  backendId: null,
-  spaceId: "codex-space",
-  providerId: "codex",
-  mode: "work",
-});
+const workView = workspaceViewKey({ backendId: null, mode: "work" });
 const run = {
   id: "show-weather",
   accountId: "account-1",
@@ -173,6 +184,8 @@ beforeEach(() => {
   mocks.mode = "work";
   mocks.workspaceId = undefined;
   mocks.voiceState = { phase: "idle", runId: null, connectionId: null, startedAt: null };
+  mocks.archivedSpaceId = "";
+  mocks.disabledProviderId = "";
   mocks.panel = false;
   mocks.files = [];
   mocks.setFiles.mockImplementation((files: UploadedFile[]) => { mocks.files = files; });
@@ -212,6 +225,7 @@ function workspacePage(
   sidebarView: DeveloperSidebarView = "workspaces",
   runDirectoryDrafts: WorkspaceState["runDirectoryDrafts"] = {},
   routedRunId?: string,
+  mirroredSpaceIds?: string[],
 ) {
   const store = configureStore({
     reducer: {
@@ -219,6 +233,8 @@ function workspacePage(
       preview: previewReducer,
       runQueue: runQueueReducer,
       appSettings: appSettingsReducer,
+      activeSpaceId: (state = providerId === "claude_code" ? "claude-space" : providerId + "-space", action: { type: string; payload?: string }) =>
+        action.type === "test/activateSpace" ? action.payload ?? state : state,
       backends: () => ({ activeBackendId: null }),
     },
     preloadedState: {
@@ -236,7 +252,7 @@ function workspacePage(
       : children),
   );
   return { store, ...renderHook(() => ({
-    ...useWorkspacePage(providerId),
+    ...useWorkspacePage(providerId, !!mirroredSpaceIds, mirroredSpaceIds),
     pathname: useLocation().pathname,
   }), { wrapper }) };
 }
@@ -253,6 +269,268 @@ describe("project chat sidebar", () => {
     mocks.getById.mockImplementation(async (id: string) => ({ success: true, data: chats.find((chat) => chat.id === id) }));
     return chats;
   }
+
+  it("starts New Run with the last sent model and effort even after visiting and editing another provider's chat", async () => {
+    const [first, second] = conversations();
+    const chats = [
+      { ...first, providerId: "codex", spaceId: "codex-space",
+        configSnapshot: { conversationSettings: { model: "astra", config: { modelReasoningEffort: "high" } } } },
+      { ...second, configSnapshot: { conversationSettings: { model: "haiku", config: {} } } },
+    ];
+    mocks.getByWorkspace.mockResolvedValue({ success: true, data: chats });
+    mocks.getById.mockImplementation(async (id: string) => ({ success: true, data: chats.find((chat) => chat.id === id) }));
+    mocks.checkCanResume.mockResolvedValue(true);
+    const view = workspacePage();
+    await waitFor(() => expect(view.result.current.canResume).toBe(true));
+    await act(async () => { await view.result.current.handleExecute("Use Astra"); });
+    expect(mocks.continueRun.mock.calls[0].slice(0, 3)).toEqual([first.id, "Use Astra", "astra"]);
+    await act(async () => { await view.result.current.handleModelChange("sol"); });
+    act(() => view.result.current.handleSelectRunTab(second.id));
+    expect(view.result.current.selectedModel).toBe("haiku");
+    expect(view.store.getState().activeSpaceId).toBe("claude-space");
+    await act(async () => { await view.result.current.handleModelChange("opus"); });
+    act(() => view.result.current.handleNewRun());
+    expect(view.store.getState().activeSpaceId).toBe("codex-space");
+    expect(view.result.current.contextParts).toMatchObject({ providerId: "codex", spaceId: "codex-space" });
+    expect(view.result.current.conversationSettings).toMatchObject({ model: "astra", config: { modelReasoningEffort: "high" } });
+    act(() => view.result.current.handleDraftSpaceChange("claude-space"));
+    await act(async () => { await view.result.current.handleModelChange("sonnet"); });
+    expect(view.result.current.selectedModel).toBe("sonnet");
+    await act(async () => { expect(await view.result.current.handleExecute("Rejected")).toBeNull(); });
+    expect(view.store.getState().workspace.recentSentModelsByBackend.local[0].model).toBe("astra");
+    view.unmount();
+  });
+
+  it.each(["work", "chat"])("uses the last send in %s unless the provider is Code-only", async (mode) => {
+    mocks.mode = mode;
+    mocks.getById.mockResolvedValue({ success: true, data: { ...run, mode } });
+    const view = workspacePage();
+    const send = { backendId: null, providerId: "codex", spaceId: "codex-space", settings: { model: "astra", config: {} }, order: 1 };
+    act(() => view.store.dispatch(rememberSentModel(send)));
+    act(() => view.store.dispatch(setActiveTab(run.id)));
+    await waitFor(() => expect(view.result.current.composerRun?.id).toBe(run.id));
+    act(() => view.store.dispatch(openNewRunTab()));
+    expect(view.result.current.contextParts.providerId).toBe("codex");
+    expect(view.result.current.selectedModel).toBe("astra");
+    act(() => view.store.dispatch(setActiveTab(run.id)));
+    await waitFor(() => expect(view.result.current.composerRun?.id).toBe(run.id));
+    act(() => view.store.dispatch(rememberSentModel({ ...send, order: 2, providerId: "cursor", spaceId: "cursor-space",
+      settings: { model: "composer", config: {} } })));
+    act(() => view.store.dispatch(openNewRunTab()));
+    expect(view.result.current.contextParts.providerId).toBe("claude_code");
+    expect(view.result.current.selectedModel).not.toBe("composer");
+    view.unmount();
+  });
+
+  it("uses the most recent enabled model for a new run when the last provider is off", async () => {
+    conversations();
+    mocks.archivedSpaceId = "cursor-space";
+    const view = workspacePage();
+    await waitFor(() => expect(view.result.current.activeTab).toBe("recent-chat"));
+    act(() => {
+      view.store.dispatch(rememberSentModel({ backendId: null, providerId: "codex", spaceId: "codex-space",
+        settings: { model: "astra", config: { modelReasoningEffort: "high" } }, order: 1 }));
+      view.store.dispatch(rememberSentModel({ backendId: null, providerId: "cursor", spaceId: "cursor-space",
+        settings: { model: "composer", config: {} }, order: 2 }));
+      view.result.current.handleNewRun();
+    });
+    expect(view.result.current.contextParts.providerId).toBe("codex");
+    expect(view.result.current.conversationSettings).toMatchObject({ model: "astra", config: { modelReasoningEffort: "high" } });
+    expect(view.result.current.providerInactive).toBe(false);
+    expect(view.store.getState().workspace.recentSentModelsByBackend.local[0].providerId).toBe("cursor");
+    view.unmount();
+  });
+
+  it("retains both providers' tabs and restores their own Space, model and unsent follow-up", async () => {
+    const [first, second] = conversations();
+    const chats = [
+      { ...first, configSnapshot: { conversationSettings: { model: "sonnet", config: {} } } },
+      { ...second, providerId: "codex", spaceId: "codex-space", configSnapshot: { conversationSettings: { model: "gpt", config: {} } } },
+    ];
+    mocks.getByWorkspace.mockResolvedValue({ success: true, data: chats });
+    mocks.getById.mockImplementation(async (id: string) => ({ success: true, data: chats.find((chat) => chat.id === id) }));
+    const view = workspacePage();
+    await waitFor(() => expect(view.result.current.selectedModel).toBe("sonnet"));
+    expect(mocks.getByWorkspace.mock.calls[0][1].providerId).toBeUndefined();
+    act(() => view.result.current.handleSelectRunTab(second.id));
+    expect(view.result.current.selectedModel).toBe("gpt");
+    expect(view.result.current.contextParts).toMatchObject({ spaceId: "codex-space", providerId: "codex" });
+    act(() => view.result.current.setGoal("Unsent follow-up"));
+    act(() => view.result.current.handleNewRun());
+    expect(view.result.current.goal).toBe("");
+    expect(view.result.current.contextParts.providerId).toBe("codex");
+    expect(view.result.current.contextParts.spaceId).toBe("codex-space");
+    act(() => view.result.current.handleSelectRunTab(first.id));
+    expect(view.result.current.selectedModel).toBe("sonnet");
+    expect(view.store.getState().activeSpaceId).toBe("claude-space");
+    act(() => view.result.current.handleSelectRunTab(second.id));
+    expect(view.result.current.goal).toBe("Unsent follow-up");
+    expect(view.result.current.tabRuns.map((chat) => chat.id)).toEqual([first.id, second.id]);
+    expect(mocks.getByWorkspace).toHaveBeenCalledTimes(1);
+    view.unmount();
+  });
+
+  it.each(["work", "chat"] as const)("hands a %s conversation to Codex without leaving its run or submitting the draft", async (mode) => {
+    mocks.mode = mode;
+    const source = { ...run, mode, configSnapshot: { conversationSettings: { model: "sonnet", config: {} } } };
+    mocks.getById.mockResolvedValue({ success: true, data: source });
+    const page = workspacePage("claude_code", "workspaces", {}, run.id);
+    await waitFor(() => expect(page.result.current.composerRun?.id).toBe(run.id));
+    expect(page.result.current.providerSpaces.map((space) => space.providerId)).toEqual(["claude_code", "codex"]);
+    const key = page.result.current.ownerKey;
+    act(() => page.result.current.setGoal("Continue here"));
+    const updated = { ...source, spaceId: "codex-space", providerId: "codex",
+      configSnapshot: { handoffPending: true, conversationSettings: { model: "gpt", config: {} } } };
+    mocks.handoffInPlace.mockResolvedValue({ success: true, data: updated });
+    await act(async () => page.result.current.handleHandoff("codex-space"));
+    expect(mocks.handoffInPlace).toHaveBeenCalledExactlyOnceWith({
+      runId: run.id, sourceProviderId: "claude_code", targetSpaceId: "codex-space",
+    });
+    expect(page.result.current.ownerKey).toBe(key);
+    expect(page.result.current.pathname).toBe("/code/runs/" + run.id);
+    expect(page.result.current.contextParts).toMatchObject({ providerId: "codex", spaceId: "codex-space", mode });
+    expect(page.result.current.selectedModel).toBe("gpt");
+    expect(page.store.getState().activeSpaceId).toBe("codex-space");
+    expect(page.result.current.goal).toBe("Continue here");
+    expect(mocks.continueRun).not.toHaveBeenCalled();
+    await act(async () => { await page.result.current.handleExecute(); });
+    expect(mocks.continueRun.mock.calls[0].slice(0, 3)).toEqual([run.id, "Continue here", "gpt"]);
+    expect(mocks.executeRun).not.toHaveBeenCalled();
+    page.unmount();
+  });
+
+  it.each(["work", "chat", "developer"] as const)("hands off an inactive %s chat in place only when a message is submitted with a model", async (mode) => {
+    mocks.mode = mode;
+    if (mode === "developer") mocks.workspaceId = "ws-1";
+    mocks.archivedSpaceId = "codex-space";
+    const source = { ...run, mode, workspaceId: mocks.workspaceId ?? null, providerId: "codex", spaceId: "codex-space",
+      configSnapshot: { conversationSettings: { model: "astra", config: { modelReasoningEffort: "high" } } } };
+    mocks.getById.mockResolvedValue({ success: true, data: source });
+    mocks.checkCanResume.mockResolvedValue(true);
+    mocks.getByWorkspace.mockResolvedValue({ success: true, data: [source] });
+    const view = workspacePage("claude_code", "workspaces", {}, mode === "developer" ? undefined : source.id);
+    await waitFor(() => expect(view.result.current.providerInactive).toBe(true));
+    expect(view.result.current.selectedModel).toBe("astra");
+    expect(view.result.current.providerSpaces.map((s) => s.id)).toEqual(mode === "developer"
+      ? ["claude-space", "cursor-space", "opencode-space"] : ["claude-space"]);
+    expect(view.store.getState().activeSpaceId).not.toBe("codex-space");
+    const key = view.result.current.ownerKey;
+    act(() => view.result.current.setGoal("Continue here"));
+    await act(async () => {
+      expect(await view.result.current.handleExecute()).toBeNull();
+      expect(await view.result.current.handleCreateVoiceConversation()).toBeNull();
+      expect(view.result.current.handleQueueSnapshot({ text: "Queue", files: [], contextItems: [] })).toBe(false);
+      await view.result.current.handleModelChange("other");
+    });
+    expect(view.result.current.selectedModel).toBe("astra");
+    expect(mocks.createVoiceConversation).not.toHaveBeenCalled();
+    expect(mocks.handoffInPlace).not.toHaveBeenCalled();
+    const settings = { model: "sonnet", config: { effortLevel: "high", thinkingMode: true } };
+    const handoff = { targetSpaceId: "claude-space", selection: { model: "sonnet", effort: "high", thinkingMode: true } };
+    await act(async () => view.result.current.handleHandoff("claude-space"));
+    expect(mocks.handoffInPlace).not.toHaveBeenCalled();
+    expect(view.result.current.goal).toBe("Continue here");
+    expect(mocks.continueRun).not.toHaveBeenCalled();
+    const updated = { ...run, mode, workspaceId: source.workspaceId,
+      configSnapshot: { handoffPending: true, conversationSettings: settings } };
+    mocks.handoffInPlace.mockImplementationOnce(async () => {
+      mocks.getById.mockResolvedValue({ success: true, data: updated });
+      return { success: true, data: updated };
+    });
+    await act(async () => { await view.result.current.handleExecute(undefined, { handoff }); });
+    expect(mocks.handoffInPlace).toHaveBeenCalledExactlyOnceWith({
+      runId: run.id, sourceProviderId: "codex", ...handoff,
+    });
+    expect(view.result.current.providerInactive).toBe(false);
+    expect(view.result.current.ownerKey).toBe(key);
+    expect(view.result.current.goal).toBe("");
+    expect(mocks.continueRun).toHaveBeenCalledOnce();
+    expect(mocks.continueRun.mock.calls[0].slice(0, 3)).toEqual([run.id, "Continue here", "sonnet"]);
+    expect(mocks.continueRun.mock.calls[0][6]).toMatchObject(settings);
+    expect(view.store.getState().workspace.recentSentModelsByBackend.local[0]).toMatchObject({
+      providerId: "claude_code", spaceId: "claude-space", model: "sonnet", effort: settings.config,
+    });
+    expect(mocks.executeRun).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("retains the draft if the target is disabled or the selected model disappears before sending", async () => {
+    mocks.disabledProviderId = "claude_code";
+    const view = workspacePage("codex", "workspaces", {}, run.id);
+    await waitFor(() => expect(view.result.current.providerInactive).toBe(true));
+    const handoff = { targetSpaceId: "codex-space", selection: { model: "astra", effort: "high", thinkingMode: true } };
+    await act(async () => { await view.result.current.handleExecute(undefined, { handoff }); });
+    act(() => view.result.current.setGoal("Keep my message"));
+    await act(async () => {
+      await view.result.current.handleExecute(undefined, { handoff: { ...handoff, targetSpaceId: "removed" } });
+    });
+    expect(mocks.handoffInPlace).not.toHaveBeenCalled();
+    mocks.handoffInPlace.mockResolvedValueOnce({ success: false, error: "Model unavailable" });
+    await act(async () => { await view.result.current.handleExecute(undefined, { handoff }); });
+    expect(mocks.handoffInPlace).toHaveBeenCalledOnce();
+    expect(view.result.current.goal).toBe("Keep my message");
+    expect(view.result.current.contextParts.providerId).toBe("claude_code");
+    expect(mocks.executeRun).not.toHaveBeenCalled();
+    expect(mocks.continueRun).not.toHaveBeenCalled();
+    expect(view.store.getState().workspace.recentSentModelsByBackend.local).toBeUndefined();
+    view.unmount();
+  });
+
+  it("uses the main composer's enabled profiles when the floating renderer has stale Space data", async () => {
+    mocks.archivedSpaceId = "codex-space";
+    const view = workspacePage("claude_code", "workspaces", {}, run.id, ["codex-space"]);
+    await waitFor(() => expect(view.result.current.composerRun?.id).toBe(run.id));
+    expect(view.result.current.providerInactive).toBe(true);
+    expect(view.result.current.providerSpaces.map((space) => space.id)).toEqual(["codex-space"]);
+    view.unmount();
+  });
+
+  it("unlocks the same chat when the runtime is enabled again", async () => {
+    mocks.disabledProviderId = "claude_code";
+    mocks.archivedSpaceId = "codex-space";
+    mocks.checkCanResume.mockResolvedValue(true);
+    const view = workspacePage("claude_code", "workspaces", {}, run.id);
+    await waitFor(() => expect(view.result.current.composerRun?.id).toBe(run.id));
+    expect(view.result.current.providerInactive).toBe(true);
+    expect(view.result.current.providerSpaces).toEqual([]);
+    await act(async () => view.result.current.handleHandoff("codex-space"));
+    expect(mocks.handoffInPlace).not.toHaveBeenCalled();
+    mocks.disabledProviderId = "";
+    view.rerender();
+    await waitFor(() => expect(view.result.current.canResume).toBe(true));
+    expect(view.result.current.providerInactive).toBe(false);
+    expect(view.result.current.composerRun?.id).toBe(run.id);
+    view.unmount();
+  });
+
+  it("moves an unsent prompt and its attachments when choosing a provider, keeping separate model choices", async () => {
+    conversations();
+    const view = workspacePage();
+    await waitFor(() => expect(view.result.current.activeTab).toBe("recent-chat"));
+    act(() => view.result.current.handleNewRun());
+    const file = { kind: "file", type: "file", name: "demo.ts", fullPath: "/repo/demo.ts" } as const;
+    const original = view.result.current.ownerKey;
+    act(() => {
+      view.store.dispatch(addContextItem(file));
+      view.result.current.setGoal("Review this change");
+      void view.result.current.handleModelChange("sonnet");
+    });
+    act(() => view.result.current.handleDraftSpaceChange("codex-space"));
+    expect(view.result.current.contextParts).toMatchObject({ providerId: "codex", spaceId: "codex-space" });
+    expect(mocks.moveUploads).toHaveBeenCalledWith(original, view.result.current.ownerKey, { merge: true });
+    expect(view.result.current.goal).toBe("Review this change");
+    expect(view.result.current.contextItems).toEqual([file]);
+    expect(view.result.current.selectedModel).toBe("codex-default");
+    act(() => { void view.result.current.handleModelChange("gpt"); });
+    act(() => view.result.current.handleDraftSpaceChange("claude-space"));
+    expect(view.result.current.selectedModel).toBe("sonnet");
+    act(() => view.result.current.handleDraftSpaceChange("codex-space"));
+    expect(view.result.current.selectedModel).toBe("gpt");
+    expect(view.result.current.contextItems).toEqual([file]);
+    await act(async () => { await view.result.current.handleExecute(); });
+    expect(mocks.executeRun.mock.calls[0].slice(0, 4)).toEqual(["Review this change", "ws-1", "codex", "gpt"]);
+    view.unmount();
+  });
 
   it("keeps all conversation tabs in the default view", async () => {
     conversations();
@@ -894,6 +1172,9 @@ describe("new conversation context", () => {
     const previousOwner = page.result.current.ownerKey;
     const destination = { ...page.result.current.contextParts, workspaceId: "ws-2" };
     act(() => {
+      page.store.dispatch(rememberSentModel({ backendId: null, providerId: "claude_code", spaceId: "claude-space",
+        settings: { model: "haiku", config: {} }, order: 1 }));
+      void page.result.current.handleModelChange("astra");
       page.result.current.setGoal("Fix the settings panel");
       page.store.dispatch(activateWorkspaceView({ key: workspaceViewKey(destination), workspaceId: "ws-2", providerId: "codex" }));
       page.store.dispatch(setActiveTab("saved-run"));
@@ -904,10 +1185,11 @@ describe("new conversation context", () => {
     expect(page.result.current.pathname).toBe("/code/ws-2");
     expect(page.result.current.showNewRunTab).toBe(true);
     expect(page.result.current.goal).toBe("Fix the settings panel");
+    expect(page.result.current.selectedModel).toBe("astra");
     expect(page.result.current.ownerKey).toBe(composerOwnerKey(destination, null));
     expect(mocks.moveUploads).toHaveBeenCalledWith(previousOwner, page.result.current.ownerKey);
     await act(async () => { await page.result.current.handleExecute(); });
-    expect(mocks.executeRun.mock.calls[0][1]).toBe("ws-2");
+    expect(mocks.executeRun.mock.calls[0].slice(1, 4)).toEqual(["ws-2", "codex", "astra"]);
   });
 });
 
@@ -1060,7 +1342,7 @@ describe("workspace conversations across renderers", () => {
     page.unmount();
   });
 
-  it("keeps a newer tab's permission and model after an older continuation finishes", async () => {
+  it("keeps newer permissions while using the model actually sent for New Run", async () => {
     mocks.mode = "developer"; mocks.workspaceId = "ws-1";
     const settingsA = { model: "model-a", config: { sandboxMode: "danger-full-access", modelReasoningEffort: "high" } };
     const settingsB = { model: "model-b", config: { sandboxMode: "read-only", modelReasoningEffort: "low" } };
@@ -1085,7 +1367,7 @@ describe("workspace conversations across renderers", () => {
       .toMatchObject({ model: "model-b", config: { sandboxMode: "read-only", serviceTier: "fast" } });
     act(() => page.store.dispatch(openNewRunTab()));
     expect(page.result.current.conversationSettings)
-      .toMatchObject({ model: "model-b", config: { sandboxMode: "read-only", serviceTier: "fast" } });
+      .toMatchObject({ model: "model-a", config: { modelReasoningEffort: "high", sandboxMode: "read-only", serviceTier: "fast" } });
     page.unmount();
   });
 
@@ -1276,18 +1558,18 @@ describe("useWorkspacePage after a space switch", () => {
       },
     });
     store.dispatch(activateWorkspaceView({
-      key: claudeView,
+      key: workView,
       workspaceId: null,
       providerId: "claude_code",
     }));
     store.dispatch(setActiveTab(run.id));
     store.dispatch(activateWorkspaceView({
-      key: codexView,
+      key: workView,
       workspaceId: null,
       providerId: "codex",
     }));
     store.dispatch(activateWorkspaceView({
-      key: claudeView,
+      key: workView,
       workspaceId: null,
       providerId: "claude_code",
     }));

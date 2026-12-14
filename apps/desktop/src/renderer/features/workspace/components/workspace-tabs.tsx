@@ -1,5 +1,5 @@
-import { Plus, Note, Picture, Review, Page, PinFilled } from "@/components/ui/icons";
-import { RunTab, getTabTitle } from "./run-tab";
+import { Plus, Note, Picture, Review, Page } from "@/components/ui/icons";
+import { RunTab, TabIcon, getTabTitle } from "./run-tab";
 import { EditorTab } from "./editor-tab";
 import { IssueTab } from "./issue-tab";
 import { SignalTab } from "./signal-tab";
@@ -10,7 +10,7 @@ import type { IssueWithEntity, SignalWithEntity } from "@/lib/redux/api";
 import type { ReviewTab as ReviewTabType } from "@/lib/redux/slices/workspaceSlice";
 import { Button, TabStrip } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import { getProviderVariant, type ProviderVariant } from "@/lib/provider-variants";
+import { getProviderVariant, getProviderVariantById, type ProviderVariant } from "@/lib/provider-variants";
 import { useIsMobile } from "@/lib/platform";
 import { ProviderIcon } from "./provider-icon";
 import { MobileTabSwitcher, type MobileTab } from "./mobile-tab-switcher";
@@ -91,7 +91,7 @@ export function WorkspaceTabs({
   const conversationTab = !showConversationTabs && <ConversationTab key="conversation"
     title={conversation ? getTabTitle(conversation) : "New run"}
     run={conversation}
-    variant={variant ?? "codex"}
+    variant={(conversation && getProviderVariantById(conversation.providerId ?? "")?.variant) ?? variant ?? "codex"}
     isActive={conversation ? activeTab === conversation.id : activeTab === "new-run"}
     isFirst={!hasWorkspaceTabs}
     onSelect={() => conversation ? onSelectRunTab(conversation.id) : onSelectNewRunTab?.()}
@@ -156,10 +156,11 @@ export function WorkspaceTabs({
     const mobileRuns = showConversationTabs ? runs : conversation ? [conversation] : [];
     mobileRuns.forEach((r) => {
       const isPinned = showConversationTabs && r.pinnedAt != null;
+      const descriptor = getProviderVariantById(r.providerId ?? "") ?? getProviderVariant(variant ?? "codex");
       mobileTabs.push({
         id: r.id,
         label: getTabTitle(r),
-        icon: isPinned ? <PinFilled className="size-4" /> : providerIcon,
+        icon: <TabIcon run={r} variant={descriptor.variant} pinned={isPinned} />,
         group: "Runs",
         onSelect: () => onSelectRunTab(r.id),
         isPinned,
@@ -190,7 +191,7 @@ export function WorkspaceTabs({
   const unpinnedRuns = visibleRuns.filter((run) => run.pinnedAt == null);
   const hasLeadingPins = pinnedRuns.length > 0;
   const renderRunTab = (run: Run, isFirst: boolean) => (
-    <RunTab key={run.id} variant={variant} run={run} isActive={run.id === activeTab} isFirst={isFirst}
+    <RunTab key={run.id} variant={getProviderVariantById(run.providerId ?? "")?.variant ?? variant} run={run} isActive={run.id === activeTab} isFirst={isFirst}
       onClick={() => onSelectRunTab(run.id)} onClose={() => onCloseTab(run.id)}
       onTogglePin={onToggleRunPin && !run.isReplica ? () => onToggleRunPin(run) : undefined}
       onArchive={onArchiveRun ? () => onArchiveRun(run.id) : undefined}

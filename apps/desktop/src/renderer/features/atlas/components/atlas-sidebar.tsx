@@ -10,7 +10,6 @@ import {
   Picture,
 } from "@/components/ui/icons";
 import { Bookmark, Layers } from "@/components/ui/icons/space";
-import { useSpaceProviderVariant } from "@/hooks/use-space-provider-variant";
 import { ProjectIcon } from "@/components/layout/sidebar/project-icon";
 import { SidebarGroupSection } from "@/components/layout/sidebar/sidebar-group-section";
 import { SidebarTopRows } from "@/components/layout/sidebar/sidebar-top-rows";
@@ -42,7 +41,6 @@ const itemClass = (active: boolean) =>
   }`;
 
 export function AtlasSidebar() {
-  const provider = useSpaceProviderVariant();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [params] = useSearchParams();
@@ -85,7 +83,7 @@ export function AtlasSidebar() {
         <Button
           className={cn(itemClass(false), SIDEBAR_PRIMARY_ACTION_CLASS)}
           aria-label="New Atlas page"
-          disabled={!account || creating.isLoading || !provider.supportsAtlas}
+          disabled={!account || creating.isLoading}
           onClick={() => void newPage()}
         >
           <New className="size-3.5 shrink-0" />

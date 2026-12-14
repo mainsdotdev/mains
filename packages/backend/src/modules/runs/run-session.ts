@@ -506,7 +506,7 @@ export function createRunSession(ctx: RunSessionContext): RunSession {
       | string
       | undefined;
     if (threadTitle) {
-      await runsRepo.updateRun(runId, { title: threadTitle });
+      await runsRepo.updateRun(runId, { title: threadTitle }, { generatedTitle: true });
     }
   }
 

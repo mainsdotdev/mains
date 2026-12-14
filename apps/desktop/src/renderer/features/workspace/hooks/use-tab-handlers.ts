@@ -35,7 +35,6 @@ interface UseTabHandlersParams {
   selectTab: (runId: string) => void;
   setActiveRunId: (id: string | null) => void;
   forkRun: (sourceRunId: string, target?: ForkTarget) => Promise<string | null>;
-  setGoal: (goal: string) => void;
   setRuns: React.Dispatch<React.SetStateAction<any[]>>;
 }
 
@@ -47,7 +46,6 @@ export function useTabHandlers({
   selectTab,
   setActiveRunId,
   forkRun,
-  setGoal,
   setRuns,
 }: UseTabHandlersParams) {
   const dispatch = useAppDispatch();
@@ -110,9 +108,8 @@ export function useTabHandlers({
 
   const handleNewRun = useCallback(() => {
     setActiveRunId(null);
-    setGoal("");
     dispatch(openNewRunTab());
-  }, [setActiveRunId, setGoal, dispatch]);
+  }, [setActiveRunId, dispatch]);
 
   const handleSelectNewRunTab = useCallback(() => {
     dispatch(setActiveTab("new-run"));

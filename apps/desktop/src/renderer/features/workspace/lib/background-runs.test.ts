@@ -81,9 +81,7 @@ describe("selectBackgroundRuns", () => {
     expect(result).toEqual([]);
   });
 
-  it("keeps a same-workspace run driven by another provider", () => {
-    // The page shows one agent's runs at a time, so the Codex run has no tab
-    // while the Claude space renders the same workspace.
+  it("recognizes a same-workspace tab driven by another provider", () => {
     const result = selectBackgroundRuns({
       activeRuns: [makeRun({ id: "r1", providerId: "codex" })],
       visibleWorkspaceId: "ws1",
@@ -92,7 +90,7 @@ describe("selectBackgroundRuns", () => {
       visibleRunId: null,
     });
 
-    expect(result.map((run) => run.id)).toEqual(["r1"]);
+    expect(result).toEqual([]);
   });
 
   it("keeps runs from other workspaces", () => {

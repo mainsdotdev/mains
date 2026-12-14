@@ -15,7 +15,10 @@ import { WorkspaceEvents } from "./workspace-events";
 const settings = vi.hoisted(() => ({ showToolCalls: true, showTurnChanges: false }));
 const jumpToRun = vi.hoisted(() => vi.fn());
 vi.mock("../hooks/use-jump-to-run", () => ({ useJumpToRun: () => jumpToRun }));
-vi.mock("./tools/info-group", () => ({ InfoGroup: ({ group }: { group: { events: RunEvent[] } }) => group.events.map((event) => <p key={event.id}>{event.content}</p>) }));
+vi.mock("./tools/info-group", () => ({
+  InfoGroup: ({ group, providerId }: { group: { events: RunEvent[] }; providerId?: string }) =>
+    group.events.map((event) => <p key={event.id} data-provider={providerId}>{event.content}</p>),
+}));
 vi.mock("./editor-content", () => ({ EditorContent: () => null }));
 vi.mock("./issue-tab-content", () => ({ IssueTabContent: () => null }));
 vi.mock("./signal-tab-content", () => ({ SignalTabContent: () => null }));
@@ -142,6 +145,43 @@ it("anchors Claude's stored suggestion after the reply until the next user messa
   view.rerender(<WorkspaceEvents {...eventProps} currentEvents={[...eventProps.currentEvents, nextPrompt]}
     onSuggestionSelect={onSuggestionSelect} onFollowUpAnchorChange={onFollowUpAnchorChange} />);
   expect(onFollowUpAnchorChange).toHaveBeenLastCalledWith(null);
+});
+
+it("shows the provider icons and direction only for a recorded in-place handoff", () => {
+  const turns = [1, 2].map(id => ({ id, runId: run.id, turnIndex: id - 1, promptContent: "Q", responseContent: "A",
+    startedAt: id * 1000, endedAt: id * 1000, elapsedMs: 0, status: "completed" as const, createdAt: id * 1000,
+    inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null, costMicros: null, modelUsage: null,
+    model: id === 1 ? "gpt-6.1-terra" : "claude-sonnet-5-5", metadata: id === 1 ? { handoffProviderId: "codex" } : null }));
+  const currentEvents = turns.flatMap(({ id }) => [
+    { ...prompt, id: `q${id}`, content: `Prompt ${id}`, metadata: { kind: "user-prompt", turnId: id } },
+    { ...prompt, id: `a${id}`, content: `Answer ${id}`, metadata: { kind: "report", turnId: id, messagePhase: "final_answer" } },
+  ]);
+  const base = { ...props, runs: [{ ...run, providerId: "claude_code" }], variant: "claude" as const, currentEvents };
+  const view = render(<WorkspaceEvents {...base} turns={turns} />);
+  expect(view.getByText("Prompt 1").dataset.provider).toBe("codex");
+  expect(view.getByText("Prompt 2").dataset.provider).toBe("claude_code");
+  const note = view.getByRole("note", { name: "Context handoff from Codex (6.1 Terra) to Claude (Sonnet 5.5)" });
+  expect(note.textContent).toContain("Context handoff");
+  expect(note.textContent).toMatch(/6\.1 Terra.*→.*Sonnet 5\.5/);
+  expect(note.querySelectorAll(".border-dashed")).toHaveLength(2);
+  expect(view.getByTitle("Codex (6.1 Terra)").querySelector("svg")).toBeTruthy();
+  expect(view.getByTitle("Claude (Sonnet 5.5)").querySelector("svg.text-claude")).toBeTruthy();
+  expect(view.getByText("Sonnet 5.5").closest(".text-claude")).toBeNull();
+  expect(view.queryByText(/Model changed from/)).toBeNull();
+
+  // A switch updates the run before the history refresh stamps the old turns.
+  const switched = { ...props, runs: [{ ...run, configSnapshot: { handoffPending: true } }], currentEvents };
+  view.rerender(<WorkspaceEvents {...switched} turns={turns} />);
+  expect(view.getByText("Prompt 2").dataset.provider).toBe("claude_code");
+  expect(view.getByRole("note", { name: /Context handoff from Codex .* to Claude/ })).toBeTruthy();
+  const refreshed = [turns[0], { ...turns[1], metadata: { handoffProviderId: "claude_code" } }];
+  view.rerender(<WorkspaceEvents {...switched} turns={refreshed} />);
+  expect(view.getByText("Prompt 2").dataset.provider).toBe("claude_code");
+
+  view.rerender(<WorkspaceEvents {...base} turns={turns.map(turn => ({ ...turn, metadata: null }))} />);
+  expect(view.getByText("Prompt 1").dataset.provider).toBe("claude_code");
+  expect(view.queryByText("Context handoff")).toBeNull();
+  expect(view.getByRole("note", { name: /Model changed from/ })).toBeTruthy();
 });
 
 it("labels the handoff with the source provider and opens that chat", async () => {

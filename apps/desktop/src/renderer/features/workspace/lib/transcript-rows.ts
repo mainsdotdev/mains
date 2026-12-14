@@ -9,6 +9,8 @@
 //     text accordions (plan/media stay directly reachable).
 //   • matchTurnsToGroups(groups, turns, …) → which group index each session
 //     time bar attaches to.
+//   • matchPromptTurns(groups, turns, …) → provider and change notice for
+//     each user prompt.
 //   • lastPromptSuggestionIndex(groups) → the latest follow-up that no user
 //     message has consumed.
 //
@@ -20,6 +22,7 @@
 // (and its browser-global-touching deps) into this React-free module.
 import { isPlanToolCallGroup, type EventGroup } from "./group-events";
 import { HTML_APP_ARTIFACT_SOURCE } from "@mains/contracts/html-apps";
+import { isProviderId, type ProviderId } from "@mains/contracts/provider-ids";
 import { isClaudeForkReply } from "@mains/contracts/runs";
 import { documentDeliverableKey } from "./deliverable-identity";
 import type { RunTurn } from "@/lib/redux/api";
@@ -367,39 +370,55 @@ export function lastPromptSuggestionIndex(groups: EventGroup[]): number {
 export interface ModelChangeMarker {
   fromModel: string;
   toModel: string;
+  handoff?: { fromProviderId: ProviderId; toProviderId: ProviderId };
 }
 
 /**
- * Attach adjacent turn-model changes to the user prompt that started the new
- * turn. Unknown historical models stay silent — guessing would create a false
- * change marker in older transcripts whose turn rows predate model capture.
+ * A handoff freezes the original provider on every previous turn. Only the
+ * latest session uses the run's current provider. Model names alone cannot
+ * identify a handoff because different providers can serve the same model.
  */
-export function matchModelChangesToPromptGroups(
+export function matchPromptTurns(
   groups: EventGroup[],
   turns: RunTurn[],
-): Map<number, ModelChangeMarker> {
-  const result = new Map<number, ModelChangeMarker>();
-  const promptGroupIndices = groups.reduce<number[]>((indices, group, index) => {
-    if (isTurnStartingPromptGroup(group) && !group.events[0]?.metadata?.forkHistory) indices.push(index);
-    return indices;
-  }, []);
+  currentProviderId?: string,
+) {
+  const promptProviders = new Map<number, ProviderId>();
+  const modelChanges = new Map<number, ModelChangeMarker>();
   const orderedTurns = [...turns].sort((a, b) => a.turnIndex - b.turnIndex);
-  const comparableCount = Math.min(promptGroupIndices.length, orderedTurns.length);
-
-  for (let i = 1; i < comparableCount; i++) {
-    const fromModel = orderedTurns[i - 1]?.model?.trim();
-    const toModel = orderedTurns[i]?.model?.trim();
-    if (
-      !fromModel ||
-      !toModel ||
-      fromModel.toLowerCase() === toModel.toLowerCase()
-    ) {
-      continue;
+  const indexById = new Map(orderedTurns.map((turn, index) => [turn.id, index]));
+  let turnIndex = -1;
+  groups.forEach((group, groupIndex) => {
+    const metadata = group.events[0]?.metadata;
+    if (!isUserPromptGroup(group) || metadata?.forkHistory) return;
+    const startsTurn = isTurnStartingPromptGroup(group);
+    // A page may start mid-turn. Only legacy prompts need positional matching.
+    if (typeof metadata?.turnId === "number") {
+      const index = indexById.get(metadata.turnId);
+      if (index === undefined) return;
+      turnIndex = index;
+    } else if (startsTurn || turnIndex < 0) {
+      turnIndex++;
     }
-    result.set(promptGroupIndices[i]!, { fromModel, toModel });
-  }
+    const to = orderedTurns[turnIndex];
+    if (!to) return;
+    const toProviderId = to.metadata?.handoffProviderId ?? currentProviderId;
+    if (isProviderId(toProviderId)) promptProviders.set(groupIndex, toProviderId);
 
-  return result;
+    // A steer shares its turn's bubble color without starting another handoff.
+    const from = orderedTurns[turnIndex - 1];
+    if (!startsTurn || !from || from.turnIndex + 1 !== to.turnIndex) return;
+    const fromModel = from.model?.trim() ?? "";
+    const toModel = to.model?.trim() ?? "";
+    const fromProviderId = from.metadata?.handoffProviderId;
+    if (isProviderId(fromProviderId) && isProviderId(toProviderId) && fromProviderId !== toProviderId) {
+      modelChanges.set(groupIndex, { fromModel, toModel, handoff: { fromProviderId, toProviderId } });
+    } else if (fromModel && toModel && fromModel.toLowerCase() !== toModel.toLowerCase()) {
+      modelChanges.set(groupIndex, { fromModel, toModel });
+    }
+  });
+
+  return { promptProviders, modelChanges };
 }
 
 /** Total tool_call events in grouped UI ranges (collapsed accordion preview). */

@@ -7,7 +7,7 @@ import { TabIcon } from "./run-tab";
 /** The project sidebar owns switching and creation; the header holds one tab. */
 export function ConversationTab({ title, run, variant, isActive, isFirst, onSelect, live }: {
   title: string;
-  run?: Pick<Run, "id" | "status">;
+  run?: Pick<Run, "id" | "status" | "previousProviderIds">;
   variant: ProviderVariant;
   isActive: boolean;
   isFirst?: boolean;
@@ -18,6 +18,6 @@ export function ConversationTab({ title, run, variant, isActive, isFirst, onSele
   const selected = isActive && !isExpanded;
 
   return <BaseTab isFirst={isFirst} isActive={selected} role="tab" ariaLabel={title} label={title} tooltip={title}
-      icon={<TabIcon run={run ?? { status: "succeeded" }} variant={variant} isActive={selected} live={live} />}
+      icon={<TabIcon run={run ?? { status: "succeeded" }} variant={variant} live={live} />}
       onClick={() => { onSelect(); if (isExpanded) toggleExpanded(); }} />;
 }

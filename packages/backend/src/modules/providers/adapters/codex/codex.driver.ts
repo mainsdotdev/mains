@@ -737,7 +737,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
           const runId =
             runCoordinator.findRunIdForThread(threadId);
           if (runId) {
-            runsRepo.updateRun(runId, { title: threadName }).catch((err) =>
+            runsRepo.updateRun(runId, { title: threadName }, { generatedTitle: true }).catch((err) =>
               logError("Failed to update run title:", err),
             );
           }
@@ -934,6 +934,8 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
       await server.sendRequest("thread/unarchive", { threadId });
       runCoordinator.attachThread(runId, threadId);
     },
+
+    detachSession: runCoordinator.deleteRun,
 
     async deleteSession(runId: string): Promise<void> {
       await realtime.stopRun(runId);

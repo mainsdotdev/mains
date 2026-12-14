@@ -77,6 +77,7 @@ import {
 } from "../../../shared/mode-harness";
 import {
   createWorkAdapter,
+  getWorkAdapter,
   emitUserPromptArtifact,
   type WorkRunContextItem,
   type WorkRunAdapter,
@@ -116,9 +117,9 @@ import {
 import { resolveAtlasPageContext } from "./run-atlas-page";
 import { emit } from "../../ipc-kit";
 import { runSessionRegistry } from "./run-session-registry";
-import { previewRunHandoff, startRunHandoff } from "./run-handoff";
+import { inPlaceHandoffContext, prepareInPlaceHandoff, previewRunHandoff, startRunHandoff } from "./run-handoff";
 import { formatRunLabel } from "./runs.dto";
-import type { StartRunHandoffPayload } from "@mains/contracts/run-handoff";
+import { RUN_HANDOFF_STALE, type HandoffInPlacePayload, type StartRunHandoffPayload } from "@mains/contracts/run-handoff";
 import { assertRecordAvailable, finishRecordDeletion, isRecordTransitioning, recordKey, transitionRecord } from "../../runtime/record-lifecycle";
 import { restoreRecordStorage, stageRecordStorage } from "../../runtime/record-storage";
 import { withImageContentHashes } from "./run-image-content-hashes";
@@ -614,7 +615,7 @@ async function generateRunTitle(
     title = fallbackTitle(goal);
   }
   const updated = expectedTitle === undefined
-    ? await runsRepo.updateRun(runId, { title })
+    ? await runsRepo.updateRun(runId, { title }, { generatedTitle: true })
     : runsRepo.setTitleIfUnchanged(runId, title, expectedTitle);
   if (!updated) return;
   // Titles land seconds after the run starts; the chat sidebar refreshes on
@@ -780,6 +781,57 @@ export const runsService = {
 
   startHandoff(payload: StartRunHandoffPayload) {
     return startRunHandoff(payload, (input) => this.executeRun(input, undefined, "interactive"));
+  },
+
+  async handoffInPlace(payload: HandoffInPlacePayload, hiddenProviderId?: string): Promise<RunResponse> {
+    if (typeof payload?.runId !== "string") throw new Error("Invalid handoff request.");
+    const { runId, sourceProviderId, targetSpaceId } = payload;
+    assertOwnedRecord("runs", runId);
+    assertProviderVisible(sourceProviderId, hiddenProviderId);
+    const release = claimRunResponse(runId);
+    try {
+      const { run, provider, model } = await prepareInPlaceHandoff(payload);
+      const providerId = provider.id;
+      assertProviderVisible(providerId, hiddenProviderId);
+      const controls = payload.selection?.config === undefined ? undefined
+        : validateConversationSettings(providerId, { model: model.id, config: payload.selection.config }).config;
+      const settings = resolveConversationSettings(providerId, provider.config,
+        composeConfigSnapshot(run.mode, providerId, { goalMode: false, planMode: false, ...controls }),
+        model.id, undefined, { inheritProviderPermissions: true });
+      const effortKey = providerId === PROVIDER_IDS.codex ? "modelReasoningEffort" : "effortLevel";
+      const levels = model.supportedEffortLevels ?? [];
+      if (payload.selection) {
+        const { effort, thinkingMode } = payload.selection;
+        settings.config.ultracode = effort === "ultracode";
+        settings.config[effortKey] = settings.config.ultracode ? "" : effort;
+        settings.config.thinkingMode = thinkingMode;
+      } else if (!levels.some((level) => level === settings.config[effortKey])) {
+        settings.config[effortKey] = levels.find((level) => level === "medium") ?? levels[0] ?? "";
+        settings.config.thinkingMode = !!settings.config[effortKey];
+      }
+      // Carry only conversation-level references. The new provider gets its
+      // own permissions, output style and model, subject to the same mode.
+      const previous = run.configSnapshot;
+      const supportsFolders = providerId === PROVIDER_IDS.claude || providerId === PROVIDER_IDS.codex;
+      const configSnapshot = normalizeAdditionalDirectories(composeConfigSnapshot(run.mode, providerId, {
+        ...(previous?.providerHandoff ? { providerHandoff: previous.providerHandoff } : {}),
+        ...(previous?.atlasPageId ? { atlasPageId: previous.atlasPageId } : {}),
+        ...(supportsFolders && previous?.additionalDirectories ? { additionalDirectories: previous.additionalDirectories } : {}),
+        ...(providerId === PROVIDER_IDS.claude && typeof provider.config?.outputStyle === "string"
+          ? { outputStyle: provider.config.outputStyle } : {}),
+        ...settings.config, conversationSettings: settings, handoffPending: true,
+      }), providerId);
+      if (!configSnapshot) throw new Error("Missing handoff settings.");
+      const updated = runsRepo.handoffInPlace(run, { providerId, spaceId: targetSpaceId, model: model.id, configSnapshot }, hiddenProviderId);
+      if (!updated) throw new Error(RUN_HANDOFF_STALE);
+      getWorkAdapter(sourceProviderId)?.detachSession?.(runId);
+      emit(CHANNELS.runs.updated, { runId, ts: Date.now() });
+      // Open transcripts also need the provider stamped on previous turns.
+      emit(CHANNELS.runs.eventPersisted, { runId, ts: Date.now() });
+      return updated;
+    } finally {
+      release();
+    }
   },
 
   async createRealtimeConversation(
@@ -1563,11 +1615,12 @@ export const runsService = {
     });
   },
 
-  /** Newest-touched runs in one account/provider/mode experience. */
+  /** Newest-touched runs for one account and mode. */
   async listRecentRuns(
     options: RunExperienceOptions,
+    hiddenProviderId?: string,
   ): Promise<RecentRunResponse[]> {
-    return runsRepo.findRecentRunsByExperience(options);
+    return runsRepo.findRecentRunsByExperience(options, hiddenProviderId);
   },
 
   async listPinnedChats(): Promise<RunResponse[]> {
@@ -1575,7 +1628,7 @@ export const runsService = {
   },
 
   async getRunById(id: string, hiddenProviderId?: string): Promise<RunResponse | null> {
-    const run = await runsRepo.findRunById(id);
+    const run = await runsRepo.findRunById(id, hiddenProviderId);
     return run?.providerId === hiddenProviderId ? null : run;
   },
 
@@ -2872,8 +2925,10 @@ export const runsService = {
           throw new Error("Provider does not support session resumption");
         }
         const appEdit = await readHtmlAppEdit(run);
-        const startAppEdit = !!appEdit && !run.sessionId;
-        if (!startAppEdit && adapter.canResumeSession) {
+        const startHandoff = !run.sessionId && run.configSnapshot?.handoffPending === true;
+        const startSession = startHandoff || (!!appEdit && !run.sessionId);
+        const handoffContext = startHandoff ? await inPlaceHandoffContext(run, workspace) : undefined;
+        if (!startSession && adapter.canResumeSession) {
           const canResume = await adapter.canResumeSession(runId);
           if (!canResume) {
             throw new Error("Session cannot be resumed (not found or expired)");
@@ -2945,7 +3000,7 @@ export const runsService = {
           runId,
           {
             status: "running",
-            ...(!run.goal && (startAppEdit || hasForkHistory) ? { goal: message } : {}),
+            ...(!run.goal && (startSession || hasForkHistory) ? { goal: message } : {}),
             startedAt: new Date(),
             endedAt: null,
             lastError: null,
@@ -2981,6 +3036,8 @@ export const runsService = {
           if (!fresh) throw new Error("Run workspace no longer exists");
           assertWorkspaceCanExecute(fresh);
         }
+
+        if (handoffContext) additionalContext = [handoffContext, ...(additionalContext ?? [])];
 
         // Complete every awaited preparation before registering the native
         // session; Stop/dismiss must still be able to retire this decision.
@@ -3037,12 +3094,12 @@ export const runsService = {
           acceptInput = resolve;
         });
         const waitForInput =
-          !startAppEdit && !!payload.clientUserMessageId &&
+          !startSession && !!payload.clientUserMessageId &&
           supportsProviderSteering(run.providerId);
         const onEvent = (event: WorkRunEvent) => waitForInput
           ? session.project(event)
           : session.project(event).catch((err) => console.error(`[RunsService] project failed for ${runId}:`, err));
-        const runPromise = startAppEdit
+        const runPromise = startSession
           ? adapter.startRun({ ...request, goal: message }, onEvent)
           : adapter.continueRun({
               ...request,
@@ -3546,7 +3603,9 @@ export const runsService = {
 
     const provider = await providersService.getById(run.providerId);
     if (!provider) return false;
-    if (!run.sessionId && await readHtmlAppEdit(run)) return provider.isEnabled && !run.isArchived;
+    if (!run.sessionId && (run.configSnapshot?.handoffPending === true || await readHtmlAppEdit(run))) {
+      return provider.isEnabled && !run.isArchived;
+    }
 
     const adapter = createWorkAdapter(provider);
     if (!adapter.canResumeSession) return false;

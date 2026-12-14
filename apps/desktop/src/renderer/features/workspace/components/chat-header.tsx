@@ -1,5 +1,5 @@
-import { cn } from "@/lib/cn";
-import { getProviderVariant, type ProviderVariant } from "@/lib/provider-variants";
+import { getProviderVariant, getProviderVariantById, type ProviderVariant } from "@/lib/provider-variants";
+import { RunProviderIcons } from "./run-provider-icons";
 import { chatLabel } from "@/components/layout/sidebar/chat-item";
 import { useGetRunByIdQuery } from "@/lib/redux/api";
 import { useBrowserPanel } from "@/hooks/use-browser-panel";
@@ -10,7 +10,7 @@ import { TabStrip } from "@/components/ui";
 export function ChatHeader({ runId, variant, fallbackRun }: {
   runId: string;
   variant: ProviderVariant;
-  fallbackRun?: { id: string; title?: string | null; goal: string | null };
+  fallbackRun?: { id: string; title?: string | null; goal: string | null; providerId?: string; previousProviderIds?: string[] };
 }) {
   // currentData clears on a chat switch and follows title updates from either
   // the generated title or the chat's Rename action.
@@ -20,8 +20,7 @@ export function ChatHeader({ runId, variant, fallbackRun }: {
   const run = currentData ?? (fallbackRun?.id === runId ? fallbackRun : undefined);
   const title = run ? chatLabel({ title: run.title ?? null, goal: run.goal }) : "";
   const { isOpen: browserOpen, isExpanded, toggleExpanded } = useBrowserPanel();
-  const { icon, accentIcon, accentClassName } = getProviderVariant(variant);
-  const Icon = accentIcon ?? icon;
+  const provider = getProviderVariantById(run?.providerId ?? "") ?? getProviderVariant(variant);
 
   return (
     <TabStrip
@@ -36,7 +35,7 @@ export function ChatHeader({ runId, variant, fallbackRun }: {
         role="tab"
         ariaLabel={title || "Untitled chat"}
         onClick={() => { if (isExpanded) toggleExpanded(); }}
-        icon={<Icon className={cn("size-4", accentClassName)} />}
+        icon={<RunProviderIcons provider={provider} previousProviderIds={run?.previousProviderIds} />}
         label={title}
         tooltip={title}
         trailingAction={<ChatActionsMenu key={runId} aboveBrowser={browserOpen} />}

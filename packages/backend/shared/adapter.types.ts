@@ -734,6 +734,8 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
 
   /** Restore a previously archived provider session. */
   unarchiveSession?(runId: string): Promise<void>;
+  /** Forget the local binding on handoff without deleting the native transcript. */
+  detachSession?(runId: string): void;
 
   /**
    * Delete a persisted session permanently.
@@ -1053,6 +1055,8 @@ export interface ProviderDriver extends RealtimeAdapterControls {
   canResumeSession?(runId: string): Promise<boolean>;
   archiveSession?(runId: string): Promise<void>;
   unarchiveSession?(runId: string): Promise<void>;
+  /** Forget the local binding on handoff without deleting the native transcript. */
+  detachSession?(runId: string): void;
   deleteSession?(runId: string): Promise<void>;
   listModels?(): Promise<ModelInfo[]>;
   listCommands?(workspacePath?: string): Promise<CommandInfo[]>;

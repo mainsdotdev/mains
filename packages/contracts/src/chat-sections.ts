@@ -28,7 +28,7 @@ export interface ChatSectionCursor {
 }
 
 export interface ChatSectionChatsQuery extends ChatSectionIdentity {
-  providerId: string;
+  providerId?: string;
   search?: string;
   /** Workspaces that matched project, path or branch text in the sidebar. */
   matchingWorkspaceIds?: string[];

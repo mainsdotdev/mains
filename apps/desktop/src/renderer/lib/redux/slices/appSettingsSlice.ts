@@ -140,7 +140,8 @@ export interface AppSettingsState {
   workspaceListGrouping: WorkspaceGrouping;
   /** Optional project/chat sidebar; workspace navigation remains the default. */
   developerSidebarView: DeveloperSidebarView;
-  preferredSpaceModes: Record<string, ModeId>;
+  /** The Home mode is local to a backend and independent of the current agent. */
+  activeModeByBackend: Record<string, ModeId>;
   /** Which origins the sidebar workspace list includes. */
   workspaceListSources: WorkspaceListSources;
   /** Which origins the chat sidebar includes. Independent of the workspace list. */
@@ -187,7 +188,7 @@ const initialState: AppSettingsState = {
   bottomTerminalOpen: false,
   workspaceListGrouping: "project",
   developerSidebarView: "workspaces",
-  preferredSpaceModes: {},
+  activeModeByBackend: {},
   workspaceListSources: DEFAULT_WORKSPACE_LIST_SOURCES,
   chatListSources: DEFAULT_WORKSPACE_LIST_SOURCES,
   workspaceGroupExpanded: {},
@@ -200,8 +201,8 @@ const appSettingsSlice = createSlice({
   name: "appSettings",
   initialState,
   reducers: {
-    setPreferredSpaceMode: (state, action: PayloadAction<{ key: string; mode: ModeId }>) => {
-      state.preferredSpaceModes[action.payload.key] = action.payload.mode;
+    setActiveMode: (state, { payload }: PayloadAction<{ backendId: string | null; mode: ModeId }>) => {
+      state.activeModeByBackend[payload.backendId ?? "local"] = payload.mode;
     },
     setDeveloperSidebarView: (state, action: PayloadAction<DeveloperSidebarView>) => {
       state.developerSidebarView = action.payload;
@@ -481,7 +482,7 @@ const appSettingsSlice = createSlice({
 });
 
 export const {
-  setPreferredSpaceMode,
+  setActiveMode,
   setDeveloperSidebarView,
   setRightPaneContextKey,
   transferRightPaneContext,

@@ -1,19 +1,18 @@
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  useSetActiveSpaceMutation,
   useGetAccountQuery,
   useCreateCollectionMutation,
 } from "@/lib/redux/api";
 import { toast } from "@/components/ui";
 import { useWorkspaceIntake } from "./use-workspace-intake";
-import { useActiveSpace } from "@/hooks/use-active-space";
+import { useActiveSpace, useRememberMode } from "@/hooks/use-active-space";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import {
   openNewRunTab,
   setSelectedCollectionId,
 } from "@/lib/redux/slices/workspaceSlice";
-import { getSpaceDefaultRoute, WORKSPACE_BASE_PATH } from "@/lib/route-utils";
+import { WORKSPACE_BASE_PATH } from "@/lib/route-utils";
 
 export type { PendingWorkspaceClone } from "./use-workspace-intake";
 
@@ -37,12 +36,12 @@ function getErrorMessage(error: unknown, fallback: string): string {
 export function useSidebarActions() {
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
-  const { spaces, activeSpace } = useActiveSpace();
+  const { activeSpace } = useActiveSpace();
+  const rememberMode = useRememberMode();
   const { data: account } = useGetAccountQuery();
   const accountId = account?.id || "default";
   const backendId = useAppSelector((state) => state.backends.activeBackendId ?? "local");
 
-  const [setActiveSpace] = useSetActiveSpaceMutation();
   const [createCollection] = useCreateCollectionMutation();
 
   const [addProjectDialog, setAddProjectDialog] = useState<{
@@ -53,25 +52,6 @@ export function useSidebarActions() {
   const [isCreateCollectionModalOpen, setIsCreateCollectionModalOpen] =
     useState(false);
   const [isCreatingCollection, setIsCreatingCollection] = useState(false);
-
-  const handleSpaceChange = async (spaceId: string) => {
-    try {
-      const selectedSpace = spaces.find((s) => s.id === spaceId);
-      const defaultRoute = selectedSpace
-        ? getSpaceDefaultRoute(selectedSpace)
-        : "/";
-
-      // Navigate BEFORE the mutation: the provider follows the active space,
-      // so any /code/:workspaceId param must be gone before the new space's
-      // provider can render against it (an interim render with the old param
-      // would stamp that workspace into the new provider's persisted state).
-      navigate(defaultRoute, { replace: true });
-      await setActiveSpace(spaceId || null).unwrap();
-    } catch (error) {
-      console.error("Error changing space:", error);
-      toast.error("Failed to change space");
-    }
-  };
 
   const goToWorkspace = (workspaceId: string) => {
     navigate(`${WORKSPACE_BASE_PATH}/${workspaceId}`);
@@ -90,6 +70,7 @@ export function useSidebarActions() {
 
   /** Top-level New is standalone; a Collection row's + supplies its id. */
   const handleNewChat = (collectionId?: string) => {
+    if (activeSpace) rememberMode(activeSpace.mode);
     dispatch(setSelectedCollectionId(collectionId ?? null));
     navigate(WORKSPACE_BASE_PATH);
     dispatch(openNewRunTab());
@@ -158,7 +139,6 @@ export function useSidebarActions() {
   };
 
   return {
-    handleSpaceChange,
     handleOpenAddProjectModal,
     handleAddProjectViewChange,
     handleCloseAddProjectModal,

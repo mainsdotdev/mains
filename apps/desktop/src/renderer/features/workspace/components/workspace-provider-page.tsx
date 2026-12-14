@@ -9,7 +9,9 @@ import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom"
 import { assistantHref } from "@/features/assistants/lib/assistant-navigation";
 import { atlasPageHref } from "@mains/contracts/atlas";
 import { isElectron } from "@/lib/platform";
-import { getProviderVariant } from "@/lib/provider-variants";
+import ComposerProviderList from "./composer-provider-list";
+import { supportsHandoff, type ComposerHandoff } from "../lib/run-handoff";
+import { getProviderVariant, getProviderVariantById } from "@/lib/provider-variants";
 import type { ProviderVariant } from "@/lib/provider-variants";
 import type { RefObject } from "react";
 import {
@@ -42,7 +44,8 @@ import {
   useGetWorkspaceQuery,
 } from "@/lib/redux/api";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
-import { setContextItemsForKey } from "@/lib/redux/slices/workspaceSlice";
+import { rememberSentModel, setContextItemsForKey } from "@/lib/redux/slices/workspaceSlice";
+import { messageSubmissionOrder } from "../lib/composer-message";
 import { withoutSubmittedContext } from "../lib/composer-context";
 import { transferRightPaneContext } from "@/lib/redux/slices/appSettingsSlice";
 import type { ContextItem } from "@/features/workspace/lib/composer-context";
@@ -97,9 +100,8 @@ interface WorkspaceProviderPageProps {
 export function WorkspaceProviderPage(props: WorkspaceProviderPageProps) {
   const { runId } = useParams<{ runId?: string }>();
   const { mode, showTabs } = useModeConfig();
-  const { activeSpaceId } = useActiveSpace();
   const selectedBackend = useAppSelector((state) => state.backends.activeBackendId ?? "local");
-  const chatViewKey = workspaceViewKey({ backendId: selectedBackend, spaceId: activeSpaceId, providerId: props.providerId, mode });
+  const chatViewKey = workspaceViewKey({ backendId: selectedBackend, mode });
   const savedTab = useAppSelector(({ workspace }) => workspace.workspaceViewKey === chatViewKey
     ? workspace.activeTab
     : workspace.workspaceViews[chatViewKey]?.activeTab);
@@ -107,15 +109,15 @@ export function WorkspaceProviderPage(props: WorkspaceProviderPageProps) {
   const requested = runId ?? (!showTabs && savedTab && isRunTab(savedTab) ? savedTab : undefined);
   const { currentData: run, error } = useGetRunByIdQuery(requested ?? "", { skip: !requested });
   const historyOnly = props.providerId === LEGACY_COPILOT_PROVIDER_ID;
-  const showReadOnlyRun = !!run && (run.isReplica || historyOnly) &&
-    run.mode === mode && run.providerId === props.providerId;
+  const showReadOnlyRun = !!run && (run.isReplica || run.providerId === LEGACY_COPILOT_PROVIDER_ID) && run.mode === mode;
   const { currentData: ownerWorkspace } = useGetWorkspaceQuery(run?.workspaceId ?? "", { skip: !showReadOnlyRun || !run?.workspaceId });
   if (run?.assistantId && !run.isReplica) return <Navigate to={assistantHref(run.assistantId, run.id)} replace />;
   if (runId && run && (run.isReplica || run.providerId === LEGACY_COPILOT_PROVIDER_ID) && !showReadOnlyRun) return <Navigate to={WORKSPACE_BASE_PATH} replace />;
   if (historyOnly || showReadOnlyRun || (!requested && mode === "developer" && currentWorkspace?.isReplica)) {
     const workspace = run?.workspaceId ? ownerWorkspace ?? (currentWorkspace?.id === run.workspaceId ? currentWorkspace : null) : currentWorkspace ?? null;
     return <Suspense fallback={<div className="p-6 text-xs text-primary-500">Loading conversation…</div>}><ReplicaWorkspaceView key={`${selectedBackend}/${workspace?.id ?? run?.id}`} initialRun={showReadOnlyRun ? run : null} workspace={workspace}
-      mode={mode} providerId={props.providerId} variant={props.variant} /></Suspense>;
+      mode={mode} providerId={showReadOnlyRun ? run.providerId : props.providerId}
+      variant={showReadOnlyRun ? getProviderVariantById(run.providerId)?.variant ?? props.variant : props.variant} /></Suspense>;
   }
   // Ownership must resolve before mounting any composer/provider controller.
   if ((requested && run === undefined && !error) || (!requested && mode === "developer" && workspaceLoading)) return <div className="flex h-full items-center justify-center"><span className="text-xs text-primary-500">Loading conversation…</span></div>;
@@ -131,14 +133,18 @@ function WorkspaceTerminalDock({ workspace }: {
 }
 
 function InteractiveWorkspaceProviderPage({
-  providerId,
-  variant,
+  providerId: pageProviderId,
+  variant: pageVariant,
   browserChatOnly = false,
 }: WorkspaceProviderPageProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
   const backendId = useAppSelector((state) => state.backends.activeBackendId);
+  const browserPanel = useBrowserPanel();
+  const ws = useWorkspacePage(pageProviderId, browserChatOnly, browserPanel.providerSpaceIds);
+  const providerId = ws.contextParts.providerId ?? pageProviderId;
+  const variant = providerId === pageProviderId ? pageVariant : getProviderVariantById(providerId)?.variant ?? pageVariant;
   // Per-variant page behavior comes straight from the descriptor table —
   // no props to forget or default divergently. Per-mode shape comes from its
   // sibling table the same way.
@@ -172,7 +178,6 @@ function InteractiveWorkspaceProviderPage({
     selectedCollectionId,
     selectedCollection,
   );
-  const ws = useWorkspacePage(providerId, browserChatOnly);
   const { toggleChatPin } = useChatActions();
   const changeConversationSettings = ws.setConversationSettings;
   const mcpPanel = useMcpAppPanel();
@@ -180,13 +185,12 @@ function InteractiveWorkspaceProviderPage({
   useMcpAppConversation(ws);
   const { activeSpace } = useActiveSpace();
   const [abortRun] = useAbortRunMutation();
-  const { data: providerData } = useGetProviderByIdQuery(providerId);
+  const { currentData: providerData } = useGetProviderByIdQuery(providerId);
   useEffect(() => {
     if (browserChatOnly && providerData) {
       void window.api.browserChat.postAction({ type: "providerChanged", providerId });
     }
   }, [browserChatOnly, providerData, providerId]);
-  const browserPanel = useBrowserPanel();
   const openHtmlAppPreview = browserPanel.openHtmlAppPreview;
   const reviewActive = ws.activeTab === "review" && !!ws.currentWorkspace && modeConfig.showChangesTab;
   const reviewVisible = reviewActive && !browserPanel.isExpanded && !mcpPanel?.isExpanded;
@@ -229,6 +233,8 @@ function InteractiveWorkspaceProviderPage({
     contextItems: chatContextItems,
     setGoal: setChatDraft,
     handleModelChange: changeChatModel,
+    handleDraftSpaceChange: changeDraftSpace,
+    handleHandoff: changeRunProvider,
     handleSelectRunTab: selectChatRunTab,
     handleExecute: executeChat,
     setUploadedFiles: setChatUploads,
@@ -259,6 +265,7 @@ function InteractiveWorkspaceProviderPage({
       route: location.pathname,
       activeTab: chatActiveTab,
       activeSpace,
+      providerSpaceIds: ws.providerSpaces?.map((space) => space.id),
       providerId,
       ownerKey: browserOwnerKey,
       mode: browserChatMode,
@@ -275,7 +282,7 @@ function InteractiveWorkspaceProviderPage({
     browserChatOnly, nativeOverlay, browserExpanded,
     browserOwnerKey, browserChatMode, location.pathname,
     chatActiveTab, chatDraft, chatSelectedModel, chatContextItems,
-    activeSpace, providerId, selectedCollectionId, composerQueue, queueSnapshot, ws.additionalDirectories, ws.conversationSettings, ws.conversationSettingsReady,
+    activeSpace, providerId, ws.providerSpaces, selectedCollectionId, composerQueue, queueSnapshot, ws.additionalDirectories, ws.conversationSettings, ws.conversationSettingsReady,
   ]);
   useBrowserChatPublisher(browserChatContext, ws.uploadedFiles);
 
@@ -320,6 +327,15 @@ function InteractiveWorkspaceProviderPage({
         case "draft":
           if (action.ownerKey === browserOwnerKey) setChatDraft(action.draft);
           break;
+        case "openProviderSettings":
+          if (action.ownerKey === browserOwnerKey) navigate(`/settings?section=${variant}`);
+          break;
+        case "composerSpace":
+          if (action.ownerKey === browserOwnerKey && action.providerId === providerId) {
+            if (chatComposerRunId) void changeRunProvider(action.spaceId);
+            else changeDraftSpace(action.spaceId);
+          }
+          break;
         case "model":
           if (action.providerId === providerId && (!action.ownerKey || action.ownerKey === browserOwnerKey)) void changeChatModel(action.model, action.source);
           break;
@@ -331,6 +347,15 @@ function InteractiveWorkspaceProviderPage({
           break;
         case "selectRun":
           if (action.ownerKey !== browserOwnerKey) break;
+          if (action.submitted) {
+            const { targetSpaceId, settings, order } = action.submitted;
+            const sentProvider = targetSpaceId
+              ? ws.providerSpaces.find((space) => space.id === targetSpaceId)?.providerId
+              : providerId;
+            if (sentProvider) dispatch(rememberSentModel({
+              backendId, providerId: sentProvider, spaceId: targetSpaceId ?? ws.contextParts.spaceId, settings, order,
+            }));
+          }
           dispatch(transferRightPaneContext({
             fromKey: action.ownerKey,
             toKey: runOwnerKey(store.getState().backends.activeBackendId ?? "local", action.runId),
@@ -382,7 +407,7 @@ function InteractiveWorkspaceProviderPage({
   }, [
     browserChatOnly, nativeOverlay, browserExpanded, browserChatMode,
     browserOwnerKey, setBrowserChatMode, modeConfig.showTabs,
-    navigate, providerId, setChatDraft, changeChatModel, selectChatRunTab,
+    navigate, variant, providerId, backendId, ws.contextParts.spaceId, ws.providerSpaces, setChatDraft, changeChatModel, changeDraftSpace, changeRunProvider, selectChatRunTab,
     setChatUploads, dispatch, openMcpAppTool, openHtmlAppPreview, chatComposerRunId, chatRunQueue, submitChatSnapshot, setChatDirectories, abortRun, changeConversationSettings,
   ]);
   useLayoutEffect(() => {
@@ -568,7 +593,8 @@ function InteractiveWorkspaceProviderPage({
     isExpanded: true, chatVisible: reviewChatVisible, chatMode: reviewChatMode,
     chatHost: reviewChatHost, setChatMode: setReviewChatMode, nativeOverlay: false,
   } : mcpPanel?.isExpanded && mcpPanel.ownerKey === ws.ownerKey ? { ...mcpPanel, nativeOverlay: false   } : browserPanel;
-  const dockedComposer = !floatingPanel.isExpanded && onboardingCompleted && !ws.showEmptyState && !ws.showNewRunTab && !ws.isEmptyStatePending;
+  const historyOnly = providerId === LEGACY_COPILOT_PROVIDER_ID;
+  const dockedComposer = !historyOnly && !floatingPanel.isExpanded && onboardingCompleted && !ws.showEmptyState && !ws.showNewRunTab && !ws.isEmptyStatePending;
   const dockedApproval = !floatingPanel.isExpanded && !!ws.activeRunId && !currentPlanApproval && !ws.showEmptyState && !ws.showNewRunTab;
   useVoiceChatPresence(!browserChatOnly && !floatingPanel.isExpanded && !useCenteredPromptLayout
     && !ws.showEmptyState && !ws.isEmptyStatePending
@@ -628,9 +654,10 @@ function InteractiveWorkspaceProviderPage({
     setChatDirectories(directories);
     if (browserChatOnly) void window.api.browserChat.postAction({ type: "directories", ownerKey: browserOwnerKey, directories });
   }, [browserChatOnly, browserOwnerKey, setChatDirectories]);
-  const handleBrowserSubmit = useCallback(async (message?: string) => {
+  const handleBrowserSubmit = useCallback(async (message?: string, options?: { handoff: ComposerHandoff }) => {
+    if (ws.providerInactive && !options?.handoff) return;
     if (browserChatOnly && ws.runQueue && (ws.composerRun?.status === "running" || ws.composerRun?.status === "queued" || ws.runQueue.queue?.messages.length)) {
-      if (browserQueueSubmitRef.current) return;
+      if (options?.handoff || browserQueueSubmitRef.current) return;
       browserQueueSubmitRef.current = true;
       setBrowserQueueSubmitting(true);
       const state = store.getState().workspace;
@@ -665,7 +692,8 @@ function InteractiveWorkspaceProviderPage({
     const before = store.getState().workspace;
     const submittedContext = before.composerContextKey === browserOwnerKey
       ? before.contextItems : before.contextItemsByKey[browserOwnerKey] ?? [];
-    const submittedRunId = await executeChat(message);
+    const order = messageSubmissionOrder();
+    const submittedRunId = await executeChat(message, options);
     if (!browserChatOnly) return;
     if (submittedRunId && submittedContext.length) {
       // The child clears its own composer, but the parent is the authoritative
@@ -685,12 +713,15 @@ function InteractiveWorkspaceProviderPage({
     // Parent context echoes can change the child's tab while execute awaits
     // IPC. Report the operation's result instead of inspecting that UI state.
     if (submittedRunId) {
+      const submitted = options?.handoff
+        ? { settings: store.getState().workspace.conversationSettingsByKey[browserOwnerKey], order, targetSpaceId: options.handoff.targetSpaceId }
+        : { settings: ws.conversationSettings, order };
       void window.api.browserChat.postAction({
-        type: "selectRun", ownerKey: browserOwnerKey, runId: submittedRunId,
+        type: "selectRun", ownerKey: browserOwnerKey, runId: submittedRunId, submitted,
       });
     }
   }, [browserChatOnly, browserOwnerKey, executeChat, ws.runQueue, ws.composerRun?.status,
-    ws.additionalDirectories, ws.conversationSettings, chatSelectedModel, handleBrowserDraftChange, handleBrowserUploadsChange, dispatch]);
+    ws.additionalDirectories, ws.conversationSettings, ws.providerInactive, chatSelectedModel, handleBrowserDraftChange, handleBrowserUploadsChange, dispatch]);
   const handleBrowserComposerHeight = useCallback((height: number) => {
     if (browserChatOnly) {
       void window.api.browserChat.postAction({ type: "composerHeight", height });
@@ -716,8 +747,36 @@ function InteractiveWorkspaceProviderPage({
   const chatFileDragDepth = useRef(0);
   const chatDropEnabled = !reviewVisible && !floatingPanel.isExpanded && !ws.isEmptyStatePending &&
     (useCenteredPromptLayout || (!!ws.activeRunId && ws.activeTab === ws.activeRunId));
-  const browserComposer = (browserChatOnly || !floatingPanel.nativeOverlay) && onboardingCompleted && !ws.isEmptyStatePending ? (
+  const targetRun = ws.composerRun;
+  const choices = ws.providerSpaces ?? [];
+  const providerDisabled = ws.isLoading || ws.handoffDisabled || targetRun?.status === "running" || targetRun?.status === "queued";
+  const canSwitch = choices.length > 0 && (!targetRun || supportsHandoff(targetRun));
+  const handoffTargets = ws.providerInactive && targetRun && canSwitch
+    ? { spaces: choices, disabled: providerDisabled } : undefined;
+  const renderProviders = !ws.providerInactive && canSwitch
+    ? () => (
+      <ComposerProviderList spaces={choices} activeSpaceId={ws.contextParts.spaceId}
+        disabled={providerDisabled}
+        handoff={!!targetRun}
+        onSpaceChange={(spaceId) => {
+          if (spaceId === ws.contextParts.spaceId) return;
+          if (browserChatOnly) {
+            void window.api.browserChat.postAction({ type: "composerSpace", ownerKey: browserOwnerKey, providerId, spaceId });
+          } else if (targetRun) {
+            void changeRunProvider(spaceId);
+          } else {
+            changeDraftSpace(spaceId);
+          }
+        }} />
+    ) : undefined;
+  const browserComposer = !historyOnly && (browserChatOnly || !floatingPanel.nativeOverlay) && onboardingCompleted && !ws.isEmptyStatePending ? (
     <WorkspaceInput
+      providerInactive={ws.providerInactive}
+      handoffTargets={handoffTargets}
+      onOpenProviderSettings={browserChatOnly ? () => {
+        void window.api.browserChat.postAction({ type: "openProviderSettings", ownerKey: browserOwnerKey });
+      } : undefined}
+      renderProviders={renderProviders}
       runQueue={browserRunQueue}
       goal={ws.goal}
       onGoalChange={handleBrowserDraftChange}
@@ -920,6 +979,9 @@ function InteractiveWorkspaceProviderPage({
                 />
               </div>
               <WorkspaceInput
+                providerInactive={ws.providerInactive}
+                handoffTargets={handoffTargets}
+                renderProviders={renderProviders}
                 runQueue={ws.runQueue}
                 goal={ws.goal}
                 onGoalChange={ws.setGoal}
@@ -1015,6 +1077,9 @@ function InteractiveWorkspaceProviderPage({
         >
           {dockedComposer ? (
             <WorkspaceInput
+              providerInactive={ws.providerInactive}
+              handoffTargets={handoffTargets}
+              renderProviders={renderProviders}
               runQueue={ws.runQueue}
               goal={ws.goal}
               onGoalChange={ws.setGoal}

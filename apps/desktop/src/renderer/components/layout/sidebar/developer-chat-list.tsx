@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
 import type { ChatSection } from "@mains/contracts/chat-sections";
@@ -43,8 +43,6 @@ import DeleteConfirmationModal from "./delete-confirmation-modal";
 const PAGE_SIZE = 50;
 const PROJECT_ROWS = 5;
 type SectionAction = { kind: "create"; runId: string } | { kind: "rename" | "delete"; section: ChatSection };
-const RunHandoffDialog = lazy(() => import("@/features/workspace/components/run-handoff-dialog")
-  .then((module) => ({ default: module.RunHandoffDialog })));
 
 export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQuery, pendingClones, isLoadingWorkspaces = false,
   onAddProject, onCancelClone, onRetryClone, onDismissClone }: {
@@ -62,7 +60,7 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
   const navigate = useNavigate();
   const location = useLocation();
   const jumpToRun = useJumpToRun();
-  const { activeSpace, activeSpaceId } = useActiveSpace();
+  const { activeSpace } = useActiveSpace();
   const { data: projects = [], isLoading: isLoadingProjects, error: projectsError, refetch: refetchProjects } = useListProjectsQuery();
   const { data: account } = useGetAccountQuery();
   const [createWorkspaceFromSource, { isLoading: creatingWorktree }] = useCreateWorkspaceFromSourceMutation();
@@ -73,8 +71,6 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
   const { data: chats, isLoading, isFetching, error, refetch } = useRecentChats({ limit });
   const { data: bridgeStatus } = useBridgeStatus();
   const { renameChat, archiveChat, deleteChat, toggleChatPin } = useChatActions();
-  const [handoffRunId, setHandoffRunId] = useState<string | null>(null);
-  const closeHandoff = useCallback(() => setHandoffRunId(null), []);
   const [deleteTarget, setDeleteTarget] = useState<RecentRun | null>(null);
   const [deleting, setDeleting] = useState(false);
   const activeTab = useAppSelector((state) => state.workspace.activeTab);
@@ -136,9 +132,8 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
 
   const newChat = (workspace: Workspace) => {
     if (!activeSpace || providerId === LEGACY_COPILOT_PROVIDER_ID) return;
-    dispatch(activateWorkspaceView({ key: workspaceViewKey({ backendId, spaceId: activeSpaceId,
-      providerId: activeSpace.providerId, mode: "developer", workspaceId: workspace.id }),
-      workspaceId: workspace.id, providerId: activeSpace.providerId }));
+    dispatch(activateWorkspaceView({ key: workspaceViewKey({ backendId, mode: "developer", workspaceId: workspace.id }),
+      workspaceId: workspace.id, backendId, providerId: activeSpace.providerId }));
     dispatch(openNewRunTab());
     navigate(`/code/${workspace.id}`);
   };
@@ -152,7 +147,6 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
       device={run.isReplica ? bridgeBackend(bridgeStatus, run.ownerBackendId) : undefined}
       isActive={location.pathname.startsWith("/code") && activeTab === run.id}
       onSelect={() => void jumpToRun(run)} onRename={(title) => void renameChat(run, title)}
-      onHandoff={run.workspaceId && !run.isReplica ? () => setHandoffRunId(run.id) : undefined}
       onArchive={() => void archiveChat(run)} onDelete={() => setDeleteTarget(run)}
       isPinned={run.pinnedAt != null} onTogglePin={() => void toggleChatPin(run)}
       sectionActions={sections && workspace && ownedWorkspaceIds.has(workspace.id) && !run.isReplica ? {
@@ -172,10 +166,10 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
         </SidebarGroupSection>
       </div>
     )}
-    {!loading && sources.local && providerId && !!sections?.length && (
+    {!loading && sources.local && !!sections?.length && (
       <div className="mb-2 flex flex-col gap-2 empty:hidden">
         {sections.map((section) => <DeveloperChatSection key={section.id} section={section}
-          query={{ accountId, providerId, search: query || undefined, matchingWorkspaceIds }}
+          query={{ accountId, search: query || undefined, matchingWorkspaceIds }}
           recentById={recentById} workspaceIds={ownedWorkspaceIds} renderChat={(run) => renderChat(run)}
           onRename={() => openSectionAction({ kind: "rename", section })}
           onDelete={() => openSectionAction({ kind: "delete", section })} />)}
@@ -256,9 +250,6 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
         <Plus className="size-3.5" /><span>New worktree</span>
       </DropdownMenuItem>
     </DropdownMenu>
-    {handoffRunId && <Suspense fallback={null}>
-      <RunHandoffDialog key={handoffRunId} sourceRunId={handoffRunId} onClose={closeHandoff} />
-    </Suspense>}
     {sectionAction?.kind === "create" && <ChatSectionNameDialog key={sectionAction.runId}
       onClose={closeSectionAction} onSave={(name) => createSection({ accountId, runId: sectionAction.runId, name }).unwrap()} />}
     {sectionAction?.kind === "rename" && <ChatSectionNameDialog key={sectionAction.section.id}

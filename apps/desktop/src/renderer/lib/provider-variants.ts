@@ -14,7 +14,7 @@
 // ─────────────────────────────────────────────────────────────
 
 import type { ComponentType } from "react";
-import { CopilotStatic, Codex, Cursor, Gemini, GeminiColor, OpenCode } from "@/components/ui/icons";
+import { Antigravity, AntigravityColor, CopilotStatic, Codex, Cursor, OpenCode } from "@/components/ui/icons";
 import { Claude } from "@/components/ui/icons/space";
 import { DEFAULT_CLAUDE_PERMISSION_MODE } from "../../shared/claude-permission-modes";
 import { LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS, type StoredProviderId } from "../../shared/provider-ids";
@@ -154,6 +154,7 @@ export const PROVIDER_VARIANTS: Record<Exclude<ProviderVariant, "history">, Prov
     label: "Codex",
     providerId: PROVIDER_IDS.codex,
     icon: Codex,
+    accentClassName: "text-codex dark:text-[color-mix(in_srgb,var(--color-codex)_70%,var(--color-primary))]",
     userBubbleTintClassName: "[--user-bubble-tint:var(--color-codex)]",
     permissionKey: "sandboxMode",
     permissionDefault: "workspace-write",
@@ -213,6 +214,7 @@ export const PROVIDER_VARIANTS: Record<Exclude<ProviderVariant, "history">, Prov
     label: "OpenCode",
     providerId: PROVIDER_IDS.opencode,
     icon: OpenCode,
+    accentClassName: "text-opencode dark:text-[color-mix(in_srgb,var(--color-opencode)_75%,var(--color-primary))]",
     userBubbleTintClassName: "[--user-bubble-tint:var(--color-opencode)]",
     permissionKey: "agent",
     permissionDefault: "build",
@@ -241,8 +243,8 @@ export const PROVIDER_VARIANTS: Record<Exclude<ProviderVariant, "history">, Prov
     variant: "antigravity",
     label: "Antigravity",
     providerId: PROVIDER_IDS.antigravity,
-    icon: Gemini,
-    accentIcon: GeminiColor,
+    icon: Antigravity,
+    accentIcon: AntigravityColor,
     userBubbleTintClassName: "[--user-bubble-tint:var(--color-gemini)]",
     permissionKey: "mode",
     permissionDefault: DEFAULT_ANTIGRAVITY_PERMISSION_MODE,

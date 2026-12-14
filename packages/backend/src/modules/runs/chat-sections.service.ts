@@ -37,9 +37,9 @@ export const chatSectionsService = {
     return runsRepo.listChatSections(requireId(accountId, "account"));
   },
 
-  listChats(input: ChatSectionChatsQuery & { cursor?: ChatSectionCursor | null }) {
+  listChats(input: ChatSectionChatsQuery & { cursor?: ChatSectionCursor | null }, hiddenProviderId?: string) {
     const section = identity(input);
-    const providerId = requireId(input.providerId, "provider");
+    const providerId = input.providerId === undefined ? undefined : requireId(input.providerId, "provider");
     const { cursor, search, matchingWorkspaceIds } = input;
     if (cursor != null && (typeof cursor.id !== "string" || !cursor.id ||
         !Number.isSafeInteger(cursor.updatedAt) || !Number.isFinite(new Date(cursor.updatedAt).getTime()))) {
@@ -50,7 +50,7 @@ export const chatSectionsService = {
         matchingWorkspaceIds.some((id) => typeof id !== "string"))) {
       throw new Error("Invalid section search workspaces");
     }
-    return runsRepo.listChatSectionChats({ ...section, providerId, search, matchingWorkspaceIds }, cursor ?? null);
+    return runsRepo.listChatSectionChats({ ...section, providerId, search, matchingWorkspaceIds }, cursor ?? null, hiddenProviderId);
   },
 
   create(input: CreateChatSectionInput) {

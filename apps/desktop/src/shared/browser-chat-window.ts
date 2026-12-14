@@ -41,6 +41,8 @@ export interface WorkspaceBrowserChatContext extends BrowserChatSurface {
   activeTab: string;
   /** Authoritative Space from the main renderer; the child has a separate query cache. */
   activeSpace: Space;
+  /** Only these profiles are available to the main window's composer. */
+  providerSpaceIds?: string[];
   providerId: string;
   selectedModel: string;
   conversationSettings?: ConversationSettings;
@@ -77,10 +79,12 @@ export type BrowserChatAction =
   | { type: "pagePointerDown" }
   | { type: "composerHeight"; height: number }
   | { type: "draft"; ownerKey: string; draft: string }
+  | { type: "openProviderSettings"; ownerKey: string }
+  | { type: "composerSpace"; ownerKey: string; providerId: string; spaceId: string }
   | { type: "model"; providerId: string; ownerKey?: string; model: string; source?: SettingsChangeSource }
   | { type: "conversationSettings"; ownerKey: string; settings: ConversationSettings; source?: SettingsChangeSource }
   | { type: "directories"; ownerKey: string; directories: string[] }
-  | { type: "selectRun"; ownerKey: string; runId: string }
+  | { type: "selectRun"; ownerKey: string; runId: string; submitted?: { settings: ConversationSettings; order: number; targetSpaceId?: string } }
   | { type: "openAtlasPage"; ownerKey: string; pageId: string }
   | { type: "openMcpApp"; ownerKey: string; result: McpAppToolOpen; automatic: boolean }
   | { type: "openHtmlApp"; ownerKey: string; app: PreviewHtmlAppPayload }

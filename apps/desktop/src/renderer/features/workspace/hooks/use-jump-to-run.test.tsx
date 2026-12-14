@@ -51,28 +51,16 @@ describe("opening project chats", () => {
     mocks.switchSpace.mockReturnValue({ unwrap: async () => {} });
     const view = setup();
     await act(async () => { await view.result.current.jump({ ...run, spaceId: "old", providerId: "copilot_cli" }); });
-    expect(mocks.switchSpace).toHaveBeenCalledWith("old");
+    expect(mocks.switchSpace).not.toHaveBeenCalled();
     expect(view.result.current.path).toBe(`/code/runs/${run.id}`);
     expect(mocks.updateSpace).not.toHaveBeenCalled();
   });
-  it("publishes the selected chat only after its space switch completes", async () => {
-    let resolve!: () => void;
-    mocks.switchSpace.mockReturnValue({ unwrap: () => new Promise<void>((done) => { resolve = done; }) });
-    const view = setup(); let pending!: Promise<void>;
-    act(() => { pending = view.result.current.jump(run); });
-    expect(view.result.current.path).toBe("/");
-    expect(mocks.dispatch).not.toHaveBeenCalled();
-    await act(async () => { resolve(); await pending; });
+  it("opens a different provider directly and keeps the backend Space unchanged", async () => {
+    const view = setup();
+    await act(async () => { await view.result.current.jump({ ...run, providerId: "claude_code" }); });
     expect(mocks.dispatch).toHaveBeenCalledWith({ type: "workspace/setPendingRunId", payload: run.id });
     expect(view.result.current.path).toBe("/code/tree");
-  });
-  it("does not leave a pending chat to open later when switching space fails", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    mocks.switchSpace.mockReturnValue({ unwrap: async () => { throw new Error("Offline"); } });
-    const view = setup();
-    await act(async () => { await view.result.current.jump(run); });
-    expect(mocks.dispatch).not.toHaveBeenCalled();
-    expect(mocks.error).toHaveBeenCalledWith("Failed to switch space");
+    expect(mocks.switchSpace).not.toHaveBeenCalled();
   });
   it("opens a same-space chat in its worktree without creating or switching a space", async () => {
     const view = setup();

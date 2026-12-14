@@ -5083,7 +5083,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
             try { assertDriver(); } catch { return; }
             if (title) {
               runsRepo
-                .updateRun(cs.runId, { title })
+                .updateRun(cs.runId, { title }, { generatedTitle: true })
                 .catch((err) => logError("Failed to persist auto title:", err));
             }
           });
@@ -5185,6 +5185,13 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
       } catch {
         return false;
       }
+    },
+
+    detachSession(runId) {
+      sessionIdMemo.delete(runId);
+      runCwdMemo.delete(runId);
+      mcpPolicies.delete(runId);
+      void mcpHosts.close(runId).catch((error) => logWarn("Could not detach Claude MCP host", error));
     },
 
     async deleteSession(runId: string): Promise<void> {

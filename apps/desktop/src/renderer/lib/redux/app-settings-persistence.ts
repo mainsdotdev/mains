@@ -1,3 +1,4 @@
+import { isModeId, type ModeId } from "@mains/contracts/modes";
 import type { PersistedState } from "redux-persist";
 import { ASSISTANT_INFO_PANEL_WIDTH_DEFAULT } from "../layout";
 
@@ -19,4 +20,27 @@ export function migrateMcpAppPinSettings(state: PersistedState): PersistedState 
 export function migrateAssistantInfoPanelWidth(state: PersistedState) {
   if (!state || (state as { assistantInfoPanelWidth?: number }).assistantInfoPanelWidth !== 416) return state;
   return { ...state, assistantInfoPanelWidth: ASSISTANT_INFO_PANEL_WIDTH_DEFAULT };
+}
+
+/** Collapse the old per-Space preferences once, leaving the backend's activeSpaceId intact. */
+export function migrateActiveMode(state: PersistedState): PersistedState {
+  if (!state) return state;
+  const { preferredSpaceModes, ...rest } = state as typeof state & {
+    preferredSpaceModes?: Record<string, unknown>;
+    composerSpaces?: unknown;
+    activeModeByBackend?: Record<string, ModeId>;
+  };
+  delete rest.composerSpaces;
+  const modes: Record<string, ModeId> = {};
+  for (const [key, value] of Object.entries(preferredSpaceModes ?? {})) {
+    if (!isModeId(value)) continue;
+    try {
+      const parts: unknown = JSON.parse(key);
+      if (Array.isArray(parts) && parts.length === 2 && (parts[0] === null || typeof parts[0] === "string")) {
+        modes[parts[0] ?? "local"] = value;
+      }
+    } catch { /* Ignore malformed legacy keys. */ }
+  }
+  const migrated = { ...rest, activeModeByBackend: { ...modes, ...rest.activeModeByBackend } };
+  return migrated;
 }

@@ -14,12 +14,10 @@ import { Clock, Globe } from "@/components/ui/icons/space";
 import { RealtimeVoiceDock } from "@/features/workspace/components/realtime-voice-dock";
 import { useResolvedAppTheme } from "@/hooks/use-app-theme";
 import { useIsDarkMode } from "@/hooks/use-is-dark-mode";
-import type { Space } from "@/lib/redux/api";
 import { isSettingsRoute, isWorkspaceRoute } from "@/lib/layout";
 import { isElectron } from "@/lib/platform";
 import { useKeyboardShortcutBinding } from "@/providers/keyboard-shortcuts-provider";
 import { keyboardShortcutLabel } from "../../../../shared/keyboard-shortcuts";
-import SpaceSelector from "./space-selector";
 import { useMcpAppExtensions } from "@/hooks/use-mcp-app-extensions";
 import { useMcpAppPanel } from "@/hooks/use-mcp-app-panel";
 import { McpAppRail } from "./mcp-app-rail";
@@ -29,13 +27,9 @@ import { useNavRailReveal } from "./use-nav-rail-reveal";
 
 interface NavigationRailProps {
   showTasks: boolean;
-  pluginsAvailable: boolean;
-  atlasAvailable: boolean;
-  spaces: Space[];
-  activeSpaceId: string | null;
+  pluginsDisabledReason?: string;
   onHomeClick: () => void;
   onAtlasClick?: () => void;
-  onSpaceChange: (spaceId: string) => void;
   onSettingsClick: () => void;
   onHelpClick: (event: MouseEvent) => void;
   helpMenuOpen: boolean;
@@ -43,12 +37,9 @@ interface NavigationRailProps {
 
 export function NavigationRail({
   showTasks,
-  pluginsAvailable,
-  spaces,
-  activeSpaceId,
+  pluginsDisabledReason,
   onHomeClick,
   onAtlasClick,
-  onSpaceChange,
   onSettingsClick,
   onHelpClick,
   helpMenuOpen,
@@ -73,7 +64,7 @@ export function NavigationRail({
   const settingsActive = isSettingsRoute(pathname);
   const { entries: appExtensions } = useMcpAppExtensions();
   const destinations: Array<{
-    label: string; path: string; Icon: typeof Plugin; disabled?: boolean;
+    label: string; path: string; Icon: typeof Plugin; disabledReason?: string;
   }> = [
     { label: "Mates", path: "/assistants", Icon: AssistantSteps },
     { label: "Atlas", path: "/atlas", Icon: Globe },
@@ -81,7 +72,7 @@ export function NavigationRail({
       label: "Plugins",
       path: "/plugins",
       Icon: Plugin,
-      disabled: !pluginsAvailable,
+      disabledReason: pluginsDisabledReason,
     },
     ...(showTasks ? [{ label: "Tasks", path: "/tasks", Icon: Task }] : []),
     { label: "Pulse", path: "/pulse", Icon: Clock },
@@ -143,18 +134,18 @@ export function NavigationRail({
         >
           <Home className="size-5" filled={homeActive} aria-hidden />
         </Button>
-        {destinations.map(({ label, path, Icon, disabled }) => {
-          const active = pathname === path || pathname.startsWith(`${path}/`);
+        {destinations.map(({ label, path, Icon, disabledReason }) => {
+          const active = !disabledReason && (pathname === path || pathname.startsWith(`${path}/`));
           return (
             <Button
               key={path}
               variant="bare"
               className={buttonClass(active)}
-              tooltip={disabled ? "Not available for this agent yet." : label}
+              tooltip={disabledReason ?? label}
               tooltipPosition="right"
               aria-label={label}
               aria-current={active ? "page" : undefined}
-              disabled={disabled}
+              disabled={!!disabledReason}
               onClick={() => {
                 appPanel?.close();
                 if (path === "/atlas" && onAtlasClick) onAtlasClick();
@@ -176,20 +167,6 @@ export function NavigationRail({
       <div className="mt-auto flex min-h-0 flex-col items-center gap-1">
         {/* An auto-hidden rail would hide a live call; App floats the dock instead. */}
         {!autoHide && <RealtimeVoiceDock />}
-        {spaces.length > 0 && (
-          <div className="mt-1 flex min-h-0 max-h-[35vh] flex-col items-center">
-            <SpaceSelector
-              spaces={spaces}
-              activeSpaceId={homeActive ? activeSpaceId : null}
-              onSpaceChange={onSpaceChange}
-              orientation="vertical"
-            />
-            <div
-              className="mt-2 w-8 shrink-0 border-b border-primary-300/50 dark:border-primary-800"
-              aria-hidden="true"
-            />
-          </div>
-        )}
         <Button
           variant="bare"
           className={buttonClass(false)}

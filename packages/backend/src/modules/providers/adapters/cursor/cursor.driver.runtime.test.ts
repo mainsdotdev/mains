@@ -568,13 +568,13 @@ describe("Cursor ACP transcript", () => {
       fixture.finish(message);
     };
     await driver.executePrompt(acquired.session, acquired.prompt, (event) => { events.push(event); }, new AbortController().signal);
-    expect(mocks.updateRun).toHaveBeenCalledWith("run-1", { title: "Hello Agent" });
+    expect(mocks.updateRun).toHaveBeenCalledWith("run-1", { title: "Hello Agent" }, { generatedTitle: true });
     expect(events.filter((event) => event.type === "log")).toEqual([]);
   });
 
   it("removes Cursor's trailing EOS token from session title metadata", async () => {
     await replayUpdates([{ sessionUpdate: "session_info_update", title: "Refactor Hero Section<|eos|>" }]);
-    expect(mocks.updateRun).toHaveBeenCalledWith("run-1", { title: "Refactor Hero Section" });
+    expect(mocks.updateRun).toHaveBeenCalledWith("run-1", { title: "Refactor Hero Section" }, { generatedTitle: true });
   });
 
   it("keeps presentation titles in metadata instead of generic tool parameters", async () => {

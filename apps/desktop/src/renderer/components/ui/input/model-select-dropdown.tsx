@@ -1,5 +1,6 @@
 import {
   RefObject,
+  type ReactNode,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -8,12 +9,12 @@ import {
 import { createPortal } from "react-dom";
 import { Button } from "../button";
 import Text from "../text";
-import DropdownWrapper from "../dropdown-wrapper";
+import { MODEL_MENU_GAP, ModelMenu, PROVIDER_MENU_HEIGHT } from "./model-menu";
 import { useClickOutside } from "@/hooks/use-click-outside";
 import { cn } from "@/lib/cn";
 import { getModelIcon } from "@/lib/model-icons";
 import { formatComposerModelName, formatModelDisplayName, groupModelsByOpenCodeProvider, openCodeModelParts, selectableModelNames } from "@/lib/model-display";
-import type { ProviderVariant } from "@/lib/provider-variants";
+import { getProviderVariant, type ProviderVariant } from "@/lib/provider-variants";
 import { formatEffortLevel } from "@/lib/format";
 import { ArrowUp, Brain, Check } from "../icons";
 import { ULTRACODE_GRADIENT_TEXT } from "./ultracode-styles";
@@ -88,7 +89,7 @@ export function effortSubmenuLeft(
   viewportWidth: number,
   preferLeft: boolean,
 ): number {
-  const gap = 6;
+  const gap = MODEL_MENU_GAP;
   if (preferLeft || menu.right + gap + panelWidth > viewportWidth - 8) {
     return Math.max(8, menu.left - panelWidth - gap);
   }
@@ -97,6 +98,10 @@ export function effortSubmenuLeft(
 
 interface ModelSelectDropdownProps {
   model: string;
+  /** Keep the current choice visible while browsing another provider's catalog. */
+  trigger?: { model: string; variant: ProviderVariant; thinkingMode: boolean; effortLevel: string };
+  providerInactive?: boolean;
+  renderProviders?: (close: () => void) => ReactNode;
   models: string[];
   modelEffortLevelsByModel: Record<string, EffortLevel[] | undefined>;
   onModelChange: (model: string) => void;
@@ -120,6 +125,9 @@ interface ModelSelectDropdownProps {
 
 export function ModelSelectDropdown({
   model,
+  trigger,
+  providerInactive = false,
+  renderProviders,
   models,
   modelEffortLevelsByModel,
   onModelChange,
@@ -137,16 +145,16 @@ export function ModelSelectDropdown({
   iconOnly = false,
   triggerClassName,
   allowUltracode = true,
-  maxMenuHeight = 320,
+  maxMenuHeight = renderProviders ? PROVIDER_MENU_HEIGHT : 320,
 }: ModelSelectDropdownProps) {
   const modelList = selectableModelNames(models, variant);
-  const noModels = !isLoading && modelList.length === 0;
-  const displayModel = formatComposerModelName(model, variant);
-  const selectedModelEffortLevels =
-    modelEffortLevelsByModel[model] ?? [];
+  const noModels = !trigger && !providerInactive && !isLoading && modelList.length === 0;
+  const current = trigger ?? { model, variant, thinkingMode, effortLevel };
+  const displayModel = formatComposerModelName(current.model, current.variant);
+  const unavailable = !renderProviders && (noModels || (isLoading && !displayModel));
   const selectedModelUsesThinkingToggle =
-    variant === "claude" && selectedModelEffortLevels.length === 0;
-  const mainMenuRef = useRef<HTMLDivElement>(null);
+    current.variant === "claude" && (trigger ? !current.effortLevel : !modelEffortLevelsByModel[model]?.length);
+  const modelMenuRef = useRef<HTMLDivElement>(null);
   const effortMenuRef = useRef<HTMLDivElement>(null);
   /** The submenu's "<model> · Effort" caption — measured to offset the panel. */
   const effortMenuHeaderRef = useRef<HTMLDivElement>(null);
@@ -209,11 +217,16 @@ export function ModelSelectDropdown({
     thinkingMode &&
     effortLevel === "ultracode";
   const selectedEffortLabel =
-    thinkingMode && effortLevel
-      ? formatEffortLevel(effortLevel)
-      : selectedModelUsesThinkingToggle && thinkingMode
+    current.thinkingMode && current.effortLevel
+      ? formatEffortLevel(current.effortLevel)
+      : selectedModelUsesThinkingToggle && current.thinkingMode
         ? "On"
         : "";
+
+  const modelLabel = `${formatModelDisplayName(current.model, current.variant)}${selectedEffortLabel ? ` · ${selectedEffortLabel}` : ""}`;
+  const tooltip = providerInactive
+    ? `${current.variant ? getProviderVariant(current.variant).label : "Provider"} is disabled. Choose another provider or enable it in Settings.`
+    : noModels ? "No models available" : modelLabel;
 
   useClickOutside(
     dropdownRef,
@@ -277,7 +290,8 @@ export function ModelSelectDropdown({
       return;
     }
 
-    const menuRect = mainMenuRef.current?.getBoundingClientRect();
+    // Use the same outer edge as the provider panel, including the glass rim.
+    const menuRect = modelMenuRef.current?.getBoundingClientRect();
     if (!menuRect) return;
 
     const panelWidth = iconOnly ? 160 : 144;
@@ -411,31 +425,29 @@ export function ModelSelectDropdown({
         triggerClassName,
       )}>
         <Button
-          tooltip={noModels
-            ? "No models available"
-            : `${formatModelDisplayName(model, variant)}${selectedEffortLabel ? ` · ${selectedEffortLabel}` : ""}`}
+          tooltip={providerInactive && iconOnly ? `${modelLabel} · ${tooltip}` : tooltip}
           tooltipPosition="top"
           type="button"
           onClick={
-            noModels
+            unavailable
               ? undefined
               : () => {
                   if (isOpen) closeEffortMenu();
                   onToggle();
                 }
           }
-          className={`text-s flex min-w-0 max-w-full items-center gap-1 ${iconOnly ? "size-8 justify-center rounded-full p-0" : "px-2 py-1.5"} ${
-            noModels
+          className={`text-s flex min-w-0 max-w-full items-center gap-1 ${providerInactive ? "opacity-60" : ""} ${iconOnly ? "size-8 justify-center rounded-full p-0" : "px-2 py-1.5"} ${
+            unavailable
               ? "text-primary-600 dark:text-primary-400 cursor-not-allowed"
               : "cursor-pointer text-primary-950 dark:text-primary"
           }`}
           aria-haspopup="menu"
           aria-expanded={isOpen}
           aria-label={iconOnly ? "Model and effort" : undefined}
-          disabled={noModels || (isLoading && !displayModel)}
+          disabled={unavailable}
         >
           {iconOnly ? (
-            <Brain className="size-4" />
+            providerInactive || trigger ? getModelIcon(displayModel, current.variant) : <Brain className="size-4" />
           ) : isLoading && !displayModel ? (
             <span className="min-w-0 truncate">
               <Text as="span" tone="inherit" className="shine-text">
@@ -446,12 +458,12 @@ export function ModelSelectDropdown({
             <span className="min-w-0 truncate">No models found</span>
           ) : (
             <>
-              <span className="inline-flex shrink-0">{getModelIcon(displayModel, variant)}</span>
+              <span className="inline-flex shrink-0">{getModelIcon(displayModel, current.variant)}</span>
               <span className="min-w-0 max-w-48 truncate @max-[480px]/composer:max-w-32 @max-[360px]/composer:max-w-20">{displayModel}</span>
               {selectedEffortLabel && (
                 <span
                   className={`shrink-0 capitalize @max-[480px]/composer:hidden ${
-                    effortLevel === "ultracode"
+                    current.effortLevel === "ultracode"
                       ? `font-medium ${ULTRACODE_GRADIENT_TEXT}`
                       : "font-normal text-primary-600 dark:text-primary-400"
                   }`}
@@ -459,27 +471,40 @@ export function ModelSelectDropdown({
                   {selectedEffortLabel}
                 </span>
               )}
-              <ArrowUp className={`size-3.5 shrink-0 rotate-180 ${effortLevel === "ultracode" ? "text-indigo-500 dark:text-indigo-400" : ""}`} />
+              <ArrowUp className={`size-3.5 shrink-0 rotate-180 ${current.effortLevel === "ultracode" ? "text-indigo-500 dark:text-indigo-400" : ""}`} />
             </>
           )}
         </Button>
       </div>
 
-      <DropdownWrapper
+      <ModelMenu
         isOpen={isOpen}
-        aria-label="Model selection"
+        triggerRef={dropdownRef}
+        menuRef={modelMenuRef}
         openUpward={openUpward}
-        minWidth="min-w-48"
-        position={iconOnly ? "right" : "left"}
-        dropdownRef={mainMenuRef}
+        alignRight={iconOnly}
+        maxMenuHeight={maxMenuHeight}
+        providersOnly={providerInactive && !trigger}
+        renderProviders={renderProviders}
+        onProviderFocus={closeEffortMenu}
+        onClose={() => {
+          closeEffortMenu();
+          onClose?.();
+        }}
       >
-        <div
-          className="overflow-y-auto overscroll-contain noscrollbar p-1"
-          style={{ maxHeight: `min(${maxMenuHeight}px, calc(100dvh - 6rem))` }}
+        <div key={variant}
+          className="h-full overflow-y-auto overscroll-contain noscrollbar rounded-2xl p-1"
+          style={renderProviders ? undefined : { maxHeight: `min(${maxMenuHeight}px, calc(100dvh - 6rem))` }}
+          onScroll={closeEffortMenu}
           onMouseMove={(e) => {
             pointerRef.current = { x: e.clientX, y: e.clientY };
           }}
         >
+          {renderProviders && !modelList.length && (
+            <Text as="div" size="s" tone="muted" role="status" className="px-3 py-2">
+              {isLoading ? "Loading models…" : "No models available"}
+            </Text>
+          )}
           {(variant === "opencode" ? groupModelsByOpenCodeProvider(modelList) : [{ provider: "", models: modelList }]).map((group, groupIndex) => (
             <div key={group.provider || "models"}>
               {group.provider && (
@@ -540,7 +565,7 @@ export function ModelSelectDropdown({
             </div>
           ))}
         </div>
-      </DropdownWrapper>
+      </ModelMenu>
 
       {isOpen &&
         hoveredModelHasEffortMenu &&

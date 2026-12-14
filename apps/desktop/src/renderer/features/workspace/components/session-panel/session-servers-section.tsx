@@ -1,15 +1,12 @@
-import { useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import type { TerminalSession } from "@mains/contracts/terminal";
 import { Text, toast } from "@/components/ui";
 import { ArrowUp, Trash } from "@/components/ui/icons";
 import { useActiveSpace } from "@/hooks/use-active-space";
-import { useSetActiveSpaceMutation, useStopTerminalMutation } from "@/lib/redux/api";
-import { extractErrorMessage } from "@/lib/extract-error-message";
+import { useStopTerminalMutation } from "@/lib/redux/api";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { setBottomTerminalOpen } from "@/lib/redux/slices/appSettingsSlice";
 import { WORKSPACE_BASE_PATH } from "@/lib/route-utils";
-import { getTransport } from "@/lib/transport";
 import {
   forgetTerminal,
   selectTerminal,
@@ -87,31 +84,17 @@ export function SessionServersSection({
   const navigate = useNavigate();
   const backendId = useAppSelector((state) => state.backends.activeBackendId ?? "local");
   const { activeSpace, spaces } = useActiveSpace();
-  const [setActiveSpace] = useSetActiveSpaceMutation();
-  const opening = useRef(false);
 
-  const openTerminal = async ({ id, workspaceId }: TerminalSession) => {
-    if (!workspaceId || opening.current) return;
-    const transport = getTransport();
-    opening.current = true;
-
-    try {
-      if (activeSpace?.mode !== "developer") {
-        // The workspace route opens in Code with the selected Space.
-        const target = spaces.find((space) => space.mode === "developer") ?? activeSpace ?? spaces[0];
-        if (!target) throw new Error("Set up an agent before opening a workspace terminal.");
-        if (target.id !== activeSpace?.id) await setActiveSpace(target.id).unwrap();
-      }
-
-      if (getTransport() !== transport) return;
-      dispatch(selectTerminal({ key: terminalWorkspaceKey(backendId, workspaceId), id }));
-      dispatch(setBottomTerminalOpen(true));
-      navigate(`${WORKSPACE_BASE_PATH}/${encodeURIComponent(workspaceId)}`);
-    } catch (error) {
-      if (getTransport() === transport) toast.error(extractErrorMessage(error, "Could not open terminal."));
-    } finally {
-      opening.current = false;
+  const openTerminal = ({ id, workspaceId }: TerminalSession) => {
+    if (!workspaceId) return;
+    if (!activeSpace && !spaces.length) {
+      toast.error("Set up an agent before opening a workspace terminal.");
+      return;
     }
+    // The workspace route supplies Code mode without changing agents.
+    dispatch(selectTerminal({ key: terminalWorkspaceKey(backendId, workspaceId), id }));
+    dispatch(setBottomTerminalOpen(true));
+    navigate(`${WORKSPACE_BASE_PATH}/${encodeURIComponent(workspaceId)}`);
   };
 
   const count = sessions.reduce((total, session) => total + (session.servers?.length ?? 0), 0);

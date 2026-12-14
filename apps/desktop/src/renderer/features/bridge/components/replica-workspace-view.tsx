@@ -28,7 +28,6 @@ import {
 } from "@/lib/redux/slices/workspaceSlice";
 import { setRightPaneContextKey } from "@/lib/redux/slices/appSettingsSlice";
 import { runOwnerKey } from "../../../../shared/ui-state-keys";
-import { useActiveSpace } from "@/hooks/use-active-space";
 import { useSetMainHeader } from "@/hooks/use-main-header";
 import { useWorkspaceRouteTopRounding } from "@/hooks/use-workspace-route-top-rounding";
 import { ReplicaViewContext } from "@/hooks/use-replica-view";
@@ -76,11 +75,10 @@ export function ReplicaWorkspaceView({
     (state) => state.backends.activeBackendId ?? "local",
   );
   const pendingRunId = useAppSelector((state) => state.workspace.pendingRunId);
-  const { activeSpaceId } = useActiveSpace();
   const routeTopRounding = useWorkspaceRouteTopRounding();
   const { runId: routeRunId } = useParams<{ runId?: string }>();
   const workspaceId = mode === "developer" ? workspace?.id : undefined;
-  const viewKey = workspaceViewKey({ backendId, spaceId: activeSpaceId, providerId, mode, workspaceId });
+  const viewKey = workspaceViewKey({ backendId, mode, workspaceId });
   const savedTab = useAppSelector(({ workspace }) => workspace.workspaceViewKey === viewKey
     ? workspace.activeTab
     : workspace.workspaceViews[viewKey]?.activeTab);
@@ -88,14 +86,14 @@ export function ReplicaWorkspaceView({
     useGetRunsByWorkspaceQuery(
       {
         workspaceId: workspaceId ?? "",
-        providerId,
+        providerId: historyOnly ? providerId : undefined,
         mode,
         limit: 100,
       },
       { skip: !workspaceId || !!routeRunId },
     );
   const workspaceRuns = useMemo(() => listedRuns.filter((run) =>
-    run.mode === mode && run.providerId === providerId &&
+    run.mode === mode && (!historyOnly || run.providerId === providerId) &&
     (run.isReplica ? run.ownerBackendId === workspace?.ownerBackendId : historyOnly && !workspace?.isReplica)),
   [listedRuns, mode, providerId, historyOnly, workspace?.isReplica, workspace?.ownerBackendId]);
   const requested =
@@ -110,7 +108,7 @@ export function ReplicaWorkspaceView({
     skip: !requested,
   });
   const run =
-    (freshRun && (historyOnly || freshRun.isReplica) && freshRun.mode === mode && freshRun.providerId === providerId ? freshRun : undefined) ??
+    (freshRun && (historyOnly || freshRun.isReplica) && freshRun.mode === mode && (!historyOnly || freshRun.providerId === providerId) ? freshRun : undefined) ??
     (initialRun?.id === requested
       ? initialRun
       : workspaceRuns.find((row) => row.id === requested));

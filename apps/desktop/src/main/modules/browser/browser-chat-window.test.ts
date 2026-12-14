@@ -142,6 +142,9 @@ describe("native browser chat window", () => {
       { type: "queueAction", ownerKey: "run", action: "remove", id: "input" },
       { type: "queueReorder", ownerKey: "run", orderedIds: ["second", "first"] },
       { type: "directories", ownerKey: "run", directories: ["/folder"] },
+      { type: "openProviderSettings", ownerKey: "run" },
+      { type: "composerSpace", providerId: "claude_code", ownerKey: "draft", spaceId: "codex-space" },
+      { type: "selectRun", ownerKey: "draft", runId: "created", submitted: { settings: { model: "astra", config: {} }, order: 4 } },
     ]) {
       expect((post({ sender: harness.child!.webContents }, action) as { success: boolean }).success).toBe(true);
       expect(harness.parent.webContents.send).toHaveBeenCalledWith(CHANNELS.browser.chatAction, action);
@@ -183,9 +186,14 @@ describe("native browser chat window", () => {
       }
     }
     for (const action of [
+      { type: "openProviderSettings" },
+      { type: "composerSpace", providerId: "claude_code", ownerKey: "draft", spaceId: "" },
+      { type: "composerSpace", providerId: "claude_code", spaceId: "codex-space" },
       { type: "model", providerId: "codex", model: "model-a", source: "invalid" },
       { type: "conversationSettings", ownerKey: "run", settings: { model: "model-a", config: {} }, source: "invalid" },
       { type: "conversationSettings", ownerKey: "run", settings: null },
+      { type: "selectRun", ownerKey: "draft", runId: "created", submitted: { settings: null, order: 4 } },
+      { type: "selectRun", ownerKey: "draft", runId: "created", submitted: { settings: { model: "astra", config: {} }, order: NaN } },
     ]) expect((post({ sender: harness.child!.webContents }, action) as { success: boolean }).success).toBe(false);
   });
 
@@ -219,6 +227,7 @@ describe("native browser chat window", () => {
       route: "/code",
       activeTab: "new-run",
       activeSpace: { id: "space-codex", providerId: "codex", mode: "developer" },
+      providerSpaceIds: ["space-claude"],
       providerId: "codex",
       ownerKey: "draft",
       mode: "input",
@@ -234,6 +243,9 @@ describe("native browser chat window", () => {
     };
     expect((publish({ sender: harness.parent.webContents }, context) as { success: boolean }).success).toBe(true);
     expect(browserChatWindow.context).toEqual(context);
+    expect((publish({ sender: harness.parent.webContents }, {
+      ...context, providerSpaceIds: [false],
+    }) as { success: boolean }).success).toBe(false);
     expect((publish({ sender: harness.parent.webContents }, {
       ...context,
       activeSpace: { ...context.activeSpace, providerId: "claude_code" },

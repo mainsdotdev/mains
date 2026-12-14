@@ -1,44 +1,47 @@
 import { createContext, createElement, useCallback, useContext, useMemo, type ReactNode } from "react";
 import { matchPath, useLocation } from "react-router-dom";
-import { isModeId, providerSupportsMode, type ModeId } from "@mains/contracts/modes";
+import { isProviderId } from "@mains/contracts/provider-ids";
+import { DEFAULT_MODE_ID, providerSupportsMode, type ModeId } from "@mains/contracts/modes";
 import { useGetAppSettingsQuery, useGetRunByIdQuery, useGetSpacesQuery } from "@/lib/redux/api";
+import { resolveRunSpaceTarget } from "@/features/workspace/lib/background-runs";
 import type { Space } from "@/lib/redux/api/spaceApi";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
-import { setPreferredSpaceMode } from "@/lib/redux/slices/appSettingsSlice";
-import { getRouteRunId, WORKSPACE_BASE_PATH } from "@/lib/route-utils";
+import { setActiveMode } from "@/lib/redux/slices/appSettingsSlice";
+import { getRouteType, getRouteRunId, WORKSPACE_BASE_PATH } from "@/lib/route-utils";
 
 const ActiveSpaceOverrideContext = createContext<Space | null>(null);
 const SpaceModeContext = createContext<{
-  backendId: string | null;
-  preferences: Record<string, ModeId>;
-  routeMode?: ModeId;
-  routeProviderId?: string;
+  mode: ModeId;
+  onWorkspace: boolean;
+  conversation?: { providerId: string; spaceId?: string | null; mode: string } | null;
 } | null>(null);
-
-const spaceModeKey = (backendId: string | null, spaceId: string) => JSON.stringify([backendId, spaceId]);
 
 export function SpaceModeProvider({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const runId = getRouteRunId(pathname);
   const { currentData: run } = useGetRunByIdQuery(runId ?? "", { skip: !runId });
   const backendId = useAppSelector((state) => state.backends.activeBackendId);
-  const preferences = useAppSelector((state) => state.appSettings.preferredSpaceModes);
+  const preferredMode = useAppSelector((state) => state.appSettings.activeModeByBackend[backendId ?? "local"]);
   // A concrete workspace or conversation supplies its own mode only while open.
   const routeMode = run?.mode ?? (matchPath(`${WORKSPACE_BASE_PATH}/:workspaceId`, pathname) ? "developer" : undefined);
-  const routeProviderId = run?.providerId;
-  const value = useMemo(() => ({ backendId, preferences, routeMode, routeProviderId }),
-    [backendId, preferences, routeMode, routeProviderId]);
+  const onWorkspace = getRouteType(pathname) === "code";
+  const mode = routeMode ?? preferredMode ?? DEFAULT_MODE_ID;
+  const selected = useAppSelector((state) => state.workspace?.composerRunSpace);
+  const conversation = runId ? run : selected?.backendId === backendId ? selected : null;
+  const value = useMemo(() => ({ mode, onWorkspace, conversation }),
+    [mode, onWorkspace, conversation]);
   return createElement(SpaceModeContext.Provider, { value }, children);
 }
 
-export function useRememberSpaceMode() {
+export function useRememberMode() {
   const dispatch = useAppDispatch();
   const backendId = useAppSelector((state) => state.backends.activeBackendId);
-  return useCallback((space: Space, mode: ModeId) => {
-    if (!providerSupportsMode(space.providerId, mode)) return false;
-    dispatch(setPreferredSpaceMode({ key: spaceModeKey(backendId, space.id), mode }));
+  const { spaces } = useActiveSpace();
+  return useCallback((mode: ModeId) => {
+    if (!spaces.some((item) => isProviderId(item.providerId) && providerSupportsMode(item.providerId, mode))) return false;
+    dispatch(setActiveMode({ backendId, mode }));
     return true;
-  }, [backendId, dispatch]);
+  }, [backendId, spaces, dispatch]);
 }
 
 /** The floating chat reads the main window's current Space, not its own stale query cache. */
@@ -54,7 +57,7 @@ export function ActiveSpaceOverrideProvider({
 
 export function useActiveSpace() {
   const override = useContext(ActiveSpaceOverrideContext);
-  const { backendId = null, preferences, routeMode, routeProviderId } = useContext(SpaceModeContext) ?? {};
+  const { mode, onWorkspace, conversation } = useContext(SpaceModeContext) ?? {};
   // selectFromResult keeps subscribers from re-rendering on isFetching flips —
   // this hook feeds provider resolution app-wide (AppContent included), so a
   // default subscription would fan every spaces refetch out to the whole tree.
@@ -67,33 +70,39 @@ export function useActiveSpace() {
       selectFromResult: ({ data, isLoading }) => ({ data, isLoading }),
     });
 
-  const activeSpaceId = override?.id ?? appSettings?.activeSpaceId ?? "";
+  const savedSpaceId = appSettings?.activeSpaceId ?? "";
 
   /** False until both queries have data — gate provider-keyed mounts on this. */
   const isLoaded = !!override || (!isLoadingSettings && !isLoadingSpaces);
 
-  const spaces = useMemo(() => {
-    return allSpaces.filter((space) => !space.isArchived).map((space) => {
-      const mode = preferences?.[spaceModeKey(backendId, space.id)];
-      return isModeId(mode) && mode !== space.mode && providerSupportsMode(space.providerId, mode)
-        ? { ...space, mode }
-        : space;
-    });
-  }, [allSpaces, backendId, preferences]);
+  const spaces = useMemo(() => allSpaces.filter((space) => !space.isArchived), [allSpaces]);
 
-  const activeSpace = useMemo(() => {
+  // Mode belongs to the window. A Code-only provider cannot take over Work or Chat.
+  const draftSpace = useMemo(() => {
     if (override) return override;
-    const space = spaces.find((item) => item.id === activeSpaceId) ?? allSpaces.find((item) => item.id === activeSpaceId);
-    if (space && isModeId(routeMode) && space.mode !== routeMode &&
-      (!routeProviderId || routeProviderId === space.providerId) && providerSupportsMode(space.providerId, routeMode)) {
-      return { ...space, mode: routeMode };
-    }
-    return space;
-  }, [override, spaces, allSpaces, activeSpaceId, routeMode, routeProviderId]);
+    const home = spaces.find((item) => item.id === savedSpaceId);
+    if (!mode) return home;
+    const compatible = (space: Space) => isProviderId(space.providerId) && providerSupportsMode(space.providerId, mode);
+    // Keep an existing Work or Chat route readable even if only Code agents
+    // remain enabled. Archived profiles never become composer destinations.
+    const space = home && compatible(home) ? home : spaces.find(compatible) ?? allSpaces.find(compatible);
+    if (!space) return spaces.find((item) => isProviderId(item.providerId)) ?? home;
+    return space.mode === mode ? space : { ...space, mode };
+  }, [override, spaces, allSpaces, savedSpaceId, mode]);
+
+  // The run's exact Space wins, even when several profiles use the same agent.
+  // This projection is local to the conversation, including the shell and MCP apps.
+  const activeSpace = useMemo(() => {
+    if (override || !onWorkspace || !conversation || conversation.mode !== draftSpace?.mode) return draftSpace;
+    const space = resolveRunSpaceTarget(conversation, spaces, draftSpace?.id ?? null, allSpaces);
+    if (!space || !draftSpace) return draftSpace;
+    return space.mode === draftSpace.mode ? space : { ...space, mode: draftSpace.mode };
+  }, [override, onWorkspace, conversation, allSpaces, spaces, draftSpace]);
 
   return {
-    activeSpaceId,
+    activeSpaceId: activeSpace?.id ?? savedSpaceId,
     activeSpace,
+    draftSpace,
     isLoaded,
     spaces,
     allSpaces,

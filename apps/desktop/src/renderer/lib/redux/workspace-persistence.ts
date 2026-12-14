@@ -2,7 +2,7 @@ import { createMigrate, createTransform, type PersistedState } from "redux-persi
 import storage from "redux-persist/lib/storage";
 import type { FileNode } from "@/features/workspace/types/file-explorer";
 import type { ConversationSettings } from "@mains/contracts/run-settings";
-import type { ReviewFileState } from "./slices/workspaceSlice";
+import type { ReviewFileState, SentMessageModel, WorkspaceState } from "./slices/workspaceSlice";
 import { isRunTab } from "@/features/workspace/lib/repo-utils";
 
 // Conversation preferences are canonical backend data; drafts and the last-used
@@ -82,21 +82,63 @@ const workspaceMigrations = {
     next.draftTextByKey = drafts;
     return next;
   },
+  // Consolidate the old Space/provider snapshots without losing open chats.
+  // Keep the on-screen editor and selection when multiple profiles shared a repo.
+  4: (state: PersistedState): PersistedState => {
+    if (!state) return state;
+    const next = { ...state } as NonNullable<PersistedState> & Partial<WorkspaceState>;
+    const mergedKey = (key: string) => {
+      try {
+        const parts = JSON.parse(key);
+        if (Array.isArray(parts) && parts.length === 5) return JSON.stringify([parts[0], null, null, parts[3], parts[4]]);
+      } catch { /* Preserve unrelated legacy entries. */ }
+      return key;
+    };
+    const views: WorkspaceState["workspaceViews"] = {};
+    for (const [key, view] of Object.entries(next.workspaceViews ?? {})) {
+      // The top-level state supersedes the last snapshot of the active view.
+      if (key === next.workspaceViewKey) continue;
+      const id = mergedKey(key);
+      const prior = views[id];
+      const ids = view.openRunIds ?? (isRunTab(view.activeTab) ? [view.activeTab] : []);
+      views[id] = { ...view, openRunIds: [...new Set([...(prior?.openRunIds ?? []), ...ids])] };
+    }
+    if (next.workspaceViewKey) {
+      next.workspaceViewKey = mergedKey(next.workspaceViewKey);
+      next.openRunIds = [...new Set([...(views[next.workspaceViewKey]?.openRunIds ?? []), ...(next.openRunIds ?? [])])];
+    }
+    next.workspaceViews = views;
+    return next;
+  },
+  5: (state: PersistedState): PersistedState => {
+    if (!state) return state;
+    const next = { ...state } as NonNullable<PersistedState> & Partial<WorkspaceState> & {
+      lastSentModelByBackend?: Record<string, SentMessageModel>;
+    };
+    next.recentSentModelsByBackend ??= Object.fromEntries(
+      Object.entries(next.lastSentModelByBackend ?? {}).map(([backend, sent]) => [backend, [sent]]),
+    );
+    delete next.lastSentModelByBackend;
+    return next;
+  },
 };
 
 export const workspacePersistConfig = {
   key: "workspace",
   storage,
-  version: 3,
+  version: 5,
   migrate: createMigrate(workspaceMigrations),
   transforms: [selectedFileTransform, conversationSettingsTransform],
   whitelist: [
     "selectedModelByProvider",
+    "modelDisplayNameByKey",
     "conversationSettingsByKey",
     "lastRunSettingsByProvider",
+    "recentSentModelsByBackend",
     "selectedProviderId",
     "thinkingEnabled",
     "activeWorkspaceIdByProvider",
+    "lastWorkspaceByBackend",
     "workspaceViewKey",
     "workspaceViews",
     "reviewFileStatesByWorkspace",

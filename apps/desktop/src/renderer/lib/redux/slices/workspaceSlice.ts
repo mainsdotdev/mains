@@ -30,6 +30,14 @@ export interface ReviewTab {
 
 export type WorkspaceSidebarTab = "files" | "changes" | "reviews";
 
+/** The model actually submitted, independent of the chat currently on screen. */
+export interface SentMessageModel {
+  spaceId: string;
+  providerId: string;
+  model: string;
+  effort: Pick<ConversationSettings["config"], "effortLevel" | "modelReasoningEffort" | "thinkingMode" | "ultracode">;
+}
+
 export interface EditorRevealTarget {
   fullPath: string;
   /** One-based line number. */
@@ -70,12 +78,21 @@ export interface WorkspaceState {
   workspaceViewNeedsDefaultRun: boolean;
   activeWorkspaceIdByProvider: Record<string, string>;
   selectedModelByProvider: Record<string, string>;
+  /** Last catalogue label for a selected model, scoped to its backend and provider. */
+  modelDisplayNameByKey: Record<string, string>;
   conversationSettingsByKey: Record<string, ConversationSettings>;
+  pendingRunHandoffs: Record<string, true>;
   lastRunSettingsByProvider: Record<string, ConversationSettings>;
+  /** Most recent first, at most one accepted send per provider. */
+  recentSentModelsByBackend: Record<string, SentMessageModel[]>;
+  lastSentOrderByProvider: Record<string, number>;
   /** In-flight settings intent is renderer-local and is never persisted. */
   runSettingsIntentByProvider: Record<string, { revision: number; ownerKey: string }>;
   lastRunSettingsRevisionByProvider: Record<string, number>;
   selectedProviderId: string;
+  /** Mounted run only. Opening an existing chat must leave new-chat preferences alone. */
+  composerRunSpace: { backendId: string | null; spaceId: string | null; providerId: string; mode: string } | null;
+  lastWorkspaceByBackend: Record<string, string>;
   thinkingEnabled: boolean;
   selectedFile: FileNode | null;
   selectedFileContent: FileContentResponse | null;
@@ -154,11 +171,17 @@ const initialState: WorkspaceState = {
   workspaceViewNeedsDefaultRun: false,
   activeWorkspaceIdByProvider: {},
   selectedModelByProvider: {},
+  modelDisplayNameByKey: {},
   conversationSettingsByKey: {},
+  pendingRunHandoffs: {},
   lastRunSettingsByProvider: {},
+  recentSentModelsByBackend: {},
+  lastSentOrderByProvider: {},
   runSettingsIntentByProvider: {},
   lastRunSettingsRevisionByProvider: {},
   selectedProviderId: PROVIDER_IDS.claude,
+  composerRunSpace: null,
+  lastWorkspaceByBackend: {},
   thinkingEnabled: false,
   selectedFile: null,
   selectedFileContent: null,
@@ -265,9 +288,16 @@ const workspaceSlice = createSlice({
   name: "workspace",
   initialState,
   reducers: {
+    setRunHandoffPending: (state, { payload }: PayloadAction<{ key: string; pending: boolean }>) => {
+      if (payload.pending) state.pendingRunHandoffs[payload.key] = true;
+      else delete state.pendingRunHandoffs[payload.key];
+    },
+    setComposerRunSpace: (state, { payload }: PayloadAction<WorkspaceState["composerRunSpace"]>) => {
+      state.composerRunSpace = payload;
+    },
     activateWorkspaceView: (
       state,
-      action: PayloadAction<{ key: string; workspaceId: string | null; providerId: string; rememberWorkspace?: boolean }>,
+      action: PayloadAction<{ key: string; workspaceId: string | null; providerId: string; backendId?: string | null; rememberWorkspace?: boolean }>,
     ) => {
       const { key, workspaceId, providerId, rememberWorkspace = true } = action.payload;
       if (state.workspaceViewKey !== key) {
@@ -282,7 +312,10 @@ const workspaceSlice = createSlice({
       if (state.selectedProviderId !== providerId) state.providerAuthTerminal = null;
       state.activeWorkspaceId = workspaceId;
       state.selectedProviderId = providerId;
-      if (workspaceId && rememberWorkspace) state.activeWorkspaceIdByProvider[providerId] = workspaceId;
+      if (workspaceId && rememberWorkspace) {
+        state.lastWorkspaceByBackend[action.payload.backendId ?? "local"] = workspaceId;
+        state.activeWorkspaceIdByProvider[providerId] = workspaceId;
+      }
     },
     setComposerContextKey: (state, action: PayloadAction<string>) => {
       state.composerContextReady = true;
@@ -338,6 +371,7 @@ const workspaceSlice = createSlice({
     forgetWorkspaceUiState: (state, action: PayloadAction<{ backendId: string; workspaceId: string }>) => {
       const { backendId, workspaceId } = action.payload;
       delete state.reviewFileStatesByWorkspace[workspaceReviewKey(backendId, workspaceId)];
+      if (state.lastWorkspaceByBackend[backendId] === workspaceId) delete state.lastWorkspaceByBackend[backendId];
       for (const key of Object.keys(state.workspaceViews)) {
         if (isWorkspaceViewKey(key, backendId, workspaceId)) delete state.workspaceViews[key];
       }
@@ -371,6 +405,9 @@ const workspaceSlice = createSlice({
     setWorkspaceModel: (state, action: PayloadAction<{ providerId: string; model: string }>) => {
       state.selectedModelByProvider[action.payload.providerId] = action.payload.model;
     },
+    rememberModelDisplayName: (state, { payload }: PayloadAction<{ key: string; name: string }>) => {
+      state.modelDisplayNameByKey[payload.key] = payload.name;
+    },
     setConversationSettings: (state, action: PayloadAction<{ key: string; settings: ConversationSettings }>) => {
       state.conversationSettingsByKey[action.payload.key] = action.payload.settings;
     },
@@ -378,6 +415,25 @@ const workspaceSlice = createSlice({
       const { backendId, providerId, ownerKey } = action.payload;
       const key = providerSettingsKey(backendId, providerId);
       state.runSettingsIntentByProvider[key] = { revision: (state.runSettingsIntentByProvider[key]?.revision ?? 0) + 1, ownerKey };
+    },
+    rememberSentModel: (state, { payload }: PayloadAction<{
+      backendId: string | null; providerId: string; spaceId: string; settings: ConversationSettings; order: number;
+    }>) => {
+      const { providerId, spaceId, settings, order } = payload;
+      const backend = payload.backendId ?? "local";
+      // Keep late acknowledgements from other providers as fallbacks, in
+      // submission order. Restored entries precede all sends in this session.
+      const key = providerSettingsKey(payload.backendId, providerId);
+      const orders = state.lastSentOrderByProvider;
+      if (order < (orders[key] ?? 0)) return;
+      orders[key] = order;
+      const { effortLevel, modelReasoningEffort, thinkingMode, ultracode } = snapshotRunSettingConfig(providerId, { ...settings.config });
+      const recent = (state.recentSentModelsByBackend[backend] ?? []).filter((item) => item.providerId !== providerId);
+      const index = recent.findIndex((item) => (orders[providerSettingsKey(payload.backendId, item.providerId)] ?? 0) <= order);
+      recent.splice(index < 0 ? recent.length : index, 0, {
+        spaceId, providerId, model: settings.model, effort: { effortLevel, modelReasoningEffort, thinkingMode, ultracode },
+      });
+      state.recentSentModelsByBackend[backend] = recent;
     },
     rememberRunSettings: (state, action: PayloadAction<{ backendId: string | null; providerId: string; settings: ConversationSettings; revision?: number }>) => {
       const { backendId, providerId, settings } = action.payload;
@@ -693,6 +749,8 @@ const workspaceSlice = createSlice({
 
 export const {
   activateWorkspaceView,
+  setComposerRunSpace,
+  setRunHandoffPending,
   setComposerContextKey,
   setDraftText,
   setRunDirectoryDraft,
@@ -703,7 +761,9 @@ export const {
   forgetWorkspaceUiState,
   setWorkspaceSidebarTab,
   setWorkspaceModel,
+  rememberModelDisplayName,
   setConversationSettings,
+  rememberSentModel,
   rememberRunSettings,
   beginRunSettingsIntent,
   transferConversationSettings,

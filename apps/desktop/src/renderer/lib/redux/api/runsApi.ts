@@ -46,6 +46,7 @@ export interface Run extends Partial<BackendOwnership> {
   collectionId: string | null;
   spaceId: string | null;
   providerId: string;
+  previousProviderIds?: string[];
   /** Experience mode snapshotted at run start (see shared/modes.ts). */
   mode: ModeId;
   model: string | null;

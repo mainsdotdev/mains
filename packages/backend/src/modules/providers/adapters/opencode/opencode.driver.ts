@@ -93,7 +93,7 @@ async function adoptOpenCodeTitle(runId: string, title: string): Promise<void> {
   const current = run.title?.trim() ?? "";
   const fallback = run.goal ? promptFallbackTitle(run.goal) : "";
   if (current && current !== fallback && openCodeSessionTitle(current)) return;
-  await runsRepo.updateRun(runId, { title });
+  await runsRepo.updateRun(runId, { title }, { generatedTitle: true });
   emit("runs:updated", { runId, ts: Date.now() });
 }
 
@@ -771,6 +771,8 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
       sessions.set(runId, run.sessionId);
       return true;
     },
+
+    detachSession(runId) { sessions.delete(runId); },
 
     async deleteSession(runId): Promise<void> {
       const sessionId = sessions.get(runId);

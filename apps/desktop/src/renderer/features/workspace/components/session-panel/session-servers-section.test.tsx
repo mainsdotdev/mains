@@ -229,7 +229,7 @@ describe("session panel running servers", () => {
     expect(invoke.mock.calls.some(([channel]) => channel === CHANNELS.terminal.destroy)).toBe(false);
   });
 
-  it("shows live ports alongside a workspace-less Work session and jumps through an existing Code space", async () => {
+  it("shows live ports alongside a workspace-less Work session and opens the workspace without switching providers", async () => {
     spaces.unshift({ id: "work", mode: "work" });
     activeSpaceId = "work";
     sessions = [session("api", "b", [8080])];
@@ -242,7 +242,7 @@ describe("session panel running servers", () => {
     expect(screen.queryByRole("button", { name: /Stop terminal/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^node :8080/ }));
     await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/code/b"));
-    expect(activeSpaceId).toBe("code");
+    expect(activeSpaceId).toBe("work");
     expect(spaces[0].mode).toBe("work");
     expect(testStore.getState().terminal.selectedByWorkspace[terminalWorkspaceKey("local", "b")]).toBe("api");
     expect(testStore.getState().appSettings.bottomTerminalOpen).toBe(true);

@@ -54,10 +54,6 @@ import { useLocalImageUrl } from "@/hooks/use-local-image-url";
 import { classifyDocType } from "@/lib/document-viewer";
 import { appApi, getTransport } from "@/lib/transport";
 import { useCapabilities } from "@/lib/platform";
-import { useActiveSpace } from "@/hooks/use-active-space";
-import { useSpaceProviderVariant } from "@/hooks/use-space-provider-variant";
-import { useAppDispatch } from "@/lib/redux/hooks";
-import { updateAtlasPageChat } from "@/lib/redux/slices/atlasSlice";
 import { useJumpToRun } from "@/features/workspace/hooks/use-jump-to-run";
 import { useBridgeStatus } from "@/features/bridge/hooks/use-bridge";
 import { bridgeBackend } from "@/features/bridge/lib/backends";
@@ -142,25 +138,12 @@ function ImageTile({ entry, onOpen, fill = false, device }: { entry: Entry; onOp
 
 export function AtlasLibrary({ accountId }: { accountId: string }) {
   const navigate = useNavigate();
-  const dispatch = useAppDispatch();
   const ownerKey = useAtlasOwnerKey(accountId);
   const currentOwner = useRef<string | null>(ownerKey);
   useEffect(() => {
     currentOwner.current = ownerKey;
     return () => { currentOwner.current = null; };
   }, [ownerKey]);
-  const provider = useSpaceProviderVariant();
-  const ProviderIcon = provider.icon;
-  const { activeSpace, spaces } = useActiveSpace();
-  const providerSpaces = spaces.filter(
-    (space) =>
-      space.accountId === accountId &&
-      space.providerId === provider.providerId,
-  );
-  const creationSpace =
-    activeSpace?.accountId === accountId && activeSpace.providerId === provider.providerId
-      ? activeSpace
-      : providerSpaces[0];
   const creatingPage = useRef(false);
   const [params, setParams] = useSearchParams();
   const { type, scope, collectionId } = atlasView(params);
@@ -261,7 +244,6 @@ export function AtlasLibrary({ accountId }: { accountId: string }) {
   };
   const newPage = async (
     template?: (typeof ATLAS_TEMPLATES)[number],
-    chat?: { draft: string; spaceId: string | null },
   ) => {
     if (creatingPage.current) return;
     creatingPage.current = true;
@@ -274,14 +256,6 @@ export function AtlasLibrary({ accountId }: { accountId: string }) {
         collectionId: collectionId || null,
       }).unwrap();
       if (getTransport() !== transport) return;
-      if (chat)
-        dispatch(
-          updateAtlasPageChat({
-            ownerKey,
-            id: page.item.id,
-            patch: { ...chat, mode: "details" },
-          }),
-        );
       navigate(`/atlas/${page.item.id}`);
     } catch (error) {
       toast.error(atlasError(error));
@@ -614,7 +588,7 @@ export function AtlasLibrary({ accountId }: { accountId: string }) {
                       onClick={() => { close(); navigate(atlasImageCreatorHref(collectionId)); }}>
                       <Picture className="size-4" />New image
                     </DropdownMenuItem>}
-                    {provider.supportsAtlas && <><DropdownMenuItem
+                    <DropdownMenuItem
                       onClick={() => {
                         close();
                         void newPage();
@@ -637,7 +611,7 @@ export function AtlasLibrary({ accountId }: { accountId: string }) {
                           {template.title}
                         </DropdownMenuItem>
                       );
-                    })}</>}
+                    })}
                   </>
                 )}
               </AtlasMenu>
@@ -716,7 +690,7 @@ export function AtlasLibrary({ accountId }: { accountId: string }) {
         </Button>
       </div>}
       <div className="scroll-bounce min-h-0 flex-1 overflow-y-auto noscrollbar px-6 pt-8 pb-16 md:px-12 xl:px-16 mask-[linear-gradient(to_bottom,transparent,black_1.75rem)]">
-        {provider.supportsAtlas && type === "all" && scope === "all" && !params.get("tag") && !searchValue && page === 1 && (
+        {type === "all" && scope === "all" && !params.get("tag") && !searchValue && page === 1 && (
           <section className="mb-10" aria-label="Start a page">
             <Text size="sm" weight="medium" className="mb-4">
               Start a page
@@ -726,21 +700,6 @@ export function AtlasLibrary({ accountId }: { accountId: string }) {
               className="pb-2"
               contentClassName="flex min-w-full w-max gap-3"
             >
-              <Button
-                disabled={creating.isLoading}
-                onClick={() =>
-                  void newPage(undefined, {
-                    draft: "Create a page about ",
-                    spaceId: creationSpace?.id ?? null,
-                  })
-                }
-                className={templateCardClass}
-              >
-                <ProviderIcon className="size-4 shrink-0 text-primary-800 dark:text-primary-200" />
-                <span className="whitespace-nowrap text-s text-primary-800 dark:text-primary-200">
-                  Create page with {provider.label}
-                </span>
-              </Button>
               {ATLAS_TEMPLATES.map((template, index) => {
                 const { Icon, color } = templateIcons[index];
                 return (
@@ -809,7 +768,7 @@ export function AtlasLibrary({ accountId }: { accountId: string }) {
                       : "Files from your conversations will appear here. Save to Atlas to keep a permanent copy."}
             </Muted>
             {!searchValue && type === "bookmark" && scope === "all" && <Button variant="primary" className="mt-6" onClick={() => openAtlasBookmark({ accountId, collectionId: collectionId || undefined })}>Save a bookmark</Button>}
-            {provider.supportsAtlas && !searchValue &&
+            {!searchValue &&
               scope === "all" &&
               (type === "page" || type === "all") && (
                 <Button

@@ -1,4 +1,5 @@
 import type { ProviderId } from "./provider-ids";
+import type { RunSettingConfig } from "./run-settings";
 
 export const RUN_HANDOFF_MESSAGE_LIMIT = 4_000;
 
@@ -14,6 +15,23 @@ export interface RunHandoffPreview {
   branch: string | null;
   revision: string;
   targets: RunHandoffTarget[];
+}
+
+export interface HandoffModelSelection {
+  model: string;
+  effort: string;
+  thinkingMode: boolean;
+  /** Target provider controls chosen before sending the first message. */
+  config?: RunSettingConfig;
+}
+
+/** Switch the next turn of an existing conversation without sending a prompt. */
+export interface HandoffInPlacePayload {
+  runId: string;
+  sourceProviderId: string;
+  targetSpaceId: string;
+  /** Explicit composer choice. Direct provider switches use the target defaults. */
+  selection?: HandoffModelSelection;
 }
 
 export interface StartRunHandoffPayload {

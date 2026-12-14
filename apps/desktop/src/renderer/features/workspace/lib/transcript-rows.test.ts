@@ -4,7 +4,7 @@ import { groupEvents } from "./group-events";
 import { mergeRunEvents } from "./run-event-mappers";
 import {
   buildTurnRenderRows,
-  matchModelChangesToPromptGroups,
+  matchPromptTurns,
   matchTurnsToGroups,
   lastPromptSuggestionIndex,
 } from "./transcript-rows";
@@ -695,7 +695,7 @@ describe("matchTurnsToGroups", () => {
   });
 });
 
-describe("matchModelChangesToPromptGroups", () => {
+describe("matchPromptTurns", () => {
   const events = [
     ev({ id: "u1", content: "first", metadata: { kind: "user-prompt" } }),
     ev({ id: "r1", content: "one", metadata: { kind: "report" } }),
@@ -710,13 +710,13 @@ describe("matchModelChangesToPromptGroups", () => {
       group.events.some((event) => event.id === "u2"),
     );
 
-    const changes = matchModelChangesToPromptGroups(groups, [
+    const { modelChanges } = matchPromptTurns(groups, [
       turn(0, "gpt-5.6-sol"),
       turn(1, "gpt-5.6-terra"),
       turn(2, "gpt-5.6-terra"),
     ]);
 
-    expect([...changes.entries()]).toEqual([
+    expect([...modelChanges.entries()]).toEqual([
       [
         secondPrompt,
         { fromModel: "gpt-5.6-sol", toModel: "gpt-5.6-terra" },
@@ -724,15 +724,55 @@ describe("matchModelChangesToPromptGroups", () => {
     ]);
   });
 
+  it("keeps consecutive handoffs on their prompts even when two providers serve the same model", () => {
+    const groups = groupEvents(events);
+    const { modelChanges, promptProviders } = matchPromptTurns(groups, [
+      { ...turn(0, "gpt-6.1-terra"), metadata: { handoffProviderId: "codex" } },
+      { ...turn(1, "gpt-6.1-terra"), metadata: { handoffProviderId: "cursor" } },
+      turn(2, "claude-sonnet-5-5"),
+    ], "claude_code");
+
+    expect([...promptProviders.values()]).toEqual(["codex", "cursor", "claude_code"]);
+    expect([...modelChanges].map(([index, change]) => [groups[index].events[0].id, change.handoff])).toEqual([
+      ["u2", { fromProviderId: "codex", toProviderId: "cursor" }],
+      ["u3", { fromProviderId: "cursor", toProviderId: "claude_code" }],
+    ]);
+  });
+
+  it("treats a model switch inside a previous provider session as an ordinary change", () => {
+    const metadata = { handoffProviderId: "cursor" };
+    const { modelChanges, promptProviders } = matchPromptTurns(groupEvents(events), [
+      { ...turn(0, "gpt-6.1-terra"), metadata },
+      { ...turn(1, "claude-sonnet-5-5"), metadata },
+    ], "codex");
+
+    expect([...promptProviders.values()]).toEqual(["cursor", "cursor"]);
+    expect([...modelChanges.values()]).toEqual([{ fromModel: "gpt-6.1-terra", toModel: "claude-sonnet-5-5" }]);
+  });
+
+  it("matches a partially loaded page by turn id before the destination reports its model", () => {
+    const groups = groupEvents([ev({ id: "u2", content: "second", metadata: { kind: "user-prompt", turnId: 2 } })]);
+    const { modelChanges, promptProviders } = matchPromptTurns(groups, [
+      { ...turn(0, "claude-sonnet-5-5"), metadata: { handoffProviderId: "claude_code" } },
+      turn(1, null),
+    ], "codex");
+
+    expect(promptProviders.get(0)).toBe("codex");
+    expect(modelChanges.get(0)).toEqual({
+      fromModel: "claude-sonnet-5-5", toModel: "",
+      handoff: { fromProviderId: "claude_code", toProviderId: "codex" },
+    });
+  });
+
   it("does not guess across missing historical model data", () => {
     const groups = groupEvents(events);
-    const changes = matchModelChangesToPromptGroups(groups, [
+    const { modelChanges } = matchPromptTurns(groups, [
       turn(0, "gpt-5.6-sol"),
       turn(1, null),
       turn(2, "gpt-5.6-terra"),
     ]);
 
-    expect(changes.size).toBe(0);
+    expect(modelChanges.size).toBe(0);
   });
 });
 
@@ -752,7 +792,12 @@ describe("steer transcript boundaries", () => {
     expect(sessions.size).toBe(2);
     expect(sessions.get(at("a2"))?.elapsed).toBe(7000);
     expect(sessions.has(at("a1"))).toBe(false);
-    const markers = matchModelChangesToPromptGroups(groups, [turn(0, "first-model"), turn(1, "second-model")]);
-    expect([...markers.keys()]).toEqual([at("u2")]);
+    const { modelChanges, promptProviders } = matchPromptTurns(groups, [
+      { ...turn(0, "first-model"), metadata: { handoffProviderId: "claude_code" } },
+      turn(1, "second-model"),
+    ], "codex");
+    expect([...modelChanges.keys()]).toEqual([at("u2")]);
+    expect(promptProviders.get(at("steer"))).toBe("claude_code");
+    expect(promptProviders.get(at("u2"))).toBe("codex");
   });
 });

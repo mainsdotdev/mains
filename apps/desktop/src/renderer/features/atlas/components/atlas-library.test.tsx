@@ -684,22 +684,17 @@ describe("Atlas Page grid previews", () => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("Atlas page starters", () => {
-  it.each([
-    ["codex", "Codex"],
-    ["claude_code", "Claude"],
-  ])("opens a blank Page with an editable prompt for %s", async (providerId, label) => {
-    mocks.providerId = providerId;
+  it("offers templates and blank pages independently of the active provider", async () => {
+    mocks.providerId = "cursor";
     const { store } = setup();
     const section = screen.getByRole("region", { name: "Start a page" });
-    const first = within(section).getAllByRole("button")[0];
-    expect(first.textContent).toMatch(new RegExp(`Create page with\\s+${label}`));
-    fireEvent.click(first);
+    expect(within(section).queryByText(/Create page with/)).toBeNull();
+    expect(within(section).getByRole("button", { name: "Project brief" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "New Atlas item" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Blank page" }));
     await screen.findByTestId("page-draft");
-    expect(screen.getByTestId("url").textContent).toBe("/atlas/new-page");
-    expect(screen.getByTestId("page-draft").textContent).toBe("Create a page about ");
     expect(mocks.create).toHaveBeenCalledWith({ accountId: "account", title: "Untitled page", markdown: undefined, collectionId: "project" });
-    expect(store.getState().atlas.byOwner['["backend-a","account"]'].chats["new-page"])
-      .toMatchObject({ draft: "Create a page about ", mode: "details", spaceId: "active-chat", runId: null });
+    expect(store.getState().atlas.byOwner['["backend-a","account"]'].chats["new-page"]).toBeUndefined();
     expect(store.getState().atlas.byOwner['["backend-a","account"]'].chats["existing-page"].draft).toBe("Keep my draft");
   });
 
@@ -717,7 +712,7 @@ describe("Atlas page starters", () => {
   it("does not open a Page or seed its draft after a failed creation", async () => {
     mocks.create.mockImplementation(() => ({ unwrap: async () => { throw new Error("Could not create page"); } }));
     const { store } = setup();
-    fireEvent.click(screen.getByRole("button", { name: "Create page with Codex" }));
+    fireEvent.click(screen.getByRole("button", { name: "Project brief" }));
     await waitFor(() => expect(mocks.error).toHaveBeenCalledWith("Could not create page"));
     expect(screen.getByTestId("url").textContent).toBe("/atlas?project=project");
     expect(store.getState().atlas.byOwner['["backend-a","account"]'].chats["new-page"]).toBeUndefined();
@@ -728,7 +723,7 @@ describe("Atlas page starters", () => {
     const pending = new Promise<{ item: { id: string } }>((finish) => { resolve = finish; });
     mocks.create.mockImplementation(() => ({ unwrap: () => pending }));
     const { store } = setup();
-    const card = screen.getByRole("button", { name: "Create page with Codex" });
+    const card = screen.getByRole("button", { name: "Project brief" });
     fireEvent.click(card);
     fireEvent.click(card);
     expect(mocks.create).toHaveBeenCalledOnce();

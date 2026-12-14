@@ -23,6 +23,7 @@ export interface Run {
   goal: string;
   title?: string;
   providerId: string;
+  previousProviderIds?: string[];
   model?: string | null;
   configSnapshot?: Record<string, unknown> | null;
   startedAt?: Date;

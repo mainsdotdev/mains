@@ -7,6 +7,8 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import { useRef, useState } from "react";
+import { ModelSelectDropdown } from "@/components/ui";
 import { configureStore } from "@reduxjs/toolkit";
 import { Provider } from "react-redux";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,7 +21,7 @@ vi.mock("@/lib/transport", () => ({
 }));
 import { baseApi } from "@/lib/redux/api/baseApi";
 import { CHANNELS } from "@mains/contracts/channels";
-import SpaceSelector from "./space-selector";
+import ComposerProviderList from "./composer-provider-list";
 
 const spaces: Space[] = [
   {
@@ -50,11 +52,10 @@ function renderSelector() {
   const onSpaceChange = vi.fn();
   render(
     <Provider store={store}>
-      <SpaceSelector
+      <ComposerProviderList
         spaces={spaces}
         activeSpaceId={spaces[0].id}
         onSpaceChange={onSpaceChange}
-        orientation="vertical"
       />
     </Provider>,
   );
@@ -89,6 +90,70 @@ afterEach(() => {
     .forEach((store) => store.dispatch(baseApi.util.resetApiState()));
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+it("switches provider without closing an empty model menu and selects from the new catalog", () => {
+  const store = makeStore();
+  stores.push(store);
+  const select = vi.fn();
+  function Picker() {
+    const [spaceId, setSpace] = useState(spaces[0].id);
+    const [open, setOpen] = useState(false);
+    const ref = useRef<HTMLDivElement>(null);
+    const codex = spaceId === spaces[1].id;
+    return <ModelSelectDropdown renderProviders={() => (
+      <ComposerProviderList spaces={spaces.slice(0, 2)} activeSpaceId={spaceId} onSpaceChange={setSpace} />
+    )} variant={codex ? "codex" : "claude"} model="" models={codex ? ["Test model"] : []}
+      modelEffortLevelsByModel={{}} onModelChange={select} thinkingMode={false} effortLevel=""
+      onEffortLevelChange={vi.fn()} onThinkingModeToggle={vi.fn()} isOpen={open}
+      onToggle={() => setOpen(!open)} onClose={() => setOpen(false)} dropdownRef={ref} />;
+  }
+  render(<Provider store={store}><Picker /></Provider>);
+  fireEvent.click(screen.getByText("No models found"));
+  const menu = screen.getByRole("menu", { name: "Model selection" });
+  const icons = within(menu).getByRole("group", { name: "Providers" });
+  // An SVG may supply its own title. Only the icons should be visible.
+  expect(within(icons).queryAllByText(/Claude|Codex/, { ignore: "svg, svg *" })).toHaveLength(0);
+  for (const button of within(icons).getAllByRole("button")) {
+    expect(button.querySelector("svg")).toBeTruthy();
+  }
+  expect(menu.style.height).toBe("240px");
+  expect(within(icons).getByRole("button", { name: "Claude" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("status").textContent).toBe("No models available");
+  fireEvent.click(screen.getByRole("button", { name: "Codex" }));
+  expect(screen.getByRole("menu", { name: "Model selection" })).toBe(menu);
+  expect(menu.style.height).toBe("240px");
+  expect(within(icons).getByRole("button", { name: "Codex" }).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Test model" }));
+  expect(select).toHaveBeenCalledWith("Test model");
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
+it("keeps an inactive model and effort on its trigger and explains the status only on hover", async () => {
+  const store = makeStore();
+  stores.push(store);
+  const handoff = vi.fn();
+  function Picker() {
+    const [open, setOpen] = useState(false);
+    const ref = useRef<HTMLDivElement>(null);
+    return <ModelSelectDropdown providerInactive isLoading variant="codex" model="GPT Astra"
+      renderProviders={() => <ComposerProviderList spaces={[spaces[0]]} activeSpaceId={spaces[1].id} handoff onSpaceChange={handoff} />}
+      models={["Stale catalog"]} modelEffortLevelsByModel={{}} onModelChange={vi.fn()}
+      thinkingMode effortLevel="high" onEffortLevelChange={vi.fn()} onThinkingModeToggle={vi.fn()}
+      isOpen={open} onToggle={() => setOpen(!open)} onClose={() => setOpen(false)} dropdownRef={ref} />;
+  }
+  render(<Provider store={store}><Picker /></Provider>);
+  const trigger = screen.getByRole("button", { name: /GPT Astra\s*High/i });
+  expect(screen.queryByText(/disabled/i)).toBeNull();
+  fireEvent.mouseEnter(trigger);
+  await advance();
+  expect(screen.getByRole("tooltip").textContent).toContain("Codex is disabled");
+  fireEvent.mouseLeave(trigger);
+  fireEvent.click(trigger);
+  expect(screen.queryByRole("menuitemradio")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Codex" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Handoff to Claude" }));
+  expect(handoff).toHaveBeenCalledExactlyOnceWith("claude-space");
 });
 
 describe("space usage hover cards", () => {

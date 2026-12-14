@@ -1869,7 +1869,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
               const title = typeof p.update.title === "string"
                 ? p.update.title.replace(/(?:<\|eos\|>)+\s*$/, "").trim() : "";
               if (title) {
-                void execution.project(async () => { await runsRepo.updateRun(cs.runId, { title }); });
+                void execution.project(async () => { await runsRepo.updateRun(cs.runId, { title }, { generatedTitle: true }); });
               }
               return;
             }
@@ -1981,6 +1981,8 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       }
       return !!run && runsRepo.hasForkHistory(runId);
     },
+
+    detachSession(runId) { sessionIdMap.delete(runId); },
 
     async deleteSession(runId: string): Promise<void> {
       sessionIdMap.delete(runId);

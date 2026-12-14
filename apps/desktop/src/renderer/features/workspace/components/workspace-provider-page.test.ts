@@ -16,7 +16,7 @@ import { runOwnerKey } from "../../../../shared/ui-state-keys";
 import type { BrowserChatAction } from "../../../../shared/browser-chat-window";
 import { voiceChatPresence } from "../lib/voice-chat-presence";
 import { store } from "@/lib/redux";
-import { setContextItemsForKey } from "@/lib/redux/slices/workspaceSlice";
+import { rememberSentModel, setContextItemsForKey } from "@/lib/redux/slices/workspaceSlice";
 import type { ContextBrowserItem } from "../lib/composer-context";
 
 const annotation = (id: string, comment = "Remove this"): ContextBrowserItem => ({
@@ -125,14 +125,19 @@ vi.mock("@/features/workspace/components", () => ({
 }));
 
 vi.mock("@/lib/provider-variants", () => ({
+  getProviderVariantById: (id: string) => ({
+    providerId: id, variant: id === "claude_code" ? "claude" : "codex", label: id === "claude_code" ? "Claude" : "Codex",
+    icon: () => createElement("span", { "data-provider": id }),
+  }),
   PROVIDER_VARIANTS: { codex: { icon: () => createElement("span", null) } },
   getProviderVariant: () => ({
+    providerId: "codex",
     planExit: null,
     enableForkRun: false,
     enableSuggestions: false,
     label: "Codex",
     supportsGoalMode: false,
-    icon: () => createElement("span", null),
+    icon: () => createElement("span", { "data-provider": "codex" }),
   }),
 }));
 
@@ -317,11 +322,11 @@ describe("WorkspaceProviderPage while changing spaces", () => {
   it("restores only the saved Work conversation when a Code replica is currently selected", async () => {
     page.mode = "work";
     const codeRun = { id: "code-replica", mode: "developer", providerId: "codex", isReplica: true };
-    const workRun = { id: "work-replica", mode: "work", providerId: "codex", isReplica: true };
+    const workRun = { id: "work-replica", mode: "work", providerId: "claude_code", isReplica: true };
     page.state = { runs: [codeRun, workRun] };
     page.workspaceView = { activeTab: codeRun.id,
-      workspaceViewKey: JSON.stringify(["local", "space-codex", "codex", "developer", "remote-workspace"]),
-      workspaceViews: { [JSON.stringify(["local", "space-codex", "codex", "work", null])]: { activeTab: workRun.id } },
+      workspaceViewKey: JSON.stringify(["local", null, null, "developer", "remote-workspace"]),
+      workspaceViews: { [JSON.stringify(["local", null, null, "work", null])]: { activeTab: workRun.id } },
     };
     renderPage();
     expect((await screen.findByTestId("replica-view")).getAttribute("data-run")).toBe(workRun.id);
@@ -616,7 +621,8 @@ describe("WorkspaceProviderPage while changing spaces", () => {
   it("moves a pinned Code tab before workspace tools and retains its selection and node", () => {
     page.realTabs = true;
     const ordinary = { id: "regular-chat", title: "Regular chat", goal: "", status: "succeeded" };
-    const chat = { ...ordinary, id: "pinnable-chat", title: "Pinnable chat", pinnedAt: null };
+    const chat = { ...ordinary, id: "pinnable-chat", title: "Pinnable chat", pinnedAt: null,
+      mode: "developer", workspaceId: "workspace-1", providerId: "codex", previousProviderIds: ["claude_code"] };
     page.state = {
       runs: [ordinary, chat], runsLoaded: true, activeTab: chat.id, activeRunId: chat.id, activeRun: chat,
       selectedFile: { name: "readme.md" }, openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
@@ -627,9 +633,12 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       createElement(Header), createElement(WorkspaceProviderPage, { providerId: "codex", variant: "codex" })));
     const view = render(content());
     const tab = screen.getByText(chat.title).closest<HTMLElement>('[role="button"]')!;
+    const icons = within(tab).getByTitle("Claude, Codex (current)");
+    expect(Array.from(icons.children, icon => icon.getAttribute("data-provider"))).toEqual(["claude_code", "codex"]);
     const viewport = tab.closest("[data-tab-viewport]")!;
     expect(viewport.firstElementChild).not.toBe(tab);
     fireEvent.click(within(tab).getByRole("button", { name: "Chat options" }));
+    expect(screen.queryByRole("menuitem", { name: "Handoff" })).toBeNull();
     fireEvent.click(screen.getByRole("menuitem", { name: "Pin" }));
     expect(page.toggleChatPin).toHaveBeenLastCalledWith(chat);
 
@@ -1035,7 +1044,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     };
     browser.isExpanded = true;
     browser.nativeOverlay = true;
-    let onAction: ((action: { type: "selectRun"; ownerKey: string; runId: string }) => void) | undefined;
+    let onAction: ((action: BrowserChatAction) => void) | undefined;
     vi.stubGlobal("api", {
       browserChat: {
         publishContext: vi.fn(),
@@ -1061,7 +1070,11 @@ describe("WorkspaceProviderPage while changing spaces", () => {
         ),
       ));
     }
-    act(() => onAction?.({ type: "selectRun", ownerKey: "draft", runId: "run-1" }));
+    const submitted = { settings: { model: "astra", config: { modelReasoningEffort: "high" } }, order: 4 };
+    act(() => onAction?.({ type: "selectRun", ownerKey: "draft", runId: "run-1", submitted }));
+    expect(page.dispatch).toHaveBeenCalledWith(rememberSentModel({
+      backendId: null, providerId: "codex", spaceId: "space-codex", ...submitted,
+    }));
     const runKey = runOwnerKey("local", "run-1");
     paneState = appSettingsReducer(paneState, setRightPaneContextKey({ ownerKey: runKey, browserExpansionKey: runKey }));
 
@@ -1077,7 +1090,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       showEmptyState: false, isEmptyStatePending: false, showNewRunTab: true,
       currentWorkspace: null, currentEvents: [], currentTurns: [],
       activeRunId: null, activeRun: null, composerRun: null,
-      goal: "new conversation", uploadedFiles: [],
+      goal: "new conversation", uploadedFiles: [], conversationSettings: { model: "astra", config: {} },
       handleExecute: vi.fn().mockResolvedValue("created-run"),
     };
     browser.isExpanded = true;
@@ -1090,6 +1103,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     fireEvent.click(screen.getByTestId("browser-input"));
     await waitFor(() => expect(postAction).toHaveBeenCalledWith({
       type: "selectRun", ownerKey: "draft", runId: "created-run",
+      submitted: { settings: { model: "astra", config: {} }, order: expect.any(Number) },
     }));
   });
 });

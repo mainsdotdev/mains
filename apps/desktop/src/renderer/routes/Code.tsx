@@ -5,10 +5,8 @@ import { useSpaceProviderVariant } from "@/hooks/use-space-provider-variant";
 import { useActiveSpace } from "@/hooks/use-active-space";
 
 /**
- * Unified agent workspace route — hosts every provider. Which provider it
- * drives comes from the active space (`space.providerId`). Provider or mode
- * changes remount the page via `key`, so run UI state cannot leak into a
- * different experience.
+ * A mode owns one workspace page. Switching provider keeps the transcript
+ * cache, open tabs, editor and the composer menu mounted.
  *
  * Renders nothing until the space queries resolve: provider resolution is
  * async, and mounting with the claude fallback would fire wrong-provider
@@ -22,7 +20,7 @@ export default function CodePage() {
   if (!activeSpace || (activeSpace.isArchived && activeSpace.providerId === LEGACY_COPILOT_PROVIDER_ID)) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-sm text-primary-500">
-        <p>Select an agent in the sidebar to start a chat.</p>
+        <p>Enable an agent in Settings to start a chat.</p>
         <Link className="text-accent underline" to="/settings">Manage agents in Settings</Link>
       </div>
     );
@@ -30,7 +28,7 @@ export default function CodePage() {
 
   return (
     <WorkspaceProviderPage
-      key={`${provider.providerId}:${activeSpace.mode}`}
+      key={activeSpace.mode}
       providerId={provider.providerId}
       variant={provider.variant}
     />

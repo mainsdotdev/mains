@@ -64,6 +64,7 @@ export const appApi = {
   runs: {
     getHistory: method<typeof window.api.runs.getHistory>(CHANNELS.runs.getHistory),
     previewHandoff: method<typeof window.api.runs.previewHandoff>(CHANNELS.runs.previewHandoff),
+    handoffInPlace: method<typeof window.api.runs.handoffInPlace>(CHANNELS.runs.handoffInPlace),
     startHandoff: method<typeof window.api.runs.startHandoff>(CHANNELS.runs.startHandoff),
     getById: method<typeof window.api.runs.getById>(CHANNELS.runs.getById),
     getByWorkspace: method<typeof window.api.runs.getByWorkspace>(

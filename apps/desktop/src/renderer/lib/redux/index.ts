@@ -20,7 +20,7 @@ import previewReducer from "./slices/previewSlice";
 import { workspacePersistConfig } from "./workspace-persistence";
 import { onTransportChange } from "../transport";
 import { parseAppThemeSettings } from "../app-themes";
-import { migrateAssistantInfoPanelWidth, migrateMcpAppPinSettings } from "./app-settings-persistence";
+import { migrateActiveMode, migrateAssistantInfoPanelWidth, migrateMcpAppPinSettings } from "./app-settings-persistence";
 
 // Renderer-persisted UI state lives in these slices and nowhere else: the
 // whitelists here and in workspace-persistence.ts list what survives a restart.
@@ -48,12 +48,13 @@ const appSettingsMigrations = {
   },
   4: migrateMcpAppPinSettings,
   5: migrateAssistantInfoPanelWidth,
+  6: migrateActiveMode,
 };
 
 const appSettingsPersistConfig = {
   key: "appSettings",
   storage,
-  version: 5,
+  version: 6,
   migrate: createMigrate(appSettingsMigrations),
   whitelist: [
     "sidebarCollapsed",
@@ -88,7 +89,7 @@ const appSettingsPersistConfig = {
     "subagentPanelCollapsed",
     "workspaceListGrouping",
     "developerSidebarView",
-    "preferredSpaceModes",
+    "activeModeByBackend",
     "workspaceListSources",
     "chatListSources",
     "workspaceGroupExpanded",

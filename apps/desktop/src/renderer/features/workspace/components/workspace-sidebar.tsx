@@ -23,7 +23,6 @@ import { useIsMobile } from "@/lib/platform";
 import { FolderIcon } from "@/components/ui/icons/file-icons";
 
 import { DiffSection } from "@/features/workspace/components/diff-section";
-import { useActiveSpace } from "@/hooks/use-active-space";
 import { useModeConfig } from "@/hooks/use-mode-config";
 import { useOpenDiffInEditor } from "@/features/workspace/hooks/use-open-diff-in-editor";
 import { Button, Text } from "@/components/ui";
@@ -34,7 +33,6 @@ export function WorkspaceSidebar() {
   // On mobile the panel is a full-screen overlay; opening a file/issue/signal
   // closes it so the resulting tab (in the main area) is visible.
   const isMobile = useIsMobile();
-  const { activeSpaceId } = useActiveSpace();
   const workspaceId = useAppSelector(
     (state) => state.workspace.activeWorkspaceId,
   );
@@ -218,7 +216,7 @@ export function WorkspaceSidebar() {
           {/* File Explorer */}
           <div className="flex-1 px-3 flex flex-col min-h-0">
             <FileExplorer
-              key={`${activeSpaceId}-${workspaceId || rootPath}`}
+              key={workspaceId || rootPath}
               rootPath={rootPath}
               onFileSelect={handleFileSelect}
               onAddToContext={handleAddToContext}

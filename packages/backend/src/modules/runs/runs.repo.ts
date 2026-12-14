@@ -54,6 +54,27 @@ const CHAT_SECTION_PAGE_SIZE = 10;
 const CHAT_SECTION_SEARCH_BATCH_SIZE = 50;
 const chatSectionColumns = { id: chatSections.id, name: chatSections.name };
 
+// A handoff stamps every earlier turn. One indexed lookup of the first turn
+// lets single-provider chats skip the aggregate, even for long transcripts.
+function chatColumns(hiddenProviderId?: string) {
+  return {
+    ...getTableColumns(runs),
+    previousProviderIds: sql<string | null>`CASE WHEN (
+      SELECT json_extract(metadata, '$.handoffProviderId') FROM run_turns
+      WHERE run_id = runs.id ORDER BY turn_index LIMIT 1
+    ) IS NOT NULL THEN (
+      SELECT json_group_array(previous_id) FROM (
+        SELECT json_extract(metadata, '$.handoffProviderId') AS previous_id
+        FROM run_turns WHERE run_id = runs.id
+        GROUP BY previous_id
+        HAVING previous_id <> runs.provider_id
+          ${hiddenProviderId ? sql`AND previous_id <> ${hiddenProviderId}` : sql``}
+        ORDER BY max(turn_index)
+      )
+    ) END`,
+  };
+}
+
 function sectionIdentity({ accountId, sectionId }: ChatSectionIdentity) {
   return and(eq(chatSections.accountId, accountId), eq(chatSections.id, sectionId));
 }
@@ -327,7 +348,7 @@ export const runsRepo = {
   },
 
   async findPinnedChats(accountId: string, limit: number): Promise<RunResponse[]> {
-    const rows = await getDb().select().from(runs).where(and(
+    const rows = await getDb().select(chatColumns()).from(runs).where(and(
       eq(runs.accountId, accountId),
       eq(runs.isArchived, false),
       isNull(runs.assistantId),
@@ -342,10 +363,12 @@ export const runsRepo = {
       .orderBy(asc(chatSections.createdAt), asc(chatSections.id)).all();
   },
 
-  listChatSectionChats(options: ChatSectionChatsQuery, cursor: ChatSectionCursor | null): ChatSectionChatsPage<RunResponse> {
+  listChatSectionChats(options: ChatSectionChatsQuery, cursor: ChatSectionCursor | null, hiddenProviderId?: string): ChatSectionChatsPage<RunResponse> {
     const db = getDb();
     const scope = and(sectionChatScope(options.accountId, getLocalBackendId(db)),
-      eq(runs.chatSectionId, options.sectionId), eq(runs.providerId, options.providerId), isNull(runs.pinnedAt));
+      eq(runs.chatSectionId, options.sectionId), isNull(runs.pinnedAt),
+      options.providerId !== undefined ? eq(runs.providerId, options.providerId) : undefined,
+      hiddenProviderId ? ne(runs.providerId, hiddenProviderId) : undefined);
     const query = options.search?.trim().toLocaleLowerCase();
     const matchingWorkspaces = new Set(options.matchingWorkspaceIds);
     const batchSize = query ? CHAT_SECTION_SEARCH_BATCH_SIZE : CHAT_SECTION_PAGE_SIZE + 1;
@@ -354,7 +377,7 @@ export const runsRepo = {
     // Walk a bounded batch at a time so search can find older chats and use the
     // same Unicode case folding as the desktop sidebar.
     while (matches.length <= CHAT_SECTION_PAGE_SIZE) {
-      const rows = db.select().from(runs).where(and(scope, beforeSectionChat(after)))
+      const rows = db.select(chatColumns(hiddenProviderId)).from(runs).where(and(scope, beforeSectionChat(after)))
         .orderBy(desc(runs.updatedAt), desc(runs.id)).limit(batchSize).all();
       matches.push(...rows.filter((row) => !query || matchingWorkspaces.has(row.workspaceId ?? "") ||
         row.title?.toLocaleLowerCase().includes(query) || row.goal?.toLocaleLowerCase().includes(query)));
@@ -414,7 +437,7 @@ export const runsRepo = {
 
   /**
    * The chat sidebar's list: newest-touched non-archived runs of one
-   * provider/mode experience.
+   * mode, across providers unless scoped by the caller.
    *
    * Pinned first — SQLite sorts NULLs last under DESC, so the ordering falls
    * out of the column itself. It also keeps a pinned chat inside the `limit`
@@ -424,14 +447,16 @@ export const runsRepo = {
    */
   async findRecentRunsByExperience(
     options: RunExperienceOptions,
+    hiddenProviderId?: string,
   ): Promise<RunResponse[]> {
     const db = getDb();
     const rows = await db
-      .select()
+      .select(chatColumns(hiddenProviderId))
       .from(runs)
       .where(
         and(
-          eq(runs.providerId, options.providerId),
+          options.providerId !== undefined ? eq(runs.providerId, options.providerId) : undefined,
+          hiddenProviderId ? ne(runs.providerId, hiddenProviderId) : undefined,
           eq(runs.accountId, options.accountId),
           eq(runs.mode, options.mode),
           eq(runs.isArchived, false),
@@ -444,7 +469,7 @@ export const runsRepo = {
       )
       .orderBy(...(options.atlasPageId
         ? [desc(runs.updatedAt), desc(runs.createdAt), desc(runs.id)]
-        : [desc(runs.pinnedAt), desc(runs.updatedAt)]))
+        : [desc(runs.pinnedAt), desc(runs.updatedAt), desc(runs.id)]))
       .limit(options.limit ?? 50);
     return rows.map(mapRunRowToResponse);
   },
@@ -469,10 +494,10 @@ export const runsRepo = {
     return rows.map(mapRunRowToResponse);
   },
 
-  async findRunById(id: string): Promise<RunResponse | null> {
+  async findRunById(id: string, hiddenProviderId?: string): Promise<RunResponse | null> {
     const db = getDb();
     const rows = await db
-      .select()
+      .select(chatColumns(hiddenProviderId))
       .from(runs)
       .where(eq(runs.id, id))
       .limit(1);
@@ -508,7 +533,7 @@ export const runsRepo = {
     const scope = and(...conditions);
     const limit = options.limit ?? 100;
     const newestFirst = desc(runs.createdAt);
-    const query = db.select().from(runs);
+    const query = db.select(chatColumns(hiddenProviderId)).from(runs);
     const rows = options.includePinned
       ? await query.where(and(scope, or(
         and(ownedHere(runs.ownerBackendId), isNotNull(runs.pinnedAt)),
@@ -609,7 +634,32 @@ export const runsRepo = {
     return payload.id;
   },
 
-  async updateRun(id: string, payload: UpdateRunPayload, options: { preserveConversationSettings?: boolean } = {}): Promise<RunResponse | null> {
+  /** Keep the run and all transcript rows. Only a settled, locally owned run
+   * can change providers, and the old native session belongs to its old driver. */
+  handoffInPlace(run: RunResponse, target: {
+    providerId: string; spaceId: string; model: string; configSnapshot: Record<string, unknown>;
+  }, hiddenProviderId?: string): RunResponse | null {
+    return getDb().transaction((tx) => {
+      const updated = tx.update(runs).set({
+        ...target, configSnapshot: JSON.stringify(target.configSnapshot), sessionId: null,
+      }).where(and(eq(runs.id, run.id), ownedHere(runs.ownerBackendId), eq(runs.accountId, run.accountId),
+        eq(runs.providerId, run.providerId), eq(runs.status, run.status), isNull(runs.assistantId),
+        eq(runs.isArchived, false))).run();
+      if (!updated.changes) return null;
+      // Usage belongs to the provider that performed the turn. Freeze that
+      // fallback before the dashboard starts seeing the new run provider.
+      tx.update(runTurns).set({
+        metadata: sql`json_set(coalesce(${runTurns.metadata}, '{}'), '$.handoffProviderId', ${run.providerId})`,
+      }).where(and(eq(runTurns.runId, run.id),
+        sql`json_extract(${runTurns.metadata}, '$.handoffProviderId') IS NULL`)).run();
+      tx.update(toolCalls).set({ providerId: run.providerId })
+        .where(and(eq(toolCalls.runId, run.id), isNull(toolCalls.providerId))).run();
+      const row = tx.select(chatColumns(hiddenProviderId)).from(runs).where(eq(runs.id, run.id)).get();
+      return row ? mapRunRowToResponse(row) : null;
+    });
+  },
+
+  async updateRun(id: string, payload: UpdateRunPayload, options: { preserveConversationSettings?: boolean; generatedTitle?: boolean } = {}): Promise<RunResponse | null> {
     const db = getDb();
     // Remembering a composer preference is not new transcript activity.
     const settingsOnly = payload.conversationSettings !== undefined && Object.keys(payload).every((key) => key === "conversationSettings");
@@ -641,8 +691,20 @@ export const runsRepo = {
     if (payload.lastError !== undefined) updateData.lastError = payload.lastError;
     if (payload.stopReason !== undefined) updateData.stopReason = payload.stopReason;
     if (payload.sessionId !== undefined) updateData.sessionId = payload.sessionId;
+    // Keep a handoff retryable until the new driver has acquired a session.
+    if (payload.sessionId) {
+      const snapshot = updateData.configSnapshot ?? runs.configSnapshot;
+      updateData.configSnapshot = sql`CASE WHEN json_extract(${snapshot}, '$.handoffPending') = 1
+        THEN json_remove(${snapshot}, '$.handoffPending') ELSE ${snapshot} END`;
+    }
 
-    await db.update(runs).set(updateData).where(eq(runs.id, id));
+    // A new native thread can suggest an automatic title, even long after
+    // the user named this chat. Keep manual renames available after a switch.
+    const allowTitle = options.generatedTitle
+      ? sql`NOT EXISTS (SELECT 1 FROM ${runTurns} WHERE ${runTurns.runId} = ${id}
+          AND json_extract(${runTurns.metadata}, '$.handoffProviderId') IS NOT NULL)`
+      : undefined;
+    await db.update(runs).set(updateData).where(and(eq(runs.id, id), allowTitle));
     return this.findRunById(id);
   },
 
@@ -1470,7 +1532,8 @@ function selectRunTurns(runId: string, start?: RunHistoryCursor, end?: RunHistor
   return rows.map((row) => mapTurnRowToResponse(row.turn, row.changes ? mapTurnChangesSummary(row.changes) : null));
 }
 
-function mapRunRowToResponse(row: typeof runs.$inferSelect): RunResponse {
+function mapRunRowToResponse(row: typeof runs.$inferSelect & { previousProviderIds?: string | null }): RunResponse {
+  const previousProviderIds = safeJsonParse<string[]>(row.previousProviderIds);
   return {
     ...ownershipOf(row.ownerBackendId),
     id: row.id,
@@ -1481,6 +1544,7 @@ function mapRunRowToResponse(row: typeof runs.$inferSelect): RunResponse {
     ...(row.chatSectionId ? { chatSectionId: row.chatSectionId } : {}),
     spaceId: row.spaceId,
     providerId: row.providerId,
+    ...(previousProviderIds?.length ? { previousProviderIds } : {}),
     mode: row.mode,
     model: row.model,
     title: row.title,

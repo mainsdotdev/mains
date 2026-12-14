@@ -43,6 +43,46 @@ beforeEach(() => {
 });
 
 describe("floating composer controls", () => {
+  it("moves providers to the right when the toolbar switches to floating with the menu open", () => {
+    const props = {
+      ...nativeToolbarProps(),
+      renderProviders: () => createElement("div", { "data-testid": "providers" }),
+    };
+    const { rerender } = render(createElement(InputToolbar, props));
+    fireEvent.click(screen.getByRole("button", { name: /GPT.?5/i }));
+    rerender(createElement(InputToolbar, { ...props, layout: "floating" }));
+    expect(screen.getByRole("menu", { name: "Model selection" }).style.height).toBe("240px");
+    expect(screen.getByTestId("providers").parentElement!.style.left).toBe("calc(100% + 5.5px)");
+  });
+
+  it.each(["default", "floating"] as const)("keeps providers and effort 5.5px outside the %s model menu on opposite sides", (layout) => {
+    const floating = layout === "floating";
+    render(createElement(InputToolbar, {
+      ...nativeToolbarProps(), layout,
+      renderProviders: () => createElement("div", { "data-testid": "providers" }),
+    }));
+    fireEvent.click(screen.getByRole("button", { name: floating ? "Model and effort" : /GPT.?5/i }));
+    const menu = screen.getByRole("menu", { name: "Model selection" });
+    const panel = screen.getByTestId("providers").parentElement!;
+    menu.style.border = "0.5px solid transparent";
+    menu.getBoundingClientRect = () => new DOMRect(300, 100, 192, 240);
+    fireEvent.resize(window);
+    // The absolute provider panel is positioned from inside the 0.5px rim.
+    expect(panel.style[floating ? "left" : "right"]).toBe("calc(100% + 6px)");
+    expect(panel.style[floating ? "right" : "left"]).toBe("");
+    expect(panel.style.top).toBe("-0.5px");
+    fireEvent.mouseEnter(screen.getByRole("menuitemradio", { checked: true }));
+    const effort = screen.getByRole("menu", { name: /effort level/i });
+    expect(effort.style.left).toBe(floating ? "134.5px" : "497.5px");
+
+    // Leave the provider panel visible even when the trigger hugs the edge.
+    Object.defineProperty(menu, "offsetWidth", { value: 192 });
+    Object.defineProperty(panel, "offsetWidth", { value: 41 });
+    menu.parentElement!.getBoundingClientRect = () => new DOMRect(floating ? window.innerWidth - 36 : 4, 400, 32, 32);
+    fireEvent.resize(window);
+    expect(menu.style.translate).toBe(floating ? "-50.5px 0" : "50.5px 0");
+  });
+
   it("distinguishes Claude Auto from Accept edits in the composer", () => {
     const props = { ...nativeToolbarProps(), variant: "claude" as const, permissionMode: "auto" };
     const { rerender } = render(createElement(InputToolbar, props));
