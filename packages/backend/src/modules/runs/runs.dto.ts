@@ -8,6 +8,7 @@ import type { ConversationSettings } from "@mains/contracts/run-settings";
 import type { ProviderTurnLineage } from "@mains/contracts/realtime";
 import type { FileAttachment, ForkRunPayload as ForkRequest } from "@mains/contracts/runs";
 import type { AsyncQuestionReply } from "@mains/contracts/async-questions";
+import type { Assistant } from "@mains/contracts/assistants";
 import type { TreeDiffFile } from "../git";
 
 export type RunStatus = "queued" | "running" | "succeeded" | "failed" | "canceled";
@@ -107,13 +108,12 @@ export interface ArchivedRunCollectionResponse {
 }
 
 /**
- * An archived run enriched for Settings › Archive grouping. Developer runs are
- * grouped by workspace and chats by collection, so both labels travel with the
- * run — the renderer has no link from a run to either.
+ * An archived run enriched with the labels and icons used by Settings › Archive.
  */
 export interface ArchivedRunResponse extends RunResponse {
   workspace: ArchivedRunWorkspaceResponse | null;
   collection: ArchivedRunCollectionResponse | null;
+  assistant: Pick<Assistant, "id" | "name" | "avatar"> | null;
 }
 
 /**

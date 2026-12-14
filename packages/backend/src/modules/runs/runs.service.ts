@@ -1492,7 +1492,7 @@ export const runsService = {
   },
 
   async listArchivedRuns(hiddenProviderId?: string): Promise<ArchivedRunResponse[]> {
-    const archived = (await runsRepo.findArchivedRuns()).filter((run) => run.providerId !== hiddenProviderId);
+    const archived = await runsRepo.findArchivedRuns(hiddenProviderId);
     if (archived.length === 0) return [];
 
     const workspaceIds = [

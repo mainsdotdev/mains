@@ -29,6 +29,7 @@ const COLORS = {
   light: "var(--color-primary, #ffffff)",
   dark: "var(--color-primary-950)",
 };
+const LIGHT_TAB_GRADIENT = "bg-linear-to-b from-primary-200/50 from-35% to-transparent";
 
 export function BaseTab({
   id,
@@ -136,6 +137,8 @@ export function TabBackground({ isActive, leadingCornerOpacity }: {
           isActive
             ? [
                 "bg-primary opacity-100 dark:bg-primary-950",
+                LIGHT_TAB_GRADIENT,
+                "dark:bg-none rectangular-tabs:bg-none",
                 "dark:shadow-[inset_0_1px_0_color-mix(in_srgb,var(--color-primary)_15%,transparent)]",
                 "rectangular-tabs:bg-shell-selection rectangular-tabs:dark:shadow-none",
               ]
@@ -193,8 +196,7 @@ function CloseOverlay({
       {isActive && (
         <div aria-hidden="true" className="contents rectangular-tabs:hidden">
           <div
-            className="absolute inset-0 block dark:hidden rounded-r-2xl"
-            style={{ background: `linear-gradient(to left, ${COLORS.light} 60%, transparent)` }}
+            className={cn("absolute inset-0 block rounded-r-2xl bg-primary mask-l-from-60% mask-l-to-100% dark:hidden", LIGHT_TAB_GRADIENT)}
           />
           <div
             className="absolute inset-0 hidden dark:block rounded-r-2xl"

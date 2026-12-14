@@ -1,6 +1,6 @@
 import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
 import { useEffect, useState } from "react";
-import { Clock, Close, Edit, Minus, Play, Trash } from "@/components/ui/icons";
+import { Clock, Close, Edit, Minus, Play, Trash, Webhook } from "@/components/ui/icons";
 import {
   useDeletePulseMutation,
   useRunPulseNowMutation,
@@ -186,6 +186,7 @@ function PulseRow({
   const retired = pulse.providerId === LEGACY_COPILOT_PROVIDER_ID;
   const status = describePulseStatus(pulse, now);
   const statusStyle = PULSE_STATUS[status.state];
+  const TriggerIcon = pulse.hasWebhook ? Webhook : Clock;
   const schedule = pulse.scheduleEnabled === false ? "Schedule off" : formatSchedule(pulse);
 
   const handleToggle = async (isActive: boolean) => {
@@ -209,8 +210,13 @@ function PulseRow({
     <div className="group flex items-center gap-4 py-3">
       <Button
         onClick={onEdit}
-        className="flex-1 min-w-0 text-left rounded-lg focus-visible:ring-2 focus-visible:ring-accent"
+        className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 rounded-lg text-left focus-visible:ring-2 focus-visible:ring-accent"
       >
+        <TriggerIcon
+          role="img"
+          aria-label={pulse.hasWebhook ? "Webhook" : "Scheduled"}
+          className="row-span-2 size-5 text-primary-500"
+        />
         <Body
           as="div"
           tone={pulse.isActive ? "default" : "subtle"}

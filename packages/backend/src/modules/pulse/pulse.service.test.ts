@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("./pulse.repo", () => ({
   pulseRepo: {
+    create: vi.fn(),
     findById: vi.fn(),
     update: vi.fn(),
     claimNextRun: vi.fn(),
@@ -101,6 +102,32 @@ describe("pulseService.executePulse — space resolution by the pulse's mode", (
     vi.mocked(pulseRepo.findById).mockReturnValue(makePulse({ providerId: "codex", effortLevel: "ultra" }) as never);
     expect(() => pulseService.update("pulse-1", { providerId: "claude_code" })).toThrow("Invalid effortLevel: ultra");
     expect(pulseRepo.update).not.toHaveBeenCalled();
+  });
+
+  it("uses a standalone Pulse's saved timezone and recalculates after a schedule-only edit", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2027-01-12T12:00:00Z"));
+    try {
+      const schedule = { startDate: "2027-01-11", interval: 2, daysOfWeek: [1, 4] };
+      const input = {
+        ...makePulse(), mode: "developer" as const, frequency: "weekly" as const,
+        dayOfWeek: 1, schedule, scheduleEnabled: true,
+      };
+      vi.mocked(pulseRepo.create).mockReturnValue(input as never);
+      const saved = pulseService.create("default", input);
+      expect(pulseRepo.create).toHaveBeenCalledWith("default", input, new Date("2027-01-14T06:00:00Z"), undefined);
+
+      vi.mocked(pulseRepo.findById).mockReturnValue(saved);
+      const patch = { schedule: { ...schedule, daysOfWeek: [1] } };
+      pulseService.update(saved.id, patch);
+      expect(pulseRepo.update).toHaveBeenCalledWith(saved.id, patch, new Date("2027-01-25T06:00:00Z"));
+
+      vi.mocked(spaceService.getAll).mockResolvedValue([space("sp-dev", "claude_code", "developer")] as never);
+      await pulseService.executePulse(saved.id);
+      expect(pulseRepo.claimNextRun).toHaveBeenCalledWith(saved.id, new Date("2027-01-14T06:00:00Z"));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("runs a work pulse workspace-less with its collection under a work space", async () => {

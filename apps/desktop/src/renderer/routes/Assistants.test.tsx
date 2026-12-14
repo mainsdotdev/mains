@@ -31,6 +31,9 @@ const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
 const runRoutine = vi.hoisted(() => vi.fn());
 const createTeam = vi.hoisted(() => vi.fn());
 const createMate = vi.hoisted(() => vi.fn());
+const updateChat = vi.hoisted(() => vi.fn());
+const archiveChat = vi.hoisted(() => vi.fn());
+const deleteChat = vi.hoisted(() => vi.fn());
 const archiveMate = vi.hoisted(() => vi.fn());
 const archiveResult = vi.hoisted(() => ({
   current: {} as {
@@ -57,6 +60,9 @@ const assignments = vi.hoisted(() => [] as AssistantAssignment[]);
 vi.mock("@/lib/download-text", () => ({ downloadText: vi.fn() }));
 vi.mock("@/lib/redux/api", () => ({
   useGetAccountQuery: () => ({ data: { id: "account" } }),
+  useUpdateRunMutation: () => [updateChat, {}],
+  useArchiveRunMutation: () => [archiveChat, {}],
+  useDeleteRunMutation: () => [deleteChat, {}],
   useGetProvidersQuery: () => ({ data: [{ id: "codex", isEnabled: true }] }),
   useGetSpacesQuery: () => ({ data: [{ id: "codex", accountId: "account", providerId: "codex", isArchived: false }] }),
   useGetProviderModelsQuery: (_providerId: string, options?: { skip?: boolean }) => ({
@@ -162,6 +168,12 @@ function setup(initial = "/assistants?assistant=release&run=first", openPreview?
 beforeEach(() => {
   HTMLElement.prototype.scrollIntoView = vi.fn();
   createMate.mockReset();
+  updateChat.mockReset().mockImplementation(({ id, payload }: { id: string; payload: { title: string } }) => ({ unwrap: async () => {
+    mocks.chats = mocks.chats.map(chat => chat.id === id ? { ...chat, ...payload } : chat);
+  } }));
+  for (const retire of [archiveChat, deleteChat]) retire.mockReset().mockImplementation((id: string) => ({ unwrap: async () => {
+    mocks.chats = mocks.chats.filter(chat => chat.id !== id);
+  } }));
   vi.mocked(downloadText).mockClear();
   readTeamWork.mockReset().mockReturnValue({});
   readAssignment.mockReset().mockReturnValue({});
@@ -680,8 +692,8 @@ describe("assistant profile and conversation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Release profile" }));
     fireEvent.click(await screen.findByRole("tab", { name: "Chats" }));
     const panel = screen.getByRole("tabpanel", { name: "Chats" });
-    const first = within(panel).getByRole("button", { name: /First release/ });
-    const second = within(panel).getByRole("button", { name: /Second release/ });
+    const first = within(panel).getByRole("button", { name: /^First release/ });
+    const second = within(panel).getByRole("button", { name: /^Second release/ });
     expect(first.getAttribute("aria-current")).toBe("page");
     const heading = within(panel).getByRole("heading", { name: "Recent chats" });
     expect(heading.nextElementSibling).toBe(within(panel).getByRole("button", { name: "New chat" }));
@@ -698,6 +710,77 @@ describe("assistant profile and conversation", () => {
     expect(first.hasAttribute("aria-current")).toBe(false);
     expect(new URLSearchParams(screen.getByTestId("location").textContent ?? "").get("tab")).toBe("chats");
     expect(Object.values(store.getState().assistants.views)[0].activeRunId).toBe("second");
+  });
+
+  it("renames a chat from its row menu without opening that chat", async () => {
+    const { refresh } = setup("/assistants?assistant=release&run=first&tab=chats");
+    fireEvent.click(await screen.findByRole("button", { name: "Chat options for Second release" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const dialog = screen.getByRole("dialog", { name: "Rename chat" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Chat title" }), { target: { value: "  TestFlight release  " } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Rename chat" })).toBeNull());
+    expect(updateChat).toHaveBeenCalledExactlyOnceWith({ id: "second", payload: { title: "TestFlight release" } });
+    refresh();
+    expect(screen.getByRole("button", { name: "Chat options for TestFlight release" })).toBeTruthy();
+    expect(screen.getByTestId("conversation").textContent).toBe("first");
+  });
+
+  it("archives the selected chat and opens the next chat of the same Mate", async () => {
+    const { store } = setup("/assistants?assistant=release&run=first&tab=chats");
+    fireEvent.click(await screen.findByRole("button", { name: "Chat options for First release" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
+
+    await waitFor(() => expect(screen.getByTestId("conversation").textContent).toBe("second"));
+    expect(archiveChat).toHaveBeenCalledExactlyOnceWith("first");
+    expect(screen.queryByRole("button", { name: "Chat options for First release" })).toBeNull();
+    expect(screen.getByRole("tabpanel", { name: "Chats" })).toBeTruthy();
+    expect(Object.values(store.getState().assistants.views)[0].runIds).toEqual(["second"]);
+  });
+
+  it("keeps the new Mate selected if a chat archive finishes after switching Mates", async () => {
+    let completeArchive!: () => void;
+    archiveChat.mockReturnValueOnce({ unwrap: () => new Promise<void>(resolve => { completeArchive = resolve; }) });
+    const { store } = setup("/assistants?assistant=release&run=first&tab=chats");
+    fireEvent.click(await screen.findByRole("button", { name: "Chat options for First release" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Website\s*Own the website$/ }));
+    await waitFor(() => expect(screen.getByTestId("conversation").textContent).toBe("website-first"));
+
+    await act(async () => completeArchive());
+
+    expect(screen.getByTestId("conversation").textContent).toBe("website-first");
+    const owner = assistantConversationOwner("local", "account", "release");
+    expect(store.getState().assistants.views[owner].runIds).not.toContain("first");
+  });
+
+  it("asks before deleting and opens a fresh draft after the last chat is deleted", async () => {
+    mocks.chats = mocks.chats.slice(0, 1);
+    setup("/assistants?assistant=release&run=first&tab=chats");
+    const options = await screen.findByRole("button", { name: "Chat options for First release" });
+    const openDelete = () => {
+      fireEvent.click(options);
+      fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+      return within(screen.getByRole("alertdialog", { name: "Delete First release?" }));
+    };
+    fireEvent.click(openDelete().getByRole("button", { name: /^Cancel/ }));
+    expect(deleteChat).not.toHaveBeenCalled();
+    fireEvent.click(openDelete().getByRole("button", { name: /^Delete/ }));
+
+    await waitFor(() => expect(screen.getByTestId("conversation").textContent).toBe("draft"));
+    expect(deleteChat).toHaveBeenCalledExactlyOnceWith("first");
+    expect(screen.getByRole("tabpanel", { name: "Chats" })).toBeTruthy();
+  });
+
+  it("keeps new welcome entries and active work out of chat retirement", async () => {
+    mocks.chats[0].status = "running";
+    welcomes.push({ assistantId: "release", runId: "second", state: "ready", wasSkipped: false, question: null, answer: null, error: null, createdAt: new Date() });
+    setup("/assistants?assistant=release&run=first&tab=chats");
+    expect(screen.queryByRole("button", { name: "Chat options for Second release" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Chat options for First release" }));
+    expect(screen.getByRole<HTMLButtonElement>("menuitem", { name: "Archive" }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("menuitem", { name: "Delete" }).disabled).toBe(true);
   });
 
   it("previews the hovered Mate's chats without changing focus and keeps the menu open across the gap", () => {
@@ -766,7 +849,7 @@ describe("assistant profile and conversation", () => {
     fireEvent.keyDown(trigger, { key: "ArrowRight" });
     fireEvent.click(within(screen.getByRole("menu", { name: "Chats for Release" })).getByRole("menuitem", { name: "New chat" }));
     expect(screen.getByTestId("conversation").textContent).toBe("draft");
-    expect(within(screen.getByRole("tabpanel", { name: "Chats" })).getByRole("button", { name: /Second release/ })).toBeTruthy();
+    expect(within(screen.getByRole("tabpanel", { name: "Chats" })).getByRole("button", { name: /^Second release/ })).toBeTruthy();
   });
 
   it("starts a new chat from Chats and keeps previous conversations accessible after sending", async () => {
@@ -777,8 +860,8 @@ describe("assistant profile and conversation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send draft" }));
     await waitFor(() => expect(screen.getByTestId("conversation").textContent).toBe("third"));
     const panel = screen.getByRole("tabpanel", { name: "Chats" });
-    expect(within(panel).getByRole("button", { name: /Third release/ }).getAttribute("aria-current")).toBe("page");
-    fireEvent.click(within(panel).getByRole("button", { name: /Second release/ }));
+    expect(within(panel).getByRole("button", { name: /^Third release/ }).getAttribute("aria-current")).toBe("page");
+    fireEvent.click(within(panel).getByRole("button", { name: /^Second release/ }));
     expect(screen.getByTestId("conversation").textContent).toBe("second");
   });
 
@@ -818,8 +901,8 @@ describe("assistant profile and conversation", () => {
     empty.unmount();
 
     setup("/assistants?assistant=website&run=website-first&tab=chats");
-    expect(screen.getByRole("button", { name: /Website announcement/ })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /First release/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /^Website announcement/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^First release/ })).toBeNull();
   });
   it("shows the saved team as text and applies a different team only on Save", async () => {
     setup();

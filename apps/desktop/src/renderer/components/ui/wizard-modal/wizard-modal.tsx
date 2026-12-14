@@ -28,8 +28,8 @@ export interface WizardStep<
   id: string;
   title?: ReactNode;
   centerTitle?: boolean;
-  /** Shown beside the step title in the modal header (per-step; overrides modal `icon`). */
-  titleIcon?: ReactNode;
+  /** Shown beside the step title. A callback receives the current wizard data. */
+  titleIcon?: ReactNode | ((data: TData) => ReactNode);
   render: (ctx: WizardContextValue<TData>) => React.ReactNode;
   canNext?: (ctx: WizardContextValue<TData>) => boolean;
   canBack?: (ctx: WizardContextValue<TData>) => boolean;
@@ -138,7 +138,8 @@ export function WizardModal<
 
   const currentStep = steps[stepIndex];
   const displayTitle = currentStep?.title ?? title;
-  const displayTitleIcon = currentStep?.titleIcon;
+  const titleIcon = currentStep?.titleIcon;
+  const displayTitleIcon = typeof titleIcon === "function" ? titleIcon(data) : titleIcon;
   const centerTitle = currentStep?.centerTitle;
 
   const setData = useCallback((partial: Partial<TData>) => {

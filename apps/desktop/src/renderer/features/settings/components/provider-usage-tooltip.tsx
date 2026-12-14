@@ -154,7 +154,7 @@ export function ProviderUsageTooltip({
       constrainToViewport
       interactive
       surface="bare"
-      className="max-h-[calc(100vh-1rem)] overflow-y-auto rounded-2xl bg-primary-50 dark:bg-primary-950"
+      className="max-h-[calc(100vh-1rem)] overflow-y-auto rounded-2xl border-[0.5px] border-primary-950/8 bg-primary-50 dark:border-primary/10 dark:bg-primary-950"
     >
       {children}
     </Tooltip>

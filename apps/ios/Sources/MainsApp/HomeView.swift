@@ -44,6 +44,7 @@ struct HomeView: View {
     #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.launchIntroVisible) private var launchIntroVisible
+    @ScaledMetric(relativeTo: .title) private var greetingFontSize: CGFloat = 25
     private var space: Space? { session.selectedSpace }
     private var workspaceID: String? { space.flatMap { session.homeTargets[$0.id]?.workspaceID } }
     private var activeDeparture: CardDeparture? {
@@ -211,7 +212,7 @@ struct HomeView: View {
     private var homeGreeting: some View {
         TimelineView(.everyMinute) { clock in
             Text(welcomeTitle(at: clock.date))
-                .font(.title.weight(.medium).width(.expanded))
+                .font(.system(size: greetingFontSize, weight: .medium).width(.expanded))
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .frame(maxWidth: 420)

@@ -90,9 +90,10 @@ export function PulseWebhookSetup({ webhook, busy, error, canRetry, onRetry, onC
   </section>;
 }
 
-export function PulseWebhookSettings({ pulseId, disabled, onOpenChat, onWebhookPresenceChange }: {
+export function PulseWebhookSettings({ pulseId, disabled, allowAdd = true, onOpenChat, onWebhookPresenceChange }: {
   pulseId: string;
   disabled?: boolean;
+  allowAdd?: boolean;
   onOpenChat(runId: string): void;
   onWebhookPresenceChange?(configured: boolean | null): void;
 }) {
@@ -182,13 +183,14 @@ export function PulseWebhookSettings({ pulseId, disabled, onOpenChat, onWebhookP
 
   const busy = action !== null;
   const error = actionError || readError;
+  if (!allowAdd && settings?.available && !hook && !error) return null;
   const deliveries = settings?.recentDeliveries ?? (settings?.lastDelivery ? [{ ...settings.lastDelivery, id: "last-delivery" }] : []);
   return (
     <section aria-label="Webhook" className="min-w-0 space-y-3 rounded-xl bg-primary-50 p-3 dark:bg-primary-800/55">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Label as="span">Webhook</Label>
         {settings?.available && <div className="flex flex-wrap gap-2">
-          {!hook?.registered && <Button type="button" variant="secondary" disabled={disabled || busy} isLoading={action === "configure"} onClick={() => void configure(true)}>
+          {(allowAdd || hook) && !hook?.registered && <Button type="button" variant="secondary" disabled={disabled || busy} isLoading={action === "configure"} onClick={() => void configure(true)}>
             {hook ? "Retry registration" : "Add webhook"}
           </Button>}
           {hook && <Button type="button" variant="ghost" aria-label="Remove webhook" className="min-h-7 px-2.5 text-xs text-primary-600 dark:text-primary-400" disabled={disabled || busy} onClick={() => void configure(false)}>Remove</Button>}

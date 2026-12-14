@@ -33,7 +33,7 @@ import {
   createRunTurn,
 } from "../../../test/factories";
 import { eq } from "drizzle-orm";
-import { collections, providers } from "../../db/schema";
+import { assistants, collections, providers } from "../../db/schema";
 import type { DatabaseInstance } from "../../db/types";
 import type Database from "better-sqlite3";
 import type { RealtimeWorkHandlers, WorkRunAdapter, WorkRunRealtimeRequest } from "../../../shared/adapter.types";
@@ -918,6 +918,47 @@ describe("runsService", () => {
 
       expect(result.collectionId).toBeNull();
       expect(result.collection).toBeNull();
+    });
+
+    it("includes the Mate profile and distinct previous providers for an archived chat", async () => {
+      const run = createRun(db, {
+        id: "mate-chat",
+        providerId: "claude_code",
+        assistantId: "mate",
+        mode: "work",
+        isArchived: true,
+      });
+      db.insert(assistants).values({
+        id: "mate",
+        accountId: run.accountId,
+        name: "Scout",
+        avatar: JSON.stringify({ shape: "square", color: "mint" }),
+        providerId: run.providerId,
+        mode: "work",
+        instructions: "",
+        spaceId: "space",
+        model: "model",
+        effort: "medium",
+        settings: "{}",
+        spaceSnapshot: "{}",
+        isArchived: true,
+      }).run();
+      for (const [turnIndex, handoffProviderId] of ["codex", "cursor", "claude_code", "codex"].entries()) {
+        createRunTurn(db, { runId: run.id, turnIndex, metadata: JSON.stringify({ handoffProviderId }) });
+      }
+      createRunTurn(db, { runId: run.id, turnIndex: 4 });
+      createRun(db, { id: "hidden-run", providerId: "cursor", isArchived: true });
+
+      const archived = await runsService.listArchivedRuns();
+      expect(archived.find((item) => item.id === run.id)).toMatchObject({
+        assistantId: "mate",
+        assistant: { id: "mate", name: "Scout", avatar: { shape: "cube", color: "mint" } },
+        previousProviderIds: ["cursor", "codex"],
+      });
+
+      const visible = await runsService.listArchivedRuns("cursor");
+      expect(visible.map((item) => item.id)).toEqual([run.id]);
+      expect(visible[0].previousProviderIds).toEqual(["codex"]);
     });
   });
 

@@ -619,15 +619,15 @@ export function ScheduleFields({ frequency, hour, minute, dayOfWeek, onChange, i
   const timeOptions = minute % 15 === 0 ? TIME_OPTIONS : [
     ...TIME_OPTIONS.slice(0, nextQuarter), { value: currentTime, label: formatTime(hour, minute) }, ...TIME_OPTIONS.slice(nextQuarter),
   ];
-  const frequencyOptions = FREQUENCY_OPTIONS
-    .filter(({ value }) => (value !== "weekdays" || !inline || keepWeekdays) && (value !== "monthly" || recurrence?.supportsMonthly))
-    .map(({ value, label }) => ({
-      value,
-      label: recurrence ? REPEAT_UNITS[value] + (Number(recurrence.interval) === 1 ? "" : "s")
-        : inline && value === "hourly" ? "Every hour" : label,
-    }));
+  const frequencyOptions = FREQUENCY_OPTIONS.map(({ value, label }) => ({
+    value,
+    label: recurrence ? REPEAT_UNITS[value] + (Number(recurrence.interval) === 1 ? "" : "s")
+      : inline && value === "hourly" ? "Every hour" : label,
+  }));
   const frequencyControl = <Select<PulseFrequency> size="sm" value={frequency} aria-label={recurrence ? "Repeat unit" : inline ? "Repeat" : "Frequency"}
-    options={frequencyOptions} disabled={disabled} className={inline ? "min-w-28" : undefined}
+    options={frequencyOptions.filter(({ value }) => (value !== "weekdays" || keepWeekdays) && (value !== "monthly" || recurrence?.supportsMonthly))}
+    placeholder={frequencyOptions.find(option => option.value === frequency)?.label}
+    disabled={disabled} className={inline ? "min-w-28" : undefined}
     onChange={value => update({ frequency: value })} />;
   const timeControl = (frequency !== "hourly" || !!recurrence?.dateText) && <Select size="sm" value={currentTime} aria-label="Time" options={timeOptions} disabled={disabled}
     onChange={value => {
@@ -641,7 +641,8 @@ export function ScheduleFields({ frequency, hour, minute, dayOfWeek, onChange, i
     <div className="relative flex flex-wrap items-center gap-2 pl-4">
       <span aria-hidden="true" className={SCHEDULE_BRANCH_CLASS} />
       {recurrence && <ScheduleDatePicker value={recurrence.dateText} timezone={recurrence.timezone}
-        savedDate={recurrence.savedDate} disabled={disabled} required={frequency === "monthly"}
+        savedDate={recurrence.savedDate} disabled={disabled}
+        required={frequency === "monthly" || Number(recurrence.interval) > 1 || frequency === "weekly" && recurrence.daysOfWeek.length > 1}
         onChange={recurrence.onDateTextChange} />}
       <div className="flex items-center gap-2">
         <Text as="span" size="s" tone="secondary">{recurrence ? "every" : "Repeat"}</Text>
@@ -728,14 +729,14 @@ export function PulseEffortPicker({
   }
 
   return (
-    <div className="relative animate-blur-reveal" ref={ref}>
+    <div className="relative" ref={ref}>
       <Button
         type="button"
         tooltip="Thinking & Effort"
         onClick={toggle}
         aria-haspopup="menu"
         aria-expanded={open}
-        className={`flex items-center px-2 py-1 gap-1 rounded-xl text-s transition-all cursor-pointer hover:bg-primary-200/30 dark:hover:bg-primary-800 ${
+        className={`flex items-center px-2 py-1 gap-1 rounded-xl text-s transition-all cursor-pointer animate-blur-reveal hover:bg-primary-200/30 dark:hover:bg-primary-800 ${
           thinkingMode
             ? "gap-1 text-primary-700 dark:text-primary-300"
             : "text-primary-600 dark:text-primary-400"

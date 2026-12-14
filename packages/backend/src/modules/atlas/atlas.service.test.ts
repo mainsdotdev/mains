@@ -454,6 +454,30 @@ describe("Atlas phone library", { timeout: 15000 }, () => {
     } finally { reset(); }
   });
 
+  it("opens listed uploads and output images from an archived Work conversation", async () => {
+    const accountId = "default", runId = "archived-images";
+    const outputFile = output("generated.png", runId);
+    const upload = Buffer.from("uploaded image").toString("base64");
+    await prepareRunAttachments(runId, [{ name: "upload.png", type: "image", mimeType: "image/png", data: upload }]);
+    db.update(runs).set({ isArchived: true }).where(eq(runs.id, runId)).run();
+
+    const thumbnail = Buffer.from("thumbnail");
+    const reset = installTestBackendRuntime({ getPath: () => directory, imagePreview: { resize: async () =>
+      ({ bytes: thumbnail, mime: "image/png", width: 128, height: 96 }) } });
+    try {
+      const { items } = await atlasMobile.library({ accountId, type: "image" });
+      expect(items.map((item) => item.origin).sort()).toEqual(["attachment", "generated"]);
+      for (const { file: reference, origin } of items) {
+        const request = { accountId, reference: reference! };
+        const preview = await atlasMobile.readImage(request);
+        expect(preview).toMatchObject({ reference, base64: thumbnail.toString("base64"), width: 128, height: 96 });
+        const { version } = await atlasMobile.describeFile(request);
+        const chunk = await atlasMobile.readFile({ ...request, version, offset: 0 });
+        expect(chunk.base64).toBe(origin === "attachment" ? upload : fs.readFileSync(outputFile, "base64"));
+      }
+    } finally { reset(); }
+  });
+
   it.each(["changed", "trashed", "oversized"])("refuses thumbnail bytes when their source becomes %s during decoding", async (condition) => {
     const file = output("photo.png");
     const saved = await atlasService.saveFile({ accountId: "default", runId: "conversation", path: file });

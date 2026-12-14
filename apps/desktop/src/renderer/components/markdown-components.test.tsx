@@ -245,6 +245,26 @@ describe("markdownComponents / images", () => {
   });
 });
 
+describe("Markdown file line links", () => {
+  it.each([
+    ["/repo/packages/backend/src/db/schema.ts:1750", "/repo/packages/backend/src/db/schema.ts", 1750],
+    ["schema.ts:42", "./schema.ts", 42],
+    ["src/schema.ts#L7-11", "src/schema.ts", 7],
+    ["file:///repo/schema.ts#L14-L18", "/repo/schema.ts", 14],
+  ])("opens %s at its referenced line", (href, path, line) => {
+    renderMarkdown(`[Schema](${href})`);
+    fireEvent.click(screen.getByRole("button", { name: /Schema/ }));
+    expect(linkHarness.openFile).toHaveBeenCalledExactlyOnceWith(path, line);
+  });
+
+  it("opens an HTML line reference as source", () => {
+    renderMarkdown("[Markup](/repo/index.html:12)");
+    fireEvent.click(screen.getByRole("button", { name: /Markup/ }));
+    expect(linkHarness.openFile).toHaveBeenCalledExactlyOnceWith("/repo/index.html", 12);
+    expect(linkHarness.openHtmlFile).not.toHaveBeenCalled();
+  });
+});
+
 describe("Windows markdown links", () => {
   it.each([
     "C:/Test%20User/report%23draft.pdf#overview",
@@ -254,10 +274,10 @@ describe("Windows markdown links", () => {
     fireEvent.click(screen.getByRole("button", { name: /Report/ }));
     expect(linkHarness.openFile).toHaveBeenCalledWith("C:/Test User/report#draft.pdf");
   });
-  it("retains a literal percent escape and strips the line locator in a Windows path", () => {
-    renderMarkdown("[Report](C:/Test%20User/report%2520.pdf:114:7)");
-    fireEvent.click(screen.getByRole("button", { name: /Report/ }));
-    expect(linkHarness.openFile).toHaveBeenCalledWith("C:/Test User/report%20.pdf");
+  it("retains a literal percent escape and passes the Windows line separately", () => {
+    renderMarkdown("[Source](C:/Test%20User/report%2520.ts:114:7)");
+    fireEvent.click(screen.getByRole("button", { name: /Source/ }));
+    expect(linkHarness.openFile).toHaveBeenCalledWith("C:/Test User/report%20.ts", 114);
   });
   it("decodes a Windows file link exactly once", () => {
     renderMarkdown("[Percent report](file:///C:/Test%20User/report%2520.pdf)");

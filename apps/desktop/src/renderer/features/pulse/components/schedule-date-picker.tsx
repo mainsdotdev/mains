@@ -151,7 +151,7 @@ export function ScheduleDatePicker({ value, timezone, savedDate, disabled, requi
       </ErrorText>}
     </div>
     <DropdownWrapper id={`${id}-calendar`} isOpen={isOpen} usePortal triggerRef={inputRef} dropdownRef={popupRef}
-      matchTriggerWidth={false} minWidth="min-w-0" openUpward={placement?.upward} position={placement?.align}
+      className="z-(--z-modal-critical)" matchTriggerWidth={false} minWidth="min-w-0" openUpward={placement?.upward} position={placement?.align}
       role="dialog" aria-label="Calendar" onKeyDown={handleCalendarKey}>
       {isOpen && placement && <div className="overflow-y-auto overscroll-contain p-2.5"
         style={{ width: placement.width, maxHeight: placement.maxHeight }}>

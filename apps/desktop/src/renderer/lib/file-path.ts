@@ -1,4 +1,5 @@
 import { defaultUrlTransform } from "react-markdown";
+import { localFileReference } from "@mains/contracts/local-file-reference";
 
 /** Paths belong to the selected backend, which can use a different OS. */
 export function isWindowsAbsolutePath(value: string): boolean {
@@ -27,10 +28,17 @@ export function fileBasename(value: string): string {
 }
 
 /** Permit local paths without admitting other nonstandard URL schemes. */
-export function markdownFileUrlTransform(url: string): string {
+export function markdownFileUrlTransform(url: string, key = "href"): string {
   const file = fileHrefPath(url);
-  return isAbsoluteFilePath(file) && (/^file:/i.test(url) || isWindowsAbsolutePath(file))
-    ? url : defaultUrlTransform(url);
+  if (isAbsoluteFilePath(file) && (/^file:/i.test(url) || isWindowsAbsolutePath(file))) return url;
+  const safeUrl = defaultUrlTransform(url);
+  if (safeUrl || key !== "href") return safeUrl;
+
+  // A bare filename with :line resembles a URL scheme. Make it explicitly relative.
+  const reference = localFileReference(url);
+  return reference?.line !== undefined && /^[^/\\:]+\.[a-z0-9]+$/i.test(reference.path)
+    ? `./${url}`
+    : safeUrl;
 }
 
 export function resolveDocumentImagePath(reference: string, documentPath: string): string {

@@ -1,5 +1,6 @@
 export const ROUTINE_SCHEDULE_CAPABILITY = "mate-routine-schedule";
 export const ROUTINE_MONTHLY_CAPABILITY = "mate-routine-monthly";
+export const PULSE_SCHEDULE_CAPABILITY = "pulse-calendar-schedule";
 export const PULSE_FREQUENCIES = ["hourly", "daily", "weekdays", "weekly", "monthly"] as const;
 export type PulseFrequency = (typeof PULSE_FREQUENCIES)[number];
 

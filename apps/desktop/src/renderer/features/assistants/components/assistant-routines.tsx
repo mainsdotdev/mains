@@ -8,7 +8,7 @@ import { PulseWebhookSettings, PulseWebhookSetup } from "@/features/pulse/compon
 import { PulseTriggerPicker } from "@/features/pulse/components/pulse-trigger-picker";
 import { useCreatePulseWebhook } from "@/features/pulse/hooks/use-create-pulse-webhook";
 import { formatSchedule } from "@/features/pulse/lib/format-schedule";
-import { formatScheduleDate, isAllowedScheduleDate, parseScheduleDate, todayInTimezone } from "@/features/pulse/lib/schedule-date";
+import { formatScheduleDate, isAllowedScheduleDate, resolveCalendarSchedule, todayInTimezone } from "@/features/pulse/lib/schedule-date";
 import { formatAbsoluteDate } from "@/lib/format-date";
 import { getTransport, type Transport } from "@/lib/transport";
 import { errorText } from "../lib/assistant-ui";
@@ -87,15 +87,10 @@ function RoutineForm({ assistant, pulse, supportsSchedule, supportsMonthly, onCl
   const [create, creating] = useCreateAssistantRoutineMutation();
   const [update, updating] = useUpdatePulseMutation();
   const calendar = canEditSchedule && (supportsSchedule || !!pulse?.schedule) && scheduleEnabled;
-  const startDate = parseScheduleDate(dateText);
-  const interval = Number(repeat);
+  const { startDate, dayOfWeek: primaryDay, schedule: rule, valid: validSchedule } = resolveCalendarSchedule(
+    { dateText, interval: repeat, daysOfWeek: weeklyDays }, time, today, savedDate,
+  );
   const daysOfWeek = time.frequency === "weekly" ? weeklyDays : [];
-  // Keep the original day for clients that still display a single weekly day.
-  const primaryDay = daysOfWeek.includes(time.dayOfWeek ?? -1) ? time.dayOfWeek : daysOfWeek[0] ?? null;
-  const rule = startDate ? { startDate, interval, daysOfWeek } : null;
-  const validSchedule = !calendar || (isAllowedScheduleDate(startDate, today, savedDate) && Number.isSafeInteger(interval) && interval >= 1 &&
-    (!!startDate || time.frequency !== "monthly" && interval === 1 && daysOfWeek.length <= 1) &&
-    (time.frequency !== "weekly" || daysOfWeek.length > 0));
   const details = { title: title.trim(), prompt: prompt.trim() };
   const input = {
     ...details, scheduleEnabled, timezone,
@@ -110,7 +105,7 @@ function RoutineForm({ assistant, pulse, supportsSchedule, supportsMonthly, onCl
   const isWebhookCreation = !pulse && !scheduleEnabled;
   const busy = creating.isLoading || updating.isLoading || setup.busy;
   const valid = setup.sameBackend && !assistant.isArchived && !!title.trim() && !!prompt.trim() &&
-    validSchedule && (!workspaceId || !!pulse || options.some(option => option.value === workspaceId));
+    (!calendar || validSchedule) && (!workspaceId || !!pulse || options.some(option => option.value === workspaceId));
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy || !valid) return;

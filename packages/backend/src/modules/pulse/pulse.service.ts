@@ -107,7 +107,7 @@ export function computeNextRunAt(spec: ScheduleSpec, from: Date): Date {
       return next;
     }
     case "monthly":
-      throw new Error("Monthly schedules require a Mate routine");
+      throw new Error("Choose a start date for a monthly schedule");
   }
 }
 
@@ -116,7 +116,8 @@ export function computeNextRunAt(spec: ScheduleSpec, from: Date): Date {
 // ─────────────────────────────────────────────────────────────
 
 const lifecycle = createSchedulerLifecycle<Pulse>();
-const nextTime = (pulse: CreatePulseInput, from: Date) => pulse.assistantId ? computeRoutineNextRunAt(pulse, from) : computeNextRunAt(pulse, from);
+const nextTime = (pulse: CreatePulseInput, from: Date) =>
+  pulse.assistantId || pulse.schedule ? computeRoutineNextRunAt(pulse, from) : computeNextRunAt(pulse, from);
 
 function routineProfile(accountId: string, input: CreatePulseInput): CreatePulseInput {
   if (input.assistantId != null && !input.assistantId.trim()) throw new Error("Assistant is required");
@@ -250,7 +251,6 @@ export const pulseService = {
     if ("assistantId" in input || "mode" in input) throw new Error("A pulse keeps its original assistant and mode");
     const allowed = new Set(["workspaceId", "collectionId", "providerId", "model", "title", "prompt", "frequency", "dayOfWeek", "hour", "minute", "timezone", "schedule", "thinkingMode", "effortLevel", "isActive", "scheduleEnabled"]);
     if (Object.keys(input).some(key => !allowed.has(key))) throw new Error("Unknown pulse setting");
-    if (input.schedule != null && !existing.assistantId) throw new Error("Calendar recurrence requires a Mate routine");
     if (existing.assistantId) {
       if (input.isActive !== undefined && typeof input.isActive !== "boolean") throw new Error("Routine activity must be true or false");
       if (input.isActive !== false) assistantsService.require(existing.assistantId, existing.accountId);
@@ -294,7 +294,8 @@ export const pulseService = {
       merged.hour !== existing.hour ||
       merged.minute !== existing.minute ||
       merged.dayOfWeek !== existing.dayOfWeek ||
-      !!existing.assistantId && (merged.timezone !== existing.timezone || !isDeepStrictEqual(merged.schedule, existing.schedule)) ||
+      !isDeepStrictEqual(merged.schedule, existing.schedule) ||
+      !!(existing.assistantId || merged.schedule) && merged.timezone !== existing.timezone ||
       input.isActive === true && !existing.isActive;
 
     // Mode is fixed at creation; an update must keep the target shape

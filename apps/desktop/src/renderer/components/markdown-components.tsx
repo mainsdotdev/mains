@@ -90,13 +90,15 @@ export function MarkdownLink({
       <Button
         disabled={!!replica}
         onClick={() => {
-          const filePath = target.path;
-          if (isHtml && isAbsoluteFilePath(filePath)) {
+          const { path: filePath, line } = target;
+          if (line !== undefined) {
+            void openFileInEditor(filePath, line);
+          } else if (isHtml && isAbsoluteFilePath(filePath)) {
             void openHtmlFile(filePath).catch((error) => {
               toast.error(error instanceof Error ? error.message : "Failed to open HTML preview");
             });
           } else {
-            openFileInEditor(filePath);
+            void openFileInEditor(filePath);
           }
         }}
         title={href}

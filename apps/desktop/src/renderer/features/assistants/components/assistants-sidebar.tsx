@@ -219,7 +219,7 @@ function AssistantItem({ assistant, needsSetup, lastReply, avatarState, active, 
     <div ref={rowRef}
       onPointerEnter={event => { if (event.pointerType === "mouse") onOpenChats(event.currentTarget.getBoundingClientRect(), false); }}
       onPointerLeave={event => { if (event.pointerType === "mouse") onLeaveChats(); }}
-      className={`group/assistant relative min-w-0 rounded-2xl transition-colors ${pinned ? "" : "flex items-center gap-2 px-2.5 py-2.5"} ${active || chatsMenuId ? "glass-outline-soft glass-outline bg-primary/50 dark:bg-primary/5" : "hover:bg-primary/50 dark:hover:bg-primary/5"}`}>
+      className={`group/assistant relative min-w-0 rounded-2xl transition-colors ${pinned ? "" : "flex items-center gap-2 px-2.5 py-2.5"} ${active || chatsMenuId ? "glass-outline-soft glass-outline bg-shell-selection" : "hover:bg-primary/50 dark:hover:bg-primary/5"}`}>
       {pinned ?
         <Button variant="bare" title={assistant.name} aria-description={avatarDescription[avatarState]} aria-label={`Open ${assistant.name}${needsSetup ? ", finish setup" : ""}`}
           aria-current={active ? "page" : undefined} onClick={select} {...chatShortcut}

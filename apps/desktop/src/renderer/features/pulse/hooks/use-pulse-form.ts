@@ -1,4 +1,5 @@
 import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
+import type { RoutineSchedule } from "@mains/contracts/routine-schedule";
 import type {
   CreatePulseInput,
   Pulse,
@@ -6,6 +7,7 @@ import type {
 } from "@/lib/redux/api/pulseApi";
 import type { ModeId } from "../../../../shared/modes";
 import type { PulseTemplate } from "../templates";
+import { formatScheduleDate, type CalendarScheduleDraft } from "../lib/schedule-date";
 
 export interface PulseFormState {
   title: string;
@@ -22,18 +24,29 @@ export interface PulseFormState {
   hour: number;
   minute: number;
   dayOfWeek: number | null;
+  timezone: string;
+  recurrence: CalendarScheduleDraft;
   scheduleEnabled: boolean;
   thinkingMode: boolean;
   effortLevel: string;
 }
 
-const getLocalTimezone = () => {
+export const getLocalTimezone = () => {
   try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   } catch {
     return "UTC";
   }
 };
+
+function pulseTimezone(timezone: string): string {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+    return timezone || getLocalTimezone();
+  } catch {
+    return getLocalTimezone();
+  }
+}
 
 export const EMPTY_PULSE_FORM: PulseFormState = {
   title: "",
@@ -47,6 +60,8 @@ export const EMPTY_PULSE_FORM: PulseFormState = {
   hour: 9,
   minute: 0,
   dayOfWeek: null,
+  timezone: "",
+  recurrence: { dateText: "", interval: "1", daysOfWeek: [1] },
   scheduleEnabled: true,
   thinkingMode: false,
   effortLevel: "",
@@ -66,6 +81,12 @@ export function pulseToForm(pulse: Pulse): PulseFormState {
     hour: pulse.hour,
     minute: pulse.minute,
     dayOfWeek: pulse.dayOfWeek,
+    timezone: pulseTimezone(pulse.timezone),
+    recurrence: {
+      dateText: formatScheduleDate(pulse.schedule?.startDate ?? ""),
+      interval: String(pulse.schedule?.interval ?? 1),
+      daysOfWeek: pulse.schedule?.daysOfWeek.length ? pulse.schedule.daysOfWeek : [pulse.dayOfWeek ?? 1],
+    },
     scheduleEnabled: pulse.scheduleEnabled !== false,
     thinkingMode: !retired && pulse.thinkingMode,
     effortLevel: retired ? "" : pulse.effortLevel ?? "",
@@ -87,10 +108,14 @@ export function applyTemplate(
       template.defaultFrequency === "weekly"
         ? template.defaultDayOfWeek ?? 1
         : null,
+    recurrence: { ...form.recurrence, daysOfWeek: [template.defaultDayOfWeek ?? 1] },
   };
 }
 
-export function formToCreateInput(form: PulseFormState): CreatePulseInput {
+export function formToCreateInput(
+  form: PulseFormState,
+  calendar?: { schedule: RoutineSchedule | null; dayOfWeek: number | null },
+): CreatePulseInput {
   const isDeveloper = form.mode === "developer";
   return {
     title: form.title.trim(),
@@ -103,11 +128,12 @@ export function formToCreateInput(form: PulseFormState): CreatePulseInput {
     frequency: form.frequency,
     hour: form.hour,
     minute: form.minute,
-    dayOfWeek: form.frequency === "weekly" ? form.dayOfWeek ?? 1 : null,
+    dayOfWeek: form.frequency === "weekly" ? calendar?.dayOfWeek ?? form.dayOfWeek ?? 1 : null,
     scheduleEnabled: form.scheduleEnabled,
     thinkingMode: form.thinkingMode,
     effortLevel: form.effortLevel || null,
-    timezone: getLocalTimezone(),
+    timezone: form.timezone || getLocalTimezone(),
+    ...(calendar && { schedule: calendar.schedule }),
     isActive: true,
   };
 }

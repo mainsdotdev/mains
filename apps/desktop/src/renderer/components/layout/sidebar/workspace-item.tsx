@@ -273,7 +273,7 @@ export default function WorkspaceItem({
         className={`flex items-center gap-2
            transition-all duration-200 ease-out ${sortHandle?.listeners ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${grouping !== "project" ? "rounded-2xl px-2.5 py-1.25" : `rounded-[10px] ${SIDEBAR_PROJECT_CHILD_ROW_CLASS}`} ${
              isActive
-               ? "bg-primary/50 glass-outline-soft glass-outline dark:bg-primary/5 hover:bg-primary/90 dark:hover:bg-primary/10"
+               ? "bg-shell-selection glass-outline-soft glass-outline hover:bg-primary-200/60 dark:hover:bg-primary/10"
                : "bg-transparent group-hover:bg-primary/50 dark:group-hover:bg-primary/5"
            }`}
       >

@@ -265,7 +265,7 @@ function AssistantProfileDetails({ assistant, overview, avatarState, archiving, 
   </AssistantPanelSection>;
 }
 
-export function AssistantInfoPanel({ assistant, overview, avatarState, chats, selectedRunId, chatsError, onSelectChat, onRetryChats, isOpen, tab, onTabChange, onClose, onToggleArchive, archiving, error, openAssistant }: {
+export function AssistantInfoPanel({ assistant, overview, avatarState, chats, selectedRunId, chatsError, onSelectChat, onRetryChats, onRetiredChat, isOpen, tab, onTabChange, onClose, onToggleArchive, archiving, error, openAssistant }: {
   assistant: Assistant;
   overview: AssistantOverview;
   avatarState: AssistantAvatarState;
@@ -274,6 +274,7 @@ export function AssistantInfoPanel({ assistant, overview, avatarState, chats, se
   chatsError?: unknown;
   onSelectChat(runId: string): void;
   onRetryChats(): void;
+  onRetiredChat(runId: string): void;
   isOpen: boolean;
   tab: AssistantInfoTab;
   onTabChange(tab: AssistantInfoTab): void;
@@ -292,6 +293,7 @@ export function AssistantInfoPanel({ assistant, overview, avatarState, chats, se
   useLayoutEffect(() => { if (isOpen && isVisible) closeRef.current?.focus({ preventScroll: true }); }, [isOpen, isVisible]);
   if (!isVisible) return null;
   const tasks = overview.assignments.filter(task => task.accountId === assistant.accountId && task.toAssistantId === assistant.id);
+  const welcomeRunId = overview.welcomes?.find(welcome => welcome.assistantId === assistant.id && welcome.state !== "started")?.runId;
   // Size the canvas against the route, so clipping the opening panel never reflows its text.
   return <div ref={panelRef} data-assistant-info-panel="" className="absolute inset-y-0 right-0 z-(--z-panel) shrink-0 overflow-hidden transition-[width] duration-150 ease-out [--assistant-info-gap:0px] [--assistant-info-width:100cqw] motion-reduce:transition-none md:relative md:inset-auto md:[--assistant-info-gap:calc(var(--spacing)*1.25)] md:[--assistant-info-width:min(var(--assistant-info-preferred-width),65cqw)]"
     style={{ "--assistant-info-preferred-width": `${width}px`, width: isAnimatedIn ? "calc(var(--assistant-info-width) + var(--assistant-info-gap))" : "0px" } as CSSProperties}>
@@ -313,14 +315,16 @@ export function AssistantInfoPanel({ assistant, overview, avatarState, chats, se
       </header>
       <div className="shrink-0 px-4 pb-3">
         <SegmentedTabs aria-label="Mate information" variant="plain" className="flex-wrap" panelId="assistant-info-content" value={tab} onChange={onTabChange}
-          options={ASSISTANT_INFO_TABS} />
+          indicatorClassName="not-dark:bg-none not-dark:bg-shell-selection" options={ASSISTANT_INFO_TABS} />
       </div>
       <div id="assistant-info-content" role="tabpanel" aria-label={ASSISTANT_INFO_TABS.find(option => option.value === tab)?.label}
         className="flex min-h-0 flex-1 flex-col">
         {tab === "routines" ? <AssistantRoutines assistant={assistant} onOpenChat={onSelectChat} />
           : tab === "tools" ? <AssistantTools assistant={assistant} editable={!assistant.isArchived && !archiving && !overview.welcomes?.some(welcome =>
             welcome.assistantId === assistant.id && welcome.question?.profileSetup && !welcome.question.profileSetup.saved)} />
-          : tab === "chats" ? <AssistantChatsPanel chats={chats} selectedRunId={selectedRunId} error={chatsError} disabled={assistant.isArchived} onSelect={onSelectChat} onRetry={onRetryChats} />
+          : tab === "chats" ? <AssistantChatsPanel chats={chats} selectedRunId={selectedRunId} error={chatsError}
+            disabled={assistant.isArchived} welcomeRunId={welcomeRunId} assignments={overview.assignments}
+            onSelect={onSelectChat} onRetry={onRetryChats} onRetired={onRetiredChat} />
           : tab === "memory" ? <AssistantMemoryPanel key={assistant.id} assistant={assistant} memories={overview.memories} />
           : tab === "tasks" ? <AssistantAssignments key={assistant.id} assistant={assistant} assignments={tasks} assistants={overview.assistants} openAssistant={openAssistant} />
           : <AssistantProfileDetails key={assistant.id} assistant={assistant} overview={overview} avatarState={avatarState}

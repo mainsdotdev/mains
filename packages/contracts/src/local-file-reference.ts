@@ -3,7 +3,7 @@
 export function localFileReference(reference: string): { path: string; line?: number } | null {
   let value = reference.trim().replace(/^<|>$/g, "");
   if (!value || value.startsWith("#") || value.startsWith("//")) return null;
-  const locator = value.match(/^(.*?)(?:#L(\d+)(?:-\d+)?|:(\d+)(?::\d+)?)$/);
+  const locator = value.match(/^(.*?)(?:#L(\d+)(?:-L?\d+)?|:(\d+)(?::\d+)?)$/);
   const line = locator ? Number(locator[2] ?? locator[3]) : undefined;
   if (locator) value = locator[1];
   if (/^file:/i.test(value)) {
@@ -19,5 +19,7 @@ export function localFileReference(reference: string): { path: string; line?: nu
   }
   try { value = decodeURIComponent(value); } catch { /* Literal percent in a filename. */ }
   if (!value || value.includes("\0") || value.length > 4096) return null;
-  return { path: value, ...(line === undefined ? {} : { line }) };
+  return line !== undefined && Number.isSafeInteger(line) && line > 0
+    ? { path: value, line }
+    : { path: value };
 }

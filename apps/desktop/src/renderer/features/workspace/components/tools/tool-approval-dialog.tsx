@@ -554,7 +554,7 @@ function ToolApprovalDialogContents({
                       }`}
                       aria-hidden
                     >
-                      <Text as="span" size="t" tone="inherit" weight="bold" className="leading-none">
+                      <Text as="span" size="t" tone={isSelected ? "inherit" : "secondary"} weight="bold" className="leading-none">
                         {isSelected ? "✓" : index + 1}
                       </Text>
                     </span>

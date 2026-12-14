@@ -1187,7 +1187,7 @@ html.mains-web.dark #root {
 }
 
 @utility bg-shell-selection {
-  @apply bg-primary/50 dark:bg-primary/5;
+  @apply bg-primary-200/50 dark:bg-primary/5;
 }
 
 @media (forced-colors: active) {

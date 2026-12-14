@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import {
   Button,
   Input,
+  Label,
   Textarea,
   Toggle,
   WizardModal,
@@ -12,6 +13,7 @@ import {
 import { useGetAccountQuery } from "@/lib/redux/api/accountApi";
 import {
   useCreatePulseMutation,
+  useGetRoutineScheduleSupportQuery,
   useUpdatePulseMutation,
   type Pulse,
 } from "@/lib/redux/api/pulseApi";
@@ -19,6 +21,7 @@ import {
   applyTemplate,
   EMPTY_PULSE_FORM,
   formToCreateInput,
+  getLocalTimezone,
   isPulseFormValid,
   pulseToForm,
   type PulseFormState,
@@ -28,12 +31,14 @@ import {
   ModelPicker,
   ProviderPicker,
   PulseEffortPicker,
+  ScheduleFields,
   SchedulePicker,
   WorkspacePicker,
 } from "./pulse-pickers";
 import type { PulseTemplate } from "../templates";
 import type { ModeId } from "../../../../shared/modes";
 import { useModeConfig } from "@/hooks/use-mode-config";
+import { Calendar, Webhook } from "@/components/ui/icons";
 import { Clock } from "@/components/ui/icons/space";
 import { PulseWebhookSettings, PulseWebhookSetup } from "./pulse-webhook-settings";
 import { PulseTriggerPicker } from "./pulse-trigger-picker";
@@ -42,6 +47,7 @@ import { appApi, getTransport } from "@/lib/transport";
 import { cn } from "@/lib/cn";
 import { extractErrorMessage } from "@/lib/extract-error-message";
 import { useJumpToRun } from "@/features/workspace/hooks/use-jump-to-run";
+import { formatScheduleDate, resolveCalendarSchedule, todayInTimezone } from "../lib/schedule-date";
 
 type PulseWizardData = PulseFormState;
 
@@ -60,27 +66,59 @@ function buildInitialData(
   // An existing pulse keeps the mode it was created with; a new one adopts
   // the active space's mode.
   if (pulse) return pulseToForm(pulse);
-  if (template) return applyTemplate({ ...EMPTY_PULSE_FORM, mode }, template);
-  return { ...EMPTY_PULSE_FORM, mode };
+  const timezone = getLocalTimezone();
+  const initial = {
+    ...EMPTY_PULSE_FORM,
+    mode,
+    timezone,
+    recurrence: { ...EMPTY_PULSE_FORM.recurrence, dateText: formatScheduleDate(todayInTimezone(timezone)) },
+  };
+  return template ? applyTemplate(initial, template) : initial;
 }
 
 // ─────────────────────────────────────────────────────────────
 // Single-step body: title + prompt textarea + bottom toolbar + footer
 // ─────────────────────────────────────────────────────────────
 
-function PulseStep({ pulseId, accountId, onOpenChat }: { pulseId?: string; accountId?: string; onOpenChat(runId: string): void }) {
+function PulseStep({ pulse, accountId, onOpenChat }: { pulse?: Pulse | null; accountId?: string; onOpenChat(runId: string): void }) {
   const ctx = useWizard<PulseWizardData>();
-  const { data, setData } = ctx;
+  const { data: draft, setData } = ctx;
+  const pulseId = pulse?.id;
   const [createPulse] = useCreatePulseMutation();
   const [updatePulse] = useUpdatePulseMutation();
+  const { currentData: scheduleSupport } = useGetRoutineScheduleSupportQuery();
   const [failure, setFailure] = useState("");
-  const create = () => createPulse({ accountId: accountId!, input: formToCreateInput(data) }).unwrap();
+  const calendarEnabled = draft.scheduleEnabled && (scheduleSupport?.pulseCalendar || !!pulse?.schedule);
+  // Weekday templates use the Monday–Friday selection when the backend supports it.
+  const data: PulseFormState = calendarEnabled && !pulse && draft.frequency === "weekdays"
+    ? { ...draft, frequency: "weekly", recurrence: { ...draft.recurrence, daysOfWeek: [1, 2, 3, 4, 5] } }
+    : draft;
+  const timezone = data.timezone || getLocalTimezone();
+  const today = todayInTimezone(timezone);
+  const savedDate = pulse?.schedule?.startDate;
+  const calendar = calendarEnabled ? resolveCalendarSchedule(data.recurrence, data, today, savedDate) : undefined;
+  const create = () => createPulse({ accountId: accountId!, input: formToCreateInput(data, calendar) }).unwrap();
   const setup = useCreatePulseWebhook(create);
   const isWebhookCreation = !pulseId && !data.scheduleEnabled;
-  const canSubmit = !!accountId && isPulseFormValid(data) && setup.sameBackend;
+  const canSubmit = !!accountId && isPulseFormValid(data) && setup.sameBackend && (calendar?.valid ?? true);
+
+  function changeRecurrence(patch: Partial<PulseFormState["recurrence"]>, needsDate = false) {
+    setData({
+      frequency: data.frequency,
+      recurrence: {
+        ...data.recurrence,
+        ...(needsDate && calendar?.startDate === "" && { dateText: formatScheduleDate(today) }),
+        ...patch,
+      },
+    });
+  }
 
   async function submit() {
     if ((!setup.saved && !canSubmit) || ctx.isSubmitting) return;
+    if (calendar && !resolveCalendarSchedule(data.recurrence, data, todayInTimezone(timezone), savedDate).valid) {
+      setFailure("Choose today or a later start date.");
+      return;
+    }
     ctx.setIsSubmitting(true);
     setFailure("");
     try {
@@ -89,8 +127,13 @@ function PulseStep({ pulseId, accountId, onOpenChat }: { pulseId?: string; accou
         return;
       }
       if (pulseId) {
-        const { mode: _mode, isActive: _active, ...input } = formToCreateInput(data);
-        await updatePulse({ id: pulseId, input }).unwrap();
+        const { mode: _mode, isActive: _active, frequency, dayOfWeek, hour, minute, timezone, schedule, ...input } = formToCreateInput(data, calendar);
+        await updatePulse({
+          id: pulseId,
+          input: data.scheduleEnabled
+            ? { ...input, frequency, dayOfWeek, hour, minute, timezone, ...(schedule !== undefined && { schedule }) }
+            : input,
+        }).unwrap();
       } else {
         await create();
       }
@@ -110,8 +153,7 @@ function PulseStep({ pulseId, accountId, onOpenChat }: { pulseId?: string; accou
 
   return (
     <div className={cn("-m-2", !pulseId && "flex min-h-108 flex-col not-dark:min-h-110")}>
-      {/* Reserve room for the trigger picker to wrap without shifting the form. */}
-      <div className={cn("mb-3", !pulseId && "flex min-h-17 flex-wrap content-start items-center gap-x-3 gap-y-1.5 not-dark:min-h-19")}>
+      <div className={cn("mb-2", !pulseId && "flex flex-wrap items-center gap-x-3 gap-y-1.5")}>
         <Input
           variant="bare"
           type="text"
@@ -144,7 +186,7 @@ function PulseStep({ pulseId, accountId, onOpenChat }: { pulseId?: string; accou
             onChange={(id) => setData({ collectionId: id })}
           />
         )}
-        {data.scheduleEnabled && <SchedulePicker
+        {data.scheduleEnabled && !calendarEnabled && <SchedulePicker
           frequency={data.frequency}
           hour={data.hour}
           minute={data.minute}
@@ -191,6 +233,34 @@ function PulseStep({ pulseId, accountId, onOpenChat }: { pulseId?: string; accou
         />
       </fieldset>
 
+      {!data.scheduleEnabled && pulse?.scheduleEnabled === false && pulse.hasWebhook === false && (
+        <Button variant="secondary" className="mb-3" disabled={ctx.isSubmitting} onClick={() => setData({ scheduleEnabled: true })}>
+          Enable schedule
+        </Button>
+      )}
+
+      {calendar && <div role="group" aria-label="Schedule" className="mb-3 space-y-2">
+        <Label as="span" size="s" tone="muted" weight="normal" className="flex items-center gap-1.5">
+          <Calendar aria-hidden="true" className="size-3.5 shrink-0" />
+          Schedule
+        </Label>
+        <ScheduleFields inline disabled={ctx.isSubmitting}
+          frequency={data.frequency} hour={data.hour} minute={data.minute} dayOfWeek={data.dayOfWeek}
+          onChange={next => setData({
+            ...next,
+            recurrence: {
+              ...data.recurrence,
+              ...(next.frequency === "monthly" && calendar.startDate === "" && { dateText: formatScheduleDate(today) }),
+            },
+          })}
+          recurrence={{
+            ...data.recurrence, timezone, savedDate, supportsMonthly: true,
+            onDateTextChange: dateText => changeRecurrence({ dateText }),
+            onInterval: interval => changeRecurrence({ interval }, Number(interval) > 1),
+            onDaysOfWeek: daysOfWeek => changeRecurrence({ daysOfWeek }, daysOfWeek.length > 1),
+          }} />
+      </div>}
+
       {/* Prompt / description */}
       <Textarea
         variant="bare"
@@ -204,10 +274,12 @@ function PulseStep({ pulseId, accountId, onOpenChat }: { pulseId?: string; accou
           pulseId ? "h-36" : "min-h-36 flex-1",
         )}
       />
-      {pulseId && <>
+      {pulse?.hasWebhook && pulse.scheduleEnabled !== false && (
         <Toggle label="Scheduled runs" enabled={data.scheduleEnabled} disabled={ctx.isSubmitting} onChange={(scheduleEnabled) => setData({ scheduleEnabled })} />
-        <PulseWebhookSettings pulseId={pulseId} disabled={ctx.isSubmitting} onOpenChat={onOpenChat} />
-      </>}
+      )}
+      {pulse && (pulse.hasWebhook ?? pulse.scheduleEnabled === false) && (
+        <PulseWebhookSettings pulseId={pulse.id} allowAdd={false} disabled={ctx.isSubmitting} onOpenChat={onOpenChat} />
+      )}
       {error && <p role="alert" className="pb-1 text-sm text-danger">{error}</p>}
 
       {/* Footer */}
@@ -253,8 +325,8 @@ export function PulseModal({
   const wizardKey = pulse?.id ?? initialTemplate?.id ?? "new";
 
   const initialData = useMemo(
-    () => buildInitialData(mode, pulse, initialTemplate),
-    [mode, pulse, initialTemplate],
+    () => isOpen ? buildInitialData(mode, pulse, initialTemplate) : EMPTY_PULSE_FORM,
+    [isOpen, mode, pulse, initialTemplate],
   );
 
   const steps: WizardStep<PulseWizardData>[] = useMemo(
@@ -262,8 +334,12 @@ export function PulseModal({
       {
         id: "pulse",
         title: isEditing ? "Edit automation" : "New pulse",
-        titleIcon: <Clock className="size-5.5! text-primary-900 dark:text-primary-100" />,
-        render: () => <PulseStep pulseId={pulse?.id} accountId={account?.id} onOpenChat={(runId) => {
+        titleIcon: ({ scheduleEnabled }) => {
+          const isWebhook = pulse ? (pulse.hasWebhook ?? pulse.scheduleEnabled === false) : !scheduleEnabled;
+          const Icon = isWebhook ? Webhook : Clock;
+          return <Icon className="size-5.5! text-primary-900 dark:text-primary-100" />;
+        },
+        render: () => <PulseStep pulse={pulse} accountId={account?.id} onOpenChat={(runId) => {
           const transport = getTransport();
           void appApi.runs.getById(runId).then((result) => {
             if (getTransport() !== transport) return;
@@ -274,7 +350,7 @@ export function PulseModal({
         }} />,
       },
     ],
-    [isEditing, pulse?.id, account?.id, jumpToRun, onClose],
+    [isEditing, pulse, account?.id, jumpToRun, onClose],
   );
 
   return (

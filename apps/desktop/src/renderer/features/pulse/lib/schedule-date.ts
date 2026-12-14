@@ -28,3 +28,28 @@ export function todayInTimezone(timeZone: string) {
 export function isAllowedScheduleDate(date: string | null, today: string, savedDate?: string) {
   return date !== null && (date === "" || date >= today || date === savedDate);
 }
+import type { PulseFrequency } from "@mains/contracts/routine-schedule";
+
+export type CalendarScheduleDraft = { dateText: string; interval: string; daysOfWeek: number[] };
+
+
+export function resolveCalendarSchedule(
+  draft: CalendarScheduleDraft,
+  time: { frequency: PulseFrequency; dayOfWeek: number | null },
+  today: string,
+  savedDate?: string,
+) {
+  const startDate = parseScheduleDate(draft.dateText);
+  const interval = Number(draft.interval);
+  const daysOfWeek = time.frequency === "weekly" ? draft.daysOfWeek : [];
+  // Keep a primary day for clients that still display a single weekly day.
+  const dayOfWeek = daysOfWeek.includes(time.dayOfWeek ?? -1) ? time.dayOfWeek : daysOfWeek[0] ?? null;
+  return {
+    startDate,
+    dayOfWeek,
+    schedule: startDate ? { startDate, interval, daysOfWeek } : null,
+    valid: isAllowedScheduleDate(startDate, today, savedDate) && Number.isSafeInteger(interval) && interval >= 1 &&
+      (!!startDate || time.frequency !== "monthly" && interval === 1 && daysOfWeek.length <= 1) &&
+      (time.frequency !== "weekly" || daysOfWeek.length > 0),
+  };
+}

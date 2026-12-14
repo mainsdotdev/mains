@@ -1,11 +1,29 @@
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ArchivedRun, ArchivedWorkspace } from "@/lib/redux/api";
-import {
+import ArchiveSettings, {
   ArchivedWorkspaceRow,
   groupArchivedRuns,
 } from "./archived-workspaces";
+
+const api = vi.hoisted(() => ({
+  runs: [] as ArchivedRun[],
+  restore: vi.fn(),
+}));
+
+vi.mock("@/lib/redux/api", () => ({
+  useListArchivedRunsQuery: () => ({ data: api.runs }),
+  useListArchivedWorkspacesQuery: () => ({ data: [] }),
+  useUnarchiveRunMutation: () => [api.restore, {}],
+  useUnarchiveWorkspaceMutation: () => [vi.fn()],
+  useDeleteRunMutation: () => [vi.fn(), {}],
+  useDeleteWorkspaceMutation: () => [vi.fn(), {}],
+}));
 
 function archivedWorkspace(
   overrides: Partial<ArchivedWorkspace> = {},
@@ -90,6 +108,8 @@ function archivedRun(overrides: Partial<ArchivedRun> = {}): ArchivedRun {
     ...overrides,
   };
 }
+
+const scout = { id: "mate-1", name: "Scout", avatar: { shape: "cube", color: "mint" } } as const;
 
 describe("groupArchivedRuns", () => {
   const life = { id: "collection-1", name: "Life", icon: "emoji:❤️" };
@@ -192,5 +212,71 @@ describe("groupArchivedRuns", () => {
     expect(sections).toHaveLength(1);
     expect(sections[0].key).toBe("chats");
     expect(sections[0].groups[0].runs.map((run) => run.id)).toEqual(["chat-1"]);
+  });
+
+  it("groups Mate chats by identity across modes and searches by Mate name", () => {
+    const otherScout = { ...scout, id: "mate-2", avatar: { shape: "sphere", color: "blue" } } as const;
+    const [section] = groupArchivedRuns([
+      archivedRun({ id: "work", mode: "work", assistantId: scout.id, assistant: scout }),
+      archivedRun({
+        id: "code",
+        assistantId: scout.id,
+        assistant: scout,
+        workspace: { id: "ws-1", name: "mains", isArchived: false, icon: null },
+      }),
+      archivedRun({ id: "other", mode: "work", assistantId: otherScout.id, assistant: otherScout }),
+      archivedRun({ id: "regular", mode: "chat", title: "Another conversation" }),
+    ], "scout");
+
+    expect(section.key).toBe("mates");
+    expect(section.groups.map(({ assistant, runs }) => [assistant, runs.map(({ id }) => id)]))
+      .toEqual([[scout, ["work", "code"]], [otherScout, ["other"]]]);
+  });
+});
+
+describe("Archive Settings Mate chats", () => {
+  afterEach(() => {
+    cleanup();
+    api.restore.mockReset();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows the Mate avatar and provider icons, then opens the restored chat in Chats", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    const chat = archivedRun({
+      id: "archived-chat",
+      title: "Archived chat",
+      mode: "work",
+      assistantId: scout.id,
+      assistant: scout,
+      providerId: "codex",
+      previousProviderIds: ["claude_code", "claude_code"],
+    });
+    api.runs = [chat];
+    api.restore.mockReturnValue({ unwrap: async () => ({ ...chat, isArchived: false }) });
+    function Destination() {
+      const { search } = useLocation();
+      return createElement("output", { "aria-label": "Mate destination" }, search);
+    }
+    const view = render(createElement(MemoryRouter, { initialEntries: ["/settings?section=archive"] },
+      createElement(Routes, null,
+        createElement(Route, { path: "/settings", element: createElement(ArchiveSettings) }),
+        createElement(Route, { path: "/assistants", element: createElement(Destination) }),
+      ),
+    ));
+    fireEvent.click(screen.getByRole("tab", { name: "Runs" }));
+
+    expect(screen.getByRole("heading", { name: "Mate chats" })).toBeTruthy();
+    expect(screen.getByText(scout.name).parentElement!.querySelector('[data-avatar-shape="cube"]')).toBeTruthy();
+    const icons = view.container.querySelector('[title="Claude, Codex (current)"]');
+    expect(icons?.querySelectorAll("svg")).toHaveLength(2);
+    expect(screen.queryByText(/^(Codex|Claude)$/, { ignore: "script, style, title" })).toBeNull();
+
+    const group = screen.getByText(scout.name).closest("section")!;
+    fireEvent.click(within(group).getByRole("button", { name: "Restore" }));
+    expect(api.restore).toHaveBeenCalledWith(chat.id);
+    const destination = await screen.findByLabelText("Mate destination");
+    expect(Object.fromEntries(new URLSearchParams(destination.textContent ?? "")))
+      .toEqual({ assistant: scout.id, run: chat.id, tab: "chats" });
   });
 });

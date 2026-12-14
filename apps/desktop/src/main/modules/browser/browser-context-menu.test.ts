@@ -10,6 +10,7 @@ type MenuState = Parameters<typeof buildBrowserContextMenu>[1];
 function params(overrides: Partial<MenuParams> = {}): MenuParams {
   return {
     linkURL: "",
+    pageURL: "",
     srcURL: "",
     mediaType: "none",
     hasImageContents: false,
@@ -74,6 +75,24 @@ describe("browser context menu", () => {
     expect(menu[0].enabled).toBe(false);
     expect(menu[1].enabled).toBe(true);
   });
+
+  it("opens the current web page externally only when chosen", () => {
+    const handlers = actions();
+    const pageURL = "https://example.com/sign-in?next=%2Fhome";
+    const menu = buildBrowserContextMenu(params({ pageURL }), state, handlers);
+
+    expect(handlers.openExternal).not.toHaveBeenCalled();
+    click(menu, "Open Page in External Browser");
+    expect(handlers.openExternal).toHaveBeenCalledExactlyOnceWith(pageURL);
+  });
+
+  it.each(["about:blank", "mains-preview://local-preview/"])(
+    "does not offer to open the internal page %s externally",
+    (pageURL) => {
+      const menu = buildBrowserContextMenu(params({ pageURL }), state, actions());
+      expect(labels(menu)).not.toContain("Open Page in External Browser");
+    },
+  );
 
   it("offers separate link and image actions for a linked image", () => {
     const handlers = actions();

@@ -10,7 +10,7 @@ import { useAssistantOverviewQuery, useAssistantConversationsQuery, useArchiveAs
 import { Button } from "@/components/ui";
 import { Bot, Plus } from "@/components/ui/icons";
 import { AssistantProfileHeader } from "@/features/assistants/components/assistant-profile-header";
-import { assistantAccountOwner, assistantConversationOwner, rememberAssistantScreen, reportAssistantAvatar, visitAssistantConversation, replaceAssistantConversationDraft } from "@/lib/redux/slices/assistantsSlice";
+import { assistantAccountOwner, assistantConversationOwner, closeAssistantConversation, rememberAssistantScreen, reportAssistantAvatar, visitAssistantConversation, replaceAssistantConversationDraft } from "@/lib/redux/slices/assistantsSlice";
 import { AssistantProfileForm } from "@/features/assistants/components/assistant-profile-form";
 import { AssistantInfoPanel } from "@/features/assistants/components/assistant-info-panel";
 import { AssistantChat } from "@/features/assistants/components/assistant-chat";
@@ -131,11 +131,20 @@ function AssistantConversations({ accountId, backendId }: { accountId: string; b
   const { originalArgs: archiveRequest, isLoading: archiveLoading, isSuccess: archiveSucceeded, reset: resetArchive } = archiving;
   const archivingSelected = archiveRequest?.archived === true && archiveRequest.id === selectedId && (archiveLoading || archiveSucceeded);
   const [failure, setFailure] = useState("");
-  const activeSelection = useRef<{ id: string | null; creating: boolean } | null>(null);
+  const activeSelection = useRef<{
+    id: string | null; creating: boolean; runId: string | null; chats: typeof chats; navigateChat: typeof navigateChat;
+  } | null>(null);
   useLayoutEffect(() => {
-    activeSelection.current = { id: selectedId, creating };
+    activeSelection.current = { id: selectedId, creating, runId, chats, navigateChat };
     return () => { activeSelection.current = null; };
-  }, [creating, selectedId]);
+  }, [chats, creating, navigateChat, runId, selectedId]);
+  const onRetiredChat = (retiredRunId: string) => {
+    dispatch(closeAssistantConversation({ ownerKey, runId: retiredRunId }));
+    const active = activeSelection.current;
+    if (active?.id === selectedId && active.runId === retiredRunId) {
+      active.navigateChat(active.chats?.find(chat => chat.id !== retiredRunId)?.id ?? "new", true);
+    }
+  };
   useEffect(() => {
     // Keep the outgoing chat hidden until the route has committed.
     if (archiveSucceeded && archiveRequest?.archived && archiveRequest.id !== selectedId) resetArchive();
@@ -279,6 +288,7 @@ function AssistantConversations({ accountId, backendId }: { accountId: string; b
     {/* Let Details release its width as the preview reserves space in MainContent. */}
     {selected && overview && <AssistantInfoPanel key={selected.id} assistant={selected} overview={overview} avatarState={avatarState} isOpen={panelOpen}
       chats={chats} selectedRunId={runId} chatsError={chatsError} onSelectChat={openChat} onRetryChats={() => void refetchChats()}
+      onRetiredChat={onRetiredChat}
       tab={lastPanelTab} onTabChange={changeTab} onClose={closeInfoPanel}
       onToggleArchive={toggleArchive} archiving={archiveLoading || archivingSelected} error={failure}
       openAssistant={openAssignmentChat} />}

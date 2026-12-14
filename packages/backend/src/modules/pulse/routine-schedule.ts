@@ -81,7 +81,7 @@ function* wallTimes(spec: Schedule, rule: Recurrence, lowerBound: number): Gener
 
 /** Resolve wall-clock candidates in the routine's IANA zone, independently of the backend's zone. */
 export function computeRoutineNextRunAt(spec: Schedule, from: Date): Date {
-  if (spec.frequency === "monthly" && !spec.schedule) throw new Error("Choose a start date for a monthly routine");
+  if (spec.frequency === "monthly" && !spec.schedule) throw new Error("Choose a start date for a monthly schedule");
   const formatter = new Intl.DateTimeFormat("en-US", {
     timeZone: spec.timezone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit", second: "2-digit",

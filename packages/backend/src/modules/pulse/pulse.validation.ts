@@ -14,15 +14,13 @@ function validEffort(providerId: string, level: unknown): boolean {
     (providerId === PROVIDER_IDS.codex || level === "" || isEffortLevel(level));
 }
 
-function validateRecurrence(input: CreatePulseInput): string | null {
+function validateRecurrence(input: UpdatePulseInput): string | null {
   const schedule = input.schedule;
-  if (input.frequency === "monthly" && !input.assistantId) return "Monthly schedules require a Mate routine";
-  if (schedule == null) return input.frequency === "monthly" ? "Choose a start date for a monthly routine" : null;
-  if (!input.assistantId) return "Calendar recurrence requires a Mate routine";
-  if (typeof schedule !== "object" || Array.isArray(schedule)) return "Invalid routine schedule";
+  if (schedule == null) return input.frequency === "monthly" ? "Choose a start date for a monthly schedule" : null;
+  if (typeof schedule !== "object" || Array.isArray(schedule)) return "Invalid calendar schedule";
 
   const { startDate, interval, daysOfWeek } = schedule;
-  if (typeof startDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) return "Choose a valid start date";
+  if (typeof startDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(startDate) || startDate.startsWith("0000")) return "Choose a valid start date";
   const date = new Date(`${startDate}T00:00:00Z`);
   if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== startDate) return "Choose a valid start date";
   if (!Number.isSafeInteger(interval) || interval < 1) return "Repeat interval must be a positive whole number";
@@ -32,6 +30,9 @@ function validateRecurrence(input: CreatePulseInput): string | null {
     return "Choose at least one weekly day, including the primary day";
   }
   if (input.frequency !== "weekly" && daysOfWeek.length) return "Selected days require a weekly schedule";
+  if (!Number.isInteger(input.hour) || !Number.isInteger(input.minute)) return "Choose a valid schedule time";
+  try { new Intl.DateTimeFormat("en-US", { timeZone: input.timezone }).format(); }
+  catch { return "Choose a valid schedule timezone"; }
   return null;
 }
 
@@ -81,12 +82,11 @@ export function validateCreate(input: CreatePulseInput): string | null {
 }
 
 /** Validate the merged settings so an effort-only patch uses the saved provider. */
-export function validateUpdate(input: UpdatePulseInput & { providerId: string; assistantId?: string | null }): string | null {
+export function validateUpdate(input: UpdatePulseInput & { providerId: string }): string | null {
   if (input.scheduleEnabled !== undefined && typeof input.scheduleEnabled !== "boolean") return "Invalid schedule setting";
   if (input.frequency !== undefined && !PULSE_FREQUENCIES.includes(input.frequency)) {
     return `Invalid frequency: ${input.frequency}`;
   }
-  if (input.frequency === "monthly" && !input.assistantId) return "Monthly schedules require a Mate routine";
   if (input.hour !== undefined && (input.hour < 0 || input.hour > 23)) {
     return "hour must be 0-23";
   }
@@ -102,5 +102,5 @@ export function validateUpdate(input: UpdatePulseInput & { providerId: string; a
   ) {
     return `Invalid effortLevel: ${input.effortLevel}`;
   }
-  return null;
+  return validateRecurrence(input);
 }

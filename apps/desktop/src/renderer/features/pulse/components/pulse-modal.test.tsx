@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { CHANNELS } from "@mains/contracts/channels";
@@ -7,17 +7,20 @@ import { ok } from "@mains/contracts/service-response";
 import { resetTransport, setTransport } from "@/lib/transport";
 import type { Pulse } from "@/lib/redux/api/pulseApi";
 import { EMPTY_PULSE_FORM, isPulseFormValid, pulseToForm } from "../hooks/use-pulse-form";
+import { PULSE_TEMPLATES } from "../templates";
 import { PulseModal } from "./pulse-modal";
 
-const mocks = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn() }));
+const mocks = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), calendar: false }));
 vi.mock("@/lib/redux/api/pulseApi", () => ({
   useCreatePulseMutation: () => [mocks.create],
   useUpdatePulseMutation: () => [mocks.update],
+  useGetRoutineScheduleSupportQuery: () => ({ currentData: { pulseCalendar: mocks.calendar } }),
 }));
 vi.mock("@/lib/redux/api/accountApi", () => ({ useGetAccountQuery: () => ({ data: { id: "account" } }) }));
 vi.mock("@/hooks/use-mode-config", () => ({ useModeConfig: () => ({ mode: "work" }) }));
 vi.mock("@/features/workspace/hooks/use-jump-to-run", () => ({ useJumpToRun: () => vi.fn() }));
-vi.mock("./pulse-pickers", () => ({
+vi.mock("./pulse-pickers", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./pulse-pickers")>(),
   CollectionPicker: () => null,
   ProviderPicker: ({ onChange }: { onChange(id: string): void }) => <button onClick={() => onChange("codex")}>Select Codex</button>,
   ModelPicker: ({ onChange }: { onChange(id: string): void }) => <button onClick={() => onChange("codex-model")}>Select model</button>,
@@ -25,7 +28,27 @@ vi.mock("./pulse-pickers", () => ({
   SchedulePicker: () => <button>Choose schedule</button>,
 }));
 
-afterEach(() => { cleanup(); resetTransport(); vi.unstubAllGlobals(); });
+const originalScroll = HTMLElement.prototype.scrollIntoView;
+afterEach(() => {
+  cleanup();
+  resetTransport();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+  mocks.calendar = false;
+  if (originalScroll) HTMLElement.prototype.scrollIntoView = originalScroll;
+  else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+});
+
+function savedPulse(overrides: Partial<Pulse> = {}): Pulse {
+  return {
+    ...EMPTY_PULSE_FORM,
+    id: "saved-pulse", accountId: "account", title: "Daily report", prompt: "Summarize changes",
+    providerId: "codex", model: "codex-model", mode: "work", timezone: "Europe/Istanbul",
+    workspaceId: null, collectionId: null, effortLevel: null, isActive: true, lastRunAt: null,
+    nextRunAt: null, lastRunId: null, lastError: null, createdAt: new Date(), updatedAt: new Date(),
+    ...overrides,
+  };
+}
 
 it("shows Pulse webhook credentials in the creation wizard before it closes", async () => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
@@ -38,10 +61,13 @@ it("shows Pulse webhook credentials in the creation wizard before it closes", as
   const onClose = vi.fn();
   render(<PulseModal isOpen onClose={onClose} />);
 
+  const headerIcon = () => screen.getByRole("heading", { name: "New pulse" }).parentElement?.querySelector("svg");
   expect(screen.getByRole("radio", { name: "Scheduled" }).getAttribute("aria-checked")).toBe("true");
   expect(screen.getByRole("button", { name: "Choose schedule" })).toBeTruthy();
+  expect(headerIcon()?.getAttribute("stroke")).toBeNull();
   await user.click(screen.getByRole("radio", { name: "Webhook" }));
   expect(screen.queryByRole("button", { name: "Choose schedule" })).toBeNull();
+  expect(headerIcon()?.getAttribute("stroke")).toBe("currentColor");
   await user.type(screen.getByLabelText("Automation title"), "New bug report");
   await user.type(screen.getByLabelText("Automation prompt"), "Summarize the incident");
   await user.click(screen.getByRole("button", { name: "Select Codex" }));
@@ -58,10 +84,10 @@ it("shows Pulse webhook credentials in the creation wizard before it closes", as
 });
 
 it("requires an explicit replacement before saving a retired Copilot schedule", () => {
-  const pulse = {
-    ...EMPTY_PULSE_FORM, title: "Daily report", prompt: "Summarize changes", workspaceId: "repo",
+  const pulse = savedPulse({
+    mode: "developer", workspaceId: "repo",
     providerId: "copilot_cli", model: "auto", thinkingMode: true, effortLevel: "high", hour: 14,
-  } as Pulse;
+  });
   const draft = pulseToForm(pulse);
   expect(draft).toMatchObject({
     title: pulse.title, prompt: pulse.prompt, workspaceId: "repo", hour: 14,
@@ -69,4 +95,113 @@ it("requires an explicit replacement before saving a retired Copilot schedule", 
   });
   expect(isPulseFormValid(draft)).toBe(false);
   expect(isPulseFormValid({ ...draft, providerId: "codex", model: "new-model" })).toBe(true);
+});
+
+it("saves a calendar schedule with the selected start date, interval, weekdays and time", async () => {
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  mocks.calendar = true;
+  mocks.create.mockReturnValue({ unwrap: async () => ({ id: "new-pulse" }) });
+  const user = userEvent.setup();
+  render(<PulseModal isOpen onClose={vi.fn()} />);
+  await user.type(screen.getByLabelText("Automation title"), "Release check");
+  await user.type(screen.getByLabelText("Automation prompt"), "Summarize changes");
+  await user.click(screen.getByRole("button", { name: "Select Codex" }));
+  await user.click(screen.getByRole("button", { name: "Select model" }));
+
+  const startDate = screen.getByRole("combobox", { name: "Start date" });
+  await user.click(startDate);
+  expect(await screen.findByRole("dialog", { name: "Calendar" })).toBeTruthy();
+  await user.clear(startDate);
+  await user.type(startDate, "08.01.2090", { skipClick: true });
+  await user.click(screen.getByRole("button", { name: "Repeat interval" }));
+  await user.click(await screen.findByRole("option", { name: "2" }));
+  await user.click(screen.getByRole("button", { name: "Repeat unit" }));
+  await user.click(await screen.findByRole("option", { name: "weeks" }));
+  await user.click(screen.getByRole("button", { name: "Thursday" }));
+  await user.click(screen.getByRole("button", { name: "Time" }));
+  await user.click(await screen.findByRole("option", { name: "4:15 PM" }));
+  await user.click(screen.getByRole("button", { name: "Create" }));
+
+  expect(mocks.create).toHaveBeenCalledWith({ accountId: "account", input: expect.objectContaining({
+    mode: "work", providerId: "codex", frequency: "weekly", hour: 16, minute: 15, dayOfWeek: 1,
+    schedule: { startDate: "2090-01-08", interval: 2, daysOfWeek: [1, 4] },
+  }) });
+});
+
+it.each([true, false])("edits a schedule-only Pulse without the footer toggle (schedule enabled: %s)", async (scheduleEnabled) => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  setTransport({
+    kind: "test", invoke: vi.fn(async () => ok({ available: false })),
+    status: () => "connected", onStatusChange: () => () => {}, subscribe: () => () => {},
+  });
+  const schedule = { startDate: "2025-01-31", interval: 2, daysOfWeek: [] };
+  const pulse = savedPulse({ frequency: "monthly", schedule, hasWebhook: false, scheduleEnabled });
+  mocks.update.mockReturnValue({ unwrap: async () => pulse });
+  const user = userEvent.setup();
+  render(<PulseModal isOpen pulse={pulse} onClose={vi.fn()} />);
+
+  expect(screen.queryByRole("region", { name: "Webhook" })).toBeNull();
+  expect(screen.queryByRole("switch", { name: "Scheduled runs" })).toBeNull();
+  if (!scheduleEnabled) await user.click(screen.getByRole("button", { name: "Enable schedule" }));
+  expect(screen.getByRole("combobox", { name: "Start date" })).toHaveProperty("value", "31.01.2025");
+  await user.type(screen.getByLabelText("Automation title"), " updated");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(mocks.update).toHaveBeenCalledWith({ id: pulse.id, input: expect.objectContaining({
+    title: "Daily report updated", timezone: "Europe/Istanbul", frequency: "monthly", schedule, scheduleEnabled: true,
+  }) });
+});
+
+it.each([false, true])("lets saved webhooks be managed without adding triggers (scheduled runs: %s)", async (scheduleEnabled) => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  const webhook = { url: "https://hooks.example.test/pulse", secret: "test-secret", registered: true };
+  const invoke = vi.fn(async (channel: string) => ok({
+    available: true, lastDelivery: null, webhook: channel === CHANNELS.pulse.configureWebhook ? null : webhook,
+  }));
+  setTransport({ kind: "test", invoke, status: () => "connected", onStatusChange: () => () => {}, subscribe: () => () => {} });
+  const pulse = savedPulse({ hasWebhook: true, scheduleEnabled });
+  const user = userEvent.setup();
+  render(<PulseModal isOpen pulse={pulse} onClose={vi.fn()} />);
+
+  const headerIcon = screen.getByRole("heading", { name: "Edit automation" }).parentElement?.querySelector("svg");
+  expect(headerIcon?.getAttribute("stroke")).toBe("currentColor");
+  expect(await screen.findByLabelText("Webhook URL")).toHaveProperty("value", webhook.url);
+  expect(!!screen.queryByRole("switch", { name: "Scheduled runs" })).toBe(scheduleEnabled);
+  expect(!!screen.queryByRole("button", { name: "Choose schedule" })).toBe(scheduleEnabled);
+
+  await user.click(screen.getByRole("button", { name: "Remove webhook" }));
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Webhook" })).toBeNull());
+  expect(invoke).toHaveBeenCalledWith(CHANNELS.pulse.configureWebhook, [pulse.id, false]);
+  expect(screen.queryByRole("button", { name: "Add webhook" })).toBeNull();
+});
+
+it("uses a Monday–Friday weekly schedule for weekday templates without offering weekday as a unit", async () => {
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  mocks.calendar = true;
+  mocks.create.mockReturnValue({ unwrap: async () => ({ id: "new-pulse" }) });
+  const user = userEvent.setup();
+  const template = PULSE_TEMPLATES.find(item => item.id === "standup-summary");
+  render(<PulseModal isOpen initialTemplate={template} onClose={vi.fn()} />);
+
+  const unit = screen.getByRole("button", { name: "Repeat unit" });
+  expect(unit.textContent).toBe("week");
+  await user.click(unit);
+  await screen.findByRole("listbox");
+  expect(screen.getAllByRole("option").map(option => option.textContent)).toEqual(["hour", "day", "week", "month"]);
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "Time" }));
+  await user.click(await screen.findByRole("option", { name: "9:30 AM" }));
+  await user.click(screen.getByRole("button", { name: "Select Codex" }));
+  await user.click(screen.getByRole("button", { name: "Select model" }));
+  await user.click(screen.getByRole("button", { name: "Create" }));
+
+  expect(mocks.create).toHaveBeenCalledWith({ accountId: "account", input: expect.objectContaining({
+    frequency: "weekly", hour: 9, minute: 30, dayOfWeek: 1,
+    schedule: expect.objectContaining({ interval: 1, daysOfWeek: [1, 2, 3, 4, 5] }),
+  }) });
 });

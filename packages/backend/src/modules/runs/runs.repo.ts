@@ -4,6 +4,7 @@ import { randomUUID } from "crypto";
 import { eq, ne, desc, and, or, sql, asc, gt, gte, lt, lte, inArray, isNull, isNotNull, getTableColumns } from "drizzle-orm";
 import { getDb } from "../../db/client";
 import { safeJsonParse } from "../../db/utils";
+import { normalizeAssistantAvatar } from "@mains/contracts/assistants";
 import type { ReadRunHistoryContentPayload, ReadRunHistoryPayload, RunHistoryContentPage, RunHistoryCursor } from "@mains/contracts/runs";
 import type { ChatSection, ChatSectionChatsPage, ChatSectionChatsQuery, ChatSectionCursor, ChatSectionIdentity, SetChatSectionInput } from "@mains/contracts/chat-sections";
 import { historyAnchorLimit, historyEndAfter } from "@mains/contracts/run-history";
@@ -15,6 +16,7 @@ import { forkHistory, type ForkHistory } from "./run-fork";
 import type { SQLWrapper, SQL } from "drizzle-orm";
 import {
   artifactHistoryTime,
+  assistants,
   toolHistoryTime,
   chatSections,
   runs,
@@ -31,6 +33,7 @@ import type {
   CreateRunPayload,
   UpdateRunPayload,
   RunResponse,
+  ArchivedRunResponse,
   CreateRunContextPayload,
   RunContextResponse,
   CreateRunArtifactPayload,
@@ -337,14 +340,20 @@ export const runsRepo = {
     return rows.map(mapRunRowToResponse);
   },
 
-  async findArchivedRuns(): Promise<RunResponse[]> {
-    const db = getDb();
-    const rows = await db
-      .select()
+  async findArchivedRuns(hiddenProviderId?: string): Promise<Omit<ArchivedRunResponse, "workspace" | "collection">[]> {
+    const rows = await getDb()
+      .select({
+        run: chatColumns(hiddenProviderId),
+        assistant: { id: assistants.id, name: assistants.name, avatar: assistants.avatar },
+      })
       .from(runs)
-      .where(eq(runs.isArchived, true))
+      .leftJoin(assistants, and(eq(assistants.id, runs.assistantId), eq(assistants.accountId, runs.accountId)))
+      .where(and(eq(runs.isArchived, true), hiddenProviderId ? ne(runs.providerId, hiddenProviderId) : undefined))
       .orderBy(desc(runs.updatedAt));
-    return rows.map(mapRunRowToResponse);
+    return rows.map(({ run, assistant }) => ({
+      ...mapRunRowToResponse(run),
+      assistant: assistant ? { ...assistant, avatar: normalizeAssistantAvatar(safeJsonParse(assistant.avatar)) } : null,
+    }));
   },
 
   async findPinnedChats(accountId: string, limit: number): Promise<RunResponse[]> {

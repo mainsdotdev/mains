@@ -830,6 +830,7 @@ function InteractiveWorkspaceProviderPage({
               <ComposerQueueCard
                 controls={browserRunQueue}
                 isRunning={ws.composerRun?.status === "running" || ws.composerRun?.status === "queued"}
+                surfaceClassName="border-primary-950/8 dark:border-primary/10"
               />
             </div>
           )}

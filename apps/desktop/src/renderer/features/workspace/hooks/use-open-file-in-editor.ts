@@ -1,6 +1,9 @@
 import { useCallback } from "react";
+import { useStore } from "react-redux";
+import type { RootState } from "@/lib/redux";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import {
+  revealInEditor,
   setSelectedFile,
   setActiveTab,
 } from "@/lib/redux/slices/workspaceSlice";
@@ -36,6 +39,7 @@ import { ANTIGRAVITY_ARTIFACT_DIRECTORY } from "@mains/contracts/runs";
 export function useOpenFileInEditor() {
   const replica = useReplicaView();
   const dispatch = useAppDispatch();
+  const store = useStore<RootState>();
   const { showTabs } = useModeConfig();
   const { open: openDocument } = useDocumentViewer();
   const workspaceId = useAppSelector(
@@ -48,7 +52,7 @@ export function useOpenFileInEditor() {
   const sessionRunId = useAppSelector((s) => selectSessionRunId(s.workspace));
 
   return useCallback(
-    async (filePath: string) => {
+    async (filePath: string, line?: number) => {
       const reference = filePath?.trim() ?? "";
       const trimmed = /^file:/i.test(reference) ? fileHrefPath(reference) : reference;
       if (!trimmed) return;
@@ -95,7 +99,14 @@ export function useOpenFileInEditor() {
           type: "file",
           extension,
         };
-        dispatch(setSelectedFile(node));
+        const { selectedFile, fileContentError } = store.getState().workspace;
+        const fileAlreadyOpen = selectedFile?.fullPath === absolutePath && selectedFile.extension !== "diff";
+        if (line === undefined || !fileAlreadyOpen || fileContentError) {
+          dispatch(setSelectedFile(node));
+        }
+        if (line !== undefined) {
+          dispatch(revealInEditor({ fullPath: absolutePath, line, start: 0, end: 0 }));
+        }
         dispatch(setActiveTab("editor"));
       };
 
@@ -171,6 +182,6 @@ export function useOpenFileInEditor() {
 
       toast.error(`File not found: ${basename}`);
     },
-    [dispatch, workspaceRoot, sessionRunId, showTabs, openDocument, replica],
+    [dispatch, store, workspaceRoot, sessionRunId, showTabs, openDocument, replica],
   );
 }

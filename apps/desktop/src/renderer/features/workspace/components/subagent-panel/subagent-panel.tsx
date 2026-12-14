@@ -176,7 +176,7 @@ export function SubagentPanel({
 
   return (
     <div
-      className={`fixed z-(--z-panel-toggle) overflow-hidden rounded-2xl glass-outline dark:bg-primary-950 bg-primary will-change-transform ${
+      className={`fixed z-(--z-panel-toggle) box-content overflow-hidden rounded-2xl border-[0.5px] border-primary-950/8 bg-primary will-change-transform dark:border-primary/10 dark:bg-primary-950 ${
         // Docked in the list state it shares the layout (no lift needed); the
         // pill and the expanded flow both lie over the chat, so they get one.
         expanded || collapsed ? "shadow-2xl" : ""

@@ -415,7 +415,10 @@ function InfoGroupImpl({
               <DocumentAnnotationsAttachment annotations={documentAnnotations} />
             )}
             {message && (
-              <div
+              <Text
+                as="div"
+                size="inherit"
+                tone={bubble ? "inherit" : "default"}
                 className={`min-w-0 max-w-full ${isAsyncQuestionReply ? "px-3 py-1.5" : "px-3.5 py-2"} ${promptBubbleStyle}`}
               >
                 <div
@@ -434,7 +437,7 @@ function InfoGroupImpl({
                     {message}
                   </PromptMarkdown>
                 </div>
-              </div>
+              </Text>
             )}
             {typeof event.metadata?.sendError === "string" && (
               <Text size="xs" tone="secondary">

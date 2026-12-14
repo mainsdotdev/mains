@@ -2,8 +2,12 @@ import type { AssistantConversation } from "@mains/contracts/assistants";
 import { Text } from "@/components/ui";
 import { formatAbsoluteDate, formatCompactRelativeDate } from "@/lib/format-date";
 
+export function assistantChatTitle(chat: AssistantConversation) {
+  return chat.title?.trim() || chat.goal?.split("\n")[0].trim() || "New conversation";
+}
+
 export function AssistantChatLabel({ chat }: { chat: AssistantConversation }) {
-  const title = chat.title?.trim() || chat.goal?.split("\n")[0].trim() || "New conversation";
+  const title = assistantChatTitle(chat);
   const updatedAt = chat.updatedAt ?? chat.createdAt;
   const elapsed = formatCompactRelativeDate(updatedAt);
   return <>
