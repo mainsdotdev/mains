@@ -261,7 +261,7 @@
   26%, 78% { opacity: 1; }
 }
 
-.assistant-robot-preview__canvas {
+.assistant-robot-preview:not([data-robot-rendered]) .assistant-robot-preview__canvas {
   visibility: hidden;
 }
 
@@ -272,10 +272,6 @@
 
 .assistant-robot-preview[data-robot-rendered][data-dragging] {
   cursor: grabbing;
-}
-
-.assistant-robot-preview[data-robot-rendered] .assistant-robot-preview__canvas {
-  visibility: visible;
 }
 
 .assistant-robot-preview[data-robot-rendered] .assistant-robot-preview__fallback {

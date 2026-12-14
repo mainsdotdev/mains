@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { ASSISTANT_AVATAR_SHAPES_BY_FAMILY, ASSISTANT_ROBOT_AVATARS, type AssistantAvatar as Avatar } from "@mains/contracts/assistants";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ShellHeader } from "@/components/layout/shell-header";
 import { AssistantAvatar } from "./assistant-avatar";
 import { AssistantMonogram } from "./assistant-monogram";
 import { AssistantAvatarPicker } from "./assistant-avatar-picker";
@@ -75,6 +77,28 @@ describe("robot assistant avatars", () => {
     expect(view.container.querySelectorAll("[data-status=waiting]")).toHaveLength(1);
     view.rerender(<AssistantAvatar avatar={avatar} robotState="replying" animateRobotState />);
     expect(view.container.querySelectorAll("[data-status=replying]")).toHaveLength(1);
+  });
+
+  it("hides a rendered robot when the shell header is hidden and restores it afterward", () => {
+    const stylesheet = readFileSync("src/renderer/features/assistants/components/assistant-avatar.css", "utf8");
+    const header = (headerHidden: boolean) => <>
+      <style>{stylesheet}</style>
+      <ShellHeader hidden={headerHidden}>
+        <AssistantAvatar avatar={{ shape: "terminal-amber", color: "amber" }} animateRobotState />
+      </ShellHeader>
+    </>;
+    const { container, rerender } = render(header(false));
+    const canvas = container.querySelector("canvas")!;
+    expect(getComputedStyle(canvas).visibility).toBe("hidden");
+
+    // The WebGL player sets this after drawing its first frame.
+    canvas.closest(".assistant-robot-preview")!.setAttribute("data-robot-rendered", "true");
+    expect(getComputedStyle(canvas).visibility).toBe("visible");
+
+    rerender(header(true));
+    expect(getComputedStyle(canvas).visibility).toBe("hidden");
+    rerender(header(false));
+    expect(getComputedStyle(canvas).visibility).toBe("visible");
   });
 
   it("offers only robot choices and remembers a selected variant when switching styles", () => {
