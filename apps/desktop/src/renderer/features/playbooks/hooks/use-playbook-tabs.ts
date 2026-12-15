@@ -1,0 +1,86 @@
+import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
+import { useGetPlaybookQuery, useGetPlaybooksQuery } from "@/lib/redux/api/playbooksApi";
+import { closePlaybookTab, openPlaybookTab, updatePlaybookTab, type PlaybookTab, type PlaybookTabPatch } from "@/lib/redux/slices/playbooksSlice";
+import type { PlaybookEditorHandle } from "../components/playbook-editor";
+import { PLAYBOOKS_PATH, playbookHref } from "../lib/navigation";
+
+const empty: PlaybookTab[] = [];
+
+export function usePlaybookTabs(ownerKey: string) {
+  const { playbookId } = useParams();
+  const [params] = useSearchParams();
+  const runId = params.get("history") || undefined;
+  const navigate = useNavigate();
+  const dispatch = useAppDispatch();
+  const editor = useRef<PlaybookEditorHandle>(null);
+  const view = useAppSelector(state => state.playbooks.byOwner[ownerKey]);
+  const tabs = view?.tabs ?? empty;
+  // An inactive tab can close while the current editor is still saving.
+  const openTabs = useRef(tabs);
+  useLayoutEffect(() => { openTabs.current = tabs; }, [tabs]);
+  const current = tabs.find(tab => tab.id === playbookId);
+  const book = useGetPlaybookQuery(playbookId ?? "", { skip: !playbookId, refetchOnMountOrArgChange: true });
+  const directory = useGetPlaybooksQuery(undefined, { skip: !tabs.length, refetchOnMountOrArgChange: true });
+
+  // Route changes also cover templates, duplicates and links to a specific run.
+  const title = book.currentData?.title;
+  const missing = book.currentData === null;
+  useLayoutEffect(() => {
+    if (!playbookId) return;
+    if (missing) dispatch(closePlaybookTab({ ownerKey, id: playbookId }));
+    else if (title != null) dispatch(openPlaybookTab({ ownerKey, id: playbookId, title, runId }));
+  }, [dispatch, ownerKey, playbookId, title, missing, runId]);
+
+  // Other clients can rename or remove a background tab's playbook.
+  const byId = useMemo(() => directory.currentData && new Map(directory.currentData.map(item => [item.id, item])),
+    [directory.currentData]);
+  useLayoutEffect(() => {
+    if (!byId || directory.isFetching || directory.isError) return;
+    for (const tab of tabs) {
+      if (tab.id === playbookId) continue;
+      const saved = byId.get(tab.id);
+      if (!saved) dispatch(closePlaybookTab({ ownerKey, id: tab.id }));
+      else if (tab.title !== saved.title) dispatch(updatePlaybookTab({ ownerKey, id: tab.id, patch: { title: saved.title } }));
+    }
+  }, [byId, directory.isFetching, directory.isError, tabs, playbookId, dispatch, ownerKey]);
+
+  const updateTab = useCallback((patch: PlaybookTabPatch) => {
+    if (playbookId) dispatch(updatePlaybookTab({ ownerKey, id: playbookId, patch }));
+  }, [dispatch, ownerKey, playbookId]);
+
+  const visit = useCallback((tab?: PlaybookTab, replace = false) => {
+    navigate(tab ? playbookHref(tab.id, tab.runId) : PLAYBOOKS_PATH, { replace });
+  }, [navigate]);
+  const select = useCallback((id: string) => {
+    if (id === (playbookId ?? "")) return;
+    const finish = () => {
+      const next = openTabs.current.find(tab => tab.id === id);
+      if (next || !id) visit(next);
+    };
+    if (editor.current) editor.current.beforeLeave(finish);
+    else finish();
+  }, [playbookId, visit]);
+  const close = useCallback((id: string) => {
+    if (!id) {
+      visit(tabs.find(tab => tab.id === view?.lastId) ?? tabs.at(-1), true);
+      return;
+    }
+    const finish = () => {
+      dispatch(closePlaybookTab({ ownerKey, id }));
+      if (id !== playbookId) return;
+      const remaining = openTabs.current;
+      const index = remaining.findIndex(tab => tab.id === id);
+      visit(remaining[index + 1] ?? remaining[index - 1], true);
+    };
+    if (id === playbookId && editor.current) editor.current.beforeLeave(finish);
+    else finish();
+  }, [dispatch, ownerKey, playbookId, tabs, view?.lastId, visit]);
+  const removed = () => {
+    if (playbookId) dispatch(closePlaybookTab({ ownerKey, id: playbookId }));
+    visit(undefined, true);
+  };
+
+  return { editor, tabs, current, playbookId, book, updateTab, select, close, removed };
+}

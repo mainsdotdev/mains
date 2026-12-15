@@ -265,6 +265,7 @@ export interface AssistantPullRequestContext {
     truncated: boolean;
     focus?: string;
 }
+export const MAX_MATE_TASK_LENGTH = 24_000;
 export interface AssistantAssignment {
     id: string;
     accountId: string;

@@ -115,6 +115,7 @@ export function createCodexRunCoordinator(
   const turnOwners = new Map<string, string>();
   const serversWithAnswerModeration = new WeakSet<CodexAppServer>();
   const closingStatusWrites = new Set<Promise<void>>();
+  const interrupts = new Set<Promise<unknown>>();
   const realtimeOwners = new Map<string, {
     model: string | undefined;
     work: RealtimeWorkHandlers;
@@ -627,7 +628,7 @@ export function createCodexRunCoordinator(
       }
     }
 
-    await Promise.all(
+    const pending = Promise.all(
       targets.map((target) =>
         server
           .sendRequest("turn/interrupt", target, 250)
@@ -639,6 +640,9 @@ export function createCodexRunCoordinator(
           ),
       ),
     );
+    interrupts.add(pending);
+    try { await pending; }
+    finally { interrupts.delete(pending); }
   }
 
   function waitForTurnCompletion(
@@ -1007,7 +1011,7 @@ export function createCodexRunCoordinator(
     runSinks.clear();
     serverRequestOwners.clear();
     turnOwners.clear();
-    return Promise.all([...closingStatusWrites]).then(() => undefined);
+    return Promise.all([...interrupts, ...closingStatusWrites]).then(() => undefined);
   }
 
   return {

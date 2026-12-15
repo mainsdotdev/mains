@@ -5,11 +5,11 @@ import { useListProjectsQuery, useListWorkspaceGitStatesQuery, useListWorkspaces
 export const WORK_LOCATION = { value: "", label: "Work (no workspace)" };
 
 export function useRoutineWorkspaces(accountId: string) {
-  const { currentData: workspaces } = useListWorkspacesQuery();
+  const { currentData: workspaces, isError } = useListWorkspacesQuery();
   const { currentData: projects } = useListProjectsQuery();
   const { currentData: gitStates } = useListWorkspaceGitStatesQuery();
   const branchByWorkspaceId = new Map(gitStates?.map(({ workspaceId, branch }) => [workspaceId, branch]));
-  return (workspaces ?? []).filter(workspace => workspace.accountId === accountId && !workspace.isArchived && !workspace.isReplica).map(workspace => {
+  const options = (workspaces ?? []).filter(workspace => workspace.accountId === accountId && !workspace.isArchived && !workspace.isReplica).map(workspace => {
     const project = projects?.find(project => project.id === workspace.projectId && project.accountId === accountId);
     const branch = branchByWorkspaceId.get(workspace.id);
     if (!branch) {
@@ -27,4 +27,5 @@ export function useRoutineWorkspaces(accountId: string) {
       </span>,
     };
   });
+  return { options, isError };
 }

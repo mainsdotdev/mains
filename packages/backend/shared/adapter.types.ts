@@ -787,7 +787,7 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
    * @param context - Optional context items provided to the run
    * @returns Promise resolving to a short title string (3-6 words)
    */
-  generateTitle?(goal: string, context?: WorkRunContextItem[]): Promise<string>;
+  generateTitle?(goal: string, context?: WorkRunContextItem[], signal?: AbortSignal): Promise<string>;
 
   /**
    * Generate freeform text from a one-shot, headless prompt (single turn, no
@@ -1061,7 +1061,7 @@ export interface ProviderDriver extends RealtimeAdapterControls {
   listModels?(): Promise<ModelInfo[]>;
   listCommands?(workspacePath?: string): Promise<CommandInfo[]>;
   listSkills?(workspacePath?: string): Promise<SkillInfo[]>;
-  generateTitle?(goal: string, context?: WorkRunContextItem[]): Promise<string>;
+  generateTitle?(goal: string, context?: WorkRunContextItem[], signal?: AbortSignal): Promise<string>;
   generateText?(
     prompt: string,
     opts?: { system?: string; model?: string; effort?: string; signal?: AbortSignal; isolated?: boolean },

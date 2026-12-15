@@ -403,7 +403,7 @@ describe("runsService", () => {
           expect(artifacts).toHaveLength(2);
           expect(artifacts[0]).toMatchObject({ kind: "user-prompt", content: "My first spoken request", metadata: { voice: true } });
         });
-        expect(h.generateTitle).toHaveBeenCalledExactlyOnceWith("My first spoken request", undefined);
+        expect(h.generateTitle).toHaveBeenCalledExactlyOnceWith("My first spoken request", undefined, expect.any(AbortSignal));
         expect(send.mock.calls.filter(([channel]) => channel === CHANNELS.runs.updated)).toHaveLength(2);
         expect(await runsRepo.findTurnsByRun(h.run.id)).toHaveLength(0);
       } finally {
@@ -3727,7 +3727,31 @@ describe("runsService", () => {
       await runsService.executeRun(basePayload());
       await flushBackground();
 
-      expect(mockAdapter.generateTitle).toHaveBeenCalledWith("Fix the bug", undefined);
+      expect(mockAdapter.generateTitle).toHaveBeenCalledWith("Fix the bug", undefined, expect.any(AbortSignal));
+    });
+
+    it("retires a pending title even after the turn finishes and ignores its reply after restart", async () => {
+      createWorkspace(db, { id: "ws1" });
+      let finish!: (title: string) => void;
+      const lateTitle = new Promise<string>((resolve) => { finish = resolve; });
+      const adapter = setupMockAdapter({ generateTitle: vi.fn(() => lateTitle) });
+      const { runId } = await runsService.executeRun(basePayload());
+      await runSessionRegistry.whenIdle(runId);
+      const signal = adapter.generateTitle.mock.calls[0][2] as AbortSignal;
+      try {
+        await runSessionRegistry.shutdownAll();
+        expect(signal.aborted).toBe(true);
+      } finally {
+        runSessionRegistry.open();
+        finish("Stale title");
+      }
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect((await runsRepo.findRunById(runId))?.title).not.toBe("Stale title");
+      const next = setupMockAdapter();
+      const result = await runsService.executeRun(basePayload());
+      await runSessionRegistry.whenIdle(result.runId);
+      expect(next.generateTitle).toHaveBeenCalledOnce();
+      expect((await runsRepo.findRunById(result.runId))?.title).toBe("Generated Title");
     });
 
     it("uses fallback title when generateTitle is not present", async () => {
@@ -4940,7 +4964,7 @@ describe("runsService", () => {
       });
       await flushBackground();
 
-      expect(mockAdapter.generateTitle).toHaveBeenCalledWith("forked goal", undefined);
+      expect(mockAdapter.generateTitle).toHaveBeenCalledWith("forked goal", undefined, expect.any(AbortSignal));
     });
 
     it("background .then() sets canceled status when adapter returns canceled", async () => {

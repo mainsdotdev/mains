@@ -15,6 +15,7 @@ import backendsReducer from "./slices/backendsSlice";
 import runQueueReducer from "./slices/runQueueSlice";
 import assistantsReducer from "./slices/assistantsSlice";
 import atlasReducer from "./slices/atlasSlice";
+import playbooksReducer from "./slices/playbooksSlice";
 import terminalReducer from "./slices/terminalSlice";
 import previewReducer from "./slices/previewSlice";
 import { workspacePersistConfig } from "./workspace-persistence";
@@ -145,6 +146,7 @@ export const store = configureStore({
     // Unsent messages and their delivery mode live only in this renderer.
     runQueue: runQueueReducer,
     atlas: persistedAtlasReducer,
+    playbooks: playbooksReducer,
     assistants: persistedAssistantsReducer,
     terminal: terminalReducer,
     preview: previewReducer,

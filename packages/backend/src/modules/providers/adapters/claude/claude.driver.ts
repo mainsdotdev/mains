@@ -5475,7 +5475,8 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
     // cheap one-shot model call, mirroring the codex driver, and runs.service
     // sets it at run start; when the CLI does write an aiTitle, readAutoTitle
     // swaps it in once the initial run finishes (see executePrompt).
-    async generateTitle(goal: string, context?: WorkRunContextItem[]): Promise<string> {
+    async generateTitle(goal: string, context?: WorkRunContextItem[], signal?: AbortSignal): Promise<string> {
+      signal?.throwIfAborted();
       try {
         let contextSnippet = "";
         if (context && context.length > 0) {
@@ -5503,11 +5504,13 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
           .join("\n");
 
         const raw = await generateOneShotText(titlePrompt, {
+          signal,
           system:
             "You write short, descriptive titles. Output only the title text, nothing else.",
         });
         return cleanGeneratedTitle(raw, goal);
       } catch (err) {
+        signal?.throwIfAborted();
         logWarn("Title generation failed, using fallback:", err);
         return goal.slice(0, 50);
       }

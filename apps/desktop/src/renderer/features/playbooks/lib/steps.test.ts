@@ -1,0 +1,211 @@
+import { expect, it } from "vitest";
+import { checkPlaybookLinks, matePromptText, playbookPath, playbookSources, type PlaybookStep } from "@mains/contracts/playbooks";
+import { addStep, arrange, canConnect, columnSpacing, connect, editorStepHeight, removeStep, stepHeight, stepWidth } from "./steps";
+import { duplicatePlaybook, newPlaybook, playbookTemplates } from "./templates";
+
+it("copies links independently of array order, preserves positions and keeps names within the limit", () => {
+  const [prompt, first, second, output] = newPlaybook(playbookTemplates()[2]).steps;
+  const source = {
+    title: "a".repeat(112) + "🪴 Notes",
+    steps: [output, { ...second, x: -28, y: 31, assistantId: "editor" }, prompt, { ...first, nextId: null }],
+  };
+  const copy = duplicatePlaybook(source);
+  expect(copy.title).toBe("a".repeat(112) + " (copy)");
+  expect(copy.steps.every(step => !source.steps.some(item => item.id === step.id))).toBe(true);
+  const [end, review, input, task] = copy.steps;
+  expect(review).toMatchObject({ x: -28, y: 31, assistantId: "editor", nextId: end.id });
+  expect(checkPlaybookLinks(copy.steps)).toEqual([[review, end], [input, task]]);
+});
+
+it("creates independent templates with fresh links and requires a Mate choice before running", () => {
+  expect(newPlaybook().steps).toHaveLength(0);
+  for (const template of playbookTemplates()) {
+    const { steps } = newPlaybook(template);
+    const copy = newPlaybook(template);
+    expect(checkPlaybookLinks(steps)).toEqual([steps]);
+    expect(steps).toEqual(arrange(steps));
+    steps.forEach((step, index) => {
+      expect(step.y).toBe(0);
+      if (index) expect(step.x).toBeGreaterThan(steps[index - 1].x + stepWidth);
+    });
+    expect(copy.steps.every(step => !steps.some(item => item.id === step.id))).toBe(true);
+    expect(() => playbookPath(steps)).toThrow("Choose a Mate");
+    const ready = steps.map(step => step.kind === "mate" ? { ...step, assistantId: "analyst" } : step);
+    expect(playbookPath(ready)).toEqual(ready.filter(step => step.kind !== "prompt"));
+  }
+});
+
+it("inserts after the selection, prepends an Entry and repairs links on removal", () => {
+  const task: PlaybookStep = { kind: "mate", instructions: "Release notes", assistantId: "editor", workspaceId: null,
+    id: "task", nextId: null, x: 40, y: 60 };
+  const output = addStep([task], "output", task.id);
+  const review = addStep(output.steps, "approval", task.id);
+  review.steps = review.steps.map(item => item.kind === "approval" ? { ...item, question: "Publish?" } : item);
+  const full = addStep(review.steps, "entry", review.id);
+  expect(playbookPath(full.steps).map(item => item.kind)).toEqual(["entry", "mate", "approval", "output"]);
+  const placed = playbookPath(review.steps);
+  expect(placed.map(item => item.x)).toEqual([40, 40 + columnSpacing, 40 + 2 * columnSpacing]);
+  expect(arrange(full.steps).map(step => step.id)).toEqual(full.steps.map(step => step.id));
+  expect(placed.every(item => item.y === 60)).toBe(true);
+  expect(playbookPath(full.steps).map(item => item.x)).toEqual([0, 1, 2, 3].map(i => 40 + i * columnSpacing));
+  expect(playbookPath(removeStep(full.steps, review.id)).map(item => item.kind)).toEqual(["entry", "mate", "output"]);
+  const extra = addStep(full.steps, "output");
+  expect(extra.steps.slice(0, -1)).toEqual(full.steps);
+  expect(extra.steps.at(-1)).toMatchObject({ kind: "output", nextId: null });
+});
+
+it("leaves unselected cards blank and detached until connected by hand", () => {
+  const entry = addStep([], "entry");
+  const prompt = addStep(entry.steps, "prompt");
+  const mate = addStep(prompt.steps, "mate", "stale-id");
+  const approval = addStep(mate.steps, "approval");
+  const output = addStep(approval.steps, "output");
+  expect(output.steps.every(step => step.nextId === null)).toBe(true);
+  expect(output.steps).toMatchObject([
+    { timing: null }, { text: "" }, { instructions: "", assistantId: null, workspaceId: null }, { question: "" }, { title: "" },
+  ]);
+  const linked = connect(output.steps, entry.id, approval.id);
+  const inserted = addStep(linked, "mate", entry.id);
+  expect(checkPlaybookLinks(inserted.steps)[0].map(item => item.id)).toEqual([entry.id, inserted.id, approval.id]);
+  expect(inserted.steps.find(item => item.id === mate.id)).toEqual(mate.steps.at(-1));
+  for (const cards of [output.steps, inserted.steps]) {
+    for (const step of cards) {
+      expect(cards.filter(item => Math.abs(item.x - step.x) < stepWidth && Math.abs(item.y - step.y) < stepHeight)).toEqual([step]);
+    }
+  }
+});
+
+it("leaves room for the taller Mate editor when adding cards below another row", () => {
+  const [entry] = addStep([], "entry").steps;
+  const above = { ...addStep([], "approval").steps[0], x: columnSpacing, y: -stepHeight - 16 };
+  const cards = [above, entry];
+  expect(addStep(cards, "approval").steps.at(-1)?.y).toBe(entry.y);
+  const mate = addStep(cards, "mate").steps.at(-1)!;
+  expect(mate.y - above.y).toBeGreaterThanOrEqual((stepHeight + editorStepHeight("mate")) / 2 + 16);
+});
+
+it("keeps Prompt output-only when connecting and inserting cards", () => {
+  const entry = addStep([], "entry");
+  const prompt = addStep(entry.steps, "prompt", entry.id);
+  expect(prompt.steps.every(step => step.nextId === null)).toBe(true);
+  const task = addStep(prompt.steps, "mate", prompt.id);
+  expect(task.steps.find(step => step.id === prompt.id)?.nextId).toBe(task.id);
+  const review = addStep(task.steps, "approval");
+  const other = addStep(review.steps, "prompt", task.id);
+  expect(other.steps.at(-1)).toMatchObject({ kind: "prompt", nextId: task.id });
+  for (const step of other.steps) {
+    expect(canConnect(other.steps, step.id, prompt.id)).toBe(false);
+    expect(() => connect(other.steps, step.id, prompt.id)).toThrow("Prompt");
+  }
+  expect(canConnect(other.steps, prompt.id, review.id)).toBe(false);
+  const alternate = addStep(other.steps, "entry", prompt.id);
+  expect(alternate.steps.at(-1)).toMatchObject({ kind: "entry", nextId: task.id });
+  expect(checkPlaybookLinks(alternate.steps).every(path => path.slice(1).every(step => step.kind !== "prompt"))).toBe(true);
+  const standalone = addStep([], "mate");
+  const prepended = addStep(standalone.steps, "prompt", standalone.id);
+  expect(checkPlaybookLinks(prepended.steps)[0].map(step => step.id)).toEqual([prepended.id, standalone.id]);
+});
+
+it("keeps prompts with the selected Mate in draft order, even after rearranging and copying", () => {
+  const steps = newPlaybook(playbookTemplates()[2]).steps;
+  const [prompt, first, second, output] = steps;
+  const extra = addStep(steps, "prompt", second.id);
+  const more = addStep(extra.steps, "prompt", extra.id);
+  const ready = more.steps.map(step => step.kind === "mate" ? { ...step, assistantId: "same" }
+    : step.id === extra.id ? { ...step, text: "First", y: 750 }
+    : step.id === more.id ? { ...step, text: "Second", y: -300 } : step);
+  expect(ready.slice(4).map(step => step.nextId)).toEqual([second.id, second.id]);
+  expect(playbookSources(ready).map(step => step.id)).toEqual([first.id]);
+  expect(playbookPath(ready).map(step => step.id)).toEqual([first.id, second.id, output.id]);
+  expect(() => playbookPath(ready, prompt.id)).toThrow("starting Entry or Mate");
+  expect(() => playbookPath(ready, second.id)).toThrow("starting Entry or Mate");
+  expect(matePromptText(ready, second.id)).toEqual("First\n\nSecond");
+  const copy = duplicatePlaybook({ title: "Copy", steps: arrange(ready) });
+  const [, copiedSecond] = playbookPath(copy.steps);
+  expect(matePromptText(copy.steps, copiedSecond.id)).toEqual("First\n\nSecond");
+  const removed = removeStep(ready, second.id);
+  expect(removed.find(step => step.id === first.id)?.nextId).toBe(output.id);
+  expect(removed.slice(-2).every(step => step.nextId === null)).toBe(true);
+  expect(playbookPath(removed).map(step => step.id)).toEqual([first.id, output.id]);
+});
+
+it("never routes prompts to non-Mate targets through insertion or deletion", () => {
+  const steps = newPlaybook(playbookTemplates()[3]).steps;
+  const [prompt, mate, approval, output] = steps;
+  expect(addStep(steps, "prompt", approval.id).steps.at(-1)?.nextId).toBeNull();
+  expect(addStep(steps, "prompt", output.id).steps.at(-1)?.nextId).toBeNull();
+  const inserted = addStep(steps, "approval", prompt.id);
+  expect(inserted.steps[0].nextId).toBe(mate.id);
+  expect(inserted.steps[1].nextId).toBe(inserted.id);
+  expect(removeStep(steps, mate.id)[0].nextId).toBeNull();
+  expect(playbookSources(removeStep(steps, mate.id))).toEqual([]);
+});
+
+it("shares a path between Entries, keeping each card once when arranged or duplicated", () => {
+  const original = newPlaybook(playbookTemplates()[0]).steps;
+  const [entry, task, output] = original;
+  const loose = addStep(original, "entry");
+  expect(loose.steps.slice(0, -1)).toEqual(original);
+  expect(loose.steps.at(-1)).toMatchObject({ nextId: null });
+  const shared = addStep(original, "entry", entry.id);
+  expect(shared.steps.at(-1)).toMatchObject({ timing: null, nextId: task.id });
+  const insert = addStep(shared.steps, "mate", shared.id);
+  for (const path of checkPlaybookLinks(insert.steps)) {
+    expect(path.every((step, i) => !i || step.x >= path[i - 1].x + stepWidth)).toBe(true);
+  }
+  const arranged = arrange(insert.steps);
+  expect(arranged).toHaveLength(5);
+  expect(arrange(arranged)).toEqual(arranged);
+  const paths = checkPlaybookLinks(arranged);
+  expect(paths.map(path => path.map(step => step.id))).toEqual([
+    [entry.id, task.id, output.id], [shared.id, insert.id, task.id, output.id],
+  ]);
+  for (const path of paths) {
+    expect(path.every((step, i) => !i || step.x >= path[i - 1].x + stepWidth)).toBe(true);
+  }
+  const copy = duplicatePlaybook({ title: "Two entries", steps: arranged });
+  const [a, b] = checkPlaybookLinks(copy.steps);
+  expect(a.slice(-2)).toEqual(b.slice(-2));
+  expect(removeStep(shared.steps, task.id).filter(item => item.nextId === output.id)).toHaveLength(2);
+});
+
+it("reconnects split paths without allowing output continuations, self-links or cycles", () => {
+  const { steps } = newPlaybook(playbookTemplates()[2]);
+  const [prompt, first, second, output] = steps;
+  const split = connect(steps, first.id, null);
+  expect(checkPlaybookLinks(split)).toHaveLength(2);
+  expect(canConnect(split, first.id, second.id)).toBe(true);
+  expect(canConnect(split, first.id, prompt.id)).toBe(false);
+  expect(canConnect(split, first.id, output.id)).toBe(true);
+  expect(canConnect(steps, second.id, first.id)).toBe(false);
+  expect(canConnect(split, output.id, second.id)).toBe(false);
+  expect(canConnect(split, first.id, first.id)).toBe(false);
+  expect(canConnect(split, "unknown", second.id)).toBe(false);
+  const rows = arrange(split);
+  expect(rows[2].x).toBe(rows[0].x);
+  expect(rows[2].y).toBeGreaterThan(rows[0].y + stepHeight);
+  expect(rows[3].x).toBeGreaterThan(rows[2].x + stepWidth);
+  expect(rows[3].y).toBe(rows[2].y);
+  const restored: PlaybookStep[] = arrange(connect(rows, first.id, second.id));
+  expect(restored).toEqual(steps);
+});
+
+it("preserves vertical card positions on copy until the user arranges them", () => {
+  const { steps } = newPlaybook(playbookTemplates()[2]);
+  const vertical = steps.map((step, index) => ({ ...step, x: 0, y: 156 * index }));
+  const copy = duplicatePlaybook({ title: "Research", steps: vertical });
+  const positions = (items: PlaybookStep[]) => items.map(({ x, y }) => [x, y]);
+  expect(positions(copy.steps)).toEqual(positions(vertical));
+  expect(positions(arrange(copy.steps))).toEqual(positions(steps));
+});
+
+it("uses an existing gap without shifting hand-placed cards or the next row", () => {
+  const [first, next, other, end] = newPlaybook(playbookTemplates()[1]).steps;
+  const spaced = { ...next, x: 2 * columnSpacing + 28, y: 20, nextId: null };
+  const separate = { ...other, x: columnSpacing, y: 320 };
+  const result = addStep([first, spaced, separate, { ...end, y: 320 }], "approval", first.id);
+  const [row, second] = checkPlaybookLinks(result.steps);
+  expect(row[1]).toMatchObject({ id: result.id, x: columnSpacing, y: first.y });
+  expect(row[2]).toEqual(spaced);
+  expect(second[0]).toEqual(separate);
+});

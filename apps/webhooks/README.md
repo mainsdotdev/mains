@@ -1,13 +1,21 @@
 # Mains Webhook Relay
 
-This Cloudflare Worker accepts triggers for saved Pulse and Mate routines. Mains
+This Cloudflare Worker accepts triggers for Pulse, Mate routines and Playbook Entries. Mains
 registers and reads its queue with a device credential stored on the backend.
 Senders use a separate bearer secret for each webhook. The Worker encrypts each
-accepted event to the backend before storing it in D1. The saved routine runs on
-its owning Mains backend.
+accepted event to the backend before storing it in D1. The owning Mains backend
+runs the routine or Playbook.
 
 In a saved Pulse or Mate routine's settings, choose **Add webhook**, then copy
-the URL and secret. Send a JSON `POST` with `Authorization: Bearer <secret>`.
+the URL and secret.
+
+For a Playbook, expand the Entry, choose **Webhook** and select **Add webhook**.
+Copy the URL and secret from the expanded card. **Send test event** checks
+delivery to that Entry only. Enable the triggers in the canvas toolbar to
+launch the connected steps for incoming events. Each webhook Entry has its
+own URL. The first Mate receives the JSON as reference data.
+
+Send a JSON `POST` with `Authorization: Bearer <secret>`.
 
 ```json
 {"eventId":"ticket-123","event":"ticket.created","data":{"ticketId":"123"}}

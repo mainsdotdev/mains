@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { assistantHref } from "@/features/assistants/lib/assistant-navigation";
-import { Close, Plus, Search } from "@/components/ui/icons";
+import { usePlaybookSupportQuery } from "@/lib/redux/api/playbooksApi";
+import { PLAYBOOKS_PATH } from "@/features/playbooks/lib/navigation";
+import { Close, Connect, Plus, Search } from "@/components/ui/icons";
 import { useGetPulsesQuery, type Pulse } from "@/lib/redux/api/pulseApi";
 import { useModeConfig } from "@/hooks/use-mode-config";
 import { PulseList } from "@/features/pulse/components/pulse-list";
@@ -41,6 +43,7 @@ export default function PulsePage() {
     pollingInterval: 15_000,
     skipPollingIfUnfocused: true,
   });
+  const { currentData: supportsPlaybooks } = usePlaybookSupportQuery();
   const { mode: activeMode } = useModeConfig();
   const [selectedView, setSelectedView] = useState<PulseView | null>(null);
   const mode = selectedView ?? activeMode;
@@ -99,7 +102,7 @@ export default function PulsePage() {
 
   return (
     <PageShell bottomPadded>
-      <header className="mb-6 flex items-start justify-between gap-4">
+      <header className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <Heading3 className="font-sf-expanded">Pulse</Heading3>
@@ -116,15 +119,15 @@ export default function PulsePage() {
             Pulse keeps your work in motion with scheduled, automated runs.
           </Muted>
         </div>
-        <Button
-          type="button"
-          variant="primary"
-          onClick={openCreate}
-          className="flex shrink-0 items-center gap-1.5 cursor-pointer"
-        >
-          <Plus className="size-4" />
-          New Pulse
-        </Button>
+        <div className="flex shrink-0 items-center gap-2">
+          {supportsPlaybooks && <Button variant="ghost" className="gap-1.5"
+            tooltip="Open playbooks in Mates" onClick={() => navigate(PLAYBOOKS_PATH)}>
+            <Connect aria-hidden className="size-4" /> Playbooks
+          </Button>}
+          <Button type="button" variant="primary" onClick={openCreate} className="gap-1.5">
+            <Plus className="size-4" /> New Pulse
+          </Button>
+        </div>
       </header>
 
       <div className="relative mb-10">

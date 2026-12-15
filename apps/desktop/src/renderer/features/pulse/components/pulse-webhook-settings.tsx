@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { PulseWebhookSettings as Settings } from "@mains/contracts/pulse-webhooks";
+import type { PlaybookWebhook } from "@mains/contracts/playbooks";
 import { Button, Caption, CopyButton, ErrorText, Input, Label, Muted, StatusBadge, Text, toast, type StatusTone } from "@/components/ui";
 import { ArrowUp, Eye, EyeClosed } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
@@ -90,12 +91,23 @@ export function PulseWebhookSetup({ webhook, busy, error, canRetry, onRetry, onC
   </section>;
 }
 
-export function PulseWebhookSettings({ pulseId, disabled, allowAdd = true, onOpenChat, onWebhookPresenceChange }: {
-  pulseId: string;
+interface WebhookOptions {
   disabled?: boolean;
   allowAdd?: boolean;
-  onOpenChat(runId: string): void;
   onWebhookPresenceChange?(configured: boolean | null): void;
+}
+
+export function PulseWebhookSettings({ pulseId, onOpenChat, ...options }: WebhookOptions & {
+  pulseId: string; onOpenChat(runId: string): void;
+}) {
+  return <WebhookSettings {...options} target={pulseId} onOpenRun={onOpenChat} />;
+}
+
+/** Keep secrets within the expanded editor, outside the Redux query cache. */
+export function WebhookSettings({ target, disabled, allowAdd = true, onOpenRun, onWebhookPresenceChange, liveEntry }: WebhookOptions & {
+  target: string | PlaybookWebhook;
+  onOpenRun(runId: string): void;
+  liveEntry?: boolean;
 }) {
   const testDescriptionId = useId();
   const [transport] = useState(getTransport);
@@ -115,7 +127,7 @@ export function PulseWebhookSettings({ pulseId, disabled, allowAdd = true, onOpe
       if (!watching || pending.current || getTransport() !== transport) return;
       const revision = ++readRevision.current;
       try {
-        const result = await appApi.pulse.webhookSettings(pulseId);
+        const result = typeof target === "string" ? await appApi.pulse.webhookSettings(target) : await appApi.playbooks.webhookSettings(target);
         if (!watching || getTransport() !== transport || revision !== readRevision.current) return;
         if (result.success) { setSettings(result.data); setReadError(""); }
         else setReadError(result.error);
@@ -142,7 +154,7 @@ export function PulseWebhookSettings({ pulseId, disabled, allowAdd = true, onOpe
       window.clearInterval(timer);
       unsubscribe();
     };
-  }, [pulseId, transport, testDeliveryId]);
+  }, [target, transport, testDeliveryId]);
 
   async function runAction(next: NonNullable<typeof action>, run: () => Promise<void>, failureMessage: string) {
     if (disabled || !mounted.current || getTransport() !== transport || pending.current) return;
@@ -161,7 +173,8 @@ export function PulseWebhookSettings({ pulseId, disabled, allowAdd = true, onOpe
   }
 
   const configure = (enabled: boolean) => runAction("configure", async () => {
-    const result = await appApi.pulse.configureWebhook(pulseId, enabled);
+    const result = typeof target === "string" ? await appApi.pulse.configureWebhook(target, enabled)
+      : await appApi.playbooks.configureWebhook(target, enabled);
     if (!result.success) throw new Error(result.error);
     if (!mounted.current || getTransport() !== transport) return;
     setSettings(result.data);
@@ -170,13 +183,13 @@ export function PulseWebhookSettings({ pulseId, disabled, allowAdd = true, onOpe
   }, "Could not save webhook settings");
 
   const sendTest = () => runAction("test", async () => {
-    const result = await appApi.pulse.sendWebhookTest(pulseId);
+    const result = typeof target === "string" ? await appApi.pulse.sendWebhookTest(target) : await appApi.playbooks.sendWebhookTest(target);
     if (!result.success) throw new Error(result.error);
     if (mounted.current && getTransport() === transport) setTestDeliveryId(result.data.deliveryId);
   }, "Could not send the webhook test event");
 
   const hook = settings?.webhook;
-  const configured = settings || readError ? Boolean(hook) : null;
+  const configured = typeof target !== "string" && action === "configure" ? null : settings || readError ? Boolean(hook) : null;
   useEffect(() => {
     onWebhookPresenceChange?.(configured);
   }, [configured, onWebhookPresenceChange]);
@@ -193,7 +206,7 @@ export function PulseWebhookSettings({ pulseId, disabled, allowAdd = true, onOpe
           {(allowAdd || hook) && !hook?.registered && <Button type="button" variant="secondary" disabled={disabled || busy} isLoading={action === "configure"} onClick={() => void configure(true)}>
             {hook ? "Retry registration" : "Add webhook"}
           </Button>}
-          {hook && <Button type="button" variant="ghost" aria-label="Remove webhook" className="min-h-7 px-2.5 text-xs text-primary-600 dark:text-primary-400" disabled={disabled || busy} onClick={() => void configure(false)}>Remove</Button>}
+          {hook && !liveEntry && <Button type="button" variant="ghost" aria-label="Remove webhook" className="min-h-7 px-2.5 text-xs text-primary-600 dark:text-primary-400" disabled={disabled || busy} onClick={() => void configure(false)}>Remove</Button>}
         </div>}
       </div>
       {error && <ErrorText role="alert" size="xs" className="wrap-anywhere">{error}</ErrorText>}
@@ -204,7 +217,9 @@ export function PulseWebhookSettings({ pulseId, disabled, allowAdd = true, onOpe
         <Button type="button" variant="secondary" aria-describedby={testDescriptionId} disabled={disabled || busy || !settings.canSendTest} isLoading={action === "test"} onClick={() => void sendTest()}>
           Send test event
         </Button>
-        <Muted id={testDescriptionId} size="xs" tone="subtle">{settings.canSendTest ? "A test event starts a run to confirm delivery." : "Resume the automation to send a test event."}</Muted>
+        <Muted id={testDescriptionId} size="xs" tone="subtle">{typeof target !== "string"
+          ? "A test event runs only this Entry. Later steps stay idle."
+          : settings.canSendTest ? "A test event starts a run to confirm delivery." : "Resume the automation to send a test event."}</Muted>
         {testDeliveryId && action !== "test" && !actionError && <Muted role="status" size="xs">Test event accepted by the relay.</Muted>}
       </div>}
       {(hook?.registered || deliveries.length > 0) && <div className="space-y-1.5 rounded-xl bg-primary-100 p-2.5 dark:bg-primary-950/65">
@@ -218,7 +233,7 @@ export function PulseWebhookSettings({ pulseId, disabled, allowAdd = true, onOpe
                   <time dateTime={new Date(receivedAt).toISOString()} className="text-primary-500">{formatAbsoluteDate(receivedAt)}</time>
                   {deliveryError && <Muted size="xs" tone="subtle" className="wrap-anywhere">{deliveryError}</Muted>}
                 </div>
-                {runId && <Button type="button" variant="ghost" className="min-h-7 px-2.5 text-xs" onClick={() => onOpenChat(runId)}>Open chat</Button>}
+                {runId && <Button type="button" variant="ghost" className="min-h-7 px-2.5 text-xs" onClick={() => onOpenRun(runId)}>{typeof target === "string" ? "Open chat" : "Open run"}</Button>}
               </li>
             ))}
           </ul>

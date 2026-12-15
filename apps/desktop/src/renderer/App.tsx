@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
-import { HashRouter as Router, useLocation } from "react-router-dom";
+import { HashRouter as Router, matchPath, useLocation } from "react-router-dom";
 import Sidebar from "./components/layout/sidebar";
 import RightPanel from "./components/layout/right-panel";
 import { ToggleButton } from "./components/layout/right-panel/toggle-button";
@@ -66,6 +66,7 @@ import { useAppSettingsEvents } from "./hooks/use-app-settings-events";
 import { useOnboardingWindow } from "./features/onboarding/hooks/use-onboarding-window";
 import { useBridgeStatus } from "./features/bridge/hooks/use-bridge";
 import { useCreatedPullRequests } from "./features/pull-requests/hooks/use-created-pull-requests";
+import { usePlaybookEvents } from "./features/playbooks/hooks/use-playbook-events";
 import { usePullRequestNotifications } from "./features/pull-requests/hooks/use-pull-request-notifications";
 import { useStartupWorkspaceDiffRefresh } from "./features/workspace/hooks/use-startup-workspace-diff-refresh";
 import { useGetRunByIdQuery, useGetWorkspaceQuery, useListWorkspacesQuery } from "./lib/redux/api";
@@ -135,6 +136,7 @@ function AppContent() {
   useRunActivityLifecycle();
   useCreatedPullRequests();
   usePullRequestNotifications();
+  usePlaybookEvents();
   useWindowRequests();
   useAppSettingsEvents();
   const location = useLocation();
@@ -142,6 +144,7 @@ function AppContent() {
   const settingsRoute = isSettingsRoute(location.pathname);
   const workspaceRoute = isWorkspaceRoute(location.pathname);
   const assistantsRoute = isAssistantsRoute(location.pathname);
+  const assistantChatRoute = !!matchPath("/assistants", location.pathname);
   const assistantParams = assistantsRoute ? new URLSearchParams(location.search) : null;
   const assistantDetailsRequested = !!assistantParams?.get("assistant") && !!assistantParams.get("tab") && assistantParams.get("new") !== "1";
   const atlasRoute = isAtlasRoute(location.pathname);
@@ -382,7 +385,7 @@ function AppContent() {
         <MainContent
           marginLeft={contentLeft}
           marginRight={contentRight}
-          transparentSurface={workspaceRoute || assistantsRoute}
+          transparentSurface={workspaceRoute || assistantChatRoute}
           contentInsetRight={contentInsetRight}
           headerActions={(showTerminalToggle || (showSessionTrigger && !preview.isExpanded)) && (
             <div className="flex items-center gap-0.5 empty:hidden">

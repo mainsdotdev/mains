@@ -25,7 +25,7 @@ import { providerProcessPath, providerLoginCommand } from "../../providers.utils
 //   - cleanup ordering, cancelPendingRequests
 // ─────────────────────────────────────────────────────────────
 
-import { spawnProvider as spawn } from "../provider-process";
+import { spawnProvider as spawn, killProviderProcess } from "../provider-process";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -2222,7 +2222,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       });
     },
 
-    async generateTitle(goal: string, context?: WorkRunContextItem[]): Promise<string> {
+    async generateTitle(goal: string, context?: WorkRunContextItem[], signal?: AbortSignal): Promise<string> {
       try {
         const binaryPath = findCursorBinary();
 
@@ -2251,6 +2251,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
 
         const spawnTitleOnce = () =>
           new Promise<string>((resolve, reject) => {
+            signal?.throwIfAborted();
             const env: Record<string, string | undefined> = {
               ...process.env,
               HOME: os.homedir(),
@@ -2278,6 +2279,9 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
               // more than one 15s window to recover.
               { env, stdio: ["ignore", "pipe", "pipe"], timeout: 30000 },
             );
+            const stop = () => { killProviderProcess(child); };
+            signal?.addEventListener("abort", stop, { once: true });
+            child.once("close", () => signal?.removeEventListener("abort", stop));
 
             let stdout = "";
             let stderr = "";
@@ -2319,6 +2323,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
 
         return title.slice(0, 50);
       } catch (err) {
+        signal?.throwIfAborted();
         logWarn("Title generation failed, using fallback:", err);
         return goal.slice(0, 50);
       }

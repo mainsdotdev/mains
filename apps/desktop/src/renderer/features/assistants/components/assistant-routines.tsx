@@ -82,7 +82,7 @@ function RoutineForm({ assistant, pulse, supportsSchedule, supportsMonthly, onCl
   const [webhookConfigured, setWebhookConfigured] = useState<boolean | null>(null);
   const canEditSchedule = !pulse || webhookConfigured === false;
   const [failure, setFailure] = useState("");
-  const options = useRoutineWorkspaces(assistant.accountId);
+  const { options } = useRoutineWorkspaces(assistant.accountId);
   const selectedWorkspace = options.find(option => option.value === workspaceId);
   const [create, creating] = useCreateAssistantRoutineMutation();
   const [update, updating] = useUpdatePulseMutation();

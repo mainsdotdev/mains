@@ -27,6 +27,7 @@ export * from "./mcpAppsApi";
 export * from "./projectsApi";
 export * from "./providersApi";
 export * from "./pullRequestsApi";
+export * from "./playbooksApi";
 export * from "./pulseApi";
 export * from "./runsApi";
 export * from "./searchApi";

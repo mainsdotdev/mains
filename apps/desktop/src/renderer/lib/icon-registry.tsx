@@ -1,6 +1,9 @@
 import { ComponentType, SVGProps } from "react";
 import * as Icons from "@/components/ui/icons/space";
-import { Antigravity, Codex, Cursor, Handoff, MainsStroke, OpenCode, Palm, Slash, Sparkles } from "@/components/ui/icons";
+import {
+  Antigravity, CheckCircle, Codex, Cursor, DocumentSparkle, Handoff, MainsStroke,
+  OpenCode, Palm, Slash, Sparkles, TextCursor, TimerReset,
+} from "@/components/ui/icons";
 
 export type IconComponent = ComponentType<SVGProps<SVGSVGElement>>;
 
@@ -62,8 +65,10 @@ export const iconRegistry: Record<string, IconComponent> = {
 
   armchair: Icons.Armchair,
   "black-hole": Icons.BlackHole,
+  "check-circle": CheckCircle,
   cpu: Icons.Cpu,
   database: Icons.Database,
+  "document-sparkle": DocumentSparkle,
   "document-text": Icons.DocumentText,
   feed: Icons.Feed,
   "gamepad-minimalistic": Icons.GamepadMinimalistic,
@@ -73,6 +78,8 @@ export const iconRegistry: Record<string, IconComponent> = {
   like: Icons.Like,
   masks: Icons.Masks,
   telescope: Icons.Telescope,
+  "text-cursor": TextCursor,
+  "timer-reset": TimerReset,
   palm: Palm,
   mains:MainsStroke,
 

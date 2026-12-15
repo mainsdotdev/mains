@@ -146,6 +146,7 @@
     "@vscode/ripgrep": "^1.18.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
+    "@xyflow/react": "^13.1.0",
     "better-sqlite3": "^13.2.0",
     "cmdk": "^1.1.1",
     "diff": "9.0.0",

@@ -1,0 +1,150 @@
+.playbook-board {
+  container: playbook / size;
+  --playbook-dots: color-mix(in srgb, var(--color-primary-500) 32%, transparent);
+  --playbook-edge: var(--color-primary-400);
+  --playbook-surface: var(--color-primary);
+}
+.dark .playbook-board {
+  --playbook-edge: var(--color-primary-500);
+  --playbook-surface: color-mix(in srgb, var(--color-primary-800) 60%, var(--color-primary-900));
+}
+.playbook-top-bar,
+.playbook-dock,
+.playbook-history-panel,
+.playbook-notice {
+  position: absolute;
+  z-index: var(--z-base);
+}
+.playbook-tools,
+.playbook-history-panel,
+.playbook-notice {
+  border-radius: 1.125rem;
+  background: var(--playbook-surface);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--color-primary-950) 6%, transparent);
+}
+.playbook-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px;
+  pointer-events: auto;
+}
+.playbook-top-bar {
+  inset: 1rem 1rem auto;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  pointer-events: none;
+}
+.playbook-title {
+  min-width: 0;
+  max-width: 23rem;
+}
+.playbook-actions {
+  flex-shrink: 0;
+  gap: 0.25rem;
+}
+.playbook-dock {
+  inset: auto 1rem 1rem;
+  display: grid;
+  /* Keep the editing tools centered until the zoom controls need the space. */
+  grid-template-columns: minmax(max-content, 1fr) max-content 1fr;
+  justify-items: start;
+  gap: 0.75rem;
+  pointer-events: none;
+}
+.playbook-history-panel {
+  --history-height: clamp(26rem, 48cqw, 36rem);
+  inset-block: 0;
+  margin-block: auto;
+  right: 1rem;
+  width: clamp(22rem, 44cqw, 33rem);
+  height: fit-content;
+  max-height: min(var(--history-height), 100% - 10rem);
+}
+.playbook-notice {
+  top: 4.75rem;
+  left: 1rem;
+  max-width: min(24rem, 100% - 2rem);
+  max-height: 30%;
+  overflow: auto;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.875rem;
+}
+/* On narrower screens, place the run history above the canvas controls. */
+@container playbook (width < 34rem) or ((width < 46rem) and (height >= 30rem)) {
+  .playbook-top-bar {
+    inset: 0.75rem 0.75rem auto;
+    gap: 0.5rem;
+  }
+  .playbook-history-panel {
+    inset: auto 0.75rem 5rem;
+    margin-block: 0;
+    width: auto;
+    max-height: min(55%, 100% - 9.5rem);
+  }
+  .playbook-notice {
+    top: 4.5rem;
+    left: 0.75rem;
+    max-width: calc(100% - 1.5rem);
+  }
+}
+@container playbook (width < 34rem) {
+  .playbook-dock {
+    inset-inline: 0.75rem;
+    grid-template-columns: 1fr;
+    gap: 0.5rem;
+  }
+  .playbook-edit-tools {
+    justify-self: center;
+  }
+}
+@container playbook (width < 20rem) {
+  .playbook-edit-tools {
+    padding: 4px;
+    gap: 0;
+  }
+  .playbook-edit-tools button {
+    width: 2rem;
+  }
+}
+.playbook-board .react-flow {
+  --xy-connectionline-stroke: var(--color-accent);
+  --xy-connectionline-stroke-width: 2;
+  --xy-attribution-background-color: transparent;
+}
+.playbook-board .react-flow__attribution {
+  color: var(--color-primary-500);
+}
+.playbook-board[data-pan="true"] .react-flow__node {
+  cursor: grab;
+}
+.playbook-board[data-history="false"]:not([inert]) .react-flow__node.selected .playbook-step {
+  view-transition-name: playbook-step;
+}
+.playbook-board[inert] .react-flow__node.selected .playbook-step {
+  visibility: hidden;
+}
+.playbook-step :is(input, textarea) {
+  user-select: text;
+  cursor: text;
+}
+.playbook-board .react-flow__node:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 4px;
+  border-radius: 1rem;
+}
+.playbook-step .react-flow__handle {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--color-primary);
+  background: var(--playbook-edge);
+}
+.dark .playbook-step .react-flow__handle {
+  border-color: var(--color-primary-900);
+}
+.playbook-step .react-flow__handle:is(:hover, .valid, .connectingfrom) {
+  background: var(--color-accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent) 18%, transparent);
+}

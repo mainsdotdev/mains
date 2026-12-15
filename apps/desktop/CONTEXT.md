@@ -446,6 +446,71 @@ _Avoid_: importing `electron` from a module reachable through `serve.ts`; adding
 an Electron-shaped fake to the Node entry; exporting an Electron adapter through
 a barrel used by backend modules.
 
+A **Playbook** is a local, account-scoped canvas in the Mates sidebar below
+New mate. Pulse links to the same library at `/assistants/playbooks`. Cards
+connect via `nextId`. Inputs sit on the left and outputs on the right. Templates
+and new steps flow left to right. Toolbar cards arrive unconnected unless a
+card is selected. Selecting a card sets the insertion point, preserving the
+next link. Arrange steps lays out each path in a row and places shared cards
+once. Canvas position has no effect on execution.
+
+The Run menu offers connected Entries and Mates with no preceding execution step.
+Each run follows one path to an in-app notification or an Atlas Page.
+Entry and Prompt cards have only a right-side output. A Prompt connects
+directly to one Mate card. It contributes text without starting a run.
+Each Mate receives its instructions and all its nonempty connected prompts
+in card creation order, separated by blank lines. A connected prompt can
+supply the whole task when the instructions field is empty. The previous result or
+webhook payload is provided separately as reference data. Moving cards
+keeps that order. Removing a Mate detaches its prompts. The combined task,
+including runtime input, is subject to the Mate assignment limit of 24,000 characters.
+
+Entry cards show a summary on the canvas. Expand an Entry to choose **Manual**,
+**Scheduled** or **Webhook**. New Entries default to **Manual** and start with
+**Run**. The toolbar enables, updates or pauses automatic triggers for the
+whole Playbook. Manual Entries are excluded from automatic runs. The Pulse
+calendar supports a start date, time, repeat interval, weekly days and monthly
+repeats in the saved time zone. Other cards edit the draft directly.
+Expanding them opens a centered dialog with workspace, connection and test controls.
+Run history shows read-only cards from the snapshot. Entry and Prompt tests
+take no sample input. Testing a Mate includes its connected prompts and
+executes a real task. Testing an output only previews it.
+
+Playbooks use the workspace tab strip in the main header. The `+` action opens
+the library as a temporary picker. Each Playbook has one tab, including when
+viewing its run history. Switching or closing the active canvas waits for its
+save queue. Closing a tab leaves the Playbook and its triggers intact. Open
+tabs and their canvas views stay in `playbooksSlice` for the renderer session,
+scoped by backend and account. Only the selected editor mounts.
+
+The backend stores the draft, published version and run snapshots separately.
+Each snapshot includes the prompts attached to the selected tasks. The first
+card identifies the starting step. Connected prompts have no separate attempts.
+Opening or copying a draft preserves its saved positions and connections.
+The same connection rules apply to manual, scheduled and webhook runs.
+Enabling or updating triggers in the toolbar publishes the paths of all Scheduled
+and Webhook Entries together. The published paths stay active until updated or paused.
+Moving or arranging cards saves their positions without requiring a new publication.
+The update notice compares automatic paths, including their connected Prompts, independently of layout.
+Each timed Entry has its own IANA time zone and next run time. One run per
+Playbook may be open. A different Entry due during a run waits for it to finish.
+Missed times coalesce into one run per Entry. Each Mate step uses an assignment keyed by its
+attempt id and advances on its reported result and evidence. A pending approval
+survives restarts and gates subsequent steps. Retry keeps the original input and
+snapshot. An Atlas Page and the delivery receipt commit together. Playbooks stay
+on their owning backend and are available to desktop and web owners.
+
+Each webhook Entry registers its own URL through the Pulse relay. Registration
+and activation are separate. The expanded editor reads credentials on demand.
+Drafts, copied Playbooks, run snapshots and Redux never store these credentials.
+**Send test event** verifies delivery by running just the Entry, even before
+activation. A real delivery follows the published path for that Entry and passes
+the event JSON to its Mate as reference data. The backend saves the run and its
+delivery receipt in one transaction. If a run is open the relay retains the event
+for retry until expiry. Events from before activation cannot launch a newer
+version. The backend revokes a URL when both the draft and the published version
+have released it.
+
 **scheduled execution**:
 Pulse and Automations share `packages/backend/src/runtime/scheduler-lifecycle.ts`
 for execution ownership, timer replacement, generation retirement and bounded

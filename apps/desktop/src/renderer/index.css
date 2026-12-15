@@ -1736,6 +1736,7 @@ html.mains-web.dark #root {
    grows or shrinks. Cropping and overlapping their fades preserves visible
    content throughout the move without stretching the text. */
 ::view-transition-group(pr-editor),
+::view-transition-group(playbook-step),
 ::view-transition-group(mate-skills) {
   background: var(--glass-fill-surface);
   border-radius: 0.75rem;
@@ -1746,6 +1747,8 @@ html.mains-web.dark #root {
 
 ::view-transition-old(pr-editor),
 ::view-transition-new(pr-editor),
+::view-transition-old(playbook-step),
+::view-transition-new(playbook-step),
 ::view-transition-old(mate-skills),
 ::view-transition-new(mate-skills) {
   width: 100%;
@@ -1756,11 +1759,13 @@ html.mains-web.dark #root {
 }
 
 ::view-transition-old(pr-editor),
+::view-transition-old(playbook-step),
 ::view-transition-old(mate-skills) {
   animation: panel-editor-content-out 200ms ease-in both;
 }
 
 ::view-transition-new(pr-editor),
+::view-transition-new(playbook-step),
 ::view-transition-new(mate-skills) {
   animation: panel-editor-content-in 280ms ease-out 40ms both;
 }

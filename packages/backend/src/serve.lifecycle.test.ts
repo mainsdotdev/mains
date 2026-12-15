@@ -112,6 +112,101 @@ describe("backend host acquisition and shutdown", () => {
     } finally { socket.close(); }
   });
 
+  it("serves playbooks to the owner, keeps them off phone channels and unregisters them on shutdown", async () => {
+    server = await start();
+    const owner = new WebSocket(`ws://127.0.0.1:${server.port}`, buildSubprotocols("host-lifecycle-test"));
+    try {
+      await once(owner, "open");
+      const { playbooks } = CHANNELS;
+      const draft = { title: "Weekly notes", steps: [
+        { kind: "entry", id: "hook", x: 0, y: -150, webhook: true, nextId: null },
+        { kind: "prompt", id: "a", nextId: "task", x: 0, y: 0, text: "Review this draft" },
+        { kind: "mate", id: "task", nextId: "b", x: 160, y: 0, assistantId: null, workspaceId: null, instructions: "" },
+        { kind: "approval", id: "b", nextId: "c", x: 0, y: 150, question: "Continue?" },
+        { kind: "output", id: "c", nextId: null, x: 0, y: 300, destination: "notification", title: "Report" },
+      ] };
+      const created = await socketInvoke(owner, 1, playbooks.create, [draft]) as { data: { id: string; revision: number } };
+      expect(created).toMatchObject({ success: true, data: { title: draft.title } });
+      const { id, revision } = created.data;
+      expect(await socketInvoke(owner, 5, playbooks.runNow, [{ id, revision, entryId: "a", requestId: "prompt" }]))
+        .toMatchObject({ success: false, error: expect.stringContaining("Entry or Mate") });
+      const run = await socketInvoke(owner, 2, playbooks.runNow, [{ id, revision, requestId: "preview",
+        test: { stepId: "b", input: "Review this draft" } }]) as { data: { id: string } };
+      expect(run).toMatchObject({ success: true });
+      await vi.waitFor(async () => {
+        expect(await invokeHandler(playbooks.getRun, [run.data.id])).toMatchObject({ success: true, data: { status: "waiting" } });
+      });
+      const target = { playbookId: id, entryId: "hook" };
+      expect(await socketInvoke(owner, 4, playbooks.webhookSettings, [target])).toMatchObject({ success: true, data: { webhook: null } });
+      const phone = (await pairPhone(server))();
+      try {
+        await once(phone, "open");
+        expect(await socketInvoke(phone, 1, playbooks.getAll, [])).toMatchObject({ success: false });
+        expect(await socketInvoke(phone, 2, playbooks.cancel, [run.data.id], "cancel")).toMatchObject({ success: false });
+        expect(await socketInvoke(phone, 3, playbooks.webhookSettings, [target])).toMatchObject({ success: false });
+      } finally { phone.close(); }
+      expect(await socketInvoke(owner, 3, playbooks.getAll, [])).toMatchObject({
+        success: true, data: [{ id, latest: { id: run.data.id, status: "waiting" } }],
+      });
+    } finally { owner.close(); }
+    await server.close();
+    expect(registeredChannels()).not.toContain(CHANNELS.playbooks.getAll);
+    expect(registeredChannels()).not.toContain(CHANNELS.playbooks.webhookSettings);
+  });
+
+  it("dispatches a Playbook through the Mate worker and advances on its tool report", async () => {
+    server = await start();
+    const { assistantWork, assistantsService } = await import("./modules/assistants");
+    const { playbooksService } = await import("./modules/playbooks");
+    const models = vi.spyOn(providers.providersService, "getModels").mockResolvedValue([
+      { id: "test-model", displayName: "Test model", supportedEffortLevels: ["high"] },
+    ]);
+    const { driver, calls } = createFakeDriver();
+    const worker = deferred();
+    const execute = driver.executePrompt;
+    const sent = vi.fn<typeof execute>(async (...args) => {
+      await worker.promise;
+      return execute(...args);
+    });
+    driver.executePrompt = sent;
+    const adapter = vi.spyOn(providerAdapters, "createWorkAdapter").mockReturnValue(createWorkRunAdapter(driver));
+    try {
+      const db = getDb();
+      db.update(providerTable).set({ isEnabled: true }).where(eq(providerTable.id, "codex")).run();
+      const space = createSpace(db, { id: "playbook-space", providerId: "codex", mode: "work" });
+      const mate = await assistantsService.create({ accountId: "default", name: "Editor", instructions: "Edit notes",
+        spaceId: space.id, model: "test-model", effort: "high" });
+      const { id, revision } = playbooksService.create({ title: "Editorial review", steps: [
+        { kind: "prompt", id: "tone", nextId: "edit", x: -400, y: 160, text: "Use a friendly tone" },
+        { kind: "prompt", id: "length", nextId: "edit", x: -400, y: 0, text: "Keep it short" },
+        { kind: "mate", id: "edit", nextId: "send", x: 0, y: 0, assistantId: mate.id, workspaceId: null, instructions: "Review my draft" },
+        { kind: "output", id: "send", nextId: null, x: 0, y: 160, destination: "notification", title: "Reviewed" },
+      ] });
+      const run = playbooksService.runNow({ id, revision, requestId: "manual" });
+      await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(1), { timeout: 4000 });
+      const task = playbooksService.getRun(run.id)!.attempts[0];
+      expect(task).toMatchObject({ status: "running", assignmentId: expect.any(String), workerRunId: expect.any(String) });
+      expect(calls.createSession).toMatchObject([{
+        runId: task.workerRunId, mode: "work", goal: expect.stringContaining("Review my draft\n\nUse a friendly tone\n\nKeep it short"),
+        configSnapshot: { assistantId: mate.id },
+      }]);
+      await assistantWork.tool(task.workerRunId!, "ReportAssistantTask", {
+        assignmentId: task.assignmentId, status: "completed", result: "Reviewed notes", evidence: ["Draft checked"],
+      });
+      worker.resolve();
+      await vi.waitFor(() => expect(playbooksService.getRun(run.id)).toMatchObject({
+        status: "completed", attempts: [
+          { stepId: "edit", result: "Reviewed notes", evidence: ["Draft checked"] },
+          { stepId: "send", result: "Reviewed notes" },
+        ],
+      }));
+    } finally {
+      worker.resolve();
+      adapter.mockRestore();
+      models.mockRestore();
+    }
+  }, 10_000);
+
   it("serves the first Mate flows to an actual paired device with command receipts", async () => {
     server = await start();
     const openDevice = await pairPhone(server);
@@ -430,6 +525,30 @@ describe("backend host acquisition and shutdown", () => {
     await server.close();
     expect(DatabaseClient.getInstance().isReady()).toBe(false);
   });
+  it("keeps SQLite open for a title write that has already started", async () => {
+    server = await start();
+    const { runSessionRegistry } = await import("./modules/runs");
+    const { runsRepo } = await import("./modules/runs/runs.repo");
+    const run = createRun(getDb(), { providerId: "codex", status: "succeeded" });
+    const closing = deferred(), release = deferred();
+    const writing = runSessionRegistry.trackTitle(async signal => {
+      signal.addEventListener("abort", closing.resolve, { once: true });
+      await release.promise;
+      await runsRepo.updateRun(run.id, { title: "Saved before shutdown" }, { generatedTitle: true });
+    });
+    const stopped = server.close();
+    try {
+      await closing.promise;
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(DatabaseClient.getInstance().isReady()).toBe(true);
+    } finally {
+      release.resolve();
+      await Promise.all([writing, stopped]);
+    }
+    server = await start();
+    expect((await runsRepo.findRunById(run.id))?.title).toBe("Saved before shutdown");
+  });
+
   it("drains Atlas preparations before closing SQLite and prevents a late bookmark write", async () => {
     server = await start();
     const gate = deferred(), entered = deferred();

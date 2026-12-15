@@ -5,6 +5,7 @@ import { assertPlanContinuationCurrent, decidePlan } from "./plan-decision-lifec
 import type { PlanDecisionPayload } from "@mains/contracts/plan-decision";
 import { retireAnswer } from "./async-answer-lifecycle";
 import { runGitOperation } from "../../runtime/git-operation-lifecycle";
+import { awaitResourceResult } from "../../runtime/async-resource-lifecycle";
 import { runTurnUndo } from "./run-turn-changes-lifecycle";
 import { assertOwnedRecord, bridgeService } from "../bridge";
 import { ACCOUNT_ID } from "../account/account.constants";
@@ -591,36 +592,29 @@ function fallbackTitle(goal: string): string {
   );
 }
 
-async function generateRunTitle(
+function generateRunTitle(
   runId: string,
   adapter: WorkRunAdapter,
   goal: string,
   { context, expectedTitle }: { context?: StartRunContextItem[]; expectedTitle?: string | null } = {},
-): Promise<void> {
-  let title: string;
-  try {
-    if (adapter.generateTitle) {
-      title = await adapter.generateTitle(
-        goal,
-        context as WorkRunContextItem[],
-      );
-    } else {
+): void {
+  void runSessionRegistry.trackTitle(async (signal) => {
+    let title: string;
+    try {
+      title = adapter.generateTitle
+        ? await awaitResourceResult(adapter.generateTitle(goal, context as WorkRunContextItem[], signal), signal)
+        : fallbackTitle(goal);
+    } catch (err) {
+      if (signal.aborted) return;
+      console.warn(`[RunsService] Title generation failed for ${runId}, using fallback:`, err);
       title = fallbackTitle(goal);
     }
-  } catch (err) {
-    console.warn(
-      `[RunsService] Title generation failed for ${runId}, using fallback:`,
-      err,
-    );
-    title = fallbackTitle(goal);
-  }
-  const updated = expectedTitle === undefined
-    ? await runsRepo.updateRun(runId, { title }, { generatedTitle: true })
-    : runsRepo.setTitleIfUnchanged(runId, title, expectedTitle);
-  if (!updated) return;
-  // Titles land seconds after the run starts; the chat sidebar refreshes on
-  // this instead of polling.
-  emit(CHANNELS.runs.updated, { runId, ts: Date.now() });
+    if (signal.aborted) return;
+    const updated = expectedTitle === undefined
+      ? await runsRepo.updateRun(runId, { title }, { generatedTitle: true })
+      : runsRepo.setTitleIfUnchanged(runId, title, expectedTitle);
+    if (updated) emit(CHANNELS.runs.updated, { runId, ts: Date.now() });
+  }).catch((err) => console.error(`[RunsService] Failed to save title for ${runId}:`, err));
 }
 
 /** Broadcast statusChanged for runs that fail before a session is created. */
@@ -1300,11 +1294,7 @@ export const runsService = {
               if (initial) {
                 emit(CHANNELS.runs.updated, { runId: run.id, ts: Date.now() });
                 if (!initial.title?.trim()) {
-                  void generateRunTitle(run.id, adapter, text, {
-                    expectedTitle: initial.title,
-                  }).catch((error) =>
-                    console.error(`[RunsService] Title generation failed for ${run.id}:`, error),
-                  );
+                  generateRunTitle(run.id, adapter, text, { expectedTitle: initial.title });
                 }
               }
             }
@@ -2645,17 +2635,7 @@ export const runsService = {
       });
 
       const adapter = createWorkAdapter(provider);
-      generateRunTitle(
-        runId,
-        adapter,
-        payload.goal,
-        { context: payload.initialContext },
-      ).catch((err) =>
-        console.error(
-          `[RunsService] Title generation failed for ${runId}:`,
-          err,
-        ),
-      );
+      generateRunTitle(runId, adapter, payload.goal, { context: payload.initialContext });
 
       const runPromise = adapter.startRun(
         {
@@ -3497,12 +3477,7 @@ export const runsService = {
         initialPromptContent: message,
       });
 
-      generateRunTitle(newRunId, adapter, message).catch((err) =>
-        console.error(
-          `[RunsService] Title generation failed for forked run ${newRunId}:`,
-          err,
-        ),
-      );
+      generateRunTitle(newRunId, adapter, message);
 
       // The fork inherits the source run's harness wholesale — same mode
       // snapshot, same composed policy/config (the fork row copied them).

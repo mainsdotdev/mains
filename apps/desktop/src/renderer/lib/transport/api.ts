@@ -30,6 +30,11 @@ function method<F extends AsyncFn>(channel: string): F {
 }
 
 export const appApi = {
+  playbooks: {
+    webhookSettings: method<typeof window.api.playbooks.webhookSettings>(CHANNELS.playbooks.webhookSettings),
+    configureWebhook: method<typeof window.api.playbooks.configureWebhook>(CHANNELS.playbooks.configureWebhook),
+    sendWebhookTest: method<typeof window.api.playbooks.sendWebhookTest>(CHANNELS.playbooks.sendWebhookTest),
+  },
   pulse: {
     webhookSettings: method<typeof window.api.pulse.webhookSettings>(CHANNELS.pulse.webhookSettings),
     configureWebhook: method<typeof window.api.pulse.configureWebhook>(CHANNELS.pulse.configureWebhook),

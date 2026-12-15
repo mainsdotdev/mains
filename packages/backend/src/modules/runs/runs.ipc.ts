@@ -1,4 +1,5 @@
 import { openUserDecisions } from "./user-decision-runtime";
+import { runSessionRegistry } from "./run-session-registry";
 import type { PlanDecisionPayload } from "@mains/contracts/plan-decision";
 import { ipcMain } from "../../ipc-kit/ipc-main";
 import { handle } from "../../ipc-kit/handle";
@@ -55,6 +56,7 @@ import type {
 // IPC Handlers
 // ─────────────────────────────────────────────────────────────
 export function registerRunsIpc(): void {
+  runSessionRegistry.open();
   runQueueProjections.clear();
   ipcMain.handle(CHANNELS.runs.publishQueue, handle(async (payload: PublishRunQueuePayload) => {
     if (!await runsService.getRunById(payload?.runId)) throw new Error("Run not found");

@@ -118,6 +118,8 @@ export const baseApi = createApi({
     'WorkspaceActivity',
     'Automations',
     'Pulse',
+    'Playbooks',
+    'PlaybookRuns',
     'ProjectSignals',
     'PullRequests',
     'PullRequestDetail',

@@ -1,3 +1,4 @@
+import { registerPlaybooksIpc, unregisterPlaybooksIpc, playbooksService } from "@mains/backend/modules/playbooks";
 import { registerAssistantsIpc, unregisterAssistantsIpc, assistantWork } from "@mains/backend/modules/assistants";
 import { shutdownUserDecisions } from "@mains/backend/modules/runs";
 import { createResourceLifecycle, type ResourceScope } from "@mains/backend/runtime/resource-lifecycle";
@@ -939,6 +940,7 @@ async function initializeAppResources(scope: ResourceScope) {
     updatesService.initialize();
     registerAutomationsIpc();
     registerPulseIpc();
+    registerPlaybooksIpc();
     registerPullRequestsIpc();
     registerBrowserIpc();
     registerHtmlAppsIpc();
@@ -961,6 +963,7 @@ async function initializeAppResources(scope: ResourceScope) {
     pulseService.start();
     pullRequestWatchService.start();
     assistantWork.start();
+    playbooksService.start();
 
     // Shell utilities
     ipcMain.handle(CHANNELS.shell.openExternal, async (_, url: string) => {
@@ -1268,6 +1271,7 @@ async function cleanupAppResources() {
     console.log("Cleaning up application...");
     unregisterHtmlAppsIpc();
     htmlAppsService.closeWindows();
+    await playbooksService.stop();
     await assistantWork.stop();
     await Promise.all([automationsService.stop(), pulseService.stop(), pullRequestWatchService.stop(), sshService.closeAllTunnels(), shutdownAtlasBookmarks(), appshotsService.stop(), keyboardShortcutsService.stop()]);
 
@@ -1294,7 +1298,7 @@ async function cleanupAppResources() {
 
     // Force-finalize any active run sessions (releases sleep blockers,
     // marks runs as failed in DB so they don't sit as "running" across restart)
-    runSessionRegistry.shutdownAll();
+    await runSessionRegistry.shutdownAll();
 
     // Unregister IPC handlers
     unregisterAccountIpc();
@@ -1324,6 +1328,7 @@ async function cleanupAppResources() {
     unregisterUpdatesIpc();
     unregisterAutomationsIpc();
     unregisterPulseIpc();
+    unregisterPlaybooksIpc();
     unregisterPullRequestsIpc();
     try { browserService.destroy(); } catch { /* ignore */ }
     unregisterBrowserIpc();

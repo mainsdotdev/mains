@@ -11,6 +11,7 @@ import {
   type AnySQLiteColumn,
 } from "drizzle-orm/sqlite-core";
 import { LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS, SUPPORTED_PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import { PLAYBOOK_SOURCES, PLAYBOOK_STATUSES, type PlaybookStep, type PlaybookVersion } from "@mains/contracts/playbooks";
 import { DEFAULT_MODE_ID, MODE_IDS } from "@mains/contracts/modes";
 import { ISSUE_STATUS_CATEGORIES } from "@mains/contracts/issue-status";
 import { PULSE_FREQUENCIES, type RoutineSchedule } from "@mains/contracts/routine-schedule";
@@ -1708,6 +1709,72 @@ export const automationRuns = sqliteTable(
     ),
   ],
 );
+
+/* Playbooks belong to this backend, like the Mate assignments they coordinate. */
+export const playbooks = sqliteTable("playbooks", {
+  id: text("id").primaryKey().notNull(),
+  accountId: text("account_id").notNull().references(() => accounts.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  revision: integer("revision").notNull().default(1),
+  steps: text("steps", { mode: "json" }).$type<PlaybookStep[]>().notNull(),
+  scheduled: text("scheduled", { mode: "json" }).$type<PlaybookVersion & {
+    /** Sorted by due time. */
+    slots: { entryId: string; at: number }[];
+  }>(),
+  nextRunAt: integer("next_run_at", { mode: "timestamp" }),
+  scheduleError: text("schedule_error"),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
+}, t => [
+  index("idx_playbooks_account").on(t.accountId, t.updatedAt),
+  index("idx_playbooks_next_run").on(t.nextRunAt),
+  check("check_playbooks_steps", sql`json_valid(${t.steps})`),
+  check("check_playbooks_scheduled", sql`json_valid(${t.scheduled}) OR ${t.scheduled} IS NULL`),
+]);
+
+export const playbookRuns = sqliteTable("playbook_runs", {
+  id: text("id").primaryKey().notNull(),
+  playbookId: text("playbook_id").notNull().references(() => playbooks.id, { onDelete: "cascade" }),
+  requestKey: text("request_key").notNull(),
+  source: text("source", { enum: PLAYBOOK_SOURCES }).notNull(),
+  snapshot: text("snapshot", { mode: "json" }).$type<PlaybookVersion>().notNull(),
+  status: text("status", { enum: PLAYBOOK_STATUSES }).notNull(),
+  startedAt: integer("started_at", { mode: "timestamp" }).notNull(),
+  finishedAt: integer("finished_at", { mode: "timestamp" }),
+}, t => [
+  index("idx_playbook_runs_history").on(t.playbookId, t.startedAt),
+  uniqueIndex("uniq_playbook_runs_request").on(t.playbookId, t.requestKey),
+  uniqueIndex("uniq_playbook_runs_active").on(t.playbookId).where(sql`${t.status} IN ('running', 'waiting', 'blocked')`),
+  check("check_playbook_runs_snapshot", sql`json_valid(${t.snapshot})`),
+]);
+
+export const playbookAttempts = sqliteTable("playbook_attempts", {
+  id: text("id").primaryKey().notNull(),
+  runId: text("run_id").notNull().references(() => playbookRuns.id, { onDelete: "cascade" }),
+  stepId: text("step_id").notNull(),
+  attempt: integer("attempt").notNull().default(1),
+  status: text("status", { enum: PLAYBOOK_STATUSES }).notNull(),
+  input: text("input").notNull(),
+  result: text("result"),
+  evidence: text("evidence", { mode: "json" }).$type<string[]>().notNull(),
+  error: text("error"),
+  assignmentId: text("assignment_id"),
+  workerRunId: text("worker_run_id"),
+  startedAt: integer("started_at", { mode: "timestamp" }).notNull(),
+  finishedAt: integer("finished_at", { mode: "timestamp" }),
+}, t => [
+  uniqueIndex("uniq_playbook_attempts_step").on(t.runId, t.stepId, t.attempt),
+  check("check_playbook_attempts_evidence", sql`json_valid(${t.evidence})`),
+]);
+
+/** One committed destination per run, independent of how many attempts it took. */
+export const playbookDeliveries = sqliteTable("playbook_deliveries", {
+  runId: text("run_id").primaryKey().notNull().references(() => playbookRuns.id, { onDelete: "cascade" }),
+  destination: text("destination", { enum: ["atlas", "notification"] }).notNull(),
+  title: text("title").notNull(),
+  pageId: text("page_id"),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
+});
 
 /* -----------------------------
    PULSES (scheduled work runs)

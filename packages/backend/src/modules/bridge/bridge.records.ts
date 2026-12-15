@@ -33,6 +33,7 @@ export const BRIDGE_TABLES: Readonly<Record<string, BridgeTableDefinition>> = {
   ...Object.fromEntries(Object.entries({
     tool_calls: ["id"], workspace_diffs: ["id"],
     assistant_welcomes: ["assistant_id"], assistants: ["id"], assistant_teams: ["id"], assistant_memories: ["id"], assistant_assignments: ["id"], assistant_messages: ["id"],
+    playbooks: ["id"], playbook_runs: ["id"], playbook_attempts: ["id"], playbook_deliveries: ["run_id"],
     atlas_source_removals: ["id"],
     chat_sections: ["id"],
     home_card_feeds: ["account_id", "provider_id"],

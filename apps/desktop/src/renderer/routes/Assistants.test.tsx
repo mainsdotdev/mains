@@ -111,6 +111,10 @@ vi.mock("@/lib/redux/api/providersApi", () => ({
   useGetProviderByIdQuery: () => ({ currentData: { config: { approvalMode: "on-request" } } }),
   useGetCodexPermissionsQuery: () => ({ currentData: { profilesSupported: true, profiles: [], allowedSandboxModes: null, allowedApprovalPolicies: null, requiresNamedProfile: false } }),
 }));
+vi.mock("@/lib/redux/api/playbooksApi", () => ({
+  usePlaybookSupportQuery: () => ({ currentData: true }),
+  useGetPlaybooksQuery: () => ({ currentData: [] }),
+}));
 vi.mock("@/lib/redux/api/pulseApi", () => ({
   useGetRoutineScheduleSupportQuery: () => ({}),
   useGetPulsesQuery: () => ({ currentData: mocks.routines, refetch: vi.fn() }),
@@ -158,6 +162,7 @@ function setup(initial = "/assistants?assistant=release&run=first", openPreview?
   const tree = () => <Wrapper>
     <Routes>
       <Route path="/assistants" element={<><AssistantsSidebar /><AssistantsPage /></>} />
+      <Route path="/assistants/playbooks" element={<h1>Playbooks library</h1>} />
       <Route path="/plugins" element={<Link to="/assistants">Return to Mates</Link>} />
     </Routes>
     <HeaderOutlet /><Location />
@@ -233,6 +238,12 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); if (originalScrollIntoView) HTMLElement.prototype.scrollIntoView = originalScrollIntoView; else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); });
 
 describe("assistant profile and conversation", () => {
+  it("opens the shared playbooks library from the Mates sidebar", () => {
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: "Playbooks" }));
+    expect(screen.getByRole("heading", { name: "Playbooks library" })).toBeTruthy();
+  });
+
   it("keeps the header, details and sidebar aligned only for the current backend and conversation", async () => {
     mocks.assistants[0].avatar = { shape: "terminal-amber", color: "amber" };
     mocks.assistants[1].avatar = { shape: "specialist-travel", color: "mint" };
@@ -1234,14 +1245,15 @@ describe("assistant profile and conversation", () => {
       scrollHeight: { get: () => list.childElementCount * 56 + (list.childElementCount - 1) * 6 },
     });
     fireEvent.scroll(list);
-    expect(list.className).toContain("mask-image");
+    const bottomFade = "mask-[linear-gradient(to_bottom,";
+    expect(list.className).toContain(bottomFade);
     expect(list.getAttribute("tabindex")).toBe("0");
     list.scrollTop = 62;
     fireEvent.scroll(list);
-    expect(list.className).not.toContain("mask-image");
+    expect(list.className).not.toContain(bottomFade);
 
     fireEvent.click(within(list).getByRole("button", { name: "Remove Write summary" }));
-    expect(list.className).not.toContain("mask-image");
+    expect(list.className).not.toContain(bottomFade);
     expect(list.getAttribute("tabindex")).toBeNull();
   });
 

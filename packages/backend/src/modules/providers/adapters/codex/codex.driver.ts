@@ -1048,12 +1048,15 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
 
     async shutdown(): Promise<void> {
       realtime.serverClosed();
-      const closingStatuses = runCoordinator.shutdown();
+      const closingTurns = runCoordinator.shutdown();
       capabilities.shutdown();
       goals.shutdown();
       mcpApps.clear();
 
-      await Promise.all([serverLifecycle.close(), closingStatuses]);
+      // The adapter aborts live turns before calling shutdown. Keep the transport
+      // available for their bounded interrupt acknowledgements.
+      try { await closingTurns; }
+      finally { await serverLifecycle.close(); }
 
       logInfo("Shutdown complete");
     },
@@ -1090,7 +1093,8 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
 
     listSkills: capabilities.listSkills,
 
-    async generateTitle(goal: string, context?: WorkRunContextItem[]): Promise<string> {
+    async generateTitle(goal: string, context?: WorkRunContextItem[], signal?: AbortSignal): Promise<string> {
+      signal?.throwIfAborted();
       try {
         const binaryPath = findCodexBinary();
 
@@ -1168,8 +1172,10 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
             stdio: ["pipe", "pipe", "pipe"],
           });
 
+          const stop = () => { killProviderProcess(child); };
+          signal?.addEventListener("abort", stop, { once: true });
           const timer = setTimeout(() => {
-            try { killProviderProcess(child); } catch { /* already exited */ }
+            try { stop(); } catch { /* already exited */ }
             finish(() => {
               cleanup();
               reject(new Error("Codex title generation timed out"));
@@ -1180,6 +1186,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
             if (settled) return;
             settled = true;
             clearTimeout(timer);
+            signal?.removeEventListener("abort", stop);
             fn();
           }
 
@@ -1225,6 +1232,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
 
         return title.slice(0, 50);
       } catch (err) {
+        signal?.throwIfAborted();
         logWarn("Title generation failed, using fallback:", err);
         return goal.slice(0, 50);
       }

@@ -16,6 +16,7 @@ import {
 } from "@/lib/provider-variants";
 import { ProjectIcon } from "@/components/layout/sidebar/project-icon";
 import { useClickOutside } from "@/hooks/use-click-outside";
+import { cn } from "@/lib/cn";
 import { getModelIcon } from "@/lib/model-icons";
 import { dedupeModelsByPrettyName, getModelPrettyName } from "@/lib/model-display";
 import { useListProjectsQuery } from "@/lib/redux/api/projectsApi";
@@ -604,8 +605,8 @@ export function SchedulePicker(props: SchedulePickerProps) {
   );
 }
 
-export function ScheduleFields({ frequency, hour, minute, dayOfWeek, onChange, inline = false, disabled = false, recurrence, keepWeekdays = false }:
-  SchedulePickerProps & { inline?: boolean; disabled?: boolean; recurrence?: RecurrenceFields; keepWeekdays?: boolean }) {
+export function ScheduleFields({ frequency, hour, minute, dayOfWeek, onChange, inline = false, disabled = false, recurrence, keepWeekdays = false, showLeadingBranch = true }:
+  SchedulePickerProps & { inline?: boolean; disabled?: boolean; recurrence?: RecurrenceFields; keepWeekdays?: boolean; showLeadingBranch?: boolean }) {
   function update(patch: Partial<PulseSchedule>) {
     const next = { frequency, hour, minute, dayOfWeek, ...patch };
     next.dayOfWeek = next.frequency === "weekly" ? next.dayOfWeek ?? 1 : null;
@@ -638,8 +639,8 @@ export function ScheduleFields({ frequency, hour, minute, dayOfWeek, onChange, i
   const changeDay = (value: string) => update({ dayOfWeek: Number(value) });
 
   if (inline) return <div className="space-y-2">
-    <div className="relative flex flex-wrap items-center gap-2 pl-4">
-      <span aria-hidden="true" className={SCHEDULE_BRANCH_CLASS} />
+    <div className={cn("flex flex-wrap items-center gap-2", showLeadingBranch && "relative pl-4")}>
+      {showLeadingBranch && <span aria-hidden="true" className={SCHEDULE_BRANCH_CLASS} />}
       {recurrence && <ScheduleDatePicker value={recurrence.dateText} timezone={recurrence.timezone}
         savedDate={recurrence.savedDate} disabled={disabled}
         required={frequency === "monthly" || Number(recurrence.interval) > 1 || frequency === "weekly" && recurrence.daysOfWeek.length > 1}

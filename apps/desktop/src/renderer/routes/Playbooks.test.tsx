@@ -1,0 +1,1330 @@
+// @vitest-environment jsdom
+import { configureStore } from "@reduxjs/toolkit";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { Provider } from "react-redux";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { CHANNELS } from "@mains/contracts/channels";
+import type { Playbook, PlaybookChange, PlaybookDraft, PlaybookRun, SavePlaybook, StartPlaybook } from "@mains/contracts/playbooks";
+import { MainContent } from "@/components/layout/main/main-content";
+import { Toaster } from "@/components/ui";
+import { usePlaybookEvents } from "@/features/playbooks/hooks/use-playbook-events";
+import { PLAYBOOKS_PATH } from "@/features/playbooks/lib/navigation";
+import { columnSpacing } from "@/features/playbooks/lib/steps";
+import { newPlaybook, playbookTemplates } from "@/features/playbooks/lib/templates";
+import { MainHeaderProvider } from "@/hooks/use-main-header";
+import { baseApi } from "@/lib/redux/api/baseApi";
+import playbooksReducer from "@/lib/redux/slices/playbooksSlice";
+import previewReducer from "@/lib/redux/slices/previewSlice";
+import workspaceReducer from "@/lib/redux/slices/workspaceSlice";
+import { getTransport, resetTransport, setTransport, type Transport } from "@/lib/transport";
+import PlaybooksPage from "./Playbooks";
+
+const channels = CHANNELS.playbooks;
+const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+const ok = (data: unknown) => ({ success: true, data } as const);
+const invoke = vi.fn<Transport["invoke"]>();
+let book: Playbook;
+let otherBooks: Playbook[];
+let run: PlaybookRun | null;
+let store: ReturnType<typeof makeStore>;
+
+function makeStore() {
+  return configureStore({
+    reducer: {
+      [baseApi.reducerPath]: baseApi.reducer, playbooks: playbooksReducer,
+      preview: previewReducer, workspace: workspaceReducer, backends: () => ({ activeBackendId: "local" }),
+    },
+    middleware: defaults => defaults().concat(baseApi.middleware),
+  });
+}
+
+function createBook(draft: PlaybookDraft): Playbook {
+  return { ...draft, id: "weekly", revision: 1, nextRunAt: null, scheduleError: null, scheduledRevision: null, hasUnpublishedChanges: false,
+    latest: null, history: [], stepCount: draft.steps.length, webhookEntryIds: [], liveWebhookEntryIds: [] };
+}
+
+const save = vi.fn(async (input: SavePlaybook): Promise<Awaited<ReturnType<Transport["invoke"]>>> => {
+  const current = [book, ...otherBooks].find(item => item.id === input.id)!;
+  const updated = { ...current, ...input, revision: input.revision + 1, stepCount: input.steps.length };
+  if (current === book) book = updated;
+  else otherBooks[otherBooks.indexOf(current)] = updated;
+  return ok(updated);
+});
+
+const read: Transport["invoke"] = async (channel, args = []) => {
+  if (channel === CHANNELS.account.get) return ok({ id: "local" });
+  if (channel === CHANNELS.backend.describe) return ok({ capabilities: ["playbooks"] });
+  if (channel === CHANNELS.assistants.overview) return ok({ assistants: [], welcomes: [] });
+  if (channel === channels.getAll) return ok([book, ...otherBooks]);
+  if (channel === channels.getById) return ok([book, ...otherBooks].find(item => item.id === args[0]) ?? null);
+  if (channel === channels.getRun) return ok(run);
+  if (channel === channels.create) {
+    otherBooks.push(book);
+    book = { ...createBook(args[0] as PlaybookDraft), id: "new-" + book.id };
+    return ok(book);
+  }
+  if (channel === channels.update) return save(args[0] as SavePlaybook);
+  if (channel === channels.runNow) {
+    const { test, revision } = args[0] as StartPlaybook;
+    if (!test) return { success: false, error: "Finish the playbook with an output" };
+    const step = book.steps.find(item => item.id === test.stepId)!;
+    const result = step.kind === "prompt" ? step.text.trim() : test.input;
+    run = { id: "test-run", playbookId: book.id, source: "test", revision, status: "completed",
+      startedAt: 1, finishedAt: 2, pageId: null, snapshot: { title: book.title, revision, steps: [{ ...step, nextId: null }] },
+      attempts: [{ id: "try", stepId: step.id, attempt: 1, status: "completed", input: test.input, result,
+        evidence: [], error: null, assignmentId: null, workerRunId: null, startedAt: 1, finishedAt: 2 }] };
+    return ok(run);
+  }
+  return ok([]);
+};
+
+beforeEach(() => {
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
+  store = makeStore();
+  book = createBook(newPlaybook());
+  otherBooks = [];
+  run = null;
+  save.mockClear();
+  invoke.mockReset().mockImplementation(read);
+  setTransport({ kind: "test", invoke, status: () => "connected", subscribe: () => () => {}, onStatusChange: () => () => {} });
+});
+
+afterEach(() => {
+  cleanup();
+  if (originalScrollIntoView) HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+  else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+  store.dispatch(baseApi.util.resetApiState());
+  resetTransport();
+  vi.unstubAllGlobals();
+});
+
+function PlaybookNotifications() {
+  usePlaybookEvents();
+  return <Toaster />;
+}
+
+function open(path = PLAYBOOKS_PATH, notifications = false) {
+  return render(<Provider store={store}><MemoryRouter initialEntries={[path]}>
+    <MainHeaderProvider>
+      {notifications && <PlaybookNotifications />}
+      <MainContent marginLeft="0" marginRight="0">
+        <Routes><Route path={PLAYBOOKS_PATH + "/:playbookId?"} element={<PlaybooksPage />} /></Routes>
+      </MainContent>
+    </MainHeaderProvider>
+  </MemoryRouter></Provider>);
+}
+function openWithNotifications(path: string) {
+  let notify: (event: PlaybookChange) => void;
+  setTransport({ ...getTransport(), subscribe(channel, listener) {
+    if (channel === channels.changed) notify = listener;
+    return () => {};
+  } });
+  open(path, true);
+  return (event: PlaybookChange) => act(() => notify(event));
+}
+const button = (name: string) => screen.getByRole("button", { name });
+function menuItem(name: string) {
+  fireEvent.click(button("Playbook actions"));
+  return screen.getByRole("menuitem", { name });
+}
+const enter = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } });
+function pick(field: HTMLElement, name: string | RegExp) {
+  fireEvent.click(field);
+  fireEvent.click(screen.getByRole("option", { name }));
+}
+const tab = (name: string) => screen.getByRole("tab", { name });
+const tabNames = () => screen.queryAllByRole("tab").map(item => item.getAttribute("aria-label"));
+async function expectPlaybookName(title: string) {
+  await waitFor(() => expect((screen.getByLabelText("Playbook name") as HTMLInputElement).value).toBe(title));
+}
+async function choosePlaybook(title: string) {
+  const saved = await screen.findByRole("region", { name: "Saved playbooks" });
+  fireEvent.click(await within(saved).findByText(title));
+  await expectPlaybookName(title);
+}
+
+it("opens the library with + and switches between independent canvases without creating extra copies", async () => {
+  book = createBook(newPlaybook(playbookTemplates()[0]));
+  otherBooks = [{ ...createBook(newPlaybook(playbookTemplates()[1])), id: "report" }];
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("group", { name: /^Mate ·/ }));
+  const strip = screen.getByRole("tablist", { name: "Playbook tabs" });
+  expect(strip.closest("[data-shell-header]")).toBeTruthy();
+  expect(button("New playbook tab").closest("[data-tab-create]")).toBeTruthy();
+  enter("Instructions", "Gather local headlines");
+  fireEvent.click(button("Expand Mate step"));
+  fireEvent.click(button("Test step"));
+  enter("Sample input", "Preview for the design team");
+  fireEvent.click(button("Close step settings"));
+  enter("Playbook name", "Local brief");
+  expect(tab("Local brief").getAttribute("aria-selected")).toBe("true");
+  fireEvent.click(button("Playbook actions"));
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Show grid" }));
+  fireEvent.click(button("Pan"));
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(tabNames()).toEqual(["Local brief", "Playbooks"]);
+  expect(tab("Playbooks").getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(tab("Playbooks"));
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(book.steps[1]).toMatchObject({ instructions: "Gather local headlines" });
+  await choosePlaybook("Weekly report");
+  expect(tabNames()).toEqual(["Local brief", "Weekly report"]);
+  expect(tab("Weekly report").getAttribute("aria-selected")).toBe("true");
+  expect(screen.queryByDisplayValue("Gather local headlines")).toBeNull();
+  expect(screen.queryByLabelText("Sample input")).toBeNull();
+  expect(button("Pan").getAttribute("aria-pressed")).toBe("false");
+  expect(document.querySelector(".react-flow__background")).toBeTruthy();
+  fireEvent.click(tab("Local brief"));
+  await screen.findByDisplayValue("Gather local headlines");
+  expect(button("Pan").getAttribute("aria-pressed")).toBe("true");
+  expect(document.querySelector(".react-flow__background")).toBeNull();
+  fireEvent.click(button("Select"));
+  fireEvent.click(button("Expand Mate step"));
+  expect(screen.getByDisplayValue("Preview for the design team")).toBeTruthy();
+  fireEvent.click(button("Close step settings"));
+  fireEvent.click(button("New playbook tab"));
+  await choosePlaybook("Weekly report");
+  expect(tabNames()).toEqual(["Local brief", "Weekly report"]);
+  expect(invoke).not.toHaveBeenCalledWith(channels.create, expect.anything());
+  expect(invoke).not.toHaveBeenCalledWith(channels.runNow, expect.anything());
+});
+
+it("keeps the existing canvas when picking a template and closes tabs without removing playbooks", async () => {
+  book = createBook({ ...newPlaybook(), title: "First" });
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("button", { name: "New playbook tab" }));
+  const templates = within(await screen.findByRole("region", { name: "Playbook templates" }));
+  fireEvent.click(templates.getByRole("button", { name: "Meeting recap" }));
+  await expectPlaybookName("Meeting recap");
+  expect(tabNames()).toEqual(["First", "Meeting recap"]);
+  fireEvent.click(menuItem("Duplicate"));
+  await screen.findByDisplayValue("Meeting recap (copy)");
+  expect(tabNames()).toEqual(["First", "Meeting recap", "Meeting recap (copy)"]);
+  fireEvent.keyDown(tab("Meeting recap (copy)"), { key: "ArrowLeft" });
+  await expectPlaybookName("Meeting recap");
+  expect(document.activeElement).toBe(tab("Meeting recap"));
+  fireEvent.click(button("New playbook tab"));
+  fireEvent.click(await screen.findByRole("button", { name: "Close Playbooks tab" }));
+  await expectPlaybookName("Meeting recap");
+  fireEvent.click(button("Close Meeting recap tab"));
+  await screen.findByDisplayValue("Meeting recap (copy)");
+  expect(tabNames()).toEqual(["First", "Meeting recap (copy)"]);
+  fireEvent.click(button("Close First tab"));
+  expect(tabNames()).toEqual(["Meeting recap (copy)"]);
+  expect(screen.getByDisplayValue("Meeting recap (copy)")).toBeTruthy();
+  fireEvent.click(button("Close Meeting recap (copy) tab"));
+  const saved = within(await screen.findByRole("region", { name: "Saved playbooks" }));
+  expect(tabNames()).toEqual([]);
+  expect(await saved.findAllByRole("listitem")).toHaveLength(3);
+  expect(invoke).not.toHaveBeenCalledWith(channels.delete, expect.anything());
+});
+
+it("blocks switching, closing and opening the picker when saving fails", async () => {
+  book = createBook({ title: "One", steps: [] });
+  otherBooks = [{ ...createBook({ title: "Two", steps: [] }), id: "two" }];
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("button", { name: "New playbook tab" }));
+  await choosePlaybook("Two");
+  enter("Playbook name", "Changed");
+  for (const action of [tab("One"), button("Close Changed tab"), button("New playbook tab")]) {
+    const error = "Save conflict " + save.mock.calls.length;
+    save.mockResolvedValueOnce({ success: false, error });
+    fireEvent.click(action);
+    await screen.findByText(error);
+    expect(tabNames()).toEqual(["One", "Changed"]);
+    expect(screen.getByDisplayValue("Changed")).toBeTruthy();
+  }
+  fireEvent.click(button("Discard local changes"));
+  expect(tabNames()).toEqual(["One", "Two"]);
+  fireEvent.click(button("Close Two tab"));
+  await screen.findByDisplayValue("One");
+  expect(tabNames()).toEqual(["One"]);
+});
+
+it("does not reopen a background tab closed while the current tab was saving", async () => {
+  book = createBook({ title: "First", steps: [] });
+  otherBooks = [{ ...createBook({ title: "Second", steps: [] }), id: "second" }];
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("button", { name: "New playbook tab" }));
+  await choosePlaybook("Second");
+  let release!: () => void;
+  save.mockImplementationOnce(input => new Promise(resolve => {
+    release = () => {
+      otherBooks[0] = { ...otherBooks[0], ...input, revision: input.revision + 1 };
+      resolve(ok(otherBooks[0]));
+    };
+  }));
+  enter("Playbook name", "Revised");
+  fireEvent.click(tab("First"));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  fireEvent.click(button("Close First tab"));
+  await act(async () => release());
+  expect(tabNames()).toEqual(["Revised"]);
+  expect(screen.getByDisplayValue("Revised")).toBeTruthy();
+});
+
+it("restores a history link in its own tab across route remounts without opening two editors", async () => {
+  const draft = newPlaybook(playbookTemplates()[0]);
+  const latest = { id: "review", playbookId: book.id, source: "manual" as const,
+    revision: 1, status: "completed" as const, startedAt: 1, finishedAt: 2 };
+  book = { ...book, title: "Current name", latest, history: [latest] };
+  run = { ...latest, pageId: null, attempts: [], snapshot: { ...draft, revision: 1 } };
+  otherBooks = [{ ...createBook(newPlaybook()), id: "another", title: "Another" }];
+  const first = open(PLAYBOOKS_PATH + "/" + book.id + "?history=review");
+  await screen.findByRole("region", { name: "Run history" });
+  expect(tab("Current name").getAttribute("aria-selected")).toBe("true");
+  fireEvent.click(button("New playbook tab"));
+  await choosePlaybook("Another");
+  first.unmount();
+  open();
+  fireEvent.click(await screen.findByRole("tab", { name: "Current name" }));
+  await screen.findByRole("region", { name: "Run history" });
+  expect(screen.getByRole("heading", { name: draft.title })).toBeTruthy();
+  expect(tabNames()).toEqual(["Current name", "Another"]);
+  fireEvent.click(button("Edit playbook"));
+  await screen.findByDisplayValue("Current name");
+  fireEvent.click(tab("Another"));
+  await screen.findByDisplayValue("Another");
+  fireEvent.click(tab("Current name"));
+  await screen.findByDisplayValue("Current name");
+  expect(screen.queryByRole("region", { name: "Run history" })).toBeNull();
+  expect(screen.getAllByRole("region", { name: "Playbook canvas" })).toHaveLength(1);
+});
+
+it("does not call Playbook channels on older backends", async () => {
+  invoke.mockImplementation((channel, args) => channel === CHANNELS.backend.describe
+    ? Promise.resolve(ok({ capabilities: [] })) : read(channel, args));
+  open(PLAYBOOKS_PATH + "/missing");
+  expect(await screen.findByText("Update this backend to use Playbooks.")).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalledWith(channels.getById, expect.anything());
+  expect(button("Back to Mates")).toBeTruthy();
+});
+
+it("returns from a deleted playbook to the library", async () => {
+  open(PLAYBOOKS_PATH + "/missing");
+  expect(await screen.findByText("Playbook not found")).toBeTruthy();
+  fireEvent.click(button("All playbooks"));
+  expect(await screen.findByText("Start with a template")).toBeTruthy();
+});
+
+it.each([
+  { title: "Weekly report", first: "entry", review: true, schedule: "weekly", destination: "atlas" },
+  { title: "Meeting recap", first: "prompt", review: true, schedule: null, destination: "atlas" },
+  { title: "Release notes", first: "entry", review: true, schedule: null, destination: "atlas" },
+  { title: "Daily priorities", first: "entry", review: false, schedule: "weekdays", destination: "notification" },
+])("opens $title as a draft without enabling a schedule or assigning a Mate", async ({ title, first, review, schedule, destination }) => {
+  open();
+  const templates = within(await screen.findByRole("region", { name: "Playbook templates" }));
+  fireEvent.click(templates.getByRole("button", { name: title }));
+  const mate = await screen.findByRole("group", { name: /^Mate ·/ });
+  expect(within(mate).getByLabelText("Assigned Mate")).toBeTruthy();
+  fireEvent.click(mate);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByLabelText("Work in")).toBeNull();
+  expect(book.title).toBe(title);
+  expect(book.steps.map(item => item.kind)).toEqual([first, "mate", ...(review ? ["approval"] : []), "output"]);
+  if (first === "entry") expect(book.steps[0]).toMatchObject({ timing: schedule ? { frequency: schedule } : null });
+  expect(book.steps[1]).toMatchObject({ assistantId: null });
+  expect(book.steps.at(-1)).toMatchObject({ destination });
+  expect(!!screen.queryByRole("button", { name: "Enable schedule" })).toBe(!!schedule);
+  expect(invoke).not.toHaveBeenCalledWith(channels.setSchedule, expect.anything());
+  expect(invoke).not.toHaveBeenCalledWith(channels.runNow, expect.anything());
+});
+
+it("uses left inputs and right outputs and only writes after an edit", async () => {
+  const draft = newPlaybook(playbookTemplates()[0]);
+  book = createBook(draft);
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const entry = await screen.findByRole("group", { name: /^Entry ·/ });
+  const mate = screen.getByRole("group", { name: /^Mate ·/ });
+  const output = screen.getByRole("group", { name: /^Output ·/ });
+  const handles = (node: HTMLElement) => Array.from(node.querySelectorAll("[data-handlepos]"),
+    handle => [handle.classList.contains("source") ? "source" : "target", handle.getAttribute("data-handlepos")]);
+  expect(handles(entry)).toEqual([["source", "right"]]);
+  expect(handles(mate)).toEqual([["target", "left"], ["source", "right"]]);
+  expect(handles(output)).toEqual([["target", "left"]]);
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(tab(draft.title));
+  fireEvent.click(await screen.findByRole("group", { name: /^Mate ·/ }));
+  fireEvent.click(button("Add Approval"));
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(book.steps.map(item => [item.x, item.y])).toEqual([
+    [0, 0], [columnSpacing, 0], [3 * columnSpacing, 0], [2 * columnSpacing, 0],
+  ]);
+});
+
+it("preserves a hand-placed path until Arrange steps is requested", async () => {
+  const draft = newPlaybook(playbookTemplates()[0]);
+  book = createBook({ ...draft, steps: draft.steps.map((step, i) => ({ ...step, x: 45 + 25 * i, y: 180 * i })) });
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const arrange = await screen.findByRole("button", { name: "Arrange steps" });
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(arrange);
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(book.steps).toEqual(draft.steps);
+});
+
+it("keeps a schedule published while moving and arranging cards, including after saving and reopening", async () => {
+  const draft = newPlaybook(playbookTemplates()[0]);
+  book = { ...createBook(draft), scheduledRevision: 1, nextRunAt: 123456 };
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const mate = await screen.findByRole("group", { name: /^Mate ·/ });
+  const expectPublished = () => {
+    expect(screen.getByText("Scheduled")).toBeTruthy();
+    expect(screen.queryByText(/The published playbook is still active/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Update schedule" })).toBeNull();
+  };
+  fireEvent.click(mate);
+  fireEvent.keyDown(mate, { key: "ArrowRight" });
+  expectPublished();
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(book.steps[1].x).toBeGreaterThan(draft.steps[1].x);
+  expect(book.revision).toBeGreaterThan(book.scheduledRevision!);
+  fireEvent.click(tab(draft.title));
+  fireEvent.click(await screen.findByRole("button", { name: "Arrange steps" }));
+  expectPublished();
+  await waitFor(() => expect(book.steps).toEqual(draft.steps), { timeout: 2000 });
+  expectPublished();
+  expect(invoke).not.toHaveBeenCalledWith(channels.setSchedule, expect.anything());
+  enter("Instructions", "New instructions");
+  expect(button("Update schedule")).toBeTruthy();
+  expect(screen.getByText(/The published playbook is still active/)).toBeTruthy();
+});
+
+it("adds blank cards without selecting or linking them and lets users connect them later", async () => {
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  await screen.findByRole("toolbar", { name: "Playbook tools" });
+  for (const name of ["Approval", "Output", "Entry", "Entry", "Prompt", "Mate"]) fireEvent.click(button("Add " + name));
+  expect(screen.getByRole("group", { name: /^Entry 1 · Run manually/ })).toBeTruthy();
+  expect(screen.getByRole("group", { name: /^Entry 2 · Run manually/ })).toBeTruthy();
+  const promptCard = screen.getByRole("group", { name: /^Prompt ·/ });
+  expect(promptCard.querySelectorAll("[data-handlepos]")).toHaveLength(1);
+  expect(promptCard.querySelector('.source[data-handlepos="right"]')).toBeTruthy();
+  fireEvent.click(button("Expand Entry 2 step"));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByLabelText("Next step").textContent).toContain("No connection");
+  fireEvent.click(dialog.getByLabelText("Next step"));
+  expect(screen.queryByRole("option", { name: /^Prompt/ })).toBeNull();
+  fireEvent.click(screen.getByRole("option", { name: /^Mate/ }));
+  fireEvent.click(dialog.getByRole("button", { name: "Close step settings" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  fireEvent.click(button("Add Output"));
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  const [approval, output, first, second, prompt, mate, extra] = book.steps;
+  expect(approval).toMatchObject({ kind: "approval", question: "", nextId: null });
+  expect(first).toMatchObject({ kind: "entry", timing: null, nextId: null });
+  expect(second).toMatchObject({ kind: "entry", timing: null, nextId: mate.id });
+  expect(prompt).toMatchObject({ kind: "prompt", text: "", nextId: null });
+  expect(mate).toMatchObject({ kind: "mate", instructions: "", assistantId: null, nextId: null });
+  for (const step of [output, extra]) expect(step).toMatchObject({ kind: "output", title: "", nextId: null });
+});
+
+it("clears the insertion point on a blank canvas click and preserves the original chain", async () => {
+  const original = newPlaybook(playbookTemplates()[0]);
+  book = createBook(original);
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("group", { name: /^Mate ·/ }));
+  const canvas = screen.getByRole("region", { name: "Playbook canvas" });
+  fireEvent.click(canvas.querySelector(".react-flow__pane")!);
+  fireEvent.click(button("Add Prompt"));
+  fireEvent.click(button("Add Mate"));
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(book.steps.slice(0, 3)).toEqual(original.steps);
+  expect(book.steps.slice(3)).toMatchObject([
+    { kind: "prompt", text: "", nextId: null },
+    { kind: "mate", instructions: "", assistantId: null, nextId: null },
+  ]);
+});
+
+it("runs the only Entry directly even with multiple Prompts feeding the same Mate", async () => {
+  book = createBook(newPlaybook(playbookTemplates()[0]));
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("group", { name: /^Entry ·/ }));
+  fireEvent.click(button("Add Prompt"));
+  enter("Prompt text", "Check last week");
+  fireEvent.click(button("Add Prompt"));
+  fireEvent.change(screen.getAllByLabelText("Prompt text")[1], { target: { value: "Cite sources" } });
+  fireEvent.click(button("Run"));
+  expect(screen.queryByRole("menu", { name: "Run from" })).toBeNull();
+  await screen.findByRole("alert");
+  const [entry, mate, , prompt, other] = book.steps;
+  expect(entry.nextId).toBe(mate.id);
+  expect(prompt.nextId).toBe(mate.id);
+  expect(other.nextId).toBe(mate.id);
+  expect(invoke).toHaveBeenCalledWith(channels.runNow, [expect.objectContaining({ entryId: entry.id })]);
+});
+
+it("offers a starting Mate alongside an Entry without offering prompts or downstream Mates", async () => {
+  const draft = newPlaybook(playbookTemplates()[2]);
+  const first = draft.steps[1];
+  if (first.kind !== "mate") throw new Error("Expected a Mate");
+  first.instructions = "";
+  const extra = newPlaybook(playbookTemplates()[0]);
+  book = createBook({ ...draft, steps: [...draft.steps, ...extra.steps] });
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("button", { name: "Run" }));
+  const menu = within(screen.getByRole("menu", { name: "Run from" }));
+  expect(menu.getAllByRole("menuitem")).toHaveLength(2);
+  expect(menu.getByRole("menuitem", { name: /^Entry ·/ })).toBeTruthy();
+  expect(menu.queryByRole("menuitem", { name: /^Prompt ·/ })).toBeNull();
+  fireEvent.click(menu.getByRole("menuitem", { name: /^Mate · Compare three approaches/ }));
+  await screen.findByRole("alert");
+  expect(invoke).toHaveBeenCalledWith(channels.runNow, [expect.objectContaining({ entryId: draft.steps[1].id })]);
+});
+
+it("keeps a Prompt-only draft idle and limits its target picker to Mate cards", async () => {
+  const draft = newPlaybook(playbookTemplates()[3]);
+  book = createBook({ ...draft, steps: [{ ...draft.steps[0], nextId: null }, ...draft.steps.slice(2)] });
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const runButton = await screen.findByRole("button", { name: "Run" });
+  expect(runButton.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(button("Add Mate"));
+  fireEvent.click(button("Expand Prompt step"));
+  fireEvent.click(screen.getByLabelText("Target Mate"));
+  expect(screen.getByRole("option", { name: /^Mate/ })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: /Approval|Output/ })).toBeNull();
+  expect(invoke).not.toHaveBeenCalledWith(channels.runNow, expect.anything());
+});
+
+it("offers a choice of Entries before running and sends the chosen id with the saved revision", async () => {
+  book = createBook(newPlaybook(playbookTemplates()[0]));
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("group", { name: /^Entry ·/ }));
+  fireEvent.click(button("Add Entry"));
+  fireEvent.click(button("Run"));
+  const menu = within(screen.getByRole("menu", { name: "Run from" }));
+  expect(menu.getAllByRole("menuitem")).toHaveLength(2);
+  expect(invoke).not.toHaveBeenCalledWith(channels.runNow, expect.anything());
+  fireEvent.click(menu.getByRole("menuitem", { name: /^Entry 2 · Run manually/ }));
+  await screen.findByRole("alert");
+  expect(invoke).toHaveBeenCalledWith(channels.runNow, [expect.objectContaining({
+    id: book.id, revision: 2, entryId: book.steps.at(-1)!.id,
+  })]);
+  expect(book.steps[0].nextId).toEqual(book.steps.at(-1)!.nextId);
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
+it("adds steps from the bottom toolbar and keeps the selection as the insertion point", async () => {
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const tools = within(await screen.findByRole("toolbar", { name: "Playbook tools" }));
+  const add = (name: string) => tools.getByRole("button", { name: "Add " + name });
+  expect(add("Output").hasAttribute("disabled")).toBe(false);
+  expect(add("Approval").hasAttribute("disabled")).toBe(false);
+  fireEvent.click(add("Prompt"));
+  enter("Prompt text", "Check our latest release");
+  fireEvent.click(screen.getByRole("group", { name: /^Prompt ·/ }));
+  fireEvent.click(add("Mate"));
+  expect(add("Output").hasAttribute("disabled")).toBe(false);
+  fireEvent.click(add("Output"));
+  expect(screen.getByLabelText("Assigned Mate")).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByLabelText("Next step")).toBeNull();
+  expect(screen.getByRole("toolbar", { name: "Canvas view" })).toBeTruthy();
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  const [prompt, mate, output] = book.steps;
+  expect(prompt).toMatchObject({ kind: "prompt", text: "Check our latest release", nextId: mate.id });
+  expect(mate).toMatchObject({ kind: "mate", nextId: output.id });
+  expect(output).toMatchObject({ kind: "output", nextId: null });
+  expect([prompt, mate, output].map(step => [step.x, step.y])).toEqual([[0, 0], [columnSpacing, 0], [2 * columnSpacing, 0]]);
+});
+
+it("shows project branches in Work in and saves the chosen workspace", async () => {
+  book = createBook(newPlaybook(playbookTemplates()[0]));
+  invoke.mockImplementation(async (channel, args) => {
+    if (channel === CHANNELS.projects.list) return ok([{ id: "site", name: "website", accountId: "local" }]);
+    if (channel === CHANNELS.workspace.list) return ok([
+      { id: "main", accountId: "local", projectId: "site", name: "website", rootPath: "/site" },
+      { id: "preview", accountId: "local", projectId: "site", name: "website", rootPath: "/worktrees/preview" },
+      { id: "outside", accountId: "other", name: "Other account" },
+    ]);
+    if (channel === CHANNELS.workspace.listGitStates) return ok([
+      { workspaceId: "main", branch: "main" }, { workspaceId: "preview", branch: "feat/preview" },
+    ]);
+    return read(channel, args);
+  });
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("button", { name: "Expand Mate step" }));
+  const field = await screen.findByLabelText("Work in");
+  expect(field.textContent).toBe("Work (no workspace)");
+  fireEvent.click(field);
+  const preview = await screen.findByRole("option", { name: "website feat/preview" });
+  expect(screen.getByRole("option", { name: "website main" })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: "Other account" })).toBeNull();
+  expect(screen.queryByRole("searchbox")).toBeNull();
+  expect(preview.textContent).not.toContain("/worktrees/preview");
+  fireEvent.click(preview);
+  expect(field.textContent).toBe("website feat/preview");
+  fireEvent.click(button("Close step settings"));
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(book.steps[1]).toMatchObject({ workspaceId: "preview" });
+});
+
+it("shows searchable catalogue model names next to Mates on the canvas and in the expanded picker", async () => {
+  book = createBook(newPlaybook(playbookTemplates()[0]));
+  invoke.mockImplementation(async (channel, args) => {
+    if (channel === CHANNELS.assistants.overview) return ok({ assistants: [
+      { id: "researcher", name: "Researcher", providerId: "claude_code", model: "sonnet" },
+      { id: "news", name: "News", providerId: "codex", model: "gpt-6.1-terra" },
+    ], welcomes: [] });
+    if (channel === CHANNELS.providers.getModels) return ok(args?.[0] === "claude_code"
+      ? [{ id: "sonnet", displayName: "Claude Sonnet", description: "Claude Sonnet 5 · Best for everyday work" }]
+      : [{ id: "gpt-6.1-terra", displayName: "gpt-6.1-terra" }]);
+    return read(channel, args);
+  });
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const picker = await screen.findByLabelText("Assigned Mate");
+  fireEvent.click(picker);
+  const researcher = "Researcher (Claude Sonnet 5)";
+  const news = "News (GPT 6.1 Terra)";
+  fireEvent.click(await screen.findByRole("option", { name: researcher }));
+  expect(picker.textContent).toBe(researcher);
+
+  fireEvent.click(button("Expand Mate step"));
+  const dialog = within(await screen.findByRole("dialog", { name: "Mate" }));
+  const expanded = dialog.getByLabelText("Assigned Mate");
+  expect(expanded.textContent).toBe(researcher);
+  expect(dialog.queryByText("sonnet")).toBeNull();
+  fireEvent.click(expanded);
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "6.1 terra" } });
+  expect(screen.queryByRole("option", { name: researcher })).toBeNull();
+  fireEvent.click(screen.getByRole("option", { name: news }));
+  expect(expanded.textContent).toBe(news);
+  fireEvent.click(dialog.getByLabelText("Close step settings"));
+  expect(picker.textContent).toBe(news);
+});
+
+it("shows an Entry summary, edits its calendar on expand and keeps other cards editable inline", async () => {
+  const draft = newPlaybook(playbookTemplates()[1]);
+  book = createBook(draft);
+  invoke.mockImplementation((channel, args) => channel === CHANNELS.assistants.overview
+    ? Promise.resolve(ok({ assistants: [
+      { id: "news", name: "News", model: "Writer" }, { id: "old", name: "Archived", isArchived: true },
+    ], welcomes: [] })) : read(channel, args));
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const entry = within(await screen.findByRole("group", { name: /^Entry ·/ }));
+  const mate = within(screen.getByRole("group", { name: /^Mate ·/ }));
+  const approval = within(screen.getByRole("group", { name: /^Approval ·/ }));
+  const output = within(screen.getByRole("group", { name: /^Output ·/ }));
+  expect(entry.queryByRole("switch")).toBeNull();
+  expect(entry.queryByLabelText("Time")).toBeNull();
+  expect(entry.getByText("Fri 5:00 PM")).toBeTruthy();
+  expect(entry.getByText("Draft schedule")).toBeTruthy();
+  fireEvent.click(entry.getByLabelText("Expand Entry step"));
+  const dialog = within(await screen.findByRole("dialog", { name: "Entry" }));
+  expect(dialog.getByRole("radio", { name: "Scheduled" }).getAttribute("aria-checked")).toBe("true");
+  enter("Start date", "21.12.2032");
+  pick(dialog.getByLabelText("Repeat interval"), "2");
+  fireEvent.click(dialog.getByRole("button", { name: "Tuesday" }));
+  pick(dialog.getByLabelText("Time"), "9:15 AM");
+  fireEvent.click(dialog.getByLabelText("Close step settings"));
+  expect(entry.getByText("Every 2 weeks on Tue, Fri at 9:15 AM")).toBeTruthy();
+  expect(entry.getByText(/From 21.12.2032/)).toBeTruthy();
+  fireEvent.click(mate.getByLabelText("Assigned Mate"));
+  expect(screen.queryByRole("option", { name: /Archived/ })).toBeNull();
+  fireEvent.click(screen.getByRole("option", { name: /News/ }));
+  fireEvent.change(mate.getByLabelText("Instructions"), { target: { value: "Summarize the news" } });
+  fireEvent.change(approval.getByLabelText("Approval question"), { target: { value: "Send to me?" } });
+  pick(output.getByLabelText("Destination"), "In-app notification");
+  fireEvent.change(output.getByLabelText("Output title"), { target: { value: "My weekly brief" } });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByLabelText("Work in")).toBeNull();
+  expect(invoke).not.toHaveBeenCalledWith(CHANNELS.workspace.list, expect.anything());
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  const first = draft.steps[0];
+  if (first.kind !== "entry") throw new Error("Expected a schedule");
+  expect(book.steps).toEqual([
+    { ...first, timing: { ...first.timing, dayOfWeek: 5, hour: 9, minute: 15,
+      schedule: { startDate: "2032-12-21", interval: 2, daysOfWeek: [5, 2] } } },
+    { ...draft.steps[1], assistantId: "news", instructions: "Summarize the news" },
+    { ...draft.steps[2], question: "Send to me?" },
+    { ...draft.steps[3], destination: "notification", title: "My weekly brief" },
+  ]);
+  expect(invoke).not.toHaveBeenCalledWith(channels.setSchedule, expect.anything());
+  expect(invoke).not.toHaveBeenCalledWith(channels.runNow, expect.anything());
+});
+
+it("expands only the chosen card and keeps inline and detailed changes in the same draft", async () => {
+  const draft = newPlaybook(playbookTemplates()[2]);
+  book = createBook(draft);
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const prompt = await screen.findByRole("group", { name: /^Prompt ·/ });
+  const [researcher, reviewer] = screen.getAllByRole("group", { name: /^Mate ·/ });
+  fireEvent.click(prompt);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const inline = within(reviewer).getByLabelText("Instructions");
+  fireEvent.change(inline, { target: { value: "Check all citations" } });
+  const opener = within(reviewer).getByRole("button", { name: "Expand Mate step" });
+  fireEvent.click(opener);
+  const dialog = await screen.findByRole("dialog", { name: "Mate" });
+  expect(dialog.closest(".playbook-board")).toBeNull();
+  expect(dialog.getAttribute("aria-modal")).toBe("true");
+  expect(inline.closest("[inert]")).toBeTruthy();
+  const fields = within(dialog);
+  expect(fields.getByLabelText("Work in")).toBeTruthy();
+  expect(fields.getByLabelText("Next step").textContent).toContain("Output");
+  const detail = fields.getByDisplayValue("Check all citations");
+  fireEvent.change(detail, { target: { value: "Check all citations and links" } });
+  fireEvent.keyDown(detail, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(inline.closest("[inert]")).toBeNull();
+  expect(within(reviewer).getByDisplayValue("Check all citations and links")).toBe(inline);
+  expect(within(researcher).queryByDisplayValue("Check all citations and links")).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(book.steps[1]).toEqual(draft.steps[1]);
+  expect(book.steps[2]).toEqual({ ...draft.steps[2], instructions: "Check all citations and links" });
+});
+
+it.each([false, true])("pairs expansion and collapse with the selected card, reduced motion %s", async reduced => {
+  vi.stubGlobal("matchMedia", () => ({ matches: reduced, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  const transition = vi.fn((update: () => void) => ({ finished: Promise.resolve().then(update), skipTransition: vi.fn() }));
+  const original = Object.getOwnPropertyDescriptor(document, "startViewTransition");
+  Object.defineProperty(document, "startViewTransition", { configurable: true, value: transition });
+  try {
+    book = createBook(newPlaybook(playbookTemplates()[3]));
+    open(PLAYBOOKS_PATH + "/" + book.id);
+    const card = await screen.findByRole("group", { name: /^Approval ·/ });
+    const expand = within(card).getByRole("button", { name: "Expand Approval step" });
+    await act(async () => { fireEvent.click(expand); });
+    const dialog = screen.getByRole("dialog", { name: "Approval" });
+    expect(dialog.style.viewTransitionName).toBe("playbook-step");
+    expect(card.classList.contains("selected")).toBe(true);
+    expect(transition).toHaveBeenCalledTimes(reduced ? 0 : 1);
+    await act(async () => { fireEvent.click(within(dialog).getByLabelText("Close step settings")); });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(transition).toHaveBeenCalledTimes(reduced ? 0 : 2);
+    expect(card.classList.contains("selected")).toBe(true);
+    expect(save).not.toHaveBeenCalled();
+  } finally {
+    if (original) Object.defineProperty(document, "startViewTransition", original);
+    else Reflect.deleteProperty(document, "startViewTransition");
+  }
+});
+
+it("switches between Manual and Scheduled in the Entry without publishing the draft", async () => {
+  book = createBook(newPlaybook(playbookTemplates()[4]));
+  const original = book.steps[0];
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const entry = within(await screen.findByRole("group", { name: /^Entry ·/ }));
+  expect(entry.queryByRole("switch")).toBeNull();
+  expect(entry.queryByLabelText("Time")).toBeNull();
+  fireEvent.click(button("Expand Entry step"));
+  const dialog = within(await screen.findByRole("dialog", { name: "Entry" }));
+  expect(dialog.getByRole("radio", { name: "Manual", checked: true })).toBeTruthy();
+  expect(dialog.queryByLabelText("Start date")).toBeNull();
+  expect(dialog.queryByRole("switch")).toBeNull();
+  fireEvent.click(dialog.getByRole("radio", { name: "Scheduled" }));
+  expect(dialog.getByLabelText("Start date")).toBeTruthy();
+  expect(dialog.queryByText(/^Time zone/)).toBeNull();
+  expect(dialog.queryByRole("button", { name: /^(Set|Clear) schedule$/ })).toBeNull();
+  pick(dialog.getByLabelText("Repeat unit"), "month");
+  enter("Start date", "31.01.2033");
+  enter("Start date", "30.02.2033");
+  expect(dialog.getByRole("alert").textContent).toContain("start date");
+  fireEvent.click(dialog.getByLabelText("Close step settings"));
+  expect(entry.getByText("Monthly on day 31 at 8:00 AM")).toBeTruthy();
+  expect(button("Enable schedule")).toBeTruthy();
+  fireEvent.click(button("Expand Entry step"));
+  expect(await screen.findByDisplayValue("31.01.2033")).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "Manual" }));
+  expect(screen.queryByLabelText("Start date")).toBeNull();
+  fireEvent.click(button("Close step settings"));
+  expect(entry.getByText("Run manually")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Enable schedule" })).toBeNull();
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(book.steps[0]).toEqual(original);
+  expect(invoke).not.toHaveBeenCalledWith(channels.setSchedule, expect.anything());
+});
+
+it("keeps the published schedule active until paused and still lets the manual Entry run", async () => {
+  book = { ...createBook(newPlaybook(playbookTemplates()[0])), scheduledRevision: 1 };
+  invoke.mockImplementation(async (channel, args) => {
+    if (channel !== channels.setSchedule) return read(channel, args);
+    book = { ...book, revision: book.revision + 1, scheduledRevision: null };
+    return ok(book);
+  });
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("button", { name: "Expand Entry step" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Manual" }));
+  expect(screen.getByText(/The published version stays active/)).toBeTruthy();
+  fireEvent.click(button("Close step settings"));
+  expect(invoke).not.toHaveBeenCalledWith(channels.setSchedule, expect.anything());
+  fireEvent.click(button("Pause schedule"));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Pause schedule" })).toBeNull());
+  expect(invoke).toHaveBeenCalledWith(channels.setSchedule, [{ id: book.id, revision: 2, enabled: false }]);
+  expect(book.steps[0]).toMatchObject({ kind: "entry", timing: null });
+  expect(screen.queryByRole("button", { name: "Enable schedule" })).toBeNull();
+  fireEvent.click(button("Run"));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith(channels.runNow, [expect.objectContaining({ id: book.id, revision: 3 })]));
+});
+
+it("keeps webhook credentials off the canvas and out of drafts and only tests via the relay", async () => {
+  book = createBook(newPlaybook(playbookTemplates()[0]));
+  const target = { playbookId: book.id, entryId: book.steps[0].id };
+  const webhook = { registered: true, url: "https://hooks.example.test/hooks/pulse/demo", secret: "test-only-secret" };
+  let registered = false;
+  invoke.mockImplementation(async (channel, args) => {
+    if (channel === channels.configureWebhook || channel === channels.webhookSettings) {
+      expect(book.steps[0]).toMatchObject({ webhook: true });
+      if (channel === channels.configureWebhook) registered = !!args?.[1];
+      return ok({ available: true, webhook: registered ? webhook : null, lastDelivery: null, canSendTest: registered });
+    }
+    if (channel === channels.sendWebhookTest) return ok({ deliveryId: "delivery" });
+    return read(channel, args);
+  });
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("button", { name: "Expand Entry step" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Webhook" }));
+  expect(screen.queryByLabelText("Start date")).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "Add webhook" }, { timeout: 2500 }));
+  expect(await screen.findByDisplayValue(webhook.url)).toBeTruthy();
+  expect(screen.getByLabelText("Webhook secret").getAttribute("type")).toBe("password");
+  expect(invoke).toHaveBeenCalledWith(channels.configureWebhook, [target, true]);
+  fireEvent.click(button("Send test event"));
+  await screen.findByText("Test event accepted by the relay.");
+  expect(invoke).toHaveBeenCalledWith(channels.sendWebhookTest, [target]);
+  fireEvent.click(button("Done"));
+  expect(screen.queryByLabelText("Webhook URL")).toBeNull();
+  expect(screen.queryByLabelText("Webhook secret")).toBeNull();
+  expect(screen.getByRole("group", { name: "Entry · Webhook" })).toBeTruthy();
+  expect(button("Enable webhook")).toBeTruthy();
+  expect(book.steps[0]).not.toHaveProperty("timing");
+  expect(JSON.stringify(store.getState())).not.toContain(webhook.secret);
+  expect(JSON.stringify(save.mock.calls)).not.toContain(webhook.secret);
+  expect(invoke).not.toHaveBeenCalledWith(channels.setSchedule, expect.anything());
+  expect(invoke).not.toHaveBeenCalledWith(channels.runNow, expect.anything());
+});
+
+it.each(["Manual", "Scheduled"])("confirms replacing a live webhook with %s and keeps the published version separate", async mode => {
+  const draft = newPlaybook(playbookTemplates()[0]);
+  const { id, nextId, x, y } = draft.steps[0];
+  draft.steps[0] = { id, nextId, x, y, kind: "entry", webhook: true };
+  book = { ...createBook(draft), scheduledRevision: 1, webhookEntryIds: [id], liveWebhookEntryIds: [id] };
+  invoke.mockImplementation(async (channel, args) => channel === channels.webhookSettings
+    ? ok({ available: true, webhook: { registered: true, url: "https://hooks.example.test/demo", secret: "secret" } })
+    : read(channel, args));
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  expect(await screen.findByText("Listening for events")).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalledWith(channels.webhookSettings, expect.anything());
+  fireEvent.click(button("Expand Entry step"));
+  expect(await screen.findByLabelText("Webhook URL")).toBeTruthy();
+  expect(screen.queryByLabelText("Remove webhook")).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: mode }));
+  expect(screen.getByText(/The current URL stays active/)).toBeTruthy();
+  fireEvent.click(button("Cancel"));
+  expect(await screen.findByLabelText("Webhook URL")).toBeTruthy();
+  expect(screen.getByRole("radio", { name: "Webhook", checked: true })).toBeTruthy();
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("radio", { name: mode }));
+  fireEvent.click(button("Replace webhook"));
+  expect(screen.getByRole("radio", { name: mode, checked: true })).toBeTruthy();
+  expect(!!screen.queryByLabelText("Start date")).toBe(mode === "Scheduled");
+  fireEvent.click(button("Close step settings"));
+  expect(!!screen.queryByRole("button", { name: "Update schedule" })).toBe(mode === "Scheduled");
+  expect(button("Pause triggers")).toBeTruthy();
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(book.steps[0]).toMatchObject({ id, nextId, x, y, timing: mode === "Scheduled" ? { frequency: "daily" } : null });
+  expect(book.steps[0]).not.toHaveProperty("webhook");
+  expect(invoke).not.toHaveBeenCalledWith(channels.configureWebhook, expect.anything());
+  expect(invoke).not.toHaveBeenCalledWith(channels.setSchedule, expect.anything());
+});
+
+it("tests a Prompt in one click without asking for a previous result", async () => {
+  book = createBook(newPlaybook(playbookTemplates()[3]));
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("button", { name: "Expand Prompt step" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Prompt" }));
+  fireEvent.change(dialog.getByLabelText("Prompt text"), { target: { value: "New notes" } });
+  fireEvent.click(button("Test step"));
+  const log = within(await screen.findByRole("region", { name: "Run history" }));
+  expect(log.getByText("New notes")).toBeTruthy();
+  expect(log.queryByText("Input")).toBeNull();
+  expect(log.getByRole("status").textContent).toBe("Completed");
+  expect(log.queryByText(/Version \d+/)).toBeNull();
+  fireEvent.click(log.getByLabelText("Choose run"));
+  const option = screen.getByRole("option", { name: /Step test/ });
+  expect(option.textContent).toContain("Completed");
+  expect(option.textContent).not.toContain("Version");
+  expect(invoke).toHaveBeenCalledWith(channels.runNow, [expect.objectContaining({
+    revision: 2, test: { stepId: book.steps[0].id, input: "" },
+  })]);
+});
+
+it("shows a failed pre-test save in the dialog and retries the same draft", async () => {
+  book = createBook(newPlaybook(playbookTemplates()[3]));
+  save.mockResolvedValueOnce({ success: false, error: "Could not save this change" });
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("button", { name: "Expand Prompt step" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Prompt" }));
+  fireEvent.change(dialog.getByLabelText("Prompt text"), { target: { value: "Keep this text" } });
+  fireEvent.click(dialog.getByText("Test step"));
+  expect(dialog.queryByLabelText("Sample input")).toBeNull();
+  expect((await dialog.findByRole("alert")).textContent).toContain("Could not save this change");
+  expect(invoke).not.toHaveBeenCalledWith(channels.runNow, expect.anything());
+  fireEvent.click(dialog.getByText("Retry save"));
+  await waitFor(() => expect(dialog.queryByRole("alert")).toBeNull());
+  expect(book.steps[0]).toMatchObject({ text: "Keep this text" });
+  fireEvent.click(dialog.getByLabelText("Close step settings"));
+  expect(screen.getByDisplayValue("Keep this text")).toBeTruthy();
+});
+
+it("removes an expanded step and reconnects the adjacent cards", async () => {
+  book = createBook(newPlaybook(playbookTemplates()[1]));
+  const [entry, mate, , output] = book.steps;
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("button", { name: "Expand Approval step" }));
+  fireEvent.click(button("Remove step"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByLabelText("Approval question")).toBeNull();
+  fireEvent.click(screen.getByRole("group", { name: /^Mate ·/ }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(book.steps).toEqual([entry, { ...mate, nextId: output.id }, output]);
+});
+
+it("switches between select and pan without intercepting text edits", async () => {
+  book = createBook(newPlaybook(playbookTemplates()[0]));
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const canvas = await screen.findByRole("region", { name: "Playbook canvas" });
+  const mate = screen.getByRole("group", { name: /^Mate ·/ });
+  fireEvent.keyDown(canvas, { key: "h" });
+  expect(button("Pan").getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(mate);
+  expect(screen.getByLabelText("Instructions").closest("[inert]")).toBeTruthy();
+  fireEvent.keyDown(canvas, { key: "v" });
+  expect(button("Select").getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(mate);
+  const input = screen.getByLabelText("Instructions");
+  expect(input.closest("[inert]")).toBeNull();
+  expect(input.closest(".nodrag.nopan.nowheel")).toBeTruthy();
+  fireEvent.keyDown(input, { key: "h" });
+  fireEvent.keyDown(input, { key: "Backspace" });
+  fireEvent.keyDown(input, { key: "Delete" });
+  fireEvent.keyDown(input, { key: "ArrowRight" });
+  expect(button("Pan").getAttribute("aria-pressed")).toBe("false");
+  expect(screen.getByLabelText("Instructions")).toBe(input);
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(document.activeElement).toBe(mate);
+  expect(screen.getByLabelText("Instructions")).toBe(input);
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("keeps the title and run controls on the canvas and shows tabs without a back button", async () => {
+  const draft = newPlaybook(playbookTemplates()[0]);
+  const latest = { id: "last", playbookId: "weekly", revision: 1, source: "manual" as const,
+    status: "completed" as const, startedAt: 1, finishedAt: 2 };
+  book = { ...createBook(draft), latest, history: [latest] };
+  run = { ...latest, pageId: null, attempts: [], snapshot: { ...draft, revision: 1 } };
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const name = await screen.findByLabelText("Playbook name");
+  const canvas = screen.getByRole("region", { name: "Playbook canvas" });
+  expect(canvas.contains(name)).toBe(true);
+  expect(canvas.contains(button("Playbook actions"))).toBe(true);
+  const controls = within(canvas).getByRole("group", { name: "Run controls" });
+  for (const action of ["Enable schedule", "History", "Run"]) {
+    expect(controls.contains(button(action))).toBe(true);
+  }
+  expect(button("New playbook tab").closest("[data-shell-header]")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "All playbooks" })).toBeNull();
+  expect(document.querySelector("[data-assistant-header-track]")).toBeNull();
+  expect(screen.queryByText("Saved")).toBeNull();
+  expect(screen.queryByText(/Last (test|run)/)).toBeNull();
+  fireEvent.click(button("History"));
+  await screen.findByRole("region", { name: "Run history" });
+  const snapshot = screen.getByRole("region", { name: "Playbook canvas" });
+  expect(within(snapshot).getByRole("heading", { name: draft.title })).toBeTruthy();
+  expect(within(snapshot).getByRole("group", { name: "Run controls" }).contains(button("Edit playbook"))).toBe(true);
+  expect(screen.queryByRole("button", { name: "Run" })).toBeNull();
+  expect(screen.queryByLabelText("Playbook name")).toBeNull();
+  fireEvent.click(button("Edit playbook"));
+  await expectPlaybookName(draft.title);
+  expect(screen.getAllByRole("region", { name: "Playbook canvas" })).toHaveLength(1);
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(screen.queryByRole("button", { name: "Back to canvas" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Playbook actions" })).toBeNull();
+});
+
+it("renames inline and lets Escape cancel the name without dismissing the selected card", async () => {
+  book = createBook(newPlaybook(playbookTemplates()[0]));
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("group", { name: /^Mate ·/ }));
+  fireEvent.click(menuItem("Rename"));
+  const title = screen.getByLabelText("Playbook name") as HTMLInputElement;
+  expect(document.activeElement).toBe(title);
+  expect([title.selectionStart, title.selectionEnd]).toEqual([0, book.title.length]);
+  enter("Playbook name", "Cancel this");
+  fireEvent.keyDown(title, { key: "Escape" });
+  expect(title.value).toBe(book.title);
+  expect(screen.getByLabelText("Instructions")).toBeTruthy();
+  fireEvent.click(menuItem("Rename"));
+  enter("Playbook name", "New brief");
+  fireEvent.keyDown(title, { key: "Enter" });
+  fireEvent.click(menuItem("All playbooks"));
+  const saved = await screen.findByRole("region", { name: "Saved playbooks" });
+  expect(await within(saved).findByText("New brief")).toBeTruthy();
+});
+
+it("duplicates the latest edit as a new draft without publishing its schedule", async () => {
+  book = { ...createBook(newPlaybook(playbookTemplates()[0])), scheduledRevision: 1, nextRunAt: 123456 };
+  const original = book;
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("group", { name: /^Mate ·/ }));
+  enter("Instructions", "Latest draft");
+  fireEvent.click(menuItem("Duplicate"));
+  await screen.findByDisplayValue("Morning brief (copy)");
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(book.id).not.toBe(original.id);
+  const [entry, mate, output] = book.steps;
+  expect(entry).toMatchObject({ nextId: mate.id, timing: { frequency: "daily" } });
+  expect(mate).toMatchObject({ instructions: "Latest draft", nextId: output.id });
+  expect(invoke).toHaveBeenCalledWith(channels.create, [{ title: book.title, steps: book.steps }]);
+  expect(invoke).not.toHaveBeenCalledWith(channels.setSchedule, expect.anything());
+  expect(button("Enable schedule")).toBeTruthy();
+});
+
+it("keeps the draft open when saving before Duplicate fails", async () => {
+  save.mockResolvedValueOnce({ success: false, error: "Changed in another window" });
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  await screen.findByLabelText("Playbook name");
+  enter("Playbook name", "Keep this edit");
+  fireEvent.click(menuItem("Duplicate"));
+  await screen.findByText("Changed in another window");
+  expect(screen.getByDisplayValue("Keep this edit")).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalledWith(channels.create, expect.anything());
+  fireEvent.click(button("Discard local changes"));
+});
+
+it("toggles the grid locally and starts a blank playbook from the menu", async () => {
+  book = createBook(newPlaybook(playbookTemplates()[1]));
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const trigger = await screen.findByRole("button", { name: "Playbook actions" });
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  const grid = screen.getByRole("menuitemcheckbox", { name: "Show grid" });
+  expect(grid.getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(grid);
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  expect(document.querySelector(".react-flow__background")).toBeNull();
+  fireEvent.click(menuItem("New playbook"));
+  await screen.findByDisplayValue("Untitled playbook");
+  expect(book.steps).toHaveLength(0);
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("asks before removing a playbook and preserves it on cancel", async () => {
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  await screen.findByLabelText("Playbook name");
+  fireEvent.click(menuItem("Remove"));
+  const dialog = within(await screen.findByRole("dialog", {
+    name: "Remove playbook?",
+    description: `This removes “${book.title}”, its triggers and run history. Mate chats and Atlas pages will stay available.`,
+  }));
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  expect(invoke).not.toHaveBeenCalledWith(channels.delete, expect.anything());
+  fireEvent.click(menuItem("Remove"));
+  fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+  await screen.findByText("Your playbooks");
+  expect(tabNames()).toEqual([]);
+  expect(invoke).toHaveBeenCalledWith(channels.delete, [{ id: "weekly", revision: 1 }]);
+});
+
+it("disables removal during a run and copies a historical version independently of the live draft", async () => {
+  const original = newPlaybook(playbookTemplates()[1]);
+  const latest = { id: "in-progress", playbookId: book.id, revision: 1, source: "manual" as const,
+    status: "running" as const, startedAt: 1, finishedAt: null };
+  book = { ...book, revision: 2, title: "Updated draft", latest, history: [latest] };
+  run = { ...latest, snapshot: { ...original, revision: 1 }, attempts: [], pageId: null };
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const trigger = await screen.findByRole("button", { name: "Playbook actions" });
+  const remove = menuItem("Remove");
+  expect(remove.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(remove);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(trigger);
+  fireEvent.click(button("History"));
+  await screen.findByRole("region", { name: "Run history" });
+  const duplicate = menuItem("Duplicate version");
+  expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "Remove" })).toBeNull();
+  fireEvent.click(duplicate);
+  await screen.findByDisplayValue("Weekly report (copy)");
+  expect(book.steps.map(step => step.kind)).toEqual(original.steps.map(step => step.kind));
+  expect(book.history).toEqual([]);
+  expect(invoke).not.toHaveBeenCalledWith(channels.delete, expect.anything());
+});
+
+it("saves a just-edited step before running and keeps the draft visible on validation errors", async () => {
+  open();
+  fireEvent.click(await screen.findByText("New playbook"));
+  fireEvent.click(await screen.findByRole("button", { name: "Add Prompt" }));
+  enter("Prompt text", "Updated prompt");
+  fireEvent.click(screen.getByRole("group", { name: /^Prompt ·/ }));
+  fireEvent.click(button("Add Mate"));
+  fireEvent.click(button("Add Approval"));
+  enter("Playbook name", "Release summary");
+  fireEvent.click(button("Run"));
+  expect((await screen.findByRole("alert")).textContent).toContain("Finish the playbook");
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({
+    revision: 1, title: "Release summary", steps: [expect.objectContaining({ text: "Updated prompt" }),
+      expect.objectContaining({ kind: "mate" }), expect.objectContaining({ kind: "approval" })],
+  }));
+  expect(invoke).toHaveBeenCalledWith(channels.runNow, [expect.objectContaining({ revision: 2, id: book.id })]);
+  expect(screen.getByDisplayValue("Updated prompt")).toBeTruthy();
+});
+
+it("serializes saves during editing and flushes the last change before leaving", async () => {
+  let release!: () => void;
+  save.mockImplementationOnce(input => new Promise(resolve => {
+    release = () => {
+      book = { ...book, ...input, revision: input.revision + 1 };
+      resolve(ok(book));
+    };
+  }));
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  await screen.findByLabelText("Playbook name");
+  enter("Playbook name", "First edit");
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  enter("Playbook name", "Final edit");
+  fireEvent.click(button("New playbook tab"));
+  expect(save).toHaveBeenCalledTimes(1);
+  await act(async () => release());
+  expect(await screen.findByText("Your playbooks")).toBeTruthy();
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Final edit", revision: 2 }));
+  expect(await within(screen.getByRole("region", { name: "Saved playbooks" })).findByText("Final edit")).toBeTruthy();
+});
+
+it("keeps failed saves recoverable and never executes the old version", async () => {
+  book = createBook(newPlaybook(playbookTemplates()[0]));
+  save.mockResolvedValueOnce({ success: false, error: "Changed in another window" });
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("group", { name: /^Mate ·/ }));
+  await screen.findByLabelText("Instructions");
+  enter("Instructions", "Unsaved instructions");
+  fireEvent.click(button("Run"));
+  expect(await screen.findByText("Changed in another window")).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalledWith(channels.runNow, expect.anything());
+  expect(screen.getByDisplayValue("Unsaved instructions")).toBeTruthy();
+  fireEvent.click(button("Discard local changes"));
+  expect(screen.queryByDisplayValue("Unsaved instructions")).toBeNull();
+});
+
+it.each(["library", "earlier step", "sources"])("opens the notified run's output from the %s", async from => {
+  const draft = newPlaybook(playbookTemplates()[0]);
+  const summary = { id: "morning", playbookId: book.id, source: "manual" as const, revision: 1,
+    status: "completed" as const, startedAt: 1, finishedAt: 4 };
+  const latest = { ...summary, id: "another-run", startedAt: 5, finishedAt: 8 };
+  book = { ...createBook(draft), latest, history: [latest, summary] };
+  const completed = { attempt: 1, status: "completed" as const, result: "The full report", error: null,
+    assignmentId: null, workerRunId: null, startedAt: 1, finishedAt: 4 };
+  run = { ...summary, pageId: null, snapshot: { ...draft, revision: 1 }, attempts: [
+    { ...completed, id: "mate", stepId: draft.steps[1].id, input: "", evidence: ["Source"] },
+    { ...completed, id: "output", stepId: draft.steps[2].id, input: completed.result, evidence: [] },
+  ] };
+  const notify = openWithNotifications(from === "library" ? PLAYBOOKS_PATH : PLAYBOOKS_PATH + "/" + book.id + "?history=morning");
+  if (from === "library") await screen.findByRole("region", { name: "Saved playbooks" });
+  else {
+    const history = within(await screen.findByRole("region", { name: "Run history" }));
+    if (from === "earlier step") fireEvent.click(history.getByRole("button", { name: "Mate · Completed" }));
+    else fireEvent.click(history.getByRole("tab", { name: "Sources (1)" }));
+  }
+  notify({ playbookId: book.id, runId: summary.id, notice: { kind: "result", title: "Morning brief" } });
+  const action = button("View result");
+  expect(action.closest('[role="status"]')?.textContent).toBe("Morning briefView result");
+  fireEvent.click(action);
+  const history = within(await screen.findByRole("region", { name: "Run history" }));
+  expect(invoke).toHaveBeenCalledWith(channels.getRun, [summary.id]);
+  expect(history.getByRole("button", { name: "Output · Completed", pressed: true })).toBeTruthy();
+  expect(history.getByRole("tab", { name: "Result", selected: true })).toBeTruthy();
+  expect(history.getByText("The full report")).toBeTruthy();
+});
+
+it("keeps the question and run action for approval notices", async () => {
+  const notify = openWithNotifications(PLAYBOOKS_PATH);
+  await screen.findByRole("region", { name: "Saved playbooks" });
+  notify({ playbookId: book.id, runId: "pending", notice: { kind: "run", title: "Morning brief", body: "Publish this?" } });
+  expect(screen.getByText("Morning brief · Publish this?")).toBeTruthy();
+  expect(button("View run")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "View result" })).toBeNull();
+});
+
+it("badges completed and rejected steps on the canvas and leaves unrun steps unmarked", async () => {
+  const draft = newPlaybook(playbookTemplates()[1]);
+  const latest = { id: "rejected-run", playbookId: book.id, source: "manual" as const,
+    revision: 1, status: "rejected" as const, startedAt: 1, finishedAt: 6 };
+  const completed = { attempt: 1, status: "completed" as const, input: "", result: "Weekly report", evidence: [],
+    error: null, assignmentId: null, workerRunId: null, startedAt: 1, finishedAt: 2 };
+  run = { ...latest, pageId: null, snapshot: { ...draft, revision: 1 }, attempts: [
+    { ...completed, id: "entry", stepId: draft.steps[0].id },
+    { ...completed, id: "work", stepId: draft.steps[1].id },
+    { ...completed, id: "decision", stepId: draft.steps[2].id, status: "rejected", input: completed.result, result: null },
+  ] };
+  book = { ...createBook(draft), latest, history: [latest] };
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const decision = within(await screen.findByRole("group", { name: /^Approval ·/ }));
+  expect((await decision.findByText("Rejected")).dataset.statusTone).toBe("danger");
+  const mate = within(screen.getByRole("group", { name: /^Mate ·/ }));
+  expect(mate.getByText("Completed").dataset.statusTone).toBe("success");
+  expect(screen.getByRole("group", { name: /^Output ·/ }).querySelector("[data-status-tone]")).toBeNull();
+});
+
+it("shows the final report first and lets history follow the selected step without editing the draft", async () => {
+  const draft = newPlaybook(playbookTemplates()[1]);
+  const [entry, mate, approval, output] = draft.steps;
+  draft.steps.push({ id: "info", nextId: mate.id, kind: "prompt", text: "Use primary sources", x: 0, y: 250 });
+  const report = "1. **Release** [Notes](https://example.com/releases/weekly)";
+  const latest = { id: "weekly-run", playbookId: book.id, source: "webhook" as const,
+    revision: 1, status: "completed" as const, startedAt: 1, finishedAt: 72001 };
+  const completed = { attempt: 1, status: "completed" as const, input: report, result: report, evidence: [],
+    error: null, assignmentId: null, workerRunId: null, startedAt: 1, finishedAt: 2 };
+  run = { ...latest, pageId: "notes", snapshot: { ...draft, revision: 1 }, attempts: [
+    { ...completed, id: "event", stepId: entry.id, input: "Weekly changes", result: "Weekly changes" },
+    { ...completed, id: "work", stepId: mate.id, input: "Weekly changes", evidence: ["https://example.com/releases"] },
+    { ...completed, id: "approved", stepId: approval.id },
+    { ...completed, id: "delivered", stepId: output.id },
+  ] };
+  book = { ...book, latest, history: [latest] };
+  open(PLAYBOOKS_PATH + "/" + book.id + "?history=" + latest.id);
+  const history = await screen.findByRole("region", { name: "Run history" });
+  const log = within(history);
+  expect(within(screen.getByRole("group", { name: /^Approval ·/ })).getByText("Approved").dataset.statusTone).toBe("success");
+  expect(history.querySelector("details, summary")).toBeNull();
+  expect(log.getByText("1m 12s")).toBeTruthy();
+  expect(log.getByRole("button", { name: "Output · Completed", pressed: true })).toBeTruthy();
+  expect(log.getByRole("link", { name: "Notes" }).getAttribute("href")).toBe("https://example.com/releases/weekly");
+  expect(log.getByRole("tabpanel").querySelector("ol strong")?.textContent).toBe("Release");
+  expect(log.queryByRole("tab", { name: "Input" })).toBeNull();
+  fireEvent.click(log.getByRole("tab", { name: "Sources (1)" }));
+  expect(log.getByRole("link").getAttribute("href")).toBe("https://example.com/releases");
+  fireEvent.click(log.getByRole("button", { name: "Mate · Completed" }));
+  expect(screen.getByRole("group", { name: /^Mate ·/ }).classList.contains("selected")).toBe(true);
+  expect(log.getByRole("tab", { name: "Result", selected: true })).toBeTruthy();
+  fireEvent.click(log.getByRole("tab", { name: "Input" }));
+  expect(log.getByText("Weekly changes")).toBeTruthy();
+  fireEvent.click(log.getByRole("tab", { name: "Prompts" }));
+  expect(log.getByText("Use primary sources")).toBeTruthy();
+  fireEvent.click(screen.getByRole("group", { name: /^Approval ·/ }));
+  expect(log.getByRole("button", { name: "Approval · Approved", pressed: true })).toBeTruthy();
+  expect(log.queryByRole("button", { name: "Approve" })).toBeNull();
+  expect(log.getByRole("button", { name: "Open Atlas page" })).toBeTruthy();
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("can inspect an earlier failure but retries only the latest attempt", async () => {
+  const draft = newPlaybook(playbookTemplates()[0]);
+  const latest = { id: "retry-run", playbookId: book.id, source: "manual" as const,
+    revision: 1, status: "failed" as const, startedAt: 1, finishedAt: 5 };
+  const failed = { stepId: draft.steps[1].id, status: "failed" as const, input: "", result: null, evidence: [],
+    assignmentId: null, workerRunId: null, startedAt: 1, finishedAt: 2 };
+  run = { ...latest, pageId: null, snapshot: { ...draft, revision: 1 }, attempts: [
+    { ...failed, id: "first", attempt: 1, error: "First attempt failed" },
+    { ...failed, id: "second", attempt: 2, error: "Second attempt failed", startedAt: 3, finishedAt: 5 },
+  ] };
+  book = { ...book, latest, history: [latest] };
+  open(PLAYBOOKS_PATH + "/" + book.id + "?history=" + latest.id);
+  const log = within(await screen.findByRole("region", { name: "Run history" }));
+  expect(log.getByText("Second attempt failed")).toBeTruthy();
+  fireEvent.click(log.getByRole("button", { name: "Mate · Failed" }));
+  expect(log.getByText("First attempt failed")).toBeTruthy();
+  fireEvent.click(button("Retry failed step"));
+  expect(invoke).toHaveBeenCalledWith(channels.retry, [{ runId: latest.id, attemptId: "second" }]);
+  expect(log.getByRole("button", { name: "Mate · Try 2 · Failed", pressed: true })).toBeTruthy();
+  await act(async () => {});
+});
+
+it("opens an approval against its original snapshot and sends the matching attempt id", async () => {
+  const draft = newPlaybook(playbookTemplates()[1]);
+  draft.steps.push({ id: "info", nextId: draft.steps[1].id, kind: "prompt", text: "Summarize results", x: 0, y: 250 });
+  const question = draft.steps[2];
+  const attempt = { id: "decision-1", stepId: question.id, attempt: 1, status: "waiting" as const,
+    input: "Original weekly report", result: null, evidence: [], error: null, assignmentId: null, workerRunId: null,
+    startedAt: 5, finishedAt: null };
+  const latest = { id: "pending-run", playbookId: book.id, source: "schedule" as const, revision: 1,
+    status: "waiting" as const, startedAt: 1, finishedAt: null };
+  const previous = { ...attempt, id: "work", stepId: draft.steps[1].id, status: "completed" as const,
+    input: "", result: attempt.input, finishedAt: 4 };
+  run = { ...latest, pageId: null, attempts: [previous, attempt], snapshot: { ...draft, revision: 1 } };
+  book = { ...book, title: "Renamed draft", revision: 2, latest, history: [latest] };
+  const other = { ...createBook(newPlaybook()), id: "another", title: "Another playbook" };
+  invoke.mockImplementation((channel, args) => channel === channels.getAll
+    ? Promise.resolve(ok([other, book])) : read(channel, args));
+  open();
+  const saved = within(await screen.findByRole("region", { name: "Saved playbooks" }));
+  await saved.findByText("Renamed draft");
+  const rows = saved.getAllByRole("listitem");
+  expect(rows[0].textContent).toContain("Renamed draft");
+  fireEvent.click(within(rows[0]).getByRole("button"));
+  const review = await screen.findByRole("region", { name: "Review result" });
+  expect(review.textContent).toContain("Original weekly report");
+  expect(review.textContent).toContain("Atlas page");
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Weekly report");
+  fireEvent.click(button("Mate · Completed"));
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  fireEvent.click(button("Review result"));
+  expect(screen.getByRole("region", { name: "Review result" }).textContent).toContain("Original weekly report");
+  fireEvent.click(button("Approve"));
+  expect(invoke).toHaveBeenCalledWith(channels.decide, [{ runId: latest.id, attemptId: attempt.id, approved: true }]);
+  expect(invoke).not.toHaveBeenCalledWith(channels.runNow, expect.anything());
+  await act(async () => {});
+});
+
+it("keeps a space between words typed across an autosave", async () => {
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const title = await screen.findByLabelText("Playbook name");
+  fireEvent.focus(title);
+  enter("Playbook name", "Week ");
+  await waitFor(() => expect(book.title).toBe("Week"));
+  expect((title as HTMLInputElement).value).toBe("Week ");
+  enter("Playbook name", "Week one");
+  fireEvent.blur(title);
+  fireEvent.click(button("New playbook tab"));
+  const saved = await screen.findByRole("region", { name: "Saved playbooks" });
+  expect(await within(saved).findByText("Week one")).toBeTruthy();
+});
+
+it("previews an output as a single-step test and opens read-only history", async () => {
+  const output = { id: "page", kind: "output", x: 0, y: 0, nextId: null, destination: "atlas", title: "Summary" } as const;
+  book = createBook({ title: "Draft report", steps: [output] });
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("button", { name: "Expand Output step" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Preview output" }));
+  expect(button("Preview result").hasAttribute("disabled")).toBe(true);
+  enter("Sample input", "Example summary");
+  fireEvent.click(button("Preview result"));
+  const log = within(await screen.findByRole("region", { name: "Run history" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByLabelText("Output title")).toBeNull();
+  expect(screen.queryByLabelText("Expand Output step")).toBeNull();
+  expect(screen.queryByRole("toolbar", { name: "Playbook tools" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Arrange steps" })).toBeNull();
+  expect(button("Fit to view")).toBeTruthy();
+  expect(log.getByText("Output preview only. No delivery was made.")).toBeTruthy();
+  expect(log.getByText("Example summary")).toBeTruthy();
+  expect(screen.queryByLabelText("Playbook name")).toBeNull();
+  expect(log.queryByText("Open Atlas page")).toBeNull();
+  fireEvent.click(button("Playbook actions"));
+  expect(screen.queryByRole("menuitem", { name: /Duplicate/ })).toBeNull();
+  fireEvent.click(button("Playbook actions"));
+  expect(invoke).toHaveBeenCalledWith(channels.runNow, [expect.objectContaining({ test: { stepId: "page", input: "Example summary" } })]);
+  fireEvent.click(button("Edit playbook"));
+  expect(await screen.findByLabelText("Playbook name")).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});

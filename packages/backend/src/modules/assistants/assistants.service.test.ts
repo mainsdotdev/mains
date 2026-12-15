@@ -22,7 +22,7 @@ import { assistantsMobile } from "./assistants-mobile";
 import { assistantWelcome } from "./assistant-welcome";
 import { assistantWork } from "./assistant-work";
 import { providersService } from "../providers";
-import { runsService, listPendingApprovals, handleToolApprovalResponse } from "../runs";
+import { runsService, runSessionRegistry, listPendingApprovals, handleToolApprovalResponse } from "../runs";
 import { clearAllPendingRequests } from "../runs/user-input-broker";
 import { insertRunInputArtifact } from "../runs/run-input-artifact";
 import { createWorkAdapter } from "../providers/adapters";
@@ -1721,6 +1721,39 @@ describe("assignment message ordering", () => {
 
 
 describe("dispatcher shutdown", () => {
+  it.each(["succeeded", "canceled"] as const)("preserves the report when the last turn is %s", async (status) => {
+    const mate = await makeAssistant("Release");
+    const task = await assistantWork.assign({ accountId: "default", toAssistantId: mate.id, taskKey: "final", title: "Review", prompt: "Review" });
+    const runId = task.workerRunId!;
+    let finish!: () => void;
+    const lastMessage = new Promise<void>(resolve => { finish = resolve; });
+    const execute = vi.spyOn(driver.driver, "executePrompt").mockImplementation(async (_session, _prompt, _emit, signal) => {
+      signal.addEventListener("abort", finish, { once: true });
+      await lastMessage;
+      return { status: signal.aborted ? "canceled" : "succeeded" };
+    });
+    assistantWork.start();
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+    await assistantWork.report(runId, { assignmentId: task.id, status: "completed", result: "Reviewed", evidence: ["check"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let stopped = false;
+    const stopping = assistantWork.stop().then(() => { stopped = true; });
+    try {
+      await vi.advanceTimersByTimeAsync(100);
+      expect(stopped).toBe(false);
+      if (status === "succeeded") finish();
+      else await vi.advanceTimersByTimeAsync(3000);
+      await stopping;
+      await runSessionRegistry.whenIdle(runId);
+      expect((await runsService.getRunById(runId))?.status).toBe(status);
+      expect(assistantsRepo.assignment(task.id)).toMatchObject({ status: "completed", result: "Reviewed" });
+    } finally {
+      vi.useRealTimers();
+      finish();
+      await stopping;
+    }
+  });
+
   it("cancels its own pending native input before joining dispatch", async () => {
     const assistant = await makeAssistant("Release");
     const task = await assistantWork.assign({ accountId: "default", toAssistantId: assistant.id, taskKey: "shutdown", title: "Release", prompt: "Prepare" });

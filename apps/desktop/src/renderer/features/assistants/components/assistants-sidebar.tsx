@@ -2,7 +2,10 @@ import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } f
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import type { Assistant } from "@mains/contracts/assistants";
 import { Button, Text, toast } from "@/components/ui";
-import { AgentTeams, AssistantSteps, Pin, PinFilled, Warning } from "@/components/ui/icons";
+import { PLAYBOOKS_PATH, needsPlaybookReview } from "@/features/playbooks/lib/navigation";
+import { usePlaybookSupportQuery, useGetPlaybooksQuery } from "@/lib/redux/api/playbooksApi";
+import { SIDEBAR_PRIMARY_ACTION_CLASS } from "@/lib/sidebar-layout";
+import { AgentTeams, AssistantSteps, Connect, Pin, PinFilled, Warning } from "@/components/ui/icons";
 import NewButton from "@/components/layout/sidebar/new-button";
 import SearchBar from "@/components/layout/sidebar/search-bar";
 import { SidebarGroupSection, SIDEBAR_ACTION_ICON } from "@/components/layout/sidebar/sidebar-group-section";
@@ -42,6 +45,10 @@ export function AssistantsSidebar({ hidden = false }: { hidden?: boolean }) {
   const selectedRun = params.get("run");
   const { connected, live } = useAssistantAvatarActivity(selectedOwner, selectedRun === "new" ? null : selectedRun);
   const location = useLocation();
+  const playbooksActive = location.pathname === PLAYBOOKS_PATH || location.pathname.startsWith(PLAYBOOKS_PATH + "/");
+  const { currentData: supportsPlaybooks } = usePlaybookSupportQuery();
+  const { currentData: playbooks } = useGetPlaybooksQuery(undefined, { skip: !supportsPlaybooks || hidden });
+  const needsReview = playbooks?.filter(needsPlaybookReview).length;
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
   const mobile = useIsMobile();
@@ -135,7 +142,7 @@ export function AssistantsSidebar({ hidden = false }: { hidden?: boolean }) {
       <SidebarTopRows header={<Text as="h2" size="base" weight="medium" className="px-2 font-sf-expanded">Mates</Text>}>
         <div inert={searchExpanded} className={`pr-9 transition-opacity duration-150 motion-reduce:transition-none ${searchExpanded ? "opacity-0" : "opacity-100"}`}>
           <NewButton title="mate" icon={<AssistantSteps aria-hidden="true" className="size-3.5 shrink-0" />} onClick={() => {
-            const next = new URLSearchParams(params);
+            const next = new URLSearchParams(playbooksActive ? undefined : params);
             next.set("new", "1");
             open(`/assistants?${next}`);
           }} />
@@ -144,6 +151,15 @@ export function AssistantsSidebar({ hidden = false }: { hidden?: boolean }) {
           <SearchBar isExpanded={searchExpanded} searchQuery={searchQuery} searchLabel="Search mates" onToggle={() => setSearchExpanded(true)} onSearchChange={setSearchQuery} onClear={() => { setSearchQuery(""); setSearchExpanded(false); }} />
         </div>
       </SidebarTopRows>
+      {supportsPlaybooks && <div className="shrink-0 px-3 pb-2">
+        <Button variant="subtle" fullWidth onClick={() => open(PLAYBOOKS_PATH)}
+          aria-current={playbooksActive ? "page" : undefined}
+          className={`justify-start px-2 ${SIDEBAR_PRIMARY_ACTION_CLASS} ${playbooksActive ? "bg-primary/50 glass-outline dark:bg-primary/5" : ""}`}>
+          <Connect aria-hidden className="size-3.5 shrink-0" />
+          <Text as="span" size="inherit" weight="normal">Playbooks</Text>
+          {!!needsReview && <span className="ml-auto text-xs text-accent" aria-label={`${needsReview} awaiting review`}>{needsReview}</span>}
+        </Button>
+      </div>}
       <nav aria-label="Mates" onScroll={closeChatsMenu} className="scroll-bounce min-h-0 flex-1 space-y-3 overflow-y-auto px-3 pb-4 select-none noscrollbar">
         {!!error && <div className="px-2 py-3 text-xs text-danger">{errorText(error)}<Button variant="ghost" onClick={() => void refetch()}>Retry</Button></div>}
         {!overview && !error && <p className="px-2 py-3 text-xs text-primary-500">Loading mates…</p>}

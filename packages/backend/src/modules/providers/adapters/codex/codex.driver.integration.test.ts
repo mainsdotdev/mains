@@ -3124,6 +3124,23 @@ describe("codex.driver / app-server protocol", () => {
     });
   });
 
+  it("keeps the app-server open for the last interrupt acknowledgement during shutdown", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const driver = createCodexDriver({ binary: fixtureBinary, timeout: 2000 });
+    drivers.push(driver);
+    const acquired = await driver.createSession({ ...request("shutdown-abort"), goal: "timeout turn" });
+    const controller = new AbortController();
+    const events: Array<Record<string, unknown>> = [];
+    const execution = driver.executePrompt(acquired.session, acquired.prompt, async (event) => {
+      events.push(event as unknown as Record<string, unknown>);
+    }, controller.signal);
+    await waitForDriverEvent(events, (event) => event.type === "context_usage", "live turn");
+    controller.abort();
+    await driver.shutdown!();
+    await expect(execution).resolves.toMatchObject({ status: "canceled" });
+    expect(warn).not.toHaveBeenCalledWith("[CodexDriver]", expect.stringContaining("Failed to interrupt turn"), expect.anything());
+  });
+
   it("finalizes an aborted active turn without waiting for timeout", async () => {
     const tempDir = fs.mkdtempSync(
       path.join(os.tmpdir(), "mains-codex-driver-"),

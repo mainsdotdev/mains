@@ -14,7 +14,7 @@ function validEffort(providerId: string, level: unknown): boolean {
     (providerId === PROVIDER_IDS.codex || level === "" || isEffortLevel(level));
 }
 
-function validateRecurrence(input: UpdatePulseInput): string | null {
+export function validateRecurrence(input: UpdatePulseInput): string | null {
   const schedule = input.schedule;
   if (schedule == null) return input.frequency === "monthly" ? "Choose a start date for a monthly schedule" : null;
   if (typeof schedule !== "object" || Array.isArray(schedule)) return "Invalid calendar schedule";

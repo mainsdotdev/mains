@@ -1,3 +1,5 @@
+import type { Playbook, PlaybookSummary, PlaybookRun, PlaybookRunSummary, PlaybookDraft, PlaybookIdentity,
+  PlaybookDecision, PlaybookWebhook, SavePlaybook, StartPlaybook } from "@mains/contracts/playbooks";
 import type { PlanDecisionPayload, PlanDecisionResult } from "@mains/contracts/plan-decision";
 import type { SetCodexHookEnabledInput } from "@mains/contracts/codex-hooks";
 import type { RateLimitReadMode } from "@mains/contracts/provider-usage";
@@ -1548,6 +1550,26 @@ const api = {
       ipcRenderer.invoke(CHANNELS.pullRequests.replyToThread, input),
     resolveThread: (input: unknown) =>
       ipcRenderer.invoke(CHANNELS.pullRequests.resolveThread, input),
+  },
+  playbooks: {
+    webhookSettings: (target: PlaybookWebhook): Promise<ServiceResponse<import("@mains/contracts/pulse-webhooks").PulseWebhookSettings>> =>
+      ipcRenderer.invoke(CHANNELS.playbooks.webhookSettings, target),
+    configureWebhook: (target: PlaybookWebhook, enabled: boolean): Promise<ServiceResponse<import("@mains/contracts/pulse-webhooks").PulseWebhookSettings>> =>
+      ipcRenderer.invoke(CHANNELS.playbooks.configureWebhook, target, enabled),
+    sendWebhookTest: (target: PlaybookWebhook): Promise<ServiceResponse<import("@mains/contracts/pulse-webhooks").PulseWebhookTestResult>> =>
+      ipcRenderer.invoke(CHANNELS.playbooks.sendWebhookTest, target),
+    getAll: (): Promise<ServiceResponse<PlaybookSummary[]>> => ipcRenderer.invoke(CHANNELS.playbooks.getAll),
+    getById: (id: string): Promise<ServiceResponse<Playbook | null>> => ipcRenderer.invoke(CHANNELS.playbooks.getById, id),
+    create: (input: PlaybookDraft): Promise<ServiceResponse<Playbook>> => ipcRenderer.invoke(CHANNELS.playbooks.create, input),
+    update: (input: SavePlaybook): Promise<ServiceResponse<Playbook>> => ipcRenderer.invoke(CHANNELS.playbooks.update, input),
+    delete: (input: PlaybookIdentity): Promise<ServiceResponse<void>> => ipcRenderer.invoke(CHANNELS.playbooks.delete, input),
+    setSchedule: (input: PlaybookIdentity & { enabled: boolean }): Promise<ServiceResponse<Playbook>> =>
+      ipcRenderer.invoke(CHANNELS.playbooks.setSchedule, input),
+    runNow: (input: StartPlaybook): Promise<ServiceResponse<PlaybookRunSummary>> => ipcRenderer.invoke(CHANNELS.playbooks.runNow, input),
+    getRun: (id: string): Promise<ServiceResponse<PlaybookRun | null>> => ipcRenderer.invoke(CHANNELS.playbooks.getRun, id),
+    decide: (input: PlaybookDecision & { approved: boolean }): Promise<ServiceResponse<void>> => ipcRenderer.invoke(CHANNELS.playbooks.decide, input),
+    retry: (input: PlaybookDecision): Promise<ServiceResponse<void>> => ipcRenderer.invoke(CHANNELS.playbooks.retry, input),
+    cancel: (id: string): Promise<ServiceResponse<void>> => ipcRenderer.invoke(CHANNELS.playbooks.cancel, id),
   },
   // Pulse operations (scheduled work runs)
   pulse: {

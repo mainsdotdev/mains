@@ -301,7 +301,8 @@ export const atlasRepo = {
    * Page version keeps detecting concurrent writers.
    */
   commitPage(item: typeof atlasItems.$inferInsert, revision: typeof atlasPageRevisions.$inferInsert,
-    expectedVersion: number, fileIds: string[], create = false, metadata?: AtlasMetadataPatch | null, coalesce = false) {
+    expectedVersion: number, fileIds: string[], create = false, metadata?: AtlasMetadataPatch | null, coalesce = false,
+    onCommit?: (pageId: string) => void) {
     const db = getDb();
     db.transaction(() => {
       const current = create ? null : atlasRepo.find(item.id, item.accountId);
@@ -342,6 +343,8 @@ export const atlasRepo = {
         .values(embedded.map((fileId) => ({ revisionId, fileId }))).onConflictDoNothing().run();
       // A failed presentation write must roll back the revision and version too.
       if (metadata !== undefined) atlasRepo.update(item.id, item.accountId, {}, metadata);
+      // A local producer can commit its receipt atomically with the new Page.
+      onCommit?.(item.id);
     });
   },
   /**
