@@ -18,12 +18,17 @@ export function ShellHeader({ children, actions, pending, hidden, paddingLeft, r
   return (
     <div {...props} data-shell-header="" aria-hidden={hidden || undefined} aria-busy={pending || undefined}
       inert={hidden || pending}
-      className={cn("pointer-events-none *:pointer-events-auto relative z-(--z-panel-toggle) flex h-(--shell-header-height) min-w-0 shrink-0 items-center gap-1 pr-2", className)}
+      className={cn(
+        "pointer-events-none *:pointer-events-auto relative z-(--z-panel-toggle) flex h-(--shell-header-height) min-w-0 shrink-0 items-center gap-1 pr-2",
+        // Padding moves against the panel edge. Use the same Tailwind easing for both.
+        "transition-[padding] ease-out motion-reduce:transition-none",
+        className,
+      )}
       style={{
         visibility: hidden ? "hidden" : undefined,
         paddingLeft,
         paddingRight: reserveWindowControls ? `calc(var(${LAYOUT_TOGGLE_WIDTH_VAR}, 0px) + 0.5rem)` : undefined,
-        transition: `padding ${LAYOUT_PANEL_ANIM_MS}ms ease-out`,
+        transitionDuration: `${LAYOUT_PANEL_ANIM_MS}ms`,
         ...style,
       }}>
       <div className="flex min-w-0 flex-1 items-end">{children}</div>

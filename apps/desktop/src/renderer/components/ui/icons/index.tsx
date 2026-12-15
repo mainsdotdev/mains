@@ -66,6 +66,7 @@ export { default as Error } from "./error";
 export { default as Antigravity, AntigravityColor } from "./antigravity";
 export { default as Chart } from "./chart";
 export { default as Connect } from "./connect";
+export { default as Condition } from "./condition";
 export { default as Github } from "./github";
 export { default as Linear } from "./linear";
 export { default as External } from "./external";

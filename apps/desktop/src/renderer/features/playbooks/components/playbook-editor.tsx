@@ -9,11 +9,13 @@ import { useModalViewTransition } from "@/hooks/use-modal-view-transition";
 import { cn } from "@/lib/cn";
 import { useAssistantOverviewQuery } from "@/lib/redux/api/assistantsApi";
 import type { PlaybookTab, PlaybookTabPatch } from "@/lib/redux/slices/playbooksSlice";
-import { useCreatePlaybookMutation, useDeletePlaybookMutation, useGetPlaybookRunQuery, useRunPlaybookMutation, useSetPlaybookScheduleMutation } from "@/lib/redux/api/playbooksApi";
+import { useCreatePlaybookMutation, useDeletePlaybookMutation, useGetPlaybookRunQuery, useRetryPlaybookStepMutation, useRunPlaybookMutation, useSetPlaybookScheduleMutation } from "@/lib/redux/api/playbooksApi";
 import { getTransport } from "@/lib/transport";
 import { usePlaybookDraft } from "../hooks/use-playbook-draft";
 import { PLAYBOOKS_PATH, playbookHref } from "../lib/navigation";
-import { addStep, arrange, removeStep, timeLabel } from "../lib/steps";
+import { ConditionModel } from "./condition-model";
+import { useLazyGetAppSettingsQuery } from "@/lib/redux/api/appSettingsApi";
+import { addStep, arrange, openPorts, portLabel, removeStep, timeLabel, updateStep } from "../lib/steps";
 import { duplicatePlaybook, newPlaybook } from "../lib/templates";
 import { PlaybookCanvas } from "./playbook-canvas";
 import { EditPlaybookButton, PlaybookActions } from "./playbook-header";
@@ -69,10 +71,14 @@ export function PlaybookEditor({ ref, book, accountId, tab, onTabChange, onRemov
   });
   const run = query.currentData?.playbookId === book.id ? query.currentData : null;
   // A link to an already open run should return to its result, even while inspecting an earlier step.
-  const [inspection, setInspection] = useState<{ locationKey: string; id: string }>();
-  const inspected = (inspection?.locationKey === locationKey && run?.attempts.find(item => item.id === inspection.id))
-    || run?.attempts.at(-1);
-  const inspect = (id: string) => setInspection(id === run?.attempts.at(-1)?.id ? undefined : { locationKey, id });
+  const [inspection, setInspection] = useState<{ locationKey: string; id: string; followStep?: string }>();
+  const inspected = (inspection?.locationKey === locationKey && (inspection.followStep
+    ? run?.attempts.filter(item => item.stepId === inspection.followStep).at(-1)
+    : run?.attempts.find(item => item.id === inspection.id)))
+    || run?.attempts.filter(item => item.stepId === params.get("step")).at(-1)
+    || run?.attempts.find(item => item.status === "waiting" || item.status === "blocked")
+    || run?.attempts.filter(item => item.status !== "skipped" && !item.trace?.late).at(-1);
+  const inspect = (id: string, followStep?: string) => setInspection({ locationKey, id, followStep });
   const inspectStep = (id?: string) => {
     const attempt = run?.attempts.filter(item => item.stepId === id).at(-1);
     if (attempt) inspect(attempt.id);
@@ -83,11 +89,16 @@ export function PlaybookEditor({ ref, book, accountId, tab, onTabChange, onRemov
   const expandButton = useRef<HTMLButtonElement>(null);
   const details = useModalViewTransition({ canOpen: !history });
   const expanded = details.modalProps.isOpen && !!selected;
-  const previous = run?.snapshot.steps.find(step => step.kind !== "prompt" && step.nextId === selectedId);
+  const previous = run?.snapshot.steps.find(step => step.kind !== "prompt" && step.links.some(edge => edge.to === selectedId));
   const currentResults = run && (history || !dirty && run.revision === saved.revision) ? run.attempts : [];
-  const statuses = new Map(currentResults.map(item => [item.stepId, item.status]));
+  const latestResults = [...new Map(currentResults.map(item => [item.stepId, item])).values()];
+  const statuses = new Map(latestResults.map(item => [item.stepId, item.status]));
   const prior = currentResults.filter(item => item.stepId === previous?.id && item.status === "completed").at(-1);
-  const sample = (previous?.kind === "entry" ? prior?.input : prior?.result)?.slice(0, 12000);
+  const sample = (currentResults.filter(item => item.stepId === selectedId && item.status !== "skipped").at(-1)?.input
+    ?? (previous?.kind === "entry" ? prior?.input : prior?.result))?.slice(0, 12000);
+  const routes = new Map(latestResults
+    .filter(item => !item.trace?.late && (item.status !== "failed" || item.trace?.port === "fallback"))
+    .map(item => [item.stepId, item.trace?.port]));
   const hasTrigger = draft.steps.some(step => step.kind === "entry" && (step.timing || step.webhook));
   const scheduled = saved.scheduledRevision != null;
   const unpublished = scheduled && (saved.hasUnpublishedChanges || (dirty && !samePlaybookAutomation(draft, saved)));
@@ -119,6 +130,7 @@ export function PlaybookEditor({ ref, book, accountId, tab, onTabChange, onRemov
     }
   };
   useImperativeHandle(ref, () => ({ beforeLeave: action => void perform(action) }));
+  const [retryStep] = useRetryPlaybookStepMutation();
   const [schedule] = useSetPlaybookScheduleMutation();
   const [runNow] = useRunPlaybookMutation();
   const [create] = useCreatePlaybookMutation();
@@ -150,15 +162,27 @@ export function PlaybookEditor({ ref, book, accountId, tab, onTabChange, onRemov
     setError("");
     editor.change({ ...draft, steps: next });
   };
-  const editStep = (item: PlaybookStep) => editSteps(steps.map(value => value.id === item.id ? item : value));
+  const editStep = (item: PlaybookStep) => editSteps(updateStep(steps, item));
   const expand = (id: string, opener: HTMLButtonElement) => {
     expandButton.current = opener;
     select(id);
     details.expand();
   };
-  const add = (kind: PlaybookStep["kind"]) => {
+  const [getSettings] = useLazyGetAppSettingsQuery();
+  const [promptModel, setPromptModel] = useState(false);
+  const [adding, setAdding] = useState<PlaybookStep["kind"]>();
+  const ports = selected ? openPorts(selected) : [];
+  const add = (kind: PlaybookStep["kind"], port?: string) => {
+    if (!port && ports.length > 1 && kind !== "entry" && !(kind === "prompt" && selected?.kind === "mate")) {
+      setAdding(kind);
+      return;
+    }
+    setAdding(undefined);
     try {
-      const result = addStep(steps, kind, selected?.id);
+      const result = addStep(steps, kind, selected?.id, port ?? ports[0]);
+      if (kind === "condition") void getSettings().then(({ data }) => {
+        if (alive() && data && !data.playbookCondition) setPromptModel(true);
+      });
       editSteps(result.steps);
       select(selected ? result.id : undefined);
     } catch (cause) { setError(errorText(cause)); }
@@ -194,7 +218,13 @@ export function PlaybookEditor({ ref, book, accountId, tab, onTabChange, onRemov
   ) : null;
 
   return <div className="h-full text-primary-900 dark:text-primary-100">
-    <PlaybookCanvas key={`canvas:${history ?? "draft"}`} steps={steps} statuses={statuses} mates={overview?.assistants ?? []}
+    <PlaybookCanvas key={`canvas:${history ?? "draft"}`} steps={steps} routes={routes} statuses={statuses} mates={overview?.assistants ?? []}
+      retryOutput={history && run && (run.status === "partial" || run.status === "failed") ? id => {
+        const failed = currentResults.filter(a => a.stepId === id).at(-1);
+        if (failed?.status !== "failed") return;
+        inspect(failed.id, failed.stepId);
+        void perform(() => retryStep({runId: run.id, attemptId: failed.id}).unwrap());
+      } : undefined}
       tab={tab} onTabChange={onTabChange}
       cardEditor={history ? undefined : { mates, onEdit: editStep, onSelect: select, onExpand: expand,
         published: scheduled && !unpublished, webhookEntryIds: saved.webhookEntryIds, liveWebhookEntryIds: saved.liveWebhookEntryIds }}
@@ -214,7 +244,7 @@ export function PlaybookEditor({ ref, book, accountId, tab, onTabChange, onRemov
           scheduled={scheduled} canSchedule={hasTrigger && (!scheduled || unpublished)} hasLiveWebhook={saved.liveWebhookEntryIds.length > 0}
           needsReview={latest?.status === "waiting"}
           onHistory={() => latest && void perform(() => visit(latest.id))} onSchedule={setSchedule}
-          onRun={entryId => void execute({ entryId })} />}
+          onRun={entryId => void execute({ entryId })} onError={setError} />}
       onSelect={history ? inspectStep : select} onDismiss={() => history ? visit() : select(undefined)}
       onChange={editSteps} onAdd={add} onArrange={() => editSteps(arrange(steps))} onRemove={remove}>
       {history && (run ? <PlaybookHistory key={locationKey} book={book} run={run} mates={overview?.assistants ?? []}
@@ -227,13 +257,22 @@ export function PlaybookEditor({ ref, book, accountId, tab, onTabChange, onRemov
     </PlaybookCanvas>
     {expanded && <Modal {...details.modalProps} backdrop="command" viewTransitionName="playbook-step"
       onClose={() => details.collapse()} returnFocusRef={expandButton}
-      className={cn("w-full text-primary-900 dark:text-primary-100", selected.kind === "entry" ? "max-w-156" : "max-w-lg")}>
+      className={cn("max-h-[min(48rem,80dvh)] w-full text-primary-900 dark:text-primary-100", selected.kind === "entry" ? "max-w-156" : "max-w-lg")}>
       <div inert={busy} className="flex min-h-0 flex-col">
         <StepSettings step={selected} steps={steps} mates={mates} sample={sample} busy={active || busy} saved={saved}
           onOpenRun={id => void perform(() => visit(id))}
           stepTest={tab?.stepTest} onTestChange={stepTest => onTabChange({ stepTest })}
           notice={error || editor.failure ? notice : null} onChange={editStep}
           onClose={() => details.collapse()} onRemove={() => remove(selected.id)} onTest={test => void execute({ test })} />
+      </div>
+    </Modal>}
+    {promptModel && <ConditionModel onClose={() => setPromptModel(false)} />}
+    {adding && selected && <Modal isOpen onClose={() => setAdding(undefined)} className="w-full max-w-sm text-primary-900 dark:text-primary-100">
+      <ModalHeader onClose={() => setAdding(undefined)}>Choose an exit</ModalHeader>
+      <div className="flex min-h-0 flex-col gap-1 overflow-y-auto px-6 pb-5">
+        {ports.map(port => <Button key={port} variant="ghost" className="justify-start" onClick={() => add(adding, port)}>
+          {portLabel(selected, port)}
+        </Button>)}
       </div>
     </Modal>}
     {deleting && <Modal isOpen onClose={() => setDeleting(false)} className="w-full max-w-sm" aria-describedby={removalDescriptionId}>

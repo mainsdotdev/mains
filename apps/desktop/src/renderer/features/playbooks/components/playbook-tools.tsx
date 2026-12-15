@@ -14,6 +14,8 @@ const descriptions = {
   entry: "Start manually, on a schedule or from a webhook",
   prompt: "Add text to a Mate’s instructions",
   mate: "Assign a task to a Mate",
+  condition: "Route the result by a rule or AI decision",
+  parallel: "Start two Mate branches and combine them with Merge",
   approval: "Wait for your decision",
   output: "Notify you or save to Atlas",
 };
@@ -51,14 +53,14 @@ export function PlaybookTools({ steps, pan, busy, onPan, onAdd }: ToolsProps) {
     </Button>
     <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-primary-200/60 dark:bg-primary/5" />
     {stepKinds.map(kind => {
-      const unavailable = steps.length >= PLAYBOOK_MAX_STEPS ? "Step limit reached" : null;
+      const unavailable = steps.length + (kind === "parallel" ? 4 : 1) > PLAYBOOK_MAX_STEPS ? "Step limit reached" : null;
       const label = `Add ${stepNames[kind]}`;
       return <Button key={kind} aria-label={label} aria-description={unavailable ?? descriptions[kind]}
-        className={cn(tool, "gap-1.5 text-s font-medium @min-[52rem]/playbook:w-auto @min-[52rem]/playbook:px-2.5")}
+        className={cn(tool, "gap-1.5 text-s font-medium @min-[68rem]/playbook:w-auto @min-[68rem]/playbook:px-2.5")}
         disabled={busy || !!unavailable} tooltip={unavailable ? `${stepNames[kind]} · ${unavailable}` : label}
         onClick={() => { onPan(false); onAdd(kind); }}>
         <StepIcon action={initialAction(kind)} bare />
-        <span className="hidden @min-[52rem]/playbook:inline">{stepNames[kind]}</span>
+        <span className="hidden @min-[68rem]/playbook:inline">{stepNames[kind]}</span>
       </Button>;
     })}
   </div>;

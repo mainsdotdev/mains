@@ -43,6 +43,7 @@ const KeyboardShortcutsSettings = lazy(
 const NotificationsSettings = lazy(
   () => import("./components/notifications"),
 );
+const PlaybookSettings = lazy(() => import("./components/playbooks"));
 const AtlasSettings = lazy(() => import("./components/atlas"));
 const ProjectsSettings = lazy(() => import("./components/projects"));
 const ArchiveSettings = lazy(() => import("./components/archive"));
@@ -58,6 +59,7 @@ const antigravity = getProviderVariant("antigravity");
 export type SettingsRouteId =
   | "general"
   | "appearance"
+  | "playbooks"
   | "atlas"
   | "lens"
   | "shortcuts"
@@ -107,6 +109,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   { id: "general", label: "General", icon: Settings, showInNav: true, navGroup: "app", Component: GeneralSettings },
   { id: "appearance", label: "Appearance", icon: Sun, showInNav: true, navGroup: "app", Component: AppearanceSettings },
   { id: "backends", label: "Connect", icon: Relay, showInNav: true, navGroup: "app", Component: BackendsSettings },
+  { id: "playbooks", label: "Playbooks", icon: Connect, showInNav: true, navGroup: "features", Component: PlaybookSettings },
   { id: "atlas", label: "Atlas", icon: Globe, showInNav: true, navGroup: "features", Component: AtlasSettings },
   { id: "notifications", label: "Notifications", icon: Bell, showInNav: capabilities.nativeNotifications, navGroup: "app", Component: NotificationsSettings },
   { id: "git", label: "Git", icon: FolderGit, showInNav: true, navGroup: "features", Component: GitSettings },

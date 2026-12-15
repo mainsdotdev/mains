@@ -1,4 +1,5 @@
-import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
+import { Fragment, useLayoutEffect } from "react";
+import { Handle, Position, useUpdateNodeInternals, type Node, type NodeProps } from "@xyflow/react";
 import type { Assistant } from "@mains/contracts/assistants";
 import { acceptsPlaybookInput, type Playbook, type PlaybookStatus, type PlaybookStep } from "@mains/contracts/playbooks";
 import { Button } from "@/components/ui";
@@ -6,7 +7,7 @@ import { Maximize } from "@/components/ui/icons";
 import { AssistantAvatar } from "@/features/assistants/components/assistant-avatar";
 import { formatScheduleDate } from "@/features/pulse/lib/schedule-date";
 import { cn } from "@/lib/cn";
-import { describeStep, stepNames } from "../lib/steps";
+import { describeStep, openPorts, portLabel, stepNames } from "../lib/steps";
 import { PlaybookStatusBadge } from "./playbook-status-badge";
 import { StepFields } from "./step-fields";
 import { StepIcon } from "./step-icon";
@@ -21,9 +22,12 @@ export interface CardEditor extends Pick<Playbook, "webhookEntryIds" | "liveWebh
 
 export type Card = Node<{
   step: PlaybookStep;
+  steps: PlaybookStep[];
+  retryOutput?(id: string): void;
   mate?: Assistant;
   status?: PlaybookStatus;
   label: string;
+  description: string;
   editor?: CardEditor;
 }, "playbook">;
 
@@ -48,8 +52,13 @@ function EntrySummary({ step, editor }: { step: Entry; editor?: CardEditor }) {
   </div>;
 }
 
-export function StepCard({ data: { step, mate, status, label, editor }, selected, isConnectable }: NodeProps<Card>) {
-  const title = step.kind === "entry" ? label : stepNames[step.kind];
+export function StepCard({ data: { step, steps, retryOutput, mate, status, label, description, editor }, selected, isConnectable }: NodeProps<Card>) {
+  const title = step.kind === "entry" || step.kind === "parallel" ? label : stepNames[step.kind];
+  const ports = openPorts(step);
+  const showLabels = ports.length > 1 || (step.kind === "condition" && ports.length === 1);
+  const portKey = ports.join(".");
+  const updateNodes = useUpdateNodeInternals();
+  useLayoutEffect(() => { updateNodes(step.id); }, [updateNodes, step.id, portKey]);
   const editable = !!editor && isConnectable;
   return <div className="playbook-step group/step flex h-full flex-col gap-0.5 text-left"
     onFocus={() => { if (editable && !selected) editor.onSelect(step.id); }}
@@ -80,13 +89,31 @@ export function StepCard({ data: { step, mate, status, label, editor }, selected
       </div>}
     </div>
     <div className={cn("relative flex min-h-0 flex-1 flex-col rounded-2xl border bg-primary p-2 shadow-sm dark:bg-primary-900",
+      showLabels && "pr-20",
       selected ? "border-accent ring-2 ring-accent/10" : "border-primary-950/5 dark:border-primary/8")}>
       {acceptsPlaybookInput(step.kind) && <Handle type="target" position={Position.Left} isConnectable={isConnectable} />}
-      {step.kind === "entry" ? <EntrySummary step={step} editor={editor} /> : editor ? <div inert={!editable} className="nodrag nopan nowheel flex min-h-0 flex-1 flex-col gap-1.5"
+      {step.kind === "entry" ? <EntrySummary step={step} editor={editor} /> : ["condition", "parallel", "merge"].includes(step.kind)
+        ? <div className="flex min-h-0 flex-1 flex-col justify-center gap-1 px-2 text-s">
+          <p className="text-xs text-primary-500">{step.kind === "condition" ? step.mode === "ai" ? "AI decision" : "Rule" :
+            step.kind === "merge" ? "Combine results" : "Run together"}</p>
+          <p className="line-clamp-3 wrap-anywhere">{describeStep(step)}</p>
+        </div> : editor ? <div inert={!editable} className="nodrag nopan nowheel flex min-h-0 flex-1 flex-col gap-1.5"
         onDoubleClick={event => event.stopPropagation()}>
-        <StepFields compact step={step} mates={editor.mates} onChange={editor.onEdit} />
-      </div> : <p className="line-clamp-4 text-s leading-[18px] wrap-anywhere text-primary-600 dark:text-primary-300">{describeStep(step)}</p>}
-      {step.kind !== "output" && <Handle type="source" position={Position.Right} isConnectable={isConnectable} />}
+        <StepFields compact steps={steps} step={step} mates={editor.mates} onChange={editor.onEdit} />
+      </div> : <p className="line-clamp-4 text-s leading-[18px] wrap-anywhere text-primary-600 dark:text-primary-300">{description}</p>}
+      {step.kind === "output" && status === "failed" && retryOutput && <Button variant="secondary"
+        className="nodrag nopan mt-auto" aria-label={`Retry ${step.title || describeStep(step)}`}
+        onClick={event => { event.stopPropagation(); retryOutput(step.id); }}>Retry</Button>}
+      {ports.map((port, i) => {
+        const top = `${(i + 0.5) * 100 / ports.length}%`;
+        const name = portLabel(step, port);
+        return <Fragment key={port}>
+          {showLabels && <span className={cn("absolute right-3 max-w-16 -translate-y-1/2 truncate text-[11px]",
+            port === "fallback" ? "text-danger" : "text-primary-500")} style={{ top }} title={name}>{name}</span>}
+          <Handle id={port} type="source" position={Position.Right} isConnectable={isConnectable} title={name}
+            style={{ top, ...(port === "fallback" && { background: "var(--color-danger)" }) }} />
+        </Fragment>;
+      })}
     </div>
   </div>;
 }

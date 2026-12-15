@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 
-import { cleanup, renderHook } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AppNavigationProvider, useAppNavigation } from "@/hooks/use-app-navigation";
 import { useWorkspaceData } from "./use-workspace-data";
 
 const fixture = vi.hoisted(() => ({
@@ -10,7 +11,7 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/redux/hooks", () => ({
   useAppSelector: (select: (state: unknown) => unknown) =>
-    select({ workspace: { activeWorkspaceIdByProvider: { codex: "bridge-workspace" } } }),
+    select({ backends: { activeBackendId: null }, workspace: { activeWorkspaceIdByProvider: { codex: "bridge-workspace" } } }),
 }));
 vi.mock("@/lib/redux/api/workspaceApi", () => ({
   useListWorkspacesQuery: () => ({ data: fixture.workspaces }),
@@ -29,6 +30,26 @@ function open(path: string) {
 afterEach(() => cleanup());
 
 describe("Code workspace selection", () => {
+  it("restores the original workspace when going back to a bare Code home route", () => {
+    fixture.workspaces = [{ id: "a", isReplica: false }, { id: "b", isReplica: false }];
+    const view = renderHook(() => ({
+      workspace: useWorkspaceData("codex", "developer"),
+      history: useAppNavigation(),
+      navigate: useNavigate(),
+    }), { wrapper: ({ children }) => <MemoryRouter initialEntries={["/code"]}>
+      <AppNavigationProvider>
+        <Routes><Route path="/code/:workspaceId?" element={children} /></Routes>
+      </AppNavigationProvider>
+    </MemoryRouter> });
+    expect(view.result.current.workspace.workspaceId).toBe("a");
+    act(() => view.result.current.history.remember!({ workspaceId: "a" }));
+    act(() => view.result.current.navigate("/code/b"));
+    expect(view.result.current.workspace.workspaceId).toBe("b");
+    fixture.workspaces = [...fixture.workspaces].reverse();
+    act(() => view.result.current.history.back!());
+    expect(view.result.current.workspace.workspaceId).toBe("a");
+  });
+
   it("opens only an owned workspace by default, even with a saved Bridge workspace", () => {
     fixture.workspaces = [{ id: "bridge-workspace", isReplica: true }, { id: "local-workspace", isReplica: false }];
     expect(open("/code").result.current.workspaceId).toBe("local-workspace");

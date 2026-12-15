@@ -1,3 +1,4 @@
+import { VariableText } from "./variable-text";
 import type { ReactNode } from "react";
 import type { Assistant } from "@mains/contracts/assistants";
 import type { PlaybookStep } from "@mains/contracts/playbooks";
@@ -29,6 +30,7 @@ function WorkspaceField({ step, onChange }: { step: StepOf<"mate">; onChange: Ch
 }
 
 interface Props {
+  steps: PlaybookStep[];
   step: Exclude<PlaybookStep, { kind: "entry" }>;
   mates: Assistant[];
   onChange: Change;
@@ -38,7 +40,7 @@ interface Props {
 const compactInput = "w-full min-h-0 resize-none rounded-xl bg-primary-50 px-2.5 py-1.5 text-s leading-[18px] dark:bg-primary/5";
 const compactSelect = "focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:bg-primary-100 dark:focus-visible:bg-primary/10";
 
-function MatePicker({ step, mates, onChange, compact }: Props & { step: StepOf<"mate"> }) {
+function MatePicker({ step, mates, onChange, compact }: Omit<Props, "steps"> & { step: StepOf<"mate"> }) {
   const { currentData: claude = [] } = useGetProviderModelsQuery(PROVIDER_IDS.claude, {
     skip: !mates.some(mate => mate.providerId === PROVIDER_IDS.claude),
   });
@@ -64,12 +66,12 @@ function MatePicker({ step, mates, onChange, compact }: Props & { step: StepOf<"
     onChange={assistantId => onChange({ ...step, assistantId })} />;
 }
 
-export function StepFields({ step, mates, onChange, compact = false }: Props) {
+export function StepFields({ step, steps, mates, onChange, compact = false }: Props) {
   const textClass = compact ? compactInput + " flex-1" : "min-h-32 leading-5";
   switch (step.kind) {
+    case "condition": case "parallel": case "merge": return null;
     case "prompt": {
-      const text = <Textarea aria-label="Prompt text" className={textClass} value={step.text} maxLength={6000}
-        placeholder="Set the topic or provide background" onChange={event => onChange({ ...step, text: event.target.value })} />;
+      const text = <VariableText step={step} steps={steps} mates={mates} compact={compact} className={textClass} onChange={onChange} />;
       return compact ? text : <Field label="Prompt text">
         {text}
         <p className="text-xs leading-5 text-primary-500">The Mate receives all connected prompts together in the order you added them.</p>
@@ -77,9 +79,7 @@ export function StepFields({ step, mates, onChange, compact = false }: Props) {
     }
     case "mate": {
       const picker = <MatePicker step={step} mates={mates} onChange={onChange} compact={compact} />;
-      const instructions = <Textarea aria-label="Instructions" value={step.instructions} maxLength={6000}
-        placeholder="What should this Mate do?" className={textClass}
-        onChange={event => onChange({ ...step, instructions: event.target.value })} />;
+      const instructions = <VariableText step={step} steps={steps} mates={mates} compact={compact} className={textClass} onChange={onChange} />;
       if (compact) return <>{instructions}{picker}</>;
       return <>
         <Field label="Assigned Mate">
@@ -98,7 +98,7 @@ export function StepFields({ step, mates, onChange, compact = false }: Props) {
         placeholder="What should I ask before continuing?" onChange={event => onChange({ ...step, question: event.target.value })} />;
       return compact ? question : <Field label="Approval question">
         {question}
-        <p className="text-xs leading-5 text-primary-500">Review the previous result before continuing. Approval controls the steps that follow. Rejecting ends the run.</p>
+        <p className="text-xs leading-5 text-primary-500">Review the previous result before continuing. Reject sends the result and your optional note to the connected branch. Without a Reject connection the run ends.</p>
       </Field>;
     }
     case "output": {

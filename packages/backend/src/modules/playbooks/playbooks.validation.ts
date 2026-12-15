@@ -1,4 +1,4 @@
-import { checkPlaybookLinks, PLAYBOOK_MAX_STEPS, type PlaybookDraft, type PlaybookIdentity,
+import { checkPlaybookLinks, ruleOperators, PLAYBOOK_MAX_STEPS, type PlaybookDraft, type PlaybookIdentity,
   type PlaybookStep, type PlaybookTiming, type PlaybookWebhook, type StartPlaybook } from "@mains/contracts/playbooks";
 import { validateRecurrence } from "../pulse";
 
@@ -58,11 +58,31 @@ function coordinate(value: unknown) {
   return Math.round(value);
 }
 
+function option<T extends string>(value: unknown, options: readonly T[]) {
+  const match = options.find(item => item === value);
+  if (!match) throw new Error("Invalid playbook option");
+  return match;
+}
+function list<T>(value: unknown, read: (item: unknown) => T, min = 0): T[] {
+  if (!Array.isArray(value) || value.length < min || value.length > PLAYBOOK_MAX_STEPS) throw new Error("Invalid connection count");
+  return value.map(read);
+}
+function unique(ids: string[]) {
+  if (new Set(ids).size !== ids.length) throw new Error("Each exit needs its own ID");
+  return ids;
+}
+function flag(value: unknown) {
+  if (typeof value !== "boolean") throw new Error("Invalid playbook flag");
+  return value;
+}
 function step(input: unknown): PlaybookStep {
   const kind = (input as { kind?: unknown } | null)?.kind;
-  const read = (...keys: string[]) => fields(input, ["id", "nextId", "kind", "x", "y", ...keys]);
+  const read = (...keys: string[]) => fields(input, ["id", "links", "kind", "x", "y", ...keys]);
   const base = (value: Record<string, unknown>) => ({
-    id: identifier(value.id), nextId: value.nextId === null ? null : identifier(value.nextId),
+    id: identifier(value.id), links: list(value.links, item => {
+      const edge = fields(item, ["port", "to"]);
+      return { port: identifier(edge.port), to: identifier(edge.to) };
+    }),
     x: coordinate(value.x), y: coordinate(value.y),
   });
   switch (kind) {
@@ -76,9 +96,34 @@ function step(input: unknown): PlaybookStep {
       return { ...base(value), kind, text: string(value.text, 6000, "Prompt") };
     }
     case "mate": {
-      const value = read("assistantId", "workspaceId", "instructions");
+      const value = read("assistantId", "workspaceId", "instructions", "retries", "fallback");
       return { ...base(value), kind, assistantId: reference(value.assistantId), workspaceId: reference(value.workspaceId),
-        instructions: string(value.instructions, 6000, "Instructions") };
+        instructions: string(value.instructions, 6000, "Instructions"),
+        ...(value.retries !== undefined && { retries: integer(value.retries, 2) }),
+        ...(value.fallback !== undefined && { fallback: flag(value.fallback) }) };
+    }
+    case "condition": {
+      const v = read("mode", "field", "operator", "value", "criteria", "exits");
+      const mode = option(v.mode, ["rule", "ai"]);
+      const exits = list(v.exits, item => {
+        const exit = fields(item, ["id", "label", "end"]);
+        return { id: identifier(exit.id), label: string(exit.label, 64, "Exit name"),
+          ...(exit.end !== undefined && { end: flag(exit.end) }) };
+      }, 2);
+      unique(exits.map(exit => exit.id));
+      if (mode === "rule" && exits.length !== 2) throw new Error("A rule needs two exits");
+      return { ...base(v), kind, mode, exits, field: string(v.field, 200, "Field"),
+        operator: option(v.operator, ruleOperators), value: string(v.value, 1000, "Value"), criteria: string(v.criteria, 6000, "Criteria") };
+    }
+    case "parallel": {
+      const v = read("mergeId", "branches", "limit");
+      return { ...base(v), kind, mergeId: identifier(v.mergeId), branches: unique(list(v.branches, identifier, 2)),
+        limit: v.limit === "all" ? "all" : integer(v.limit, PLAYBOOK_MAX_STEPS, 2) };
+    }
+    case "merge": {
+      const v = read("threshold", "format", "failure");
+      return { ...base(v), kind, threshold: v.threshold === null ? null : integer(v.threshold, PLAYBOOK_MAX_STEPS, 1),
+        format: option(v.format, ["sections", "text", "json"]), failure: option(v.failure, ["stop", "continue", "retry"]) };
     }
     case "approval": {
       const value = read("question");

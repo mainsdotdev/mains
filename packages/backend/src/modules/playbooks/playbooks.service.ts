@@ -8,7 +8,8 @@ import { createSchedulerLifecycle } from "../../runtime/scheduler-lifecycle";
 import { ACCOUNT_ID } from "../account";
 import { assistantsService } from "../assistants";
 import { computeRoutineNextRunAt, playbookWebhooks } from "../pulse";
-import { advance, begin, cancel, changed, decide, retry, taskPrompt } from "./playbook-execution";
+import { advance, begin, cancel, changed, decide, retry, stopDecisions } from "./playbook-execution";
+import { taskPrompt } from "./playbook-data";
 import { attemptDto, runSummary, summary, type BookRow } from "./playbooks.dto";
 import { playbooksRepo as repo } from "./playbooks.repo";
 import { identifier, identity, readDraft, readStart, webhookTarget } from "./playbooks.validation";
@@ -65,13 +66,14 @@ function runSteps(steps: PlaybookStep[], entryId?: string, test?: StartPlaybook[
     const selected = steps.find(item => item.id === test.stepId);
     if (!selected) throw new Error("Step not found");
     checkPlaybookStep(selected, steps);
+    if (selected.kind === "merge" || selected.kind === "parallel") throw new Error("Test parallel branches with Run");
     if (!acceptsPlaybookInput(selected.kind) && test.input) {
       throw new Error("Entry and Prompt steps do not accept sample input");
     }
     if ((selected.kind === "approval" || selected.kind === "output") && !test.input.trim()) {
       throw new Error("Add sample input to test this step");
     }
-    path = [{ ...selected, nextId: null }];
+    path = [{ ...selected, links: [] }];
   } else path = playbookPath(steps, entryId);
   const mates = new Set<string>();
   for (const step of path) {
@@ -79,7 +81,7 @@ function runSteps(steps: PlaybookStep[], entryId?: string, test?: StartPlaybook[
     taskPrompt(steps, step, test?.input);
     mates.add(step.id);
   }
-  const prompts = steps.filter(step => step.kind === "prompt" && step.nextId !== null && mates.has(step.nextId));
+  const prompts = steps.filter(step => step.kind === "prompt" && step.links.some(edge => mates.has(edge.to)));
   return [...path, ...prompts];
 }
 
@@ -115,7 +117,7 @@ const DRAIN = "playbooks";
 function arm() {
   if (!lifecycle.running) return;
   const now = Date.now();
-  const due = requested ? now : Math.min(repo.nextTime() ?? Infinity, repo.pending().length ? now + 15_000 : Infinity);
+  const due = requested ? now : Math.min(repo.nextTime() ?? Infinity, repo.nextRetry() ?? Infinity, repo.pending().length ? now + 15_000 : Infinity);
   lifecycle.schedule(DRAIN, due, () => {
     void playbooksService.tick().catch(error => console.error("[Playbooks] Could not advance runs", error));
   });
@@ -142,7 +144,7 @@ function listenForWebhooks() {
       const version = event.isTest ? row : row?.scheduled;
       const entry = version?.steps.find(step => step.id === entryId);
       if (!version || entry?.kind !== "entry" || !entry.webhook) throw new Error("Webhook Entry unavailable");
-      const steps = event.isTest ? [{ ...entry, nextId: null }] : runSteps(version.steps, entryId);
+      const steps = event.isTest ? [{ ...entry, links: [] }] : runSteps(version.steps, entryId);
       checkReferences(steps, true);
       const snapshot = { title: version.title, revision: version.revision, steps };
       const run = repo.transaction(() => {
@@ -259,7 +261,7 @@ export const playbooksService = {
     const run = repo.run(identifier(id));
     if (!run) return null;
     return { ...runSummary(run, run.snapshot.revision), snapshot: run.snapshot,
-      attempts: repo.attemptsWithChats(id).map(attemptDto), pageId: repo.pageId(id) };
+      attempts: repo.attemptsWithChats(id).map(attemptDto), deliveries: repo.deliveries(id), pageId: repo.pageId(id) };
   },
   decide(input: PlaybookDecision & { approved: boolean }) { decide(input); wake(); },
   retry(input: PlaybookDecision) { retry(input); wake(); },
@@ -276,6 +278,7 @@ export const playbooksService = {
     wake();
   },
   stop() {
+    stopDecisions();
     stopWebhooks?.();
     stopWebhooks = undefined;
     unsubscribe?.();

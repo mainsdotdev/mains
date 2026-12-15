@@ -18,6 +18,7 @@ export interface AppSettings {
   showMenuBarIcon: boolean;
   commitInstructions: string;
   prInstructions: string;
+  playbookCondition?: import("@mains/contracts/playbooks").PlaybookModel | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -34,6 +35,7 @@ export type AppSettingsPatch = Partial<
     | "showMenuBarIcon"
     | "commitInstructions"
     | "prInstructions"
+    | "playbookCondition"
   >
 >;
 

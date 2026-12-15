@@ -3,13 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHANNELS } from "@mains/contracts/channels";
 import { sealPulseWebhook } from "@mains/contracts/pulse-webhook-crypto";
 import { PULSE_WEBHOOK_TTL_MS, type PulseWebhookDelivery } from "@mains/contracts/pulse-webhooks";
-import { type PlaybookAction, type PlaybookDraft, type PlaybookChange, type PlaybookIdentity, playbookPath } from "@mains/contracts/playbooks";
+import { link, type PlaybookAction, type PlaybookDraft, type PlaybookChange, type PlaybookIdentity, playbookPath } from "@mains/contracts/playbooks";
 import { createAccount, createProvider, createRun, createSpace, createWorkspace } from "../../../test/factories";
 import { createTestDb } from "../../../test/setup-db";
 import { installTestBackendRuntime } from "../../../test/backend-runtime";
 import { getLocalBackendId } from "../../db/backend-identity";
 import { registerEventSink } from "../../ipc-kit/event-bus";
 import { assistantsService, assistantWork } from "../assistants";
+import { appSettingsService } from "../appSettings";
+import * as adapters from "../providers/adapters/adapter.factory";
 import { providersService } from "../providers";
 import { atlasService } from "../atlas";
 import { pulseWebhookService } from "../pulse/pulse-webhooks";
@@ -27,7 +29,7 @@ const page: PlaybookAction = { ...notify, destination: "atlas" };
 const schedule: PlaybookAction = { kind: "entry", timing: { timezone: "Europe/Istanbul", frequency: "daily", hour: 8, minute: 15, dayOfWeek: null } };
 function draft(...actions: PlaybookAction[]): PlaybookDraft {
   return { title: "Weekly update", steps: actions.map((action, i) => ({
-    id: String(i), nextId: i === actions.length - 1 ? null : String(i + 1), x: 100 - i * 20, y: 0, ...action,
+    id: String(i), links: link(i === actions.length - 1 ? null : String(i + 1)), x: 100 - i * 20, y: 0, ...action,
   })) };
 }
 const key = ({ id, revision }: PlaybookIdentity) => ({ id, revision });
@@ -44,8 +46,8 @@ async function mate(name = "Analyst"): Promise<Extract<PlaybookAction, {kind: "m
   return { kind: "mate", assistantId: assistant.id, instructions: "Summarize this", workspaceId: null };
 }
 
-async function report(id: string, result: string, status: "completed" | "blocked" | "failed" = "completed") {
-  const step = current(id);
+async function report(id: string, result: string, status: "completed" | "blocked" | "failed" = "completed", stepId?: string) {
+  const step = stepId ? atStep(id, stepId) : current(id);
   const task = assistantsService.assignment("default", step.assignmentId!)!;
   createRun(fixture.db, { id: task.workerRunId!, providerId: "codex", assistantId: task.toAssistantId,
     spaceId: "codex", mode: "work", status: "succeeded" });
@@ -123,7 +125,7 @@ describe("Playbook editing and admission", () => {
   });
   it("persists incomplete drafts, orders by links and rejects stale edits", async () => {
     const empty = books.create(draft());
-    expect(() => start(empty)).toThrow("Add a step");
+    expect(() => start(empty)).toThrow("Add an Entry, Mate, or Parallel card");
     const saved = books.update({ ...key(empty), ...draft(await mate(), review, notify) });
     expect(books.getById(empty.id)).toEqual(saved);
     expect(playbookPath([...saved.steps].reverse()).map(step => step.id)).toEqual(["0", "1", "2"]);
@@ -158,21 +160,21 @@ describe("Playbook editing and admission", () => {
   });
   it("rejects malformed timing, missing links, unexpected fields, cycles, incoming Entry links and output continuations", () => {
     const sample = draft(review, review, notify);
-    for (const patch of [{ x: NaN }, { nextId: "missing" }, { id: "1" }, { nextId: "0" }, { command: "extra" }]) {
+    for (const patch of [{ x: NaN }, { links: link("missing") }, { id: "1" }, { links: link("0") }, { command: "extra" }]) {
       expect(() => books.create({ ...sample, steps: [{ ...sample.steps[0], ...patch }, ...sample.steps.slice(1)] })).toThrow();
     }
     expect(() => books.create(draft(prompt, schedule, notify))).toThrow("Entry");
     const cycle = draft(schedule, review, review);
-    cycle.steps[2].nextId = "1";
+    cycle.steps[2].links = link("1");
     expect(() => books.create(cycle)).toThrow("loop");
     const disconnected = draft(review, review, notify);
-    disconnected.steps[1].nextId = "0";
+    disconnected.steps[1].links = link("0");
     expect(() => books.create(disconnected)).toThrow("loop");
     expect(() => books.create(draft(notify, prompt))).toThrow("last");
     expect(() => books.create(draft({ kind: "entry", timing: { ...schedule.timing!, hour: 24 } }))).toThrow();
     expect(() => books.create(draft({ kind: "entry", timing: { ...schedule.timing!, timezone: "Missing/Place" } }))).toThrow();
-    const partial = books.create({ ...sample, steps: sample.steps.map(step => ({ ...step, nextId: null })) });
-    expect(() => start(partial)).toThrow("Connect");
+    const partial = books.create({ ...sample, steps: sample.steps.map(step => ({ ...step, links: link(null) })) });
+    expect(() => start(partial)).toThrow("Add an Entry, Mate, or Parallel card");
   });
   it("only allows outgoing Prompt links to Mates on create and update", async () => {
     const task = await mate();
@@ -274,8 +276,8 @@ describe("Playbook webhook Entries", () => {
     const relay = mockRelay();
     const task = await mate();
     const input = draft(hook, task, notify, prompt, { ...prompt, text: "Explain the build status" });
-    input.steps[2].nextId = null;
-    input.steps[3].nextId = input.steps[4].nextId = "1";
+    input.steps[2].links = link(null);
+    input.steps[3].links = input.steps[4].links = link("1");
     const book = books.create(input);
     const target = { playbookId: book.id, entryId: "0" };
     const { url, secret } = (await books.configureWebhook(target, true)).webhook!;
@@ -330,8 +332,8 @@ describe("Playbook webhook Entries", () => {
   it("shares a playbook with scheduled Entries and defers a second delivery while a run is active", async () => {
     const relay = mockRelay();
     const draftBook = draft(schedule, await mate(), notify, hook, hook);
-    draftBook.steps[2].nextId = null;
-    draftBook.steps[3].nextId = draftBook.steps[4].nextId = "1";
+    draftBook.steps[2].links = link(null);
+    draftBook.steps[3].links = draftBook.steps[4].links = link("1");
     const book = books.create(draftBook);
     const left = { playbookId: book.id, entryId: "3" };
     const right = { ...left, entryId: "4" };
@@ -368,11 +370,11 @@ describe("Playbook execution on SQLite", () => {
     const task = await mate();
     const input = draft(schedule, task, notify, { kind: "entry", timing: null },
       { ...prompt, text: "Evening notes" }, prompt, task, notify);
-    input.steps[2].nextId = null;
-    input.steps[3].nextId = input.steps[4].nextId = input.steps[5].nextId = "1";
+    input.steps[2].links = link(null);
+    input.steps[3].links = input.steps[4].links = input.steps[5].links = link("1");
     const book = books.create(input);
     const request = { ...key(book), requestId: "choose" };
-    expect(() => books.runNow(request)).toThrow("Choose an Entry");
+    expect(() => books.runNow(request)).toThrow("Choose an Entry, Mate, or Parallel card to run");
     for (const entryId of ["missing", "1", "2", "4", "5", ""]) {
       expect(() => books.runNow({ ...request, entryId })).toThrow();
     }
@@ -405,12 +407,12 @@ describe("Playbook execution on SQLite", () => {
     const task = await mate();
     const input = draft(prompt, { ...task, instructions: "" }, task, notify, { ...prompt, text: "  First extra  " },
       { ...prompt, text: "Second only" }, { ...prompt, text: "Unused" });
-    input.steps[3].nextId = null;
-    input.steps[4].nextId = "1";
-    input.steps[5].nextId = "2";
+    input.steps[3].links = link(null);
+    input.steps[4].links = link("1");
+    input.steps[5].links = link("2");
     const book = books.create(input);
-    expect(() => books.runNow({ ...key(book), requestId: "prompt", entryId: "0" })).toThrow("starting Entry or Mate");
-    expect(() => books.runNow({ ...key(book), requestId: "child", entryId: "2" })).toThrow("starting Entry or Mate");
+    expect(() => books.runNow({ ...key(book), requestId: "prompt", entryId: "0" })).toThrow("at the start of the flow");
+    expect(() => books.runNow({ ...key(book), requestId: "child", entryId: "2" })).toThrow("at the start of the flow");
     const id = start(book);
     await books.tick();
     expect(run(id).snapshot.steps.map(step => step.id)).toEqual(["1", "2", "3", "0", "4", "5"]);
@@ -437,8 +439,8 @@ describe("Playbook execution on SQLite", () => {
     const task = await mate();
     const large = { ...prompt, text: "x".repeat(6000) };
     const input = draft(schedule, task, notify, large, large, large, large);
-    input.steps[2].nextId = null;
-    for (const step of input.steps.slice(3)) step.nextId = "1";
+    input.steps[2].links = link(null);
+    for (const step of input.steps.slice(3)) step.links = link("1");
     const book = books.create(input);
     expect(() => start(book)).toThrow("24,000 characters");
     expect(() => books.setSchedule({ ...key(book), enabled: true })).toThrow("24,000 characters");
@@ -453,7 +455,7 @@ describe("Playbook execution on SQLite", () => {
   it("tests a Prompt using its own text only", async () => {
     const book = books.create(draft(prompt));
     const request = { ...key(book), requestId: "prompt-test" };
-    expect(() => books.runNow(request)).toThrow("Entry or Mate");
+    expect(() => books.runNow(request)).toThrow("Add an Entry, Mate, or Parallel card");
     expect(() => books.runNow({ ...request, test: { stepId: "0", input: "prior step" } })).toThrow("sample input");
     const { id } = books.runNow({ ...request, test: { stepId: "0", input: "" } });
     await books.tick();
@@ -463,8 +465,8 @@ describe("Playbook execution on SQLite", () => {
   it("keeps a single Entry runnable when unconnected draft cards are added", async () => {
     const task = await mate();
     const input = draft(schedule, task, notify, { ...prompt, text: "" }, task, { kind: "entry", timing: null });
-    input.steps[2].nextId = null;
-    input.steps[4].nextId = null;
+    input.steps[2].links = link(null);
+    input.steps[4].links = link(null);
     const book = books.create(input);
     const id = start(book);
     await books.tick();
@@ -476,15 +478,15 @@ describe("Playbook execution on SQLite", () => {
     const book = books.create(draft(schedule, await mate(), notify));
     const enabled = books.setSchedule({ ...key(book), enabled: true });
     const updated = books.update({ ...key(enabled), title: book.title, steps: [
-      ...book.steps, { id: "extra", nextId: null, x: 0, y: 300, ...schedule },
+      ...book.steps, { id: "extra", links: link(null), x: 0, y: 300, ...schedule },
     ] });
-    expect(() => books.setSchedule({ ...key(updated), enabled: true })).toThrow("Entry 2 · Choose a starting Entry or Mate");
+    expect(() => books.setSchedule({ ...key(updated), enabled: true })).toThrow("Entry 2 · Choose an Entry, Mate, or Parallel card at the start of the flow");
     expect(books.getById(book.id)).toMatchObject({ nextRunAt: enabled.nextRunAt, scheduledRevision: enabled.revision, hasUnpublishedChanges: true });
   });
   it("saves positions independently of publication and keeps real edits pending across moves", async () => {
     const input = draft(schedule, await mate(), notify, prompt, { kind: "entry", timing: null });
-    input.steps[2].nextId = null;
-    input.steps[3].nextId = "1";
+    input.steps[2].links = link(null);
+    input.steps[3].links = link("1");
     const live = books.setSchedule({ ...key(books.create(input)), enabled: true });
     const steps = live.steps.map(step => ({ ...step, x: step.x + 12, y: step.y - 25 }));
     const moved = books.update({ ...key(live), title: live.title, steps });
@@ -504,8 +506,8 @@ describe("Playbook execution on SQLite", () => {
   });
   it("publishes connected prompts with their timed Entry and isolates subsequent edits", async () => {
     const input = draft(schedule, await mate(), notify, prompt, { ...prompt, text: "Published" });
-    input.steps[2].nextId = null;
-    input.steps[3].nextId = input.steps[4].nextId = "1";
+    input.steps[2].links = link(null);
+    input.steps[3].links = input.steps[4].links = link("1");
     const book = books.create(input);
     const enabled = books.setSchedule({ ...key(book), enabled: true });
     const saved = books.update({ ...key(enabled), ...input, steps: input.steps.map(step =>
@@ -533,9 +535,9 @@ describe("Playbook execution on SQLite", () => {
     const later: PlaybookAction = { kind: "entry", timing: { ...schedule.timing!, hour: 9 } };
     const task = await mate();
     const input = draft(later, task, notify, schedule, task, notify, { kind: "entry", timing: null }, { ...prompt, text: "" });
-    input.steps[2].nextId = null;
-    input.steps[5].nextId = null;
-    input.steps[6].nextId = null;
+    input.steps[2].links = link(null);
+    input.steps[5].links = link(null);
+    input.steps[6].links = link(null);
     const book = books.create(input);
     const enabled = books.setSchedule({ ...key(book), enabled: true });
     expect(enabled.nextRunAt).toBe(Date.parse("2026-12-14T05:15:00Z"));
@@ -561,8 +563,8 @@ describe("Playbook execution on SQLite", () => {
   it("defers another due Entry while approval is pending and resumes it once after restart", async () => {
     const task = await mate();
     const input = draft(schedule, task, review, notify, schedule, task);
-    input.steps[3].nextId = null;
-    input.steps[5].nextId = "3";
+    input.steps[3].links = link(null);
+    input.steps[5].links = link("3");
     const book = books.create(input);
     books.setSchedule({ ...key(book), enabled: true });
     await vi.advanceTimersByTimeAsync(61_000);
@@ -780,5 +782,415 @@ describe("Playbook execution on SQLite", () => {
     expect(paused.nextRunAt).toBeNull();
     await vi.advanceTimersByTimeAsync(2 * 86_400_000);
     expect(books.getById(book.id)?.history).toHaveLength(2);
+  });
+});
+
+function atStep(id: string, stepId: string) {
+  return run(id).attempts.filter(a => a.stepId === stepId).at(-1)!;
+}
+
+type Merge = Extract<PlaybookAction, { kind: "merge" }>;
+const rule: Extract<PlaybookAction, { kind: "condition" }> = { kind: "condition", field: "data.priority",
+  mode: "rule", criteria: "", operator: "equals", value: "high", exits: [{ id: "y", label: "Yes" }, { id: "n", label: "No" }] };
+
+function branches(tasks: PlaybookAction[], settings: Partial<Merge> = {}, ...tail: PlaybookAction[]) {
+  const mergeId = String(2 + tasks.length);
+  const ids = tasks.map((_, i) => String(2 + i));
+  const flow = draft(schedule, { kind: "parallel", branches: ids, mergeId, limit: 2 }, ...tasks,
+    { kind: "merge", threshold: null, format: "sections", failure: "stop", ...settings }, ...tail, notify);
+  flow.steps[1].links = ids.map(id => ({ port: id, to: id }));
+  for (const id of ids) flow.steps[Number(id)].links = link(mergeId);
+  return flow;
+}
+
+describe("Playbook decisions", () => {
+  it.each([true, false])("chooses one approval exit and scopes the note to that attempt (approved=%s)", async approved => {
+    const flow = draft(await mate(), review, page, await mate("Reviser"), notify);
+    flow.steps[1].links = [...link("2"), ...link("3", "reject")];
+    flow.steps[2].links = [];
+    const id = start(books.create(flow));
+    await books.tick();
+    await finishTask(id, "Original");
+    const action = { ...decision(id), approved, note: "  Add a link  " };
+    books.decide(action);
+    await books.stop();
+    books.start();
+    await books.tick();
+    expect(() => books.decide(action)).toThrow("already changed");
+    expect(atStep(id, "1").trace?.note).toBe(approved ? undefined : "Add a link");
+    expect(atStep(id, "2").status).toBe(approved ? "completed" : "skipped");
+    expect(atStep(id, "3").status).toBe(approved ? "skipped" : "running");
+    if (!approved) {
+      expect(JSON.parse(atStep(id, "3").input)).toEqual({ report: "Original", rejectionReason: "Add a link" });
+      await report(id, "Corrected", "completed", "3");
+      await books.tick();
+      expect(atStep(id, "4").result).toBe("Corrected");
+    }
+    expect(rows("atlas_items")).toHaveLength(approved ? 1 : 0);
+    expect(run(id).status).toBe("completed");
+  });
+
+  it("routes encrypted webhook JSON, resolves a nested field and keeps the other branch out of the task", async () => {
+    const relay = mockRelay();
+    const flow = draft({ kind: "entry", webhook: true }, rule, { ...await mate(), instructions: "Check {{0.payload.data.code}}" },
+      notify, notify);
+    flow.steps[1].links = [...link("2", "y"), ...link("3", "n")];
+    flow.steps[2].links = link("4");
+    flow.steps[3].links = [];
+    const book = books.create(flow);
+    const { url } = (await books.configureWebhook({ playbookId: book.id, entryId: "0" }, true)).webhook!;
+    books.setSchedule({ ...key(book), enabled: true });
+    for (const priority of ["low", "high"]) {
+      const body = JSON.stringify({eventId: priority, event: "ticket", data: {priority, code: "ABC"}});
+      await relay.receive(await relay.queue(url, body));
+      const id = books.getById(book.id)!.latest!.id;
+      expect(atStep(id, "1").trace?.port).toBe(priority === "high" ? "y" : "n");
+      if (priority === "low") {
+        expect(atStep(id, "3").result).toBe(body);
+        expect(atStep(id, "2").status).toBe("skipped");
+      } else {
+        expect(assistantsService.assignment("default", atStep(id, "2").assignmentId!)!.prompt).toContain('"{{0.payload.data.code}}":"ABC"');
+        expect(atStep(id, "3").status).toBe("skipped");
+      }
+    }
+  });
+
+  it.each(["", "billing", "y n", "y", "n", "other"])("strictly handles AI exit %j with one isolated model call", async answer => {
+    const relay = mockRelay();
+    const flow = draft({ kind: "entry", webhook: true }, { ...rule, mode: "ai", criteria: "Classify the request",
+      exits: [{ id: "y", label: "Complaint" }, { id: "n", label: "Sales" }, { id: "other", label: "Other" }] }, notify, notify, notify);
+    flow.steps[1].links = [...link("2", "y"), ...link("3", "n"), ...link("4", "other")];
+    flow.steps[2].links = flow.steps[3].links = [];
+    const generateText = vi.fn().mockResolvedValue(answer);
+    vi.spyOn(adapters, "createWorkAdapter").mockReturnValue({ generateText, listModels: async () => [{ id: "test-model" }] } as unknown as ReturnType<typeof adapters.createWorkAdapter>);
+    await appSettingsService.updateSettings({ playbookCondition: { providerId: "codex", model: "test-model" } });
+    const book = books.create(flow);
+    const { url } = (await books.configureWebhook({ playbookId: book.id, entryId: "0" }, true)).webhook!;
+    books.setSchedule({ ...key(book), enabled: true });
+    await relay.receive(await relay.queue(url, '{"eventId":"case-1","event":"ticket","data":{"request":"hello"}}'));
+    const id = books.getById(book.id)!.latest!.id;
+    expect(generateText).toHaveBeenCalledTimes(1);
+    expect(generateText.mock.calls[0][1]).toMatchObject({ isolated: true, model: "test-model" });
+    const index = ["y", "n", "other"].indexOf(answer);
+    if (index === -1) {
+      expect(run(id).status).toBe("failed");
+      expect(current(id).error).toContain("Invalid Condition response");
+      expect(run(id).attempts).toHaveLength(2);
+    } else {
+      expect(atStep(id, String(index + 2)).status).toBe("completed");
+      expect(run(id).attempts.filter(a => a.status === "skipped")).toHaveLength(2);
+    }
+    expect(rows("playbook_deliveries")).toHaveLength(index === -1 ? 0 : 1);
+  });
+
+  it("stops AI without a configured model and does not fall back to the chat model", async () => {
+    const flow = draft(await mate(), { ...rule, mode: "ai", criteria: "Pick one" }, notify);
+    flow.steps[1].links = [...link("2", "y"), ...link("2", "n")];
+    const id = start(books.create(flow));
+    await books.tick();
+    await finishTask(id, "Classify this");
+    expect(current(id).error).toContain("Settings → Playbooks");
+    expect(rows("playbook_deliveries")).toHaveLength(0);
+  });
+});
+
+describe("Parallel and Merge", () => {
+  it("runs a root Parallel manually through Merge and Output without a trigger", async () => {
+    const flow = branches([await mate("News"), await mate("Researcher")]);
+    const book = books.create({ ...flow, steps: flow.steps.slice(1) });
+    expect(() => books.setSchedule({ ...key(book), enabled: true })).toThrow("Set up a schedule or webhook on an Entry");
+    const id = start(book);
+    await books.tick();
+    expect(run(id)).toMatchObject({ source: "manual", snapshot: { sourceStepId: "1" } });
+    expect(atStep(id, "2").assignmentId).toBeTruthy();
+    expect(atStep(id, "3").assignmentId).toBeTruthy();
+    await report(id, "Second", "completed", "3");
+    await report(id, "First", "completed", "2");
+    await books.tick();
+    expect(run(id).status).toBe("completed");
+    expect(atStep(id, "5").result).toBe("## News\n\nFirst\n\n## Researcher\n\nSecond");
+  });
+
+  it.each(["sections", "text", "json"] as const)("combines in saved order with %s, resumes a scheduled run and starts the editor once", async format => {
+    const editor = { ...await mate("Editor"), instructions: "Compare {{2.result}} and {{3.sources}} to {{4.result}}" };
+    const flow = branches([await mate("News"), await mate("Researcher")], { format }, editor);
+    const book = books.create(flow);
+    books.setSchedule({ ...key(book), enabled: true });
+    await vi.advanceTimersByTimeAsync(61_000);
+    const id = books.getById(book.id)!.latest!.id;
+    expect(run(id).source).toBe("schedule");
+    expect(atStep(id, "2").assignmentId).toBeTruthy();
+    await report(id, "Second", "completed", "3");
+    await books.tick();
+    expect(atStep(id, "4")).toBeUndefined();
+    await books.stop();
+    books.start();
+    await report(id, "First", "completed", "2");
+    await books.tick();
+    await books.tick();
+    const merged = atStep(id, "4");
+    expect(merged.trace?.merged).toEqual(["2", "3"]);
+    expect(merged.evidence).toEqual(["Source #1"]);
+    if (format === "json") expect(JSON.parse(merged.result!).map((item: {result: string}) => item.result)).toEqual(["First", "Second"]);
+    else expect(merged.result).toBe(format === "text" ? "First\n\nSecond" : "## News\n\nFirst\n\n## Researcher\n\nSecond");
+    expect(atStep(id, "5").input).toBe(merged.result);
+    expect(assignedText(id)).toContain('"{{2.result}}":"First"');
+    expect(run(id).attempts.filter(a => a.assignmentId)).toHaveLength(3);
+    await finishTask(id, "Final report");
+    expect(current(id).result).toBe("Final report");
+  });
+
+  it("freezes early, leaves queued tasks skipped and records late results without a second delivery", async () => {
+    const flow = branches([await mate("A"), await mate("B"), await mate("C")], { threshold: 1 });
+    const id = start(books.create(flow));
+    await books.tick();
+    expect(atStep(id, "4")).toBeUndefined();
+    await report(id, "Fast", "completed", "3");
+    await books.tick();
+    expect(atStep(id, "4").status).toBe("skipped");
+    expect(run(id).status).toBe("completed");
+    await books.stop();
+    books.start();
+    await report(id, "Late", "completed", "2");
+    await books.tick();
+    expect(atStep(id, "2")).toMatchObject({ result: "Late", trace: { late: true } });
+    expect(atStep(id, "5").trace?.merged).toEqual(["3"]);
+    expect(atStep(id, "6").result).toBe("## B\n\nFast");
+    expect(rows("playbook_deliveries")).toHaveLength(1);
+    expect(notices.filter(n => n.notice?.kind === "result")).toHaveLength(1);
+  });
+
+  it("waits for a late task before reusing its Mate without changing the merged input", async () => {
+    const editor = await mate("Editor");
+    const flow = branches([await mate("A"), editor], { threshold: 1 }, editor);
+    const id = start(books.create(flow));
+    await books.tick();
+    await report(id, "Early", "completed", "2");
+    await books.tick();
+    expect(atStep(id, "5")).toMatchObject({ input: "## A\n\nEarly", assignmentId: null });
+    await report(id, "Late", "completed", "3");
+    await books.tick();
+    expect(atStep(id, "5").assignmentId).toBeTruthy();
+    expect(atStep(id, "5").input).toBe("## A\n\nEarly");
+    await report(id, "Edited", "completed", "5");
+    await books.tick();
+    expect(run(id).status).toBe("completed");
+  });
+
+  it("can manually recover two failed branches independently", async () => {
+    const id = start(books.create(branches([await mate("A"), await mate("B")])));
+    await books.tick();
+    for (const card of ["2", "3"]) await report(id, "Failed", "failed", card);
+    await books.tick();
+    for (const card of ["2", "3"]) {
+      expect(run(id).status).toBe("failed");
+      books.retry({ runId: id, attemptId: atStep(id, card).id });
+      await books.tick();
+      expect(atStep(id, card).assignmentId).toBeTruthy();
+      await report(id, "Recovered", "completed", card);
+      await books.tick();
+    }
+    expect(run(id).status).toBe("completed");
+    expect(atStep(id, "4").trace?.merged).toEqual(["2", "3"]);
+    expect(rows("playbook_deliveries")).toHaveLength(1);
+  });
+
+  it("serializes a shared Mate under All and cancels all open assignments", async () => {
+    const task = await mate();
+    const flow = branches([task, task, await mate("Other")]);
+    if (flow.steps[1].kind === "parallel") flow.steps[1].limit = "all";
+    const id = start(books.create(flow));
+    await books.tick();
+    expect(atStep(id, "3")).toBeUndefined();
+    expect(atStep(id, "4").assignmentId).toBeTruthy();
+    await report(id, "First", "completed", "2");
+    await books.tick();
+    expect(atStep(id, "3").assignmentId).toBeTruthy();
+    await books.cancel(id);
+    await books.tick();
+    for (const card of ["3", "4"]) expect(assistantsService.assignment("default", atStep(id, card).assignmentId!)!.status).toBe("canceled");
+    expect(run(id).status).toBe("canceled");
+  });
+
+  it("waits for the fifth branch while three successes are still possible", async () => {
+    const tasks = await Promise.all(["One", "Two", "Three", "Four", "Five"].map(name => mate(name)));
+    const flow = branches(tasks, { failure: "continue", threshold: 3 });
+    const id = start(books.create(flow));
+    await books.tick();
+    for (const card of ["3", "2", "4", "5"]) {
+      await report(id, "Result " + card, card === "2" || card === "3" ? "completed" : "failed", card);
+      await books.tick();
+      expect(atStep(id, "7")).toBeUndefined();
+    }
+    expect(atStep(id, "6").assignmentId).toBeTruthy();
+    await report(id, "Unavailable", "failed", "6");
+    await books.tick();
+    expect(atStep(id, "7").trace?.merged).toEqual(["2", "3"]);
+    expect(atStep(id, "8").result).toBe("## One\n\nResult 2\n\n## Two\n\nResult 3");
+    expect(run(id).status).toBe("completed");
+  });
+
+  it.each([0, 1, 2])("handles %i successful branches when the requested three are impossible", async count => {
+    const flow = branches([await mate("A"), await mate("B"), await mate("C")], { failure: "continue", threshold: 3 });
+    const id = start(books.create(flow));
+    await books.tick();
+    for (let i = 0; i < 3; i++) {
+      await report(id, String(i), i < count ? "completed" : "failed", String(i + 2));
+      await books.tick();
+      if (run(id).status !== "running") break;
+    }
+    if (count === 0) {
+      expect(atStep(id, "5").error).toContain("No successful result");
+      expect(run(id).status).toBe("failed");
+    } else {
+      expect(atStep(id, "5").trace?.merged).toHaveLength(count);
+      expect(run(id).status).toBe("completed");
+    }
+  });
+
+  it("never sends an explicitly missing variable to the next Mate, even with a fallback", async () => {
+    const flow = branches([await mate("A"), await mate("B")], { threshold: 1 }, { ...await mate("Editor"), instructions: "Read {{3.result}}", fallback: true });
+    const id = start(books.create(flow));
+    await books.tick();
+    await report(id, "Only A", "completed", "2");
+    await books.tick();
+    expect(atStep(id, "5")).toMatchObject({ status: "failed", assignmentId: null, error: expect.stringContaining("{{3.result}}") });
+    expect(run(id).status).toBe("failed");
+  });
+});
+
+describe("Recovery and independent deliveries", () => {
+  it("uses the Merge retry budget alone after 5 and 15 seconds and keeps the successful work", async () => {
+    const flow = branches([{ ...await mate("First"), retries: 2 }, await mate("Second")], {failure: "retry"});
+    const id = start(books.create(flow));
+    const assign = assistantWork.assign.bind(assistantWork);
+    const transient = new Error("Temporarily unavailable");
+    let calls = 0;
+    vi.spyOn(assistantWork, "assign").mockImplementation((...args) => {
+      if ((args[0] as {toAssistantId: string}).toAssistantId === (flow.steps[2] as {assistantId: string}).assistantId) {
+        calls++;
+        return Promise.reject(transient);
+      }
+      return assign(...args);
+    });
+    await books.tick();
+    await report(id, "Ready", "completed", "3");
+    await books.tick();
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(calls).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls).toBe(2);
+    await books.stop();
+    books.start();
+    await vi.advanceTimersByTimeAsync(14999);
+    expect(calls).toBe(2);
+    await vi.advanceTimersByTimeAsync(1);
+    await books.tick();
+    expect(calls).toBe(3);
+    expect(run(id).status).toBe("failed");
+    expect(atStep(id, "2").attempt).toBe(3);
+    expect(atStep(id, "3").attempt).toBe(1);
+    vi.mocked(assistantWork.assign).mockRestore();
+    books.retry({runId: id, attemptId: atStep(id, "2").id});
+    await books.tick();
+    await report(id, "Recovered", "completed", "2");
+    await books.tick();
+    expect(run(id).status).toBe("completed");
+    expect(current(id).result).toContain("Ready");
+  });
+
+  it("gives a confirmed failure to Fallback, never automatically retries an accepted assignment", async () => {
+    const flow = draft(await mate("Original"), { ...await mate("Task"), retries: 2, fallback: true }, page, await mate("Backup"), notify);
+    flow.steps[1].links = [...link("2"), ...link("3", "fallback")];
+    flow.steps[2].links = [];
+    const id = start(books.create(flow));
+    await books.tick();
+    await finishTask(id, "Original input");
+    await report(id, "Network error", "failed", "1");
+    await books.tick();
+    expect(atStep(id, "2").status).toBe("skipped");
+    expect(atStep(id, "1").attempt).toBe(1);
+    expect(atStep(id, "3").input).toContain("Original input");
+    expect(atStep(id, "3").input).toContain("Network error");
+    await report(id, "Done", "completed", "3");
+    await books.tick();
+    expect(run(id).status).toBe("completed");
+  });
+
+  it("only retries unaccepted work, recovers a lost assignment acknowledgment and never routes it to Fallback", async () => {
+    const flow = draft({ ...await mate(), retries: 1, fallback: true }, notify, page);
+    flow.steps[0].links = [...link("1"), ...link("2", "fallback")];
+    flow.steps[1].links = [];
+    const id = start(books.create(flow));
+    const assign = assistantWork.assign.bind(assistantWork);
+    const spy = vi.spyOn(assistantWork, "assign").mockRejectedValueOnce(new Error("network error"))
+      .mockImplementationOnce(async (...args) => { await assign(...args); throw new Error("network error"); });
+    await books.tick();
+    await vi.advanceTimersByTimeAsync(5000);
+    await books.tick();
+    expect(atStep(id, "0").assignmentId).toBeTruthy();
+    await report(id, "Done", "completed", "0");
+    await books.tick();
+    expect(atStep(id, "1").result).toBe("Done");
+    expect(atStep(id, "2").status).toBe("skipped");
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it("recovers settlement after a notification retry commits without recreating its Atlas page", async () => {
+    const flow = draft(await mate(), notify, page);
+    flow.steps[0].links = [...link("1"), ...link("2")];
+    flow.steps[1].links = [];
+    const id = start(books.create(flow));
+    await books.tick();
+    fixture.sqlite.exec("create trigger fail_notice before insert on playbook_deliveries when NEW.destination='notification' begin select raise(abort, 'fail'); end;");
+    await finishTask(id, "Report");
+    expect(run(id).status).toBe("partial");
+    const original = run(id).pageId;
+    expect(original).toBeTruthy();
+    fixture.sqlite.exec("drop trigger fail_notice");
+    books.retry({ runId: id, attemptId: atStep(id, "1").id });
+    await books.tick();
+    expect(run(id).status).toBe("completed");
+    expect(notices.at(-1)?.notice).toMatchObject({ kind: "result", stepId: "1", pageId: original });
+    await books.stop();
+    // Simulate shutdown between committing the last receipt and finalizing the partial run.
+    fixture.sqlite.prepare("update playbook_runs set status = 'partial', finished_at = null where id = ?").run(id);
+    books.start();
+    await books.tick();
+    expect(run(id)).toMatchObject({ status: "completed", pageId: original });
+    expect(atStep(id, "1").attempt).toBe(2);
+    expect(atStep(id, "2").attempt).toBe(1);
+    expect(rows("playbook_deliveries")).toHaveLength(2);
+    expect(rows("atlas_page_revisions")).toHaveLength(1);
+  });
+
+  it("retries only the failed Atlas delivery of a partial run while the next Entry is busy", async () => {
+    const flow = draft(schedule, await mate(), notify, page);
+    flow.steps[1].links = [...link("2"), ...link("3")];
+    flow.steps[2].links = [];
+    const book = books.create(flow);
+    const id = start(book);
+    await books.tick();
+    fixture.sqlite.exec("create trigger fail_page before insert on playbook_deliveries when NEW.destination='atlas' begin select raise(abort, 'fail'); end;");
+    await finishTask(id, "First report");
+    expect(run(id).status).toBe("partial");
+    expect(notices).toHaveLength(1);
+    expect(notices[0].notice).toMatchObject({ kind: "result", stepId: "2" });
+    expect(() => books.retry({runId: id, attemptId: atStep(id, "2").id})).toThrow();
+    const next = start(book);
+    await books.tick();
+    fixture.sqlite.exec("drop trigger fail_page");
+    const input = {runId: id, attemptId: atStep(id, "3").id};
+    books.retry(input);
+    expect(() => books.retry(input)).toThrow();
+    await books.tick();
+    await books.tick();
+    expect(run(id).status).toBe("completed");
+    expect(run(next).status).toBe("running");
+    expect(atStep(id, "2").attempt).toBe(1);
+    expect(atStep(id, "3")).toMatchObject({ attempt: 2, result: "First report" });
+    expect(rows("playbook_deliveries")).toHaveLength(2);
+    expect(notices.at(-1)?.notice).toMatchObject({ kind: "result", update: true, pageId: run(id).pageId });
+    expect(rows("atlas_page_revisions")).toEqual([expect.objectContaining({ markdown: expect.stringContaining("First report") })]);
   });
 });

@@ -72,7 +72,7 @@
   border-radius: 0.875rem;
 }
 /* On narrower screens, place the run history above the canvas controls. */
-@container playbook (width < 34rem) or ((width < 46rem) and (height >= 30rem)) {
+@container playbook (width < 40rem) or ((width < 50rem) and (height >= 30rem)) {
   .playbook-top-bar {
     inset: 0.75rem 0.75rem auto;
     gap: 0.5rem;
@@ -89,7 +89,7 @@
     max-width: calc(100% - 1.5rem);
   }
 }
-@container playbook (width < 34rem) {
+@container playbook (width < 40rem) {
   .playbook-dock {
     inset-inline: 0.75rem;
     grid-template-columns: 1fr;

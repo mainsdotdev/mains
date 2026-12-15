@@ -11,7 +11,7 @@ import {
   type AnySQLiteColumn,
 } from "drizzle-orm/sqlite-core";
 import { LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS, SUPPORTED_PROVIDER_IDS } from "@mains/contracts/provider-ids";
-import { PLAYBOOK_SOURCES, PLAYBOOK_STATUSES, type PlaybookStep, type PlaybookVersion } from "@mains/contracts/playbooks";
+import { PLAYBOOK_SOURCES, PLAYBOOK_STATUSES, type PlaybookStep, type PlaybookVersion, type PlaybookTrace, type PlaybookModel } from "@mains/contracts/playbooks";
 import { DEFAULT_MODE_ID, MODE_IDS } from "@mains/contracts/modes";
 import { ISSUE_STATUS_CATEGORIES } from "@mains/contracts/issue-status";
 import { PULSE_FREQUENCIES, type RoutineSchedule } from "@mains/contracts/routine-schedule";
@@ -227,6 +227,7 @@ export const appSettings = sqliteTable("app_settings", {
 
   commitInstructions: text("commit_instructions").notNull().default(""),
   prInstructions: text("pr_instructions").notNull().default(""),
+  playbookCondition: text("playbook_condition", { mode: "json" }).$type<PlaybookModel>(),
   atlasAutoTagging: text("atlas_auto_tagging"),
 
   seedVersion: integer("seed_version").notNull().default(0),
@@ -1760,6 +1761,7 @@ export const playbookAttempts = sqliteTable("playbook_attempts", {
   error: text("error"),
   assignmentId: text("assignment_id"),
   workerRunId: text("worker_run_id"),
+  trace: text("trace", { mode: "json" }).$type<PlaybookTrace>(),
   startedAt: integer("started_at", { mode: "timestamp" }).notNull(),
   finishedAt: integer("finished_at", { mode: "timestamp" }),
 }, t => [
@@ -1767,14 +1769,15 @@ export const playbookAttempts = sqliteTable("playbook_attempts", {
   check("check_playbook_attempts_evidence", sql`json_valid(${t.evidence})`),
 ]);
 
-/** One committed destination per run, independent of how many attempts it took. */
+/** One committed delivery per run and Output card, independent of how many attempts it took. */
 export const playbookDeliveries = sqliteTable("playbook_deliveries", {
-  runId: text("run_id").primaryKey().notNull().references(() => playbookRuns.id, { onDelete: "cascade" }),
+  stepId: text("step_id").notNull(),
+  runId: text("run_id").notNull().references(() => playbookRuns.id, { onDelete: "cascade" }),
   destination: text("destination", { enum: ["atlas", "notification"] }).notNull(),
   title: text("title").notNull(),
   pageId: text("page_id"),
   createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
-});
+}, t => [primaryKey({ columns: [t.runId, t.stepId] })]);
 
 /* -----------------------------
    PULSES (scheduled work runs)

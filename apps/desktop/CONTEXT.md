@@ -448,14 +448,19 @@ a barrel used by backend modules.
 
 A **Playbook** is a local, account-scoped canvas in the Mates sidebar below
 New mate. Pulse links to the same library at `/assistants/playbooks`. Cards
-connect via `nextId`. Inputs sit on the left and outputs on the right. Templates
-and new steps flow left to right. Toolbar cards arrive unconnected unless a
-card is selected. Selecting a card sets the insertion point, preserving the
-next link. Arrange steps lays out each path in a row and places shared cards
-once. Canvas position has no effect on execution.
+store ordered `links` with an exit port and target card ID. Inputs sit on the
+left and outputs on the right. Toolbar cards arrive unconnected unless a card
+is selected. Selecting a card sets the insertion point. Select an exit when
+there are multiple choices. Arrange steps lays out branches from left to
+right and places shared cards once. Canvas position has no effect on execution.
+The 0060 migration upgrades drafts, published graphs, run snapshots, active
+attempts and delivery receipts together.
 
-The Run menu offers connected Entries and Mates with no preceding execution step.
-Each run follows one path to an in-app notification or an Atlas Page.
+The Run menu offers connected Entry, Mate and Parallel cards with no preceding
+execution step. A Parallel group can run manually without an Entry. Schedules
+and webhooks still require an Entry. If there is no starting card, Run
+explains what to add or connect.
+Each run captures the reachable graph for its source, up to 32 cards per canvas.
 Entry and Prompt cards have only a right-side output. A Prompt connects
 directly to one Mate card. It contributes text without starting a run.
 Each Mate receives its instructions and all its nonempty connected prompts
@@ -464,6 +469,29 @@ supply the whole task when the instructions field is empty. The previous result 
 webhook payload is provided separately as reference data. Moving cards
 keeps that order. Removing a Mate detaches its prompts. The combined task,
 including runtime input, is subject to the Mate assignment limit of 24,000 characters.
+
+The variable picker is hidden in Mate and Prompt fields. Existing references
+to results, sources and webhook payloads still display by name and are
+stored by card ID. Only values on the executed path, including the inputs
+frozen by Merge, can resolve. A missing reference stops execution before
+assignment, even with Fallback enabled.
+
+Approval follows Approve or Reject. An optional rejection reason goes with
+the report on the Reject route. Without that connection the run ends rejected.
+Condition defaults to a local Yes/No rule with a sample preview. AI mode uses
+one shared model chosen on first adding a Condition or later in Settings →
+Playbooks. Dismissing the initial prompt leaves rules available. An invalid
+model response fails the step immediately. Each exit needs a link or an
+explicit end.
+
+Adding Parallel creates two Mate branches and a paired Merge. Each branch
+contains one or more sequential Mate tasks. The default concurrency is two.
+With three or more branches, the user can raise the limit or choose All.
+Shared Mates or writable workspaces still serialize. Merge waits for all
+branches by default, combining results in branch order as named sections,
+plain text or JSON. Optional early continuation freezes the result once,
+skips queued tasks and lets accepted tasks finish for history only. Continue
+with successful results requires at least one success.
 
 Entry cards show a summary on the canvas. Expand an Entry to choose **Manual**,
 **Scheduled** or **Webhook**. New Entries default to **Manual** and start with
@@ -485,7 +513,7 @@ scoped by backend and account. Only the selected editor mounts.
 
 The backend stores the draft, published version and run snapshots separately.
 Each snapshot includes the prompts attached to the selected tasks. The first
-card identifies the starting step. Connected prompts have no separate attempts.
+card and `sourceStepId` identify the starting step. Connected prompts have no separate attempts.
 Opening or copying a draft preserves its saved positions and connections.
 The same connection rules apply to manual, scheduled and webhook runs.
 Enabling or updating triggers in the toolbar publishes the paths of all Scheduled
@@ -496,9 +524,19 @@ Each timed Entry has its own IANA time zone and next run time. One run per
 Playbook may be open. A different Entry due during a run waits for it to finish.
 Missed times coalesce into one run per Entry. Each Mate step uses an assignment keyed by its
 attempt id and advances on its reported result and evidence. A pending approval
-survives restarts and gates subsequent steps. Retry keeps the original input and
-snapshot. An Atlas Page and the delivery receipt commit together. Playbooks stay
-on their owning backend and are available to desktop and web owners.
+survives restarts and gates subsequent steps. Only confirmed transient failures
+before assignment are eligible for automatic retry. Merge controls retries
+within its group (two extra attempts after 5 and 15 seconds). Outside a group
+each Mate has its own retry budget, off by default, and an optional fallback.
+Uncertain tasks wait for user review. Attempt history persists branches,
+selected exits, retry times and Merge inputs.
+
+One exit may deliver concurrently to multiple terminal Outputs. An Atlas Page
+and its receipt commit together, with a unique receipt per run and Output.
+After all deliveries settle, partial success releases the active run slot.
+Retrying a failed Output reuses that run’s saved input independently of a newer
+run. The result notification offers links to the run and any saved Atlas page.
+Playbooks stay on their owning backend and are available to desktop and web owners.
 
 Each webhook Entry registers its own URL through the Pulse relay. Registration
 and activation are separate. The expanded editor reads credentials on demand.

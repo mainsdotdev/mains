@@ -661,6 +661,9 @@ export const assistantsService = {
         }
         return value;
     },
+    userAssignmentByKey(accountId: string, assistantId: string, key: string) {
+        return assistantsRepo.byKey(accountId, JSON.stringify(["user", assistantId, key]));
+    },
     assignment(accountId: string, id: string) {
         const task = assistantsRepo.assignment(text(id, "Assignment"));
         return task?.accountId === text(accountId, "Account") ? { ...task, activity: assistantTaskActivity(task.id) } : null;

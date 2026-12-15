@@ -27,6 +27,8 @@ import type { UploadedFile } from "@/components/ui";
 import previewReducer from "@/lib/redux/slices/previewSlice";
 import appSettingsReducer, { setDeveloperSidebarView, type DeveloperSidebarView } from "@/lib/redux/slices/appSettingsSlice";
 import { DocumentViewerProvider, useDocumentViewer } from "@/hooks/use-document-viewer";
+import { AppNavigationProvider, useAppNavigation } from "@/hooks/use-app-navigation";
+import { useJumpToRun } from "./use-jump-to-run";
 
 const mocks = vi.hoisted(() => ({
   getState: vi.fn(),
@@ -247,12 +249,15 @@ function workspacePage(
   const wrapper = ({ children }: { children: ReactNode }) => createElement(
     Provider,
     { store } as ComponentProps<typeof Provider>,
-    createElement(MemoryRouter, { initialEntries: [routedRunId ? `/code/runs/${routedRunId}` : "/code/ws-1"] }, routedRunId
-      ? createElement(Routes, null, createElement(Route, { path: "/code/runs/:runId", element: children }))
-      : children),
+    createElement(MemoryRouter, { initialEntries: [routedRunId ? `/code/runs/${routedRunId}` : "/code/ws-1"] },
+      createElement(AppNavigationProvider, null, routedRunId
+        ? createElement(Routes, null, createElement(Route, { path: "/code/runs/:runId", element: children }))
+        : children)),
   );
   return { store, ...renderHook(() => ({
     ...useWorkspacePage(providerId, !!mirroredSpaceIds, mirroredSpaceIds),
+    navigation: useAppNavigation(),
+    jump: useJumpToRun(),
     pathname: useLocation().pathname,
   }), { wrapper }) };
 }
@@ -669,6 +674,59 @@ describe("project chat sidebar", () => {
     view.rerender();
     await waitFor(() => expect(view.result.current.tabRuns.map((chat) => chat.id)).toEqual(["older-chat"]));
     expect(view.store.getState().workspace.openRunIds).toEqual(["older-chat"]);
+    view.unmount();
+  });
+
+  it("navigates between conversation tabs, skips reselecting a tab and returns to a draft", async () => {
+    conversations();
+    const view = workspacePage();
+    await waitFor(() => expect(view.result.current.activeTab).toBe("recent-chat"));
+    act(() => view.result.current.handleSelectRunTab("older-chat"));
+    act(() => view.result.current.handleSelectRunTab("older-chat"));
+    expect(view.result.current.pathname).toBe("/code/ws-1");
+    act(() => view.result.current.navigation.back!());
+    expect(view.result.current.activeTab).toBe("recent-chat");
+    expect(view.result.current.navigation.back).toBeUndefined();
+    act(() => view.result.current.navigation.forward!());
+    expect(view.result.current.activeTab).toBe("older-chat");
+    act(() => view.result.current.handleNewRun());
+    act(() => view.result.current.setGoal("Keep this draft"));
+    act(() => view.result.current.navigation.back!());
+    expect(view.result.current.activeTab).toBe("older-chat");
+    act(() => view.result.current.navigation.forward!());
+    expect(view.result.current.activeTab).toBe("new-run");
+    expect(view.result.current.goal).toBe("Keep this draft");
+    view.unmount();
+  });
+
+  it("restores sidebar chats sharing one workspace path without archiving either", async () => {
+    const chats = conversations();
+    const view = workspacePage("claude_code", "chats");
+    await waitFor(() => expect(view.result.current.activeTab).toBe("recent-chat"));
+    await act(async () => view.result.current.jump(chats[1]));
+    expect(view.result.current.activeTab).toBe("older-chat");
+    act(() => view.result.current.navigation.back!());
+    expect(view.result.current.activeTab).toBe("recent-chat");
+    act(() => view.result.current.navigation.forward!());
+    expect(view.result.current.activeTab).toBe("older-chat");
+    expect(view.store.getState().workspace.openRunIds).toEqual(["older-chat"]);
+    expect(mocks.archiveRun).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("returns to the conversation created from a draft after sending", async () => {
+    const chats = conversations();
+    const created = { ...chats[0], id: "created" };
+    mocks.getById.mockImplementation(async (id) => ({ success: true, data: [created, ...chats].find((chat) => chat.id === id) }));
+    mocks.executeRun.mockResolvedValue(created.id);
+    const view = workspacePage();
+    await waitFor(() => expect(view.result.current.activeTab).toBe("recent-chat"));
+    act(() => view.result.current.handleNewRun());
+    await act(async () => { expect(await view.result.current.handleExecute("Hello")).toBe(created.id); });
+    act(() => view.result.current.navigation.back!());
+    expect(view.result.current.activeTab).toBe("recent-chat");
+    act(() => view.result.current.navigation.forward!());
+    expect(view.result.current.activeTab).toBe(created.id);
     view.unmount();
   });
 

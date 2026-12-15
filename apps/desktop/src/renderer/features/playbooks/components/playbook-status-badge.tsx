@@ -10,6 +10,8 @@ const statuses = {
   completed: { tone: "success", icon: Check },
   failed: { tone: "danger", icon: Warning },
   canceled: { tone: "neutral", icon: Stop },
+  partial: { tone: "warning", icon: Warning },
+  skipped: { tone: "neutral", icon: Stop },
   rejected: { tone: "danger", icon: Close },
 } satisfies Record<PlaybookStatus, { tone: StatusTone; icon: typeof Check }>;
 

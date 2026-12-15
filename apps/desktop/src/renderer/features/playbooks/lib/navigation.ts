@@ -6,6 +6,6 @@ export function needsPlaybookReview(book: PlaybookSummary) {
 
 export const PLAYBOOKS_PATH = "/assistants/playbooks";
 
-export function playbookHref(id: string, runId?: string) {
-  return `${PLAYBOOKS_PATH}/${encodeURIComponent(id)}${runId ? "?history=" + encodeURIComponent(runId) : ""}`;
+export function playbookHref(id: string, runId?: string, stepId?: string) {
+  return `${PLAYBOOKS_PATH}/${encodeURIComponent(id)}${runId ? "?history=" + encodeURIComponent(runId) + (stepId ? "&step=" + encodeURIComponent(stepId) : "") : ""}`;
 }

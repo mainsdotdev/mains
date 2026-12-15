@@ -57,7 +57,7 @@ describe("Settings sections", () => {
       "general", "appearance", "backends", "notifications", "shortcuts",
     ]);
     expect(features.items.map((item) => item.id)).toEqual([
-      "atlas", "git", "lens", "dashboard", "archive",
+      "playbooks", "atlas", "git", "lens", "dashboard", "archive",
     ]);
     expect(getSettingsSection("lens").label).toBe("Lens");
     expect(getSettingsSection("shortcuts").label).toBe("Keyboard Shortcuts");

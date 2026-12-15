@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import {
   Web,
   SidebarClose,
@@ -10,7 +10,7 @@ import { useModeConfig } from "@/hooks/use-mode-config";
 import { ChatActionsMenu } from "@/features/workspace/components/chat-actions-menu";
 import { useKeyboardShortcutBinding } from "@/providers/keyboard-shortcuts-provider";
 import { keyboardShortcutLabel } from "../../../../shared/keyboard-shortcuts";
-import { setLayoutWidthVar } from "@/hooks/use-layout-width-vars";
+import { useMeasuredLayoutWidth } from "@/hooks/use-layout-width-vars";
 import { LAYOUT_TOGGLE_WIDTH_VAR } from "@/lib/layout";
 
 interface ToggleButtonProps {
@@ -32,22 +32,7 @@ export function ToggleButton({
   showRightPanelToggle = true,
   newTabAction,
 }: ToggleButtonProps) {
-  const controlsRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const node = controlsRef.current;
-    if (!node) return;
-    const syncWidth = () => {
-      const width = node.getBoundingClientRect().width;
-      setLayoutWidthVar(LAYOUT_TOGGLE_WIDTH_VAR, width);
-    };
-    syncWidth();
-    const observer = new ResizeObserver(syncWidth);
-    observer.observe(node);
-    return () => {
-      observer.disconnect();
-      document.documentElement.style.removeProperty(LAYOUT_TOGGLE_WIDTH_VAR);
-    };
-  }, []);
+  const controlsRef = useMeasuredLayoutWidth(LAYOUT_TOGGLE_WIDTH_VAR);
 
   const { embeddedBrowser } = useCapabilities();
   const { showRightPanel } = useModeConfig();

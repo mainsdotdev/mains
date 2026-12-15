@@ -9,7 +9,8 @@ import { composerAnnotationPrompt, hasComposerMessage, messageSubmissionOrder } 
 import { runMessageQueue } from "../lib/run-message-queue";
 import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { toast } from "@/components/ui";
-import { useNavigate, useParams } from "react-router-dom";
+import { createPath, useLocation, useNavigate, useParams } from "react-router-dom";
+import { useAppNavigation } from "@/hooks/use-app-navigation";
 import { useAppSelector, useAppDispatch } from "@/lib/redux/hooks";
 import {
   transferConversationSettings,
@@ -67,6 +68,8 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
   const appContext = mcpPanel?.appContext;
   const sendingRef = useRef(false);
   const navigate = useNavigate();
+  const location = useLocation();
+  const { restore, remember } = useAppNavigation();
   const { runId: routeRunId } = useParams<{ runId?: string }>();
 
   const activeTab = useAppSelector(
@@ -144,6 +147,16 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
   );
 
   const singleChatTab = useProjectChats && showTabs;
+  const trackWorkspace = !mirrorOnly && showTabs && !routeRunId && !!workspaceId;
+  const restoredTab = trackWorkspace && restore?.workspaceId === workspaceId ? restore.tab : undefined;
+  const visitTab = useCallback((tab: string) => {
+    if (!trackWorkspace || !remember || activeTab === tab) return;
+    navigate(createPath(location), { state: location.state });
+  }, [activeTab, location, navigate, remember, trackWorkspace]);
+  const showSubmittedRun = useCallback((runId: string) => {
+    if (mode !== "developer") navigate(`/code/runs/${runId}`);
+    else if (trackWorkspace) remember?.({ workspaceId, tab: runId }, { submitted: true });
+  }, [mode, navigate, trackWorkspace, remember, workspaceId]);
   const contextualRunId = isReviewTab(activeTab) ? reviewRunId : previousNonEditorTab;
   const chatTabRunId = isNewRunTab(activeTab) ? null
     : isRunTab(activeTab) ? activeTab
@@ -189,7 +202,8 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
     mode,
     visibleRunId,
     switchableWorkspaceIds,
-    { retainedRunIds: [...openRunIds, ...(singleChatTab && chatTabRunId ? [chatTabRunId] : []), ...(pendingRunId ? [pendingRunId] : [])] },
+    { retainedRunIds: [...openRunIds, ...(singleChatTab && chatTabRunId ? [chatTabRunId] : []),
+      ...(pendingRunId ? [pendingRunId] : []), ...(restoredTab && isRunTab(restoredTab) ? [restoredTab] : [])] },
   );
 
   const tabRuns = useMemo(() => {
@@ -489,6 +503,25 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
     run();
   }, [activeViewKey, viewKey, showTabs, pendingReviewTarget, workspaceId, selectedWorkspace, providerId, selectedModel, newRunSettings, conversation.ready, loadingProviders, readyToSend, beginSettingsIntent, rememberSettings, executeReview, dispatch, contextParts]);
 
+  // A Code history entry can name a particular chat within the workspace.
+  // Restore it once, after the run list has checked availability and ownership.
+  const restoredKey = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!restoredTab) restoredKey.current = null;
+    if (!trackWorkspace || activeViewKey !== viewKey || pendingRunId) return;
+    if (restoredTab) {
+      if (restoredKey.current === location.key) return;
+      if (isRunTab(restoredTab) && !runs.some((run) => run.id === restoredTab)) return;
+      restoredKey.current = location.key;
+      if (activeTab !== restoredTab) dispatch(setActiveTab(restoredTab));
+    } else if (isNewRunTab(activeTab) || activeRun) {
+      remember?.({ workspaceId, tab: activeTab });
+    } else if (runsLoaded && !runs.length) {
+      remember?.({ workspaceId });
+    }
+  }, [trackWorkspace, activeViewKey, viewKey, pendingRunId, restoredTab, location.key,
+    runs, runsLoaded, activeRun, activeTab, dispatch, remember, workspaceId]);
+
   useLayoutEffect(() => {
     if (activeViewKey !== viewKey || !showTabs) return; // tab-less neutral state is the new-chat screen
     if (isReviewTab(activeTab)) {
@@ -502,13 +535,13 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
     if (workspaceViewNeedsDefaultRun && runs.length > 0 && !selectedFile && activeTab === "editor") {
       // A jump into another workspace names its run; landing on the newest
       // first would flash it before the jump is consumed.
-      const requested = runs.find((r) => r.id === pendingRunId);
+      const requested = runs.find((r) => r.id === (pendingRunId ?? restoredTab));
       if (pendingRunId && !requested) return;
       const target = requested ?? runs[0];
       dispatch(setActiveTab(target.id));
       selectTab(target.id);
     }
-  }, [activeViewKey, viewKey, showTabs, runs, selectedFile, activeTab, composeTargetRunId, selectedRunId, pendingRunId, workspaceViewNeedsDefaultRun, dispatch, selectTab]);
+  }, [activeViewKey, viewKey, showTabs, runs, selectedFile, activeTab, composeTargetRunId, selectedRunId, pendingRunId, restoredTab, workspaceViewNeedsDefaultRun, dispatch, selectTab]);
 
   // A saved/closed draft can leave the neutral editor placeholder without a
   // file or chat. In the project view it is still a new conversation.
@@ -541,6 +574,7 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
 
   const tabHandlers = useTabHandlers({
     activeTab,
+    visitTab,
     runs: tabRuns,
     closeOnly: singleChatTab,
     closeTab,
@@ -631,11 +665,11 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
       if (visible.workspaceViewKey !== viewKey ||
           (visible.composerContextKey !== ownerKey && visible.composerContextKey !== nextOwnerKey)) return null;
       dispatch(setActiveTab(runId));
-      if (mode !== "developer") navigate(`/code/runs/${runId}`);
+      showSubmittedRun(runId);
       return runId;
     } finally { sendingRef.current = false; }
   }, [readyToSend, mode, workspaceId, createVoiceConversation, selectedWorkspace, selectedCollectionId,
-    runAdditionalDirectories, newRunSettings, composeTargetRunId, beginSettingsIntent, rememberSettings, saveDraftSettingsToRun, contextParts, ownerKey, dispatch, attachAppRun, viewKey, navigate]);
+    runAdditionalDirectories, newRunSettings, composeTargetRunId, beginSettingsIntent, rememberSettings, saveDraftSettingsToRun, contextParts, ownerKey, dispatch, attachAppRun, viewKey, showSubmittedRun]);
 
   const handoffDisabled = handingOff || composerVoicePhase !== "idle" || !!runQueue.controls?.queue?.messages.length;
   const handleExecute = useCallback(async (message?: string, options: McpAppMessageOptions & { handoff?: ComposerHandoff } = {}) => {
@@ -760,7 +794,7 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
         dispatch(setActiveTab(nextRunId));
         if (continuing) selectTab(nextRunId);
       }
-      if (mode !== "developer") navigate(`/code/runs/${nextRunId}`);
+      showSubmittedRun(nextRunId);
       return nextRunId;
     } finally {
       uploadSubmission.close();
@@ -770,7 +804,7 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
   }, [goal, contextItems, runAdditionalDirectories, additionalDirectories, mode, workspaceId, selectedWorkspace,
     providerInactive, providerSpaces, conversationSettingsReady, handoffDisabled, setRuns,
     selectedModel, conversationSettings, newRunSettings, readyToSend, beginSettingsIntent, rememberSettings, saveDraftSettingsToRun, executeRun, continueRun, composeTargetRunId, composeTargetRun, selectTab, canResume,
-    setUploadedFiles, dispatch, providerId, spaceId, backendId, selectedCollectionId, navigate, ownerKey, contextParts, appContext, attachAppRun, viewKey, supportsTurnSteer, runQueue, beginPrompt, acceptPrompt, rejectPrompt, history]);
+    setUploadedFiles, dispatch, providerId, spaceId, backendId, selectedCollectionId, showSubmittedRun, ownerKey, contextParts, appContext, attachAppRun, viewKey, supportsTurnSteer, runQueue, beginPrompt, acceptPrompt, rejectPrompt, history]);
 
   // Auto-execute when pendingAutoExecute was set (e.g. "Review Changes" button, suggestion chips)
   useEffect(() => {
@@ -832,13 +866,13 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
             clearAutomaticInput();
             if (!composeTargetRunId) moveTransientUploadsToOwner(ownerKey, nextOwnerKey, { merge: true });
             dispatch(setActiveTab(newRunId));
-            if (mode !== "developer") navigate(`/code/runs/${newRunId}`);
+            showSubmittedRun(newRunId);
           }
         }
       };
       run();
     }
-  }, [autoExecute, goal, executeRun, continueRun, mode, workspaceId, selectedWorkspace, providerId, spaceId, backendId, selectedModel, conversationSettings, newRunSettings, conversation.ready, loadingProviders, readyToSend, beginSettingsIntent, rememberSettings, saveDraftSettingsToRun, selectedCollectionId, runAdditionalDirectories, navigate, dispatch, activeRunId, canResume, activeRun, clearAutomaticInput, ownerKey, contextParts, composeTargetRunId]);
+  }, [autoExecute, goal, executeRun, continueRun, mode, workspaceId, selectedWorkspace, providerId, spaceId, backendId, selectedModel, conversationSettings, newRunSettings, conversation.ready, loadingProviders, readyToSend, beginSettingsIntent, rememberSettings, saveDraftSettingsToRun, selectedCollectionId, runAdditionalDirectories, showSubmittedRun, dispatch, activeRunId, canResume, activeRun, clearAutomaticInput, ownerKey, contextParts, composeTargetRunId]);
 
   const runLabel = (r: { title?: string; goal: string }) =>
     r.title?.trim() ? r.title : r.goal;

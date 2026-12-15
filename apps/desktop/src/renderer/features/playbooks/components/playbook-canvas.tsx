@@ -5,7 +5,8 @@ import type { Assistant } from "@mains/contracts/assistants";
 import { Connect } from "@/components/ui/icons";
 import type { PlaybookCamera, PlaybookTab } from "@/lib/redux/slices/playbooksSlice";
 import { maxZoom, minZoom, usePlaybookViewport } from "../hooks/use-playbook-viewport";
-import { canConnect, connect, describeStep, editorStepHeight, stepHeight, stepTitle, stepWidth } from "../lib/steps";
+import { variableLabel } from "../lib/variables";
+import { canConnect, connect, describeStep, cardHeight, stepHeight, stepTitle, stepWidth } from "../lib/steps";
 import { PlaybookTools, PlaybookViewTools } from "./playbook-tools";
 import { StepCard, type Card, type CardEditor } from "./step-card";
 import "@xyflow/react/base.css";
@@ -21,7 +22,9 @@ interface Props {
   steps: PlaybookStep[];
   mates: Assistant[];
   cardEditor?: CardEditor;
+  retryOutput?(id: string): void;
   stepExpanded: boolean;
+  routes: Map<string, string | undefined>;
   statuses: Map<string, PlaybookStatus>;
   selected?: string;
   history: boolean;
@@ -39,7 +42,7 @@ interface Props {
   onRemove(id: string): void;
 }
 
-export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, stepExpanded, statuses, selected, history, busy, showGrid, titleBar, actions, notice, children,
+export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, retryOutput, stepExpanded, statuses, routes, selected, history, busy, showGrid, titleBar, actions, notice, children,
   onSelect, onDismiss, onAdd, onChange, onArrange, onRemove }: Props) {
   const pan = !history && !!tab?.pan;
   const setPan = useCallback((value: boolean) => onTabChange({ pan: value }), [onTabChange]);
@@ -51,20 +54,25 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ste
   const nodes = useMemo<Card[]>(() => steps.map(step => {
     const mate = step.kind === "mate" ? mates.find(item => item.id === step.assistantId) : undefined;
     const label = mate?.name ?? (step.kind === "mate" && step.assistantId ? "Unavailable Mate" : stepTitle(step, steps));
-    const height = cardEditor ? editorStepHeight(step.kind) : stepHeight;
+    const height = cardHeight(step, !!cardEditor);
+    const description = variableLabel(describeStep(step), step, steps, mates);
     return {
       id: step.id, type: "playbook", position: { x: step.x, y: step.y }, width: stepWidth, height,
       // Grow equally above and below the connection points so links stay level.
       origin: [0, (height - stepHeight) / (2 * height)],
-      data: { step, mate, label, editor: cardEditor, status: statuses.get(step.id) }, selected: selected === step.id,
+      data: { step, steps, mate, label, description, retryOutput: busy ? undefined : retryOutput, editor: cardEditor, status: statuses.get(step.id) }, selected: selected === step.id,
       className: history && statuses.has(step.id) ? "cursor-pointer" : undefined,
-      ariaLabel: label + " · " + describeStep(step).slice(0, 100),
+      ariaLabel: label + " · " + description.slice(0, 100),
     };
-  }), [steps, mates, cardEditor, statuses, selected, history]);
-  const edges = useMemo(() => steps.flatMap(step => step.nextId ? [{
-    id: step.id, source: step.id, target: step.nextId, markerEnd: marker, selectable: false,
-    style: { strokeWidth: 1.8, stroke: statuses.get(step.id) === "completed" ? "var(--color-success)" : "var(--playbook-edge)" },
-  }] : []), [steps, statuses]);
+  }), [steps, mates, cardEditor, statuses, selected, history, busy, retryOutput]);
+  const edges = useMemo(() => steps.flatMap(step => step.links.map(({port, to}) => {
+    const used = routes.has(step.id) && (!routes.get(step.id) || routes.get(step.id) === port) &&
+      statuses.has(to) && statuses.get(to) !== "skipped" && statuses.get(step.id) !== "skipped";
+    return {
+      id: `${step.id}:${port}:${to}`, source: step.id, sourceHandle: port, target: to, markerEnd: marker, selectable: false,
+      style: { strokeWidth: 1.8, stroke: used ? "var(--color-success)" : "var(--playbook-edge)" },
+    };
+  })), [steps, statuses, routes]);
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
@@ -118,8 +126,8 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ste
           }));
         }
       }}
-      isValidConnection={({ source, target }) => canConnect(steps, source, target)}
-      onConnect={({ source, target }) => { if (editable) onChange(connect(steps, source, target)); }}
+      isValidConnection={({ source, target, sourceHandle }) => canConnect(steps, source, target, sourceHandle ?? "next")}
+      onConnect={({ source, target, sourceHandle }) => { if (editable) onChange(connect(steps, source, target, sourceHandle ?? "next")); }}
     >
       {showGrid && <Background color="var(--playbook-dots)" gap={20} size={1.5} />}
       <div className="playbook-dock">
@@ -134,7 +142,7 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ste
     {!steps.length && !history && <div className="pointer-events-none absolute inset-0 grid place-content-center justify-items-center gap-3 px-6 text-center">
       <Connect aria-hidden className="size-8 text-primary-400" />
       <span className="text-sm font-medium">Choose your first step</span>
-      <span className="max-w-64 text-s text-primary-500">Add a card, then drag between the dots to connect your steps.</span>
+      <span className="max-w-64 text-s text-primary-500">Start with Entry, Mate, or Parallel. Drag between the dots to connect steps.</span>
     </div>}
     {history && children && <div inert={busy}
       className="playbook-history-panel flex flex-col noscrollbar overscroll-contain overflow-y-auto">

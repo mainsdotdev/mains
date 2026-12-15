@@ -5,7 +5,6 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MainHeaderProvider, useSetMainHeader } from "@/hooks/use-main-header";
 import { MainContent, getCollapsedHeaderPaddingLeft } from "./main-content";
-import { NAV_RAIL_HIDDEN_OFFSET } from "@/lib/layout";
 
 vi.mock("@/lib/platform", () => ({
   useCapabilities: () => ({ windowChrome: true }),
@@ -68,6 +67,22 @@ describe("MainContent under the expanded browser", () => {
 });
 
 describe("MainContent during sidebar navigation", () => {
+  it("keeps header padding in sync with the content margin during a sidebar toggle", () => {
+    const content = (collapsed: boolean) =>
+      createElement(MainHeaderProvider, null, createElement(RunContent, { expanded: false, collapsed }));
+    const view = render(content(false));
+    const main = screen.getByRole("main");
+    const header = main.querySelector<HTMLElement>("[data-shell-header]")!;
+    view.rerender(content(true));
+    expect(header.style.paddingLeft).toContain("--sidebar-controls-width");
+    expect(header.style.transitionDuration).toBe(main.style.transitionDuration);
+    // CSS ease-out and Tailwind's ease-out use different curves.
+    for (const element of [main, header]) {
+      expect(element.classList.contains("ease-out")).toBe(true);
+      expect(element.classList.contains("motion-reduce:transition-none")).toBe(true);
+    }
+  });
+
   it("keeps contextual actions in the main header while adjacent panels change its edge", () => {
     const actions = createElement("button", null, "Session details");
     const content = (right: string) => {
@@ -124,23 +139,22 @@ describe("MainContent during sidebar navigation", () => {
 });
 
 describe("getCollapsedHeaderPaddingLeft", () => {
-  const desktop = (inset: string) => `calc(${inset} + ${NAV_RAIL_HIDDEN_OFFSET})`;
+  const desktop = (left: string) => `calc(${left} + var(--sidebar-controls-width, 0px) + 0.5rem - var(--nav-rail-width))`;
 
-  it("keeps a tab corner gutter when the rail clears the toggle in fullscreen", () => {
+  it("clears the controls and the tab corner in fullscreen", () => {
     expect(getCollapsedHeaderPaddingLeft(true, true, true, false)).toBe(desktop("0.75rem"));
     expect(getCollapsedHeaderPaddingLeft(true, false, true, false)).toBe(desktop("0.75rem"));
   });
 
-  it("reserves space for the toggle in windowed and narrow fullscreen layouts", () => {
-    expect(getCollapsedHeaderPaddingLeft(true, true, false, false)).toBe(desktop("4.5rem"));
-    expect(getCollapsedHeaderPaddingLeft(true, false, false, false)).toBe(desktop("3rem"));
-    expect(getCollapsedHeaderPaddingLeft(true, true, true, true)).toBe("3rem");
-    expect(getCollapsedHeaderPaddingLeft(true, true, false, true)).toBe("4.5rem");
+  it("accounts for the native macOS lights only in a window", () => {
+    expect(getCollapsedHeaderPaddingLeft(true, true, false, false)).toBe(desktop("5.25rem"));
+    expect(getCollapsedHeaderPaddingLeft(true, false, false, false)).toBe(desktop("0.75rem"));
   });
 
-  it("adds back the column an auto-hidden rail gives up, on desktop only", () => {
-    expect(NAV_RAIL_HIDDEN_OFFSET).toBe("(var(--nav-rail-size) - var(--nav-rail-width))");
-    expect(getCollapsedHeaderPaddingLeft(true, false, false, true)).not.toContain("nav-rail");
+  it("uses just the sidebar toggle on mobile without a navigation rail", () => {
+    expect(getCollapsedHeaderPaddingLeft(true, true, true, true)).toBe("3rem");
+    expect(getCollapsedHeaderPaddingLeft(true, true, false, true)).toBe("4.5rem");
+    expect(getCollapsedHeaderPaddingLeft(true, false, false, true)).toBe("3rem");
   });
 
   it("adds no header inset while the sidebar is open", () => {

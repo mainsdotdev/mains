@@ -29,6 +29,7 @@ import type { ForkTarget } from "../lib/fork-conversation";
 
 interface UseTabHandlersParams {
   activeTab: string;
+  visitTab: (tab: string) => void;
   runs: Array<{ id: string }>;
   closeTab: (runId: string) => Promise<boolean>;
   closeOnly?: boolean;
@@ -40,6 +41,7 @@ interface UseTabHandlersParams {
 
 export function useTabHandlers({
   activeTab,
+  visitTab,
   runs,
   closeTab,
   closeOnly = false,
@@ -107,13 +109,15 @@ export function useTabHandlers({
   );
 
   const handleNewRun = useCallback(() => {
+    visitTab("new-run");
     setActiveRunId(null);
     dispatch(openNewRunTab());
-  }, [setActiveRunId, dispatch]);
+  }, [visitTab, setActiveRunId, dispatch]);
 
   const handleSelectNewRunTab = useCallback(() => {
+    visitTab("new-run");
     dispatch(setActiveTab("new-run"));
-  }, [dispatch]);
+  }, [visitTab, dispatch]);
 
   const handleCloseNewRunTab = useCallback(
     (e: React.MouseEvent) => {
@@ -148,10 +152,11 @@ export function useTabHandlers({
 
   const handleSelectRunTab = useCallback(
     (runId: string) => {
+      visitTab(runId);
       dispatch(setActiveTab(runId));
       selectTab(runId);
     },
-    [dispatch, selectTab],
+    [visitTab, dispatch, selectTab],
   );
 
   const handleSelectIssueTab = useCallback(

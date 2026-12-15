@@ -30,8 +30,8 @@ interface Props {
 }
 
 export function EntrySettings({ step, saved, onChange, onOpenRun }: Props) {
-  const { id, nextId, x, y } = step;
-  const base = { id, nextId, x, y, kind: "entry" } as const;
+  const { id, links, x, y } = step;
+  const base = { id, links, x, y, kind: "entry" } as const;
   const target = useMemo(() => ({ playbookId: saved.id, entryId: id }), [saved.id, id]);
   const live = saved.liveWebhookEntryIds.includes(id);
   const persisted = saved.steps.some(item => item.id === id && item.kind === "entry" && item.webhook);

@@ -1,4 +1,4 @@
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { useAppSelector } from "@/lib/redux/hooks";
 import { useIsMobile } from "@/lib/platform";
 import {
@@ -12,6 +12,24 @@ import {
 /** Imperatively write a layout width var on `:root` (used for live drag preview). */
 export function setLayoutWidthVar(varName: string, width: number) {
   document.documentElement.style.setProperty(varName, `${width}px`);
+}
+
+/** Reserve the live width of a fixed control group in every header. */
+export function useMeasuredLayoutWidth(varName: string) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const syncWidth = () => setLayoutWidthVar(varName, node.getBoundingClientRect().width);
+    syncWidth();
+    const observer = new ResizeObserver(syncWidth);
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      document.documentElement.style.removeProperty(varName);
+    };
+  }, [varName]);
+  return ref;
 }
 
 /**

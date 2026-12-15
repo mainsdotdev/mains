@@ -14,7 +14,7 @@ const active = inArray(runs.status, ["running", "waiting", "blocked"]);
 function availableSchedule() {
   const otherEntry = getDb().select({ id: runs.id }).from(runs).where(and(
     eq(runs.playbookId, playbooks.id), active,
-    sql`json_extract(${runs.snapshot}, '$.steps[0].id') != json_extract(${playbooks.scheduled}, '$.slots[0].entryId')`,
+    sql`json_extract(${runs.snapshot}, '$.sourceStepId') != json_extract(${playbooks.scheduled}, '$.slots[0].entryId')`,
   ));
   return and(local, isNotNull(playbooks.nextRunAt), notExists(otherEntry));
 }
@@ -76,7 +76,9 @@ export const playbooksRepo = {
   },
   pending() {
     return getDb().select({ id: runs.id }).from(runs).innerJoin(playbooks, eq(runs.playbookId, playbooks.id))
-      .where(and(local, inArray(runs.status, ["running", "blocked"]))).all();
+      .where(and(local, sql`(${runs.status} in ('running','blocked') or
+        (${runs.status} in ('partial','failed') and ${runs.finishedAt} is null) or exists (select 1 from ${attempts}
+        where ${attempts.runId} = ${runs.id} and ${attempts.status} in ('running', 'blocked')))`)).all();
   },
   byRequest(playbookId: string, key: string) {
     return getDb().select().from(runs).where(and(eq(runs.playbookId, playbookId), eq(runs.requestKey, key))).get();
@@ -101,19 +103,28 @@ export const playbooksRepo = {
       .where(eq(attempts.runId, runId)).orderBy(sql`${attempts}.rowid ASC`).all()
       .map(({ attempt, chat }) => ({ ...attempt, workerRunId: chat }));
   },
-  current(runId: string) {
-    return getDb().select().from(attempts).where(eq(attempts.runId, runId)).orderBy(sql`rowid DESC`).limit(1).get();
+  attempt(id: string) {
+    return getDb().select().from(attempts).where(eq(attempts.id, id)).get();
+  },
+  nextRetry() {
+    return getDb().select({ at: sql<number | null>`min(json_extract(${attempts.trace}, '$.retryAt'))` })
+      .from(attempts).where(and(eq(attempts.status, "running"),
+        sql`json_extract(${attempts.trace}, '$.retryAt') > ${Date.now()}`)).get()?.at;
   },
   insertAttempt(row: typeof attempts.$inferInsert) {
     getDb().insert(attempts).values(row).run();
   },
-  patchAttempt(id: string, patch: Partial<Pick<AttemptRow, "result" | "status" | "error" | "evidence" | "assignmentId" | "workerRunId" | "finishedAt">>) {
+  patchAttempt(id: string, patch: Partial<Pick<AttemptRow, "result" | "status" | "error" | "evidence" | "assignmentId" | "workerRunId" | "finishedAt" | "trace">>) {
     getDb().update(attempts).set(patch).where(eq(attempts.id, id)).run();
   },
   recordDelivery(row: typeof deliveries.$inferInsert) {
     getDb().insert(deliveries).values(row).run();
   },
+  deliveries(runId: string) {
+    return getDb().select({ stepId: deliveries.stepId, pageId: deliveries.pageId }).from(deliveries)
+      .where(eq(deliveries.runId, runId)).all();
+  },
   pageId(runId: string) {
-    return getDb().select({ pageId: deliveries.pageId }).from(deliveries).where(eq(deliveries.runId, runId)).get()?.pageId ?? null;
+    return getDb().select({ pageId: deliveries.pageId }).from(deliveries).where(and(eq(deliveries.runId, runId), isNotNull(deliveries.pageId))).get()?.pageId ?? null;
   },
 };

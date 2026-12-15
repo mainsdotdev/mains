@@ -1,3 +1,4 @@
+import { link } from "@mains/contracts/playbooks";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -119,17 +120,17 @@ describe("backend host acquisition and shutdown", () => {
       await once(owner, "open");
       const { playbooks } = CHANNELS;
       const draft = { title: "Weekly notes", steps: [
-        { kind: "entry", id: "hook", x: 0, y: -150, webhook: true, nextId: null },
-        { kind: "prompt", id: "a", nextId: "task", x: 0, y: 0, text: "Review this draft" },
-        { kind: "mate", id: "task", nextId: "b", x: 160, y: 0, assistantId: null, workspaceId: null, instructions: "" },
-        { kind: "approval", id: "b", nextId: "c", x: 0, y: 150, question: "Continue?" },
-        { kind: "output", id: "c", nextId: null, x: 0, y: 300, destination: "notification", title: "Report" },
+        { kind: "entry", id: "hook", x: 0, y: -150, webhook: true, links: link(null) },
+        { kind: "prompt", id: "a", links: link("task"), x: 0, y: 0, text: "Review this draft" },
+        { kind: "mate", id: "task", links: link("b"), x: 160, y: 0, assistantId: null, workspaceId: null, instructions: "" },
+        { kind: "approval", id: "b", links: link("c"), x: 0, y: 150, question: "Continue?" },
+        { kind: "output", id: "c", links: link(null), x: 0, y: 300, destination: "notification", title: "Report" },
       ] };
       const created = await socketInvoke(owner, 1, playbooks.create, [draft]) as { data: { id: string; revision: number } };
       expect(created).toMatchObject({ success: true, data: { title: draft.title } });
       const { id, revision } = created.data;
       expect(await socketInvoke(owner, 5, playbooks.runNow, [{ id, revision, entryId: "a", requestId: "prompt" }]))
-        .toMatchObject({ success: false, error: expect.stringContaining("Entry or Mate") });
+        .toMatchObject({ success: false, error: expect.stringContaining("Entry, Mate, or Parallel card at the start of the flow") });
       const run = await socketInvoke(owner, 2, playbooks.runNow, [{ id, revision, requestId: "preview",
         test: { stepId: "b", input: "Review this draft" } }]) as { data: { id: string } };
       expect(run).toMatchObject({ success: true });
@@ -177,10 +178,10 @@ describe("backend host acquisition and shutdown", () => {
       const mate = await assistantsService.create({ accountId: "default", name: "Editor", instructions: "Edit notes",
         spaceId: space.id, model: "test-model", effort: "high" });
       const { id, revision } = playbooksService.create({ title: "Editorial review", steps: [
-        { kind: "prompt", id: "tone", nextId: "edit", x: -400, y: 160, text: "Use a friendly tone" },
-        { kind: "prompt", id: "length", nextId: "edit", x: -400, y: 0, text: "Keep it short" },
-        { kind: "mate", id: "edit", nextId: "send", x: 0, y: 0, assistantId: mate.id, workspaceId: null, instructions: "Review my draft" },
-        { kind: "output", id: "send", nextId: null, x: 0, y: 160, destination: "notification", title: "Reviewed" },
+        { kind: "prompt", id: "tone", links: link("edit"), x: -400, y: 160, text: "Use a friendly tone" },
+        { kind: "prompt", id: "length", links: link("edit"), x: -400, y: 0, text: "Keep it short" },
+        { kind: "mate", id: "edit", links: link("send"), x: 0, y: 0, assistantId: mate.id, workspaceId: null, instructions: "Review my draft" },
+        { kind: "output", id: "send", links: link(null), x: 0, y: 160, destination: "notification", title: "Reviewed" },
       ] });
       const run = playbooksService.runNow({ id, revision, requestId: "manual" });
       await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(1), { timeout: 4000 });

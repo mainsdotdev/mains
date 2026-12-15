@@ -12,6 +12,7 @@ export interface ToastOptions {
   id?: string;
   duration?: number;
   icon?: ReactNode;
+  secondaryAction?: { label: string; onClick: () => void };
   action?: {
     label: string;
     onClick: () => void;
@@ -26,6 +27,7 @@ export interface Toast {
   type: ToastType;
   duration: number;
   icon?: ReactNode;
+  secondaryAction?: { label: string; onClick: () => void };
   action?: {
     label: string;
     onClick: () => void;

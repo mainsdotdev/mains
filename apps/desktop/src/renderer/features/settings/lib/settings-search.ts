@@ -42,6 +42,9 @@ export const SETTINGS_SEARCH = {
     runComplete: setting("run-complete", "Run Complete", "finished alert"),
     toolApproval: setting("tool-approval", "Tool Approval", "permission alert"),
   },
+  playbooks: {
+    model: setting("condition-model", "AI Condition model", "playbook provider decision"),
+  },
   atlas: {
     autoTag: setting("automatic-tagging", "Automatic tagging", "bookmark tags"),
     provider: setting("provider", "Provider", "bookmarks"),

@@ -48,7 +48,8 @@ import {
   setSessionPanelOpen,
   setOnboardingCompleted,
 } from "./lib/redux/slices/appSettingsSlice";
-import { SidebarToggleButton } from "./components/layout/sidebar/sidebar-toggle-button";
+import { SidebarControls } from "./components/layout/sidebar/sidebar-controls";
+import { AppNavigationProvider } from "./hooks/use-app-navigation";
 import { MainHeaderProvider } from "./hooks/use-main-header";
 import { useLayoutWidthVars } from "./hooks/use-layout-width-vars";
 import { useAppearanceFonts } from "./hooks/use-appearance-fonts";
@@ -198,6 +199,7 @@ function AppContent() {
     () => !onboardingCompleted && !isWeb && !("startViewTransition" in document),
   );
   const isMobile = useIsMobile();
+  const showSidebarToggle = isMobile || workspaceRoute || atlasRoute || assistantsRoute || tasksRoute;
   const browserTabsInHeader = false;
 
   // Atlas and Chat/Work hide workspace tools without changing the persisted
@@ -263,15 +265,16 @@ function AppContent() {
   // so viewport-fixed overlays (the Toaster) can center over the content
   // instead of the window. Onboarding renders without the shell,
   // so the edges collapse to zero there.
+  const sidebarVisible = sidebarPanelRoute && (settingsRoute || !sidebarCollapsed);
   const contentLeft = isMobile
     ? EDGE_GUTTER
-    : sidebarPanelRoute && (settingsRoute || !sidebarCollapsed)
+    : sidebarVisible
       ? `calc(${NAV_RAIL_WIDTH} + ${SIDEBAR_WIDTH})`
       : `calc(${NAV_RAIL_WIDTH} + 0.5rem)`;
   const contentRight = isMobile ? EDGE_GUTTER : rightLaneWidth;
   useKeyboardShortcut("app.toggleSidebar", () => {
     dispatch(setSidebarCollapsed(!sidebarCollapsed));
-  }, { enabled: isMobile || workspaceRoute || atlasRoute || assistantsRoute || tasksRoute, allowInEditable: true });
+  }, { enabled: showSidebarToggle, allowInEditable: true });
   useKeyboardShortcut("app.toggleBrowser", browserPanel.toggle, {
     enabled: showBrowserToggle && !hideRightPanel,
     allowInEditable: true,
@@ -371,11 +374,13 @@ function AppContent() {
             aria-hidden
           />
         )}
-        {(isMobile || workspaceRoute || atlasRoute || assistantsRoute || tasksRoute) && !(
+        {!(
           isMobile &&
           (rightPanelVisible || browserPanel.isOpen || docViewer.isOpen || mcpAppPanel?.isOpen)
         ) && (
-          <SidebarToggleButton
+          <SidebarControls
+            showToggle={showSidebarToggle}
+            showHistory={!isMobile}
             isOpen={!sidebarCollapsed}
             browserExpanded={preview.isExpanded}
             onClick={() => dispatch(setSidebarCollapsed(!sidebarCollapsed))}
@@ -402,7 +407,7 @@ function AppContent() {
           reserveWindowControls={showLayoutControls && rightLaneWidth === EDGE_GUTTER}
           headerHidden={preview.isExpanded}
           browserTabsInHeader={browserTabsInHeader}
-          sidebarCollapsed={sidebarCollapsed}
+          sidebarCollapsed={isMobile ? sidebarCollapsed : !sidebarVisible}
         >
           <ErrorBoundary level="route">
             <MainRoutes />
@@ -442,9 +447,11 @@ export default function App() {
                 <BrowserPanelProvider>
                   <DocumentViewerProvider>
                     <PreviewTabLifecycleProvider>
-                      <McpAppPanelProvider>
-                        <AppContent />
-                      </McpAppPanelProvider>
+                      <AppNavigationProvider>
+                        <McpAppPanelProvider>
+                          <AppContent />
+                        </McpAppPanelProvider>
+                      </AppNavigationProvider>
                     </PreviewTabLifecycleProvider>
                   </DocumentViewerProvider>
                 </BrowserPanelProvider>

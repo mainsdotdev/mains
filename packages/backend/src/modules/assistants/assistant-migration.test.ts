@@ -142,7 +142,7 @@ describe("assistant execution migration", () => {
             const db = drizzle(sqlite, { schema }) as DatabaseInstance;
             createAccount(db);
             createProvider(db, { id: "codex" });
-            const workspace = createWorkspace(db, { id: "legacy-workspace" });
+            const workspace = createWorkspace(db, { id: "legacy-workspace", ownerBackendId: "local-backend" });
             sqlite.prepare("INSERT INTO assistant_teams (id, account_id, name) VALUES ('team', 'default', 'Mains')").run();
             sqlite.prepare("INSERT INTO assistants (id, account_id, team_id, name, instructions, space_id, provider_id, mode, model, effort, settings, space_snapshot, workspace_id) VALUES ('assistant', 'default', 'team', 'TestFlight', 'Check builds', 'codex', 'codex', 'developer', 'model', 'high', '{}', '{}', ?)").run(workspace.id);
             insertLegacyRun(sqlite, { id: "legacy-worker", assistantId: "assistant", workspaceId: workspace.id, mode: "developer" });

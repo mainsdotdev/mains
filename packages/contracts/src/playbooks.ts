@@ -1,6 +1,6 @@
 import type { PulseFrequency, RoutineSchedule } from "./routine-schedule";
 
-/** V1 uses one outgoing link per step. Canvas coordinates never determine execution order. */
+
 export interface PlaybookTiming {
   frequency: PulseFrequency;
   dayOfWeek: number | null;
@@ -10,18 +10,27 @@ export interface PlaybookTiming {
   schedule?: RoutineSchedule | null;
 }
 
+export type PlaybookLink = { port: string; to: string };
+export type ConditionExit = { id: string; label: string; end?: boolean };
+export const ruleOperators = ["equals", "contains", "exists", "gt", "lt", "gte", "lte"] as const;
+export type PlaybookModel = { providerId: string; model: string };
 export type PlaybookAction =
   // A blank Entry has no automatic trigger. It can still be run manually.
   | { kind: "entry"; timing: PlaybookTiming | null; webhook?: never }
   | { kind: "entry"; webhook: true; timing?: never }
   | { kind: "prompt"; text: string }
-  | { kind: "mate"; assistantId: string | null; workspaceId: string | null; instructions: string }
+  | { kind: "mate"; assistantId: string | null; workspaceId: string | null; instructions: string; retries?: number; fallback?: boolean }
+  | { kind: "condition"; mode: "rule" | "ai"; field: string; operator: (typeof ruleOperators)[number];
+      value: string; criteria: string; exits: ConditionExit[] }
+  | { kind: "parallel"; mergeId: string; branches: string[]; limit: number | "all" }
+  | { kind: "merge"; threshold: number | null; format: "sections" | "text" | "json"; failure: "stop" | "continue" | "retry" }
   | { kind: "approval"; question: string }
   | { kind: "output"; destination: "notification" | "atlas"; title: string };
 
 export type PlaybookStep = PlaybookAction & {
   id: string;
-  nextId: string | null;
+  /** Ordered outgoing links. The source is this step, never a canvas position. */
+  links: readonly PlaybookLink[];
   x: number;
   y: number;
 };
@@ -32,11 +41,12 @@ export interface PlaybookDraft {
 }
 
 export interface PlaybookVersion extends PlaybookDraft {
+  sourceStepId?: string;
   revision: number;
 }
 
 export const PLAYBOOK_MAX_STEPS = 32;
-export const PLAYBOOK_STATUSES = ["running", "blocked", "waiting", "completed", "failed", "canceled", "rejected"] as const;
+export const PLAYBOOK_STATUSES = ["running", "blocked", "waiting", "completed", "failed", "canceled", "rejected", "skipped", "partial"] as const;
 export type PlaybookStatus = (typeof PLAYBOOK_STATUSES)[number];
 export const PLAYBOOK_SOURCES = ["manual", "schedule", "webhook", "test"] as const;
 export type PlaybookSource = (typeof PLAYBOOK_SOURCES)[number];
@@ -77,7 +87,21 @@ export interface Playbook extends PlaybookSummary {
 }
 
 export interface PlaybookWebhook { playbookId: string; entryId: string }
+export interface PlaybookTrace {
+  /** Only steps that contributed to the current input, frozen at each fan-in. */
+  path: string[];
+  port?: string;
+  group?: string;
+  branch?: string;
+  note?: string;
+  retryAt?: number;
+  automatic?: number;
+  invalidInput?: boolean;
+  merged?: string[];
+  late?: boolean;
+}
 export interface PlaybookAttempt {
+  trace?: PlaybookTrace | null;
   id: string;
   stepId: string;
   attempt: number;
@@ -96,85 +120,135 @@ export interface PlaybookRun extends PlaybookRunSummary {
   snapshot: PlaybookVersion;
   attempts: PlaybookAttempt[];
   pageId: string | null;
+  deliveries?: { stepId: string; pageId: string | null }[];
 }
 
 export interface PlaybookIdentity { id: string; revision: number }
 export type SavePlaybook = PlaybookIdentity & PlaybookDraft;
 export type StartPlaybook = PlaybookIdentity & {
   requestId: string;
-  /** Selects an Entry or a Mate with no preceding execution step. */
+  /** Selects an Entry, Mate, or Parallel card with no preceding execution step. */
   entryId?: string;
   test?: { stepId: string; input: string };
 };
-export interface PlaybookDecision { runId: string; attemptId: string }
+export interface PlaybookDecision { runId: string; attemptId: string; note?: string }
 export interface PlaybookChange {
   playbookId: string;
   runId?: string;
-  notice?: { kind: "result"; title: string } | { kind: "run"; title: string; body: string };
+  notice?: { kind: "result"; title: string; stepId?: string; pageId?: string; update?: boolean } | { kind: "run"; title: string; body: string };
 }
 
 export function acceptsPlaybookInput(kind: PlaybookStep["kind"]) {
   return kind !== "entry" && kind !== "prompt";
 }
 
-/** Prompts add text to a Mate without making it a downstream task. */
-export function playbookSources(steps: PlaybookStep[]) {
-  const downstream = new Set(steps.filter(step => step.kind !== "prompt").map(step => step.nextId));
-  return steps.filter(step => (step.kind === "entry" || step.kind === "mate")
-    && step.nextId !== null && !downstream.has(step.id));
+export function link(to?: string | null, port = "next"): PlaybookLink[] {
+  return to ? [{ port, to }] : [];
 }
 
-/** Draft order is stable when users move cards. Scope by card ID, even if two tasks use the same Mate. */
+export function stepPorts(step: PlaybookStep) {
+  switch (step.kind) {
+    case "output": return [];
+    case "parallel": return step.branches;
+    case "condition": return step.exits.map(exit => exit.id);
+    case "approval": return ["next", "reject"];
+    case "mate": return step.fallback ? ["next", "fallback"] : ["next"];
+    default: return ["next"];
+  }
+}
+
+function canStartPlaybook(step: PlaybookStep) {
+  return step.kind === "entry" || step.kind === "mate" || step.kind === "parallel";
+}
+
+export function playbookSources(steps: PlaybookStep[]) {
+  const downstream = new Set(steps.flatMap(step => step.kind === "prompt" ? [] : step.links.map(edge => edge.to)));
+  return steps.filter(step => canStartPlaybook(step) && step.links.length && !downstream.has(step.id));
+}
+
+export function missingPlaybookSourceMessage(steps: PlaybookStep[]) {
+  return steps.some(canStartPlaybook)
+    ? "Connect Entry, Mate, or Parallel to the next step"
+    : "Add an Entry, Mate, or Parallel card to start";
+}
+
 export function matePromptText(steps: PlaybookStep[], mateId: string) {
-  return steps.flatMap(step => step.kind === "prompt" && step.nextId === mateId ? [step.text.trim()] : [])
+  return steps.flatMap(step => step.kind === "prompt" && step.links[0]?.to === mateId ? [step.text.trim()] : [])
     .filter(Boolean).join("\n\n");
 }
 
-/** A card can be shared by several paths. A single run follows only one of them. */
+/** Collect each reachable card once, even for a diamond with a shared tail. */
+export function reachable(steps: PlaybookStep[], start: PlaybookStep) {
+  const seen = new Set([start]);
+  for (const step of seen) for (const edge of step.links) {
+    const target = steps.find(item => item.id === edge.to);
+    if (target) seen.add(target);
+  }
+  return [...seen];
+}
+
+export function upstream(steps: PlaybookStep[], id: string) {
+  const ids = new Set([id]);
+  for (const target of ids) for (const step of steps) {
+    if (step.links.some(edge => edge.to === target)) ids.add(step.id);
+  }
+  return steps.filter(step => step.id !== id && ids.has(step.id));
+}
+
 export function checkPlaybookLinks(steps: PlaybookStep[]) {
   const byId = new Map(steps.map(step => [step.id, step]));
   if (byId.size !== steps.length) throw new Error("Each step needs its own ID");
   const incoming = new Set<string>();
+  const paired = new Set<string>();
   for (const step of steps) {
-    if (step.nextId === null) continue;
-    const next = byId.get(step.nextId);
-    if (!next) throw new Error("Choose an existing step to connect");
-    if (step.kind === "output") throw new Error("Output must be the last step");
-    if (!acceptsPlaybookInput(next.kind)) {
-      throw new Error(next.kind === "entry" ? "An Entry must be the first step" : "A Prompt cannot receive connections");
+    if (step.kind === "parallel") {
+      if (paired.has(step.mergeId) || byId.get(step.mergeId)?.kind !== "merge") throw new Error("Pair each Parallel with its own Merge");
+      paired.add(step.mergeId);
     }
-    if (step.kind === "prompt" && next.kind !== "mate") throw new Error("Connect a Prompt directly to a Mate");
-    incoming.add(next.id);
+    if (step.kind === "output" && step.links.length) throw new Error("Output must be the last step");
+    const ports = stepPorts(step);
+    const used = new Set<string>();
+    for (const { port, to } of step.links) {
+      const next = byId.get(to);
+      if (!next) throw new Error("Choose an existing step to connect");
+      if (!ports.includes(port) || used.has(`${port}:${to}`)) throw new Error("Choose a valid unused connection");
+      used.add(`${port}:${to}`);
+      if (!acceptsPlaybookInput(next.kind)) throw new Error(next.kind === "entry" ?
+        "An Entry must be the first step" : "A Prompt cannot receive connections");
+      if (step.kind === "prompt" && next.kind !== "mate") throw new Error("Connect a Prompt directly to a Mate");
+      if (step.kind === "parallel" && next.kind !== "mate") throw new Error("Start each parallel branch with a Mate");
+      if (step.kind === "condition" && step.exits.find(e => e.id === port)?.end) throw new Error("This exit ends the run");
+      if (next.kind !== "output" && step.links.filter(e => e.port === port).length > 1) {
+        throw new Error("Use Parallel to connect multiple tasks");
+      }
+      incoming.add(next.id);
+    }
   }
-  const loop = "Playbooks cannot loop back to an earlier step";
-  const visited = new Set<string>();
-  const paths = steps.filter(step => !incoming.has(step.id)).map(first => {
-    const path: PlaybookStep[] = [];
-    let step: PlaybookStep | undefined = first;
-    while (step) {
-      if (path.includes(step)) throw new Error(loop);
-      visited.add(step.id);
-      path.push(step);
-      step = step.nextId === null ? undefined : byId.get(step.nextId);
-    }
-    return path;
-  });
-  if (visited.size !== steps.length) throw new Error(loop);
-  return paths;
+  const visiting = new Set<string>(), done = new Set<string>();
+  function visit(step: PlaybookStep) {
+    if (visiting.has(step.id)) throw new Error("Playbooks cannot loop back to an earlier step");
+    if (done.has(step.id)) return;
+    visiting.add(step.id);
+    for (const edge of step.links) visit(byId.get(edge.to)!);
+    visiting.delete(step.id);
+    done.add(step.id);
+  }
+  steps.forEach(visit);
+  return steps.filter(step => !incoming.has(step.id)).map(start => reachable(steps, start));
 }
 
-/** Only automatic paths and the Prompts feeding them are published. Keep Prompt order intact. */
 function automaticSteps(steps: PlaybookStep[]) {
   const paths = checkPlaybookLinks(steps).filter(([first]) => first.kind === "entry" && (first.timing || first.webhook));
   const ids = new Set(paths.flat().map(step => step.id));
-  return steps.filter(step => ids.has(step.id) || (step.kind === "prompt" && step.nextId !== null && ids.has(step.nextId)));
+  return steps.filter(step => ids.has(step.id) || (step.kind === "prompt" && step.links.some(e => ids.has(e.to))));
 }
 
 function stepDefinition({ x: _x, y: _y, ...definition }: PlaybookStep) {
-  return JSON.stringify(definition);
+  return JSON.stringify(definition, (_key, value) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
 }
 
-/** Compare pending edits and saved drafts by the same rules, independently of canvas layout. */
 export function samePlaybookAutomation(a: PlaybookDraft, b: PlaybookDraft) {
   if (a.title.trim() !== b.title.trim()) return false;
   const left = automaticSteps(a.steps);
@@ -190,28 +264,100 @@ export function checkPlaybookStep(step: PlaybookStep, steps: PlaybookStep[]) {
   }
   if (step.kind === "prompt" && !step.text.trim()) throw new Error("Enter the prompt text");
   if (step.kind === "approval" && !step.question.trim()) throw new Error("Enter an approval question");
+  if (step.kind === "condition" && step.mode === "ai") {
+    if (!step.criteria.trim()) throw new Error("Add decision instructions");
+    const labels = step.exits.map(exit => exit.label.trim().toLowerCase());
+    if (labels.includes("") || new Set(labels).size !== labels.length) throw new Error("Give each exit a distinct name");
+  }
 }
 
-/** Follow the selected execution path. Prompt cards supply text and never run as part of the chain. */
-export function playbookPath(steps: PlaybookStep[], entryId?: string) {
-  const paths = checkPlaybookLinks(steps);
-  if (!paths.length) throw new Error("Add a step to get started");
-  const sources = playbookSources(steps);
-  if (!sources.length) throw new Error("Connect an Entry or Mate to start the playbook");
-  if (entryId === undefined && sources.length > 1) throw new Error("Choose an Entry or Mate to run");
-  const start = entryId === undefined ? sources[0] : sources.find(step => step.id === entryId);
-  if (!start) throw new Error("Choose a starting Entry or Mate connected to the flow");
-  // Several Prompt edges can lead to the same starting Mate. Their suffix is identical.
-  const route = paths.find(items => items.includes(start))!;
-  const path = route.slice(route.indexOf(start));
-  let hasInput = false;
-  for (const step of path) {
-    checkPlaybookStep(step, steps);
-    if (step.kind === "mate") hasInput = true;
-    if (!hasInput && (step.kind === "output" || step.kind === "approval")) {
-      throw new Error("Add a Mate before reviewing or delivering a result");
+export function branchSteps(steps: PlaybookStep[], fork: Extract<PlaybookStep, {kind: "parallel"}>, branch: string) {
+  const path: PlaybookStep[] = [];
+  let target = fork.links.find(edge => edge.port === branch)?.to;
+  while (target && target !== fork.mergeId && path.length < steps.length) {
+    const step = steps.find(item => item.id === target);
+    if (!step || step.kind !== "mate" || step.links.length !== 1 || step.links[0].port !== "next") {
+      throw new Error("Connect each parallel branch through Mates to its Merge");
     }
+    path.push(step);
+    target = step.links[0].to;
   }
-  if (path.at(-1)?.kind !== "output") throw new Error("Finish the playbook with an output");
+  if (!path.length || target !== fork.mergeId) throw new Error("Connect each parallel branch to its Merge");
   return path;
 }
+
+/** Validate only the selected source. Unconnected drafts elsewhere stay editable. */
+export function playbookPath(steps: PlaybookStep[], entryId?: string) {
+  checkPlaybookLinks(steps);
+  const sources = playbookSources(steps);
+  if (!sources.length) throw new Error(missingPlaybookSourceMessage(steps));
+  if (entryId === undefined && sources.length > 1) throw new Error("Choose an Entry, Mate, or Parallel card to run");
+  const start = entryId === undefined ? sources[0] : sources.find(step => step.id === entryId);
+  if (!start) throw new Error("Choose an Entry, Mate, or Parallel card at the start of the flow");
+  const path = reachable(steps, start);
+  const grouped = new Set<string>();
+  for (const step of path) {
+    checkPlaybookStep(step, steps);
+    if (step.kind === "parallel") {
+      for (const branch of step.branches) {
+        for (const member of branchSteps(steps, step, branch)) {
+          if (grouped.has(member.id) || steps.filter(s => s.kind !== "prompt").flatMap(s => s.links).filter(e => e.to === member.id).length !== 1) {
+            throw new Error("Use a separate Mate card for each parallel branch");
+          }
+          grouped.add(member.id);
+        }
+      }
+      const merge = path.find(s => s.id === step.mergeId);
+      if (merge?.kind !== "merge" || (merge.threshold ?? 1) > step.branches.length ||
+          steps.flatMap(s => s.links).filter(e => e.to === step.mergeId).length !== step.branches.length) {
+        throw new Error("Check the parallel branch count and Merge inputs");
+      }
+    }
+    if (step.kind === "merge" && !path.some(s => s.kind === "parallel" && s.mergeId === step.id)) {
+      throw new Error("Merge requires a Parallel group");
+    }
+    if (step.kind === "condition") {
+      if (step.exits.some(exit => !exit.end && !step.links.some(e => e.port === exit.id))) throw new Error("Connect each Condition exit or mark it as an end");
+    } else if (step.kind !== "output" && !step.links.some(e => e.port === "next") && step.kind !== "parallel") {
+      throw new Error("Finish the playbook with an output");
+    }
+  }
+  // A manual/scheduled Entry has no result to approve or deliver.
+  const empty = new Set<PlaybookStep>(start.kind === "entry" && !start.webhook ? [start] : []);
+  for (const step of empty) {
+    if (step.kind === "mate") continue;
+    if (step.kind === "approval" || step.kind === "output") throw new Error("Add a Mate before reviewing or delivering a result");
+    for (const edge of step.links) empty.add(path.find(item => item.id === edge.to)!);
+  }
+  return path;
+}
+
+export function readDataField(input: string, field: string) {
+  if (!field.trim()) return input;
+  let value: unknown;
+  try { value = JSON.parse(input); } catch { return undefined; }
+  for (const part of field.trim().split(".")) {
+    if (!value || typeof value !== "object" || !Object.prototype.hasOwnProperty.call(value, part)) return undefined;
+    value = (value as Record<string, unknown>)[part];
+  }
+  return value;
+}
+
+export function evaluateRule(step: Extract<PlaybookStep, { kind: "condition" }>, input: string) {
+  const actual = readDataField(input, step.field);
+  if (step.operator === "exists") return actual != null && actual !== "";
+  if (actual == null) throw new Error(`Missing field: ${step.field || "input"}`);
+  if (step.operator === "equals") {
+    if (typeof actual === "object") throw new Error("Choose a text, number or boolean field");
+    return String(actual) === step.value;
+  }
+  if (step.operator === "contains") {
+    if (typeof actual !== "string") throw new Error("Choose a text field");
+    return actual.includes(step.value);
+  }
+  const n = Number(step.value);
+  if (typeof actual !== "number" || !step.value.trim() || !Number.isFinite(n)) throw new Error("Choose a numeric field and comparison value");
+  return step.operator === "gt" ? actual > n : step.operator === "gte" ? actual >= n : step.operator === "lt" ? actual < n : actual <= n;
+}
+
+export const variablePattern = /\{\{([\w-]+)\.(result|sources|payload)(?:\.([\w.-]+))?\}\}/g;

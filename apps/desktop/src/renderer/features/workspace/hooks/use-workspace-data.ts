@@ -1,5 +1,6 @@
 import { useState, useMemo } from "react";
 import { useParams } from "react-router-dom";
+import { useAppNavigation } from "@/hooks/use-app-navigation";
 import { useAppSelector } from "@/lib/redux/hooks";
 import {
   useListWorkspacesQuery,
@@ -12,6 +13,7 @@ const EMPTY_PROVIDERS: never[] = [];
 
 export function useWorkspaceData(providerId?: string, mode?: ModeId) {
   const { workspaceId } = useParams<{ workspaceId?: string }>();
+  const restoredWorkspaceId = useAppNavigation().restore?.workspaceId;
 
   const savedWorkspaceId = useAppSelector((state) =>
     state.workspace.lastWorkspaceByBackend?.[state.backends?.activeBackendId ?? "local"] ??
@@ -35,9 +37,10 @@ export function useWorkspaceData(providerId?: string, mode?: ModeId) {
   const effectiveWorkspaceId = useMemo(() => {
     if (mode && mode !== "developer") return undefined;
     if (workspaceId) return workspaceId;
+    if (restoredWorkspaceId && workspaces.some((w) => w.id === restoredWorkspaceId && !w.isReplica)) return restoredWorkspaceId;
     if (savedWorkspaceId && workspaces.some((w) => w.id === savedWorkspaceId && !w.isReplica)) return savedWorkspaceId;
     return workspaces.find((workspace) => !workspace.isReplica)?.id;
-  }, [mode, workspaceId, savedWorkspaceId, workspaces]);
+  }, [mode, workspaceId, restoredWorkspaceId, savedWorkspaceId, workspaces]);
 
   const { currentData: fetchedWorkspace, isLoading: loadingWorkspace, isFetching: fetchingWorkspace } = useGetWorkspaceQuery(effectiveWorkspaceId!, {
     skip: !effectiveWorkspaceId,
