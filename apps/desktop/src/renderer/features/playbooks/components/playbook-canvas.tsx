@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { Background, BaseEdge, getBezierPath, MarkerType, ReactFlow, SelectionMode, useViewportStore, type Edge, type EdgeProps } from "@xyflow/react";
+import { Background, BaseEdge, getBezierPath, MarkerType, ReactFlow, SelectionMode, useViewportStore, type DimensionChange, type Edge, type EdgeProps } from "@xyflow/react";
 import type { FileSelection } from "../lib/files";
 import type { EditGroup } from "../lib/draft-edits";
 import type { CanvasPoint } from "../lib/canvas-copy";
@@ -11,6 +11,8 @@ import { Close, Connect } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 import type { PlaybookCamera, PlaybookTab } from "@/lib/redux/slices/playbooksSlice";
 import { maxZoom, minZoom, usePlaybookViewport, type CanvasAddition } from "../hooks/use-playbook-viewport";
+import { useCanvasSnap } from "../hooks/use-canvas-snap";
+import type { CanvasMoves, SnapGuide } from "../lib/canvas-snap";
 import { variableLabel } from "../lib/variables";
 import { canConnect, connect, describeStep, cardHeight, portLabel, stepHeight, stepTitle, stepWidth, type NewStepKind } from "../lib/steps";
 import { DrawingPalette, PlaybookEditHistory, SelectionTools, PlaybookTools, PlaybookViewTools } from "./playbook-tools";
@@ -37,6 +39,23 @@ function shiftTarget(event: { shiftKey: boolean; target: EventTarget }) {
   if (!event.shiftKey || !(target instanceof Element)) return;
   if (target === document.activeElement && target.matches("input, textarea, [contenteditable]")) return;
   return target.closest<HTMLElement>(".react-flow__node");
+}
+
+function SnapGuides({ guides }: { guides: SnapGuide[] }) {
+  const [x, y, zoom] = useViewportStore(state => state.transform);
+  return <svg aria-hidden className="playbook-snap-guides pointer-events-none absolute inset-0 z-5 size-full text-accent/80"
+    fill="none" stroke="currentColor" strokeWidth={0.75}>
+    {guides.map(({ axis, at, start, end }) => {
+      const vertical = axis === "x";
+      const pixel = (origin: number, value: number) => Math.floor(origin + value * zoom) + 0.5;
+      const line = pixel(vertical ? x : y, at);
+      const from = pixel(vertical ? y : x, start) - 8;
+      const to = pixel(vertical ? y : x, end) + 8;
+      return <path key={axis} d={vertical
+        ? `M${line} ${from}V${to} M${line - 3} ${from}h6 M${line - 3} ${to}h6`
+        : `M${from} ${line}H${to} M${from} ${line - 3}v6 M${to} ${line - 3}v6`} />;
+    })}
+  </svg>;
 }
 
 function EditableEdge(props: EdgeProps<Edge<{ label: string; disconnect(): void }>>) {
@@ -132,7 +151,7 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
   const camera = history ? undefined : tab?.camera;
   // On a blank board React Flow would defer the initial fit until the first pen stroke.
   const [fitOnLoad] = useState(() => !camera && !!(steps.length || annotations.length));
-  const { board, onInit, fit, screenToFlow } = usePlaybookViewport<CanvasNode>(steps.map(step => step.id).join("."), !boxSelecting && !multiple ? selectedIds[0] : undefined,
+  const { board, onInit, fit, screenToFlow, visibleBounds } = usePlaybookViewport<CanvasNode>(steps.map(step => step.id).join("."), !boxSelecting && !multiple ? selectedIds[0] : undefined,
     camera, history ? undefined : rememberCamera, addition);
   const place = useCallback((x: number, y: number) => {
     if (!placing || placing === "drawing" || !editable || annotations.length >= PLAYBOOK_MAX_ANNOTATIONS) return;
@@ -152,6 +171,30 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
     onSelect(members.every(member => selectedIds.includes(member)) ? rest : [...rest, ...members]);
   };
   const items = new Map([...steps, ...annotations].map(item => [item.id, item]));
+  // A drag can move cards and annotations together. Commit both in one history entry.
+  const commitMove = (moves: CanvasMoves, sizes: DimensionChange[] = []) => {
+    const patch: CanvasPatch = {};
+    if (sizes.length || annotations.some(item => moves.has(item.id))) {
+      patch.annotations = annotations.map(item => {
+        const point = moves.get(item.id);
+        const size = sizes.find(change => change.id === item.id)?.dimensions;
+        return !point && !size ? item : { ...item,
+          ...(point && { x: Math.round(point.x), y: Math.round(point.y) }),
+          ...(size && { width: Math.round(size.width), height: Math.round(size.height) }),
+        };
+      });
+    }
+    if (steps.some(step => moves.has(step.id))) {
+      patch.steps = steps.map(step => {
+        const point = moves.get(step.id);
+        return point ? { ...step, x: Math.round(point.x), y: Math.round(point.y) } : step;
+      });
+    }
+    // Publish the controlled dimensions before React Flow's ResizeObserver measures this frame.
+    if (sizes.length) flushSync(() => onChange(patch, gesture.current));
+    else onChange(patch, gesture.current);
+  };
+  const snap = useCanvasSnap(selectMode && !stepExpanded, items, groups, visibleBounds, commitMove);
   const frames = groups.map(group => groupFrame(group, items, group.itemIds.every(id => selectedIds.includes(id)), selectMode,
     name => onChange({ groups: groups.map(item => item === group ? { ...item, name } : item) })));
   const notes = annotations.map((item): AnnotationNode | DrawingNode => {
@@ -310,7 +353,7 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
         event.stopPropagation();
       }
     }}
-    onPointerCancelCapture={() => setBoxSelecting(false)}
+    onPointerCancelCapture={() => { setBoxSelecting(false); snap.stop(); }}
     onClickCapture={event => {
       const node = selectMode && shiftTarget(event);
       if (!node || !node.dataset.id) return;
@@ -333,7 +376,7 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
         event.target !== document.activeElement && event.target.matches(".playbook-step :is(input, textarea)")) event.preventDefault();
     }}
     onKeyDownCapture={event => {
-      if (!event.repeat) gesture.current = Symbol();
+      if (!event.repeat && event.key !== "Alt") gesture.current = Symbol();
       const node = selectMode && shiftTarget(event);
       if (node && node === event.target && node.dataset.id && (event.key === "Enter" || event.key === " ")) {
         event.preventDefault();
@@ -415,10 +458,12 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
         const field = event.target instanceof Element && event.target.closest(".nodrag");
         onSelect(field ? [node.id] : expandSelection(groupIndex, [node.id]));
       } : undefined}
-      onNodeDragStart={(_event, node) => {
+      onNodeDragStart={(event, node) => {
+        snap.start(event.altKey);
         const group = groupIndex.get(node.id);
         if (group && !selectedIds.includes(node.id)) onSelect(group.itemIds);
       }}
+      onNodeDragStop={snap.stop}
       onEdgeClick={editable ? (_event, edge) => { setPlacing(undefined); onSelect([edge.source]); } : undefined}
       onNodesChange={changes => {
         if (!editable) return;
@@ -431,36 +476,21 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
           }
           onSelect(expandSelection(groupIndex, [...ids]));
         }
-        const moves = new Map(changes.getByType("position").map(change => [change.id, change.position]));
+        const positions = changes.getByType("position");
+        const moves = new Map(positions.map(change => [change.id, change.position]));
         const sizes = changes.getByType("dimensions").filter(change => change.resizing && change.dimensions);
-        if (!moves.size && !sizes.length) return;
-        if (!sizes.length) moveGroupMembers(moves, groupIndex, canvasNodes, selectedIds);
-        // A drag can move cards and annotations together. Commit both in one history entry.
-        const patch: CanvasPatch = {};
-        if (sizes.length || annotations.some(item => moves.has(item.id))) {
-          patch.annotations = annotations.map(item => {
-            const point = moves.get(item.id);
-            const size = sizes.find(change => change.id === item.id)?.dimensions;
-            return !point && !size ? item : { ...item,
-              ...(point && { x: Math.round(point.x), y: Math.round(point.y) }),
-              ...(size && { width: Math.round(size.width), height: Math.round(size.height) }),
-            };
-          });
-        }
-        if (steps.some(step => moves.has(step.id))) {
-          patch.steps = steps.map(step => {
-            const point = moves.get(step.id);
-            return point ? { ...step, x: Math.round(point.x), y: Math.round(point.y) } : step;
-          });
-        }
-        // Publish the controlled dimensions before React Flow's ResizeObserver measures this frame.
-        if (sizes.length) flushSync(() => onChange(patch, gesture.current));
-        else onChange(patch, gesture.current);
+        if (sizes.length) return commitMove(moves, sizes);
+        if (!moves.size) return;
+        moveGroupMembers(moves, groupIndex, canvasNodes, selectedIds);
+        // React Flow sends the raw pointer positions once more on release.
+        snap.move(moves);
+        if (positions.some(change => change.dragging === false)) snap.stop();
       }}
       isValidConnection={({ source, target, sourceHandle }) => canConnect(steps, source, target, sourceHandle ?? "next")}
       onConnect={({ source, target, sourceHandle }) => { if (editable) onChange({ steps: connect(steps, source, target, sourceHandle ?? "next") }); }}
     >
       {showGrid && <Background color="var(--playbook-dots)" gap={20} size={1.5} />}
+      {snap.guides && <SnapGuides guides={snap.guides} />}
       {placing && placing !== "drawing" && <AnnotationPreview ref={preview} kind={placing} />}
       {drawing && editable && <DrawingLayer key={drawingTools.tool} tools={drawingTools} annotations={annotations}
         onChange={items => onChange({ annotations: items }, gesture.current)} />}

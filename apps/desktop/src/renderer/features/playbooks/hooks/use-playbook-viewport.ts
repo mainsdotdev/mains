@@ -140,5 +140,12 @@ export function usePlaybookViewport<T extends Node>(structure: string, selected?
     if (addition === lastAddition.current) focusStep(selected);
   }, [addition, focusStep, selected]);
 
-  return { board, onInit, fit: () => fit(), screenToFlow: (x: number, y: number) => flow.current?.screenToFlowPosition({ x, y }) };
+  const visibleBounds = () => {
+    if (!flow.current || !layout.current) return;
+    const { x, y, zoom } = flow.current.getViewport();
+    const { width, height } = layout.current;
+    return { zoom, left: -x / zoom, top: -y / zoom, right: (width - x) / zoom, bottom: (height - y) / zoom };
+  };
+
+  return { board, onInit, fit: () => fit(), visibleBounds, screenToFlow: (x: number, y: number) => flow.current?.screenToFlowPosition({ x, y }) };
 }

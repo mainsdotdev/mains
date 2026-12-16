@@ -479,6 +479,11 @@ the selection. Hold Space while dragging or switch to Pan (H) to move the view.
 Only a single selected card acts as an insertion point. Multi-selection belongs
 to the tab and never changes the draft or its execution order.
 
+Dragging snaps edges and centers to visible cards, annotations and group
+frames within six screen pixels at any zoom. Guides appear only during the
+drag. Groups and multi-selections snap as a unit. Hold Option/Alt to move
+freely. Arrow keys and resize handles remain independent of snapping.
+
 Group two or more selected cards, notes or drawings with the selection
 toolbar, context menu or Cmd/Ctrl+G. Click a member or the frame title to
 select the group. Drag either to move all members. Double-click the title

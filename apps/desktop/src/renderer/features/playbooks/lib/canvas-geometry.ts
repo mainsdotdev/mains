@@ -11,14 +11,19 @@ export function itemBounds(item: PlaybookStep | PlaybookAnnotation) {
   return { left: item.x, top, right: item.x + stepWidth, bottom: top + height };
 }
 
-export function canvasBounds(items: (PlaybookStep | PlaybookAnnotation)[]) {
-  const rects = items.map(itemBounds);
+export type CanvasBounds = ReturnType<typeof itemBounds>;
+
+export function unionBounds(rects: CanvasBounds[]) {
   return {
     left: Math.min(...rects.map(rect => rect.left)),
     top: Math.min(...rects.map(rect => rect.top)),
     right: Math.max(...rects.map(rect => rect.right)),
     bottom: Math.max(...rects.map(rect => rect.bottom)),
   };
+}
+
+export function canvasBounds(items: (PlaybookStep | PlaybookAnnotation)[]) {
+  return unionBounds(items.map(itemBounds));
 }
 
 /** Include the title and frame padding in the space reserved for a group. */
