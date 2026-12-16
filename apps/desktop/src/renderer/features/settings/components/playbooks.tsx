@@ -9,7 +9,7 @@ export default function PlaybookSettings() {
   return <SettingsPageShell title="Playbooks" isLoading={query.isLoading} error={query.error}
     loadingMessage="Loading playbook settings…" errorMessage="Could not load playbook settings">
     <SettingsSection title="Decisions">
-      <SettingsRow {...SETTINGS_SEARCH.playbooks.model} description="All AI Conditions use this model to choose one of your exits. Rule-based decisions run locally.">
+      <SettingsRow {...SETTINGS_SEARCH.playbooks.model} description="All Agent Conditions use this model to choose one of your exits. Rule-based decisions run locally.">
         <div className="w-full md:w-72"><ConditionModel key={JSON.stringify(initial)} initial={initial} /></div>
       </SettingsRow>
     </SettingsSection>

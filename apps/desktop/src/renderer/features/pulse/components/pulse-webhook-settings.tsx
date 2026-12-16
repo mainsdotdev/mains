@@ -47,7 +47,7 @@ function WebhookCredentials({ webhook, disabled, action }: {
     <div>
       <div className="flex items-center justify-between gap-2">
         <Button variant="bare"
-          className="inline-flex min-h-8 items-center gap-1.5 rounded-lg px-1.5 text-xs font-medium text-primary-600 hover:text-primary-900 dark:text-primary-400 dark:hover:text-primary-100"
+          className="inline-flex min-h-8 items-center gap-1.5 rounded-lg pe-1.5 text-xs font-medium text-primary-600 hover:text-primary-900 dark:text-primary-400 dark:hover:text-primary-100"
           aria-expanded={exampleOpen} aria-controls={`${id}-example`} onClick={() => setExampleOpen(open => !open)}>
           Request example
           <ArrowUp aria-hidden="true" className={cn("size-3 shrink-0 transition-transform motion-reduce:transition-none", exampleOpen ? "rotate-180" : "rotate-90")} />

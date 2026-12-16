@@ -228,6 +228,28 @@ describe("Playbook files", () => {
 });
 
 describe("Playbook editing and admission", () => {
+  it("saves and runs a 64-card playbook and rejects a 65th card", async () => {
+    const task = await mate();
+    const book = books.create(draft(task, notify));
+    const flow = draft(task, ...Array<PlaybookAction>(63).fill(notify));
+    const [source, ...outputs] = flow.steps;
+    source.links = outputs.flatMap(output => link(output.id));
+    for (const output of outputs) output.links = [];
+
+    const saved = books.update({ ...key(book), ...flow });
+    expect(books.getById(saved.id)?.stepCount).toBe(64);
+    const overflow = { ...flow, steps: [...flow.steps, { ...outputs[0], id: "extra" }] };
+    expect(() => books.update({ ...key(saved), ...overflow })).toThrow("A playbook can have up to 64 steps");
+
+    const id = start(saved);
+    await books.tick();
+    await finishTask(id, "Report");
+    const result = run(id);
+    expect(result.snapshot.steps).toHaveLength(64);
+    expect(result.status).toBe("completed");
+    expect(result.deliveries).toHaveLength(63);
+  });
+
   it("checks calendar rules and accepts only one automatic trigger per Entry", () => {
     const rule = { startDate: "2027-01-31", interval: 1, daysOfWeek: [] };
     const monthly = { ...schedule.timing!, frequency: "monthly" as const };
@@ -1130,7 +1152,7 @@ describe("Playbook decisions", () => {
     }
   });
 
-  it.each(["", "billing", "y n", "y", "n", "other"])("strictly handles AI exit %j with one isolated model call", async answer => {
+  it.each(["", "billing", "y n", "y", "n", "other"])("strictly handles Agent Condition exit %j with one isolated model call", async answer => {
     const relay = mockRelay();
     const flow = draft({ kind: "entry", webhook: true }, { ...rule, mode: "ai", criteria: "Classify the request",
       exits: [{ id: "y", label: "Complaint" }, { id: "n", label: "Sales" }, { id: "other", label: "Other" }] }, notify, notify, notify);
@@ -1158,13 +1180,13 @@ describe("Playbook decisions", () => {
     expect(rows("playbook_deliveries")).toHaveLength(index === -1 ? 0 : 1);
   });
 
-  it("stops AI without a configured model and does not fall back to the chat model", async () => {
+  it("stops an Agent Condition without a configured model and does not fall back to the chat model", async () => {
     const flow = draft(await mate(), { ...rule, mode: "ai", criteria: "Pick one" }, notify);
     flow.steps[1].links = [...link("2", "y"), ...link("2", "n")];
     const id = start(books.create(flow));
     await books.tick();
     await finishTask(id, "Classify this");
-    expect(current(id).error).toContain("Settings → Playbooks");
+    expect(current(id).error).toContain("Choose an Agent Condition model in Settings → Playbooks");
     expect(rows("playbook_deliveries")).toHaveLength(0);
   });
 });

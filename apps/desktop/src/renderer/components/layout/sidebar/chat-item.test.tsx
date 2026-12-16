@@ -105,10 +105,10 @@ const project: Collection = {
 };
 
 describe("ChatItem providers", () => {
-  it("gives a solo Codex icon its own color on both themes", () => {
+  it("uses the Codex provider color for a solo icon in both themes", () => {
     const { row } = setup();
     const mark = within(row).getByTitle("Codex").querySelector("svg");
-    expect(mark?.classList.contains("text-codex")).toBe(true);
+    expect(Array.from(mark?.classList ?? []).filter((name) => name.includes("text-"))).toEqual(["text-codex"]);
   });
 
   it("shows every provider once without a counter and keeps the current provider in front", () => {

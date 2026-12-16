@@ -24,13 +24,13 @@ export function ConditionModel({ initial, onClose }: { initial?: PlaybookModel |
     if (!result.error) onClose?.();
   };
   const skip = () => void save(empty);
-  const form = <form className="space-y-3" aria-label="AI Condition settings" onSubmit={event => {
+  const form = <form className="space-y-3" aria-label="Agent Condition settings" onSubmit={event => {
     event.preventDefault();
     if (canSave) void save(choice);
   }}>
-    <Select aria-label="AI Condition provider" placeholder="Choose a provider" value={choice.providerId}
+    <Select aria-label="Agent Condition provider" placeholder="Choose a provider" value={choice.providerId}
       options={options} emptyMessage="No enabled providers" onChange={providerId => setChoice({ providerId, model: "" })} />
-    <Select aria-label="AI Condition model" placeholder="Choose a model" value={choice.model}
+    <Select aria-label="Agent Condition model" placeholder="Choose a model" value={choice.model}
       options={available} disabled={!choice.providerId || models.isFetching} emptyMessage="No available models"
       onChange={model => setChoice({ ...choice, model })} searchable />
     {state.isError && <p role="alert" className="text-xs text-danger">Could not save the model. Try again.</p>}
@@ -41,9 +41,9 @@ export function ConditionModel({ initial, onClose }: { initial?: PlaybookModel |
     </div>
   </form>;
   return onClose ? <Modal isOpen onClose={skip} className="w-full max-w-md text-primary-900 dark:text-primary-100">
-    <ModalHeader onClose={skip}>AI Condition model</ModalHeader>
+    <ModalHeader onClose={skip}>Agent Condition model</ModalHeader>
     <div className="space-y-4 px-6 pb-6">
-      <Muted>Choose a model for AI decisions across all playbooks. Rules work without a model. You can change this in Settings → Playbooks.</Muted>
+      <Muted>Choose a model for Agent Conditions across all playbooks. Rules work without a model. You can change this in Settings → Playbooks.</Muted>
       {form}
     </div>
   </Modal> : form;

@@ -65,7 +65,7 @@ export const Checkbox = React.forwardRef<HTMLInputElement, CheckboxProps>(
           checked={checked}
           className={cn(
             "peer-focus-visible:ring-2 peer-focus-visible:ring-accent peer-focus-visible:ring-offset-2",
-            disabled && (checked ? "opacity-50" : "border-dashed bg-transparent dark:bg-transparent"),
+            disabled && (checked ? "opacity-50" : "border border-dashed border-primary-600 bg-transparent dark:border-primary-400 dark:bg-transparent"),
           )}
         />
       </span>

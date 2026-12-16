@@ -32,7 +32,7 @@ const descriptions = {
   document: "Attach a PDF, DOC, DOCX or TXT file",
   run: "Start a new chat with a model",
   mate: "Assign a task to a Mate",
-  condition: "Choose a path with a rule or AI",
+  condition: "Choose a path with a rule or an agent",
   parallel: "Run tasks together and merge results",
   approval: "Wait for your decision",
   output: "Notify you or save to Atlas",

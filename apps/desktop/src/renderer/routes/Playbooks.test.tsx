@@ -470,7 +470,13 @@ it.each([
     expect(book.steps[2].links).toEqual([...link(book.steps[3].id), ...link(book.steps[4].id)]);
     expect(book.steps.slice(3)).toMatchObject([{ destination: "atlas" }, { destination: "notification" }]);
   }
-  if (title === "Feedback triage") expect(screen.getByText("AI decision")).toBeTruthy();
+  if (title === "Feedback triage") {
+    expect(screen.getByText("Agent decision")).toBeTruthy();
+    fireEvent.click(button("Expand Condition step"));
+    const decision = within(await screen.findByRole("radiogroup", { name: "Decision" }));
+    expect(decision.getByRole("radio", { name: "Rule", checked: false })).toBeTruthy();
+    expect(decision.getByRole("radio", { name: "Agent", checked: true })).toBeTruthy();
+  }
   if (title === "Webhook alerts") expect(button("Enable webhook")).toBeTruthy();
   expect(invoke).not.toHaveBeenCalledWith(channels.configureWebhook, expect.anything());
   expect(invoke).not.toHaveBeenCalledWith(channels.setSchedule, expect.anything());
@@ -1203,6 +1209,21 @@ it("adds blank cards without selecting or linking them and lets users connect th
   expect(prompt).toMatchObject({ kind: "prompt", text: "", links: link(null) });
   expect(mate).toMatchObject({ kind: "mate", instructions: "", assistantId: null, links: link(null) });
   for (const step of [output, extra]) expect(step).toMatchObject({ kind: "output", title: "", links: link(null) });
+});
+
+it("allows 64 cards before disabling the add tools", async () => {
+  book = createBook({ title: "Large playbook", steps: Array.from({ length: 63 }, (_, index) => ({
+    id: `output-${index}`, kind: "output", destination: "notification", title: "", x: index * columnSpacing, y: 0, links: [],
+  })) });
+  open(PLAYBOOKS_PATH + "/" + book.id);
+
+  const addOutput = await screen.findByRole("button", { name: "Add Output" });
+  expect(addOutput.hasAttribute("disabled")).toBe(false);
+  expect(button("Add Parallel").hasAttribute("disabled")).toBe(true);
+  fireEvent.click(addOutput);
+  await waitFor(() => expect(book.steps).toHaveLength(64));
+  expect(button("Add Output").hasAttribute("disabled")).toBe(true);
+  expect(button("All steps").hasAttribute("disabled")).toBe(true);
 });
 
 it("clears the insertion point on a blank canvas click and preserves the original chain", async () => {
@@ -2615,7 +2636,8 @@ it("asks once for a shared model, permits rule-only decisions and previews both 
   });
   open(PLAYBOOKS_PATH + "/" + book.id);
   fireEvent.click(await screen.findByRole("button", { name: "Add Condition" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
+  const modelDialog = within(await screen.findByRole("dialog", { name: "Agent Condition model" }));
+  fireEvent.click(modelDialog.getByRole("button", { name: "Not now" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(config).toEqual({ playbookCondition: {providerId: "", model: ""} });
   fireEvent.click(button("Expand Condition step"));

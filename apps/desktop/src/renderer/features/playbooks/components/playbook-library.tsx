@@ -35,7 +35,7 @@ function TemplateCard({ template, busy, loading, onStart }: {
     template.steps.some(step => step.kind === "entry" && step.timing) && "Scheduled",
     template.steps.some(step => step.kind === "entry" && step.webhook) && "Webhook",
     template.steps.some(step => step.kind === "parallel") && "Parallel",
-    template.steps.some(step => step.kind === "condition" && step.mode === "ai") && "AI Condition",
+    template.steps.some(step => step.kind === "condition" && step.mode === "ai") && "Agent Condition",
     template.steps.some(step => step.kind === "condition" && step.mode === "rule") && "Rule",
     ...(["mate", "run"] as const).map(kind => {
       const count = tasks.filter(task => task.kind === kind).length;

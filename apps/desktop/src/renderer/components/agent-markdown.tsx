@@ -1,4 +1,5 @@
 import { Fragment, memo, PureComponent, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import type { Nodes, Root } from "mdast";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
@@ -12,7 +13,7 @@ import { remarkStreamingLinks } from "@/lib/streaming-links";
 import { markdownRegions, wholeMessage } from "@/lib/streaming-markdown";
 import { captureMarkdownSelection } from "@/lib/streaming-selection";
 import { rehypeStreamingText } from "@/lib/streaming-text";
-import { markdownFileUrlTransform } from "@/lib/file-path";
+import { fileHrefPath, isAbsoluteFilePath, markdownFileUrlTransform } from "@/lib/file-path";
 
 import {
   agentMarkdownComponents,
@@ -36,6 +37,18 @@ const settledMarkdownComponents: Components = {
       : fallback;
   },
 };
+
+// Trim Markdown padding before URL encoding so escaped filename spaces survive.
+function remarkTrimLocalImagePaths() {
+  function visit(node: Nodes): void {
+    if (node.type === "image" || node.type === "definition") {
+      const url = node.url.trim();
+      if (url !== node.url && isAbsoluteFilePath(fileHrefPath(url))) node.url = url;
+    }
+    if ("children" in node) node.children.forEach(visit);
+  }
+  return (tree: Root) => visit(tree);
+}
 
 /** The assistant renderer shared by settled and streaming report artifacts. */
 export function AgentMarkdown({
@@ -82,6 +95,7 @@ const MarkdownRegion = memo(function MarkdownRegion({ source, streaming, tail }:
         remarkMath,
         ...(streaming && tail ? [remarkStreamingLinks] : []),
         ...(streaming ? [remarkStreamingMath] : []),
+        remarkTrimLocalImagePaths,
       ]}
       rehypePlugins={[...(fadeWords ? [rehypeStreamingText] : []), rehypeKatex]}
     >

@@ -8,14 +8,14 @@ type Condition = Extract<PlaybookStep, { kind: "condition" }>;
 export async function chooseExit(step: Condition, input: string, signal: AbortSignal) {
   if (step.mode === "rule") return step.exits[evaluateRule(step, input) ? 0 : 1];
   const config = (await appSettingsService.getSettings()).playbookCondition;
-  if (!config?.model) throw new Error("Choose an AI Condition model in Settings → Playbooks");
+  if (!config?.model) throw new Error("Choose an Agent Condition model in Settings → Playbooks");
   const { providersService } = await import("../providers");
   const provider = await providersService.getById(config.providerId);
-  if (!provider?.isEnabled) throw new Error("The AI Condition provider is unavailable");
+  if (!provider?.isEnabled) throw new Error("The Agent Condition provider is unavailable");
   const { createWorkAdapter } = await import("../providers/adapters/adapter.factory");
   const adapter = createWorkAdapter(provider);
   if (!adapter.generateText || !(await adapter.listModels?.())?.some(m => m.id === config.model)) {
-    throw new Error("Choose an available AI Condition model in Settings → Playbooks");
+    throw new Error("Choose an available Agent Condition model in Settings → Playbooks");
   }
   signal.throwIfAborted();
   const exits = step.exits.map(({ id, label }) => ({ id, label }));

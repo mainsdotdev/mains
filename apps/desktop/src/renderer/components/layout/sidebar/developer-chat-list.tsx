@@ -205,7 +205,7 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
       return <SidebarGroupSection key={project.id} groupKey={`code-chats-project-${project.id}`} label={project.name}
         labelWeight="medium"
         count={projectChats.length} icon={(expanded) => <ProjectIcon projectName={project.name} icon={project.icon} expanded={expanded} />}
-        action={target && providerId !== LEGACY_COPILOT_PROVIDER_ID ? { label: `New chat in ${project.name}`, onClick: () => newChat(target) } : undefined}
+        action={target && providerId !== LEGACY_COPILOT_PROVIDER_ID ? { label: `New run in ${project.name}`, onClick: () => newChat(target) } : undefined}
         secondaryAction={!project.isReplica ? {
           label: "Project options",
           icon: <Option className={SIDEBAR_ACTION_ICON} />,

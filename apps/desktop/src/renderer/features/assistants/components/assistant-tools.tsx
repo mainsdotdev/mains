@@ -159,7 +159,7 @@ export function AssistantToolFields({
           {showManagePluginsInHeader && !emptyPlugins && managePlugins}
         </div>}
       </div>
-      {checkingTools && <p role="status" className="text-sm text-primary-500">Checking available tools…</p>}
+      {checkingTools && <p role="status" className="py-3 text-center text-sm text-primary-500">Checking available tools…</p>}
       {!!error && <div className="flex items-center justify-between gap-3" role="alert">
         <p className="text-sm text-danger">{errorText(error)}</p>
         <Button variant="ghost" disabled={isLoading || isFetching} onClick={onRefresh}>Retry</Button>

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { AtlasAutoTagging } from "@mains/contracts/atlas";
-import { Button, Muted, Select, Text, Toggle, toast } from "@/components/ui";
+import { Button, Select, Text, Toggle, toast } from "@/components/ui";
 import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
 import { useGetAccountQuery, useGetProviderModelsQuery, useGetProvidersQuery } from "@/lib/redux/api";
 import { useAtlasAutoTaggingQuery, useSetAtlasAutoTaggingMutation } from "@/lib/redux/api/atlasApi";
@@ -96,8 +96,6 @@ function AtlasSettingsForm({ accountId, initial }: { accountId: string; initial:
           <Button type="button" variant="ghost" onClick={() => void models.refetch()}>Retry models</Button>
         </div>}
       </SettingsSection>
-      <Muted className="text-xs leading-relaxed">When enabled, a short page excerpt is sent to the selected provider after saving.
-        To tag an existing bookmark, choose “Refresh details and tags” from its menu.</Muted>
       {error && <Text role="alert" className="mt-4 text-danger">{error}</Text>}
       <div className="mt-5 flex justify-end">
         <Button type="submit" variant="primary" disabled={!isDirty || saving.isLoading || missingChoice} isLoading={saving.isLoading}>

@@ -154,7 +154,7 @@ export const PROVIDER_VARIANTS: Record<Exclude<ProviderVariant, "history">, Prov
     label: "Codex",
     providerId: PROVIDER_IDS.codex,
     icon: Codex,
-    accentClassName: "text-codex dark:text-[color-mix(in_srgb,var(--color-codex)_70%,var(--color-primary))]",
+    accentClassName: "text-codex",
     userBubbleTintClassName: "[--user-bubble-tint:var(--color-codex)]",
     permissionKey: "sandboxMode",
     permissionDefault: "workspace-write",

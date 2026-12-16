@@ -103,7 +103,7 @@ export function StepCard({ data: { step, steps, retryOutput, mate, status, label
       {acceptsPlaybookInput(step.kind) && <Handle type="target" position={Position.Left} isConnectable={isConnectable} />}
       {isPlaybookFile(step) ? <FileCard file={step} /> : step.kind === "entry" ? <EntrySummary step={step} editor={editor} /> : ["condition", "parallel", "merge"].includes(step.kind)
         ? <div className="flex min-h-0 flex-1 flex-col justify-center gap-1 px-2 text-s">
-          <p className="text-xs text-primary-500">{step.kind === "condition" ? step.mode === "ai" ? "AI decision" : "Rule" :
+          <p className="text-xs text-primary-500">{step.kind === "condition" ? step.mode === "ai" ? "Agent decision" : "Rule" :
             step.kind === "merge" ? "Combine results" : "Run together"}</p>
           <p className="line-clamp-3 wrap-anywhere">{describeStep(step)}</p>
         </div> : editor ? <div inert={!editable} className="nodrag nopan nowheel flex min-h-0 flex-1 flex-col gap-1.5"

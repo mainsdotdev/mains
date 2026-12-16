@@ -150,7 +150,7 @@ export function playbookTemplates(): PlaybookTemplate[] {
         card("review", 3, 0.5, { kind: "approval", question: "Add this feedback to Atlas?" }, link("page")),
         card("page", 4, 0.5, output("atlas", "Customer feedback")),
       ],
-      annotations: [hint(2, "Choose the AI Condition model in Settings → Playbooks. Replace the sample feedback in Prompt to try another case.")],
+      annotations: [hint(2, "Choose the Agent Condition model in Settings → Playbooks. Replace the sample feedback in Prompt to try another case.")],
     },
     {
       title: "Webhook alerts",

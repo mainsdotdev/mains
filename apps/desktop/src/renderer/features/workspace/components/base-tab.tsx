@@ -191,15 +191,15 @@ function CloseOverlay({
 }) {
   return (
     <div
-      className="absolute right-0 top-0.5 bottom-0 flex items-center pr-1.5 pl-6.5 opacity-0 group-hover:opacity-100 rectangular-tabs:group-focus-within:opacity-100 transition-opacity pointer-events-none"
+      className="absolute inset-y-0 right-0 flex items-center pr-1.5 pl-6.5 opacity-0 group-hover:opacity-100 rectangular-tabs:group-focus-within:opacity-100 transition-opacity pointer-events-none"
     >
       {isActive && (
         <div aria-hidden="true" className="contents rectangular-tabs:hidden">
           <div
-            className={cn("absolute inset-0 block rounded-r-2xl bg-primary mask-l-from-60% mask-l-to-100% dark:hidden", LIGHT_TAB_GRADIENT)}
+            className={cn("absolute inset-x-0 top-0.5 bottom-0 block rounded-r-2xl bg-primary mask-l-from-60% mask-l-to-100% dark:hidden", LIGHT_TAB_GRADIENT)}
           />
           <div
-            className="absolute inset-0 hidden dark:block rounded-r-2xl"
+            className="absolute inset-x-0 top-0.5 bottom-0 hidden dark:block rounded-r-2xl"
             style={{ background: `linear-gradient(to left, ${COLORS.dark} 60%, transparent)` }}
           />
         </div>

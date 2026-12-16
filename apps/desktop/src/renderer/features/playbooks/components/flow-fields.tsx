@@ -28,7 +28,7 @@ function ModelHint() {
   const { currentData } = useGetAppSettingsQuery();
   const navigate = useNavigate();
   return <p className={help}>
-    {currentData?.playbookCondition?.model ? "Change the shared AI model in " : "Before running, choose an AI model in "}
+    {currentData?.playbookCondition?.model ? "Change the shared Agent Condition model in " : "Before running, choose an Agent Condition model in "}
     <button type="button" className="text-accent" onClick={() => navigate("/settings?section=playbooks")}>Settings → Playbooks</button>.
   </p>;
 }
@@ -65,7 +65,7 @@ export function FlowFields({ step, steps, onChange }: Props) {
     <div className="flex items-center justify-between gap-2">
       <Label as="span">Decision</Label>
       <SegmentedTabs aria-label="Decision" semantics="radiogroup" className="w-fit" disabled={step.exits.length > 2}
-        options={[{ value: "rule", label: "Rule" }, { value: "ai", label: "AI" }] as const} value={step.mode}
+        options={[{ value: "rule", label: "Rule" }, { value: "ai", label: "Agent" }] as const} value={step.mode}
         onChange={mode => {
           if (mode === "ai") { onChange({ ...step, mode }); return; }
           const exits = step.exits.slice(0, 2).map((exit, i) => ({ ...exit, label: i ? "No" : "Yes" }));
@@ -87,7 +87,7 @@ export function FlowFields({ step, steps, onChange }: Props) {
           <Input aria-label="Value" value={step.value} maxLength={1000} onChange={event => onChange({ ...step, value: event.target.value })} />
         </Field>}
       </div>
-    </> : <Field label="How should the model choose an exit?">
+    </> : <Field label="How should the agent choose an exit?">
       <Textarea aria-label="Decision instructions" placeholder="Describe when to choose each exit" value={step.criteria}
         maxLength={6000} onChange={event => onChange({ ...step, criteria: event.target.value })} />
       <ModelHint />

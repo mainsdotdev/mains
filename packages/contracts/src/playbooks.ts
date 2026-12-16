@@ -144,7 +144,7 @@ export interface PlaybookVersion extends Pick<PlaybookDraft, "title" | "steps"> 
   revision: number;
 }
 
-export const PLAYBOOK_MAX_STEPS = 32;
+export const PLAYBOOK_MAX_STEPS = 64;
 export const PLAYBOOK_EDIT_LIMIT = 50;
 export const PLAYBOOK_STATUSES = ["running", "blocked", "waiting", "completed", "failed", "canceled", "rejected", "skipped", "partial"] as const;
 export type PlaybookStatus = (typeof PLAYBOOK_STATUSES)[number];

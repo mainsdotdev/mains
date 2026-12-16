@@ -1,9 +1,7 @@
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { assistantHref } from "@/features/assistants/lib/assistant-navigation";
-import { usePlaybookSupportQuery } from "@/lib/redux/api/playbooksApi";
-import { PLAYBOOKS_PATH } from "@/features/playbooks/lib/navigation";
-import { Close, Playbooks, Plus, Search } from "@/components/ui/icons";
+import { Close, Plus, Search } from "@/components/ui/icons";
 import { useGetPulsesQuery, type Pulse } from "@/lib/redux/api/pulseApi";
 import { useModeConfig } from "@/hooks/use-mode-config";
 import { PulseList } from "@/features/pulse/components/pulse-list";
@@ -43,7 +41,6 @@ export default function PulsePage() {
     pollingInterval: 15_000,
     skipPollingIfUnfocused: true,
   });
-  const { currentData: supportsPlaybooks } = usePlaybookSupportQuery();
   const { mode: activeMode } = useModeConfig();
   const [selectedView, setSelectedView] = useState<PulseView | null>(null);
   const mode = selectedView ?? activeMode;
@@ -119,15 +116,9 @@ export default function PulsePage() {
             Pulse keeps your work in motion with scheduled, automated runs.
           </Muted>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {supportsPlaybooks && <Button variant="ghost" className="gap-1.5"
-            tooltip="Open playbooks" onClick={() => navigate(PLAYBOOKS_PATH)}>
-            <Playbooks aria-hidden className="size-4" /> Playbooks
-          </Button>}
-          <Button type="button" variant="primary" onClick={openCreate} className="gap-1.5">
-            <Plus className="size-4" /> New Pulse
-          </Button>
-        </div>
+        <Button type="button" variant="primary" onClick={openCreate} className="shrink-0 gap-1.5">
+          <Plus className="size-4" /> New Pulse
+        </Button>
       </header>
 
       <div className="relative mb-10">

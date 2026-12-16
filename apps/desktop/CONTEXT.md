@@ -448,11 +448,10 @@ a barrel used by backend modules.
 
 A **Playbook** is a local, account-scoped canvas. The Playbooks button below
 Mates in the navigation rail opens the library at `/playbooks` and shows the
-number of runs awaiting review. Pulse links to the same library. The library
-and editor use the full content area with no sidebar. Cards
-store ordered `links` with an exit port and target card ID. Inputs sit on the
-left and outputs on the right. Toolbar cards arrive unconnected unless a card
-is selected. Selecting a card sets the insertion point. Select an exit when
+number of runs awaiting review. The library and editor use the full content area
+with no sidebar. Cards store ordered `links` with an exit port and target card ID.
+Inputs sit on the left and outputs on the right. Toolbar cards arrive unconnected
+unless a card is selected. Selecting a card sets the insertion point. Select an exit when
 there are multiple choices. Arrange steps lays out branches from left to
 right and places shared cards once. Groups containing cards move as a unit,
 preserving the relative positions of cards, notes and drawings. Standalone
@@ -460,7 +459,7 @@ annotations and groups without cards stay in place. Arrange steps leaves
 room for their bounds. The entire arrangement is one undoable edit.
 Canvas position has no effect on execution.
 Migration 0059 creates the Playbook tables for drafts, published graphs, files,
-run snapshots, attempts and per-Output receipts. It also adds the shared AI
+run snapshots, attempts and per-Output receipts. It also adds the shared Agent
 Condition model setting to `app_settings`.
 
 Text (T) and Sticky Note (N) place annotations at the next canvas click.
@@ -554,7 +553,7 @@ reserves the attempt ID as the chat ID before launch and observes that chat
 across restarts. The original final reply feeds the next step. Open run in
 history navigates to the conversation. Later chat replies stay in the chat.
 
-Each run captures the reachable graph for its source, up to 32 cards per canvas.
+Each run captures the reachable graph for its source. A canvas can hold up to 64 cards.
 Entry, Prompt, Image and Document cards have only a right-side output. A Prompt connects
 directly to one Mate or Run card. It contributes text without starting a run.
 Each task receives its instructions and all its nonempty connected prompts
@@ -589,7 +588,7 @@ assignment, even with Fallback enabled.
 
 Approval follows Approve or Reject. An optional rejection reason goes with
 the report on the Reject route. Without that connection the run ends rejected.
-Condition defaults to a local Yes/No rule with a sample preview. AI mode uses
+Condition defaults to a local Yes/No rule with a sample preview. Agent mode uses
 one shared model chosen on first adding a Condition or later in Settings →
 Playbooks. Dismissing the initial prompt leaves rules available. An invalid
 model response fails the step immediately. Each exit needs a link or an

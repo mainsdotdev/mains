@@ -43,7 +43,7 @@ export const SETTINGS_SEARCH = {
     toolApproval: setting("tool-approval", "Tool Approval", "permission alert"),
   },
   playbooks: {
-    model: setting("condition-model", "AI Condition model", "playbook provider decision"),
+    model: setting("condition-model", "Agent Condition model", "playbook provider decision"),
   },
   atlas: {
     autoTag: setting("automatic-tagging", "Automatic tagging", "bookmark tags"),

@@ -234,6 +234,25 @@ describe("markdownComponents / images", () => {
     });
   });
 
+  it.each([
+    [
+      "![Turkish flag](< /Users/example/Library/Application Support/flags/turkish-flag.png>)",
+      "/Users/example/Library/Application Support/flags/turkish-flag.png",
+    ],
+    [
+      "![Turkish flag][flag]\n\n[flag]: < /Users/example/Library/Application%20Support/flags/flag.png%20 >",
+      "/Users/example/Library/Application Support/flags/flag.png ",
+    ],
+  ])("previews a local image with padding in %s", async (source, path) => {
+    const signed = "mains-localimg://img/?path=flag&sig=test";
+    linkHarness.signImage.mockResolvedValueOnce({ success: true, data: signed });
+    renderMarkdown(source);
+
+    const image = await screen.findByRole("img", { name: "Turkish flag" });
+    expect(linkHarness.signImage).toHaveBeenCalledExactlyOnceWith(path);
+    expect(image.getAttribute("src")).toBe("/__localimg?path=flag&sig=test");
+  });
+
   it("keeps remote images behind the load action", () => {
     renderMarkdown("![Remote preview](https://example.com/image.png?token=secret)");
 
@@ -688,7 +707,7 @@ describe("markdownComponents / links", () => {
 });
 
 describe("markdownComponents / task lists", () => {
-  it("draws GFM checkboxes without leaving the bullet behind", () => {
+  it("draws checked and unchecked GFM tasks as read-only checkboxes without bullets", () => {
     const { container } = renderMarkdown("- [x] done\n- [ ] todo");
 
     const items = container.querySelectorAll("li");
@@ -696,7 +715,12 @@ describe("markdownComponents / task lists", () => {
     for (const item of items) {
       expect(item.className).toContain("list-none");
     }
-    expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(2);
+    const done = screen.getByRole<HTMLInputElement>("checkbox", { checked: true });
+    const todo = screen.getByRole<HTMLInputElement>("checkbox", { checked: false });
+    expect(done.disabled).toBe(true);
+    expect(todo.disabled).toBe(true);
+    expect(done.nextElementSibling?.querySelector("svg")).toBeTruthy();
+    expect(todo.nextElementSibling?.classList.contains("border")).toBe(true);
   });
 });
 

@@ -216,7 +216,7 @@ describe("developer project chat sidebar", () => {
 
   it("starts a new conversation in the project's existing checkout", () => {
     const { store } = setup();
-    fireEvent.click(screen.getByRole("button", { name: "New chat in mains" }));
+    fireEvent.click(screen.getByRole("button", { name: "New run in mains" }));
     expect(store.getState().workspace.activeWorkspaceId).toBe("local");
     expect(store.getState().workspace.activeTab).toBe("new-run");
     expect(screen.getByRole("status", { name: "Location" }).textContent).toBe("/code/local");
@@ -231,12 +231,12 @@ describe("developer project chat sidebar", () => {
     expect(menu.getByRole("menuitem", { name: "Section" })).toBeTruthy();
   });
 
-  it("places project options before New chat and opens the project's settings without collapsing it", () => {
+  it("places project options before New run and opens the project's settings without collapsing it", () => {
     setup();
     const header = screen.getByText("mains").parentElement!;
     const options = screen.getByRole("button", { name: "Project options" });
     expect(within(header).getAllByRole("button")).toEqual([
-      options, screen.getByRole("button", { name: "New chat in mains" }),
+      options, screen.getByRole("button", { name: "New run in mains" }),
     ]);
     fireEvent.click(options);
     expect(header.getAttribute("aria-expanded")).toBe("true");
@@ -260,7 +260,7 @@ describe("developer project chat sidebar", () => {
   it("keeps local project options available when there is no local checkout for a new chat", () => {
     const { updateWorkspaces } = setup();
     updateWorkspaces([{ ...local, isReplica: true }]);
-    expect(screen.queryByRole("button", { name: "New chat in mains" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "New run in mains" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Project options" }));
     expect(screen.getByRole("menuitem", { name: "Project settings" })).toBeTruthy();
   });
