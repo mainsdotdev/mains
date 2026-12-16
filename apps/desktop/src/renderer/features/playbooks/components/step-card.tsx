@@ -64,6 +64,8 @@ export function StepCard({ data: { step, steps, retryOutput, mate, status, label
   return <div className="playbook-step group/step flex h-full flex-col gap-0.5 text-left"
     onFocus={() => { if (editable && !selected) editor.onSelect(step.id); }}
     onKeyDown={event => {
+      // Closing settings returns focus to Expand. Let canvas shortcuts reach it here.
+      if ((event.metaKey || event.ctrlKey) && event.target instanceof HTMLButtonElement) return;
       // Text selection, arrow keys and Space belong to the focused field, not the graph.
       event.stopPropagation();
       if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing &&

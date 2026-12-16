@@ -1,12 +1,36 @@
-import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { useGetPlaybookQuery, useGetPlaybooksQuery } from "@/lib/redux/api/playbooksApi";
 import { closePlaybookTab, openPlaybookTab, updatePlaybookTab, type PlaybookTab, type PlaybookTabPatch } from "@/lib/redux/slices/playbooksSlice";
+import { appApi, getTransport } from "@/lib/transport";
 import type { PlaybookEditorHandle } from "../components/playbook-editor";
+import { undoFileIds, type TabEdits } from "../lib/draft-edits";
 import { PLAYBOOKS_PATH, playbookHref } from "../lib/navigation";
 
 const empty: PlaybookTab[] = [];
+
+// Only the active editor is mounted. Keep undo stacks in the owning Playbooks
+// session, across tab switches and outside Redux and persistent storage.
+function useTabEdits(tabs: PlaybookTab[]) {
+  const [edits] = useState<TabEdits>(() => new Map());
+  const [owner] = useState(getTransport);
+  const forget = useCallback((id: string) => {
+    const entry = edits.get(id);
+    edits.delete(id);
+    if (entry && owner === getTransport() && undoFileIds(entry.edits).length) {
+      // A disconnected client leaves unreferenced files for startup cleanup.
+      void appApi.playbooks.releaseUndoFiles({ id, revision: entry.revision }).catch(() => {});
+    }
+  }, [edits, owner]);
+  useLayoutEffect(() => {
+    for (const id of edits.keys()) if (!tabs.some(tab => tab.id === id)) forget(id);
+  }, [tabs, edits, forget]);
+  useLayoutEffect(() => () => {
+    for (const id of edits.keys()) forget(id);
+  }, [edits, forget]);
+  return edits;
+}
 
 export function usePlaybookTabs(ownerKey: string) {
   const { playbookId } = useParams();
@@ -17,6 +41,7 @@ export function usePlaybookTabs(ownerKey: string) {
   const editor = useRef<PlaybookEditorHandle>(null);
   const view = useAppSelector(state => state.playbooks.byOwner[ownerKey]);
   const tabs = view?.tabs ?? empty;
+  const edits = useTabEdits(tabs);
   // An inactive tab can close while the current editor is still saving.
   const openTabs = useRef(tabs);
   useLayoutEffect(() => { openTabs.current = tabs; }, [tabs]);
@@ -82,5 +107,5 @@ export function usePlaybookTabs(ownerKey: string) {
     visit(undefined, true);
   };
 
-  return { editor, tabs, current, playbookId, book, updateTab, select, close, removed };
+  return { editor, edits, tabs, current, playbookId, book, updateTab, select, close, removed };
 }

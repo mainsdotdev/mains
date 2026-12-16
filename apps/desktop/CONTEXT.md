@@ -468,6 +468,15 @@ Migration 0062 stores these items in the draft's `annotations` column. Draft cop
 receive fresh annotation IDs. Annotations have no ports, do not count toward the
 step limit and never enter Mate inputs, published versions or run history.
 
+Undo and Redo appear beside the zoom controls when the tab has edit history.
+Each open tab remembers its last 50 draft edits during a Playbooks session.
+Use Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z or Ctrl+Y.
+Focused text fields keep native undo. One drag, resize, eraser sweep or field
+edit creates one checkpoint. Restoring a checkpoint uses the same autosave
+queue. Undo never replays a run, republishes a schedule or restores revoked
+webhook credentials. Loading an external revision, discarding local
+changes, closing the tab or leaving Playbooks clears the edit history.
+
 The Run menu offers connected Entry, Mate and Parallel cards with no preceding
 execution step. A Parallel group can run manually without an Entry. Schedules
 and webhooks still require an Entry. If there is no starting card, Run
@@ -493,7 +502,10 @@ Migration 0061 adds backend-local immutable originals in `playbook_files`.
 Drafts, copies, published versions and run snapshots reference them by ID.
 Replacing a file preserves its card and links. Published runs and retries
 use their captured version. Cleanup retains originals referenced by any
-draft, publication or run. Unclaimed uploads expire on startup after 24 hours.
+draft, publication or run. Autosave also supplies the detached file IDs needed
+for undo and redo. The backend retains originals previously attached to that
+Playbook until the references expire or the editor releases them. Unclaimed
+uploads expire on startup after 24 hours.
 The Mate worker receives regular run attachments and retains its own copies.
 
 The variable picker is hidden in Mate and Prompt fields. Existing references

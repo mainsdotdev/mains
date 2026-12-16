@@ -92,6 +92,39 @@ function attachments(assignmentId: string) {
 }
 
 describe("Playbook files", () => {
+  it("restores removed and replaced originals after autosave, releasing only unused undo files", async () => {
+    const task = await mate();
+    const original = upload("brief.txt", "first");
+    const replacement = upload("brief.txt", "second");
+    const initial = books.create(draft(original, task, notify));
+    const replaced = books.update({ ...key(initial), ...draft(replacement, task, notify) }, [original.fileId]);
+    expect((await books.readFile(original.fileId)).data).toBe(Buffer.from("first").toString("base64"));
+    const undo = books.update({ ...key(replaced), ...draft(original, task, notify) }, [replacement.fileId]);
+    const removed = books.update({ ...key(undo), ...draft(task, notify) }, [original.fileId]);
+    expect(rows("playbook_files")).toMatchObject([{ id: original.fileId }]);
+    books.releaseUndoFiles(key(undo));
+    const restored = books.update({ ...key(removed), ...draft(original, task, notify) });
+    const copy = books.create(draft(original, task, notify));
+    const deleted = books.update({ ...key(restored), ...draft(task, notify) }, [original.fileId]);
+    books.delete(key(copy));
+    expect(rows("playbook_files")).toHaveLength(1);
+    books.releaseUndoFiles(key(deleted));
+    expect(rows("playbook_files")).toHaveLength(0);
+  });
+
+  it("restricts retained files to this playbook and drops them when the playbook is deleted", async () => {
+    const task = await mate();
+    const file = upload("sample.png", "image");
+    const original = books.create(draft(file, task));
+    const other = books.create(draft(task));
+    expect(() => books.update({ ...key(original), ...draft(task) }, ["bad/id"])).toThrow("identifier");
+    books.update({ ...key(other), ...draft(task) }, [file.fileId]);
+    const saved = books.update({ ...key(original), ...draft(task) }, [file.fileId]);
+    expect(rows("playbook_files")).toHaveLength(1);
+    books.delete(key(saved));
+    expect(rows("playbook_files")).toHaveLength(0);
+  });
+
   it("accepts only owned metadata, supported formats and direct links to Mates", async () => {
     const task = await mate();
     const file = upload("notes.TXT", "original");

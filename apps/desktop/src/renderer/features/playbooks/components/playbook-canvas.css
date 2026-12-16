@@ -29,6 +29,11 @@
   padding: 6px;
   pointer-events: auto;
 }
+.playbook-top-bar > .playbook-tools,
+.playbook-view-controls > .playbook-tools {
+  padding: 4px;
+  border-radius: 14px;
+}
 .playbook-top-bar {
   inset: 1rem 1rem auto;
   display: flex;
@@ -42,17 +47,20 @@
 }
 .playbook-actions {
   flex-shrink: 0;
-  gap: 0.25rem;
 }
 .playbook-dock {
   inset: auto 1rem 1rem;
   display: grid;
-  /* Keep the editing tools centered until the zoom controls need the space. */
-  grid-template-columns: minmax(max-content, 1fr) max-content 1fr;
+  /* Reserve room for Undo and Redo so the editing tools stay put on the first edit. */
+  grid-template-columns: minmax(17rem, 1fr) max-content 1fr;
   justify-items: start;
   align-items: end;
   gap: 0.75rem;
   pointer-events: none;
+}
+.playbook-view-controls {
+  display: flex;
+  gap: 0.5rem;
 }
 .playbook-edit-stack {
   display: grid;
@@ -67,6 +75,21 @@
   box-shadow:
     0 2px 5px color-mix(in srgb, var(--color-primary-950) 8%, transparent),
     0 5px 20px color-mix(in srgb, var(--color-primary-950) 9%, transparent);
+}
+/* Compensate for the different amounts of whitespace in the step icons. */
+.playbook-edit-tools :is([data-step="mate"], [data-step="parallel"]) > svg {
+  scale: 1.1;
+}
+.playbook-edit-tools :is([data-step="condition"], [data-step="output"]) > svg {
+  scale: 1.05;
+}
+/* Give the arrows more height without stretching the circle. */
+.playbook-edit-tools [data-step="condition"] circle {
+  cy: 18px;
+}
+.playbook-edit-tools [data-step="condition"] path {
+  transform-origin: 50% 5px;
+  transform: translateY(-2px) scaleY(1.3);
 }
 .playbook-tool-divider {
   align-self: stretch;
@@ -168,7 +191,7 @@
     max-width: calc(100% - 1.5rem);
   }
 }
-@container playbook (width < 60rem) {
+@container playbook (width < 64rem) {
   .playbook-dock {
     inset-inline: 0.75rem;
     grid-template-columns: 1fr;

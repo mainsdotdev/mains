@@ -2,8 +2,10 @@ import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { useReactFlow, useViewport } from "@xyflow/react";
 import { isMateInput, PLAYBOOK_MAX_ANNOTATIONS, PLAYBOOK_MAX_STEPS, playbookAnnotationColors, playbookStrokeSizes, type PlaybookAnnotation, type PlaybookStep } from "@mains/contracts/playbooks";
 import { Button, DropdownMenu, DropdownMenuItem } from "@/components/ui";
-import { BrowserCursor, Hand, Layers, Maximize, Minus, Plus } from "@/components/ui/icons";
+import { BrowserCursor, Hand, Layers, Maximize, Minus, Plus, Undo } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
+import { keyboardShortcutLabel } from "../../../../shared/keyboard-shortcuts";
+import { getRuntimeOS } from "../../../../shared/runtime-platform";
 import { maxZoom, minZoom } from "../hooks/use-playbook-viewport";
 import { stepKinds, stepNames, type NewStepKind } from "../lib/steps";
 import type { FileSelection } from "../lib/files";
@@ -12,8 +14,8 @@ import { FileInput } from "./file-card";
 import { StepIcon } from "./step-icon";
 import { ToolArtwork } from "./tool-artwork";
 
-const tool = "flex size-9 shrink-0 items-center justify-center rounded-xl text-primary-700 enabled:hover:bg-primary-100 dark:text-primary-200 dark:enabled:hover:bg-primary/10";
-const editTool = cn(tool, "rounded-[10px] text-primary-900 dark:text-primary-100");
+const tool = "flex size-8 shrink-0 items-center justify-center rounded-[10px] text-primary-700 enabled:hover:bg-primary-100 dark:text-primary-200 dark:enabled:hover:bg-primary/10";
+const editTool = cn(tool, "size-9 text-primary-900 dark:text-primary-100");
 const active = "bg-accent text-accent-foreground enabled:hover:bg-accent dark:text-accent-foreground dark:enabled:hover:bg-accent";
 type ToolKind = typeof stepKinds[number];
 const shortcuts = stepKinds.filter(kind => kind !== "prompt");
@@ -187,6 +189,21 @@ export function PlaybookTools({ steps, annotationCount, placing, onPlace, pan, b
   </div>;
 }
 
+const modifier = getRuntimeOS() === "darwin" ? "Command" : "Control";
+
+export function PlaybookEditHistory({ onUndo, onRedo }: { onUndo?: () => void; onRedo?: () => void }) {
+  return <div role="toolbar" aria-label="Undo and redo" className="playbook-tools playbook-undo-tools" onKeyDown={navigateTools}>
+    <Button className={tool} tooltip="Undo" aria-label="Undo" aria-keyshortcuts="Meta+Z Control+Z"
+      tooltipShortcut={keyboardShortcutLabel(modifier + "+Z")} disabled={!onUndo} onClick={onUndo}>
+      <Undo className="size-4.5" aria-hidden />
+    </Button>
+    <Button className={tool} tooltip="Redo" aria-label="Redo" aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z Control+Y"
+      tooltipShortcut={keyboardShortcutLabel(modifier + "+Shift+Z")} disabled={!onRedo} onClick={onRedo}>
+      <Undo className="size-4.5 -scale-x-100" aria-hidden />
+    </Button>
+  </div>;
+}
+
 interface ViewToolsProps {
   empty: boolean;
   hasSteps: boolean;
@@ -200,15 +217,15 @@ export function PlaybookViewTools({ empty, hasSteps, onFit, onArrange }: ViewToo
   return <div role="toolbar" aria-label="Canvas view" aria-orientation="horizontal"
     className="playbook-tools playbook-view-tools" onKeyDown={navigateTools}>
     <Button className={tool} tooltip="Zoom out" aria-label="Zoom out"
-      disabled={zoom <= minZoom} onClick={() => void zoomOut()}><Minus className="size-4.5" /></Button>
-    <Button className={cn(tool, "h-7 w-10 text-[11px] font-medium tabular-nums")} aria-label="Reset zoom"
+      disabled={zoom <= minZoom} onClick={() => void zoomOut()}><Minus className="size-4" /></Button>
+    <Button className={cn(tool, "h-7 w-9 text-[11px] font-medium tabular-nums")} aria-label="Reset zoom"
       tooltip="Reset zoom" onClick={() => void zoomTo(1)}>{Math.round(zoom * 100)}%</Button>
     <Button className={tool} tooltip="Zoom in" aria-label="Zoom in"
-      disabled={zoom >= maxZoom} onClick={() => void zoomIn()}><Plus className="size-4.5" /></Button>
-    <span aria-hidden className="mx-0.5 h-5 w-px shrink-0 bg-primary-200/60 dark:bg-primary/5" />
+      disabled={zoom >= maxZoom} onClick={() => void zoomIn()}><Plus className="size-4" /></Button>
+    <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-primary-200/60 dark:bg-primary/5" />
     <Button className={tool} tooltip="Fit to view" aria-label="Fit to view"
-      disabled={empty} onClick={onFit}><Maximize className="size-5" /></Button>
+      disabled={empty} onClick={onFit}><Maximize className="size-4.5" /></Button>
     {onArrange && <Button className={tool} tooltip="Arrange steps" aria-label="Arrange steps"
-      disabled={!hasSteps} onClick={onArrange}><Layers className="size-5" /></Button>}
+      disabled={!hasSteps} onClick={onArrange}><Layers className="size-4.5" /></Button>}
   </div>;
 }

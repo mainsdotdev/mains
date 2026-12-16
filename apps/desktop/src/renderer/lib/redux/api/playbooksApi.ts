@@ -32,8 +32,8 @@ export const playbooksApi = baseApi.injectEndpoints({
       query: input => ({ handler: channels.create, args: [input] }),
       invalidatesTags: [directory],
     }),
-    updatePlaybook: build.mutation<Playbook, SavePlaybook>({
-      query: input => ({ handler: channels.update, args: [input] }),
+    updatePlaybook: build.mutation<Playbook, SavePlaybook & { undoFileIds: string[] }>({
+      query: ({ undoFileIds, ...input }) => ({ handler: channels.update, args: undoFileIds.length ? [input, undoFileIds] : [input] }),
       invalidatesTags: (_data, _error, input) => [directory, book(input.id)],
     }),
     deletePlaybook: build.mutation<void, PlaybookIdentity>({

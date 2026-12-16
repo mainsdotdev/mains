@@ -1564,7 +1564,10 @@ const api = {
     getAll: (): Promise<ServiceResponse<PlaybookSummary[]>> => ipcRenderer.invoke(CHANNELS.playbooks.getAll),
     getById: (id: string): Promise<ServiceResponse<Playbook | null>> => ipcRenderer.invoke(CHANNELS.playbooks.getById, id),
     create: (input: PlaybookDraft): Promise<ServiceResponse<Playbook>> => ipcRenderer.invoke(CHANNELS.playbooks.create, input),
-    update: (input: SavePlaybook): Promise<ServiceResponse<Playbook>> => ipcRenderer.invoke(CHANNELS.playbooks.update, input),
+    update: (input: SavePlaybook, undoFileIds?: string[]): Promise<ServiceResponse<Playbook>> =>
+      ipcRenderer.invoke(CHANNELS.playbooks.update, input, undoFileIds),
+    releaseUndoFiles: (input: PlaybookIdentity): Promise<ServiceResponse<void>> =>
+      ipcRenderer.invoke(CHANNELS.playbooks.releaseUndoFiles, input),
     delete: (input: PlaybookIdentity): Promise<ServiceResponse<void>> => ipcRenderer.invoke(CHANNELS.playbooks.delete, input),
     setSchedule: (input: PlaybookIdentity & { enabled: boolean }): Promise<ServiceResponse<Playbook>> =>
       ipcRenderer.invoke(CHANNELS.playbooks.setSchedule, input),

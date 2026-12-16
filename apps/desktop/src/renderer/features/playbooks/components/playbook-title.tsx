@@ -35,10 +35,10 @@ export function PlaybookTitle({ title, readOnly, busy, active, showGrid, onToggl
     input.current?.select();
   };
 
-  return <div className="playbook-tools playbook-title self-start text-s font-medium">
+  return <div className="playbook-tools playbook-title self-start text-xs font-medium">
     <Button aria-label="Playbook actions" aria-haspopup="menu" aria-expanded={!!anchor} aria-controls={anchor ? id : undefined}
       disabled={busy}
-      className="flex h-8 shrink-0 items-center justify-center gap-1 rounded-xl px-1.5 hover:bg-primary-100 aria-expanded:bg-accent/10 aria-expanded:text-accent dark:hover:bg-primary/10 dark:aria-expanded:bg-accent/15"
+      className="flex h-8 shrink-0 items-center justify-center gap-0.5 rounded-[10px] px-1 hover:bg-primary-100 aria-expanded:bg-accent/10 aria-expanded:text-accent dark:hover:bg-primary/10 dark:aria-expanded:bg-accent/15"
       onMouseDown={event => { if (anchor) event.stopPropagation(); }}
       onClick={event => setAnchor(anchor ? null : event.currentTarget.getBoundingClientRect())}
       onKeyDown={event => {
@@ -46,12 +46,12 @@ export function PlaybookTitle({ title, readOnly, busy, active, showGrid, onToggl
         event.preventDefault();
         setAnchor(event.currentTarget.getBoundingClientRect());
       }}>
-      <Connect aria-hidden className="size-4.5" />
+      <Connect aria-hidden className="size-4" />
       <ChevronLeft aria-hidden className="size-3 -rotate-90" />
     </Button>
-    {readOnly ? <h1 className="truncate px-1.5" title={title}>{title}</h1> :
+    {readOnly ? <h1 className="truncate px-1" title={title}>{title}</h1> :
       <Input ref={input} variant="bare" aria-label="Playbook name"
-        className="h-8 field-sizing-content truncate rounded-xl bg-transparent px-1.5 hover:bg-primary-100 focus:text-clip focus:ring-2 focus:ring-accent focus:ring-inset dark:hover:bg-primary/5"
+        className="h-8 field-sizing-content truncate rounded-[10px] bg-transparent px-1 hover:bg-primary-100 focus:text-clip focus:ring-2 focus:ring-accent focus:ring-inset dark:hover:bg-primary/5"
         maxLength={playbookTitleLimit} placeholder="Untitled playbook" value={title} disabled={busy}
         onFocus={event => {
           original.current = title;

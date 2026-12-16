@@ -6,6 +6,8 @@ import { Calendar, ChevronLeft, Clock, Edit, Eye, Play, Stop, Webhook } from "@/
 import { describeStep, stepTitle } from "../lib/steps";
 import { StepIcon } from "./step-icon";
 
+const actionButton = "h-8 gap-1 rounded-[10px] px-2 text-xs @min-[32rem]/playbook:px-2.5";
+
 interface ActionsProps {
   busy: boolean;
   active: boolean;
@@ -39,15 +41,15 @@ export function PlaybookActions({ busy, active, steps, mates, hasHistory, schedu
   ];
   const runLabel = active ? needsReview ? "Review" : "View run" : "Run";
   return <>
-    <div className="flex items-center gap-1">
+    <div className="flex items-center gap-0.5">
       {actions.map(({ label, Icon, disabled, invoke, showLabel }) =>
         <Button key={label} variant="icon" aria-label={label} tooltip={label} tooltipPosition="bottom"
-          disabled={disabled} onClick={invoke} className={showLabel ? "@min-[64rem]/playbook:w-auto @min-[64rem]/playbook:gap-1.5 @min-[64rem]/playbook:px-2" : undefined}>
+          disabled={disabled} onClick={invoke} className={showLabel ? "@min-[64rem]/playbook:w-auto @min-[64rem]/playbook:gap-1 @min-[64rem]/playbook:px-1.5" : undefined}>
           <Icon aria-hidden />
-          {showLabel && <span className="hidden text-s font-medium @min-[64rem]/playbook:inline">{label}</span>}
+          {showLabel && <span className="hidden text-xs font-medium @min-[64rem]/playbook:inline">{label}</span>}
         </Button>)}
     </div>
-    <Button variant="primary" aria-label={runLabel} className="h-9 gap-1.5 px-2 @min-[32rem]/playbook:px-3"
+    <Button variant="primary" aria-label={runLabel} className={actionButton}
       disabled={busy} isLoading={!active && busy}
       aria-description={startError} tooltip={startError} tooltipPosition="bottom-left"
       aria-haspopup={chooseSource ? "menu" : undefined} aria-expanded={chooseSource ? !!anchor : undefined}
@@ -64,9 +66,9 @@ export function PlaybookActions({ busy, active, steps, mates, hasHistory, schedu
         else if (chooseSource) setAnchor(anchor ? null : event.currentTarget.getBoundingClientRect());
         else onRun(sources[0].id);
       }}>
-      {active ? <Eye className="size-4" /> : <Play className="size-4" />}
+      {active ? <Eye className="size-3.5" /> : <Play className="size-3.5" />}
       <span className="hidden @min-[32rem]/playbook:inline">{runLabel}</span>
-      {chooseSource && <ChevronLeft aria-hidden className="size-3.5 -rotate-90" />}
+      {chooseSource && <ChevronLeft aria-hidden className="size-3 -rotate-90" />}
     </Button>
     {chooseSource && anchor && <DropdownMenu id={id} isOpen aria-label="Run from" scrollable
       minWidth={248} className="w-[248px]" position={{ x: anchor.right - 248, y: anchor.bottom + 12, anchorTop: anchor.top }}
@@ -89,7 +91,7 @@ export function PlaybookActions({ busy, active, steps, mates, hasHistory, schedu
 }
 
 export function EditPlaybookButton({ onClick }: { onClick(): void }) {
-  return <Button variant="secondary" aria-label="Edit playbook" onClick={onClick} className="h-9 gap-1.5 px-2 @min-[32rem]/playbook:px-3">
-    <Edit className="size-4" /><span className="hidden @min-[32rem]/playbook:inline">Edit playbook</span>
+  return <Button variant="secondary" aria-label="Edit playbook" onClick={onClick} className={actionButton}>
+    <Edit className="size-3.5" /><span className="hidden @min-[32rem]/playbook:inline">Edit playbook</span>
   </Button>;
 }

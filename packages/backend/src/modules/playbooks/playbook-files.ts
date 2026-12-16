@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-import { isPlaybookFile, playbookFileType, PLAYBOOK_FILE_LIMIT, type PlaybookFile,
+import { isPlaybookFile, playbookFileType, PLAYBOOK_EDIT_LIMIT, PLAYBOOK_FILE_LIMIT, PLAYBOOK_MAX_STEPS, type PlaybookFile,
   type PlaybookStep, type PlaybookUpload } from "@mains/contracts/playbooks";
 import type { FileAttachment } from "@mains/contracts/runs";
 import { getBackendRuntime } from "../../runtime/backend-runtime";
@@ -72,10 +72,39 @@ export function historyFileIds(playbookId: string) {
     WHERE r.playbook_id = ${playbookId} AND step.value ->> 'fileId' IS NOT NULL`).map(row => row.id);
 }
 
+// A detached original can be the only copy left for undo or redo. A client
+// can only retain files previously attached to this particular playbook.
+const undoFiles = new Map<string, Set<string>>();
+
+export function readUndoFileIds(ids: string[]) {
+  if (!Array.isArray(ids) || ids.length > PLAYBOOK_EDIT_LIMIT * PLAYBOOK_MAX_STEPS) throw new Error("Invalid undo file list");
+  return new Set(Array.from(ids, identifier));
+}
+
+export function retainUndoFiles(id: string, steps: PlaybookStep[], requested: Set<string>) {
+  const previous = [...(undoFiles.get(id) ?? [])];
+  const keep = new Set([...previous, ...fileIds(steps)].filter(file => requested.has(file)));
+  if (keep.size) undoFiles.set(id, keep);
+  else undoFiles.delete(id);
+  return previous;
+}
+
+export function releaseUndoFiles(id: string) {
+  const previous = undoFiles.get(id);
+  if (!previous) return;
+  undoFiles.delete(id);
+  collectFiles([...previous]);
+}
+
 // Scope eager cleanup to removed cards. On startup also collect abandoned
 // uploads, allowing time for a pending draft save on another client.
 export function collectFiles(removed?: string[]) {
   if (removed?.length === 0) return;
+  if (removed && undoFiles.size) {
+    const retained = new Set(Array.from(undoFiles.values()).flatMap(ids => [...ids]));
+    removed = removed.filter(id => !retained.has(id));
+    if (!removed.length) return;
+  }
   const candidates = removed
     ? sql`id IN (SELECT value FROM json_each(${JSON.stringify(removed)}))`
     : sql`created_at < unixepoch() - 86400`;

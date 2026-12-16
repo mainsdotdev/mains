@@ -8,6 +8,7 @@ const channels = CHANNELS.playbooks;
 export function registerPlaybooksIpc() {
   ipcMain.handle(channels.uploadFile, handle(playbooksService.uploadFile));
   ipcMain.handle(channels.readFile, handle(playbooksService.readFile));
+  ipcMain.handle(channels.releaseUndoFiles, handle(playbooksService.releaseUndoFiles));
   ipcMain.handle(channels.getAll, handle(playbooksService.getAll));
   ipcMain.handle(channels.getById, handle(playbooksService.getById));
   ipcMain.handle(channels.create, handle(playbooksService.create));

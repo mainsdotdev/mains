@@ -11,7 +11,7 @@ import { assistantsService } from "../assistants";
 import { computeRoutineNextRunAt, playbookWebhooks } from "../pulse";
 import { advance, begin, cancel, changed, decide, retry, stopDecisions } from "./playbook-execution";
 import { taskPrompt } from "./playbook-data";
-import { checkFile, collectFiles, fileIds, historyFileIds, readFile, uploadFile } from "./playbook-files";
+import { checkFile, collectFiles, fileIds, historyFileIds, readFile, readUndoFileIds, releaseUndoFiles, retainUndoFiles, uploadFile } from "./playbook-files";
 import { attemptDto, runSummary, summary, type BookRow } from "./playbooks.dto";
 import { playbooksRepo as repo } from "./playbooks.repo";
 import { identifier, identity, readDraft, readStart, webhookTarget } from "./playbooks.validation";
@@ -204,16 +204,22 @@ export const playbooksService = {
     changed(id);
     return details(repo.book(id)!);
   },
-  update(input: SavePlaybook) {
+  update(input: SavePlaybook, undoFileIds: string[] = []) {
     const row = owned(input);
     const { id, revision } = row;
     const draft = readDraft(input, row);
+    const retained = readUndoFileIds(undoFileIds);
     checkReferences(draft.steps);
     repo.patch(id, { ...draft, revision: revision + 1 });
     const updated = repo.book(id)!;
-    releaseUnused(row, updated);
+    releaseUnused(row, updated, retainUndoFiles(id, row.steps, retained));
     changed(id);
     return details(updated);
+  },
+  releaseUndoFiles(input: PlaybookIdentity) {
+    // A delayed tab close must not discard another editor's newer undo stack.
+    const { id, revision } = identity(input);
+    if (repo.book(id)?.revision === revision) releaseUndoFiles(id);
   },
   delete(input: PlaybookIdentity) {
     const row = owned(input);
@@ -221,6 +227,7 @@ export const playbooksService = {
     if (repo.active(id)) throw new Error("Cancel the active run before deleting this playbook");
     const history = historyFileIds(id);
     repo.delete(id);
+    releaseUndoFiles(id);
     releaseUnused(row, undefined, history);
     changed(id);
     wake();

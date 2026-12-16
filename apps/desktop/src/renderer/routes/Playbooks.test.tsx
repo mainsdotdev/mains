@@ -127,6 +127,7 @@ function openWithNotifications(path: string) {
   return (event: PlaybookChange) => act(() => notify(event));
 }
 const button = (name: string) => screen.getByRole("button", { name });
+const editHistory = () => screen.queryByRole("toolbar", { name: "Undo and redo" });
 function addFromMenu(name: RegExp) {
   fireEvent.click(button("All steps"));
   fireEvent.click(screen.getByRole("menuitem", { name }));
@@ -391,6 +392,10 @@ it("disconnects only the chosen Output on the canvas and hides disconnect contro
   fireEvent.click(await screen.findByRole("button", disconnect));
   expect(document.querySelector(".react-flow__node.selected")).toBeNull();
   await waitFor(() => expect(book.steps).toEqual([entry, mate, notify, atlas]), { timeout: 2000 });
+  fireEvent.click(button("Undo"));
+  expect(await screen.findByRole("button", disconnect)).toBeTruthy();
+  fireEvent.click(button("Redo"));
+  expect(screen.queryByRole("button", disconnect)).toBeNull();
 });
 
 it("preserves a hand-placed path until Arrange steps is requested", async () => {
@@ -431,6 +436,132 @@ it("keeps a schedule published while moving and arranging cards, including after
   enter("Instructions", "New instructions");
   expect(button("Update schedule")).toBeTruthy();
   expect(screen.getByText(/The published playbook is still active/)).toBeTruthy();
+});
+
+it("undoes an entire Parallel insertion, redoes it and clears redo on a new edit", async () => {
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const canvas = await screen.findByRole("region", { name: "Playbook canvas" });
+  const nodes = () => Array.from(canvas.querySelectorAll(".react-flow__node"), node => node.getAttribute("data-id"));
+  const view = screen.getByRole("toolbar", { name: "Canvas view" });
+  expect(editHistory()).toBeNull();
+  fireEvent.click(button("Add Parallel"));
+  expect(view.nextElementSibling).toBe(screen.getByRole("toolbar", { name: "Undo and redo" }));
+  expect(button("Redo").hasAttribute("disabled")).toBe(true);
+  const ids = nodes();
+  expect(ids).toHaveLength(4);
+  fireEvent.keyDown(document.body, { metaKey: true, key: "z" });
+  expect(nodes()).toHaveLength(0);
+  expect(button("Undo").hasAttribute("disabled")).toBe(true);
+  expect(button("Redo").hasAttribute("disabled")).toBe(false);
+  fireEvent.keyDown(canvas, { metaKey: true, shiftKey: true, key: "Z" });
+  expect(nodes()).toEqual(ids);
+  fireEvent.click(button("Undo"));
+  fireEvent.keyDown(canvas, { ctrlKey: true, key: "y" });
+  expect(nodes()).toEqual(ids);
+  fireEvent.keyDown(canvas, { ctrlKey: true, key: "z" });
+  fireEvent.click(button("Add Mate"));
+  expect(button("Redo").hasAttribute("disabled")).toBe(true);
+  fireEvent.keyDown(canvas, { ctrlKey: true, shiftKey: true, key: "z" });
+  expect(nodes()).toHaveLength(1);
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(book.steps.map(step => step.kind)).toEqual(["mate"]);
+});
+
+it("groups typing, respects native text undo and keeps edit history per open tab", async () => {
+  book = createBook(newPlaybook(playbookTemplates()[0]));
+  const other = { ...createBook(newPlaybook(playbookTemplates()[1])), id: "second" };
+  otherBooks = [other];
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const input = await screen.findByLabelText("Instructions") as HTMLTextAreaElement;
+  const original = input.value;
+  enter("Instructions", "New");
+  enter("Instructions", "New instructions");
+  expect(fireEvent.keyDown(input, { key: "z", metaKey: true })).toBe(true);
+  expect(input.value).toBe("New instructions");
+  fireEvent.blur(input);
+  fireEvent.click(button("New playbook tab"));
+  await choosePlaybook(other.title);
+  expect(editHistory()).toBeNull();
+  fireEvent.click(button("Add Approval"));
+  fireEvent.click(tab(book.title));
+  await expectPlaybookName(book.title);
+  fireEvent.keyDown(tab(book.title), { key: "z", ctrlKey: true });
+  expect((screen.getByLabelText("Instructions") as HTMLTextAreaElement).value).toBe(original);
+  expect(button("Undo").hasAttribute("disabled")).toBe(true);
+  fireEvent.click(tab(other.title));
+  await expectPlaybookName(other.title);
+  expect(button("Redo").hasAttribute("disabled")).toBe(true);
+  fireEvent.click(tab(book.title));
+  await expectPlaybookName(book.title);
+  fireEvent.click(button("Redo"));
+  expect((screen.getByLabelText("Instructions") as HTMLTextAreaElement).value).toBe("New instructions");
+});
+
+it("serializes undo behind a pending save and ignores an undo inside a dialog", async () => {
+  let release!: () => void;
+  save.mockImplementationOnce(input => new Promise(resolve => {
+    release = () => {
+      book = { ...book, ...input, revision: input.revision + 1 };
+      resolve(ok(book));
+    };
+  }));
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("button", { name: "Add Mate" }));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  fireEvent.click(button("Expand Mate step"));
+  await screen.findByRole("dialog");
+  fireEvent.keyDown(document.body, { key: "z", metaKey: true });
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  fireEvent.click(button("Close step settings"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.keyDown(button("Expand Mate step"), { key: "z", metaKey: true });
+  expect(screen.getByText("Choose your first step")).toBeTruthy();
+  await act(async () => release());
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ revision: 2, steps: [] }));
+  expect(book.steps).toEqual([]);
+  expect(button("Redo").hasAttribute("disabled")).toBe(false);
+});
+
+it("drops the local edit stack on a newer external revision", async () => {
+  const notify = openWithNotifications(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("button", { name: "Add Mate" }));
+  await waitFor(() => expect(book.revision).toBe(2));
+  expect(button("Undo").hasAttribute("disabled")).toBe(false);
+  book = { ...book, revision: 3, title: "Updated elsewhere" };
+  notify({ playbookId: book.id });
+  await expectPlaybookName("Updated elsewhere");
+  expect(editHistory()).toBeNull();
+  fireEvent.keyDown(document.body, { key: "z", metaKey: true });
+  expect(screen.getByDisplayValue("Updated elsewhere")).toBeTruthy();
+});
+
+it("undoes note formatting, typing and placement as separate edits without saving a no-op", async () => {
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const canvas = await screen.findByRole("region", { name: "Playbook canvas" });
+  fireEvent.click(button("Add Sticky Note"));
+  fireEvent.click(canvas.querySelector(".react-flow__pane")!, { clientX: 200, clientY: 130 });
+  enter("Sticky Note", "Re");
+  enter("Sticky Note", "Review");
+  fireEvent.keyDown(screen.getByLabelText("Sticky Note"), { key: "Escape" });
+  fireEvent.click(button("Bold"));
+  const bold = () => canvas.querySelector(".playbook-annotation")?.getAttribute("data-bold");
+  expect(bold()).toBe("true");
+  fireEvent.click(button("Undo"));
+  expect(bold()).toBe("false");
+  expect(screen.getByText("Review")).toBeTruthy();
+  fireEvent.click(button("Undo"));
+  expect(screen.getByText("Type anything")).toBeTruthy();
+  fireEvent.click(button("Undo"));
+  expect(canvas.querySelector(".playbook-annotation")).toBeNull();
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(tab(book.title));
+  fireEvent.click(await screen.findByRole("button", { name: "Redo" }));
+  fireEvent.click(button("Redo"));
+  expect(screen.getByText("Review")).toBeTruthy();
 });
 
 it("adds blank cards without selecting or linking them and lets users connect them later", async () => {
@@ -644,6 +775,29 @@ it("adds selected files to a Mate, replaces one in place and rejects unsupported
   expect(book.steps.slice(-2)).toMatchObject([{ kind: "image", links: link(target.id) }, { kind: "document", links: link(target.id) }]);
 });
 
+it("restores a saved Document and its link, then releases undo files when the tab closes", async () => {
+  const draft = newPlaybook(playbookTemplates()[0]);
+  const doc = { id: "doc", kind: "document", name: "notes.txt", fileId: "text", byteSize: 5,
+    x: 0, y: 180, links: link(draft.steps[1].id) } as const;
+  book = createBook({ ...draft, steps: [...draft.steps, doc] });
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const card = (await screen.findByText("notes.txt")).closest(".react-flow__node")!;
+  fireEvent.click(card);
+  fireEvent.keyDown(card, { key: "Delete" });
+  await waitFor(() => expect(book.steps).toEqual(draft.steps));
+  expect(invoke).toHaveBeenCalledWith(channels.update, [expect.objectContaining({ steps: draft.steps }), ["text"]]);
+  fireEvent.click(button("Undo"));
+  expect(await screen.findByText("notes.txt")).toBeTruthy();
+  await waitFor(() => expect(book.steps.at(-1)).toEqual(doc));
+  expect(invoke).not.toHaveBeenCalledWith(channels.uploadFile, expect.anything());
+  fireEvent.click(button("Redo"));
+  fireEvent.click(button("Close " + book.title + " tab"));
+  await screen.findByText("Your playbooks");
+  expect(invoke).toHaveBeenCalledWith(channels.releaseUndoFiles, [{ id: book.id, revision: book.revision }]);
+  await choosePlaybook(book.title);
+  expect(editHistory()).toBeNull();
+});
+
 it("places, formats and persists canvas notes without changing the published steps", async () => {
   const draft = newPlaybook(playbookTemplates()[0]);
   book = { ...createBook(draft), scheduledRevision: 1, nextRunAt: 123456 };
@@ -709,6 +863,11 @@ it("draws with independent brushes, cancels unfinished strokes and saves drawing
   fireEvent.click(button("Highlighter"));
   expect(button("yellow ink").getAttribute("aria-pressed")).toBe("true");
   stroke();
+  fireEvent.keyDown(canvas, { key: "z", metaKey: true });
+  expect(canvas.querySelectorAll(".react-flow__node-drawing")).toHaveLength(1);
+  expect(button("Highlighter").getAttribute("aria-pressed")).toBe("true");
+  fireEvent.keyDown(canvas, { key: "z", shiftKey: true, metaKey: true });
+  expect(canvas.querySelectorAll(".react-flow__node-drawing")).toHaveLength(2);
   fireEvent.click(button("Pen"));
   expect(button("thick stroke").getAttribute("aria-pressed")).toBe("true");
   expect(button("blue ink").getAttribute("aria-pressed")).toBe("true");
@@ -1413,6 +1572,8 @@ it("disables removal during a run and copies a historical version independently 
   fireEvent.click(trigger);
   fireEvent.click(button("History"));
   await screen.findByRole("region", { name: "Run history" });
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Redo" })).toBeNull();
   const duplicate = menuItem("Duplicate version");
   expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull();
   expect(screen.queryByRole("menuitem", { name: "Remove" })).toBeNull();

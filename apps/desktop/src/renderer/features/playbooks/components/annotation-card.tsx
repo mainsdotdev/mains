@@ -24,7 +24,7 @@ type AnnotationData = {
   editable: boolean;
   editing: boolean;
   onEdit(edit: boolean): void;
-  onChange(item: PlaybookNote): void;
+  onChange(item: PlaybookNote, group?: "measure"): void;
   onRemove(): void;
 };
 
@@ -87,7 +87,7 @@ export function AnnotationCard({ data, selected, dragging }: NodeProps<Annotatio
     const field = surface.current?.firstElementChild;
     if (!field || field.scrollHeight <= field.clientHeight) return;
     const height = Math.min(playbookAnnotationBounds.maxHeight, item.height + field.scrollHeight - field.clientHeight);
-    onChange({ ...item, height });
+    onChange({ ...item, height }, "measure");
   }, [active, item, onChange]);
   return <>
     {active && <>

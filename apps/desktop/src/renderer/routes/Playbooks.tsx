@@ -44,7 +44,7 @@ export default function PlaybooksPage() {
 }
 
 function PlaybookSession({ ownerKey, accountId }: { ownerKey: string; accountId: string }) {
-  const { tabs, current, book, editor, playbookId, select, close, updateTab, removed } = usePlaybookTabs(ownerKey);
+  const { tabs, current, book, editor, edits, playbookId, select, close, updateTab, removed } = usePlaybookTabs(ownerKey);
   const header = useMemo(() => tabs.length ? <PlaybookTabs tabs={tabs} activeId={playbookId}
     onSelect={select} onClose={close} /> : null, [tabs, playbookId, select, close]);
   useSetMainHeader(header, !!playbookId && tabs[0]?.id === playbookId);
@@ -58,7 +58,7 @@ function PlaybookSession({ ownerKey, accountId }: { ownerKey: string; accountId:
   return <div className="h-full" id="playbook-panel" role={tabs.length ? "tabpanel" : undefined}
     aria-labelledby={tabs.length ? `playbook-tab-${playbookId ?? ""}` : undefined}>
     {playbookId && book.currentData
-      ? <PlaybookEditor key={playbookId} ref={editor} book={book.currentData} accountId={accountId}
+      ? <PlaybookEditor key={playbookId} ref={editor} book={book.currentData} accountId={accountId} tabEdits={edits}
         tab={current} onTabChange={updateTab} onRemoved={removed} />
       : <PlaybookLibrary />}
   </div>;

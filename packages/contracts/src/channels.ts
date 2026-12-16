@@ -451,6 +451,7 @@ export const CHANNELS = {
   playbooks: {
     uploadFile: "playbooks:uploadFile",
     readFile: "playbooks:readFile",
+    releaseUndoFiles: "playbooks:releaseUndoFiles",
     changed: "playbooks:changed",
     getAll: "playbooks:getAll",
     getById: "playbooks:getById",

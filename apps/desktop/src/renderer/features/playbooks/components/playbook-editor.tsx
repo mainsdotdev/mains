@@ -16,6 +16,7 @@ import { PLAYBOOKS_PATH, playbookHref } from "../lib/navigation";
 import { ConditionModel } from "./condition-model";
 import { useLazyGetAppSettingsQuery } from "@/lib/redux/api/appSettingsApi";
 import { attachFiles, type FileSelection } from "../lib/files";
+import type { EditDirection, EditGroup, TabEdits } from "../lib/draft-edits";
 import { addStep, arrange, openPorts, portLabel, removeStep, timeLabel, updateStep, type NewStepKind } from "../lib/steps";
 import { duplicatePlaybook, newPlaybook } from "../lib/templates";
 import { PlaybookCanvas } from "./playbook-canvas";
@@ -33,16 +34,18 @@ export interface PlaybookEditorHandle {
 interface Props {
   ref: Ref<PlaybookEditorHandle>;
   book: Playbook;
+  tabEdits: TabEdits;
   accountId: string;
   tab?: PlaybookTab;
   onTabChange(patch: PlaybookTabPatch): void;
   onRemoved(): void;
 }
 
-export function PlaybookEditor({ ref, book, accountId, tab, onTabChange, onRemoved }: Props) {
+export function PlaybookEditor({ ref, book, accountId, tabEdits, tab, onTabChange, onRemoved }: Props) {
   const { currentData: overview } = useAssistantOverviewQuery(accountId);
   const mates = assistantsReadyForWork(overview);
-  const editor = usePlaybookDraft(book);
+  const editor = usePlaybookDraft(book, tabEdits);
+  const typing = useRef<{ field: EventTarget; group: symbol } | null>(null);
   const { draft, dirty } = editor;
   const saved = editor.saved.revision > book.revision ? editor.saved : book;
   const selectedId = tab?.selectedId;
@@ -160,12 +163,22 @@ export function PlaybookEditor({ ref, book, accountId, tab, onTabChange, onRemov
     if (result.error) throw result.error;
     if (alive()) onRemoved();
   });
-  const editSteps = (next: PlaybookStep[]) => {
+  const moveEdit = (direction: EditDirection) => {
+    if (history || lock.current || expanded || deleting || adding || promptModel) return;
+    const next = editor.move(direction);
+    setError("");
+    setEditingName(null);
+    setAddedIds(undefined);
+    if (selectedId && !next.steps.some(step => step.id === selectedId) && !next.annotations?.some(item => item.id === selectedId)) {
+      select(undefined);
+    }
+  };
+  const editSteps = (next: PlaybookStep[], group?: EditGroup) => {
     if (history || busy) return;
     setError("");
-    editor.change({ ...draft, steps: next });
+    editor.change({ ...draft, steps: next }, group);
   };
-  const editStep = (item: PlaybookStep) => editSteps(updateStep(steps, item));
+  const editStep = (item: PlaybookStep) => editSteps(updateStep(steps, item), typing.current?.group);
   const expand = (id: string, opener: HTMLButtonElement) => {
     expandButton.current = opener;
     select(id);
@@ -235,7 +248,15 @@ export function PlaybookEditor({ ref, book, accountId, tab, onTabChange, onRemov
     </p>
   ) : null;
 
-  return <div className="h-full text-primary-900 dark:text-primary-100">
+  return <div className="h-full text-primary-900 dark:text-primary-100"
+    onChangeCapture={event => {
+      const field = event.target;
+      if (field === typing.current?.field) return;
+      typing.current = field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && field.type !== "file")
+        ? { field, group: Symbol() } : null;
+    }}
+    onBlurCapture={() => { typing.current = null; }}
+    onClickCapture={event => { if (event.target !== typing.current?.field) typing.current = null; }}>
     <PlaybookCanvas key={`canvas:${history ?? "draft"}`} steps={steps} routes={routes} statuses={statuses} mates={overview?.assistants ?? []}
       retryOutput={history && run && (run.status === "partial" || run.status === "failed") ? id => {
         const failed = currentResults.filter(a => a.stepId === id).at(-1);
@@ -249,10 +270,12 @@ export function PlaybookEditor({ ref, book, accountId, tab, onTabChange, onRemov
       stepExpanded={expanded} history={!!history} busy={busy} showGrid={showGrid} notice={expanded ? null : notice}
       selected={history ? inspected?.stepId : selectedId} addedIds={history ? undefined : addedIds}
       annotations={history ? [] : draft.annotations ?? []}
-      onAnnotations={annotations => {
+      onUndo={editor.canUndo ? () => moveEdit("undo") : undefined}
+      onRedo={editor.canRedo ? () => moveEdit("redo") : undefined}
+      onAnnotations={(annotations, group) => {
         if (history || busy) return;
         setError("");
-        editor.change({ ...draft, annotations });
+        editor.change({ ...draft, annotations }, group ?? typing.current?.group);
       }}
       titleBar={<PlaybookTitle title={history ? snapshot?.title ?? book.title : editingName ?? draft.title}
         readOnly={!!history} busy={busy} active={active} onBack={back}
@@ -261,7 +284,7 @@ export function PlaybookEditor({ ref, book, accountId, tab, onTabChange, onRemov
         onDuplicate={history && (!snapshot || run?.source === "test") ? undefined : () => void createBook("duplicate")}
         onRename={title => {
           setEditingName(title);
-          if (title != null) editor.change({ ...draft, title });
+          if (title != null) editor.change({ ...draft, title }, typing.current?.group);
         }} />}
       actions={history ? <EditPlaybookButton onClick={() => visit()} /> :
         <PlaybookActions busy={busy} active={active} steps={steps} mates={mates} hasHistory={!!latest}

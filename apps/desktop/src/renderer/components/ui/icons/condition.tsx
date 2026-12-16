@@ -13,7 +13,7 @@ export default function Condition(props: SVGProps<SVGSVGElement>) {
       strokeWidth={1.5}
       {...props}
     >
-      <path d="M15 16C15 17.6569 13.6569 19 12 19C10.3431 19 9 17.6569 9 16C9 14.3431 10.3431 13 12 13C13.6569 13 15 14.3431 15 16Z" />
+      <circle cx="12" cy="16" r="3" />
       <path
         d="M17.5 5H19.9994C20.9422 5 21.4136 5 21.7065 5.29289C21.9994 5.58579 21.9994 6.05719 21.9994 7V9.5M16 11L21.5 5.5"
         strokeLinecap="round"
