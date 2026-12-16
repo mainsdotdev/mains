@@ -457,8 +457,9 @@ preserving the relative positions of cards, notes and drawings. Standalone
 annotations and groups without cards stay in place. Arrange steps leaves
 room for their bounds. The entire arrangement is one undoable edit.
 Canvas position has no effect on execution.
-The 0060 migration upgrades drafts, published graphs, run snapshots, active
-attempts and delivery receipts together.
+Migration 0059 creates the Playbook tables for drafts, published graphs, files,
+run snapshots, attempts and per-Output receipts. It also adds the shared AI
+Condition model setting to `app_settings`.
 
 Text (T) and Sticky Note (N) place annotations at the next canvas click.
 Double-click to edit. Select an annotation to format, move, resize or delete it.
@@ -468,7 +469,7 @@ Each completed stroke stores local points and optional pen pressure. Select
 the stroke to move or delete it, or sweep the eraser over whole strokes.
 Escape cancels an unfinished stroke and returns to Select. Prompt stays in
 the All steps (+) menu.
-Migration 0062 stores these items in the draft's `annotations` column. Draft copies
+The draft stores these items in its `annotations` column. Draft copies
 receive fresh annotation IDs. Annotations have no ports, do not count toward the
 step limit and never enter Mate inputs, published versions or run history.
 
@@ -500,8 +501,8 @@ Default follows the theme. Ungroup with
 Cmd/Ctrl+Shift+G to keep the items and their connections in place.
 Each item belongs to at most one group. A group dissolves when fewer than
 two members remain. Copying a whole group creates independent member IDs.
-Migration 0063 stores names, colors and membership in the draft's `canvas_groups`
-column. Frames follow member bounds and stay out of execution, published
+The draft's `canvas_groups` column stores group names, colors and membership.
+Frames follow member bounds and stay out of execution, published
 versions and run history.
 
 Lock or unlock items from the context menu, the selection toolbar, a card
@@ -512,7 +513,7 @@ Arrange steps and step insertion reserve their positions. Unlock before
 resizing or editing a note or changing group membership. Card settings and
 connections remain editable. Locking a Parallel or Merge prevents deletion
 of either end because the two are removed together.
-Migration 0064 stores the locked member IDs in the draft's `canvas_locked_ids`.
+The draft stores locked member IDs in `canvas_locked_ids`.
 Undo and Redo include lock changes. Duplicating a Playbook retains its locks,
 while individual copies pasted onto a canvas start unlocked.
 
@@ -557,7 +558,7 @@ have no execution attempt. Removing a Mate detaches its file links. Expand a
 file card to preview, download, replace or edit targets. Documents support
 PDF, DOCX, DOC and TXT. Legacy DOC files are download-only for preview.
 Each Mate can receive up to 20 MB of files in card creation order.
-Migration 0061 adds backend-local immutable originals in `playbook_files`.
+The backend stores immutable originals locally in `playbook_files`.
 Drafts, copies, published versions and run snapshots reference them by ID.
 Replacing a file preserves its card and links. Published runs and retries
 use their captured version. Cleanup retains originals referenced by any
