@@ -1,6 +1,6 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type Ref } from "react";
 import { playbookFileType, type PlaybookFile } from "@mains/contracts/playbooks";
-import { Button, FILE_TYPES, Input, type ButtonProps } from "@/components/ui";
+import { Button, FILE_TYPES, Input } from "@/components/ui";
 import { Document, Download, FileIconComponent, Picture } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 import { appApi, getTransport } from "@/lib/transport";
@@ -11,22 +11,19 @@ const PdfDocument = lazy(() => import("@/features/workspace/components/document-
 const DocumentRenderHost = lazy(() => import("@/features/workspace/components/document-viewer/document-render-host")
   .then(module => ({ default: module.DocumentRenderHost })));
 
-export function FilePicker({ kind, replaceId, onFiles, ...button }: Omit<ButtonProps, "onClick"> & {
+export function FileInput({ ref, kind, replaceId, onFiles }: {
+  ref: Ref<HTMLInputElement>;
   kind: PlaybookFile["kind"];
   replaceId?: string;
   onFiles(selection: FileSelection): void;
 }) {
-  const input = useRef<HTMLInputElement>(null);
-  return <>
-    <Input ref={input} type="file" hidden multiple={!replaceId}
-      accept={kind === "image" ? FILE_TYPES.IMAGE : FILE_TYPES.DOCUMENT}
-      onChange={event => {
-        const files = Array.from(event.target.files ?? []);
-        event.target.value = "";
-        if (files.length) onFiles({ files, kind, replaceId });
-      }} />
-    <Button {...button} onClick={() => input.current?.click()} />
-  </>;
+  return <Input ref={ref} type="file" hidden multiple={!replaceId}
+    accept={kind === "image" ? FILE_TYPES.IMAGE : FILE_TYPES.DOCUMENT}
+    onChange={event => {
+      const files = Array.from(event.target.files ?? []);
+      event.target.value = "";
+      if (files.length) onFiles({ files, kind, replaceId });
+    }} />;
 }
 
 function formatSize(size: number) {
@@ -107,12 +104,14 @@ export function FileCard({ file }: { file: PlaybookFile }) {
 }
 
 export function FileSettings({ file, onFiles }: { file: PlaybookFile & { id: string }; onFiles(selection: FileSelection): void }) {
+  const input = useRef<HTMLInputElement>(null);
   const Icon = file.kind === "image" ? Picture : Document;
   return <>
     <FilePreview key={file.fileId} file={file} />
-    <FilePicker kind={file.kind} replaceId={file.id} onFiles={onFiles} variant="secondary" className="w-full gap-2">
+    <FileInput ref={input} kind={file.kind} replaceId={file.id} onFiles={onFiles} />
+    <Button variant="secondary" className="w-full gap-2" onClick={() => input.current?.click()}>
       <Icon className="size-4" />Replace {file.kind}
-    </FilePicker>
+    </Button>
     <p className="text-xs leading-5 text-primary-500">A copy is saved with the playbook. Only connected Mates receive this file.</p>
   </>;
 }

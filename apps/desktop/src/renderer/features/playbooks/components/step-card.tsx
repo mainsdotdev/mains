@@ -89,7 +89,7 @@ export function StepCard({ data: { step, steps, retryOutput, mate, status, label
         </Button>
       </div>}
     </div>
-    <div className={cn("relative flex min-h-0 flex-1 flex-col rounded-2xl border bg-primary p-2 shadow-sm dark:bg-primary-900",
+    <div className={cn("playbook-step-body relative flex min-h-0 flex-1 flex-col rounded-2xl border bg-primary p-2 shadow-sm dark:bg-primary-900",
       showLabels && "pr-20",
       selected ? "border-accent ring-2 ring-accent/10" : "border-primary-950/5 dark:border-primary/8")}>
       {acceptsPlaybookInput(step.kind) && <Handle type="target" position={Position.Left} isConnectable={isConnectable} />}

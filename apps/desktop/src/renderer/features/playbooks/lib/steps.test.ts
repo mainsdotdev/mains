@@ -8,10 +8,14 @@ it("copies links independently of array order, preserves positions and keeps nam
   const [prompt, first, second, output] = newPlaybook(playbookTemplates()[2]).steps;
   const source = {
     title: "a".repeat(112) + "🪴 Notes",
+    annotations: [{ id: "note", kind: "sticky", x: -80, y: 10, width: 180, height: 160,
+      color: "pink", text: "Review @News", size: "small", bold: true, strike: false } as const],
     steps: [output, { ...second, x: -28, y: 31, assistantId: "editor" }, prompt, { ...first, links: link(null) }],
   };
   const copy = duplicatePlaybook(source);
   expect(copy.title).toBe("a".repeat(112) + " (copy)");
+  expect(copy.annotations?.[0].id).not.toBe("note");
+  expect(copy.annotations).toEqual([{ ...source.annotations[0], id: expect.any(String) }]);
   expect(copy.steps.every(step => !source.steps.some(item => item.id === step.id))).toBe(true);
   const [end, review, input, task] = copy.steps;
   expect(review).toMatchObject({ x: -28, y: 31, assistantId: "editor", links: link(end.id) });

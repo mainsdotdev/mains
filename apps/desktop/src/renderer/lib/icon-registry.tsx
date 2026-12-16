@@ -2,7 +2,7 @@ import { ComponentType, SVGProps } from "react";
 import * as Icons from "@/components/ui/icons/space";
 import {
   Antigravity, CheckCircle, Codex, Condition, Cursor, DocumentSparkle, Handoff, MainsStroke,
-  OpenCode, Palm, Slash, Sparkles, TextCursor, TimerReset,
+  OpenCode, Palm, Slash, Sparkles, StickyNote, Text, TextCursor, TimerReset,
 } from "@/components/ui/icons";
 
 export type IconComponent = ComponentType<SVGProps<SVGSVGElement>>;
@@ -80,6 +80,8 @@ export const iconRegistry: Record<string, IconComponent> = {
   masks: Icons.Masks,
   telescope: Icons.Telescope,
   "text-cursor": TextCursor,
+  text: Text,
+  "sticky-note": StickyNote,
   "timer-reset": TimerReset,
   palm: Palm,
   mains:MainsStroke,

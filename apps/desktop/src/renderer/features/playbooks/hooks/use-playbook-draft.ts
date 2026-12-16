@@ -6,7 +6,7 @@ import { useUpdatePlaybookMutation } from "@/lib/redux/api/playbooksApi";
 import { getTransport } from "@/lib/transport";
 
 function draftOf(book: Playbook): PlaybookDraft {
-  return { title: book.title, steps: book.steps };
+  return { title: book.title, steps: book.steps, annotations: book.annotations };
 }
 
 /** One save in flight per open editor. The next write uses the version acknowledged by the last. */

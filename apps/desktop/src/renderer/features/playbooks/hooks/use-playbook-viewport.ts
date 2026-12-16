@@ -31,11 +31,12 @@ function sameView(a: Viewport, b: Viewport) {
 }
 
 export function usePlaybookViewport<T extends Node>(structure: string, selected?: string,
-  camera?: PlaybookCamera, onLeave?: (camera: PlaybookCamera) => void) {
+  camera?: PlaybookCamera, onLeave?: (camera: PlaybookCamera) => void, addedIds?: string[]) {
   const board = useRef<HTMLDivElement>(null);
   const flow = useRef<ReactFlowInstance<T> | null>(null);
   const shift = useRef<{ before: Viewport; after: Viewport } | null>(null);
   const [initial] = useState(camera);
+  const lastAddition = useRef(addedIds);
   const layout = useRef<Pick<PlaybookCamera, "width" | "height" | "structure"> | null>(null);
 
   const focusStep = useCallback((id?: string, framed?: Viewport) => {
@@ -86,14 +87,22 @@ export function usePlaybookViewport<T extends Node>(structure: string, selected?
     const height = el.clientHeight;
     const previous = layout.current ?? initial;
     const sameLayout = previous?.width === width && previous.height === height && previous.structure === structure;
-    if (sameLayout && !layout.current && initial) {
+    // A toolbar insertion moves the camera once, independently of the connection selection.
+    if (addedIds?.length && addedIds !== lastAddition.current && addedIds.every(id => instance.getNode(id))) {
+      const viewport = getViewportForBounds(instance.getNodesBounds(addedIds), width, height,
+        minZoom, instance.getViewport().zoom, insets(el));
+      shift.current = null;
+      const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      void instance.setViewport(viewport, { duration: reduced ? 0 : 240, interpolate: "linear" });
+    } else if (sameLayout && !layout.current && initial) {
       shift.current = initial.shift;
       void instance.setViewport(initial.viewport);
     } else if (!sameLayout) {
       fit(true);
     }
+    lastAddition.current = addedIds;
     layout.current = { width, height, structure };
-  }, [fit, initial, structure]);
+  }, [addedIds, fit, initial, structure]);
   const onInit = useCallback((instance: ReactFlowInstance<T>) => {
     flow.current = instance;
     reframe();
@@ -119,7 +128,9 @@ export function usePlaybookViewport<T extends Node>(structure: string, selected?
     };
   }, [reframe]);
 
-  useLayoutEffect(() => { focusStep(selected); }, [focusStep, selected]);
+  useLayoutEffect(() => {
+    if (addedIds === lastAddition.current) focusStep(selected);
+  }, [addedIds, focusStep, selected]);
 
   return { board, onInit, fit: () => fit(), screenToFlow: (x: number, y: number) => flow.current?.screenToFlowPosition({ x, y }) };
 }

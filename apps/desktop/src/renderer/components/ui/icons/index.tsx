@@ -145,6 +145,8 @@ export { default as TerminalOpen } from "./terminal-open";
 export { default as Slash } from "./slash";
 export { default as BrowserCursor } from "./browser-cursor";
 export { default as TextCursor } from "./text-cursor";
+export { default as Text } from "./text";
+export { default as StickyNote } from "./sticky-note";
 export { default as Crop } from "./crop";
 export { default as RequestEdits } from "./request-edits";
 export { default as DeviceMobile } from "./device-mobile";

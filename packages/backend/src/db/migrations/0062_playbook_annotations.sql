@@ -1,0 +1,1 @@
+ALTER TABLE `playbooks` ADD `annotations` text DEFAULT '[]' NOT NULL;

@@ -60,12 +60,38 @@ export type PlaybookStep = PlaybookAction & {
   y: number;
 };
 
+export const PLAYBOOK_MAX_ANNOTATIONS = 100;
+export const PLAYBOOK_ANNOTATION_LENGTH = 6000;
+export const playbookAnnotationColors = ["default", "yellow", "orange", "pink", "blue", "green"] as const;
+export const playbookAnnotationSizes = ["small", "medium", "large", "title"] as const;
+export const playbookAnnotationBounds = {
+  text: { minWidth: 80, minHeight: 36 },
+  sticky: { minWidth: 128, minHeight: 100 },
+  maxWidth: 1600, maxHeight: 1600,
+};
+
+/** Visual notes belong to the draft canvas only. They have no ports or execution semantics. */
+export interface PlaybookAnnotation {
+  id: string;
+  kind: "text" | "sticky";
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  text: string;
+  color: (typeof playbookAnnotationColors)[number];
+  size: (typeof playbookAnnotationSizes)[number];
+  bold: boolean;
+  strike: boolean;
+}
+
 export interface PlaybookDraft {
   title: string;
   steps: PlaybookStep[];
+  annotations?: PlaybookAnnotation[];
 }
 
-export interface PlaybookVersion extends PlaybookDraft {
+export interface PlaybookVersion extends Pick<PlaybookDraft, "title" | "steps"> {
   sourceStepId?: string;
   revision: number;
 }
@@ -101,8 +127,7 @@ export interface PlaybookSummary {
   latest: PlaybookRunSummary | null;
 }
 
-export interface Playbook extends PlaybookSummary {
-  steps: PlaybookStep[];
+export interface Playbook extends PlaybookSummary, PlaybookDraft {
   history: PlaybookRunSummary[];
   /** The draft can have a newer revision just because a card moved. */
   hasUnpublishedChanges: boolean;

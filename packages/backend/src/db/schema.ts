@@ -11,7 +11,7 @@ import {
   type AnySQLiteColumn,
 } from "drizzle-orm/sqlite-core";
 import { LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS, SUPPORTED_PROVIDER_IDS } from "@mains/contracts/provider-ids";
-import { PLAYBOOK_SOURCES, PLAYBOOK_STATUSES, type PlaybookStep, type PlaybookVersion, type PlaybookTrace, type PlaybookModel } from "@mains/contracts/playbooks";
+import { PLAYBOOK_SOURCES, PLAYBOOK_STATUSES, type PlaybookAnnotation, type PlaybookStep, type PlaybookVersion, type PlaybookTrace, type PlaybookModel } from "@mains/contracts/playbooks";
 import { DEFAULT_MODE_ID, MODE_IDS } from "@mains/contracts/modes";
 import { ISSUE_STATUS_CATEGORIES } from "@mains/contracts/issue-status";
 import { PULSE_FREQUENCIES, type RoutineSchedule } from "@mains/contracts/routine-schedule";
@@ -1726,6 +1726,7 @@ export const playbooks = sqliteTable("playbooks", {
   title: text("title").notNull(),
   revision: integer("revision").notNull().default(1),
   steps: text("steps", { mode: "json" }).$type<PlaybookStep[]>().notNull(),
+  annotations: text("annotations", { mode: "json" }).$type<PlaybookAnnotation[]>().notNull().default([]),
   scheduled: text("scheduled", { mode: "json" }).$type<PlaybookVersion & {
     /** Sorted by due time. */
     slots: { entryId: string; at: number }[];

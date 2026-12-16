@@ -456,6 +456,12 @@ right and places shared cards once. Canvas position has no effect on execution.
 The 0060 migration upgrades drafts, published graphs, run snapshots, active
 attempts and delivery receipts together.
 
+Text (T) and Sticky Note (N) place annotations at the next canvas click.
+Double-click to edit. Select an annotation to format, move, resize or delete it.
+Migration 0062 stores these items in the draft's `annotations` column. Draft copies
+receive fresh annotation IDs. Annotations have no ports, do not count toward the
+step limit and never enter Mate inputs, published versions or run history.
+
 The Run menu offers connected Entry, Mate and Parallel cards with no preceding
 execution step. A Parallel group can run manually without an Entry. Schedules
 and webhooks still require an Entry. If there is no starting card, Run

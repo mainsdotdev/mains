@@ -25,6 +25,9 @@ it("upgrades published V1 graphs, pending approvals, attempts and receipts witho
     db.exec("INSERT INTO playbook_attempts(id,run_id,step_id,status,input,evidence,started_at) VALUES('attempt','waiting','b','waiting','Original','[]',1)");
     db.exec("INSERT INTO playbook_deliveries(run_id,destination,title,page_id) VALUES('completed','atlas','Result','page')");
     db.transaction(() => db.exec(migration("0060_playbook_graph")))();
+    db.exec(migration("0061_playbook_files"));
+    db.exec(migration("0062_playbook_annotations"));
+    expect(db.prepare("SELECT annotations FROM playbooks").get()).toEqual({ annotations: "[]" });
     const book = db.prepare("SELECT steps,scheduled FROM playbooks").get() as {steps:string; scheduled:string};
     const published: PlaybookDraft = JSON.parse(book.scheduled);
     expect(published.steps).toEqual(JSON.parse(book.steps));

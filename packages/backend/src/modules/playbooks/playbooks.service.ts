@@ -43,7 +43,7 @@ function releaseUnused(row: BookRow, updated?: BookRow, history: string[] = []) 
 function details(row: BookRow): Playbook {
   const history = repo.history(row.id);
   const webhookEntryIds = webhookIds(row.steps).filter(entryId => playbookWebhooks.registered({ playbookId: row.id, entryId }));
-  return { ...summary(row, history[0] ?? null), steps: row.steps, history,
+  return { ...summary(row, history[0] ?? null), steps: row.steps, annotations: row.annotations, history,
     hasUnpublishedChanges: !!row.scheduled && row.revision !== row.scheduled.revision && !samePlaybookAutomation(row, row.scheduled),
     webhookEntryIds, liveWebhookEntryIds: webhookIds(row.scheduled?.steps) };
 }
@@ -207,7 +207,7 @@ export const playbooksService = {
   update(input: SavePlaybook) {
     const row = owned(input);
     const { id, revision } = row;
-    const draft = readDraft(input, true);
+    const draft = readDraft(input, row);
     checkReferences(draft.steps);
     repo.patch(id, { ...draft, revision: revision + 1 });
     const updated = repo.book(id)!;

@@ -162,6 +162,8 @@ interface DropdownMenuBaseProps {
   /** Side anchors prefer the right edge and stay beside the trigger as space allows. */
   position: MenuPoint | { sideAnchor: MenuSideAnchor };
   onClose: () => void;
+  /** Supplying the trigger allows outside presses to be captured before a canvas consumes them. */
+  triggerRef?: React.RefObject<HTMLElement | null>;
   // Optional like its siblings (DropdownMenuSub, DropdownMenuItem): a menu
   // whose every row is conditional can legitimately render none of them.
   children?: ReactNode;
@@ -194,6 +196,7 @@ export function DropdownMenu({
   isOpen,
   position,
   onClose,
+  triggerRef,
   children,
   minWidth = 144,
   className = "",
@@ -313,7 +316,7 @@ export function DropdownMenu({
 
     const handleClickOutside = (event: MouseEvent) => {
       const target = event.target as Node;
-      if (menuRef.current?.contains(target)) return;
+      if (menuRef.current?.contains(target) || triggerRef?.current?.contains(target)) return;
       if (target instanceof Element) {
         const dropdownPortal = target.closest<HTMLElement>(
           '[data-dropdown-portal="true"]',
@@ -337,13 +340,14 @@ export function DropdownMenu({
       onClose();
     };
 
-    document.addEventListener("mousedown", handleClickOutside);
+    const capture = !!triggerRef;
+    document.addEventListener("mousedown", handleClickOutside, capture);
     document.addEventListener("keydown", handleDocumentKeyDown);
     return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("mousedown", handleClickOutside, capture);
       document.removeEventListener("keydown", handleDocumentKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, triggerRef]);
 
   const handleMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // Home/End move the caret in a menu's search input. Arrow keys still move

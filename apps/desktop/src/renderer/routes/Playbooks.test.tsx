@@ -127,6 +127,10 @@ function openWithNotifications(path: string) {
   return (event: PlaybookChange) => act(() => notify(event));
 }
 const button = (name: string) => screen.getByRole("button", { name });
+function addFromMenu(name: RegExp) {
+  fireEvent.click(button("All steps"));
+  fireEvent.click(screen.getByRole("menuitem", { name }));
+}
 function menuItem(name: string) {
   fireEvent.click(button("Playbook actions"));
   return screen.getByRole("menuitem", { name });
@@ -432,7 +436,9 @@ it("keeps a schedule published while moving and arranging cards, including after
 it("adds blank cards without selecting or linking them and lets users connect them later", async () => {
   open(PLAYBOOKS_PATH + "/" + book.id);
   await screen.findByRole("toolbar", { name: "Playbook tools" });
-  for (const name of ["Approval", "Output", "Entry", "Entry", "Prompt", "Mate"]) fireEvent.click(button("Add " + name));
+  for (const name of ["Approval", "Output", "Entry", "Entry"]) fireEvent.click(button("Add " + name));
+  addFromMenu(/^Prompt/);
+  fireEvent.click(button("Add Mate"));
   expect(screen.getByRole("group", { name: /^Entry 1 · Run manually/ })).toBeTruthy();
   expect(screen.getByRole("group", { name: /^Entry 2 · Run manually/ })).toBeTruthy();
   const promptCard = screen.getByRole("group", { name: /^Prompt ·/ });
@@ -466,7 +472,7 @@ it("clears the insertion point on a blank canvas click and preserves the origina
   fireEvent.click(await screen.findByRole("group", { name: /^Mate ·/ }));
   const canvas = screen.getByRole("region", { name: "Playbook canvas" });
   fireEvent.click(canvas.querySelector(".react-flow__pane")!);
-  fireEvent.click(button("Add Prompt"));
+  addFromMenu(/^Prompt/);
   fireEvent.click(button("Add Mate"));
   fireEvent.click(button("New playbook tab"));
   await screen.findByText("Your playbooks");
@@ -481,9 +487,9 @@ it("runs the only Entry directly even with multiple Prompts feeding the same Mat
   book = createBook(newPlaybook(playbookTemplates()[0]));
   open(PLAYBOOKS_PATH + "/" + book.id);
   fireEvent.click(await screen.findByRole("group", { name: /^Entry ·/ }));
-  fireEvent.click(button("Add Prompt"));
+  addFromMenu(/^Prompt/);
   enter("Prompt text", "Check last week");
-  fireEvent.click(button("Add Prompt"));
+  addFromMenu(/^Prompt/);
   fireEvent.change(screen.getAllByLabelText("Prompt text")[1], { target: { value: "Cite sources" } });
   fireEvent.click(button("Run"));
   expect(screen.queryByRole("menu", { name: "Run from" })).toBeNull();
@@ -638,13 +644,153 @@ it("adds selected files to a Mate, replaces one in place and rejects unsupported
   expect(book.steps.slice(-2)).toMatchObject([{ kind: "image", links: link(target.id) }, { kind: "document", links: link(target.id) }]);
 });
 
+it("places, formats and persists canvas notes without changing the published steps", async () => {
+  const draft = newPlaybook(playbookTemplates()[0]);
+  book = { ...createBook(draft), scheduledRevision: 1, nextRunAt: 123456 };
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const canvas = await screen.findByRole("region", { name: "Playbook canvas" });
+  const pane = canvas.querySelector(".react-flow__pane")!;
+  fireEvent.click(button("Add Text"));
+  expect(button("Add Text").getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(pane, { clientX: 132, clientY: 170 });
+  const text = await screen.findByRole("textbox", { name: "Text" });
+  expect(document.activeElement).toBe(text);
+  fireEvent.change(text, { target: { value: "Morning review" } });
+  fireEvent.keyDown(text, { key: "n" });
+  expect(button("Add Sticky Note").getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(button("Bold"));
+  fireEvent.keyDown(text, { key: "Escape" });
+  fireEvent.keyDown(document.body, { key: "n" });
+  fireEvent.click(pane, { clientX: 405, clientY: 260 });
+  enter("Sticky Note", "Review the sources");
+  fireEvent.click(button("Note color"));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /blue/i }));
+  expect(canvas.querySelectorAll(".react-flow__node-annotation [data-handlepos]")).toHaveLength(0);
+  expect(screen.queryByRole("button", { name: "Update schedule" })).toBeNull();
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(book.steps).toEqual(draft.steps);
+  expect(book.annotations).toMatchObject([
+    { kind: "text", text: "Morning review", bold: true },
+    { kind: "sticky", text: "Review the sources", color: "blue" },
+  ]);
+  fireEvent.click(tab(draft.title));
+  fireEvent.doubleClick(await screen.findByText("Review the sources"));
+  enter("Sticky Note", "Done");
+  fireEvent.click(button("Delete Sticky Note"));
+  await waitFor(() => expect(book.annotations).toHaveLength(1));
+  expect(book.steps).toEqual(draft.steps);
+  expect(invoke).not.toHaveBeenCalledWith(channels.setSchedule, expect.anything());
+});
+
+it("cancels annotation placement and keeps annotations independent of the step toolbar", async () => {
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const canvas = await screen.findByRole("region", { name: "Playbook canvas" });
+  fireEvent.click(button("Add Sticky Note"));
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  fireEvent.click(canvas.querySelector(".react-flow__pane")!);
+  expect(button("Select").getAttribute("aria-pressed")).toBe("true");
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.keyDown(document.body, { key: "t" });
+  fireEvent.click(button("Add Mate"));
+  expect(button("Add Text").getAttribute("aria-pressed")).toBe("false");
+  expect(canvas.querySelector(".react-flow__node-annotation")).toBeNull();
+  expect(screen.getByLabelText("Assigned Mate")).toBeTruthy();
+});
+
+it("places a second annotation by keyboard without overwriting the focused one", async () => {
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const canvas = await screen.findByRole("region", { name: "Playbook canvas" });
+  fireEvent.keyDown(canvas, { key: "t" });
+  fireEvent.keyDown(document.activeElement!, { key: "Enter" });
+  enter("Text", "Keep me");
+  fireEvent.keyDown(screen.getByLabelText("Text"), { key: "Escape" });
+  fireEvent.keyDown(document.activeElement!, { key: "n" });
+  fireEvent.keyDown(document.activeElement!, { key: "Enter" });
+  enter("Sticky Note", "New note");
+  expect(screen.getByText("Keep me")).toBeTruthy();
+  expect(button("Arrange steps").hasAttribute("disabled")).toBe(true);
+  expect(button("Fit to view").hasAttribute("disabled")).toBe(false);
+  fireEvent.keyDown(screen.getByLabelText("Sticky Note"), { key: "Escape" });
+  fireEvent.keyDown(document.activeElement!, { key: "Backspace" });
+  expect(canvas.querySelectorAll(".react-flow__node-annotation")).toHaveLength(1);
+  expect(screen.getByText("Keep me")).toBeTruthy();
+});
+
+it("opens All steps from the keyboard and adds a card from the menu at the selected step", async () => {
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const tools = await screen.findByRole("toolbar", { name: "Playbook tools" });
+  const all = within(tools).getByRole("button", { name: "All steps" });
+  fireEvent.click(button("Add Mate"));
+  fireEvent.click(screen.getByRole("group", { name: /^Mate ·/ }));
+  fireEvent.keyDown(button("Select"), { key: "End" });
+  expect(document.activeElement).toBe(all);
+  fireEvent.keyDown(all, { key: "ArrowUp" });
+  const menu = screen.getByRole("menu", { name: "All steps" });
+  expect(within(menu).getAllByRole("menuitem")).toHaveLength(9);
+  fireEvent.keyDown(menu, { key: "Escape" });
+  expect(all.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(all);
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Approval/ }));
+  expect(screen.queryByRole("menu", { name: "All steps" })).toBeNull();
+  await waitFor(() => expect(book.steps).toHaveLength(2));
+  expect(book.steps[1].kind).toBe("approval");
+  expect(book.steps[0].links).toEqual(link(book.steps[1].id));
+});
+
+it("highlights just the cards added from All steps without setting a new insertion point", async () => {
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const canvas = await screen.findByRole("region", { name: "Playbook canvas" });
+  addFromMenu(/^Parallel/);
+  expect(canvas.querySelectorAll(".playbook-added")).toHaveLength(4);
+  addFromMenu(/^Approval/);
+  expect(canvas.querySelectorAll(".playbook-added")).toHaveLength(1);
+  expect(canvas.querySelector(".playbook-added")?.contains(button("Expand Approval step"))).toBe(true);
+  expect(canvas.querySelector(".react-flow__node.selected")).toBeNull();
+});
+
+it("dismisses All steps on a blank canvas press even when the pane consumes the event", async () => {
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const canvas = await screen.findByRole("region", { name: "Playbook canvas" });
+  const pane = canvas.querySelector(".react-flow__pane")!;
+  const all = button("All steps");
+  fireEvent.click(all);
+  pane.addEventListener("mousedown", event => event.stopPropagation(), { once: true });
+  fireEvent.mouseDown(pane);
+  expect(screen.queryByRole("menu", { name: "All steps" })).toBeNull();
+  expect(all.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(all);
+  fireEvent.mouseDown(all.querySelector("svg")!);
+  expect(all.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(all);
+  expect(all.getAttribute("aria-expanded")).toBe("false");
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("shares both file pickers between the toolbar and All steps", async () => {
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const tools = await screen.findByRole("toolbar", { name: "Playbook tools" });
+  const inputs = tools.querySelectorAll<HTMLInputElement>("input[type=file]");
+  const image = vi.spyOn(inputs[0], "click");
+  const doc = vi.spyOn(inputs[1], "click");
+  for (const name of [/^Image/, /^Document/]) {
+    fireEvent.click(button("All steps"));
+    fireEvent.click(screen.getByRole("menuitem", { name }));
+    expect(screen.queryByRole("menu", { name: "All steps" })).toBeNull();
+  }
+  expect(image).toHaveBeenCalledOnce();
+  expect(doc).toHaveBeenCalledOnce();
+  expect(save).not.toHaveBeenCalled();
+});
+
 it("adds steps from the bottom toolbar and keeps the selection as the insertion point", async () => {
   open(PLAYBOOKS_PATH + "/" + book.id);
   const tools = within(await screen.findByRole("toolbar", { name: "Playbook tools" }));
   const add = (name: string) => tools.getByRole("button", { name: "Add " + name });
   expect(add("Output").hasAttribute("disabled")).toBe(false);
   expect(add("Approval").hasAttribute("disabled")).toBe(false);
-  fireEvent.click(add("Prompt"));
+  expect(tools.queryByRole("button", { name: "Add Prompt" })).toBeNull();
+  addFromMenu(/^Prompt/);
   enter("Prompt text", "Check our latest release");
   fireEvent.click(screen.getByRole("group", { name: /^Prompt ·/ }));
   fireEvent.click(add("Mate"));
@@ -1197,7 +1343,8 @@ it("disables removal during a run and copies a historical version independently 
 it("saves a just-edited step before running and keeps the draft visible on validation errors", async () => {
   open();
   fireEvent.click(await screen.findByText("New playbook"));
-  fireEvent.click(await screen.findByRole("button", { name: "Add Prompt" }));
+  await screen.findByRole("button", { name: "All steps" });
+  addFromMenu(/^Prompt/);
   enter("Prompt text", "Updated prompt");
   fireEvent.click(screen.getByRole("group", { name: /^Prompt ·/ }));
   fireEvent.click(button("Add Mate"));

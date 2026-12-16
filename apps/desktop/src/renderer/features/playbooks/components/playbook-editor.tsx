@@ -57,6 +57,7 @@ export function PlaybookEditor({ ref, book, accountId, tab, onTabChange, onRemov
   const removalDescriptionId = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [addedIds, setAddedIds] = useState<string[]>();
   const mounted = useRef(true);
   const lock = useRef(false);
   const navigate = useNavigate();
@@ -112,6 +113,7 @@ export function PlaybookEditor({ ref, book, accountId, tab, onTabChange, onRemov
 
   const visit = (id?: string) => {
     details.dismiss();
+    setAddedIds(undefined);
     setError("");
     navigate(playbookHref(book.id, id), { replace: true });
   };
@@ -179,7 +181,8 @@ export function PlaybookEditor({ ref, book, accountId, tab, onTabChange, onRemov
       const latest = await editor.flush();
       if (!alive()) return;
       if (latest.revision !== current.revision) throw new Error("The playbook changed during upload. Add the files again.");
-      editor.change({ title: current.title, steps: next });
+      editor.change({ title: current.title, steps: next, annotations: current.annotations });
+      if (selection.kind && !selection.replaceId) setAddedIds(next.slice(current.steps.length).map(step => step.id));
       if (!selection.replaceId) select(current.steps.find(s => s.id === targetId && s.kind === "mate")?.id ?? next.at(-1)?.id);
       await editor.flush();
     });
@@ -198,6 +201,7 @@ export function PlaybookEditor({ ref, book, accountId, tab, onTabChange, onRemov
         if (alive() && data && !data.playbookCondition) setPromptModel(true);
       });
       editSteps(result.steps);
+      setAddedIds(result.steps.slice(steps.length).map(step => step.id));
       select(selected ? result.id : undefined);
     } catch (cause) { setError(errorText(cause)); }
   };
@@ -243,7 +247,13 @@ export function PlaybookEditor({ ref, book, accountId, tab, onTabChange, onRemov
       cardEditor={history ? undefined : { mates, onEdit: editStep, onSelect: select, onExpand: expand,
         published: scheduled && !unpublished, webhookEntryIds: saved.webhookEntryIds, liveWebhookEntryIds: saved.liveWebhookEntryIds }}
       stepExpanded={expanded} history={!!history} busy={busy} showGrid={showGrid} notice={expanded ? null : notice}
-      selected={history ? inspected?.stepId : selected?.id}
+      selected={history ? inspected?.stepId : selectedId} addedIds={history ? undefined : addedIds}
+      annotations={history ? [] : draft.annotations ?? []}
+      onAnnotations={annotations => {
+        if (history || busy) return;
+        setError("");
+        editor.change({ ...draft, annotations });
+      }}
       titleBar={<PlaybookTitle title={history ? snapshot?.title ?? book.title : editingName ?? draft.title}
         readOnly={!!history} busy={busy} active={active} onBack={back}
         showGrid={showGrid} onToggleGrid={() => onTabChange({ showGrid: !showGrid })}

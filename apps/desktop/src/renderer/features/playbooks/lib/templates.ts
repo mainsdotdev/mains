@@ -95,13 +95,14 @@ export function newPlaybook(template?: PlaybookTemplate): PlaybookDraft {
 }
 
 /** Copy only the draft. Links follow step IDs, even for disconnected or hand-placed cards. */
-export function duplicatePlaybook({ title, steps }: PlaybookDraft): PlaybookDraft {
+export function duplicatePlaybook({ title, steps, annotations }: PlaybookDraft): PlaybookDraft {
   const suffix = " (copy)";
   const name = title.slice(0, playbookTitleLimit - suffix.length).replace(/[\uD800-\uDBFF]$/, "").trimEnd();
   const ids = new Map(steps.map(step => [step.id, nanoid()]));
   const remap = (text: string) => text.replace(variablePattern, (token, id) => token.replace(id, ids.get(id) ?? id));
   return {
     title: name + suffix,
+    ...(annotations?.length && { annotations: annotations.map(item => ({ ...item, id: nanoid() })) }),
     steps: steps.map(step => ({
       ...step,
       id: ids.get(step.id)!,

@@ -1,4 +1,5 @@
 import { checkPlaybookLinks, ruleOperators, PLAYBOOK_FILE_LIMIT, PLAYBOOK_MAX_STEPS, type PlaybookDraft, type PlaybookIdentity,
+  PLAYBOOK_MAX_ANNOTATIONS, PLAYBOOK_ANNOTATION_LENGTH, playbookAnnotationBounds, playbookAnnotationColors, playbookAnnotationSizes, type PlaybookAnnotation,
   type PlaybookStep, type PlaybookTiming, type PlaybookWebhook, type StartPlaybook } from "@mains/contracts/playbooks";
 import { validateRecurrence } from "../pulse";
 
@@ -153,8 +154,23 @@ export function webhookTarget(input: PlaybookWebhook): PlaybookWebhook {
   return { playbookId: identifier(value.playbookId), entryId: identifier(value.entryId) };
 }
 
-export function readDraft(input: unknown, updating = false): PlaybookDraft {
-  const value = fields(input, updating ? ["id", "revision", "title", "steps"] : ["title", "steps"]);
+function annotation(input: unknown): PlaybookAnnotation {
+  const value = fields(input, ["id", "kind", "x", "y", "width", "height", "text", "color", "size", "bold", "strike"]);
+  const kind = option(value.kind, ["text", "sticky"] as const);
+  const { minWidth, minHeight } = playbookAnnotationBounds[kind];
+  return {
+    id: identifier(value.id), kind, x: coordinate(value.x), y: coordinate(value.y),
+    width: integer(value.width, playbookAnnotationBounds.maxWidth, minWidth),
+    height: integer(value.height, playbookAnnotationBounds.maxHeight, minHeight),
+    text: string(value.text, PLAYBOOK_ANNOTATION_LENGTH, "Annotation"),
+    color: option(value.color, playbookAnnotationColors), size: option(value.size, playbookAnnotationSizes),
+    bold: flag(value.bold), strike: flag(value.strike),
+  };
+}
+
+export function readDraft(input: unknown, previous?: PlaybookDraft): PlaybookDraft {
+  const keys = ["title", "steps", "annotations"];
+  const value = fields(input, previous ? ["id", "revision", ...keys] : keys);
   const title = string(value.title, 120, "Playbook name").trim();
   if (!title) throw new Error("Name your playbook");
   if (!Array.isArray(value.steps) || value.steps.length > PLAYBOOK_MAX_STEPS) {
@@ -162,7 +178,18 @@ export function readDraft(input: unknown, updating = false): PlaybookDraft {
   }
   const steps = Array.from(value.steps, step);
   checkPlaybookLinks(steps);
-  return { title, steps };
+  // An older client may update a draft without sending its annotations.
+  const items = value.annotations === undefined ? previous?.annotations ?? [] : value.annotations;
+  if (!Array.isArray(items) || items.length > PLAYBOOK_MAX_ANNOTATIONS) {
+    throw new Error(`A playbook can have up to ${PLAYBOOK_MAX_ANNOTATIONS} annotations`);
+  }
+  const annotations = Array.from(items, annotation);
+  const ids = new Set(steps.map(step => step.id));
+  for (const item of annotations) {
+    if (ids.has(item.id)) throw new Error("Each annotation needs its own ID");
+    ids.add(item.id);
+  }
+  return { title, steps, annotations };
 }
 
 export function readStart(input: StartPlaybook): StartPlaybook {

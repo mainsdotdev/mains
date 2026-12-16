@@ -241,6 +241,38 @@ describe("Playbook editing and admission", () => {
     books.delete(saved);
     expect(books.getById(saved.id)).toBeNull();
   });
+  it("keeps canvas annotations out of published automations, step counts and Mate inputs", async () => {
+    const flow = draft(schedule, await mate(), notify);
+    const text = { id: "title", kind: "text", text: "Internal canvas title", x: -50, y: 32, width: 220, height: 48,
+      color: "default", size: "medium", bold: true, strike: false } as const;
+    const note = { ...text, id: "note", kind: "sticky", color: "yellow", text: "Private reminder", height: 220 } as const;
+    const book = books.create({ ...flow, annotations: [text, note] });
+    expect(books.getById(book.id)?.annotations).toEqual([text, note]);
+    expect(book.stepCount).toBe(3);
+    const live = books.setSchedule({ ...key(book), enabled: true });
+    expect(rows("playbooks")[0]).toHaveProperty("scheduled", expect.not.stringContaining(note.text));
+    const changed = books.update({ ...key(live), ...flow, annotations: [{ ...note, x: 72 }] });
+    expect(changed.hasUnpublishedChanges).toBe(false);
+    expect(changed.scheduledRevision).toBe(live.scheduledRevision);
+    const saved = books.update({ ...key(changed), ...flow });
+    expect(saved.annotations).toEqual(changed.annotations);
+    const id = start(saved);
+    await books.tick();
+    expect(run(id).snapshot).not.toHaveProperty("annotations");
+    expect(assignedText(id)).not.toContain(note.text);
+    expect(books.update({ ...key(saved), ...flow, annotations: [] }).annotations).toEqual([]);
+  });
+  it("validates annotations separately and prevents them from serving as connection targets", () => {
+    const item = { id: "a", kind: "text", text: "Hello", x: 0, y: 0, width: 160, height: 64,
+      color: "blue", size: "small", bold: false, strike: false } as const;
+    const flow = draft(prompt);
+    for (const invalid of [{ id: "0" }, { width: -1 }, { color: "url()" }, { links: [] }, { kind: "mate" }]) {
+      expect(() => books.create({ ...flow, annotations: [{ ...item, ...invalid } as typeof item] })).toThrow();
+    }
+    expect(() => books.create({ ...flow, annotations: [item, item] })).toThrow("own ID");
+    flow.steps[0].links = link("a");
+    expect(() => books.create({ ...flow, annotations: [item] })).toThrow();
+  });
   it("lists only directory metadata and each book’s current run, including an older retry", async () => {
     const empty = books.create(draft());
     const book = books.create(draft(await mate(), notify));

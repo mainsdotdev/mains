@@ -7,6 +7,51 @@ import { usePlaybookViewport } from "./use-playbook-viewport";
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("centers a toolbar addition once, keeping the current zoom unless the new group needs more room", () => {
+  let frame!: FrameRequestCallback;
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("requestAnimationFrame", (next: FrameRequestCallback) => { frame = next; return 1; });
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  const board = document.createElement("div");
+  Object.defineProperties(board, { clientWidth: { value: 800 }, clientHeight: { value: 600 } });
+  let view = { x: 0, y: 0, zoom: 1 };
+  const bounds = vi.fn(() => ({ x: 900, y: 500, width: 200, height: 100 }));
+  const instance = {
+    getViewport: () => view,
+    setViewport: vi.fn((next: Viewport) => { view = next; }),
+    getNodes: () => [{ id: "old" }],
+    getNode: (id: string) => ({ id }),
+    getNodesBounds: bounds,
+  };
+  const initialProps: { structure: string; added?: string[]; selected?: string } = { structure: "old" };
+  const hook = renderHook(({ structure, added, selected }) =>
+    usePlaybookViewport(structure, selected, undefined, undefined, added), { initialProps });
+  act(() => {
+    hook.result.current.board.current = board;
+    hook.result.current.onInit(instance as unknown as ReactFlowInstance);
+    frame(0);
+  });
+  view = { x: -280, y: 20, zoom: 1.2 };
+  hook.rerender({ structure: "old.new", added: ["new"] });
+  act(() => frame(0));
+  expect(bounds).toHaveBeenLastCalledWith(["new"]);
+  expect(view).toEqual({ x: -800, y: -360, zoom: 1.2 });
+
+  const added = ["parallel", "left", "right", "merge"];
+  const structure = ["old", "new", ...added].join(".");
+  bounds.mockReturnValue({ x: 0, y: 0, width: 1000, height: 400 });
+  instance.setViewport.mockClear();
+  hook.rerender({ structure, added, selected: "parallel" });
+  act(() => frame(0));
+  expect(instance.setViewport).toHaveBeenCalledOnce();
+  expect(bounds).toHaveBeenLastCalledWith(added);
+  expect(view).toEqual({ x: 20, y: 148, zoom: 0.76 });
+  hook.rerender({ structure, added });
+  act(() => frame(0));
+  expect(instance.setViewport).toHaveBeenCalledOnce();
+  hook.unmount();
+});
+
 it("restores pan and zoom once per tab, refitting only when the board or step structure changes", () => {
   let resize!: () => void;
   let frame!: FrameRequestCallback;
