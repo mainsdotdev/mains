@@ -5,7 +5,9 @@ import { Button } from "@/components/ui";
 import { BrowserCursor, Hand, Layers, Maximize, Minus, Plus } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 import { maxZoom, minZoom } from "../hooks/use-playbook-viewport";
-import { initialAction, stepKinds, stepNames } from "../lib/steps";
+import { stepKinds, stepNames, type NewStepKind } from "../lib/steps";
+import type { FileSelection } from "../lib/files";
+import { FilePicker } from "./file-card";
 import { StepIcon } from "./step-icon";
 
 const tool = "flex size-9 shrink-0 items-center justify-center rounded-xl text-primary-700 enabled:hover:bg-primary-100 dark:text-primary-200 dark:enabled:hover:bg-primary/10";
@@ -13,6 +15,8 @@ const active = "bg-accent text-accent-foreground enabled:hover:bg-accent dark:te
 const descriptions = {
   entry: "Start manually, on a schedule or from a webhook",
   prompt: "Add text to a Mate’s instructions",
+  image: "Give an image to one or more Mates",
+  document: "Give a PDF, DOC, DOCX or TXT file to one or more Mates",
   mate: "Assign a task to a Mate",
   condition: "Route the result by a rule or AI decision",
   parallel: "Start two Mate branches and combine them with Merge",
@@ -37,10 +41,11 @@ interface ToolsProps {
   pan: boolean;
   busy: boolean;
   onPan(pan: boolean): void;
-  onAdd(kind: PlaybookStep["kind"]): void;
+  onAdd(kind: NewStepKind): void;
+  onFiles(selection: FileSelection): void;
 }
 
-export function PlaybookTools({ steps, pan, busy, onPan, onAdd }: ToolsProps) {
+export function PlaybookTools({ steps, pan, busy, onPan, onAdd, onFiles }: ToolsProps) {
   return <div role="toolbar" aria-label="Playbook tools" onKeyDown={navigateTools}
     className="playbook-tools playbook-edit-tools">
     <Button aria-label="Select" aria-pressed={!pan} aria-keyshortcuts="V" tooltip="Select" tooltipShortcut="V"
@@ -55,13 +60,18 @@ export function PlaybookTools({ steps, pan, busy, onPan, onAdd }: ToolsProps) {
     {stepKinds.map(kind => {
       const unavailable = steps.length + (kind === "parallel" ? 4 : 1) > PLAYBOOK_MAX_STEPS ? "Step limit reached" : null;
       const label = `Add ${stepNames[kind]}`;
-      return <Button key={kind} aria-label={label} aria-description={unavailable ?? descriptions[kind]}
-        className={cn(tool, "gap-1.5 text-s font-medium @min-[68rem]/playbook:w-auto @min-[68rem]/playbook:px-2.5")}
-        disabled={busy || !!unavailable} tooltip={unavailable ? `${stepNames[kind]} · ${unavailable}` : label}
-        onClick={() => { onPan(false); onAdd(kind); }}>
-        <StepIcon action={initialAction(kind)} bare />
-        <span className="hidden @min-[68rem]/playbook:inline">{stepNames[kind]}</span>
-      </Button>;
+      const props = {
+        "aria-label": label, "aria-description": unavailable ?? descriptions[kind],
+        className: cn(tool, "gap-1.5 text-s font-medium @min-[76rem]/playbook:w-auto @min-[76rem]/playbook:px-2.5"),
+        disabled: busy || !!unavailable, tooltip: unavailable ? `${stepNames[kind]} · ${unavailable}` : label,
+      };
+      const content = <>
+        <StepIcon action={{ kind }} bare />
+        <span className="hidden @min-[76rem]/playbook:inline">{stepNames[kind]}</span>
+      </>;
+      return kind === "image" || kind === "document"
+        ? <FilePicker key={kind} kind={kind} onFiles={onFiles} {...props}>{content}</FilePicker>
+        : <Button key={kind} {...props} onClick={() => { onPan(false); onAdd(kind); }}>{content}</Button>;
     })}
   </div>;
 }

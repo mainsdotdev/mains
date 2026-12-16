@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, type ReactNode } from "react";
 import { Background, BaseEdge, getBezierPath, MarkerType, ReactFlow, useViewportStore, type Edge, type EdgeProps } from "@xyflow/react";
+import type { FileSelection } from "../lib/files";
 import type { PlaybookStatus, PlaybookStep } from "@mains/contracts/playbooks";
 import type { Assistant } from "@mains/contracts/assistants";
 import { Button } from "@/components/ui";
@@ -7,7 +8,7 @@ import { Close, Connect } from "@/components/ui/icons";
 import type { PlaybookCamera, PlaybookTab } from "@/lib/redux/slices/playbooksSlice";
 import { maxZoom, minZoom, usePlaybookViewport } from "../hooks/use-playbook-viewport";
 import { variableLabel } from "../lib/variables";
-import { canConnect, connect, describeStep, cardHeight, portLabel, stepHeight, stepTitle, stepWidth } from "../lib/steps";
+import { canConnect, connect, describeStep, cardHeight, portLabel, stepHeight, stepTitle, stepWidth, type NewStepKind } from "../lib/steps";
 import { PlaybookTools, PlaybookViewTools } from "./playbook-tools";
 import { StepCard, type Card, type CardEditor } from "./step-card";
 import "@xyflow/react/base.css";
@@ -61,20 +62,21 @@ interface Props {
   children?: ReactNode;
   onSelect(id?: string): void;
   onDismiss(): void;
-  onAdd(kind: PlaybookStep["kind"]): void;
+  onAdd(kind: NewStepKind): void;
+  onFiles(selection: FileSelection): void;
   onChange(steps: PlaybookStep[]): void;
   onArrange(): void;
   onRemove(id: string): void;
 }
 
 export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, retryOutput, stepExpanded, statuses, routes, selected, history, busy, showGrid, titleBar, actions, notice, children,
-  onSelect, onDismiss, onAdd, onChange, onArrange, onRemove }: Props) {
+  onSelect, onDismiss, onAdd, onFiles, onChange, onArrange, onRemove }: Props) {
   const pan = !history && !!tab?.pan;
   const setPan = useCallback((value: boolean) => onTabChange({ pan: value }), [onTabChange]);
   const rememberCamera = useCallback((camera: PlaybookCamera) => onTabChange({ camera }), [onTabChange]);
   const editable = !history && !busy && !pan;
   const camera = history ? undefined : tab?.camera;
-  const { board, onInit, fit } = usePlaybookViewport<Card>(steps.map(step => step.id).join("."), selected,
+  const { board, onInit, fit, screenToFlow } = usePlaybookViewport<Card>(steps.map(step => step.id).join("."), selected,
     camera, history ? undefined : rememberCamera);
   const nodes = useMemo<Card[]>(() => steps.map(step => {
     const mate = step.kind === "mate" ? mates.find(item => item.id === step.assistantId) : undefined;
@@ -83,6 +85,9 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
     const description = variableLabel(describeStep(step), step, steps, mates);
     return {
       id: step.id, type: "playbook", position: { x: step.x, y: step.y }, width: stepWidth, height,
+      // The cards have fixed dimensions. Keep existing handle measurements
+      // when an upload or autosave replaces the controlled nodes.
+      measured: { width: stepWidth, height },
       // Grow equally above and below the connection points so links stay level.
       origin: [0, (height - stepHeight) / (2 * height)],
       data: { step, steps, mate, label, description, retryOutput: busy ? undefined : retryOutput, editor: cardEditor, status: statuses.get(step.id) }, selected: selected === step.id,
@@ -129,6 +134,22 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
 
   return <div ref={board} className="playbook-board relative isolate size-full overflow-hidden bg-primary-50 dark:bg-primary-950"
     data-history={history} data-pan={pan} inert={stepExpanded}
+    onDragOver={event => {
+      if (!event.dataTransfer.types.includes("Files")) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = history || busy ? "none" : "copy";
+    }}
+    onDrop={event => {
+      if (!event.dataTransfer.files.length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (history || busy) return;
+      const point = screenToFlow(event.clientX, event.clientY);
+      const position = point && { x: Math.round(point.x - stepWidth / 2), y: Math.round(point.y - stepHeight / 2) };
+      const targetId = (event.target as Element).closest<HTMLElement>(".react-flow__node")?.dataset.id;
+      setPan(false);
+      onFiles({ files: Array.from(event.dataTransfer.files), targetId, position });
+    }}
     role="region" aria-label="Playbook canvas" onKeyDown={event => {
       if (!editable || !selected || event.defaultPrevented || event.nativeEvent.isComposing || !["Backspace", "Delete"].includes(event.key)) return;
       if (event.target instanceof HTMLElement && event.target.matches(".react-flow__node") && event.target.dataset.id === selected) {
@@ -170,7 +191,7 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
           onArrange();
           requestAnimationFrame(fit);
         }} />
-        {!history && <PlaybookTools steps={steps} pan={pan} busy={busy} onPan={setPan} onAdd={onAdd} />}
+        {!history && <PlaybookTools steps={steps} pan={pan} busy={busy} onPan={setPan} onAdd={onAdd} onFiles={selection => { setPan(false); onFiles(selection); }} />}
       </div>
     </ReactFlow>
     {!steps.length && !history && <div className="pointer-events-none absolute inset-0 grid place-content-center justify-items-center gap-3 px-6 text-center">

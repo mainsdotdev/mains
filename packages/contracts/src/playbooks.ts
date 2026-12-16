@@ -14,11 +14,36 @@ export type PlaybookLink = { port: string; to: string };
 export type ConditionExit = { id: string; label: string; end?: boolean };
 export const ruleOperators = ["equals", "contains", "exists", "gt", "lt", "gte", "lte"] as const;
 export type PlaybookModel = { providerId: string; model: string };
+export const PLAYBOOK_FILE_LIMIT = 20 * 1024 * 1024;
+export type PlaybookFile = {
+  kind: "image" | "document";
+  fileId: string;
+  name: string;
+  byteSize: number;
+};
+export type PlaybookUpload = { name: string; data: string };
+
+const fileTypes = new Map(Object.entries({
+  png: "image/png", apng: "image/apng", jpg: "image/jpeg", jpeg: "image/jpeg", jfif: "image/jpeg",
+  webp: "image/webp", gif: "image/gif", bmp: "image/bmp", avif: "image/avif", svg: "image/svg+xml",
+  tif: "image/tiff", tiff: "image/tiff", heic: "image/heic", heif: "image/heif", ico: "image/x-icon",
+  pdf: "application/pdf", doc: "application/msword", txt: "text/plain",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+}));
+
+export function playbookFileType(name: string) {
+  const mimeType = fileTypes.get(/\.([^.]+)$/.exec(name)?.[1].toLowerCase() ?? "");
+  if (!mimeType) throw new Error("Choose an image or a PDF, DOC, DOCX or TXT document");
+  const kind: PlaybookFile["kind"] = mimeType.startsWith("image/") ? "image" : "document";
+  return { kind, mimeType };
+}
+
 export type PlaybookAction =
   // A blank Entry has no automatic trigger. It can still be run manually.
   | { kind: "entry"; timing: PlaybookTiming | null; webhook?: never }
   | { kind: "entry"; webhook: true; timing?: never }
   | { kind: "prompt"; text: string }
+  | PlaybookFile
   | { kind: "mate"; assistantId: string | null; workspaceId: string | null; instructions: string; retries?: number; fallback?: boolean }
   | { kind: "condition"; mode: "rule" | "ai"; field: string; operator: (typeof ruleOperators)[number];
       value: string; criteria: string; exits: ConditionExit[] }
@@ -138,8 +163,16 @@ export interface PlaybookChange {
   notice?: { kind: "result"; title: string; stepId?: string; pageId?: string; update?: boolean } | { kind: "run"; title: string; body: string };
 }
 
+export function isPlaybookFile(step: PlaybookAction): step is PlaybookFile {
+  return step.kind === "image" || step.kind === "document";
+}
+
+export function isMateInput(kind: PlaybookStep["kind"]) {
+  return kind === "prompt" || kind === "image" || kind === "document";
+}
+
 export function acceptsPlaybookInput(kind: PlaybookStep["kind"]) {
-  return kind !== "entry" && kind !== "prompt";
+  return kind !== "entry" && !isMateInput(kind);
 }
 
 export function link(to?: string | null, port = "next"): PlaybookLink[] {
@@ -162,7 +195,7 @@ function canStartPlaybook(step: PlaybookStep) {
 }
 
 export function playbookSources(steps: PlaybookStep[]) {
-  const downstream = new Set(steps.flatMap(step => step.kind === "prompt" ? [] : step.links.map(edge => edge.to)));
+  const downstream = new Set(steps.flatMap(step => isMateInput(step.kind) ? [] : step.links.map(edge => edge.to)));
   return steps.filter(step => canStartPlaybook(step) && step.links.length && !downstream.has(step.id));
 }
 
@@ -200,6 +233,7 @@ export function checkPlaybookLinks(steps: PlaybookStep[]) {
   if (byId.size !== steps.length) throw new Error("Each step needs its own ID");
   const incoming = new Set<string>();
   const paired = new Set<string>();
+  const attachmentBytes = new Map<string, number>();
   for (const step of steps) {
     if (step.kind === "parallel") {
       if (paired.has(step.mergeId) || byId.get(step.mergeId)?.kind !== "merge") throw new Error("Pair each Parallel with its own Merge");
@@ -213,12 +247,19 @@ export function checkPlaybookLinks(steps: PlaybookStep[]) {
       if (!next) throw new Error("Choose an existing step to connect");
       if (!ports.includes(port) || used.has(`${port}:${to}`)) throw new Error("Choose a valid unused connection");
       used.add(`${port}:${to}`);
+      if (isPlaybookFile(next)) throw new Error("Files cannot receive connections");
       if (!acceptsPlaybookInput(next.kind)) throw new Error(next.kind === "entry" ?
         "An Entry must be the first step" : "A Prompt cannot receive connections");
       if (step.kind === "prompt" && next.kind !== "mate") throw new Error("Connect a Prompt directly to a Mate");
+      if (isPlaybookFile(step)) {
+        if (next.kind !== "mate") throw new Error("Connect files directly to a Mate");
+        const total = (attachmentBytes.get(to) ?? 0) + step.byteSize;
+        if (total > PLAYBOOK_FILE_LIMIT) throw new Error("Each Mate can receive up to 20 MB of files");
+        attachmentBytes.set(to, total);
+      }
       if (step.kind === "parallel" && next.kind !== "mate") throw new Error("Start each parallel branch with a Mate");
       if (step.kind === "condition" && step.exits.find(e => e.id === port)?.end) throw new Error("This exit ends the run");
-      if (next.kind !== "output" && step.links.filter(e => e.port === port).length > 1) {
+      if (!isPlaybookFile(step) && next.kind !== "output" && step.links.filter(e => e.port === port).length > 1) {
         throw new Error("Use Parallel to connect multiple tasks");
       }
       incoming.add(next.id);
@@ -237,10 +278,19 @@ export function checkPlaybookLinks(steps: PlaybookStep[]) {
   return steps.filter(step => !incoming.has(step.id)).map(start => reachable(steps, start));
 }
 
-function automaticSteps(steps: PlaybookStep[]) {
+/** Shared files may also target Mates outside the published or running path. */
+export function mateInputs(steps: PlaybookStep[], targets: Set<string>): PlaybookStep[] {
+  return steps.flatMap(step => {
+    if (!isMateInput(step.kind)) return [];
+    const links = step.links.filter(edge => targets.has(edge.to));
+    return links.length ? [{ ...step, links }] : [];
+  });
+}
+
+export function automaticSteps(steps: PlaybookStep[]) {
   const paths = checkPlaybookLinks(steps).filter(([first]) => first.kind === "entry" && (first.timing || first.webhook));
   const ids = new Set(paths.flat().map(step => step.id));
-  return steps.filter(step => ids.has(step.id) || (step.kind === "prompt" && step.links.some(e => ids.has(e.to))));
+  return [...steps.filter(step => ids.has(step.id)), ...mateInputs(steps, ids)];
 }
 
 function stepDefinition({ x: _x, y: _y, ...definition }: PlaybookStep) {
@@ -301,7 +351,7 @@ export function playbookPath(steps: PlaybookStep[], entryId?: string) {
     if (step.kind === "parallel") {
       for (const branch of step.branches) {
         for (const member of branchSteps(steps, step, branch)) {
-          if (grouped.has(member.id) || steps.filter(s => s.kind !== "prompt").flatMap(s => s.links).filter(e => e.to === member.id).length !== 1) {
+          if (grouped.has(member.id) || steps.filter(s => !isMateInput(s.kind)).flatMap(s => s.links).filter(e => e.to === member.id).length !== 1) {
             throw new Error("Use a separate Mate card for each parallel branch");
           }
           grouped.add(member.id);

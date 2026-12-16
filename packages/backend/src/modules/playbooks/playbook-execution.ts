@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { conflicts, enqueue, groupMerge, inputHistory, latest, pathTo, reconcileGroup } from "./playbook-branches";
 import { chooseExit, InvalidTaskInput, taskPrompt } from "./playbook-data";
+import { mateAttachments } from "./playbook-files";
 import { CHANNELS } from "@mains/contracts/channels";
 import { playbookInProgress, reachable, type PlaybookChange, type PlaybookDecision, type PlaybookSource,
   type PlaybookStatus, type PlaybookStep, type PlaybookVersion } from "@mains/contracts/playbooks";
@@ -129,11 +130,13 @@ type MateStep = Extract<PlaybookStep, { kind: "mate" }>;
 async function work(run: RunRow, attempt: AttemptRow, step: MateStep, current: () => boolean) {
   if (!attempt.assignmentId) {
     const key = `playbook:${attempt.id}`;
+    const attachments = mateAttachments(run.snapshot.steps, step.id);
     const task = await assistantWork.assign({
       accountId: ACCOUNT_ID, toAssistantId: step.assistantId, taskKey: key,
       title: run.snapshot.title, prompt: taskPrompt(run.snapshot.steps, step, attempt.input, inputHistory(attempt)),
       execution: step.workspaceId ? { mode: "developer", workspaceId: step.workspaceId } : { mode: "work" },
-    }, undefined, () => { if (!current()) throw new Error("Playbook stopped"); });
+    }, undefined, () => { if (!current()) throw new Error("Playbook stopped"); },
+    attachments.length ? { kind: "playbook", context: { attachments } } : undefined);
     if (!current()) {
       if (repo.run(run.id)?.status === "canceled" || !repo.run(run.id)) await assistantWork.cancel(ACCOUNT_ID, task.id);
       return;

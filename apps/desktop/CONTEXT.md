@@ -461,7 +461,7 @@ execution step. A Parallel group can run manually without an Entry. Schedules
 and webhooks still require an Entry. If there is no starting card, Run
 explains what to add or connect.
 Each run captures the reachable graph for its source, up to 32 cards per canvas.
-Entry and Prompt cards have only a right-side output. A Prompt connects
+Entry, Prompt, Image and Document cards have only a right-side output. A Prompt connects
 directly to one Mate card. It contributes text without starting a run.
 Each Mate receives its instructions and all its nonempty connected prompts
 in card creation order, separated by blank lines. A connected prompt can
@@ -469,6 +469,20 @@ supply the whole task when the instructions field is empty. The previous result 
 webhook payload is provided separately as reference data. Moving cards
 keeps that order. Removing a Mate detaches its prompts. The combined task,
 including runtime input, is subject to the Mate assignment limit of 24,000 characters.
+
+Image and Document cards supply files to one or more Mates. Select files from
+the toolbar or drop them onto the canvas. Selecting a Mate before using the
+toolbar or dropping files on a Mate connects them to that card. Files
+have no execution attempt. Removing a Mate detaches its file links. Expand a
+file card to preview, download, replace or edit targets. Documents support
+PDF, DOCX, DOC and TXT. Legacy DOC files are download-only for preview.
+Each Mate can receive up to 20 MB of files in card creation order.
+Migration 0061 adds backend-local immutable originals in `playbook_files`.
+Drafts, copies, published versions and run snapshots reference them by ID.
+Replacing a file preserves its card and links. Published runs and retries
+use their captured version. Cleanup retains originals referenced by any
+draft, publication or run. Unclaimed uploads expire on startup after 24 hours.
+The Mate worker receives regular run attachments and retains its own copies.
 
 The variable picker is hidden in Mate and Prompt fields. Existing references
 to results, sources and webhook payloads still display by name and are
@@ -501,7 +515,7 @@ calendar supports a start date, time, repeat interval, weekly days and monthly
 repeats in the saved time zone. Other cards edit the draft directly.
 Expanding them opens a centered dialog with workspace, connection and test controls.
 Run history shows read-only cards from the snapshot. Entry and Prompt tests
-take no sample input. Testing a Mate includes its connected prompts and
+take no sample input. Testing a Mate includes its connected prompts and files and
 executes a real task. Testing an output only previews it.
 
 Playbooks use the workspace tab strip in the main header. The `+` action opens
@@ -512,14 +526,14 @@ tabs and their canvas views stay in `playbooksSlice` for the renderer session,
 scoped by backend and account. Only the selected editor mounts.
 
 The backend stores the draft, published version and run snapshots separately.
-Each snapshot includes the prompts attached to the selected tasks. The first
+Each snapshot includes the prompts and files attached to the selected tasks. The first
 card and `sourceStepId` identify the starting step. Connected prompts have no separate attempts.
 Opening or copying a draft preserves its saved positions and connections.
 The same connection rules apply to manual, scheduled and webhook runs.
 Enabling or updating triggers in the toolbar publishes the paths of all Scheduled
 and Webhook Entries together. The published paths stay active until updated or paused.
 Moving or arranging cards saves their positions without requiring a new publication.
-The update notice compares automatic paths, including their connected Prompts, independently of layout.
+The update notice compares automatic paths, including their connected prompts and files, independently of layout.
 Each timed Entry has its own IANA time zone and next run time. One run per
 Playbook may be open. A different Entry due during a run waits for it to finish.
 Missed times coalesce into one run per Entry. Each Mate step uses an assignment keyed by its

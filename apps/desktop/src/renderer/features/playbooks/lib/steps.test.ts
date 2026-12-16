@@ -1,7 +1,7 @@
 import { link } from "@mains/contracts/playbooks";
 import { expect, it } from "vitest";
 import { checkPlaybookLinks, matePromptText, playbookPath, playbookSources, type PlaybookStep } from "@mains/contracts/playbooks";
-import { addStep, arrange, canConnect, columnSpacing, connect, editorStepHeight, removeStep, stepHeight, stepWidth, updateStep } from "./steps";
+import { addFiles, addStep, arrange, canConnect, columnSpacing, connect, editorStepHeight, removeStep, stepHeight, stepWidth, updateStep } from "./steps";
 import { duplicatePlaybook, newPlaybook, playbookTemplates } from "./templates";
 
 it("copies links independently of array order, preserves positions and keeps names within the limit", () => {
@@ -286,4 +286,32 @@ it("places a condition before selected deliveries without losing the rest of the
   const gate = addStep(pair.steps, "condition", output.id);
   expect(gate.steps[1].links).toEqual(link(gate.id));
   expect(gate.steps.at(-1)?.links).toEqual([...link(output.id, "yes"), ...link(pair.id, "yes")]);
+});
+
+
+it("shares a file without inserting it into the route or forwarding it on Mate removal", () => {
+  const { steps } = newPlaybook(playbookTemplates()[2]);
+  const [prompt, first, second, output] = steps;
+  const file = { kind: "image", name: "photo.jpg", byteSize: 1852, fileId: "stored" } as const;
+  const attached = addFiles(steps, [file], first.id);
+  const card = attached.at(-1)!;
+  expect(card.links).toEqual(link(first.id));
+  expect(playbookSources(attached)).toEqual([first]);
+  const entry = addStep(removeStep(attached, prompt.id), "entry", first.id);
+  expect(entry.steps.at(-1)!.links).toEqual(link(first.id));
+  expect(entry.steps.find(s => s.id === card.id)!.links).toEqual(link(first.id));
+  expect(() => addFiles(attached, [{ ...file, byteSize: 20 * 1024 * 1024 }], first.id)).toThrow("20 MB");
+  for (const target of [prompt, output, card]) expect(canConnect(attached, card.id, target.id)).toBe(false);
+  expect(canConnect(attached, first.id, card.id)).toBe(false);
+  const shared = connect(attached, card.id, second.id);
+  expect(shared.at(-1)!.links).toEqual([...link(first.id), ...link(second.id)]);
+  expect(canConnect(shared, card.id, first.id)).toBe(false);
+  expect(connect(shared, card.id, null, "next", first.id).at(-1)!.links).toEqual(link(second.id));
+  expect(removeStep(attached, first.id).at(-1)!.links).toEqual([]);
+  expect(removeStep(shared, card.id)).toEqual(steps);
+  const extra = addStep(shared, "mate", card.id);
+  expect(extra.steps.find(s => s.id === card.id)?.links).toHaveLength(3);
+  expect(extra.steps.at(-1)?.links).toEqual([]);
+  const copy = duplicatePlaybook({ title: "Shared", steps: shared });
+  expect(copy.steps.at(-1)).toMatchObject({ ...file, links: [...link(copy.steps[1].id), ...link(copy.steps[2].id)] });
 });

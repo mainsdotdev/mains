@@ -1,7 +1,7 @@
 import { VariableText } from "./variable-text";
 import type { ReactNode } from "react";
 import type { Assistant } from "@mains/contracts/assistants";
-import type { PlaybookStep } from "@mains/contracts/playbooks";
+import type { PlaybookFile, PlaybookStep } from "@mains/contracts/playbooks";
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { Input, Label, Select, Textarea } from "@/components/ui";
 import { AssistantAvatar } from "@/features/assistants/components/assistant-avatar";
@@ -31,7 +31,7 @@ function WorkspaceField({ step, onChange }: { step: StepOf<"mate">; onChange: Ch
 
 interface Props {
   steps: PlaybookStep[];
-  step: Exclude<PlaybookStep, { kind: "entry" }>;
+  step: Exclude<PlaybookStep, { kind: "entry" } | PlaybookFile>;
   mates: Assistant[];
   onChange: Change;
   compact?: boolean;

@@ -1,7 +1,7 @@
 import { nanoid } from "@reduxjs/toolkit";
 import { useNavigate } from "react-router-dom";
 import type { Assistant } from "@mains/contracts/assistants";
-import { evaluateRule, PLAYBOOK_MAX_STEPS, ruleOperators, stepPorts, upstream, type PlaybookStep } from "@mains/contracts/playbooks";
+import { evaluateRule, isPlaybookFile, PLAYBOOK_MAX_STEPS, ruleOperators, stepPorts, upstream, type PlaybookStep } from "@mains/contracts/playbooks";
 import { Button, Input, Label, SegmentedTabs, Select, Textarea, Toggle } from "@/components/ui";
 import { Close, Plus } from "@/components/ui/icons";
 import { useGetAppSettingsQuery } from "@/lib/redux/api/appSettingsApi";
@@ -136,6 +136,7 @@ export function Connections({ step, steps, mates, onChange }: Props & { mates: A
   const ports = stepPorts(step);
   const editable = step.kind === "condition" && step.mode === "ai";
   const parallel = step.kind === "parallel";
+  const file = isPlaybookFile(step);
   return <>
     {ports.map((port, index) => {
       const name = portLabel(step, port);
@@ -152,7 +153,7 @@ export function Connections({ step, steps, mates, onChange }: Props & { mates: A
         const updated = connect(steps, step.id, to || null, port, previous).find(s => s.id === step.id)!;
         onChange(updated);
       };
-      const more = multiple ? options().filter(o => steps.some(s => s.id === o.value && s.kind === "output")) : [];
+      const more = file && targets.length ? options() : multiple ? options().filter(o => steps.some(s => s.id === o.value && s.kind === "output")) : [];
       const exit = step.kind === "condition" ? step.exits[index] : null;
       return <div className="space-y-1.5" key={port}>
         <div className="flex items-center gap-2">
@@ -175,7 +176,8 @@ export function Connections({ step, steps, mates, onChange }: Props & { mates: A
               onChange({ ...step, exits: step.exits.map(e => e.id === port ? { ...e, end } : e),
                 links: [...step.links.filter(e => e.port !== port), ...(id && !end ? [{ port, to: id }] : [])] });
             }} />)}
-        {more.length > 0 && <Select aria-label={`Add Output to ${name}`} value="" size="sm" placeholder="Add another Output" options={more} onChange={id => linkTo(id)} />}
+        {more.length > 0 && <Select aria-label={file ? "Add another Mate" : `Add Output to ${name}`} value="" size="sm"
+          placeholder={file ? "Add another Mate" : "Add another Output"} options={more} onChange={id => linkTo(id)} />}
       </div>;
     })}
     {(editable || parallel) && ports.length < PLAYBOOK_MAX_STEPS && <Button variant="secondary" className="w-full gap-1" onClick={() => {

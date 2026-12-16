@@ -21,6 +21,7 @@ import { readLocalSkill } from "./assistant-skills";
 import { assistantsMobile } from "./assistants-mobile";
 import { assistantWelcome } from "./assistant-welcome";
 import { assistantWork } from "./assistant-work";
+import { playbooksService } from "../playbooks/playbooks.service";
 import { providersService } from "../providers";
 import { runsService, runSessionRegistry, listPendingApprovals, handleToolApprovalResponse } from "../runs";
 import { clearAllPendingRequests } from "../runs/user-input-broker";
@@ -1550,6 +1551,31 @@ describe("assistant profiles and shared knowledge", () => {
     it("classifies assistant tables and identity as local in Bridge", () => { expect(() => auditBridgeSchema()).not.toThrow(); });
 });
 describe("durable assistant delegation", () => {
+    it("hands saved Playbook files to the provider as ordinary run attachments", async () => {
+        const mate = await makeIndependentAssistant("Reader");
+        const data = Buffer.from("Compare this brief").toString("base64");
+        const file = playbooksService.uploadFile({ name: "brief.txt", data });
+        const book = playbooksService.create({ title: "Review", steps: [
+            { ...file, id: "file", x: 0, y: 0, links: [{ port: "next", to: "task" }] },
+            { id: "task", x: 300, y: 0, kind: "mate", assistantId: mate.id, instructions: "Review", workspaceId: null, links: [] },
+        ] });
+        assistantWork.start();
+        playbooksService.start();
+        try {
+            const run = playbooksService.runNow({ id: book.id, revision: book.revision, requestId: "test", test: { stepId: "task", input: "" } });
+            await playbooksService.tick();
+            const attempt = playbooksService.getRun(run.id)!.attempts[0];
+            await settled(assistantsRepo.assignment(attempt.assignmentId!)!.workerRunId!);
+            const [attachment] = driver.calls.createSession[0].attachments!;
+            expect(attachment).toMatchObject({ name: "brief.txt", type: "document", mimeType: "text/plain" });
+            expect(readFileSync(attachment.sourcePath!, "base64")).toBe(data);
+            expect(assistantsRepo.assignmentContext(attempt.assignmentId!)?.attachments).toBeUndefined();
+            expect(await playbooksService.readFile(file.fileId)).toEqual({ mimeType: "text/plain", data });
+        } finally {
+            await playbooksService.stop();
+        }
+    });
+
     it("only admits a new team assignment while the target belongs to the selected team", async () => {
         const mate = await makeAssistant("Reviewer");
         const otherTeam = assistantsService.createTeam({ accountId: mate.accountId, name: "Other team" });

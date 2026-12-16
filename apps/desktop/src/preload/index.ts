@@ -1,4 +1,4 @@
-import type { Playbook, PlaybookSummary, PlaybookRun, PlaybookRunSummary, PlaybookDraft, PlaybookIdentity,
+import type { Playbook, PlaybookFile, PlaybookUpload, PlaybookSummary, PlaybookRun, PlaybookRunSummary, PlaybookDraft, PlaybookIdentity,
   PlaybookDecision, PlaybookWebhook, SavePlaybook, StartPlaybook } from "@mains/contracts/playbooks";
 import type { PlanDecisionPayload, PlanDecisionResult } from "@mains/contracts/plan-decision";
 import type { SetCodexHookEnabledInput } from "@mains/contracts/codex-hooks";
@@ -1552,6 +1552,9 @@ const api = {
       ipcRenderer.invoke(CHANNELS.pullRequests.resolveThread, input),
   },
   playbooks: {
+    uploadFile: (file: PlaybookUpload): Promise<ServiceResponse<PlaybookFile>> => ipcRenderer.invoke(CHANNELS.playbooks.uploadFile, file),
+    readFile: (fileId: string, thumbnail?: boolean): Promise<ServiceResponse<{ mimeType: string; data: string }>> =>
+      ipcRenderer.invoke(CHANNELS.playbooks.readFile, fileId, thumbnail),
     webhookSettings: (target: PlaybookWebhook): Promise<ServiceResponse<import("@mains/contracts/pulse-webhooks").PulseWebhookSettings>> =>
       ipcRenderer.invoke(CHANNELS.playbooks.webhookSettings, target),
     configureWebhook: (target: PlaybookWebhook, enabled: boolean): Promise<ServiceResponse<import("@mains/contracts/pulse-webhooks").PulseWebhookSettings>> =>

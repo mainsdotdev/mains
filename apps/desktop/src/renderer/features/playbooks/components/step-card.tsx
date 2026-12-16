@@ -1,7 +1,7 @@
 import { Fragment, useLayoutEffect } from "react";
 import { Handle, Position, useUpdateNodeInternals, type Node, type NodeProps } from "@xyflow/react";
 import type { Assistant } from "@mains/contracts/assistants";
-import { acceptsPlaybookInput, type Playbook, type PlaybookStatus, type PlaybookStep } from "@mains/contracts/playbooks";
+import { acceptsPlaybookInput, isPlaybookFile, type Playbook, type PlaybookStatus, type PlaybookStep } from "@mains/contracts/playbooks";
 import { Button } from "@/components/ui";
 import { Maximize } from "@/components/ui/icons";
 import { AssistantAvatar } from "@/features/assistants/components/assistant-avatar";
@@ -9,6 +9,7 @@ import { formatScheduleDate } from "@/features/pulse/lib/schedule-date";
 import { cn } from "@/lib/cn";
 import { describeStep, openPorts, portLabel, stepNames } from "../lib/steps";
 import { PlaybookStatusBadge } from "./playbook-status-badge";
+import { FileCard } from "./file-card";
 import { StepFields } from "./step-fields";
 import { StepIcon } from "./step-icon";
 
@@ -92,7 +93,7 @@ export function StepCard({ data: { step, steps, retryOutput, mate, status, label
       showLabels && "pr-20",
       selected ? "border-accent ring-2 ring-accent/10" : "border-primary-950/5 dark:border-primary/8")}>
       {acceptsPlaybookInput(step.kind) && <Handle type="target" position={Position.Left} isConnectable={isConnectable} />}
-      {step.kind === "entry" ? <EntrySummary step={step} editor={editor} /> : ["condition", "parallel", "merge"].includes(step.kind)
+      {isPlaybookFile(step) ? <FileCard file={step} /> : step.kind === "entry" ? <EntrySummary step={step} editor={editor} /> : ["condition", "parallel", "merge"].includes(step.kind)
         ? <div className="flex min-h-0 flex-1 flex-col justify-center gap-1 px-2 text-s">
           <p className="text-xs text-primary-500">{step.kind === "condition" ? step.mode === "ai" ? "AI decision" : "Rule" :
             step.kind === "merge" ? "Combine results" : "Run together"}</p>

@@ -85,6 +85,113 @@ afterEach(async () => {
   restore();
 });
 
+const upload = (name: string, text: string) => books.uploadFile({ name, data: Buffer.from(text).toString("base64") });
+function attachments(assignmentId: string) {
+  const context = fixture.sqlite.prepare("select context from assistant_assignments where id = ?").pluck().get(assignmentId);
+  return JSON.parse(context as string).attachments;
+}
+
+describe("Playbook files", () => {
+  it("accepts only owned metadata, supported formats and direct links to Mates", async () => {
+    const task = await mate();
+    const file = upload("notes.TXT", "original");
+    expect(() => books.uploadFile({ name: "notes.txt", data: "invalid!" })).toThrow();
+    expect(() => upload("secret.js", "text")).toThrow();
+    expect(() => upload("../notes.txt", "text")).toThrow();
+    expect(() => books.create(draft(task, file))).toThrow("cannot receive");
+    expect(() => books.create(draft(file, notify))).toThrow("directly");
+    expect(() => books.create(draft({ ...file, fileId: "missing" }, task, notify))).toThrow("unavailable");
+    expect(() => books.create(draft({ ...file, kind: "image" }, task, notify))).toThrow("changed");
+    expect(() => books.create(draft({ ...file, name: "lie.docx" }, task, notify))).toThrow("changed");
+    const book = books.create(draft(file, task, notify));
+    expect(() => books.runNow({ ...key(book), requestId: "test", test: { stepId: "0", input: "" } })).toThrow("Test the Mate");
+    const copy = books.create(draft(file, task, notify));
+    books.delete(key(copy));
+    expect((await books.readFile(file.fileId)).data).toBe(Buffer.from("original").toString("base64"));
+    books.update({ ...key(book), ...draft(task, notify) });
+    expect(rows("playbook_files")).toHaveLength(0);
+  });
+
+  it("sends originals only to connected parallel branches and scopes Test step to one Mate", async () => {
+    const flow = branches([await mate("A"), await mate("B")]);
+    const image = upload("screen.png", "pixels");
+    const doc = upload("manual.pdf", "file content");
+    flow.steps.push({ ...image, id: "img", x: 0, y: 0, links: [...link("2"), ...link("3")] },
+      { ...doc, id: "pdf", x: 0, y: 0, links: link("2") });
+    const book = books.create(flow);
+    const data = (await books.readFile(image.fileId)).data;
+    expect(JSON.stringify(book)).not.toContain(data);
+    const test = books.runNow({ ...key(book), requestId: "test", test: { stepId: "3", input: "" } });
+    await books.tick();
+    expect(run(test.id).snapshot.steps.map(s => s.id)).toEqual(["3", "img"]);
+    expect(run(test.id).snapshot.steps[1].links).toEqual(link("3"));
+    const png = { name: "screen.png", type: "image", mimeType: "image/png", data };
+    expect(attachments(current(test.id).assignmentId!)).toEqual([png]);
+    await finishTask(test.id, "Tested");
+    const id = start(book);
+    await books.tick();
+    expect(attachments(atStep(id, "2").assignmentId!)).toEqual([png,
+      { name: "manual.pdf", type: "document", mimeType: "application/pdf", data: (await books.readFile(doc.fileId)).data }]);
+    expect(attachments(atStep(id, "3").assignmentId!)).toEqual([png]);
+    expect(run(id).attempts.some(step => ["img", "pdf"].includes(step.stepId))).toBe(false);
+  });
+
+  it("keeps the original for a retry after the input card was removed and collects abandoned uploads", async () => {
+    const task = await mate();
+    const file = upload("original.doc", "first version");
+    const book = books.create(draft(file, task, notify));
+    const id = start(book);
+    await books.tick();
+    await report(id, "Could not finish", "failed");
+    await books.tick();
+    const target = decision(id);
+    books.update({ ...key(book), ...draft(task, notify) });
+    await books.stop();
+    upload("abandoned.txt", "unclaimed");
+    fixture.sqlite.prepare("update playbook_files set created_at = 0").run();
+    upload("pending.txt", "in flight");
+    books.start();
+    expect(rows("playbook_files")).toHaveLength(2);
+    books.retry(target);
+    await books.tick();
+    expect(attachments(current(id).assignmentId!)).toEqual([
+      { type: "document", mimeType: "application/msword", name: "original.doc", data: Buffer.from("first version").toString("base64") },
+    ]);
+  });
+
+  it("freezes shared inputs on publication, retains history across replacement and frees deleted originals", async () => {
+    const task = await mate();
+    const old = upload("brief.txt", "old");
+    const flow = draft(schedule, task, notify, task, notify, old);
+    flow.steps[2].links = [];
+    flow.steps[4].links = [];
+    flow.steps[5].links = [...link("1"), ...link("3")];
+    const book = books.create(flow);
+    const enabled = books.setSchedule({ ...key(book), enabled: true });
+    expect(enabled.hasUnpublishedChanges).toBe(false);
+    const updated = upload("brief.txt", "new");
+    flow.steps[5] = { ...flow.steps[5], ...updated };
+    const saved = books.update({ ...key(enabled), ...flow });
+    expect(saved.hasUnpublishedChanges).toBe(true);
+    await books.stop();
+    books.start();
+    vi.setSystemTime(enabled.nextRunAt!);
+    await books.tick();
+    const id = books.getById(saved.id)!.latest!.id;
+    expect(run(id).snapshot.steps.at(-1)).toMatchObject({ fileId: old.fileId, links: link("1") });
+    expect(attachments(current(id).assignmentId!)[0].data).toBe(Buffer.from("old").toString("base64"));
+    await finishTask(id, "Scheduled");
+    const paused = books.setSchedule({ ...key(saved), enabled: false });
+    expect((await books.readFile(old.fileId)).data).toBe(Buffer.from("old").toString("base64"));
+    const manual = books.runNow({ ...key(paused), requestId: "manual", entryId: "3" });
+    await books.tick();
+    expect(attachments(current(manual.id).assignmentId!)[0].data).toBe(Buffer.from("new").toString("base64"));
+    await finishTask(manual.id, "Manual");
+    books.delete(key(paused));
+    expect(rows("playbook_files")).toHaveLength(0);
+  });
+});
+
 describe("Playbook editing and admission", () => {
   it("checks calendar rules and accepts only one automatic trigger per Entry", () => {
     const rule = { startDate: "2027-01-31", interval: 1, daysOfWeek: [] };
@@ -275,7 +382,9 @@ describe("Playbook webhook Entries", () => {
   it("runs only the published webhook path once, delivers JSON to its Mate and revokes an obsolete URL", async () => {
     const relay = mockRelay();
     const task = await mate();
-    const input = draft(hook, task, notify, prompt, { ...prompt, text: "Explain the build status" });
+    const guide = upload("guide.docx", "build guide");
+    const input = draft(hook, task, notify, prompt, { ...prompt, text: "Explain the build status" }, guide);
+    input.steps[5].links = link("1");
     input.steps[2].links = link(null);
     input.steps[3].links = input.steps[4].links = link("1");
     const book = books.create(input);
@@ -293,6 +402,7 @@ describe("Playbook webhook Entries", () => {
     expect(run(latest.id).snapshot.steps).toEqual(book.steps);
     expect(current(latest.id)).toMatchObject({ stepId: "1", input: payload });
     const taskPrompt = assistantsService.assignment("default", current(latest.id).assignmentId!)!.prompt;
+    expect(attachments(current(latest.id).assignmentId!)[0]).toMatchObject({ name: guide.name, data: (await books.readFile(guide.fileId)).data });
     expect(taskPrompt).toContain("Report contents\n\nExplain the build status");
     expect(taskPrompt).toContain(payload);
     expect(taskPrompt).toContain("reference data");

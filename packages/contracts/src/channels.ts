@@ -449,6 +449,8 @@ export const CHANNELS = {
     watchUpdated: "pullRequests:watchUpdated",
   },
   playbooks: {
+    uploadFile: "playbooks:uploadFile",
+    readFile: "playbooks:readFile",
     changed: "playbooks:changed",
     getAll: "playbooks:getAll",
     getById: "playbooks:getById",

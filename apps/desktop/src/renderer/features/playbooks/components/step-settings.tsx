@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { Assistant } from "@mains/contracts/assistants";
-import { acceptsPlaybookInput, type Playbook, type PlaybookStep, type StartPlaybook } from "@mains/contracts/playbooks";
+import { acceptsPlaybookInput, isPlaybookFile, type Playbook, type PlaybookStep, type StartPlaybook } from "@mains/contracts/playbooks";
 import { Button, ModalHeader, Textarea } from "@/components/ui";
 import { Eye, Minimize, Play, Trash } from "@/components/ui/icons";
 import type { PlaybookTab } from "@/lib/redux/slices/playbooksSlice";
@@ -8,6 +8,8 @@ import { Connections, FlowFields, RulePreview } from "./flow-fields";
 import { stepTitle } from "../lib/steps";
 import { EntrySettings } from "./entry-settings";
 import { Field, StepFields } from "./step-fields";
+import type { FileSelection } from "../lib/files";
+import { FileSettings } from "./file-card";
 import { StepIcon } from "./step-icon";
 
 interface Props {
@@ -24,10 +26,11 @@ interface Props {
   onChange(step: PlaybookStep): void;
   onClose(): void;
   onRemove(): void;
+  onFiles(selection: FileSelection): void;
   onTest(test: NonNullable<StartPlaybook["test"]>): void;
 }
 
-export function StepSettings({ steps, step, mates, sample, stepTest, busy, saved, notice, onChange, onClose, onRemove, onTest, onTestChange, onOpenRun }: Props) {
+export function StepSettings({ steps, step, mates, sample, stepTest, busy, saved, notice, onChange, onClose, onRemove, onTest, onTestChange, onOpenRun, onFiles }: Props) {
   const acceptsInput = acceptsPlaybookInput(step.kind);
   const testing = acceptsInput && stepTest?.open;
   const setTesting = (open: boolean) => onTestChange({ ...stepTest, open });
@@ -41,7 +44,8 @@ export function StepSettings({ steps, step, mates, sample, stepTest, busy, saved
       <h2 className="flex-1 text-sm font-medium">{stepTitle(step, steps)}</h2>
     </ModalHeader>
     <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain px-6">
-      {step.kind === "entry" ? <EntrySettings key={step.id} saved={saved} step={step} onChange={onChange} onOpenRun={onOpenRun} />
+      {isPlaybookFile(step) ? <FileSettings file={step} onFiles={onFiles} />
+        : step.kind === "entry" ? <EntrySettings key={step.id} saved={saved} step={step} onChange={onChange} onOpenRun={onOpenRun} />
         : <StepFields step={step} steps={steps} mates={mates} onChange={onChange} />}
       <FlowFields step={step} steps={steps} onChange={onChange} />
       <Connections steps={steps} step={step} mates={mates} onChange={onChange} />
@@ -60,7 +64,7 @@ export function StepSettings({ steps, step, mates, sample, stepTest, busy, saved
           className="enabled:hover:bg-danger/10 enabled:hover:text-danger">
           <Trash aria-hidden="true" />
         </Button>
-        {step.kind === "parallel" || step.kind === "merge" || step.kind === "entry" && step.webhook ? <Button variant="secondary" className="flex-1" onClick={onClose}>Done</Button> :
+        {isPlaybookFile(step) || step.kind === "parallel" || step.kind === "merge" || step.kind === "entry" && step.webhook ? <Button variant="secondary" className="flex-1" onClick={onClose}>Done</Button> :
         <Button variant="secondary" className="flex-1 gap-2" disabled={busy || testing && needsInput && !input.trim()}
           onClick={() => {
             if (acceptsInput && !testing) { setTesting(true); return; }

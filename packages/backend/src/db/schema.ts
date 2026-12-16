@@ -1712,6 +1712,14 @@ export const automationRuns = sqliteTable(
 );
 
 /* Playbooks belong to this backend, like the Mate assignments they coordinate. */
+export const playbookFiles = sqliteTable("playbook_files", {
+  id: text("id").primaryKey().notNull(),
+  accountId: text("account_id").notNull().references(() => accounts.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  bytes: blob("bytes", { mode: "buffer" }).notNull(),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
+});
+
 export const playbooks = sqliteTable("playbooks", {
   id: text("id").primaryKey().notNull(),
   accountId: text("account_id").notNull().references(() => accounts.id, { onDelete: "cascade" }),

@@ -1,4 +1,4 @@
-import { checkPlaybookLinks, ruleOperators, PLAYBOOK_MAX_STEPS, type PlaybookDraft, type PlaybookIdentity,
+import { checkPlaybookLinks, ruleOperators, PLAYBOOK_FILE_LIMIT, PLAYBOOK_MAX_STEPS, type PlaybookDraft, type PlaybookIdentity,
   type PlaybookStep, type PlaybookTiming, type PlaybookWebhook, type StartPlaybook } from "@mains/contracts/playbooks";
 import { validateRecurrence } from "../pulse";
 
@@ -94,6 +94,12 @@ function step(input: unknown): PlaybookStep {
     case "prompt": {
       const value = read("text");
       return { ...base(value), kind, text: string(value.text, 6000, "Prompt") };
+    }
+    case "image":
+    case "document": {
+      const value = read("fileId", "name", "byteSize");
+      return { ...base(value), kind, fileId: identifier(value.fileId), name: string(value.name, 255, "File name"),
+        byteSize: integer(value.byteSize, PLAYBOOK_FILE_LIMIT, 1) };
     }
     case "mate": {
       const value = read("assistantId", "workspaceId", "instructions", "retries", "fallback");

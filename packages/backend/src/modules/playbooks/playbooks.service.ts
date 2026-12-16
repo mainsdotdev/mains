@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { CHANNELS } from "@mains/contracts/channels";
-import { acceptsPlaybookInput, checkPlaybookStep, playbookPath, samePlaybookAutomation, type Playbook, type PlaybookDecision, type PlaybookDraft,
+import { acceptsPlaybookInput, automaticSteps, checkPlaybookStep, isPlaybookFile, mateInputs,
+  playbookPath, samePlaybookAutomation, type Playbook, type PlaybookDecision, type PlaybookDraft,
   type PlaybookIdentity, type PlaybookRun, type PlaybookStep, type PlaybookWebhook,
   type SavePlaybook, type StartPlaybook } from "@mains/contracts/playbooks";
 import { registerEventSink } from "../../ipc-kit/event-bus";
@@ -10,6 +11,7 @@ import { assistantsService } from "../assistants";
 import { computeRoutineNextRunAt, playbookWebhooks } from "../pulse";
 import { advance, begin, cancel, changed, decide, retry, stopDecisions } from "./playbook-execution";
 import { taskPrompt } from "./playbook-data";
+import { checkFile, collectFiles, fileIds, historyFileIds, readFile, uploadFile } from "./playbook-files";
 import { attemptDto, runSummary, summary, type BookRow } from "./playbooks.dto";
 import { playbooksRepo as repo } from "./playbooks.repo";
 import { identifier, identity, readDraft, readStart, webhookTarget } from "./playbooks.validation";
@@ -28,7 +30,10 @@ function webhookIds(steps: PlaybookStep[] = []) {
 
 // A published Entry keeps its URL until the user updates or pauses that
 // version. Draft edits alone cannot change what a sender can run.
-function releaseUnused(row: BookRow, updated?: BookRow) {
+function releaseUnused(row: BookRow, updated?: BookRow, history: string[] = []) {
+  const previousFiles = [...fileIds(row.steps), ...fileIds(row.scheduled?.steps ?? []), ...history];
+  const keepFiles = new Set([...fileIds(updated?.steps ?? []), ...fileIds(updated?.scheduled?.steps ?? [])]);
+  collectFiles(previousFiles.filter(id => !keepFiles.has(id)));
   const previous = new Set([...webhookIds(row.steps), ...webhookIds(row.scheduled?.steps)]);
   const keep = new Set([...webhookIds(updated?.steps), ...webhookIds(updated?.scheduled?.steps)]);
   const removed = [...previous].filter(id => !keep.has(id)).map(entryId => ({ playbookId: row.id, entryId }));
@@ -45,6 +50,7 @@ function details(row: BookRow): Playbook {
 
 function checkReferences(steps: PlaybookStep[], forRun = false) {
   for (const step of steps) {
+    if (isPlaybookFile(step)) checkFile(step);
     if (step.kind !== "mate") continue;
     if (step.assistantId) {
       if (forRun) assistantsService.requireForWork(step.assistantId, ACCOUNT_ID);
@@ -59,12 +65,13 @@ function nextSlot(entry: PlaybookStep, now: Date) {
   return { entryId: entry.id, at: computeRoutineNextRunAt(entry.timing, now).getTime() };
 }
 
-/** Keep the starting step first for scheduling and retries. Capture only the prompts used by this path. */
+/** Keep the starting step first. Capture only inputs used by Mates on this path. */
 function runSteps(steps: PlaybookStep[], entryId?: string, test?: StartPlaybook["test"]) {
   let path: PlaybookStep[];
   if (test) {
     const selected = steps.find(item => item.id === test.stepId);
     if (!selected) throw new Error("Step not found");
+    if (isPlaybookFile(selected)) throw new Error("Test the Mate connected to this file");
     checkPlaybookStep(selected, steps);
     if (selected.kind === "merge" || selected.kind === "parallel") throw new Error("Test parallel branches with Run");
     if (!acceptsPlaybookInput(selected.kind) && test.input) {
@@ -81,13 +88,11 @@ function runSteps(steps: PlaybookStep[], entryId?: string, test?: StartPlaybook[
     taskPrompt(steps, step, test?.input);
     mates.add(step.id);
   }
-  const prompts = steps.filter(step => step.kind === "prompt" && step.links.some(edge => mates.has(edge.to)));
-  return [...path, ...prompts];
+  return [...path, ...mateInputs(steps, mates)];
 }
 
 function publishSchedule(row: BookRow, revision: number) {
   const now = new Date();
-  const included = new Set<string>();
   const entries = row.steps.filter(step => step.kind === "entry");
   const slots = entries.flatMap((entry, index) => {
     if (!entry.timing && !entry.webhook) return [];
@@ -95,15 +100,15 @@ function publishSchedule(row: BookRow, revision: number) {
       if (entry.webhook && !playbookWebhooks.registered({ playbookId: row.id, entryId: entry.id })) {
         throw new Error("Expand the Entry and register its webhook first.");
       }
-      for (const step of runSteps(row.steps, entry.id)) included.add(step.id);
+      runSteps(row.steps, entry.id);
       return entry.webhook ? [] : [nextSlot(entry, now)];
     } catch (error) {
       if (entries.length === 1 || !(error instanceof Error)) throw error;
       throw new Error(`Entry ${index + 1} · ${error.message}`);
     }
   }).sort((a, b) => a.at - b.at);
-  if (!included.size) throw new Error("Set up a schedule or webhook on an Entry");
-  const steps = row.steps.filter(step => included.has(step.id));
+  const steps = automaticSteps(row.steps);
+  if (!steps.length) throw new Error("Set up a schedule or webhook on an Entry");
   checkReferences(steps, true);
   return { title: row.title, revision, steps, slots };
 }
@@ -182,6 +187,8 @@ function claimSchedules(now: Date) {
 }
 
 export const playbooksService = {
+  uploadFile,
+  readFile,
   getAll() {
     return repo.list();
   },
@@ -212,8 +219,9 @@ export const playbooksService = {
     const row = owned(input);
     const { id } = row;
     if (repo.active(id)) throw new Error("Cancel the active run before deleting this playbook");
+    const history = historyFileIds(id);
     repo.delete(id);
-    releaseUnused(row);
+    releaseUnused(row, undefined, history);
     changed(id);
     wake();
   },
@@ -270,6 +278,7 @@ export const playbooksService = {
   },
   start() {
     if (!lifecycle.start()) return;
+    collectFiles();
     stopWebhooks = listenForWebhooks();
     unsubscribe = registerEventSink({
       kind: "playbooks",

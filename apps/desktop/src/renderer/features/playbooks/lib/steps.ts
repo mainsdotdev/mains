@@ -1,11 +1,11 @@
 import { nanoid } from "@reduxjs/toolkit";
-import { branchSteps, link, reachable, stepPorts, checkPlaybookLinks, PLAYBOOK_MAX_STEPS, type PlaybookAction, type PlaybookStep,
+import { branchSteps, isMateInput, isPlaybookFile, link, type PlaybookFile, reachable, stepPorts, checkPlaybookLinks, PLAYBOOK_MAX_STEPS, type PlaybookAction, type PlaybookStep,
   type PlaybookStatus, type PlaybookTiming } from "@mains/contracts/playbooks";
 import { formatSchedule } from "@/features/pulse/lib/format-schedule";
 import { todayInTimezone } from "@/features/pulse/lib/schedule-date";
 
-export const stepNames = { entry: "Entry", prompt: "Prompt", mate: "Mate", condition: "Condition", parallel: "Parallel", merge: "Merge", approval: "Approval", output: "Output" };
-export const stepKinds = ["entry", "prompt", "mate", "condition", "parallel", "approval", "output"] as const;
+export const stepNames = { entry: "Entry", prompt: "Prompt", image: "Image", document: "Document", mate: "Mate", condition: "Condition", parallel: "Parallel", merge: "Merge", approval: "Approval", output: "Output" };
+export const stepKinds = ["entry", "prompt", "image", "document", "mate", "condition", "parallel", "approval", "output"] as const;
 export const stepWidth = 296;
 export const stepHeight = 148;
 export const columnSpacing = stepWidth + 80;
@@ -22,7 +22,9 @@ export function defaultTiming() {
     schedule: { startDate: todayInTimezone(timezone), interval: 1, daysOfWeek: [] } } satisfies PlaybookTiming;
 }
 
-export function initialAction(kind: PlaybookStep["kind"]): PlaybookAction {
+export type NewStepKind = Exclude<PlaybookStep["kind"], PlaybookFile["kind"]>;
+
+export function initialAction(kind: NewStepKind): PlaybookAction {
   switch (kind) {
     case "entry": return { kind, timing: null };
     case "prompt": return { kind, text: "" };
@@ -39,6 +41,8 @@ export function initialAction(kind: PlaybookStep["kind"]): PlaybookAction {
 export function describeStep(step: PlaybookStep): string {
   switch (step.kind) {
     case "entry": return step.webhook ? "Webhook" : step.timing ? formatSchedule({ ...step.timing, short: true }) : "Run manually";
+    case "image":
+    case "document": return step.name;
     case "prompt": return step.text.trim() || "Write a prompt";
     case "mate": return step.instructions.trim() || "Describe the task";
     case "parallel": return `${step.links.length} branches · ${step.limit === "all" ? "All at once" : `Up to ${step.limit} at once`}`;
@@ -76,7 +80,7 @@ export function portLabel(step: PlaybookStep, port: string) {
   if (step.kind === "condition") return step.exits.find(e => e.id === port)?.label || "Unnamed exit";
   if (step.kind === "parallel") return `Branch ${step.branches.indexOf(port) + 1}`;
   if (step.kind === "approval") return port === "reject" ? "Reject" : "Approve";
-  if (step.kind === "prompt") return "Target Mate";
+  if (isMateInput(step.kind)) return "Target Mate";
   if (port === "fallback") return "Fallback";
   return "Next step";
 }
@@ -110,12 +114,12 @@ export function arrange(steps: PlaybookStep[]) {
   return steps.map(step => placed.find(s => s.id === step.id)!);
 }
 
-/** Dragging to a second Output adds a delivery. A dropdown replaces just its own edge. */
+/** Files can feed several Mates, and one result can feed several Outputs. A dropdown replaces just its own edge. */
 export function connect(steps: PlaybookStep[], from: string, to: string | null, port = "next", replace?: string) {
   const source = steps.find(step => step.id === from);
   if (!source) throw new Error("Choose a source step");
   const output = (id: string) => steps.some(s => s.id === id && s.kind === "output");
-  const append = to && output(to) && source.links.every(e => e.port !== port || output(e.to));
+  const append = to && (isPlaybookFile(source) || output(to) && source.links.every(e => e.port !== port || output(e.to)));
   const keep = source.links.filter(e => e.port !== port || (replace !== undefined ? e.to !== replace : append));
   const updated = steps.map(step => step.id === from ? { ...step, links: [...keep, ...link(to, port)] } : step);
   checkPlaybookLinks(updated);
@@ -165,7 +169,7 @@ export function removeStep(steps: PlaybookStep[], id: string) {
   return steps.filter(step => !deleted.has(step.id)).map(step => ({
     ...step, links: step.links.flatMap(edge => {
       if (!deleted.has(edge.to)) return [edge];
-      if (step.kind === "prompt") return [];
+      if (isMateInput(step.kind)) return [];
       return successors.filter(e => step.kind !== "parallel" || steps.some(s => s.kind === "mate" && s.id === e.to))
         .map(e => ({ port: edge.port, to: e.to }));
     }),
@@ -179,13 +183,28 @@ function freePosition(steps: PlaybookStep[], added: PlaybookStep, x: number, y: 
   return { x, y };
 }
 
+export function addFiles(steps: PlaybookStep[], files: PlaybookFile[], targetId?: string, position?: { x: number; y: number }) {
+  if (steps.length + files.length > PLAYBOOK_MAX_STEPS) throw new Error(`Use at most ${PLAYBOOK_MAX_STEPS} steps`);
+  const target = steps.find(s => s.id === targetId && s.kind === "mate");
+  const x = target ? target.x - columnSpacing : position?.x ?? steps[0]?.x ?? 0;
+  const y = target?.y ?? position?.y ?? steps[0]?.y ?? 0;
+  const updated = [...steps];
+  for (const file of files) {
+    const step = { ...file, x, y, id: nanoid(), links: link(target?.id) };
+    updated.push({ ...step, ...freePosition(updated, step, x, y) });
+  }
+  checkPlaybookLinks(updated);
+  return updated;
+}
+
 /** Only an explicit selection inserts into an existing route. */
-export function addStep(steps: PlaybookStep[], kind: PlaybookStep["kind"], selected?: string, port = "next") {
+export function addStep(steps: PlaybookStep[], kind: NewStepKind, selected?: string, port = "next") {
   if (steps.length + (kind === "parallel" ? 4 : 1) > PLAYBOOK_MAX_STEPS) throw new Error(`Use at most ${PLAYBOOK_MAX_STEPS} steps`);
   const id = nanoid();
   const action = initialAction(kind);
   const byId = (key?: string) => steps.find(s => s.id === key);
   let before = byId(selected);
+  if (before && isPlaybookFile(before) && kind !== "mate") before = undefined;
   let after: PlaybookStep[] = [];
   const last = steps.at(-1);
   const left = steps[0]?.x ?? 0;
@@ -200,7 +219,7 @@ export function addStep(steps: PlaybookStep[], kind: PlaybookStep["kind"], selec
     else x = left;
     before = undefined;
   } else if (kind === "entry") {
-    const first = checkPlaybookLinks(steps).find(path => path.includes(before!))?.[0];
+    const first = checkPlaybookLinks(steps.filter(s => !isPlaybookFile(s))).find(path => path.includes(before!))?.[0];
     if (first) {
       x = first.x; y = first.y;
       if (first.kind === "entry" || first.kind === "prompt") { links = [...first.links]; y += rowSpacing; }
@@ -229,7 +248,9 @@ export function addStep(steps: PlaybookStep[], kind: PlaybookStep["kind"], selec
     if (before) {
       const targets = before.links.filter(e => e.port === port).map(e => byId(e.to)!);
       x = before.x + columnSpacing; y = before.y;
-      if (kind === "output") {
+      if (isPlaybookFile(before)) {
+        append = true;
+      } else if (kind === "output") {
         if (targets.some(item => item.kind !== "output")) throw new Error("Choose the last task or an Output to add a delivery");
         append = true;
       } else {

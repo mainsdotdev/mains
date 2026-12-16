@@ -31,6 +31,8 @@ function method<F extends AsyncFn>(channel: string): F {
 
 export const appApi = {
   playbooks: {
+    uploadFile: method<typeof window.api.playbooks.uploadFile>(CHANNELS.playbooks.uploadFile),
+    readFile: method<typeof window.api.playbooks.readFile>(CHANNELS.playbooks.readFile),
     webhookSettings: method<typeof window.api.playbooks.webhookSettings>(CHANNELS.playbooks.webhookSettings),
     configureWebhook: method<typeof window.api.playbooks.configureWebhook>(CHANNELS.playbooks.configureWebhook),
     sendWebhookTest: method<typeof window.api.playbooks.sendWebhookTest>(CHANNELS.playbooks.sendWebhookTest),

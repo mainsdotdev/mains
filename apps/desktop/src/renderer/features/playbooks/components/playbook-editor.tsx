@@ -1,7 +1,7 @@
 import { nanoid } from "@reduxjs/toolkit";
 import { useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { playbookInProgress, samePlaybookAutomation, type Playbook, type PlaybookStep, type StartPlaybook } from "@mains/contracts/playbooks";
+import { isMateInput, playbookInProgress, samePlaybookAutomation, type Playbook, type PlaybookStep, type StartPlaybook } from "@mains/contracts/playbooks";
 import { Body, Button, Modal, ModalHeader, Muted } from "@/components/ui";
 import { Clock, Close } from "@/components/ui/icons";
 import { assistantsReadyForWork, errorText } from "@/features/assistants/lib/assistant-ui";
@@ -15,7 +15,8 @@ import { usePlaybookDraft } from "../hooks/use-playbook-draft";
 import { PLAYBOOKS_PATH, playbookHref } from "../lib/navigation";
 import { ConditionModel } from "./condition-model";
 import { useLazyGetAppSettingsQuery } from "@/lib/redux/api/appSettingsApi";
-import { addStep, arrange, openPorts, portLabel, removeStep, timeLabel, updateStep } from "../lib/steps";
+import { attachFiles, type FileSelection } from "../lib/files";
+import { addStep, arrange, openPorts, portLabel, removeStep, timeLabel, updateStep, type NewStepKind } from "../lib/steps";
 import { duplicatePlaybook, newPlaybook } from "../lib/templates";
 import { PlaybookCanvas } from "./playbook-canvas";
 import { EditPlaybookButton, PlaybookActions } from "./playbook-header";
@@ -89,7 +90,7 @@ export function PlaybookEditor({ ref, book, accountId, tab, onTabChange, onRemov
   const expandButton = useRef<HTMLButtonElement>(null);
   const details = useModalViewTransition({ canOpen: !history });
   const expanded = details.modalProps.isOpen && !!selected;
-  const previous = run?.snapshot.steps.find(step => step.kind !== "prompt" && step.links.some(edge => edge.to === selectedId));
+  const previous = run?.snapshot.steps.find(step => !isMateInput(step.kind) && step.links.some(edge => edge.to === selectedId));
   const currentResults = run && (history || !dirty && run.revision === saved.revision) ? run.attempts : [];
   const latestResults = [...new Map(currentResults.map(item => [item.stepId, item])).values()];
   const statuses = new Map(latestResults.map(item => [item.stepId, item.status]));
@@ -170,9 +171,22 @@ export function PlaybookEditor({ ref, book, accountId, tab, onTabChange, onRemov
   };
   const [getSettings] = useLazyGetAppSettingsQuery();
   const [promptModel, setPromptModel] = useState(false);
-  const [adding, setAdding] = useState<PlaybookStep["kind"]>();
+  const onFiles = (selection: FileSelection) => {
+    if (history || busy) return;
+    const targetId = selection.kind && !selection.replaceId ? selected?.id : selection.targetId;
+    void perform(async current => {
+      const next = await attachFiles(current.steps, { ...selection, targetId }, alive);
+      const latest = await editor.flush();
+      if (!alive()) return;
+      if (latest.revision !== current.revision) throw new Error("The playbook changed during upload. Add the files again.");
+      editor.change({ title: current.title, steps: next });
+      if (!selection.replaceId) select(current.steps.find(s => s.id === targetId && s.kind === "mate")?.id ?? next.at(-1)?.id);
+      await editor.flush();
+    });
+  };
+  const [adding, setAdding] = useState<NewStepKind>();
   const ports = selected ? openPorts(selected) : [];
-  const add = (kind: PlaybookStep["kind"], port?: string) => {
+  const add = (kind: NewStepKind, port?: string) => {
     if (!port && ports.length > 1 && kind !== "entry" && !(kind === "prompt" && selected?.kind === "mate")) {
       setAdding(kind);
       return;
@@ -246,7 +260,7 @@ export function PlaybookEditor({ ref, book, accountId, tab, onTabChange, onRemov
           onHistory={() => latest && void perform(() => visit(latest.id))} onSchedule={setSchedule}
           onRun={entryId => void execute({ entryId })} onError={setError} />}
       onSelect={history ? inspectStep : select} onDismiss={() => history ? visit() : select(undefined)}
-      onChange={editSteps} onAdd={add} onArrange={() => editSteps(arrange(steps))} onRemove={remove}>
+      onChange={editSteps} onAdd={add} onFiles={onFiles} onArrange={() => editSteps(arrange(steps))} onRemove={remove}>
       {history && (run ? <PlaybookHistory key={locationKey} book={book} run={run} mates={overview?.assistants ?? []}
         inspected={inspected} onInspect={inspect} onChoose={visit} onClose={() => visit()} /> :
         <div className="flex items-center justify-between gap-2 p-4 text-s">
@@ -259,7 +273,7 @@ export function PlaybookEditor({ ref, book, accountId, tab, onTabChange, onRemov
       onClose={() => details.collapse()} returnFocusRef={expandButton}
       className={cn("max-h-[min(48rem,80dvh)] w-full text-primary-900 dark:text-primary-100", selected.kind === "entry" ? "max-w-156" : "max-w-lg")}>
       <div inert={busy} className="flex min-h-0 flex-col">
-        <StepSettings step={selected} steps={steps} mates={mates} sample={sample} busy={active || busy} saved={saved}
+        <StepSettings step={selected} onFiles={onFiles} steps={steps} mates={mates} sample={sample} busy={active || busy} saved={saved}
           onOpenRun={id => void perform(() => visit(id))}
           stepTest={tab?.stepTest} onTestChange={stepTest => onTabChange({ stepTest })}
           notice={error || editor.failure ? notice : null} onChange={editStep}

@@ -590,6 +590,54 @@ it("offers a choice of Entries before running and sends the chosen id with the s
   expect(screen.queryByRole("menu")).toBeNull();
 });
 
+it("adds selected files to a Mate, replaces one in place and rejects unsupported drops", async () => {
+  const files = new Map<string, string>();
+  invoke.mockImplementation(async (channel, args = []) => {
+    if (channel === channels.uploadFile) {
+      const { name, data } = args[0] as { name: string; data: string };
+      files.set(name, data);
+      return ok({ fileId: String(files.size), name, kind: name.endsWith(".png") ? "image" : "document", byteSize: atob(data).length });
+    }
+    if (channel === channels.readFile) return ok({ mimeType: "text/plain", data: [...files.values()][Number(args[0]) - 1] });
+    return read(channel, args);
+  });
+  book = createBook(newPlaybook(playbookTemplates()[0]));
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const mate = await screen.findByRole("group", { name: /^Mate ·/ });
+  const target = book.steps.find(s => s.kind === "mate")!;
+  fireEvent.click(mate);
+  const toolbar = screen.getByRole("toolbar", { name: "Playbook tools" });
+  const inputs = toolbar.querySelectorAll("input[type=file]");
+  expect(inputs[0].getAttribute("accept")).toBe("image/*");
+  expect(inputs[1].getAttribute("accept")).toBe(".pdf,.doc,.docx,.txt");
+  const count = book.steps.length;
+  fireEvent.click(button("Add Image"));
+  fireEvent.change(inputs[0], { target: { files: [] } });
+  expect(book.steps).toHaveLength(count);
+  fireEvent.click(button("Add Document"));
+  fireEvent.change(inputs[1], { target: { files: [new File(["original"], "notes.txt")] } });
+  await waitFor(() => expect(book.steps).toHaveLength(count + 1));
+  await waitFor(() => expect(button("Add Document").hasAttribute("disabled")).toBe(false));
+  const card = book.steps.at(-1)!;
+  expect(card).toMatchObject({ kind: "document", links: link(target.id), fileId: "1", name: "notes.txt" });
+  expect(JSON.stringify(book)).not.toContain(btoa("original"));
+  fireEvent.click(button("Expand Document step"));
+  const settings = await screen.findByRole("dialog");
+  expect(within(settings).queryByText("Test step")).toBeNull();
+  fireEvent.change(settings.querySelector("input[type=file]")!, { target: { files: [new File(["new"], "new.txt")] } });
+  await waitFor(() => expect(book.steps.at(-1)).toMatchObject({ id: card.id, links: card.links, fileId: "2", name: "new.txt" }));
+  await waitFor(() => expect(settings.querySelector("[inert]")).toBeNull());
+  fireEvent.click(button("Done"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const canvas = screen.getByRole("region", { name: "Playbook canvas" });
+  fireEvent.drop(canvas, { dataTransfer: { files: [new File(["bad"], "bad.exe")] } });
+  await screen.findByText(/Choose an image or a PDF/);
+  expect(files.size).toBe(2);
+  fireEvent.drop(mate, { dataTransfer: { files: [new File(["png"], "sample.png"), new File(["doc"], "sample.doc")] } });
+  await waitFor(() => expect(book.steps).toHaveLength(count + 3));
+  expect(book.steps.slice(-2)).toMatchObject([{ kind: "image", links: link(target.id) }, { kind: "document", links: link(target.id) }]);
+});
+
 it("adds steps from the bottom toolbar and keeps the selection as the insertion point", async () => {
   open(PLAYBOOKS_PATH + "/" + book.id);
   const tools = within(await screen.findByRole("toolbar", { name: "Playbook tools" }));

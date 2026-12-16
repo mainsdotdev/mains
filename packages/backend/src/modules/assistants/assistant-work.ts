@@ -17,7 +17,7 @@ import type { RunSession } from "../runs/run-session";
 
 type AssignmentSource =
     | { kind: "mention"; contextId: number; promptId: string; context: AssistantMessageContext }
-    | { kind: "pulse-webhook"; context: AssistantMessageContext }
+    | { kind: "pulse-webhook" | "playbook"; context: AssistantMessageContext }
     | { kind: "pull-request"; review: AssistantPullRequestContext; context: AssistantMessageContext };
 
 function reviewDedupeKey(assistantId: string, key: string, revision: PrRevision) {
@@ -469,7 +469,8 @@ export const assistantWork = {
                             const result = await runsService.executeRun({ accountId: task.accountId, assistantId: target!.id, reservedRunId: task.workerRunId!, providerId: target!.providerId, spaceId: target!.spaceId, ...task.execution, ...assistantsRepo.assignmentContext(task.id),
                                 goal: assistantTaskRequestPrompt(task.id, message.content),
                             });
-                            assistantsRepo.releasePullRequestReviewInputs(task.id);
+                            if (task.pullRequestReview || task.taskKey.startsWith("playbook:"))
+                                assistantsRepo.releaseAssignmentAttachments(task.id);
                             if (assistantsRepo.assignment(task.id)?.status === "canceled")
                                 await runsService.abortRun(result.runId);
                             else if (!terminal(assistantsRepo.assignment(task.id)!.status))

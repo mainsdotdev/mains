@@ -121,5 +121,5 @@ export function usePlaybookViewport<T extends Node>(structure: string, selected?
 
   useLayoutEffect(() => { focusStep(selected); }, [focusStep, selected]);
 
-  return { board, onInit, fit: () => fit() };
+  return { board, onInit, fit: () => fit(), screenToFlow: (x: number, y: number) => flow.current?.screenToFlowPosition({ x, y }) };
 }

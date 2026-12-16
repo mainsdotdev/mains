@@ -89,7 +89,7 @@
     max-width: calc(100% - 1.5rem);
   }
 }
-@container playbook (width < 40rem) {
+@container playbook (width < 43rem) {
   .playbook-dock {
     inset-inline: 0.75rem;
     grid-template-columns: 1fr;
@@ -99,10 +99,13 @@
     justify-self: center;
   }
 }
-@container playbook (width < 20rem) {
+@container playbook (width < 29rem) {
   .playbook-edit-tools {
     padding: 4px;
     gap: 0;
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: 100%;
   }
   .playbook-edit-tools button {
     width: 2rem;
