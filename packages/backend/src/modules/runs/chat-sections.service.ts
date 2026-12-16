@@ -6,10 +6,12 @@ import {
   type ChatSectionCursor,
   type ChatSectionIdentity,
   type CreateChatSectionInput,
+  type MobileCodeChatsQuery,
   type SetChatSectionInput,
 } from "@mains/contracts/chat-sections";
 import { emit } from "../../ipc-kit/event-bus";
 import { runsRepo } from "./runs.repo";
+import { ACCOUNT_ID } from "../account/account.constants";
 
 function requireId(value: unknown, label: string): string {
   if (typeof value !== "string" || !value.trim()) throw new Error(`Invalid ${label}`);
@@ -32,6 +34,14 @@ function emitChanged(accountId: string) {
   emit(CHANNELS.runs.chatSectionsChanged, { accountId });
 }
 
+function checkedCursor(cursor?: ChatSectionCursor | null) {
+  if (cursor != null && (typeof cursor.id !== "string" || !cursor.id ||
+      !Number.isSafeInteger(cursor.updatedAt) || !Number.isFinite(new Date(cursor.updatedAt).getTime()))) {
+    throw new Error("Invalid section chat cursor");
+  }
+  return cursor ?? null;
+}
+
 export const chatSectionsService = {
   list(accountId: string) {
     return runsRepo.listChatSections(requireId(accountId, "account"));
@@ -41,16 +51,25 @@ export const chatSectionsService = {
     const section = identity(input);
     const providerId = input.providerId === undefined ? undefined : requireId(input.providerId, "provider");
     const { cursor, search, matchingWorkspaceIds } = input;
-    if (cursor != null && (typeof cursor.id !== "string" || !cursor.id ||
-        !Number.isSafeInteger(cursor.updatedAt) || !Number.isFinite(new Date(cursor.updatedAt).getTime()))) {
-      throw new Error("Invalid section chat cursor");
-    }
     if (search !== undefined && typeof search !== "string") throw new Error("Invalid section search");
     if (matchingWorkspaceIds !== undefined && (!Array.isArray(matchingWorkspaceIds) ||
         matchingWorkspaceIds.some((id) => typeof id !== "string"))) {
       throw new Error("Invalid section search workspaces");
     }
-    return runsRepo.listChatSectionChats({ ...section, providerId, search, matchingWorkspaceIds }, cursor ?? null, hiddenProviderId);
+    return runsRepo.listChatSectionChats({ ...section, providerId, search, matchingWorkspaceIds }, checkedCursor(cursor), hiddenProviderId);
+  },
+
+  listMobileChats(input: MobileCodeChatsQuery, hiddenProviderId?: string) {
+    if (input?.accountId !== ACCOUNT_ID) throw new Error("Invalid account");
+    const cursor = checkedCursor(input.cursor);
+    if (input.sectionId !== undefined && input.workspaceIds === undefined) {
+      return runsRepo.listChatSectionChats(identity(input), cursor, hiddenProviderId);
+    }
+    const ids = input.workspaceIds;
+    if (input.sectionId !== undefined || !Array.isArray(ids) || !ids.length || ids.length > 500) {
+      throw new Error("Invalid sidebar workspaces");
+    }
+    return runsRepo.listCodeProjectChats(ACCOUNT_ID, ids.map(id => requireId(id, "workspace")), cursor, hiddenProviderId);
   },
 
   create(input: CreateChatSectionInput) {

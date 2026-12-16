@@ -558,14 +558,14 @@ struct MateInfoView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Button { sheet = .routine(routine.id) } label: {
                         MateInfoRow(title: routine.schedule.title,
-                                    subtitle: "\(routine.schedule.displayTime) · \(routine.schedule.timezone)",
+                                    subtitle: "\(routine.calendarDescription) · \(routine.schedule.timezone)",
                                     preview: routine.schedule.prompt, icon: "clock.arrow.circlepath")
                     }
                     .buttonStyle(.plain)
-                    if routine.isActive, let next = routine.nextRunAt {
+                    if routine.isActive, routine.scheduleEnabled != false, let next = routine.nextRunAt {
                         Text("Next: \(next.formatted(date: .abbreviated, time: .shortened))").font(.caption)
                     } else {
-                        Text(routine.isActive ? "Scheduled" : "Paused").font(.caption)
+                        Text(routine.statusLabel).font(.caption)
                     }
                     if let status = routine.lastAssignmentStatus {
                         Text("Last task: \(mateTaskStatus(status))").font(.caption).foregroundStyle(.secondary)

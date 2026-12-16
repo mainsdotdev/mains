@@ -193,12 +193,15 @@ describe("runsRepo", () => {
     it("returns distinct previous providers in last-use order, skipping current and hidden providers", async () => {
       const scope = { accountId: "default", mode: "developer" as const };
       const workspace = createWorkspace(db, { id: "handoff-project" });
-      const run = createRun(db, { ...scope, workspaceId: workspace.id, providerId: "claude_code" });
+      const run = createRun(db, { ...scope, workspaceId: workspace.id, providerId: "claude_code", status: "running" });
       for (const [turnIndex, handoffProviderId] of ["codex", "cursor", "claude_code", "codex"].entries()) {
         createRunTurn(db, { runId: run.id, turnIndex, metadata: JSON.stringify({ handoffProviderId }) });
       }
       createRunTurn(db, { runId: run.id, turnIndex: 4 });
       expect((await runsRepo.findRecentRunsByExperience(scope))[0].previousProviderIds).toEqual(["cursor", "codex"]);
+      expect((await runsRepo.findAllRuns())[0].previousProviderIds).toEqual(["cursor", "codex"]);
+      expect((await runsRepo.findAllRuns(100, false, "cursor"))[0].previousProviderIds).toEqual(["codex"]);
+      expect((await runsRepo.findPendingRuns("cursor"))[0].previousProviderIds).toEqual(["codex"]);
       expect((await runsRepo.findRunsByWorkspace(workspace.id))[0].previousProviderIds).toEqual(["cursor", "codex"]);
       expect((await runsRepo.findRecentRunsByExperience(scope, "codex"))[0].previousProviderIds).toEqual(["cursor"]);
       expect((await runsRepo.findRunById(run.id, "cursor"))?.previousProviderIds).toEqual(["codex"]);

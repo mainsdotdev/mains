@@ -71,6 +71,8 @@ export const PAIRED_DEVICE_CHANNELS: ReadonlySet<string> = new Set([
   CHANNELS.runs.listRecent,
   CHANNELS.runs.listArchived,
   CHANNELS.runs.listPinned,
+  CHANNELS.runs.listChatSections,
+  CHANNELS.runs.listMobileCodeChats,
   CHANNELS.runs.getById,
   CHANNELS.runs.getDetails,
   CHANNELS.runs.getHistory,
@@ -81,6 +83,7 @@ export const PAIRED_DEVICE_CHANNELS: ReadonlySet<string> = new Set([
   CHANNELS.runs.readTextFile,
   CHANNELS.runs.listOutputs,
   CHANNELS.runs.getQueue,
+  CHANNELS.runs.mobileHandoffTargets,
   CHANNELS.runs.readOutputFile,
   CHANNELS.runs.listPendingApprovals,
   CHANNELS.runTurns.getByRun,
@@ -162,6 +165,7 @@ export const PAIRED_DEVICE_COMMANDS: ReadonlySet<string> = new Set([
   // the source's workspace, mode and policy snapshot wholesale, so a device
   // can't widen its own reach by forking.
   CHANNELS.runs.fork,
+  CHANNELS.runs.handoffInPlace,
   // The same owned-record retirement and collection-membership operations as
   // desktop, guarded by the existing durable command receipt at the WS seam.
   CHANNELS.runs.archive,
@@ -209,6 +213,7 @@ export const PAIRED_DEVICE_EVENTS: ReadonlySet<string> = new Set([
   CHANNELS.atlas.changed,
   CHANNELS.runs.realtimeEvent,
   CHANNELS.runs.queueChanged,
+  CHANNELS.runs.chatSectionsChanged,
   CHANNELS.runs.statusChanged,
   CHANNELS.runs.updated,
   CHANNELS.runs.ephemeralEvent,
@@ -337,7 +342,7 @@ export const backendService = {
     const mateInfoChannels = [CHANNELS.assistants.mobileMemory, CHANNELS.assistants.mobileAssignments,
       CHANNELS.assistants.mobileRoutines, CHANNELS.assistants.mobileManage];
     if (mateInfoChannels.every(channel => reachable.includes(channel))) {
-      namespaces.push(MOBILE_MATE_INFO_CAPABILITY, MOBILE_MATE_MODEL_EDITING_CAPABILITY);
+      namespaces.push(MOBILE_MATE_INFO_CAPABILITY, MOBILE_MATE_MODEL_EDITING_CAPABILITY, "mobileRoutineCalendar");
       if ([CHANNELS.assistants.mobileSkills, CHANNELS.assistants.mobileGenerateSkill, CHANNELS.assistants.mobileSaveSkill].every(channel => reachable.includes(channel))) {
         namespaces.push(MOBILE_MATE_RUNTIME_SETTINGS_CAPABILITY);
       }
@@ -353,6 +358,9 @@ export const backendService = {
     if (reachable.includes(CHANNELS.search.workspaceFiles)) namespaces.push(WORKSPACE_FILE_SEARCH_CAPABILITY);
     if (reachable.includes(CHANNELS.runs.decidePlan)) namespaces.push(MOBILE_PLAN_DECISION_CAPABILITY);
     if (reachable.includes(CHANNELS.runs.fork)) namespaces.push(IDLE_FORK_CAPABILITY, CLAUDE_MESSAGE_FORK_CAPABILITY);
+    if (reachable.includes(CHANNELS.runs.mobileHandoffTargets) && reachable.includes(CHANNELS.runs.handoffInPlace)) {
+      namespaces.push("mobileHandoffInPlace");
+    }
     if (reachable.includes(CHANNELS.providers.getMobilePluginIcons)) namespaces.push(MOBILE_PLUGIN_ICONS_CAPABILITY);
     if ([CHANNELS.providers.getMobileSettings, CHANNELS.providers.setMobileClaudeOutputStyle]
       .every(channel => reachable.includes(channel))) namespaces.push(MOBILE_PROVIDER_SETTINGS_CAPABILITY);
@@ -371,7 +379,13 @@ export const backendService = {
       }
     }
     if ([CHANNELS.runs.listPinned, CHANNELS.runs.rename, CHANNELS.runs.setPinned].every(channel => reachable.includes(channel))) {
-      namespaces.push("mobileChatOrganization");
+      namespaces.push("mobileChatOrganization", "mobileCodePins");
+    }
+    if (reachable.includes(CHANNELS.runs.listChatSections) && reachable.includes(CHANNELS.runs.listMobileCodeChats)) {
+      namespaces.push("mobileCodeSidebar");
+    }
+    if ([CHANNELS.runs.continue, CHANNELS.runs.steer, CHANNELS.runs.fork, CHANNELS.runs.updateConversationSettings].every(channel => reachable.includes(channel))) {
+      namespaces.push("mobileRunTargets");
     }
     if (reachable.includes(CHANNELS.workspace.mobileManage)) namespaces.push("mobileWorkspaceManagement");
     if (reachable.includes(CHANNELS.providers.getMobileGoalSummary) && reachable.includes(CHANNELS.providers.changeMobileGoal)) {

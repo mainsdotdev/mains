@@ -49,8 +49,9 @@ struct TargetConversationsView: View {
     private var runs: [Conversation] {
         guard let targetSpace else { return [] }
         return session.conversations.filter {
-            $0.assistantId == nil && belongsToTarget($0) && $0.mode == targetSpace.mode &&
-            ($0.providerId == targetSpace.providerId || Provider.isRetired($0.providerId))
+            $0.assistantId == nil && belongsToTarget($0) && $0.mode == targetSpace.mode
+        }.sorted {
+            ($0.pinnedAt ?? .distantPast, $0.updatedAt) > ($1.pinnedAt ?? .distantPast, $1.updatedAt)
         }
     }
     private func belongsToTarget(_ run: Conversation) -> Bool {
@@ -183,12 +184,12 @@ struct TargetConversationsView: View {
                     targetHeader
                     ForEach(runs) { run in
                         let active = run.isActive && !run.isReadOnly
-                        let detail = Provider.isRetired(run.providerId) ? "\(Provider.name(run.providerId)) · Read only" :
+                        let status = run.isReadOnly ? "Read only" :
                             active ? (run.status == "queued" ? "Queued" : "Running") : compactRelativeAge(run.updatedAt, now: clock.date)
                         Button { openConversation(run.id) } label: {
-                            ConversationListRow(title: run.displayTitle,
-                                                detail: detail,
-                                                detailColor: active ? AppBrand.accent : Color(.tertiaryLabel))
+                            ConversationListRow(title: run.displayTitle, detail: status,
+                                                detailColor: active ? AppBrand.accent : Color(.tertiaryLabel),
+                                                providerIDs: run.providerIDs, pinned: run.pinnedAt != nil)
                         }.buttonStyle(ChatPressStyle()).accessibilityIdentifier("conversation-\(run.id)")
                             .contextMenu { ConversationMenuActions(session: session, run: run, request: $chatAction) }
                     }
@@ -205,13 +206,23 @@ struct ConversationListRow: View {
     let title: String
     let detail: String
     var detailColor = Color(.tertiaryLabel)
+    var providerIDs: [String] = []
+    var pinned = false
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 16) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.body.weight(.medium)).foregroundStyle(.primary)
                 .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-            Text(detail).font(.caption).monospacedDigit().foregroundStyle(detailColor)
-                .fixedSize(horizontal: true, vertical: false)
+            HStack(spacing: 5) {
+                if pinned { Text("Pinned ·") }
+                if !providerIDs.isEmpty {
+                    ProviderMarks(ids: providerIDs, size: 16)
+                    Text("·").accessibilityHidden(true)
+                }
+                Text(detail)
+            }
+            .font(.caption).monospacedDigit().foregroundStyle(detailColor)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 4).padding(.vertical, 16).contentShape(.rect)
     }

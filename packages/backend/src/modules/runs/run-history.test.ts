@@ -84,6 +84,32 @@ describe("conversation history pages", () => {
     expect(page.activity).toBeUndefined();
   });
 
+  it("keeps both context compaction phases in a mobile conversation after newer logs and tools", () => {
+    turn(0);
+    const phases = ["start", "complete"].map((phase, index) => createRunArtifact(db, {
+      runId: "r", kind: "log", createdAt: at(1, index), content: phase,
+      metadata: JSON.stringify({ source: "context_compaction", itemId: "compact-1", level: "info", phase,
+        ...(index ? { padding: "x".repeat(20_000) } : {}) }),
+    }));
+    for (let i = 0; i < 10; i++) {
+      createRunArtifact(db, { runId: "r", kind: "log", content: "Noise", createdAt: at(2, i), metadata: '{"level":"info"}' });
+    }
+    const read = () => runsRepo.findHistoryPage({ runId: "r", profile: "mobile", conversationWindow: true });
+    const page = read();
+    expect(page.activity).toBeUndefined();
+    for (let i = 0; i < 400; i++) createToolCall(db, { runId: "r", createdAt: at(3, i) });
+    const busy = read();
+    for (const result of [page, busy]) {
+      const logs = result.artifacts.filter(row => row.metadata?.source === "context_compaction");
+      expect(logs.map(row => row.id)).toEqual(phases.map(row => row.id));
+      expect(logs.map(row => row.metadata)).toMatchObject([
+        { itemId: "compact-1", phase: "start" }, { itemId: "compact-1", phase: "complete" },
+      ]);
+      expect(logs[1].metadata).not.toHaveProperty("padding");
+    }
+    expect(busy.activity?.omittedCount).toBe(5);
+  });
+
   it("preserves child/thought ownership and stream identity when oversized metadata is projected", () => {
     turn(0);
     const padding = "private-padding".repeat(3000);

@@ -226,7 +226,8 @@ function reset(longHistory = false, home = false, design = false, workspaceList 
     const ages = [52 * 60000, 11 * 3600000, 3 * 86400000];
     for (const [index, suffix] of ['first', 'second', 'third'].entries()) {
       const id = `workspace-${suffix}`, at = new Date(Date.now() - ages[index]);
-      runs.push({ ...runs[0], id, title: titles[index], spaceId: 'fixture-code', workspaceId: 'fixture-workspace', mode: 'developer', createdAt: at, updatedAt: at });
+      runs.push({ ...runs[0], id, title: titles[index], spaceId: 'fixture-code', workspaceId: 'fixture-workspace', mode: 'developer',
+        ...(suffix === 'second' ? { previousProviderIds: ['claude_code', 'antigravity'] } : {}), createdAt: at, updatedAt: at });
       artifacts.set(id, [
         { id: 1, runId: id, kind: 'user-prompt', content: 'Hello', metadata: { source: 'user' }, createdAt: at },
         { id: 2, runId: id, kind: 'report', content: 'Hello from this workspace.', metadata: {}, createdAt: new Date(at.getTime() + 1) },
@@ -607,6 +608,7 @@ const server = http.createServer(async (request, response) => {
       descriptor.capabilities.push('mateRealtimeConversation');
     }
     if (body.code === 'ios-test-mate-info') {
+      descriptor.capabilities.push('mobileRoutineCalendar');
       const source = runs[0], id = 'fixture-retired-mate-chat';
       runs.push({ ...source, id, mode: 'work', title: 'Archived release check', assistantId: 'fixture-retired-mate' });
       artifacts.set(id, [{ id: nextID++, runId: id, kind: 'report', content: 'Archived release checklist.', createdAt: source.createdAt }]);
@@ -820,13 +822,20 @@ wss.on('connection', (socket, request) => {
           if (!result) throw new Error('Assignment not found');
           break;
         }
-        case CHANNELS.assistants.mobileRoutines:
-          result = args[2] === fixtureRoutine.id ? fixtureRoutine : { items: [fixtureRoutine], nextOffset: null };
+        case CHANNELS.assistants.mobileRoutines: {
+          const items = args[3] === true ? [
+            { ...fixtureRoutine, scheduleEnabled: true, hasWebhook: false, canEditSchedule: true, schedule: null },
+            { ...fixtureRoutine, id: 'fixture-monthly', title: 'Monthly review', frequency: 'monthly', isActive: true,
+              scheduleEnabled: false, hasWebhook: true, canEditSchedule: false, lastRunId: null, lastAssignmentStatus: null,
+              schedule: { startDate: '2026-12-15', interval: 2, daysOfWeek: [] } },
+          ] : [fixtureRoutine];
+          result = typeof args[2] === 'string' ? items.find(item => item.id === args[2]) : { items, nextOffset: null };
           if (mateRoutinesDelayMs && typeof args[2] !== 'string') {
             later(mateRoutinesDelayMs, () => send(socket, { kind: 'response', id, result: { success: true, data: result } }));
             return;
           }
           break;
+        }
         case CHANNELS.assistants.mobileManage: {
           const [account, mateID, change] = args;
           const pinChange = change.action === 'setPinned' && descriptor.capabilities.includes('matePinning') &&
@@ -1318,7 +1327,7 @@ wss.on('connection', (socket, request) => {
           if (!commandId || !source || input.accountId !== source.accountId) throw new Error('Missing fork identity or account');
           if (behavior === 'refuse') throw new Error('Provider does not support session forking');
           if (source.isReplica || source.isArchived || ['running', 'queued'].includes(source.status)) throw new Error('Fork a finished local conversation');
-          if ("message" in input) throw new Error("A fork must wait for the user's message");
+          if ("message" in input && input.message !== "Continue from where this session left off.") throw new Error("A fork must wait for the user's message");
           const history = artifacts.get(source.id) ?? [];
           const turns = storedTurns.get(source.id) ?? [];
           const nativeID = row => row.metadata?.forkTurnId ?? turns.find(turn => turn.id === row.metadata?.turnId)?.metadata?.providerTurnId;

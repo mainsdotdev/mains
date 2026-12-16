@@ -601,6 +601,29 @@ describe("scheduled assistant routines", () => {
         });
     });
 
+    it("preserves the full calendar across legacy edits and checks scheduling state on save", async () => {
+        const mate = await makeAssistant("Calendar");
+        const schedule = { startDate: "2090-01-03", interval: 2, daysOfWeek: [1, 5] };
+        const { id } = routine(mate, { frequency: "weekly", dayOfWeek: 1, schedule });
+        const legacy = await assistantsMobile.routines("default", mate.id, id);
+        if (!("revision" in legacy)) throw new Error("Expected detail");
+        expect(legacy).not.toHaveProperty("schedule");
+        const { title, prompt, frequency, dayOfWeek, hour, minute, timezone, revision } = legacy;
+        const edit = { action: "updateRoutine", id, revision, schedule: { title, prompt, frequency, dayOfWeek, hour, minute, timezone } };
+        await expect(assistantsMobile.manage("default", mate.id, { ...edit, schedule: { ...edit.schedule, dayOfWeek: 2 } }, "day"))
+            .rejects.toThrow("full calendar");
+        await assistantsMobile.manage("default", mate.id, { ...edit, schedule: { ...edit.schedule, title: "Renamed" } }, "rename");
+        const full = await assistantsMobile.routines("default", mate.id, id, true);
+        expect(full).toMatchObject({ schedule, title: "Renamed", scheduleEnabled: true, canEditSchedule: false, hasWebhook: false });
+        if (!("revision" in full)) throw new Error("Expected detail");
+        pulseService.update(id, { scheduleEnabled: false });
+        await expect(assistantsMobile.manage("default", mate.id, { ...edit, revision: full.revision }, "stale"))
+            .rejects.toThrow("routine changed");
+        expect(await assistantsMobile.routines("default", mate.id, 0, true)).toMatchObject({
+            items: [{ schedule, scheduleEnabled: false, canEditSchedule: false, nextRunAt: null }],
+        });
+    });
+
     it("dispatches the last day of leap-year February and preserves the monthly anchor for March", async () => {
         const mate = await makeAssistant("Release");
         const daily = routine(mate, { scheduleEnabled: false });
@@ -615,6 +638,12 @@ describe("scheduled assistant routines", () => {
             expect(() => pulseService.update(monthly.id, { schedule: null })).toThrow("Choose a start date");
             expect(await assistantsMobile.routines("default", mate.id)).toMatchObject({ items: [{ id: daily.id, frequency: "daily" }] });
             await expect(assistantsMobile.routines("default", mate.id, monthly.id)).rejects.toThrow("Routine is unavailable");
+            expect(await assistantsMobile.routines("default", mate.id, monthly.id, true)).toMatchObject({
+                frequency: "monthly", schedule, canEditSchedule: false,
+            });
+            expect(await assistantsMobile.routines("default", mate.id, 0, true)).toMatchObject({
+                items: expect.arrayContaining([expect.objectContaining({ id: monthly.id, schedule })]),
+            });
 
             vi.setSystemTime(due);
             expect(await pulseService.executePulse(monthly.id)).toMatchObject({

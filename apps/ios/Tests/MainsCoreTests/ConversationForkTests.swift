@@ -149,7 +149,7 @@ import Testing
         #expect(session.existingMessageQueue(for: id) == nil && !session.draft(for: id).hasContent)
         let call = try #require(probe.calls.first)
         #expect(call.commandID?.isEmpty == false)
-        #expect(call.args == [.object(["sourceRunId": .string(sourceID), "accountId": .string("demo-account")])])
+        #expect(call.args == [.object(["sourceRunId": .string(sourceID), "accountId": .string("demo-account"), "expectedTarget": source.target.payload])])
         await session.selectConversation(id)
         #expect(!child.isActive && session.transcript.page?.turns.isEmpty == true)
         #expect(session.transcript.rows.filter { $0.kind == .prompt }.map(\.text) == ["Source conversation"])
@@ -166,6 +166,16 @@ import Testing
                                                    active: false, hasLocalContinuation: false)
         let first = try #require(session.transcript.page?.turns.first?.metadata?["providerTurnId"].string)
         #expect(targets.count == 2 && targets.values.contains(.through(first)))
+        let page = try #require(session.transcript.page)
+        var turns = page.turns
+        turns[0].metadata = .object(["providerTurnId": .string(first), "priorSession": .bool(true)])
+        let changed = HistoryPage(artifacts: page.artifacts, toolCalls: page.toolCalls, turns: turns, start: page.start, end: page.end,
+                                  last: page.last, hasOlder: page.hasOlder, hasNewer: page.hasNewer)
+        let afterHandoff = TranscriptForkAnchor.targets(in: session.transcript.rows, page: changed, providerID: "codex",
+                                                       active: false, hasLocalContinuation: false)
+        #expect(afterHandoff.count == 1 && !afterHandoff.values.contains(.through(first)))
+        #expect(TranscriptForkAnchor.targets(in: session.transcript.rows, page: page, providerID: "antigravity",
+                                             active: false, hasLocalContinuation: false).isEmpty)
         probe.failAfter = .timeout
         await #expect(throws: MainsError.self) { try await session.forkConversation(sourceID, from: .through(first)) }
         let attempt = try #require(session.pendingFork)

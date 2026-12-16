@@ -23,7 +23,7 @@ struct ConversationMenuActions: View {
                 Button("Rename", systemImage: "pencil") { present(.rename) }
                     .disabled(!session.canManageConversation(run.id, action: .rename(run.displayTitle)))
                     .accessibilityIdentifier("renameConversation")
-                if run.isPinnableChat {
+                if run.isPinnableChat && (run.mode != "developer" || session.supportsCodePins) {
                     let pinned = run.pinnedAt != nil
                     Button(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") {
                         perform(.setPinned(!pinned))

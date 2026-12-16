@@ -11,6 +11,8 @@ export function runForPairedDevice(run: RunResponse): RunResponse {
     if (length++ === 240) break;
     title += scalar;
   }
-  return { ...run, title: title || null, goal: null, systemPrompt: null, toolPolicySnapshot: null,
+  const forkUnavailable = run.providerId === "antigravity" || (!run.sessionId && run.configSnapshot?.handoffPending === true);
+  const handoffUnavailable = !!(run.configSnapshot?.htmlAppEditRunId || run.configSnapshot?.atlasImage);
+  return { ...run, ...(forkUnavailable ? { forkUnavailable } : {}), ...(handoffUnavailable ? { handoffUnavailable } : {}), title: title || null, goal: null, systemPrompt: null, toolPolicySnapshot: null,
     configSnapshot: { ...pickRunSettingConfig(run.configSnapshot ?? {}), ...(settings ? { conversationSettings: settings } : {}) } };
 }

@@ -126,7 +126,14 @@ export interface RunHistoryPage<A = RunArtifactResponse, C = ToolCallResponse, T
 }
 
 /** Explicit input for an active turn. Settings stay owned by that turn. */
+/** Snapshot taken before a device prepares input for a mutable conversation. */
+export interface RunTarget {
+  providerId: string;
+  spaceId: string | null;
+}
+
 export interface RunSteerPayload {
+  expectedTarget?: RunTarget;
   runId: string;
   accountId: string;
   clientUserMessageId: string;
@@ -156,6 +163,9 @@ export interface RunSteerResponse {
 export type ToolCallStatus = "queued" | "running" | "done" | "error" | "canceled";
 
 export interface RunResponse {
+  /** Paired devices should hide fork actions for unsupported or not-yet-started sessions. */
+  forkUnavailable?: boolean;
+  handoffUnavailable?: boolean;
   ownerBackendId?: string;
   isReplica?: boolean;
   id: string;
@@ -193,7 +203,7 @@ export interface RunTurnResponse {
   elapsedMs: number | null;
   status: RunTurnStatus;
   model: string | null;
-  /** Older paired backends may omit execution progress and turn changes. */
+  /** Mobile pre-handoff turns carry priorSession=true (cannot fork) and, when available, the original handoffProviderId. */
   metadata?: Record<string, unknown> | null;
   changes?: RunTurnChangesSummary | null;
   createdAt: Date;
@@ -655,6 +665,7 @@ export interface AccountResponse {
 
 /** The subset of `runs:continue`'s payload the phone sends. */
 export interface ContinueRunPayload {
+  expectedTarget?: RunTarget;
   conversationSettings?: ConversationSettings;
   runId: string;
   accountId: string;
@@ -690,6 +701,7 @@ export function isClaudeForkReply(meta: Record<string, unknown>): meta is Record
 
 /** The backend inherits the session, workspace, mode, model and policy. */
 export interface ForkRunPayload {
+  expectedTarget?: RunTarget;
   sourceRunId: string;
   accountId: string;
   /** Inclusive, completed Codex turn. Omit to branch the whole session. */

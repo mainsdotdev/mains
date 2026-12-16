@@ -467,7 +467,7 @@ public struct TranscriptGroup: Identifiable, Sendable {
         var lastBrowserCall: (groupIndex: Int, turnID: Int?)?
         var followsBrowserActivity = false
         for row in rows {
-            if row.kind == .prompt { lastBrowserCall = nil }
+            if row.isSectionBoundary { lastBrowserCall = nil }
             if row.kind == .browserActivity {
                 if let call = lastBrowserCall, call.turnID == nil || row.turnID == nil || call.turnID == row.turnID {
                     groups[call.groupIndex].browserActivity = row

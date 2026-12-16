@@ -9,6 +9,14 @@ export interface RunHandoffTarget {
   model: string | null;
 }
 
+/** The paired picker needs provider identities only, never worktree details. */
+export interface MobileHandoffTargets {
+  runId: string;
+  sourceProviderId: string;
+  sourceSpaceId: string | null;
+  targets: Pick<RunHandoffTarget, "providerId" | "spaceId">[];
+}
+
 export interface RunHandoffPreview {
   sourceTitle: string;
   workspaceName: string;
@@ -30,6 +38,9 @@ export interface HandoffInPlacePayload {
   runId: string;
   sourceProviderId: string;
   targetSpaceId: string;
+  /** Paired devices bind both spaces and the consented provider to this command. */
+  sourceSpaceId?: string | null;
+  targetProviderId?: string;
   /** Explicit composer choice. Direct provider switches use the target defaults. */
   selection?: HandoffModelSelection;
 }

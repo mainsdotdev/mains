@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { checkPlaybookLinks, evaluateRule, isTaskInput, link, taskPromptText, playbookPath, playbookSources, type PlaybookStep } from "@mains/contracts/playbooks";
+import { automaticSteps, branchSteps, checkPlaybookLinks, checkPlaybookStep, evaluateRule, link, taskInputs, taskPromptText,
+  playbookPath, playbookSources, type PlaybookStep } from "@mains/contracts/playbooks";
 import { itemBounds } from "./canvas-geometry";
 import { addFiles, addStep, arrange, canConnect, columnSpacing, connect, editorStepHeight, removeStep, stepHeight, stepWidth, updateStep } from "./steps";
 import { duplicatePlaybook, newPlaybook, playbookTemplates } from "./templates";
@@ -40,6 +41,11 @@ it("starts blank without a template", () => {
   expect(newPlaybook()).toEqual({ title: "Untitled playbook", steps: [] });
 });
 
+function configureTasks(steps: PlaybookStep[]) {
+  return steps.map(step => step.kind === "mate" ? { ...step, assistantId: "analyst" }
+    : step.kind === "run" ? { ...step, providerId: "test", model: "model" } : step);
+}
+
 it.each(playbookTemplates())("creates an independent, connected $title draft", template => {
   const draft = newPlaybook(template);
   const { steps, annotations = [], groups = [] } = draft;
@@ -49,8 +55,10 @@ it.each(playbookTemplates())("creates an independent, connected $title draft", t
   expect(ids.size).toBe(items.length + groups.length);
   expect([...copy.steps, ...copy.annotations ?? [], ...copy.groups ?? []].every(item => !ids.has(item.id))).toBe(true);
   for (const group of groups) expect(group.itemIds.every(id => items.some(item => item.id === id))).toBe(true);
-  expect(checkPlaybookLinks(steps)).toHaveLength(1);
-  expect(playbookSources(steps)).toHaveLength(1);
+  const sources = playbookSources(steps);
+  const entries = steps.filter(step => step.kind === "entry");
+  if (entries.length) expect(sources).toEqual(entries);
+  else expect(sources).toHaveLength(1);
   for (const [i, item] of items.entries()) {
     const a = itemBounds(item);
     for (const other of items.slice(i + 1)) {
@@ -65,11 +73,95 @@ it.each(playbookTemplates())("creates an independent, connected $title draft", t
       if (index) expect(step.x).toBeGreaterThan(steps[index - 1].x + stepWidth);
     });
   }
-  if (steps.some(s => s.kind === "mate")) expect(() => playbookPath(steps)).toThrow("Choose a Mate");
-  if (steps.some(s => s.kind === "run")) expect(() => playbookPath(steps)).toThrow("Choose a provider and model");
-  const ready = steps.map(step => step.kind === "mate" ? { ...step, assistantId: "analyst" }
-    : step.kind === "run" ? { ...step, providerId: "test", model: "model" } : step);
-  expect(playbookPath(ready)).toEqual(ready.filter(step => !isTaskInput(step.kind)));
+  const ready = configureTasks(steps);
+  const paths = sources.flatMap(source => playbookPath(ready, source.id));
+  const inputs = taskInputs(ready, new Set(paths.map(step => step.id)));
+  expect(new Set([...paths, ...inputs])).toEqual(new Set(ready));
+  for (const step of steps) {
+    if (step.kind === "mate") expect(() => checkPlaybookStep(step, steps)).toThrow("Choose a Mate");
+    if (step.kind === "run") expect(() => checkPlaybookStep(step, steps)).toThrow("Choose a provider and model");
+  }
+});
+
+it("keeps the quote reference and both approval routes when copying a vendor comparison", () => {
+  const draft = newPlaybook(playbookTemplates().find(t => t.title === "Vendor comparison")!);
+  const [, brief, fork, cost, delivery, requirements, merge, recommendation, approval, page, notify, revise] = duplicatePlaybook(draft).steps;
+  expect(fork).toMatchObject({ kind: "parallel", limit: 2, mergeId: merge.id });
+  expect(fork.links.map(edge => edge.to)).toEqual([cost.id, delivery.id, requirements.id]);
+  expect(merge).toMatchObject({ format: "json", threshold: null, failure: "retry" });
+  expect(recommendation).toMatchObject({ instructions: expect.stringContaining(`{{${brief.id}.result}}`) });
+  expect(approval.links).toEqual([...link(page.id), ...link(notify.id), ...link(revise.id, "reject")]);
+  expect([page, notify, revise]).toMatchObject([{ destination: "atlas" }, { destination: "notification" }, { destination: "notification" }]);
+});
+
+it("retains the PR repository prompt when publishing and routes missing input, failures and findings separately", () => {
+  const draft = newPlaybook(playbookTemplates().find(t => t.title === "GitHub PR review")!);
+  const published = automaticSteps(configureTasks(draft.steps));
+  const [, number, review, missing, clean, failed, page, alert] = playbookPath(published);
+  if (number.kind !== "condition" || clean.kind !== "condition") throw new Error("Expected PR rules");
+  expect(taskPromptText(published, review.id)).toContain("OWNER/REPO");
+  const route = (rule: typeof number, input: string) => {
+    const exit = rule.exits[evaluateRule(rule, input) ? 0 : 1];
+    return rule.links.find(edge => edge.port === exit.id)?.to;
+  };
+  expect(route(number, '{"data":{"number":126}}')).toBe(review.id);
+  expect(route(number, '{"data":{}}')).toBe(missing.id);
+  expect(review).toMatchObject({ retries: 2, fallback: true, links: [...link(clean.id), ...link(failed.id, "fallback")] });
+  expect(route(clean, "[OK]\nReviewed the diff.")).toBe(page.id);
+  expect(route(clean, "[RISK]\nMissing test.")).toBe(alert.id);
+  expect(route(clean, "Review incomplete")).toBe(alert.id);
+  expect([missing, failed, page, alert]).toMatchObject([
+    { destination: "notification" }, { destination: "notification" }, { destination: "atlas" }, { destination: "notification" },
+  ]);
+});
+
+it("publishes two weekday handoffs with separate Mates and one shared decision", () => {
+  const draft = newPlaybook(playbookTemplates().find(t => t.title === "Team handoff")!);
+  const published = automaticSteps(configureTasks(draft.steps));
+  const [morning, evening] = playbookSources(published);
+  expect([morning, evening]).toMatchObject([{ timing: { frequency: "weekdays", hour: 9 } }, { timing: { frequency: "weekdays", hour: 17 } }]);
+  const [, plan, ...first] = playbookPath(published, morning.id);
+  const [, recap, ...second] = playbookPath(published, evening.id);
+  expect(plan.id).not.toBe(recap.id);
+  expect(first).toEqual(second);
+  const [route, alert, summary, page] = first;
+  expect(route).toMatchObject({ mode: "ai", links: [...link(alert.id, "blocked"), ...link(summary.id, "update")],
+    exits: [{ id: "blocked" }, { id: "update" }, { id: "quiet", end: true }] });
+  expect(alert).toMatchObject({ destination: "notification" });
+  expect(summary).toMatchObject({ kind: "run", links: link(page.id) });
+  expect(page).toMatchObject({ destination: "atlas" });
+});
+
+it("combines three mixed incident reviews and saves only an approved recovery report", () => {
+  const draft = newPlaybook(playbookTemplates().find(t => t.title === "Incident review")!);
+  const steps = configureTasks(duplicatePlaybook(draft).steps);
+  expect(steps).toHaveLength(20);
+  expect(automaticSteps(steps)).toEqual([]);
+  const path = playbookPath(steps);
+  const [entry, brief, fork] = path;
+  const targets = (step: PlaybookStep, port = "next") => step.links.filter(edge => edge.port === port)
+    .map(edge => path.find(item => item.id === edge.to)!);
+  expect(entry).toMatchObject({ kind: "entry", timing: null });
+  expect(taskPromptText(steps, brief.id)).toContain("10 of 1,000 attempts failed after rollback");
+  if (fork.kind !== "parallel") throw new Error("Expected parallel reviews");
+  expect(fork.branches).toHaveLength(3);
+  for (const branch of fork.branches) {
+    expect(branchSteps(steps, fork, branch).map(step => step.kind).sort()).toEqual(["mate", "run"]);
+  }
+  const merge = path.find(step => step.id === fork.mergeId)!;
+  expect(merge).toMatchObject({ kind: "merge", threshold: null });
+  const [report] = targets(merge);
+  expect(report).toMatchObject({ instructions: expect.stringContaining(`{{${brief.id}.result}}`) });
+  const [rule] = targets(report);
+  if (rule.kind !== "condition") throw new Error("Expected a recovery rule");
+  const route = (result: string) => targets(rule, rule.exits[evaluateRule(rule, result) ? 0 : 1].id)[0];
+  const approval = route("[RECOVERED] 1%");
+  expect(approval.kind).toBe("approval");
+  expect(targets(approval)).toMatchObject([{ destination: "atlas" }, { destination: "notification" }]);
+  const [revise] = targets(approval, "reject");
+  expect(targets(revise)).toMatchObject([{ destination: "notification", title: "Incident report needs revision" }]);
+  const followup = route("[OPEN] 4%");
+  expect(targets(followup)).toMatchObject([{ destination: "notification", title: "Checkout recovery needs attention" }]);
 });
 
 it("uses a local rule to deliver only webhook events with an error", () => {

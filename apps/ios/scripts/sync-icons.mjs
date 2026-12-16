@@ -1,6 +1,7 @@
 // Render the actual desktop registry, including nested SVGs, strokes and masks.
 // The older shared path snapshot can lag behind newly registered desktop icons.
 import './sync-icon-colors.mjs';
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -95,21 +96,34 @@ try {
       };
       module.exports = Object.fromEntries(Object.entries({
         ...iconRegistry, copilot: CopilotStatic, bridge: Bridge, queue: Queue, 'mains-fill': MainsFill,
-        'assistant-steps': AssistantSteps, 'project-folder': ui.ProjectFolder, 'bolt-fill': ui.BoltFill,
+        'assistant-steps': AssistantSteps, 'project-folder': ui.ProjectFolder, 'bolt-fill': ui.BoltFill, compact: ui.Compact,
+        'sidebar-filter': ui.SidebarFilter,
         ...atlasIcons, ...documentIcons, ...modelIcons, ...toolIcons, ...toolFileIcons,
       })
-        .map(([name, Icon]) => [name, renderToStaticMarkup(React.createElement(Icon))]));
+        .map(([name, Icon]) => [name, renderToStaticMarkup(React.createElement(Icon,
+          name === 'model-gemini' ? { width: 384, height: 384 } : undefined))]));
     `, resolveDir: desktopRoot, loader: 'tsx' },
     bundle: true, platform: 'node', format: 'cjs', jsx: 'automatic',
     tsconfig: join(desktopRoot, 'tsconfig.renderer.json'), outfile: bundle, logLevel: 'silent',
   });
   icons = desktop(bundle);
+  // CoreSVG drops the blur filters on the desktop Antigravity/Gemini mark.
+  // Bake the filtered colours once, keeping the monochrome registry icon separate.
+  await writeFile(join(temporary, 'antigravity.svg'), icons['model-gemini']);
+  execFileSync(desktop('electron'), [
+    `--user-data-dir=${join(temporary, 'profile')}`, '--headless',
+    fileURLToPath(new URL('./render-antigravity.cjs', import.meta.url)), temporary,
+  ], { timeout: 30000 });
+  const images = [1, 2, 3].map(scale => ({ filename: `icon-${scale}x.png`, idiom: 'universal', scale: `${scale}x` }));
+  const files = await Promise.all(images.map(async ({ filename }) => [filename, await readFile(join(temporary, filename))]));
+  await syncImageset('model-gemini', images, { 'template-rendering-intent': 'original' }, files);
 } finally {
   await rm(temporary, { recursive: true });
 }
 if (!Object.keys(icons).length) throw new Error('Desktop icon registry is empty.');
 
 for (const [name, markup] of Object.entries(icons)) {
+  if (name === 'model-gemini') continue;
   if (!/^[a-z0-9-]+$/.test(name)) throw new Error(`Unsupported native icon name: ${name}`);
   const dom = new JSDOM(markup.replace(/\bcurrentColor\b/g, '#000000'), { contentType: 'image/svg+xml' });
   let svg;
@@ -149,20 +163,23 @@ for (const [name, markup] of Object.entries(icons)) {
   } finally {
     dom.window.close();
   }
-  const folder = new URL(`registry-${name}.imageset/`, root);
   const rendering = name.startsWith('tool-file-') ? 'original' : 'template';
-  const contents = JSON.stringify({ images: [{ filename: 'icon.svg', idiom: 'universal' }], info: { author: 'xcode', version: 1 }, properties: { 'preserves-vector-representation': true, 'template-rendering-intent': rendering } }, null, 2) + '\n';
-  if (check) {
-    for (const [file, expected] of [['icon.svg', svg], ['Contents.json', contents]]) {
-      if (await readFile(new URL(file, folder), 'utf8').catch(() => null) !== expected) {
-        throw new Error(`Native vector icon is out of sync: ${name} (${file})`);
-      }
+  await syncImageset(name, [{ filename: 'icon.svg', idiom: 'universal' }],
+    { 'preserves-vector-representation': true, 'template-rendering-intent': rendering }, [['icon.svg', svg]]);
+}
+
+async function syncImageset(name, images, properties, files) {
+  const folder = new URL(`registry-${name}.imageset/`, root);
+  const contents = JSON.stringify({ images, info: { author: 'xcode', version: 1 }, properties }, null, 2) + '\n';
+  if (!check) await mkdir(folder, { recursive: true });
+  for (const [file, expected] of [...files, ['Contents.json', contents]]) {
+    const url = new URL(file, folder);
+    if (!check) {
+      await writeFile(url, expected);
+    } else if (!(await readFile(url).catch(() => null))?.equals(Buffer.from(expected))) {
+      throw new Error(`Native icon is out of sync: ${name} (${file})`);
     }
-  } else {
-    await mkdir(folder, { recursive: true });
-    await writeFile(new URL('icon.svg', folder), svg);
-    await writeFile(new URL('Contents.json', folder), contents);
   }
 }
 // Retain existing legacy assets so previously saved icon tokens still resolve.
-console.log(`${check ? 'Verified' : 'Synced'} ${Object.keys(icons).length} current desktop vector icons`);
+console.log(`${check ? 'Verified' : 'Synced'} ${Object.keys(icons).length} current desktop icons`);

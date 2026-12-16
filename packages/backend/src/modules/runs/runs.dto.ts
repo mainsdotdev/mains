@@ -6,7 +6,7 @@ import type { BackendOwnership } from "../bridge";
 import type { ModeId } from "@mains/contracts/modes";
 import type { ConversationSettings } from "@mains/contracts/run-settings";
 import type { ProviderTurnLineage } from "@mains/contracts/realtime";
-import type { FileAttachment, ForkRunPayload as ForkRequest } from "@mains/contracts/runs";
+import type { FileAttachment, RunTarget, ForkRunPayload as ForkRequest } from "@mains/contracts/runs";
 import type { AsyncQuestionReply } from "@mains/contracts/async-questions";
 import type { Assistant } from "@mains/contracts/assistants";
 import type { TreeDiffFile } from "../git";
@@ -56,6 +56,8 @@ export interface UpdateRunPayload {
 export type { RunExperienceOptions, WorkspaceRunListOptions } from "@mains/contracts/runs";
 
 export interface RunResponse extends BackendOwnership {
+  forkUnavailable?: boolean;
+  handoffUnavailable?: boolean;
   assistantId?: string | null;
   id: string;
   accountId: string;
@@ -419,6 +421,7 @@ export interface StartRunResponse {
 
 /** Payload for continuing an existing run (resume session) */
 export interface ContinueRunPayload {
+  expectedTarget?: RunTarget;
   asyncQuestionReply?: AsyncQuestionReply;
   providerTurnLineage?: ProviderTurnLineage;
   clientPromptId?: string;

@@ -122,7 +122,7 @@ struct HomeView: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: space != nil)
         .actionToastHost(workspaceToast)
         .composerPickers(model: $modelSheet, options: $optionsSheet, target: $targetPicker, session: session,
-                         context: space.map { ComposerContext(space: $0) })
+                         context: space.map { ComposerContext(space: $0, cardDraft: cardComposer != nil) })
         .onChange(of: session.ownership) { _, _ in resetCardPresentation(); targetPicker = false; workspaceToast.dismiss() }
         .onChange(of: space?.id) { _, _ in
             resetCardPresentation()

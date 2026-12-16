@@ -20,7 +20,10 @@ import { providersService } from "../providers";
 import { statsRepo } from "../stats/stats.repo";
 import { resolveDashboardRange } from "../stats/stats.range";
 import { runsService } from "./runs.service";
+import { runForPairedDevice } from "./runs.device-projection";
 import { runsRepo } from "./runs.repo";
+import { mobileHandoffTargets } from "./run-handoff";
+import { runQueueProjections } from "./run-queue-projection";
 import { insertRunInputArtifact } from "./run-input-artifact";
 import { runSessionRegistry } from "./run-session-registry";
 
@@ -236,6 +239,39 @@ describe("Code provider handoff", () => {
 describe("in-place handoff", () => {
   const change = { runId: sourceRunId, sourceProviderId: "claude_code", targetSpaceId: "space-codex" };
 
+  it("offers only ready, mode-compatible phone targets without exposing worktree details", async () => {
+    const options = await mobileHandoffTargets(sourceRunId, "antigravity");
+    expect(options).toEqual({ runId: sourceRunId, sourceProviderId: "claude_code", sourceSpaceId: "space-claude_code",
+      targets: expect.arrayContaining([{ providerId: "codex", spaceId: "space-codex" }]) });
+    expect(options.targets.map(target => target.providerId)).not.toContain("antigravity");
+    expect(options.targets.map(target => target.providerId)).not.toContain("claude_code");
+    expect(JSON.stringify(options)).not.toContain(worktree);
+    const chat = createRun(db, { mode: "chat", providerId: "codex", spaceId: "space-codex", status: "succeeded" });
+    expect((await mobileHandoffTargets(chat.id)).targets).toEqual([{ providerId: "claude_code", spaceId: "space-claude_code" }]);
+    const updated = await runsService.handoffInPlace({ runId: chat.id, sourceProviderId: "codex", sourceSpaceId: "space-codex",
+      targetProviderId: "claude_code", targetSpaceId: "space-claude_code" }, undefined, true);
+    expect(updated).toMatchObject({ id: chat.id, mode: "chat", providerId: "claude_code", sessionId: null });
+    expect(adapter.startRun).not.toHaveBeenCalled();
+  });
+
+  it("binds the phone's consent to its chosen provider and checks the desktop queue at commit", async () => {
+    const input = { ...change, targetProviderId: "codex", sourceSpaceId: "space-claude_code" };
+    const switchProvider = (patch: Record<string, unknown>) => runsService.handoffInPlace({ ...input, ...patch }, undefined, true);
+    await expect(switchProvider({ sourceSpaceId: null })).rejects.toThrow(RUN_HANDOFF_STALE);
+    await expect(switchProvider({ targetProviderId: "cursor" })).rejects.toThrow(RUN_HANDOFF_STALE);
+    await expect(switchProvider({ selection: {} })).rejects.toThrow("Invalid phone");
+    await expect(switchProvider({ targetProviderId: undefined })).rejects.toThrow("Invalid phone");
+    try {
+      runQueueProjections.publish({ runId: sourceRunId, producerId: "desktop", revision: 1,
+        messages: [{ id: "a", text: "Later", status: "queued", attachmentNames: [] }] });
+      await expect(switchProvider({})).rejects.toThrow("queued messages");
+      expect((await runsService.getRunById(sourceRunId))?.providerId).toBe("claude_code");
+    } finally { runQueueProjections.clear(); }
+    const switched = await switchProvider({});
+    expect(switched).toMatchObject({ id: sourceRunId, mode: "developer", workspaceId, providerId: "codex" });
+    expect(adapter.startRun).not.toHaveBeenCalled();
+  });
+
   it("validates an explicit model and effort before leaving the disabled provider", async () => {
     db.update(spaces).set({ isArchived: true }).where(eq(spaces.id, "space-claude_code")).run();
     vi.mocked(providersService.getModels).mockResolvedValue([
@@ -284,6 +320,70 @@ describe("in-place handoff", () => {
     expect(adapter.startRun.mock.calls[0][0]).toMatchObject({ runId: sourceRunId, goal: "Continue here", model: "codex-model" });
     await expect(runsService.handoffInPlace({ runId: sourceRunId, sourceProviderId: "codex", targetSpaceId: "space-claude_code" }))
       .rejects.toThrow(RUN_HANDOFF_AGENT_UNAVAILABLE);
+  });
+
+  it("rejects stale phone commands before starting or configuring the new provider", async () => {
+    const expectedTarget = { providerId: change.sourceProviderId, spaceId: "space-claude_code" };
+    const input = { runId: sourceRunId, accountId: "default", clientUserMessageId: "phone-queue", message: "Queued" };
+    const switched = await runsService.handoffInPlace(change);
+    expect(runForPairedDevice(switched).forkUnavailable).toBe(true);
+    await expect(runsService.continueRun({ ...input, expectedTarget })).rejects.toThrow("provider or Space changed");
+    await expect(runsService.continueRun({ ...input, expectedTarget: { providerId: "codex", spaceId: null } }))
+      .rejects.toThrow("provider or Space changed");
+    await expect(runsService.continueRun(input, undefined, "interactive", true)).rejects.toThrow("changed providers");
+    await expect(runsService.getInputStatus({ ...input, input: { message: input.message, expectedTarget } }))
+      .rejects.toThrow("provider or Space changed");
+    await expect(runsService.steerRun({ ...input, expectedTarget })).rejects.toThrow("provider or Space changed");
+    await expect(runsService.forkRun({ sourceRunId, accountId: "default", expectedTarget })).rejects.toThrow("provider or Space changed");
+    await expect(runsService.updateConversationSettings(sourceRunId, { model: "old", config: {} }, expectedTarget))
+      .rejects.toThrow("provider or Space changed");
+    expect(adapter.startRun).not.toHaveBeenCalled();
+    expect((await runsService.getRunById(sourceRunId))?.status).toBe("succeeded");
+    await runsService.continueRun({ ...input, expectedTarget: { providerId: "codex", spaceId: change.targetSpaceId } });
+    await runSessionRegistry.whenIdle(sourceRunId);
+    expect(adapter.startRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves the original provider in phone history even after switching back", async () => {
+    const { id: runId } = createRun(db, { mode: "work", providerId: "codex", spaceId: "space-codex", status: "succeeded", sessionId: "native" });
+    const turn = createRunTurn(db, { runId, turnIndex: 0, status: "completed", metadata: JSON.stringify({ providerTurnId: "old" }) });
+    createRunArtifact(db, { runId, kind: "report", content: "Answer", metadata: JSON.stringify({ turnId: turn.id, source: "agent_message" }) });
+    await runsService.handoffInPlace({ runId, sourceProviderId: "codex", targetSpaceId: "space-claude_code" });
+    await runsService.handoffInPlace({ runId, sourceProviderId: "claude_code", targetSpaceId: "space-codex" });
+    const page = await runsService.getHistoryPage({ runId, profile: "mobile", conversationWindow: true });
+    expect(page.turns[0].metadata).toEqual({ providerTurnId: "old", priorSession: true, handoffProviderId: "codex" });
+    await runsService.handoffInPlace({ runId, sourceProviderId: "codex", targetSpaceId: "space-claude_code" });
+    const hidden = await runsService.getHistoryPage({ runId, profile: "mobile", conversationWindow: true }, "codex");
+    expect(hidden.turns[0].metadata).toEqual({ providerTurnId: "old", priorSession: true });
+  });
+
+  it("keeps mobile handoff boundaries and steer ownership for large prompts", async () => {
+    const runId = sourceRunId;
+    const before = createRunTurn(db, { runId, turnIndex: 0, model: "claude-opus-5-5", status: "completed" });
+    await insertRunInputArtifact(runId, { type: "artifact", kind: "user-prompt", content: "First", metadata: { turnId: before.id } });
+    await runsService.handoffInPlace(change);
+    const after = createRunTurn(db, { runId, turnIndex: 1, model: "gpt-6.1-terra", status: "completed" });
+    await insertRunInputArtifact(runId, { type: "artifact", kind: "user-prompt", content: "Next", metadata: { turnId: after.id } });
+    await insertRunInputArtifact(runId, { type: "artifact", kind: "user-prompt", content: "Steer", metadata: {
+      turnId: after.id, delivery: "steer", extra: "x".repeat(20_000),
+    } });
+    const page = await runsService.getHistoryPage({ runId, profile: "mobile", conversationWindow: true });
+    expect(page.turns).toMatchObject([
+      { id: before.id, model: "claude-opus-5-5", metadata: { priorSession: true, handoffProviderId: "claude_code" } },
+      { id: after.id, model: "gpt-6.1-terra" },
+    ]);
+    const steer = page.artifacts.find((row) => row.content === "Steer");
+    expect(steer?.metadata).toMatchObject({ turnId: after.id, delivery: "steer" });
+    expect(steer?.metadata).not.toHaveProperty("extra");
+  });
+
+  it("distinguishes unsupported providers from deleted chats on older phones", async () => {
+    const run = await runsService.handoffInPlace({ ...change, targetSpaceId: "space-antigravity" });
+    expect(runForPairedDevice(run).forkUnavailable).toBe(true);
+    await expect(runsService.getRunById(sourceRunId, "antigravity")).rejects.toThrow("Update Mains");
+    expect(await runsService.getRunById("deleted", "antigravity")).toBeNull();
+    await runsService.setRunPinned({ accountId: "default", runId: sourceRunId, pinned: true }, true);
+    expect(await runsService.listPinnedChats(true, "antigravity")).toEqual([]);
   });
 
   it("keeps the chat idle and starts only the next message with bounded context, then resumes normally", async () => {

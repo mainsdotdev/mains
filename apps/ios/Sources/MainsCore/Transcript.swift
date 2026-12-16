@@ -1,9 +1,38 @@
 import Foundation
 import os
 
+public struct PromptProvider: Equatable, Sendable {
+    public struct Endpoint: Equatable, Sendable {
+        public let providerID: String
+        public let model: String?
+
+        // Keep the recorded version even when a catalogue alias has since changed.
+        public var label: String {
+            guard var name = model?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
+                return Provider.name(providerID)
+            }
+            if providerID == "opencode", let parts = OpenCodeModelDisplay.parts(name) { return parts.name }
+            if name.lowercased().hasPrefix("claude-") {
+                name = name.replacingOccurrences(of: #"-\d{8}$"#, with: "", options: .regularExpression)
+                    .replacingOccurrences(of: #"(\d)-(\d)"#, with: "$1.$2", options: .regularExpression)
+            }
+            if ["gpt-", "claude-", "gemini-", "composer-"].contains(where: name.lowercased().hasPrefix) {
+                name = name.replacingOccurrences(of: "-", with: " ").capitalized
+            }
+            return name.replacingOccurrences(of: #"^(GPT|Claude)\s+"#, with: "", options: [.regularExpression, .caseInsensitive])
+        }
+    }
+    public let current: Endpoint
+    public let handoffFrom: Endpoint?
+}
+
 public struct TranscriptRow: Identifiable, Equatable, Sendable {
     public var plan: PlanProposal? { tool.flatMap(PlanProposal.init) }
-    public enum Kind: String, Sendable { case prompt, response, tool, notice, media, subagents, browserActivity }
+    public enum Kind: String, Sendable {
+        case prompt, response, tool, notice, media, subagents, browserActivity, contextCompacted, compactionActivity
+    }
+    public var isCompaction: Bool { kind == .contextCompacted || kind == .compactionActivity }
+    var isSectionBoundary: Bool { kind == .prompt || isCompaction }
     public let id: String
     public let kind: Kind
     public let text: String
@@ -13,6 +42,7 @@ public struct TranscriptRow: Identifiable, Equatable, Sendable {
     public var tool: ToolCall? = nil
     public var media: [TranscriptMedia] = []
     public var turnID: Int? = nil
+    public var promptProvider: PromptProvider? = nil
     public var contextSkills: [ContextSkill] = []
     public var delivery: PendingMessage.Status? = nil
     public var pendingAttachments: [PromptAttachment] = []
@@ -40,16 +70,57 @@ public struct Transcript: Sendable {
     // Value copies may share that page's projections, never their live overlays.
     private struct Mode: Hashable, Sendable {
         let forMate: Bool
-        let codex: Bool? // nil infers the provider from each artifact's stream ID.
+        let providerID: String?
+        let previousProviderID: String?
+        let activeCompactionID: Int?
+        var codex: Bool? { providerID.map { $0 == "codex" } }
     }
     private struct StoredDisplay: Sendable {
         let rows: [TranscriptRow]
         let sections: [TranscriptSection]
         let tools: [Int]
     }
+    /// A completion replaces the start at its original position. A repeated
+    /// start cannot reopen a finished item, even after a history refresh.
+    private struct Compactions: Sendable {
+        struct Item: Sendable {
+            let rowID: String
+            var completed: Bool
+        }
+        var items: [Int: Item] = [:]
+        var pendingID: Int?
+
+        init(_ artifacts: [Artifact]) {
+            var first: [String: Int] = [:]
+            for artifact in artifacts where artifact.kind == "log" || artifact.kind == "user-prompt" {
+                let meta = artifact.metadata ?? .null
+                guard AgentActivity.foreground(meta) else { continue }
+                if artifact.kind == "user-prompt" || meta["level"].string == "sdk-user" {
+                    pendingID = nil
+                    continue
+                }
+                guard meta["source"].string == "context_compaction" else { continue }
+                let id = meta["itemId"].string.map { "compaction:" + $0 } ?? "artifact:\(artifact.id)"
+                // Earlier hosts sent only the completed log, without a phase.
+                let completed = meta["phase"].string != "start"
+                if let original = first[id] {
+                    if completed {
+                        items[original]?.completed = true
+                        if pendingID == original { pendingID = nil }
+                    }
+                    continue
+                }
+                first[id] = artifact.id
+                items[artifact.id] = Item(rowID: id, completed: completed)
+                pendingID = completed ? nil : artifact.id
+            }
+        }
+    }
+
     private struct PageProjection: Sendable {
         let displays = OSAllocatedUnfairLock(initialState: [Mode: StoredDisplay]())
         let subagents: SubagentProjection
+        let compactions: Compactions
         let hasLiveTools: Bool
         let hasMentions: Bool
         let promptDate: Date?
@@ -61,6 +132,7 @@ public struct Transcript: Sendable {
             subagents = SubagentProjection(calls: calls)
             hasLiveTools = calls.contains { ["queued", "running"].contains($0.statusForDisplay()) }
             let artifacts = page?.artifacts ?? []
+            compactions = Compactions(artifacts)
             hasMentions = artifacts.contains { $0.metadata?["assistantMentions"].array.isEmpty == false }
             let prompt = artifacts.last { $0.kind == "user-prompt" && AgentActivity.foreground($0.metadata ?? .null) }
             promptDate = prompt?.createdAt
@@ -236,6 +308,7 @@ public struct Transcript: Sendable {
     }
 
     public var subagents: [SessionSubagent] { projection.subagents.agents }
+    public var hasPendingCompaction: Bool { !isHistorical && projection.compactions.pendingID != nil }
     public var hasMateMentions: Bool { projection.hasMentions }
     public func subagentFlow(for agent: SessionSubagent) -> SubagentFlow? {
         guard let page else { return nil }
@@ -279,11 +352,15 @@ public struct Transcript: Sendable {
     }
 
     public func rowID(for artifact: Artifact) -> String {
-        promptIdentities[artifact.id]?.id ?? artifact.metadata?["streamId"].string.map { "stream:" + $0 } ?? "artifact:\(artifact.id)"
+        if let item = projection.compactions.items[artifact.id] { return item.rowID }
+        return promptIdentities[artifact.id]?.id ?? artifact.metadata?["streamId"].string.map { "stream:" + $0 } ?? "artifact:\(artifact.id)"
     }
 
-    private func storedDisplay(forMate: Bool, providerID: String?) -> StoredDisplay {
-        let mode = Mode(forMate: forMate, codex: providerID.map { $0 == "codex" })
+    private func storedDisplay(forMate: Bool, providerID: String?, previousProviderIDs: [String]? = nil,
+                               runActive: Bool = false) -> StoredDisplay {
+        let mode = Mode(forMate: forMate, providerID: providerID,
+                        previousProviderID: previousProviderIDs?.count == 1 ? previousProviderIDs?.first : nil,
+                        activeCompactionID: runActive && !forMate && !isHistorical ? projection.compactions.pendingID : nil)
         return projection.displays.withLock { displays in
             if let cached = displays[mode] { return cached }
             let rows = storedRows(for: mode)
@@ -294,10 +371,46 @@ public struct Transcript: Sendable {
         }
     }
 
+    /// Match desktop's prompt-to-turn ordering once per stored page. A steer
+    /// shares its turn, and the newest turn may be disjoint from the page.
+    private func promptProviders(for mode: Mode) -> [Int: PromptProvider] {
+        guard let page, !mode.forMate, let current = mode.providerID,
+              page.turns.contains(where: { $0.metadata?["priorSession"].bool == true || $0.metadata?["handoffProviderId"].string != nil })
+        else { return [:] }
+        let turns = page.turns.sorted { ($0.turnIndex ?? $0.id) < ($1.turnIndex ?? $1.id) }
+        var indexes: [Int: Int] = [:]
+        for (index, turn) in turns.enumerated() { indexes[turn.id] = index }
+        func endpoint(_ turn: RunTurn) -> PromptProvider.Endpoint? {
+            // Older hosts only mark priorSession. Use a single known previous provider, never guess from a model.
+            let fallback = turn.metadata?["priorSession"].bool == true ? mode.previousProviderID : current
+            guard let id = turn.metadata?["handoffProviderId"].string ?? fallback else { return nil }
+            return .init(providerID: id, model: turn.model)
+        }
+        var result: [Int: PromptProvider] = [:], index = -1
+        for prompt in page.artifacts where prompt.kind == "user-prompt" {
+            let metadata = prompt.metadata ?? .null
+            guard !metadata["forkHistory"].bool else { continue }
+            let starts = metadata["delivery"].string != "steer"
+            if let id = Self.turnID(metadata) {
+                guard let matched = indexes[id] else { continue }
+                index = matched
+            } else if starts || index < 0 { index += 1 }
+            guard turns.indices.contains(index), let to = endpoint(turns[index]) else { continue }
+            var from: PromptProvider.Endpoint?
+            if starts, index > 0, let previous = turns[index - 1].turnIndex, let next = turns[index].turnIndex,
+               previous < next, previous + 1 == next, let source = endpoint(turns[index - 1]), source.providerID != to.providerID {
+                from = source
+            }
+            result[prompt.id] = .init(current: to, handoffFrom: from)
+        }
+        return result
+    }
+
     private func storedRows(for mode: Mode) -> [TranscriptRow] {
         let forMate = mode.forMate
         let artifacts = page?.artifacts ?? []
         let asyncHistory = forMate ? MateQuestion.asyncHistory(artifacts) : (questions: [:], representedReplies: [])
+        let providers = promptProviders(for: mode)
         let hiddenImageCopies = TranscriptMedia.hiddenGeneratedImageCopies(in: artifacts)
         var rows = artifacts.compactMap { artifact -> TranscriptRow? in
             let metadata = artifact.metadata ?? .null
@@ -338,8 +451,15 @@ public struct Transcript: Sendable {
                     }
                 }
             case "log":
+                if metadata["source"].string == "context_compaction" {
+                    guard !forMate, let item = self.projection.compactions.items[artifact.id] else { return nil }
+                    let active = mode.activeCompactionID == artifact.id
+                    return TranscriptRow(id: item.rowID, kind: item.completed ? .contextCompacted : .compactionActivity,
+                                         text: item.completed ? "Context compacted" : active ? "Compacting context…" : "Context compaction interrupted",
+                                         date: artifact.createdAt, live: active, deferredArtifactID: nil,
+                                         turnID: Self.turnID(metadata), sourceID: artifact.id)
+                }
                 guard metadata["level"].string == "error" || forMate && metadata["level"].string == "warn" else { return nil }
-                if forMate && metadata["source"].string == "context_compaction" { return nil }
                 kind = .notice
             case "file", "document", "image", "visualization":
                 guard let item = TranscriptMedia.artifact(artifact) else { return nil }
@@ -365,7 +485,7 @@ public struct Transcript: Sendable {
             let context = skills.array.isEmpty ? [] : ((try? skills.decode([ContextSkill].self)) ?? [])
             return TranscriptRow(id: id, kind: kind, text: text, date: date, live: false,
                                  deferredArtifactID: mateTask == nil && questions.isEmpty && (metadata["mobileContentDeferred"].bool || metadata["mobileContentDeferred"]["chars"].number != nil) ? artifact.id : nil, media: media,
-                                 turnID: Self.turnID(metadata), contextSkills: mates + files + context,
+                                 turnID: Self.turnID(metadata), promptProvider: providers[artifact.id], contextSkills: mates + files + context,
                                  delivery: identity == nil ? nil : .accepted,
                                  voiceTask: VoiceTaskLink.read(metadata["voiceTask"]), mateTask: mateTask, voice: metadata["voice"].bool,
                                  mateQuestions: questions, mateSetupTurns: setupTurns, sourceID: artifact.id)
@@ -385,7 +505,7 @@ public struct Transcript: Sendable {
         rows.sort(by: Self.ordered)
         // Later foreground output retires prior unfinished previews, except for
         // background MCP tasks whose explicit lifecycle still controls display.
-        if let latest = rows.last(where: { $0.kind != .subagents && !Self.inflight($0) }) {
+        if let latest = rows.last(where: { $0.kind != .subagents && !$0.isCompaction && !Self.inflight($0) }) {
             for index in rows.indices {
                 if let updated = Self.retired(rows[index], before: latest) { rows[index] = updated }
             }
@@ -459,19 +579,20 @@ public struct Transcript: Sendable {
         return mergedRows(base, pending: pending, runID: runID).rows
     }
 
-    public func display(pending: PendingMessage?, runID: String, forMate: Bool = false, providerID: String? = nil) -> Display {
-        let base = storedDisplay(forMate: forMate, providerID: providerID)
+    public func display(pending: PendingMessage?, runID: String, forMate: Bool = false, providerID: String? = nil,
+                        previousProviderIDs: [String]? = nil, runActive: Bool = false) -> Display {
+        let base = storedDisplay(forMate: forMate, providerID: providerID, previousProviderIDs: previousProviderIDs, runActive: runActive)
         let (rows, unchanged) = mergedRows(base, pending: pending, runID: runID)
         guard unchanged < rows.count else { return Display(rows: rows, sections: base.sections) }
 
-        // A prompt is its own section. A reply can join the preceding section
+        // Prompts and compactions stand alone. A reply can join the preceding section
         // and change which earlier messages fold, so rebuild from that boundary.
         var sections: [TranscriptSection] = []
         var start = 0
         for section in base.sections {
             let end = start + section.rows.count
             guard end <= unchanged else { break }
-            if end == unchanged && section.rows.first?.kind != .prompt && rows[end].kind != .prompt { break }
+            if end == unchanged && section.rows.first?.isSectionBoundary != true && !rows[end].isSectionBoundary { break }
             sections.append(section)
             start = end
         }

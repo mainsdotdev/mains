@@ -833,11 +833,22 @@ struct MateRoutineEditor: View {
                 } header: {
                     MateSectionHeading("Task and completion criteria")
                 }
-                scheduleFields
+                if let routine, !routine.canEditSchedule {
+                    Section {
+                        LabeledContent("Schedule", value: routine.calendarDescription)
+                        LabeledContent("Status", value: routine.statusLabel)
+                        LabeledContent("Time zone", value: schedule.timezone)
+                        LabeledContent("Run in", value: executionLabel)
+                    } footer: {
+                        Text("Edit the schedule on your computer. You can still change the name and task here.")
+                    }
+                } else {
+                    scheduleFields
+                }
             } else {
                 Section { MateInfoMarkdown(text: schedule.prompt) } header: { MateSectionHeading(schedule.title) }
                 Section {
-                    LabeledContent("Repeats", value: schedule.displayTime)
+                    LabeledContent("Repeats", value: routine?.calendarDescription ?? schedule.displayTime)
                     LabeledContent("Time zone", value: schedule.timezone)
                     LabeledContent("Run in", value: executionLabel)
                 } header: {
@@ -855,7 +866,7 @@ struct MateRoutineEditor: View {
     private var scheduleFields: some View {
         Section {
             Picker("Repeats", selection: $schedule.frequency) {
-                ForEach(MateRoutineSchedule.Frequency.allCases) { frequency in
+                ForEach(MateRoutineSchedule.Frequency.allCases.filter { $0 != .monthly }) { frequency in
                     Text(frequency.rawValue.capitalized).tag(frequency)
                 }
             }
@@ -885,6 +896,26 @@ struct MateRoutineEditor: View {
         } header: {
             MateSectionHeading("Schedule")
         }
+    }
+}
+
+extension MateRoutine {
+    var calendarDescription: String {
+        guard let calendar else {
+            return scheduleEnabled == nil ? "See full schedule on computer" : schedule.displayTime
+        }
+        let time = schedule.wallTime.formatted(Date.FormatStyle(date: .omitted, time: .shortened, timeZone: .gmt))
+        let days = Calendar.current.shortWeekdaySymbols
+        let selected = calendar.daysOfWeek.compactMap { days.indices.contains($0) ? days[$0] : nil }.joined(separator: ", ")
+        let interval = calendar.interval
+        let cadence: String = switch schedule.frequency {
+        case .weekly: interval == 1 ? "Weekly" : "Every \(interval) weeks"
+        case .monthly: interval == 1 ? "Monthly" : "Every \(interval) months"
+        case .daily: interval == 1 ? "Daily" : "Every \(interval) days"
+        case .weekdays: interval == 1 ? "Weekdays" : "Every \(interval) weekdays"
+        case .hourly: interval == 1 ? "Hourly" : "Every \(interval) hours"
+        }
+        return [cadence, selected, time, "From \(calendar.startDate)"].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 

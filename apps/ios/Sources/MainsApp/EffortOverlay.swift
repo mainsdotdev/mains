@@ -46,7 +46,7 @@ private struct ComposerPickers: ViewModifier {
             }
             .overlayPreferenceValue(ComposerPickerSourceFrames.self) { sourceFrames in
                 if let picker, let context {
-                    ComposerPickerPanel(sourceFrame: sourceFrames[picker] ?? .zero,
+                    ComposerPickerPanel(picker: picker, sourceFrame: sourceFrames[picker] ?? .zero,
                                         currentSourceFrame: { sourceFrames[picker] ?? .zero },
                                         close: { dismiss(picker) }) { close, closing in
                         switch picker {
@@ -76,6 +76,7 @@ private struct ComposerPickerPanel<PanelContent: View>: View {
     #if DEBUG && targetEnvironment(simulator)
     @ObserveHotReload private var hotReload
     #endif
+    let picker: ComposerPicker
     let sourceFrame: CGRect
     let currentSourceFrame: () -> CGRect
     let close: () -> Void
@@ -89,6 +90,13 @@ private struct ComposerPickerPanel<PanelContent: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     private var backdropColor: Color { Color(white: colorScheme == .dark ? 0.015 : 0.88) }
+    private var isSettingsPanel: Bool { picker == .model || picker == .runOptions }
+    // Keep the feathered edge outside the settings header, including the leading provider logo.
+    private var feather: CGFloat { isSettingsPanel ? 16 : 24 }
+    private var dimming: Double {
+        guard isSettingsPanel, revealed else { return 0 }
+        return colorScheme == .dark ? 0.20 : 0.10
+    }
     private var transition: Animation {
         reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.36, dampingFraction: 0.94)
     }
@@ -115,7 +123,7 @@ private struct ComposerPickerPanel<PanelContent: View>: View {
                 : CGPoint(x: target.midX - frame.minX, y: target.midY - frame.minY)
             let initialScale = target.isEmpty ? 0.3 : min(0.8, max(0.18, target.width / max(1, panelWidth)))
             ZStack {
-                Color.clear.contentShape(.rect)
+                Color.black.opacity(dimming).contentShape(.rect)
                     .onTapGesture(perform: requestClose).accessibilityHidden(true)
                 ScrollView(.vertical) {
                     panelContent(requestClose, closing)
@@ -130,9 +138,9 @@ private struct ComposerPickerPanel<PanelContent: View>: View {
                         Group {
                             if reduceTransparency { RoundedRectangle(cornerRadius: 36).fill(backdropColor).padding(.horizontal, 16) }
                             else {
-                                Rectangle().fill(.ultraThinMaterial)
-                                    .overlay { backdropColor.opacity(0.93) }
-                                    .mask { RoundedRectangle(cornerRadius: 44).padding(24).blur(radius: 24) }
+                                Rectangle().fill(isSettingsPanel ? Material.regular : Material.ultraThin)
+                                    .overlay { backdropColor.opacity(isSettingsPanel ? 0.96 : 0.93) }
+                                    .mask { RoundedRectangle(cornerRadius: 44).padding(feather).blur(radius: feather) }
                                     .padding(-44)
                             }
                         }.allowsHitTesting(false).accessibilityHidden(true)
@@ -168,6 +176,30 @@ private struct EffortOverlayView: View {
     let context: ComposerContext
     let closing: Bool
     let close: () -> Void
+    @State private var showingProviders = false
+    @State private var controlsHeight: CGFloat = 0
+    @State private var targets: [ConversationHandoff]?
+    @State private var handoffError: String?
+    @State private var requestConsent: ConsentContext?
+    @State private var consentTarget: ConversationHandoff?
+    @State private var switching: String?
+    @State private var reload = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+    private var source: Conversation? {
+        guard let id = context.runID, let run = session.conversations.first(where: { $0.id == id }),
+              session.supportsHandoff(run) else { return nil }
+        return run
+    }
+    private var draftTargets: [Space] {
+        guard context.allowsDraftProviderChange else { return [] }
+        var seen: Set<String> = [context.providerId]
+        return session.draftSpaces(mode: context.mode).filter { seen.insert($0.providerId).inserted }
+    }
+    private var providerRequest: Int? {
+        guard showingProviders, let source, switching != nil || session.handoffBlocker(source) == nil else { return nil }
+        return reload
+    }
     @State private var selectingModel = false
     @State private var pendingModel: ModelChoice?
     @State private var pendingSettings: ComposerSettings?
@@ -179,8 +211,32 @@ private struct EffortOverlayView: View {
     private var models: [ModelChoice] { session.models[context.providerId] ?? [] }
     private var modelSelectionBlocked: Bool { closing || selectingModel || context.saving(session) || !session.isConnected || session.sending }
     var body: some View {
-        controls
+        Group {
+            if showingProviders, source != nil || context.allowsDraftProviderChange {
+                providerPage(source)
+                    .frame(minHeight: controlsHeight, alignment: .top)
+            } else {
+                controls
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { controlsHeight = $0 }
+            }
+        }
         .task { await session.loadModels(context.providerId) }
+        .task(id: providerRequest) {
+            guard providerRequest != nil, let source else { return }
+            targets = nil
+            handoffError = nil
+            do { targets = try await session.handoffTargets(source.id) }
+            catch { if !Task.isCancelled { handoffError = error.localizedDescription } }
+        }
+        .sheet(item: $requestConsent) { consent in
+            ConsentView(context: consent) {
+                guard let destination = consentTarget, destination.providerId == consent.providerID,
+                      session.pairing?.descriptor.backendId == consent.backendID,
+                      session.canManageConversation(destination.runID, action: .handoff(destination)) else { return }
+                session.grantConsent(providerID: consent.providerID, backendID: consent.backendID)
+                apply(destination)
+            }
+        }
         .task(id: pendingModel?.id) {
             showingModelSave = false
             guard let pendingID = pendingModel?.id, selectingModel else { return }
@@ -190,8 +246,7 @@ private struct EffortOverlayView: View {
     }
     private var controls: some View {
         VStack(spacing: 12) {
-            ComposerPickerHeader(title: "Model & effort", closeID: "closeEffortOverlay", close: close)
-                .padding(.horizontal, 20)
+            modelHeader.padding(.horizontal, 20)
             ModelEffortPicker(providerID: context.providerId, models: models, model: presentedModel,
                               settings: presentedSettings, loading: context.modelsLoading(session),
                               enabled: !modelSelectionBlocked, saving: context.saving(session),
@@ -202,6 +257,127 @@ private struct EffortOverlayView: View {
             SettingsRecoveryNotice(session: session, runID: context.runID)
         }
     }
+    private var modelHeader: some View {
+        ComposerPickerHeader(title: "Model & effort", closeID: "closeEffortOverlay", close: close)
+            .overlay(alignment: .leading) {
+                if source != nil || !draftTargets.isEmpty {
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showingProviders = true }
+                    } label: {
+                        HStack(spacing: 3) {
+                            ProviderMark(id: context.providerId, size: 22)
+                            Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(ProviderMark.tint(context.providerId, scheme: scheme))
+                        }.frame(width: 48, height: 44).contentShape(.rect)
+                    }
+                    .buttonStyle(ChatPressStyle())
+                    .disabled(modelSelectionBlocked)
+                    .accessibilityLabel("Switch provider")
+                    .accessibilityValue(Provider.name(context.providerId))
+                    .accessibilityIdentifier("handoffHeader")
+                }
+            }
+    }
+
+    private func providerPage(_ run: Conversation?) -> some View {
+        VStack(spacing: 12) {
+            ComposerPickerHeader(title: "Switch provider", closeID: "closeEffortOverlay", close: close)
+                .overlay(alignment: .leading) {
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showingProviders = false }
+                    } label: {
+                        Image(systemName: "chevron.left").font(.body.weight(.medium)).frame(width: 44, height: 44).contentShape(.rect)
+                    }
+                    .buttonStyle(ChatPressStyle()).accessibilityLabel("Back").accessibilityIdentifier("handoffBack")
+                }.padding(.horizontal, 20)
+            VStack(spacing: 0) {
+                providerRow(context.providerId, current: true)
+                if let run {
+                    ForEach(targets ?? []) { destination in
+                        Button { choose(destination) } label: { providerRow(destination.providerId, current: false) }
+                            .buttonStyle(ChatPressStyle())
+                            .accessibilityIdentifier("handoff-" + destination.providerId)
+                            .disabled(modelSelectionBlocked || switching != nil || !session.canManageConversation(run.id, action: .handoff(destination)))
+                    }
+                } else {
+                    ForEach(draftTargets) { space in
+                        Button { switchDraft(to: space) } label: { providerRow(space.providerId, current: false) }
+                            .buttonStyle(ChatPressStyle())
+                            .accessibilityIdentifier("draftProvider-" + space.providerId)
+                            .disabled(modelSelectionBlocked)
+                    }
+                }
+            }.padding(.horizontal, 28)
+            if let run { status(run).padding(.horizontal, 32) }
+            else if let handoffError { Text(handoffError).foregroundStyle(.secondary).padding(.horizontal, 32) }
+        }
+        .font(.footnote).multilineTextAlignment(.center)
+        .padding(.bottom, 18)
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder private func status(_ run: Conversation) -> some View {
+        if let reason = session.handoffBlocker(run), switching == nil {
+            Text(reason).foregroundStyle(.secondary)
+        } else if let handoffError {
+            Text(handoffError).foregroundStyle(.secondary)
+            Button("Try again") { self.handoffError = nil; reload += 1 }
+        } else if targets == nil {
+            ProgressView().controlSize(.small).accessibilityLabel("Loading providers")
+        } else if targets?.isEmpty == true {
+            Text("No other providers are ready for this chat.").foregroundStyle(.secondary)
+        } else {
+            Text("Your next message continues this chat with the selected provider.").foregroundStyle(.secondary)
+        }
+    }
+
+    private func providerRow(_ provider: String, current: Bool) -> some View {
+        HStack(spacing: 12) {
+            ProviderMark(id: provider, size: 22)
+            Text(Provider.name(provider)).font(.body.weight(current ? .semibold : .regular))
+            Spacer()
+            if current { Image(systemName: "checkmark").font(.body.weight(.semibold)) }
+            if switching == provider { ProgressView().controlSize(.small) }
+        }
+        .padding(.horizontal, 14).frame(minHeight: 52)
+        .background(current ? Color.primary.opacity(0.065) : .clear, in: .rect(cornerRadius: 17))
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine).accessibilityAddTraits(current ? .isSelected : [])
+    }
+
+    private func switchDraft(to space: Space) {
+        guard let sourceID = context.spaceID, !modelSelectionBlocked else { return }
+        do {
+            try session.switchDraftProvider(from: sourceID, to: space.id, mode: context.mode,
+                                            workspaceID: context.workspaceID, collectionID: context.projectID)
+        } catch { handoffError = error.localizedDescription }
+    }
+
+    private func choose(_ destination: ConversationHandoff) {
+        guard !closing, let backendID = session.pairing?.descriptor.backendId,
+              session.canManageConversation(destination.runID, action: .handoff(destination)) else { return }
+        if session.hasConsent(providerID: destination.providerId) { apply(destination) }
+        else {
+            consentTarget = destination
+            requestConsent = ConsentContext(backendID: backendID, providerID: destination.providerId, isDemo: session.isDemo, isHandoff: true)
+        }
+    }
+
+    private func apply(_ destination: ConversationHandoff) {
+        let owner = session.ownership
+        switching = destination.providerId
+        handoffError = nil
+        Task {
+            defer { switching = nil }
+            do { try await session.manageConversation(destination.runID, action: .handoff(destination)) }
+            catch {
+                guard owner == session.ownership else { return }
+                if session.pendingConversationAction?.status == .uncertain { close() }
+                else { handoffError = error.localizedDescription }
+            }
+        }
+    }
+
     private func chooseModel(_ candidate: ModelChoice) {
         guard !modelSelectionBlocked, let model = models.first(where: { $0.id == candidate.id }) else { return }
         var next = settings; next.select(model, provider: context.providerId)

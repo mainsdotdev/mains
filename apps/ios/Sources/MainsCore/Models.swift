@@ -63,6 +63,15 @@ public struct PairedBackend: Codable, Equatable, Sendable {
     public var pairedAt: Date? = nil
 }
 
+public struct ConversationTarget: Equatable, Sendable {
+    public let providerId: String
+    public let spaceId: String?
+
+    var payload: JSONValue {
+        .object(["providerId": .string(providerId), "spaceId": spaceId.map(JSONValue.string) ?? .null])
+    }
+}
+
 public struct Conversation: Codable, Equatable, Identifiable, Sendable {
     public let id: String
     public let accountId: String
@@ -72,6 +81,7 @@ public struct Conversation: Codable, Equatable, Identifiable, Sendable {
     public var assistantId: String? = nil
     public var workspaceId: String? = nil
     public var collectionId: String? = nil
+    public var chatSectionId: String? = nil
     public var pinnedAt: Date? = nil
     public let title: String?
     public var status: String
@@ -88,10 +98,21 @@ public struct Conversation: Codable, Equatable, Identifiable, Sendable {
     }
     public var isReadOnly: Bool { isReplica == true || Provider.isRetired(providerId) }
     public var isActive: Bool { status == "queued" || status == "running" }
-    public var isPinnableChat: Bool { assistantId == nil && (mode == "work" || mode == "chat") }
+    public var target: ConversationTarget { .init(providerId: providerId, spaceId: spaceId) }
+    public var previousProviderIds: [String]? = nil
+    /// In last-use order. Draw the current provider last, in front.
+    public var providerIDs: [String] {
+        var seen: Set<String> = [providerId]
+        return (previousProviderIds ?? []).filter { !$0.isEmpty && seen.insert($0).inserted } + [providerId]
+    }
+    public var forkUnavailable: Bool? = nil
+    public var handoffUnavailable: Bool? = nil
+    public var isPinnableChat: Bool {
+        assistantId == nil && (mode == "work" || mode == "chat" || (mode == "developer" && workspaceId != nil))
+    }
     public var supportsSteering: Bool { ["codex", "claude_code", "antigravity"].contains(providerId) }
     public var canSteer: Bool { status == "running" && supportsSteering && isReplica != true }
-    public var canFork: Bool { !isActive && !isReadOnly && !isArchived && archivedReplyError == nil }
+    public var canFork: Bool { providerId != "antigravity" && forkUnavailable != true && !isActive && !isReadOnly && !isArchived && archivedReplyError == nil }
     public var archivedReplyError: String? {
         // A provider-archived chat is distinct from Mains' isArchived flag.
         // The backend currently exposes this state through its normalized error.
@@ -113,6 +134,12 @@ public struct Space: Codable, Equatable, Identifiable, Sendable {
 }
 
 public struct Workspace: Codable, Equatable, Identifiable, Sendable {
+    public struct Metadata: Codable, Equatable, Sendable {
+        public struct Worktree: Codable, Equatable, Sendable { public let enabled: Bool? }
+        public let worktree: Worktree?
+        public let lastBranch: String?
+    }
+    public var metadata: Metadata? = nil
     public let id: String
     public let name: String
     public let isArchived: Bool

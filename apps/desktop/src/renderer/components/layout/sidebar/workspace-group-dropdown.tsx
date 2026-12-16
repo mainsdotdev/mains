@@ -1,6 +1,6 @@
 import { useState, useRef, type MouseEvent } from "react";
 import { Button, DropdownMenu, DropdownMenuItem } from "@/components/ui";
-import { Layers } from "@/components/ui/icons";
+import { SidebarFilter } from "@/components/ui/icons";
 import type { WorkspaceListSources } from "@/lib/redux/slices/appSettingsSlice";
 import { SourceFilterSubmenu } from "./source-filter-menu";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
@@ -76,7 +76,7 @@ export function WorkspaceGroupDropdown({
             : undefined
         }
       >
-        <Layers className="w-3.5 h-3.5 transition-colors" />
+        <SidebarFilter className="w-3.5 h-3.5 transition-colors" />
       </Button>
 
       <DropdownMenu

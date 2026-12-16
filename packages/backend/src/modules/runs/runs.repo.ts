@@ -333,7 +333,7 @@ export const runsRepo = {
   // Run Operations
   // ─────────────────────────────────────────────────────────────
   async findAllRuns(limit = 100, includeArchived = false, hiddenProviderId?: string): Promise<RunResponse[]> {
-    const rows = await getDb().select().from(runs).where(and(
+    const rows = await getDb().select(chatColumns(hiddenProviderId)).from(runs).where(and(
       includeArchived ? undefined : eq(runs.isArchived, false),
       hiddenProviderId ? ne(runs.providerId, hiddenProviderId) : undefined,
     )).orderBy(desc(runs.createdAt)).limit(limit);
@@ -356,12 +356,21 @@ export const runsRepo = {
     }));
   },
 
-  async findPinnedChats(accountId: string, limit: number): Promise<RunResponse[]> {
-    const rows = await getDb().select(chatColumns()).from(runs).where(and(
+  visibleRunIds(ids: string[], hiddenProviderId: string): Set<string> {
+    const visible = getDb().select({ id: runs.id }).from(runs).where(and(
+      inArray(runs.id, ids), ne(runs.providerId, hiddenProviderId),
+    )).all();
+    return new Set(visible.map(row => row.id));
+  },
+
+  async findPinnedChats(accountId: string, limit: number, includeCode = false, hiddenProviderId?: string): Promise<RunResponse[]> {
+    const db = getDb();
+    const rows = await db.select(chatColumns(hiddenProviderId)).from(runs).where(and(
       eq(runs.accountId, accountId),
       eq(runs.isArchived, false),
       isNull(runs.assistantId),
-      inArray(runs.mode, ["work", "chat"]),
+      or(inArray(runs.mode, ["work", "chat"]), includeCode ? sectionChatScope(accountId, getLocalBackendId(db)) : undefined),
+      hiddenProviderId ? ne(runs.providerId, hiddenProviderId) : undefined,
       isNotNull(runs.pinnedAt),
     )).orderBy(desc(runs.pinnedAt), desc(runs.updatedAt), desc(runs.id)).limit(limit);
     return rows.map(mapRunRowToResponse);
@@ -370,6 +379,25 @@ export const runsRepo = {
   listChatSections(accountId: string): ChatSection[] {
     return getDb().select(chatSectionColumns).from(chatSections).where(eq(chatSections.accountId, accountId))
       .orderBy(asc(chatSections.createdAt), asc(chatSections.id)).all();
+  },
+
+  // A Code project combines local checkouts, worktrees and matching Bridge replicas.
+  // Pins and section membership are local to the owning computer.
+  listCodeProjectChats(accountId: string, workspaceIds: string[], cursor: ChatSectionCursor | null, hiddenProviderId?: string): ChatSectionChatsPage<RunResponse> {
+    const db = getDb();
+    const active = db.select({ id: workspaces.id }).from(workspaces).where(and(
+      eq(workspaces.accountId, accountId), eq(workspaces.isArchived, false), inArray(workspaces.id, workspaceIds),
+    ));
+    const rows = db.select(chatColumns(hiddenProviderId)).from(runs).where(and(
+      eq(runs.accountId, accountId), eq(runs.mode, "developer"), eq(runs.isArchived, false),
+      isNull(runs.assistantId), inArray(runs.workspaceId, active),
+      or(ne(runs.ownerBackendId, getLocalBackendId(db)), and(isNull(runs.pinnedAt), isNull(runs.chatSectionId))),
+      hiddenProviderId ? ne(runs.providerId, hiddenProviderId) : undefined, beforeSectionChat(cursor),
+    )).orderBy(desc(runs.updatedAt), desc(runs.id)).limit(CHAT_SECTION_PAGE_SIZE + 1).all();
+    return {
+      chats: rows.slice(0, CHAT_SECTION_PAGE_SIZE).map(mapRunRowToResponse),
+      nextCursor: rows.length > CHAT_SECTION_PAGE_SIZE ? sectionChatCursor(rows[CHAT_SECTION_PAGE_SIZE - 1]) : null,
+    };
   },
 
   listChatSectionChats(options: ChatSectionChatsQuery, cursor: ChatSectionCursor | null, hiddenProviderId?: string): ChatSectionChatsPage<RunResponse> {
@@ -487,10 +515,10 @@ export const runsRepo = {
    * Every unfinished run, oldest first — the order the background-runs dock
    * stacks them in, so a card never jumps position while another run starts.
    */
-  async findPendingRuns(): Promise<RunResponse[]> {
+  async findPendingRuns(hiddenProviderId?: string): Promise<RunResponse[]> {
     const db = getDb();
     const rows = await db
-      .select()
+      .select(chatColumns(hiddenProviderId))
       .from(runs)
       .where(
         and(
@@ -1287,7 +1315,13 @@ function mobileJson(column: SQLWrapper): SQL<string | null> {
 }
 
 function mobileMetadata(column: SQLWrapper, kind?: SQLWrapper): SQL<string | null> {
-  const fileMentions = kind ? sql`'files', CASE WHEN ${kind} = 'user-prompt'
+  const artifactFields = kind ? sql`
+    'itemId', CASE WHEN ${kind} = 'log' AND json_extract(${column}, '$.source') = 'context_compaction'
+      THEN substr(json_extract(${column}, '$.itemId'), 1, 512) END,
+    'phase', CASE WHEN ${kind} = 'log' AND json_extract(${column}, '$.source') = 'context_compaction'
+      THEN substr(json_extract(${column}, '$.phase'), 1, 16) END,
+    'delivery', CASE WHEN ${kind} = 'user-prompt' AND json_extract(${column}, '$.delivery') = 'steer' THEN 'steer' END,
+    'files', CASE WHEN ${kind} = 'user-prompt'
     AND json_type(${column}, '$.files') = 'array' AND length(json_extract(${column}, '$.files')) <= 8192
     THEN json_extract(${column}, '$.files') ELSE NULL END,` : sql``;
   return sql`CASE WHEN length(${column}) <= 16384 THEN ${column}
@@ -1311,7 +1345,7 @@ function mobileMetadata(column: SQLWrapper, kind?: SQLWrapper): SQL<string | nul
       'realtimeSessionId', substr(json_extract(${column}, '$.realtimeSessionId'), 1, 512),
       'providerTurnId', substr(json_extract(${column}, '$.providerTurnId'), 1, 512),
       'providerRootTurnId', substr(json_extract(${column}, '$.providerRootTurnId'), 1, 512),
-      ${fileMentions}
+      ${artifactFields}
       'voiceStartedAt', CASE WHEN json_type(${column}, '$.voiceStartedAt') IN ('integer', 'real')
         THEN json_extract(${column}, '$.voiceStartedAt') ELSE NULL END)
     ELSE NULL END`;
@@ -1412,7 +1446,7 @@ function mobileActivityArtifact(row: RunArtifactResponse): boolean {
   return String(row.kind) !== "thinking" && meta.kind !== "thinking"
     && !["agent_thinking_streaming", "assistant.reasoning_delta"].includes(String(meta.source))
     && (["user-prompt", "report", "result", "command_result", "file", "document", "image", "visualization", "async_questions"].includes(row.kind)
-      || row.kind === "log" && meta.level === "error");
+      || row.kind === "log" && (meta.level === "error" || meta.source === "context_compaction"));
 }
 
 /** Select keys first: hidden child activity can never evict the conversation's prompts/replies. */
@@ -1425,7 +1459,8 @@ function mobileConversationKeys(db: ReturnType<typeof getDb>, request: ReadRunHi
     AND coalesce(json_extract(${metadata}, '$.kind'), '') <> 'thinking'
     AND coalesce(json_extract(${metadata}, '$.source'), '') NOT IN ('agent_thinking_streaming', 'assistant.reasoning_delta')
     AND (kind IN ('user-prompt', 'report', 'result', 'command_result', 'file', 'document', 'image', 'visualization', 'async_questions')
-      OR (kind = 'log' AND json_extract(${metadata}, '$.level') = 'error'))`;
+      OR (kind = 'log' AND (json_extract(${metadata}, '$.level') = 'error'
+        OR json_extract(${metadata}, '$.source') = 'context_compaction')))`;
   const visible = sql`${foreground} AND ${detail}`;
   const range = promptWindow(db, request, first, foreground);
   if (!range.start || !last) return { ...range, keys: [], total: 0 };
@@ -1487,7 +1522,10 @@ function selectMobileTurns(runId: string, range?: { first: number; last: number;
         json_patch(CASE WHEN length(json_extract(${runTurns.metadata}, '$.codexPlan')) <= 16384
           THEN json_object('codexPlan', json_extract(${runTurns.metadata}, '$.codexPlan')) ELSE '{}' END,
         CASE WHEN json_extract(${runTurns.metadata}, '$.inputSource') IN ('voice', 'text')
-          OR json_type(${runTurns.metadata}, '$.providerTurnId') = 'text' THEN json_object(
+          OR json_type(${runTurns.metadata}, '$.providerTurnId') = 'text'
+          OR json_type(${runTurns.metadata}, '$.handoffProviderId') = 'text' THEN json_object(
+          'priorSession', CASE WHEN json_type(${runTurns.metadata}, '$.handoffProviderId') = 'text' THEN json('true') END,
+          'handoffProviderId', substr(json_extract(${runTurns.metadata}, '$.handoffProviderId'), 1, 64),
           'inputSource', json_extract(${runTurns.metadata}, '$.inputSource'),
           'providerTurnId', substr(json_extract(${runTurns.metadata}, '$.providerTurnId'), 1, 512),
           'realtimeSessionId', substr(json_extract(${runTurns.metadata}, '$.realtimeSessionId'), 1, 512)) ELSE '{}' END)

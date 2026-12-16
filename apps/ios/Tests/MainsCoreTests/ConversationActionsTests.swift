@@ -14,6 +14,11 @@ import Testing
     var releaseSnapshot: CheckedContinuation<Void, Never>?
     var runOverrides: [String: [String: JSONValue]] = [:]
     var omittedRecentRunID: String?
+    var disabledProviderID: String?
+    var holdCodePage = false
+    var legacySidebar = false
+    var codeReads: [String] = []
+    var releaseCodePage: CheckedContinuation<Void, Never>?
 }
 
 @MainActor private final class ChatActionTransport: BackendTransport {
@@ -25,12 +30,25 @@ import Testing
     func open(endpoint: URL, token: String) throws { try base.open(endpoint: endpoint, token: token) }
     func close() { base.close() }
     func perform(_ channel: String, args: [JSONValue], commandId: String?, timeout: TimeInterval) async throws -> JSONValue {
-        let action = ["runs:archive", "runs:delete", "runs:moveToCollection", "runs:rename", "runs:setPinned", "workspace:mobileManage"].contains(channel)
+        let action = ["runs:handoffInPlace", "runs:archive", "runs:delete", "runs:moveToCollection", "runs:rename", "runs:setPinned", "workspace:mobileManage"].contains(channel)
         if action {
             probe.calls.append(.init(channel: channel, args: args, commandID: commandId))
             if let error = probe.failBefore { probe.failBefore = nil; throw error }
         }
         var result = try await base.perform(channel, args: args, commandId: commandId, timeout: timeout)
+        if channel == "backend:describe", probe.legacySidebar {
+            var fields = result.objectValue
+            fields["capabilities"] = .array(result["capabilities"].array.filter { $0.string != "mobileCodeSidebar" })
+            result = .object(fields)
+        }
+        if channel == "runs:listChatSections" || channel == "runs:listMobileCodeChats" { probe.codeReads.append(channel) }
+        if channel == "runs:listMobileCodeChats", probe.holdCodePage {
+            probe.holdCodePage = false
+            await withCheckedContinuation { probe.releaseCodePage = $0 }
+        }
+        if channel == "providers:getEnabled", let disabled = probe.disabledProviderID {
+            result = .array(result.array.filter { $0["id"].string != disabled })
+        }
         if channel == "runs:getAll", probe.holdSnapshot {
             probe.holdSnapshot = false
             await withCheckedContinuation { probe.releaseSnapshot = $0 }
@@ -66,6 +84,179 @@ import Testing
         return (session, backend, probe, id)
     }
 
+    @Test(arguments: ["developer", "work", "chat"])
+    @MainActor func handoffPreservesConversationAndDraftUntilTheUserSends(mode: String) async throws {
+        let (session, backend, probe, id) = try await setup(mode)
+        defer { session.exitDemo(); backend.shutdown() }
+        let source = try #require(session.conversations.first { $0.id == id })
+        let choices = try await session.handoffTargets(id)
+        #expect(!choices.contains { $0.providerId == source.providerId })
+        let target = try #require(choices.first { $0.providerId == "claude_code" })
+        let draft = session.draft(for: id)
+        draft.text = "Keep my unfinished reply"
+        draft.insert(ContextSkill(name: "review", displayName: "Review"),
+                     scope: session.contextScope(providerID: source.providerId, workspaceID: source.workspaceId))
+        let file = PromptAttachment(name: "notes.txt", type: "document", mimeType: "text/plain", bytes: Data("Notes".utf8))
+        draft.attachments = [file]
+        let rows = session.transcript.rows.map(\.id)
+        await #expect(throws: MainsError.self) { try await session.manageConversation(id, action: .handoff(target)) }
+        #expect(probe.calls.isEmpty)
+        session.grantConsent(providerID: target.providerId, backendID: DemoBackend.backendID)
+        try await session.manageConversation(id, action: .handoff(target))
+        let current = try #require(session.conversations.first { $0.id == id })
+        #expect(current.providerId == "claude_code" && current.spaceId == target.spaceId)
+        #expect(current.providerIDs == ["codex", "claude_code"])
+        #expect(current.workspaceId == source.workspaceId && current.mode == source.mode && current.model != source.model)
+        #expect(session.viewingRunID == id && !current.isActive && session.pendingMessage == nil)
+        #expect(draft.text.contains("Keep my unfinished reply") && draft.attachments == [file] && draft.contextSkills.isEmpty)
+        #expect(session.transcript.rows.map(\.id) == rows)
+        #expect(!session.canManageConversation(id, action: .handoff(target)))
+        #expect(probe.calls.count == 1 && probe.calls.first?.args == [target.payload])
+        #expect(probe.calls.first?.commandID?.isEmpty == false)
+    }
+
+    @Test @MainActor func handoffKeepsPromptColorsAndNewChatFollowsOnlyAnAcceptedSend() async throws {
+        let (session, backend, _, id) = try await setup()
+        defer { session.exitDemo(); backend.shutdown() }
+        let choices = try await session.handoffTargets(id)
+        let target = try #require(choices.first { $0.providerId == "claude_code" })
+        session.grantConsent(providerID: target.providerId, backendID: DemoBackend.backendID)
+        try await session.manageConversation(id, action: .handoff(target))
+        session.selectSpace(target.spaceId)
+        try session.beginNewChat(mode: "work")
+        #expect(session.selectedSpace?.providerId == "codex")
+        let model = try #require(session.settings(forRunID: id)?.model)
+        var settings = ComposerSettings.defaults(provider: target.providerId, model: model, config: ["effortLevel": .string("high")])
+        settings.config["planMode"] = .bool(true)
+        _ = try await session.send("Continue with Claude", runID: id, settings: settings)
+        try await eventually { session.pendingMessage == nil && session.transcript.page?.turns.count == 2 }
+        let rows = session.transcript.display(pending: nil, runID: id, providerID: "claude_code").rows.filter { $0.kind == .prompt }
+        #expect(rows.map(\.promptProvider?.current.providerID) == ["codex", "claude_code"])
+        #expect(rows.compactMap(\.promptProvider?.handoffFrom?.providerID) == ["codex"])
+        session.setSettings(.init(model: "unsent", config: ["goalMode": .bool(true)]), spaceID: target.spaceId)
+        session.selectSpace("codex")
+        try session.beginNewChat(mode: "chat")
+        let selected = try #require(session.selectedSpace)
+        #expect(selected.id == target.spaceId && selected.mode == "chat")
+        let restored = session.settings(for: selected)
+        #expect(restored.model == model && restored.effort(provider: selected.providerId) == "high")
+        #expect(restored.config["planMode"] == .bool(false) && restored.config["goalMode"] == .bool(false))
+    }
+
+    @Test @MainActor func draftSwitchPreservesTargetAndFilesWithoutOverwritingADraft() async throws {
+        let (session, backend, _, _) = try await setup("developer")
+        defer { session.exitDemo(); backend.shutdown() }
+        let target = try #require(session.draftSpaces(mode: "developer").first { $0.providerId == "claude_code" })
+        #expect(session.draftSpaces(mode: "work").allSatisfy { ["codex", "claude_code"].contains($0.providerId) })
+        session.selectTarget(HomeTarget(workspaceID: backend.defaultWorkspaceID), spaceID: "codex")
+        let source = session.homeDraft(for: "codex"), destination = session.homeDraft(for: target.id)
+        source.text = "Keep this"
+        source.insert(ContextSkill(name: "review", displayName: "Review"),
+                      scope: session.contextScope(providerID: "codex", workspaceID: backend.defaultWorkspaceID))
+        let file = PromptAttachment(name: "notes.txt", type: "document", mimeType: "text/plain", bytes: Data("Notes".utf8))
+        source.attachments = [file]
+        destination.text = "Older draft"
+        #expect(throws: MainsError.self) { try session.switchDraftProvider(from: "codex", to: target.id, mode: "developer") }
+        #expect(source.hasContent && destination.text == "Older draft" && session.selectedSpaceID == "codex")
+        destination.text = ""
+        try session.switchDraftProvider(from: "codex", to: target.id, mode: "developer")
+        #expect(!source.hasContent && destination.text.contains("Keep this") && destination.attachments == [file])
+        #expect(destination.contextSkills.isEmpty && session.selectedSpaceID == target.id)
+        #expect(session.homeTargets[target.id]?.workspaceID == backend.defaultWorkspaceID)
+        try session.beginNewChat(mode: "developer")
+        #expect(session.selectedSpaceID == "codex")
+    }
+
+    @Test @MainActor func codeOnlyAndDisabledLastSendsChooseDifferentFallbacks() async throws {
+        let (session, backend, probe, _) = try await setup()
+        defer { session.exitDemo(); backend.shutdown() }
+        let cursor = try #require(session.draftSpaces(mode: "developer").first { $0.providerId == "cursor" })
+        let claude = try #require(session.draftSpaces(mode: "work").first { $0.providerId == "claude_code" })
+        session.grantConsent(providerID: "cursor", backendID: DemoBackend.backendID)
+        _ = try await session.send("Code only", spaceID: cursor.id, mode: "developer", workspaceID: backend.defaultWorkspaceID,
+                                   settings: .init(model: "composer-2.5"))
+        session.selectSpace(claude.id)
+        try session.beginNewChat(mode: "work")
+        #expect(session.selectedSpaceID == claude.id)
+        try session.beginNewChat(mode: "developer")
+        #expect(session.selectedSpaceID == cursor.id && session.settings(for: cursor).model == "composer-2.5")
+        probe.disabledProviderID = "cursor"
+        await session.refresh()
+        try await eventually { !session.draftSpaces(mode: "developer").contains { $0.id == cursor.id } }
+        session.selectSpace(claude.id)
+        try session.beginNewChat(mode: "work")
+        #expect(session.selectedSpaceID == "codex")
+    }
+
+    @Test func promptOwnershipHandlesSteersReturnsAndGaps() throws {
+        func turn(_ id: Int, _ index: Int, _ model: String, _ provider: String? = nil, prior: Bool = false) throws -> RunTurn {
+            var metadata: [String: JSONValue] = [:]
+            if let provider { metadata["handoffProviderId"] = .string(provider) }
+            if prior || provider != nil { metadata["priorSession"] = .bool(true) }
+            return try JSONValue.object(["id": .number(Double(id)), "turnIndex": .number(Double(index)), "model": .string(model),
+                                         "status": .string("completed"), "metadata": .object(metadata)]).decode(RunTurn.self)
+        }
+        func prompt(_ id: Int, turn: Int? = nil, steer: Bool = false) -> Artifact {
+            var metadata: [String: JSONValue] = [:]
+            if let turn { metadata["turnId"] = .number(Double(turn)) }
+            if steer { metadata["delivery"] = .string("steer") }
+            return Artifact(id: id, runId: "run", kind: "user-prompt", content: "Prompt \(id)",
+                            metadata: .object(metadata), createdAt: Date(timeIntervalSince1970: Double(id)))
+        }
+        var transcript = Transcript()
+        let turns = try [turn(10, 0, "claude-opus-5-5", "claude_code"), turn(11, 1, "gpt-6.1-terra", "codex"),
+                         turn(12, 2, "gpt-6.1-terra", "cursor"), turn(15, 5, "gpt-6.3-astra")]
+        transcript.replace(.init(artifacts: [prompt(1), prompt(2, turn: 11), prompt(3, turn: 11, steer: true), prompt(4), prompt(5, turn: 15)],
+                                 toolCalls: [], turns: turns.reversed(), start: nil, end: nil, last: nil, hasOlder: false, hasNewer: false))
+        let rows = transcript.display(pending: nil, runID: "run", providerID: "codex").rows
+        #expect(rows.map(\.promptProvider?.current.providerID) == ["claude_code", "codex", "codex", "cursor", "codex"])
+        #expect(rows.compactMap(\.promptProvider?.handoffFrom?.label) == ["Opus 5.5", "6.1 Terra"])
+        #expect(rows.map(\.promptProvider?.handoffFrom?.providerID) == [nil, "claude_code", nil, "codex", nil])
+        let older = try [turn(10, 0, "shared", prior: true), turn(11, 1, "shared")]
+        transcript.replace(.init(artifacts: [prompt(1), prompt(2)], toolCalls: [], turns: older,
+                                 start: nil, end: nil, last: nil, hasOlder: false, hasNewer: false))
+        let legacy = transcript.display(pending: nil, runID: "run", providerID: "codex", previousProviderIDs: ["cursor"])
+        #expect(legacy.rows.last?.promptProvider?.handoffFrom?.providerID == "cursor")
+        let ambiguous = transcript.display(pending: nil, runID: "run", providerID: "codex", previousProviderIDs: ["cursor", "claude_code"])
+        #expect(ambiguous.rows.last?.promptProvider?.handoffFrom == nil)
+    }
+
+    @Test @MainActor func handoffChecksItsOriginalReceiptAndRejectsStaleChoices() async throws {
+        let (session, backend, probe, id) = try await setup()
+        defer { session.exitDemo(); backend.shutdown() }
+        let choices = try await session.handoffTargets(id)
+        let target = try #require(choices.first { $0.providerId == "claude_code" })
+        session.grantConsent(providerID: target.providerId, backendID: DemoBackend.backendID)
+        probe.failAfter = .timeout
+        await #expect(throws: MainsError.timeout) { try await session.manageConversation(id, action: .handoff(target)) }
+        let pending = try #require(session.pendingConversationAction)
+        #expect(pending.status == .uncertain)
+        await #expect(throws: MainsError.self) { try await session.send("Do not race a switch", runID: id) }
+        session.setActive(false); session.setActive(true)
+        try await eventually { session.isConnected }
+        try await session.checkConversationAction()
+        #expect(session.pendingConversationAction == nil && probe.calls.count == 2)
+        #expect(probe.calls[0].commandID == pending.id && probe.calls[1].commandID == pending.id)
+        #expect(probe.calls[0].args == probe.calls[1].args)
+        #expect(session.conversations.first { $0.id == id }?.providerId == target.providerId)
+        #expect(!session.canManageConversation(id, action: .handoff(target)))
+    }
+
+    @Test @MainActor func handoffCannotBypassAPausedPhoneQueue() async throws {
+        let (session, backend, probe, id) = try await setup()
+        defer { session.exitDemo(); backend.shutdown() }
+        let targets = try await session.handoffTargets(id)
+        let target = try #require(targets.first)
+        session.grantConsent(providerID: target.providerId, backendID: DemoBackend.backendID)
+        let queue = session.messageQueue(for: id)
+        queue.pause("Waiting")
+        session.draft(for: id).text = "For this provider only"
+        try session.submitQueuedDraft(id)
+        await #expect(throws: MainsError.self) { try await session.handoffTargets(id) }
+        await #expect(throws: MainsError.self) { try await session.manageConversation(id, action: .handoff(target)) }
+        #expect(probe.calls.isEmpty && queue.messages.count == 1)
+    }
+
     @Test(arguments: ["work", "chat"]) @MainActor func projectMovesKeepTheChatAndDraftAndUseAnExplicitNullToDetach(mode: String) async throws {
         let (session, backend, probe, id) = try await setup(mode)
         defer { session.exitDemo(); backend.shutdown() }
@@ -86,8 +277,9 @@ import Testing
         #expect(probe.calls.allSatisfy { $0.commandID?.isEmpty == false })
     }
 
-    @Test @MainActor func olderPinsStayReachableBeyondTheRecentWindow() async throws {
-        let (session, backend, probe, id) = try await setup()
+    @Test(arguments: ["work", "chat", "developer"])
+    @MainActor func olderPinsStayReachableBeyondTheRecentWindow(mode: String) async throws {
+        let (session, backend, probe, id) = try await setup(mode)
         defer { session.exitDemo(); backend.shutdown() }
         try await session.manageConversation(id, action: .rename("Release notes"))
         try await eventually { session.conversations.first { $0.id == id }?.title == "Release notes" }
@@ -100,6 +292,59 @@ import Testing
         #expect(session.conversations.filter { $0.id == id }.count == 1)
         try await session.manageConversation(id, action: .setPinned(false))
         try await eventually { !session.conversations.contains { $0.id == id } }
+    }
+
+    @Test @MainActor func codeSidebarOnOlderComputersKeepsRecentChatsInTheirProjectWithoutSectionReads() async throws {
+        let backend = try DemoBackend(), probe = ChatActionProbe()
+        probe.legacySidebar = true
+        let session = BackendSession(storage: MemoryStorage(), makeTransport: { _ in ChatActionTransport(backend, probe) })
+        defer { session.exitDemo(); backend.shutdown() }
+        await session.restore()
+        session.setActive(true)
+        try session.startDemo()
+        try await eventually { session.isConnected }
+        session.setChatsByProject(true)
+        #expect(!session.supportsCodeSidebar)
+        #expect(session.codeSidebar.sections.isEmpty)
+        let project = try #require(session.codeSidebar.projects.first { $0.chats.contains { $0.chatSectionId != nil } })
+        try await session.loadCodeChats(project, showing: 5)
+        #expect(probe.codeReads.isEmpty)
+        #expect(session.codeChatPages.isEmpty)
+    }
+
+    @Test @MainActor func codeSidebarReadsOlderMembersWithoutSelectingThemAndRejectsStalePages() async throws {
+        let (session, backend, probe, selected) = try await setup("developer")
+        defer { session.exitDemo(); backend.shutdown() }
+        #expect(!session.codeSidebarPreferences.byProject)
+        session.setChatsByProject(true)
+        let release = try #require(session.codeSidebar.sections.first { $0.title == "Release" })
+        let scope = try #require(release.scope)
+        let older = try #require(release.chats.first?.id)
+        probe.omittedRecentRunID = older
+        await session.refresh()
+        try await eventually { !session.conversations.contains { $0.id == older } }
+        probe.holdCodePage = true
+        let stale = Task { try await session.loadCodeChats(release, showing: 10) }
+        try await eventually { probe.releaseCodePage != nil }
+        await session.refresh()
+        probe.releaseCodePage?.resume()
+        try await stale.value
+        #expect(session.codeChatPages[scope] == nil)
+        try await session.loadCodeChats(release, showing: 10)
+        #expect(session.codeChatPages[scope]?.chats.contains { $0.id == older } == true)
+        #expect(!session.conversations.contains { $0.id == older })
+        #expect(session.viewingRunID == selected)
+        try await session.manageConversation(older, action: .setPinned(true))
+        try await eventually { session.codeSidebar.pinned?.chats.contains { $0.id == older } == true }
+        try await session.manageConversation(older, action: .setPinned(false))
+        try await eventually { !session.conversations.contains { $0.id == older } }
+        try await session.loadCodeChats(release, showing: 10)
+        #expect(session.codeChatPages[scope]?.chats.contains { $0.id == older } == true)
+        session.toggleCodeGroup(release)
+        #expect(session.codeSidebarPreferences.collapsed.contains(release.id))
+        #expect(session.codeChatPages[scope] == nil)
+        session.setChatsByProject(false)
+        #expect(session.viewingRunID == selected)
     }
 
     @Test @MainActor func anUnconfirmedWorktreeReusesItsReceiptAndCreatesOneWorkspace() async throws {

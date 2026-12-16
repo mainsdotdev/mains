@@ -38,3 +38,9 @@ export interface ChatSectionChatsPage<Chat> {
   chats: Chat[];
   nextCursor: ChatSectionCursor | null;
 }
+
+/** One expanded Code sidebar group on a paired device. */
+export type MobileCodeChatsQuery = {
+  accountId: string;
+  cursor?: ChatSectionCursor | null;
+} & ({ sectionId: string; workspaceIds?: never } | { workspaceIds: string[]; sectionId?: never });

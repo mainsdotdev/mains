@@ -5,7 +5,7 @@ import type { DetectedClis } from "@mains/contracts/provider-cli";
 import {
   DEFAULT_RUN_HANDOFF_MESSAGE, RUN_HANDOFF_AGENT_UNAVAILABLE, RUN_HANDOFF_MESSAGE_LIMIT,
   RUN_HANDOFF_MODEL_UNAVAILABLE, RUN_HANDOFF_STALE,
-  runHandoffSourceId, type HandoffInPlacePayload, type RunHandoffPreview, type RunHandoffTarget,
+  runHandoffSourceId, type HandoffInPlacePayload, type MobileHandoffTargets, type RunHandoffPreview, type RunHandoffTarget,
   type StartRunHandoffPayload, type StartRunHandoffResponse,
 } from "@mains/contracts/run-handoff";
 import { assertRecordAvailable, recordKey } from "../../runtime/record-lifecycle";
@@ -200,6 +200,27 @@ function makeContext(
   return { context: messages.length ? intro + heading + messages.reverse().join("\n\n") : intro, originalRequest };
 }
 
+function supportsInPlaceHandoff(run: RunResponse): boolean {
+  return run.accountId === ACCOUNT_ID && !run.isReplica && !run.isArchived && !run.assistantId &&
+    (run.mode !== "developer" || !!run.workspaceId) && !run.configSnapshot?.htmlAppEditRunId &&
+    !run.configSnapshot?.atlasImage && isProviderId(run.providerId) && providerSupportsMode(run.providerId, run.mode);
+}
+
+export async function mobileHandoffTargets(runId: string, hiddenProviderId?: string): Promise<MobileHandoffTargets> {
+  if (typeof runId !== "string" || !SOURCE_ID.test(runId)) throw new Error("Invalid source chat");
+  const run = await runsRepo.findRunById(runId);
+  if (!run || run.providerId === hiddenProviderId || !supportsInPlaceHandoff(run)) {
+    throw new Error("This chat cannot change providers.");
+  }
+  assertSourceSettled(run);
+  const targets = await listTargets(run);
+  return {
+    runId, sourceProviderId: run.providerId, sourceSpaceId: run.spaceId,
+    targets: targets.filter(target => target.providerId !== hiddenProviderId)
+      .map(({ providerId, spaceId }) => ({ providerId, spaceId })),
+  };
+}
+
 /** The caller holds the same response claim as continueRun throughout the switch. */
 export async function prepareInPlaceHandoff(payload: HandoffInPlacePayload) {
   const { runId, sourceProviderId, targetSpaceId } = payload;
@@ -208,15 +229,16 @@ export async function prepareInPlaceHandoff(payload: HandoffInPlacePayload) {
     throw new Error("Invalid handoff request.");
   }
   const run = await runsRepo.findRunById(runId);
-  if (!run || run.accountId !== ACCOUNT_ID || run.isReplica || run.assistantId ||
-      (run.mode === "developer" && !run.workspaceId) || run.configSnapshot?.htmlAppEditRunId || run.configSnapshot?.atlasImage ||
-      !providerSupportsMode(sourceProviderId, run.mode)) {
+  if (!run || !supportsInPlaceHandoff(run)) {
     throw new Error("This chat cannot change providers.");
   }
-  if (run.providerId !== sourceProviderId) throw new Error(RUN_HANDOFF_STALE);
+  if (run.providerId !== sourceProviderId || (payload.sourceSpaceId !== undefined && run.spaceId !== payload.sourceSpaceId)) {
+    throw new Error(RUN_HANDOFF_STALE);
+  }
   assertSourceSettled(run);
   const [target] = await listTargets(run, targetSpaceId);
   if (!target) throw new Error(RUN_HANDOFF_AGENT_UNAVAILABLE);
+  if (payload.targetProviderId !== undefined && target.providerId !== payload.targetProviderId) throw new Error(RUN_HANDOFF_STALE);
   const models = await providersService.getModels(target.providerId).catch(() => []);
   const { selection } = payload;
   const model = selection !== undefined

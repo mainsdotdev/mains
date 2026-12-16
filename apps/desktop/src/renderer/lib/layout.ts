@@ -88,9 +88,9 @@ export const PANEL_WIDTH_DEFAULT = 352; // 22rem
 export const PANEL_WIDTH_MIN = 300;
 export const PANEL_WIDTH_MAX = 500;
 
-export const ASSISTANT_INFO_PANEL_WIDTH_DEFAULT = 480; // 30rem
+export const ASSISTANT_INFO_PANEL_WIDTH_DEFAULT = 672; // 42rem
 export const ASSISTANT_INFO_PANEL_WIDTH_MIN = 320;
-export const ASSISTANT_INFO_PANEL_WIDTH_MAX = 640;
+export const ASSISTANT_INFO_PANEL_WIDTH_MAX = 832;
 
 export const BROWSER_PANEL_WIDTH_VAR = "--browser-panel-width";
 export const BROWSER_PANEL_WIDTH_DEFAULT = 608; // 38rem

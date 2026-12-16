@@ -16,6 +16,20 @@ private func inboxRequest(_ runID: String, expires: TimeInterval = 300) throws -
 }
 
 @Suite struct WorkInboxTests {
+    @Test @MainActor func activityShowsEarlierProvidersOnceWithCurrentInFront() async throws {
+        var run = inboxRun("handoff", status: "running")
+        run.previousProviderIds = ["claude_code", "cursor", "claude_code", "codex"]
+        let snapshot = try await WorkInboxSnapshot.read(accountID: "account") { channel, _ in
+            switch channel {
+            case "runs:listActive", "runs:getAll": return try .encode([run])
+            case "runs:listPendingApprovals": return .array([])
+            default: throw MainsError.invalidReply
+            }
+        }
+        #expect(snapshot.groups(live: true).running.first?.run.providerIDs == ["claude_code", "cursor", "codex"])
+        #expect(inboxRun("single").providerIDs == ["codex"])
+    }
+
     @Test @MainActor func oldPendingAndLiveWorkSurviveTheRecentHundredWithoutReadingHistory() async throws {
         let active = inboxRun("old-active", status: "running", age: 90 * 86_400)
         let waiting = inboxRun("old-waiting", age: 90 * 86_400)

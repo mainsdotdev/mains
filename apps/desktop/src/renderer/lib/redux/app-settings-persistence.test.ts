@@ -21,14 +21,14 @@ it("keeps new pin preferences when migration is repeated and leaves fresh instal
   expect(migrateMcpAppPinSettings(undefined)).toBeUndefined();
 });
 
-it("updates the previous Mate Details default width", () => {
-  const saved = { _persist: { version: 4, rehydrated: true }, assistantInfoPanelWidth: 416 };
-  expect(migrateAssistantInfoPanelWidth(saved)).toEqual({
+it.each([[4, 416], [6, 480]])("updates the Mate Details default width from version %i", (version, previousDefault) => {
+  const saved = { _persist: { version, rehydrated: true }, assistantInfoPanelWidth: previousDefault };
+  expect(migrateAssistantInfoPanelWidth(saved, previousDefault)).toEqual({
     ...saved, assistantInfoPanelWidth: ASSISTANT_INFO_PANEL_WIDTH_DEFAULT,
   });
   const resized = { ...saved, assistantInfoPanelWidth: 550 };
-  expect(migrateAssistantInfoPanelWidth(resized)).toBe(resized);
-  expect(migrateAssistantInfoPanelWidth(undefined)).toBeUndefined();
+  expect(migrateAssistantInfoPanelWidth(resized, previousDefault)).toBe(resized);
+  expect(migrateAssistantInfoPanelWidth(undefined, previousDefault)).toBeUndefined();
 });
 
 it("keeps one mode per backend and removes the former per-mode draft profiles", () => {

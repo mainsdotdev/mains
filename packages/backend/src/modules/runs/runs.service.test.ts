@@ -2377,13 +2377,17 @@ describe("runsService", () => {
       expect(unpinned).toMatchObject({ workspaceId: workspace.id, pinnedAt: null });
     });
 
-    it("keeps Code pinning unavailable for paired clients and detached chats", async () => {
+    it("includes workspace Code pins only for opted-in phones and excludes detached chats", async () => {
       const workspace = createWorkspace(db);
       createRun(db, { id: "dev-run", mode: "developer", workspaceId: workspace.id });
       createRun(db, { id: "detached", mode: "developer" });
 
       await expect(runsService.setRunPinned({ runId: "dev-run", accountId: "default", pinned: true }, true))
-        .rejects.toThrow("This chat cannot be pinned");
+        .resolves.toMatchObject({ pinnedAt: expect.any(Date) });
+      expect(await runsService.listPinnedChats()).toEqual([]);
+      expect(await runsService.listPinnedChats(true)).toMatchObject([{ id: "dev-run" }]);
+      await runsService.setRunPinned({ runId: "dev-run", accountId: "default", pinned: false }, true);
+      expect(await runsService.listPinnedChats(true)).toEqual([]);
       await expect(runsService.setRunPinned({ runId: "detached", accountId: "default", pinned: true }))
         .rejects.toThrow("Only active workspace chats can be pinned in Code");
     });

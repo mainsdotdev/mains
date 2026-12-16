@@ -17,8 +17,8 @@ export function migrateMcpAppPinSettings(state: PersistedState): PersistedState 
 }
 
 /** Update the old default width for the Mate Details panel. */
-export function migrateAssistantInfoPanelWidth(state: PersistedState) {
-  if (!state || (state as { assistantInfoPanelWidth?: number }).assistantInfoPanelWidth !== 416) return state;
+export function migrateAssistantInfoPanelWidth(state: PersistedState, previousDefault: number) {
+  if (!state || (state as { assistantInfoPanelWidth?: number }).assistantInfoPanelWidth !== previousDefault) return state;
   return { ...state, assistantInfoPanelWidth: ASSISTANT_INFO_PANEL_WIDTH_DEFAULT };
 }
 

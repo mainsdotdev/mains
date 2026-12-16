@@ -42,24 +42,30 @@ function memoryNote({ id, title, content, pinned, revision, assistantId }: Assis
     return { id, title, content: full ? content : content.slice(0, 400), pinned, revision, shared: assistantId === null };
 }
 
-function ownRoutine(mate: Assistant, id: string) {
-    const pulse = pulseService.getById(id, { legacyMobile: true });
+function ownRoutine(mate: Assistant, id: string, legacyMobile = false) {
+    const pulse = pulseService.getById(id, { legacyMobile });
     if (!pulse || pulse.accountId !== mate.accountId || pulse.assistantId !== mate.id) throw new Error("Routine is unavailable for this Mate");
     assertOwnedRecord("pulses", id);
     return pulse;
 }
 
-function routineRevision({ title, prompt, frequency, dayOfWeek, hour, minute, timezone, schedule }: Pulse) {
-    const settings = [title, prompt, frequency, dayOfWeek, hour, minute, timezone];
-    return createHash("sha256").update(JSON.stringify(schedule ? [...settings, schedule] : settings)).digest("hex");
+function routineRevision({ title, prompt, frequency, dayOfWeek, hour, minute, timezone, schedule, scheduleEnabled, hasWebhook }: Pulse) {
+    const settings = [title, prompt, frequency, dayOfWeek, hour, minute, timezone, schedule, scheduleEnabled, !!hasWebhook];
+    return createHash("sha256").update(JSON.stringify(settings)).digest("hex");
 }
 
-function mobileRoutine(pulse: Pulse, full: boolean): MobileMateRoutine {
+function canEditSchedule(pulse: Pulse) {
+    return pulse.schedule == null && pulse.scheduleEnabled && pulse.frequency !== "monthly";
+}
+
+function mobileRoutine(pulse: Pulse, full: boolean, calendar: boolean): MobileMateRoutine {
     const { id, title, prompt, frequency, dayOfWeek, hour, minute, timezone, workspaceId, isActive,
         nextRunAt, lastRunId, lastAssignmentStatus, lastError } = pulse;
-    if (frequency === "monthly") throw new Error("Monthly routines are available in the desktop app");
+    if (!calendar && frequency === "monthly") throw new Error("Monthly routines are available in the desktop app");
     return { id, title, prompt: full ? prompt : prompt.slice(0, 400), frequency, dayOfWeek, hour, minute, timezone, workspaceId,
         isActive, nextRunAt, lastRunId, lastAssignmentStatus: lastAssignmentStatus ?? null, lastError: lastError?.slice(0, 1000) ?? null,
+        ...(calendar ? { schedule: pulse.schedule, scheduleEnabled: pulse.scheduleEnabled,
+            hasWebhook: !!pulse.hasWebhook, canEditSchedule: canEditSchedule(pulse) } : {}),
         revision: routineRevision(pulse) };
 }
 
@@ -69,11 +75,12 @@ function offset(selection: unknown): number {
     return selection;
 }
 
-function schedule(input: unknown): MobileMateSchedule {
+function schedule(input: unknown, existing?: Pulse): MobileMateSchedule {
     const value = object(input);
     onlyKeys(value, ["title", "prompt", "frequency", "dayOfWeek", "hour", "minute", "timezone"]);
     const { frequency, dayOfWeek, hour, minute } = value;
-    if (frequency !== "hourly" && frequency !== "daily" && frequency !== "weekdays" && frequency !== "weekly")
+    if (frequency !== "hourly" && frequency !== "daily" && frequency !== "weekdays" && frequency !== "weekly" &&
+        !(frequency === "monthly" && existing?.frequency === "monthly"))
         throw new Error("Choose a routine frequency");
     if (typeof hour !== "number" || typeof minute !== "number" || !Number.isInteger(hour) || !Number.isInteger(minute) ||
         (frequency === "weekly" ? typeof dayOfWeek !== "number" || !Number.isInteger(dayOfWeek) : dayOfWeek !== null))
@@ -185,12 +192,13 @@ export const assistantsMobile = {
         if (!items[0]) throw new Error("Assignment is unavailable for this Mate");
         return items[0];
     },
-    async routines(accountId: string, mateId: string, selection?: string | number): Promise<MobileMateRoutines | MobileMateRoutine> {
+    async routines(accountId: string, mateId: string, selection?: string | number, includeCalendar = false): Promise<MobileMateRoutines | MobileMateRoutine> {
         const mate = await ownedMate(accountId, mateId);
-        if (typeof selection === "string") return mobileRoutine(ownRoutine(mate, text(selection, "Routine")), true);
+        const calendar = includeCalendar === true;
+        if (typeof selection === "string") return mobileRoutine(ownRoutine(mate, text(selection, "Routine"), !calendar), true, calendar);
         const start = offset(selection);
-        const routines = pulseService.forAssistant(accountId, mate.id, start, { includeArchivedMate: true, legacyMobile: true });
-        return { items: routines.slice(0, 100).map(pulse => mobileRoutine(pulse, false)), nextOffset: routines.length > 100 ? start + 100 : null };
+        const routines = pulseService.forAssistant(accountId, mate.id, start, { includeArchivedMate: true, legacyMobile: !calendar });
+        return { items: routines.slice(0, 100).map(pulse => mobileRoutine(pulse, false, calendar)), nextOffset: routines.length > 100 ? start + 100 : null };
     },
     async manage(accountId: string, mateId: string, change: unknown, requestId: string): Promise<void> {
         const mate = await ownedMate(accountId, mateId);
@@ -261,7 +269,16 @@ export const assistantsMobile = {
                 onlyKeys(value, ["action", "id", "schedule", "revision"]);
                 const routine = ownRoutine(mate, text(value.id, "Routine"));
                 if (routineRevision(routine) !== value.revision) throw new Error("This routine changed. Reopen it to review the latest schedule.");
-                pulseService.update(routine.id, schedule(value.schedule));
+                const next = schedule(value.schedule, routine);
+                // A single-day mobile form must never replace a richer calendar.
+                if (!canEditSchedule(routine)) {
+                    if (next.frequency !== routine.frequency || next.dayOfWeek !== routine.dayOfWeek ||
+                        next.hour !== routine.hour || next.minute !== routine.minute || next.timezone !== routine.timezone)
+                        throw new Error("Edit this schedule on your computer to keep the full calendar.");
+                    pulseService.update(routine.id, { title: next.title, prompt: next.prompt });
+                } else {
+                    pulseService.update(routine.id, next);
+                }
                 return;
             }
             case "toggleRoutine": {

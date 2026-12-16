@@ -2,12 +2,15 @@ import SwiftUI
 
 /// Shared presentation, with home drafts and durable conversation settings kept separate.
 struct ComposerContext {
+    private var target: ConversationTarget?
     let providerId: String
     let mode: String
     private let name: String?
     let spaceID: String?
     let runID: String?
     let workspaceID: String?
+    private(set) var projectID: String?
+    private(set) var allowsDraftProviderChange = false
     let lockedProfile: Bool
     let mate: Mate?
     var supportsGoalMode: Bool { providerId == "codex" && mode != "chat" }
@@ -16,11 +19,13 @@ struct ComposerContext {
         if runID == nil, let name { return "Start a run in \(name)" }
         return "Continue this run…"
     }
-    init(space: Space, runID: String? = nil, workspace: Workspace? = nil, project: ProjectCollection? = nil) {
+    init(space: Space, runID: String? = nil, workspace: Workspace? = nil, project: ProjectCollection? = nil, cardDraft: Bool = false) {
+        projectID = project?.id; allowsDraftProviderChange = runID == nil && !cardDraft
         providerId = space.providerId; mode = space.mode; name = workspace?.name ?? project?.name ?? space.name
         spaceID = space.id; self.runID = runID; workspaceID = workspace?.id; lockedProfile = false; mate = nil
     }
     init(run: Conversation, mateName: String? = nil) {
+        target = run.target
         providerId = run.providerId; mode = run.mode; name = mateName
         spaceID = nil; runID = run.id; workspaceID = run.workspaceId; lockedProfile = run.assistantId != nil; mate = nil
     }
@@ -47,18 +52,29 @@ struct ComposerContext {
         if let runID, session.existingMessageQueue(for: runID)?.editingID != nil { return false }
         return runID.map { session.savingConversationSettings.contains($0) || session.uncertainConversationSettings.contains($0) } ?? false
     }
+    @MainActor private func checkTarget(_ session: BackendSession) throws {
+        if let runID, let target, session.conversations.first(where: { $0.id == runID })?.target != target {
+            throw MainsError.server("The provider or Space changed. Reopen the settings to review the new conversation.")
+        }
+    }
     @MainActor func save(_ settings: ComposerSettings, session: BackendSession) {
+        do { try checkTarget(session) }
+        catch { session.actionError = error.localizedDescription; return }
         if let runID, let queue = session.existingMessageQueue(for: runID), queue.editingID != nil { queue.editingSettings = settings; return }
         if let runID {
             let owner = session.ownership
             Task {
                 guard owner == session.ownership else { return }
-                do { try await session.updateConversationSettings(settings, runID: runID) }
+                do {
+                    try checkTarget(session)
+                    try await session.updateConversationSettings(settings, runID: runID)
+                }
                 catch { if owner == session.ownership { session.actionError = error.localizedDescription } }
             }
         } else if let spaceID { session.setSettings(settings, spaceID: spaceID) }
     }
     @MainActor func commit(_ settings: ComposerSettings, session: BackendSession) async throws {
+        try checkTarget(session)
         if let runID, let queue = session.existingMessageQueue(for: runID), queue.editingID != nil { queue.editingSettings = settings; return }
         if let runID { try await session.updateConversationSettings(settings, runID: runID) }
         else if let spaceID { session.setSettings(settings, spaceID: spaceID) }
@@ -128,6 +144,7 @@ struct ComposerModelIcon: View {
         case "copilot_cli": "copilot"
         case "cursor": "cursor"
         case "opencode": "opencode"
+        case "antigravity": "antigravity"
         default: "model-bot"
         }
     }
@@ -153,7 +170,9 @@ struct ComposerModelIcon: View {
     }
     var body: some View {
         Group {
-            if ["model-muse", "model-deepseek", "model-meta", "model-gemini"].contains(token) {
+            if token == providerToken, token != "model-bot" {
+                ProviderMark(id: providerID, size: 14)
+            } else if ["model-muse", "model-deepseek", "model-meta", "model-gemini"].contains(token) {
                 Image("registry-" + token).renderingMode(.original).resizable().scaledToFit().frame(width: 14, height: 14)
             } else {
                 RegistryIcon(token: "icon:" + token, fallback: "cpu", size: 14,

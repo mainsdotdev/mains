@@ -373,6 +373,9 @@ public struct CodeProject: Codable, Equatable, Identifiable, Sendable {
     public let name: String
     public let icon: String?
     public var defaultBranch: String? = nil
+    public var sortOrder: Int? = nil
+    public var isReplica: Bool? = nil
+    public var remoteOrigin: String? = nil
     public var isArchived: Bool? = nil
 }
 

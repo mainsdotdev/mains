@@ -74,7 +74,12 @@ struct ConversationQueueView: View {
                 }
                 if queue.editingID != nil {
                     HStack(spacing: 12) {
-                        Text("Editing queued message").font(.caption).foregroundStyle(.secondary)
+                        if let run = session.conversations.first(where: { $0.id == queue.runID }), let settings = queue.editingSettings {
+                            let space = session.spaces.first { $0.id == run.spaceId }?.name
+                            let details = [Provider.name(run.providerId), space, settings.model, settings.permission(provider: run.providerId)]
+                            Text(details.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         Spacer(minLength: 4)
                         Button("Cancel edit") { session.cancelQueuedEdit(queue.runID) }.font(.caption.weight(.semibold))
                     }.padding(.horizontal, 14).padding(.vertical, 10)
@@ -84,7 +89,7 @@ struct ConversationQueueView: View {
                     HStack(spacing: 10) {
                         Text(reason).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                         Button(queue.hasUnknown ? "Check delivery" : "Resume queue", action: resume)
-                            .font(.caption.weight(.semibold)).disabled(queue.busy || !session.isConnected)
+                            .font(.caption.weight(.semibold)).disabled(queue.busy || queue.editingID != nil || !session.isConnected)
                             .accessibilityIdentifier("resumeMessageQueue")
                     }.padding(14)
                 }
@@ -103,6 +108,9 @@ struct ConversationQueueView: View {
             }.foregroundStyle(.secondary).font(.footnote)
             VStack(alignment: .leading, spacing: 3) {
                 Text(message.preview).font(.subheadline).lineLimit(1)
+                if let run = session.conversations.first(where: { $0.id == queue.runID }), run.target != message.target {
+                    Text("Review before sending to \(Provider.name(run.providerId))").font(.caption).foregroundStyle(.orange)
+                }
                 if let status = status(message) { Text(status).font(.caption).foregroundStyle(.secondary) }
                 if let error = message.error { Text(error).font(.caption).foregroundStyle(.orange).lineLimit(2) }
             }.frame(maxWidth: .infinity, alignment: .leading)
@@ -111,7 +119,7 @@ struct ConversationQueueView: View {
                     .font(.caption.weight(.semibold)).disabled(!canSteer || queue.busy || queue.hasUnknown || message.status != .queued || !session.isConnected || session.pendingMessage != nil)
             }
             Button("Remove message", systemImage: "trash") { session.removeQueuedMessage(queue.runID, id: message.id) }
-                .labelStyle(.iconOnly).font(.footnote).disabled([.sending, .editing].contains(message.status))
+                .labelStyle(.iconOnly).font(.footnote).disabled([.sending, .editing, .unknown].contains(message.status))
             Menu {
                 Button("Edit message", systemImage: "pencil") { session.editQueuedMessage(queue.runID, id: message.id) }
                     .disabled(queue.editingID != nil || ![.queued, .error].contains(message.status))

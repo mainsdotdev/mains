@@ -456,6 +456,8 @@ it.each([
   { title: "Launch review", kinds: ["prompt", "run", "parallel", "run", "run", "merge", "output"] },
   { title: "Feedback triage", kinds: ["prompt", "run", "condition", "output", "approval", "output"] },
   { title: "Webhook alerts", kinds: ["entry", "condition", "output"] },
+  { title: "Vendor comparison", kinds: ["prompt", "run", "parallel", "run", "run", "run", "merge", "run", "approval", "output", "output", "output"] },
+  { title: "GitHub PR review", kinds: ["entry", "condition", "prompt", "run", "output", "condition", "output", "output", "output"] },
 ])("opens $title without a Mate, a default model or a live trigger", async ({ title, kinds }) => {
   open();
   const templates = within(await screen.findByRole("region", { name: "Playbook templates" }));
@@ -477,8 +479,40 @@ it.each([
     expect(decision.getByRole("radio", { name: "Rule", checked: false })).toBeTruthy();
     expect(decision.getByRole("radio", { name: "Agent", checked: true })).toBeTruthy();
   }
-  if (title === "Webhook alerts") expect(button("Enable webhook")).toBeTruthy();
+  if (title === "Webhook alerts" || title === "GitHub PR review") expect(button("Enable webhook")).toBeTruthy();
+  if (title === "Vendor comparison") expect(screen.getByDisplayValue(/@Run.result/)).toBeTruthy();
   expect(invoke).not.toHaveBeenCalledWith(channels.configureWebhook, expect.anything());
+  expect(invoke).not.toHaveBeenCalledWith(channels.setSchedule, expect.anything());
+  expect(invoke).not.toHaveBeenCalledWith(channels.runNow, expect.anything());
+});
+
+it("opens Incident review with five unassigned Mates and five unconfigured Runs", async () => {
+  open();
+  const templates = within(await screen.findByRole("region", { name: "Playbook templates" }));
+  const incident = templates.getByRole("button", { name: "Incident review" });
+  expect(incident.textContent).toContain("5 Mates · 5 Runs");
+  fireEvent.click(incident);
+  await expectPlaybookName("Incident review");
+  expect(book.steps).toHaveLength(20);
+  expect(screen.getAllByLabelText("Assigned Mate")).toHaveLength(5);
+  expect(screen.getAllByLabelText("Run provider")).toHaveLength(5);
+  expect(invoke).not.toHaveBeenCalledWith(channels.setSchedule, expect.anything());
+  expect(invoke).not.toHaveBeenCalledWith(channels.runNow, expect.anything());
+});
+
+it("offers both Team handoff entries for a manual run before enabling the schedule", async () => {
+  open();
+  const templates = within(await screen.findByRole("region", { name: "Playbook templates" }));
+  const handoff = templates.getByRole("button", { name: "Team handoff" });
+  expect(handoff.textContent).toContain("2 schedules");
+  fireEvent.click(handoff);
+  await expectPlaybookName("Team handoff");
+  expect(screen.getAllByLabelText("Assigned Mate")).toHaveLength(2);
+  expect(button("Enable schedule")).toBeTruthy();
+  fireEvent.click(button("Run"));
+  const menu = within(screen.getByRole("menu", { name: "Run from" }));
+  expect(menu.getByRole("menuitem", { name: /^Entry 1 · .*morning handoff/ })).toBeTruthy();
+  expect(menu.getByRole("menuitem", { name: /^Entry 2 · .*evening handoff/ })).toBeTruthy();
   expect(invoke).not.toHaveBeenCalledWith(channels.setSchedule, expect.anything());
   expect(invoke).not.toHaveBeenCalledWith(channels.runNow, expect.anything());
 });

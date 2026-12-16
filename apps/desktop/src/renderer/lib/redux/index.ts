@@ -48,14 +48,15 @@ const appSettingsMigrations = {
     workspaceListGrouping: "project",
   },
   4: migrateMcpAppPinSettings,
-  5: migrateAssistantInfoPanelWidth,
+  5: (state: PersistedState) => migrateAssistantInfoPanelWidth(state, 416),
   6: migrateActiveMode,
+  7: (state: PersistedState) => migrateAssistantInfoPanelWidth(state, 480),
 };
 
 const appSettingsPersistConfig = {
   key: "appSettings",
   storage,
-  version: 6,
+  version: 7,
   migrate: createMigrate(appSettingsMigrations),
   whitelist: [
     "sidebarCollapsed",

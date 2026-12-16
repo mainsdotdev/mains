@@ -26,11 +26,13 @@ public enum TranscriptForkAnchor: Equatable, Sendable {
     /// chunks (or progress updates) still produce only one action per turn.
     public static func targets(in rows: [TranscriptRow], page: HistoryPage?, providerID: String,
                                active: Bool, hasLocalContinuation: Bool, supportsClaudeMessageFork: Bool = false) -> [String: Self] {
-        guard let page else { return [:] }
+        guard let page, providerID != "antigravity", !Provider.isRetired(providerID) else { return [:] }
+        let priorTurns = Set(page.turns.filter { $0.metadata?["priorSession"].bool == true }.map(\.id))
         let claude = providerID == "claude_code" && supportsClaudeMessageFork
         guard providerID == "codex" || claude else {
             guard let row = rowID(in: rows, atLatest: !page.hasNewer, active: active,
                                   hasLocalContinuation: hasLocalContinuation) else { return [:] }
+            if let turn = rows.first(where: { $0.id == row })?.turnID, priorTurns.contains(turn) { return [:] }
             return [row: .latest]
         }
         var completed: [Int: RunTurn] = [:]
@@ -40,6 +42,7 @@ public enum TranscriptForkAnchor: Equatable, Sendable {
         var targets: [String: Self] = [:], seenIDs = Set<String>(), seenTurns = Set<Int>()
         for row in rows.reversed() where row.kind == .response && !row.live && !row.voice {
             guard let source = row.sourceID, let meta = details[source] else { continue }
+            if let id = row.turnID, priorTurns.contains(id) { continue }
             let inherited = meta["forkHistory"].bool
             let turn = row.turnID.flatMap { completed[$0] }
             if claude {

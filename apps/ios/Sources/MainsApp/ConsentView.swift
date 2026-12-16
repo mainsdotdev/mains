@@ -4,6 +4,7 @@ struct ConsentContext: Identifiable {
     let backendID: String
     let providerID: String
     var isDemo = false
+    var isHandoff = false
     var scope: AIDataConsentScope = .messages
     var isVoice: Bool { scope == .microphoneAudio }
     var id: String { backendID + ":" + providerID + ":" + scope.rawValue }
@@ -82,10 +83,11 @@ struct ConsentView: View {
         }
     }
     private var allowTitle: String {
+        if context.isHandoff { return "Allow & Switch" }
         #if MAINS_GPT_LIVE
-        context.isVoice ? "Allow & Start" : "Allow & Send"
+        return context.isVoice ? "Allow & Start" : "Allow & Send"
         #else
-        "Allow & Send"
+        return "Allow & Send"
         #endif
     }
     private var disclosure: String {
@@ -93,6 +95,7 @@ struct ConsentView: View {
         #if MAINS_GPT_LIVE
         if context.isVoice { return "During GPT Live, your microphone audio goes to OpenAI. Mains on your computer supplies the conversation context and runs delegated work." }
         #endif
+        if context.isHandoff { return "Your next message will continue this chat with the new provider. Relevant chat history and task context will be shared when you send." }
         return "Mains on your computer will share the following with this third-party AI service to complete your request."
     }
     var body: some View {
@@ -127,7 +130,7 @@ struct ConsentView: View {
                     .background(Color(.tertiarySystemBackground), in: .rect(cornerRadius: 20))
                     .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(.primary.opacity(0.08)) }
 
-                    Text(context.isDemo ? "This choice applies only to Demo Mode. Mains asks separately before sharing data with a provider on a paired computer." : "\(recipientDetail) Mains sends nothing until you choose \(allowTitle).")
+                    Text(context.isDemo ? "This choice applies only to Demo Mode. Mains asks separately before sharing data with a provider on a paired computer." : "\(recipientDetail) " + (context.isHandoff ? "Switching does not send a message." : "Mains sends nothing until you choose \(allowTitle)."))
                         .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 8)
 
                     VStack(alignment: .leading, spacing: 0) {

@@ -66,10 +66,10 @@ final class MainsUITests: XCTestCase {
         XCTAssertEqual(input.value as? String ?? "", "")
 
         openSidebar(app)
-        chooseSidebarSpace("fixture-claude", in: app)
+        chooseDraftProvider("claude_code", in: app)
         XCTAssertTrue(deck.waitForNonExistence(timeout: 5))
         openSidebar(app)
-        chooseSidebarSpace("fixture-space", in: app)
+        chooseDraftProvider("codex", in: app)
         XCTAssertTrue(deck.waitForExistence(timeout: 5))
 
         openSidebar(app)
@@ -96,7 +96,7 @@ final class MainsUITests: XCTestCase {
         let deck = app.buttons["homeCardsExpand"]
         XCTAssertTrue(deck.waitForExistence(timeout: 15))
         openSidebar(app)
-        chooseSidebarSpace("fixture-claude", in: app)
+        chooseDraftProvider("claude_code", in: app)
         XCTAssertTrue(deck.waitForExistence(timeout: 5))
         deck.tap()
         XCTAssertTrue(app.staticTexts["Follow up on the launch thread"].waitForExistence(timeout: 5))
@@ -244,11 +244,16 @@ final class MainsUITests: XCTestCase {
         XCTAssertEqual(input.value as? String ?? "", "")
 
         openCardDraft()
+        app.buttons["chooseModel"].tap()
+        XCTAssertTrue(app.buttons["closeEffortOverlay"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["handoffHeader"].exists)
+        app.buttons["closeEffortOverlay"].tap()
+        close.tap()
         openSidebar(app)
-        chooseSidebarSpace("fixture-claude", in: app)
+        chooseDraftProvider("claude_code", in: app)
         XCTAssertTrue(deck.waitForNonExistence(timeout: 5))
         openSidebar(app)
-        chooseSidebarSpace("fixture-space", in: app)
+        chooseDraftProvider("codex", in: app)
         XCTAssertTrue(deck.waitForExistence(timeout: 5))
         XCTAssertTrue(input.exists)
         XCTAssertEqual(input.value as? String ?? "", "")
@@ -689,6 +694,7 @@ final class MainsUITests: XCTestCase {
         attachScreenshot(app, name: "Sidebar alignment")
         XCTAssertEqual(logo.frame.midY, sidebarButton.midY, accuracy: 1)
         XCTAssertEqual(mode.frame.midY, sidebarButton.midY, accuracy: 1)
+        XCTAssertEqual(mode.frame.minX - logo.frame.maxX, 8, accuracy: 1)
         if !isInline {
             XCTAssertEqual(logo.frame.midX, sidebarButton.midX, accuracy: 1)
             XCTAssertEqual(close.frame.midY, sidebarButton.midY, accuracy: 1)
@@ -1051,7 +1057,7 @@ final class MainsUITests: XCTestCase {
         let app = makeApplication()
         app.launchArguments += ["-appearancePreference", "dark"]
         _ = pairFixture(app, code: "ios-test-home")
-        chooseSidebarSpace("fixture-claude", in: app)
+        chooseDraftProvider("claude_code", in: app)
         openSidebar(app)
         await chooseSidebarMode("work", in: app)
         app.buttons["conversation-fixture-work"].tap()
@@ -1163,8 +1169,8 @@ final class MainsUITests: XCTestCase {
         let welcome = app.staticTexts["homeWelcomeTitle"]
         assertHomeWelcome(in: app)
         attachScreenshot(app, name: "Single-line Chat welcome title")
-        let inputPosition = app.coordinate(withNormalizedOffset: .zero).withOffset(
-            CGVector(dx: input.frame.maxX - app.frame.minX - 8, dy: input.frame.midY - app.frame.minY))
+        let trailingMargin = app.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: app.frame.width - 8, dy: input.frame.midY - app.frame.minY))
         let restingInputBottom = input.frame.maxY
         let draft = "Keep this draft behind the sidebar"
         input.tap()
@@ -1183,13 +1189,14 @@ final class MainsUITests: XCTestCase {
         XCTAssertGreaterThan(search.frame.minY, keyboardTop)
         let project = app.buttons["collection-fixture-kitchen"]
         XCTAssertEqual(project.label, "Kitchen Notes, expanded")
+        XCTAssertEqual(project.frame.midX, close.frame.midX, accuracy: 1)
         project.tap()
         XCTAssertEqual(project.label, "Kitchen Notes, collapsed")
         project.tap()
         XCTAssertEqual(project.label, "Kitchen Notes, expanded")
         attachScreenshot(app, name: "Compact sidebar over Home")
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
-        inputPosition.tap()
+        trailingMargin.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
         assertKeyboardStaysDismissed(keyboard)
         XCTAssertEqual(input.frame.maxY, restingInputBottom, accuracy: 2)
@@ -1209,9 +1216,14 @@ final class MainsUITests: XCTestCase {
         XCTAssertEqual(input.frame.maxY, restingInputBottom, accuracy: 2)
         XCTAssertEqual(input.value as? String, draft)
         openSidebar(app)
-        chooseSidebarSpace("fixture-code", in: app)
+        app.buttons["sidebarMode-developer"].tap()
+        app.buttons["sidebarNewChat"].tap()
         openSidebar(app)
         XCTAssertTrue(app.buttons["workspace-fixture-workspace"].waitForExistence(timeout: 5))
+        let viewMenu = app.buttons["codeSidebarView"]
+        XCTAssertTrue(viewMenu.waitForExistence(timeout: 5))
+        XCTAssertEqual(viewMenu.frame.midX, close.frame.midX, accuracy: 1)
+        XCTAssertLessThanOrEqual(app.buttons["sidebarMode-chat"].frame.maxX, close.frame.minX)
         attachScreenshot(app, name: "Compact sidebar Workspaces")
         forgetFixture(app)
     }
@@ -1221,7 +1233,8 @@ final class MainsUITests: XCTestCase {
         let app = makeApplication()
         _ = pairFixture(app, code: "ios-test-workspace")
         attachScreenshot(app, name: "Mate icon in the sidebar")
-        chooseSidebarSpace("fixture-code", in: app)
+        app.buttons["sidebarMode-developer"].tap()
+        app.buttons["sidebarNewChat"].tap()
         openSidebar(app)
         app.buttons["workspace-fixture-workspace"].tap()
         let conversation = app.buttons["conversation-workspace-first"]
@@ -2224,6 +2237,9 @@ final class MainsUITests: XCTestCase {
         XCTAssertTrue(name.exists)
         let routine = app.staticTexts["Morning release check"]
         XCTAssertTrue(routine.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Monthly review"].exists)
+        XCTAssertTrue(app.staticTexts["Webhook only"].exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Every 2 months'")).firstMatch.exists)
         app.buttons["mateInfoTab-Details"].tap()
         XCTAssertFalse(routine.exists)
         routines.tap()
@@ -3827,6 +3843,41 @@ final class MainsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["startDemo"].waitForExistence(timeout: 5))
     }
 
+    func testProjectSidebarScrollsFromRowsAndTheClosingEdge() {
+        continueAfterFailure = false
+        let app = makeApplication()
+        prepareUnpaired(app)
+        app.buttons["startDemo"].tap()
+        openSidebar(app)
+        let close = app.buttons["closeSidebar"]
+        let menu = app.buttons["codeSidebarView"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
+        app.buttons["Chats by project"].tap()
+        let home = app.buttons["openHome"]
+        let section = app.buttons["codeGroup-section-demo-release"]
+        XCTAssertTrue(section.waitForExistence(timeout: 5))
+        section.tap()
+        let top = home.frame.midY
+        for x in [0.5, 0.91, 0.97] {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.56))
+            let end = start.withOffset(CGVector(dx: -12, dy: -200))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+            XCTAssertTrue(close.exists)
+            XCTAssertTrue(!home.exists || home.frame.midY < top - 100, "Vertical drag at \(x) did not move the list")
+            end.press(forDuration: 0.05, thenDragTo: start, withVelocity: .slow, thenHoldForDuration: 0.2)
+            XCTAssertTrue(home.waitForExistence(timeout: 3))
+            XCTAssertEqual(home.frame.midY, top, accuracy: 35)
+        }
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.56))
+        edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: -260, dy: 5)))
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        openSidebar(app)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.56)).tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["openSidebar"].waitForExistence(timeout: 5))
+    }
+
     func testDemoSidebarPinsAndChatOptionsShareTheSameState() async {
         continueAfterFailure = false
         let app = makeApplication()
@@ -4118,6 +4169,40 @@ final class MainsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["startDemo"].waitForExistence(timeout: 5))
     }
 
+    func testProviderSwitchKeepsTheChatAndDraft() throws {
+        continueAfterFailure = false
+        let app = makeApplication()
+        app.launchArguments += ["-native-demo-enabled-v1", "YES"]
+        app.launch()
+        if app.buttons["closeSidebar"].exists { app.buttons["closeSidebar"].tap() }
+        XCTAssertTrue(app.buttons["demoSuggestedPrompt"].waitForExistence(timeout: 10))
+        openSidebar(app)
+        let workspace = app.buttons["workspace-3c36c0e0-17cf-441d-8658-917b3050d098"]
+        XCTAssertTrue(workspace.waitForExistence(timeout: 5)); workspace.tap()
+        let conversation = app.buttons["conversation-demo-native-tour"]
+        XCTAssertTrue(conversation.waitForExistence(timeout: 10)); conversation.tap()
+        let input = app.textViews["messageInput"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        input.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        input.typeText("Keep this reply")
+        app.buttons["chooseModel"].coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).tap()
+        let provider = app.buttons["handoffHeader"]
+        XCTAssertTrue(provider.waitForExistence(timeout: 5))
+        XCTAssertEqual(provider.value as? String, "Codex")
+        provider.tap()
+        let claude = app.buttons["handoff-claude_code"]
+        XCTAssertTrue(claude.waitForExistence(timeout: 5)); claude.tap()
+        let allow = app.buttons["allowDataSharing"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 5))
+        XCTAssertEqual(allow.label, "Continue Demo")
+        allow.tap()
+        let switched = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Claude Code"), object: provider)
+        XCTAssertEqual(XCTWaiter.wait(for: [switched], timeout: 10), .completed)
+        app.buttons["closeEffortOverlay"].tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        XCTAssertEqual(input.value as? String, "Keep this reply")
+        XCTAssertTrue(app.buttons["conversationOptions"].waitForExistence(timeout: 5))
+    }
     func testDemoCodexOffersUltrafast() {
         continueAfterFailure = false
         let app = makeApplication()
@@ -4925,7 +5010,7 @@ final class MainsUITests: XCTestCase {
         continueAfterFailure = false
         let app = makeApplication()
         _ = pairFixture(app, code: "ios-test-home")
-        chooseSidebarSpace("fixture-claude", in: app)
+        chooseDraftProvider("claude_code", in: app)
         let input = app.textViews["homeMessageInput"]
         input.tap(); input.typeText("Keep this draft through repeated opening")
         let keyboard = app.keyboards.firstMatch
@@ -5010,7 +5095,7 @@ final class MainsUITests: XCTestCase {
         continueAfterFailure = false
         let app = makeApplication()
         _ = pairFixture(app, code: "ios-test-home")
-        chooseSidebarSpace("fixture-claude", in: app)
+        chooseDraftProvider("claude_code", in: app)
         XCTAssertTrue(app.buttons["closeSidebar"].waitForNonExistence(timeout: 5))
         let draft = app.textViews["homeMessageInput"]
         XCTAssertTrue(draft.waitForExistence(timeout: 5))
@@ -5328,7 +5413,8 @@ final class MainsUITests: XCTestCase {
         continueAfterFailure = false
         let app = makeApplication()
         _ = pairFixture(app, code: "ios-test-workspace")
-        chooseSidebarSpace("fixture-code", in: app)
+        app.buttons["sidebarMode-developer"].tap()
+        app.buttons["sidebarNewChat"].tap()
         let composer = app.descendants(matching: .any)["messageComposer"].firstMatch
         if app.buttons["closeSidebar"].exists { app.buttons["closeSidebar"].tap() }
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
@@ -5346,7 +5432,9 @@ final class MainsUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["inlinePageTitle"].exists)
         XCTAssertTrue(app.staticTexts["main"].exists)
         XCTAssertTrue(app.buttons["conversation-workspace-first"].exists)
-        XCTAssertTrue(app.buttons["conversation-workspace-second"].exists)
+        let handoff = app.buttons["conversation-workspace-second"]
+        XCTAssertTrue(handoff.exists)
+        XCTAssertTrue(handoff.label.contains("Claude Code, Antigravity, Codex"), handoff.label)
         XCTAssertTrue(app.buttons["conversation-workspace-third"].exists)
         XCTAssertFalse(app.staticTexts["Conversations"].exists)
         attachScreenshot(app, name: "Native workspace – conversation list")
@@ -5750,19 +5838,17 @@ final class MainsUITests: XCTestCase {
         forgetFixture(app)
     }
 
-    func testSidebarNewChatOpensTheActiveOrChosenProvider() {
+    func testSidebarNewChatUsesTheComposerForProviderSelection() {
         continueAfterFailure = false
         let app = makeApplication()
         app.launchArguments += ["-appearancePreference", "dark"]
         let conversation = pairFixture(app, code: "ios-test-home")
         let newChat = app.buttons["sidebarNewChat"]
-        let codex = app.buttons["space-fixture-space"]
-        let claude = app.buttons["space-fixture-claude"]
         let search = app.buttons["sidebarSearch"]
         let settings = app.buttons["openSettings"]
-        let close = app.buttons["closeSidebar"]
 
-        XCTAssertTrue(newChat.isHittable && codex.isSelected)
+        XCTAssertTrue(newChat.isHittable)
+        XCTAssertFalse(app.buttons["space-fixture-space"].exists)
         attachScreenshot(app, name: "Sidebar new chat and utilities")
         conversation.tap()
         XCTAssertTrue(app.textViews["messageInput"].waitForExistence(timeout: 5))
@@ -5776,27 +5862,10 @@ final class MainsUITests: XCTestCase {
         assertHomeWelcome(in: app)
 
         openSidebar(app)
-        let codexFrame = codex.frame
-        let searchFrame = search.frame
-        let settingsFrame = settings.frame
-        codex.tap()
-        XCTAssertTrue(newChat.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(claude.isHittable)
-        XCTAssertEqual(codex.frame, codexFrame)
-        XCTAssertEqual(search.frame, searchFrame)
-        XCTAssertEqual(settings.frame, settingsFrame)
-        attachScreenshot(app, name: "Sidebar expanded providers")
-        codex.tap()
-        XCTAssertTrue(claude.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(newChat.isHittable)
-        XCTAssertEqual(codex.frame, codexFrame)
-        codex.tap()
-        XCTAssertTrue(claude.waitForExistence(timeout: 5))
-        claude.tap()
-        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        chooseDraftProvider("claude_code", in: app)
         assertHomeWelcome(in: app)
         openSidebar(app)
-        XCTAssertTrue(claude.isSelected && newChat.isHittable)
+        XCTAssertTrue(newChat.isHittable && search.isHittable && settings.isHittable)
 
         search.tap()
         XCTAssertTrue(app.textFields["globalSearchInput"].waitForExistence(timeout: 5))
@@ -5811,7 +5880,8 @@ final class MainsUITests: XCTestCase {
         _ = pairFixture(app, code: "ios-test-home")
         XCTAssertTrue(app.staticTexts["Projects"].exists)
         attachScreenshot(app, name: "Native sidebar – projects")
-        chooseSidebarSpace("fixture-claude", in: app)
+        app.buttons["sidebarMode-developer"].tap()
+        chooseDraftProvider("claude_code", in: app)
         XCTAssertTrue(app.textViews["homeMessageInput"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["modeSwitcher"].exists)
         XCTAssertFalse(app.buttons["startConversation"].exists)
@@ -5928,12 +5998,12 @@ final class MainsUITests: XCTestCase {
         attachScreenshot(app, name: "Native home – saved configuration")
         openSidebar(app)
         XCTAssertTrue(app.buttons["sidebarMode-developer"].isSelected)
-        chooseSidebarSpace("fixture-cursor", in: app)
+        chooseDraftProvider("cursor", in: app)
         openSidebar(app)
         XCTAssertTrue(app.buttons["sidebarMode-developer"].isSelected)
-        XCTAssertFalse(app.buttons["sidebarMode-work"].exists)
-        XCTAssertFalse(app.buttons["sidebarMode-chat"].exists)
-        chooseSidebarSpace("fixture-claude", in: app)
+        XCTAssertTrue(app.buttons["sidebarMode-work"].exists)
+        XCTAssertTrue(app.buttons["sidebarMode-chat"].exists)
+        chooseDraftProvider("claude_code", in: app)
         openSidebar(app)
         app.buttons["Search"].tap()
         let search = app.textFields["globalSearchInput"]
@@ -6267,23 +6337,27 @@ final class MainsUITests: XCTestCase {
         confirmation.buttons["Forget"].tap()
     }
 
-    private func chooseSidebarSpace(_ id: String, in app: XCUIApplication) {
-        let button = app.buttons["space-" + id]
-        if button.exists && button.isSelected {
-            app.buttons["closeSidebar"].tap()
-            return
-        }
-        if !button.exists {
-            let selected = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND selected == true", "space-")).firstMatch
-            XCTAssertTrue(selected.waitForExistence(timeout: 5)); selected.tap()
-        }
-        XCTAssertTrue(button.waitForExistence(timeout: 5))
-        let strip = app.scrollViews["sidebarProviderStrip"]
-        for _ in 0..<8 {
-            if button.isHittable { break }
-            strip.swipeLeft()
-        }
-        XCTAssertTrue(button.isHittable); button.tap()
+    private func chooseDraftProvider(_ provider: String, in app: XCUIApplication) {
+        let newChat = app.buttons["sidebarNewChat"]
+        XCTAssertTrue(newChat.waitForExistence(timeout: 5))
+        newChat.tap()
+        let input = app.textViews["homeMessageInput"]
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap()
+        let model = app.buttons["chooseModel"]
+        XCTAssertTrue(model.waitForExistence(timeout: 5))
+        model.tap()
+        let header = app.buttons["handoffHeader"]
+        XCTAssertTrue(header.waitForExistence(timeout: 5))
+        header.tap()
+        let destination = app.buttons["draftProvider-" + provider]
+        XCTAssertTrue(destination.waitForExistence(timeout: 5))
+        destination.tap()
+        XCTAssertTrue(destination.waitForNonExistence(timeout: 5))
+        let close = app.buttons["closeEffortOverlay"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
     }
 
     private func chooseSidebarMode(_ mode: String, in app: XCUIApplication) async {

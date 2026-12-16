@@ -23,7 +23,6 @@ struct AppShell: View {
     @ObserveHotReload private var hotReload
     #endif
     private enum ActivityWatch { case hidden, events, polling }
-    private enum DrawerCoordinateSpace: Hashable { case shell }
     private struct TargetChat {
         let route: AppRoute
         let runID: String
@@ -40,7 +39,6 @@ struct AppShell: View {
     @State private var promptHandoff = PromptHandoff()
     @State private var drawerOpen = false
     @State private var drag: CGFloat = 0
-    @GestureState private var closingDragActive = false
     @State private var drawerViewport = DrawerViewport()
     @State private var drawerSnapshot: UIView?
     @State private var drawerTransition = 0
@@ -66,8 +64,7 @@ struct AppShell: View {
                 let pinned = canPin && !wideSidebarHidden
                 let sidebar = SidebarPanePlan.make(width: geometry.size.width, regular: regular, pinned: pinned,
                                                    open: drawerOpen, drag: drag)
-                let width = sidebar.sidebarWidth
-                let sidebarLayoutWidth = sidebar.isInline ? width : geometry.size.width
+                let closeEdge = sidebar.sidebarWidth - (supportsInline ? 24 : 64)
                 let progress = sidebar.overlayProgress
                 let shellOrigin = geometry.frame(in: .global).origin
                 let updateSidebarControlLayout: (CGRect) -> Void = { frame in
@@ -211,22 +208,19 @@ struct AppShell: View {
                         if sidebar.blocksContent {
                             Color.clear.contentShape(.rect)
                                 .onTapGesture(perform: closeDrawer)
-                                .simultaneousGesture(drawerClosingGesture(width: width, edge: width))
                                 .accessibilityHidden(true)
                                 .zIndex(1)
                         }
                         SidebarView(session: session, collapsed: $collapsedCollections, isVisible: sidebarVisible,
                                     showsContent: isHome || sidebar.isInline || sidebar.blocksContent || progress > 0,
-                                    menuWidth: width, layoutWidth: sidebarLayoutWidth, overlayProgress: sidebar.isInline ? nil : progress,
-                                    headerTopInset: headerTopInset, leadingInset: leadingInset,
+                                    layoutWidth: sidebar.sidebarWidth, overlayProgress: supportsInline ? nil : progress,
+                                    headerTopInset: headerTopInset, leadingInset: leadingInset, closeDrawer: closeDrawer,
                                     openConversation: { open(.conversation($0)) }, openWorkspace: { open(.workspace($0)) },
                                     openProject: { open(.project($0)) },
                                     startConversation: startSidebarConversation, search: showSearch, settings: showSettings,
                                     openHome: goHome, openWorkInbox: { open(.workInbox) }, openAtlas: { open(.atlas) }, openMates: { open(.mates) })
                             .background(sidebar.isInline ? Color(.systemBackground) : .clear)
                             .opacity(sidebar.isInline ? 1 : progress)
-                            .simultaneousGesture(drawerClosingGesture(width: width, edge: width - 24),
-                                                 isEnabled: sidebar.isInline && drawerOpen && !pinned && !searchMounted)
                             .zIndex(2)
                         if sidebar.blocksContent {
                             closeSidebarControl
@@ -238,6 +232,10 @@ struct AppShell: View {
                                 .zIndex(3)
                         }
                     }
+                    .gesture(DrawerClosingPan(enabled: drawerOpen && !pinned && !searchMounted,
+                                              edge: closeEdge...sidebar.sidebarWidth,
+                                              update: { drag = $0 },
+                                              finish: { settleDrawer(open: $0 > -sidebar.dragDistance / 2) }))
                     .allowsHitTesting(sidebarVisible)
                     .ignoresSafeArea(.keyboard, edges: .bottom)
                     .accessibilityElement(children: .contain)
@@ -252,7 +250,7 @@ struct AppShell: View {
                             if !supportsInline && drag == 0 && translation > 0 { captureDrawerPreview() }
                             drag = translation
                         } finish: { projected in
-                            settleDrawer(open: projected > width / 2)
+                            settleDrawer(open: projected > sidebar.dragDistance / 2)
                         }
                             .frame(width: 24)
                             .padding(.top, headerTopInset + AppNavigationStyle.inlineToolbarHeight)
@@ -269,14 +267,6 @@ struct AppShell: View {
                 }
                 .onChange(of: sidebar.isInline, initial: true) { _, value in inlineSidebarVisible = value }
                 .onChange(of: geometry.size.width) { _, _ in drawerSnapshot = nil }
-                .onChange(of: closingDragActive) { _, active in
-                    guard !active, drag != 0 else { return }
-                    DispatchQueue.main.async {
-                        // An ended drag settles in onEnded. Reset only an interrupted close here.
-                        guard !closingDragActive, drawerOpen, drag < 0 else { return }
-                        settleDrawer(open: drawerOpen)
-                    }
-                }
             }
             // Search has its own keyboard. When the drawer dismisses the main keyboard,
             // let the main pane follow the system animation from its current bounds.
@@ -289,7 +279,6 @@ struct AppShell: View {
                     .zIndex(2)
             }
         }
-        .coordinateSpace(.named(DrawerCoordinateSpace.shell))
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
                 ForkDeliveryNotice(session: session, open: { open(.conversation($0)) })
@@ -437,9 +426,16 @@ struct AppShell: View {
         if let spaceID { session.selectSpace(spaceID) }
         open(.conversation(id))
     }
-    private func startSidebarConversation(in spaceID: String) {
-        if session.selectedSpaceID != spaceID { session.selectSpace(spaceID) }
-        goHome()
+    private func startSidebarConversation() {
+        guard let mode = session.selectedSpace?.mode else { return }
+        do {
+            try session.beginNewChat(mode: mode)
+            if let id = session.selectedSpaceID, var target = session.homeTargets[id], mode != "developer" {
+                target.collectionID = nil
+                session.selectTarget(target, spaceID: id)
+            }
+            goHome()
+        } catch { session.actionError = error.localizedDescription }
     }
     private func showSettings() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -487,7 +483,13 @@ struct AppShell: View {
         if case .conversation(let id, _) = route {
             if session.viewingRunID != id { leaveCurrentConversation() }
         } else { leaveCurrentConversation() }
+        if case .project = route, let mode = session.selectedSpace?.mode, mode != "developer" {
+            do { try session.beginNewChat(mode: mode) }
+            catch { session.actionError = error.localizedDescription }
+        }
         if case .workspace(let id) = route {
+            do { try session.beginNewChat(mode: "developer") }
+            catch { session.actionError = error.localizedDescription }
             if let space = session.selectedSpace, space.mode == "developer",
                session.workspaces.contains(where: { $0.id == id && $0.isReplica != true }) {
                 var target = session.homeTargets[space.id] ?? HomeTarget()
@@ -538,20 +540,68 @@ struct AppShell: View {
     private func leaveCurrentConversation() {
         if let runID = session.viewingRunID { session.leaveConversation(runID) }
     }
-    private func drawerClosingGesture(width: CGFloat, edge: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 10, coordinateSpace: .named(DrawerCoordinateSpace.shell))
-            .updating($closingDragActive) { _, active, _ in active = true }
-            .onChanged { value in
-                guard value.startLocation.x >= edge,
-                      drag < 0 || abs(value.translation.width) > abs(value.translation.height) else { return }
-                drag = min(0, value.translation.width)
-            }
-            .onEnded { value in
-                guard value.startLocation.x >= edge,
-                      drag < 0 || abs(value.translation.width) > abs(value.translation.height) else { return }
-                let projected = width + value.predictedEndTranslation.width
-                settleDrawer(open: projected > width / 2)
-            }
+}
+
+/// Reject touches outside the edge and vertical pans before recognition so the
+/// sidebar's scroll view can start scrolling anywhere, including over buttons.
+private struct DrawerClosingPan: UIGestureRecognizerRepresentable {
+    let enabled: Bool
+    let edge: ClosedRange<CGFloat>
+    let update: (CGFloat) -> Void
+    let finish: (CGFloat) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+        Coordinator(edge: edge, converter: converter)
+    }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        pan.isEnabled = enabled
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ pan: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.edge = edge
+        if pan.isEnabled != enabled { pan.isEnabled = enabled }
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        let window = pan.view?.window
+        let x = pan.translation(in: window).x
+        switch pan.state {
+        case .began, .changed: update(min(0, x))
+        case .ended: finish(x + pan.velocity(in: window).x * 0.18)
+        case .cancelled: if enabled { finish(0) }
+        default: break
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var edge: ClosedRange<CGFloat>
+        let converter: CoordinateSpaceConverter
+        init(edge: ClosedRange<CGFloat>, converter: CoordinateSpaceConverter) {
+            self.edge = edge
+            self.converter = converter
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            edge.contains(converter.convert(globalPoint: touch.location(in: touch.window)).x)
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let delta = pan.translation(in: pan.view?.window)
+            let direction = delta == .zero ? pan.velocity(in: pan.view?.window) : delta
+            return -direction.x > abs(direction.y)
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            guard let scroll = other.view as? UIScrollView else { return false }
+            return other === scroll.panGestureRecognizer
+        }
     }
 }
 

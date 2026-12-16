@@ -115,7 +115,8 @@ struct ConversationTranscript: View {
     private var page: HistoryPage? { session.viewingRunID == runID ? session.transcript.page : nil }
     private var display: Transcript.Display {
         guard session.viewingRunID == runID else { return .empty }
-        return session.transcript.display(pending: pending, runID: runID, forMate: isMate, providerID: providerID)
+        return session.transcript.display(pending: pending, runID: runID, forMate: isMate, providerID: providerID,
+                                          previousProviderIDs: run?.previousProviderIds, runActive: run?.status == "running")
     }
     private var pending: PendingMessage? { session.pendingMessage?.runID == runID ? session.pendingMessage : nil }
     private var run: Conversation? { session.conversations.first { $0.id == runID } }
@@ -158,7 +159,7 @@ struct ConversationTranscript: View {
         let centersEmptyState = showsEmptyState && page?.hasOlder != true && page?.hasNewer != true && page?.activity == nil
         let sections = display.sections
         let liveSectionID = run?.isActive == true && !session.transcript.isHistorical ? sections.last?.id : nil
-        let forkTargets = isMate || run?.isReadOnly == true || !session.supportsIdleFork ? [:] : TranscriptForkAnchor.targets(
+        let forkTargets = isMate || run?.isReadOnly == true || run?.forkUnavailable == true || !session.supportsIdleFork ? [:] : TranscriptForkAnchor.targets(
             in: rows, page: page, providerID: providerID, active: run?.isActive == true,
             hasLocalContinuation: pending != nil && pending?.isSteering != true,
             supportsClaudeMessageFork: session.supportsClaudeMessageFork)
@@ -342,8 +343,9 @@ struct ConversationTranscript: View {
                 ChatActivity(title: "Reply continues on your computer", symbol: "sparkle")
             } else if !session.transcript.isHistorical, run?.status == "queued" {
                 AgentActivityView(activity: AgentActivity(thinking: "Queued"), artwork: activityArtwork, queued: true)
-            } else if !session.transcript.isHistorical, session.viewingRunID == runID, let activity = session.transcript.activity,
-                      !toolIsVisible(activity.toolID) {
+            } else if !session.transcript.isHistorical, session.viewingRunID == runID,
+                      isMate || !session.transcript.hasPendingCompaction,
+                      let activity = session.transcript.activity, !toolIsVisible(activity.toolID) {
                 AgentActivityView(activity: activity, artwork: activityArtwork)
             }
         } else if run?.status == "canceled" {

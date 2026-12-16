@@ -434,6 +434,9 @@ underlying tooling.
   expired requests cannot return from stale responses. Offline/error views label
   last-known work, hide decisions and disable Stop. The inbox never changes the
   selected transcript or persists decision evidence. Demo uses the same reader.
+  Activity, the sidebar, and workspace and project chat lists show each provider's
+  logo once, in last-use order, with the current provider in front. VoiceOver
+  reads the provider names in that order.
 - The unpaired home keeps its sidebar and shows a centered QR scanning control.
   Tapping it opens a dismissible scanner with manual link entry available.
   Review the detected computer and confirm pairing in the sheet. The app shows
@@ -527,21 +530,35 @@ underlying tooling.
   as their rows appear. The complete text stays out of the cache and main transcript.
   **Try subagents** replays working/completed Security
   and Tests agents; **Explore Mains** includes their prepared completed reports.
-- A sidebar with provider/space discs, Code workspaces and branch
-  information, and Work/Chat project groups and recent conversations.
-- The sidebar header places the filled Mains vector logo beside Code / Work / Chat.
-  Only the selected mode has a text label, with icon-only controls in narrow
-  layouts and accessibility text sizes. The fixed-height footer holds the selected
-  provider, Search and Settings. Tapping the selected provider reveals the other
-  spaces to its right in a bounded horizontal scroller; Search becomes an icon
-  below its 110-point, text-scaled label threshold, while Settings stays at the edge.
-  Provider selection, Search and Settings close the strip. Controls retain 44-point
-  hit targets and respect Reduce Motion and Reduce Transparency.
-- Code / Work / Chat selection is saved on this iPhone for each paired backend
-  and Space. The computer's Space mode supplies the initial default. New chats
-  carry the selected mode. Opening an existing chat uses its saved mode, and
-  returning to Home restores the iPhone's selection. Unsupported experiences
-  are hidden for code-only providers.
+- The sidebar lists Code workspaces and branches or Work/Chat projects and
+  recent conversations. The header shows the available modes beside the Mains
+  logo. The fixed footer holds **New**, Search and Settings.
+- In Code, open **Sidebar view** beside **Workspaces** or **Projects** to switch
+  between **Workspaces** (the default) and **Chats by project**. The phone remembers
+  the view and collapsed groups for each pairing. Pinned chats appear first,
+  followed by the computer's custom sections and projects. Long-press a chat to
+  pin or unpin it. Unpinning restores its original section or project. Manage
+  custom sections on the computer.
+  Each project combines its checkouts, worktrees and matching Bridge replicas,
+  with five rows initially. Tap **Show more** for older chats. Tap the compose
+  icon to open a local workspace, or long-press the project to choose a checkout.
+  Computers with `mobileCodeSidebar` provide section names and independent pages
+  of chat metadata. Older versions group available chats by project.
+- **New** recalls the provider, model and effort of the last accepted send
+  on this iPhone for the paired computer. Browsing a conversation or picking a
+  model without sending leaves that preference intact. Goal and Plan start off.
+  An enabled Code-only provider leaves Work/Chat on a compatible active profile.
+  If a provider was disabled, the most recent compatible send takes precedence.
+- The iPhone remembers the mode per computer and Space. **Model & effort** opens
+  the provider picker from its leading logo. A new draft keeps the selected mode,
+  destination, text and attachments when switching providers. Provider-specific
+  context is cleared and an existing destination draft is protected.
+- In eligible conversations, the same picker offers the computer's available
+  handoff targets. A switch keeps the conversation ID. Prompts use the provider
+  recorded on their turn. A compact **Handoff** divider shows the two logos and
+  recorded model names when space permits. Older computers may omit the previous
+  providers or supply only a prior-session flag. In that case the phone uses a
+  single known previous provider and skips ambiguous handoff dividers.
 - Home and conversation headers share a centered capsule showing the computer
   name and connection state while disconnected or syncing. It opens Settings and
   hides once live; conversation headers then restore their title. Connection changes
@@ -648,6 +665,11 @@ underlying tooling.
   attachment budget; file imports retain their data. The composer shows fixed
   104-point square image previews in one horizontal strip and documents separately.
 - Text continuation, stop, cumulative live replies and durable stream acknowledgement.
+- A foreground Codex compaction shows **Compacting context…** during the operation.
+  When it finishes, the same row becomes a dashed **Context compacted** divider
+  between activity groups. It stays visible when details are collapsed. A stopped
+  turn or a later prompt leaves an unfinished operation marked as interrupted.
+  Mate chats and subagent activity omit this divider.
 - Completed answers expose Copy beside Fork, using the desktop's sideways fork
   glyph. Copy works offline, takes the loaded turn's raw Markdown (including folded
   assistant prose), and acknowledges with a checkmark for two seconds. Tool output
@@ -946,6 +968,9 @@ files, update them in Xcode or regenerate with `npm run project:generate`
 directly from desktop's current `iconRegistry` into the asset catalogue with
 `node scripts/sync-icons.mjs`. This includes new names, strokes and masks;
 full-viewport SVG wrappers are flattened for native template rendering.
+The colour Antigravity/Gemini mark uses SVG blur filters that CoreSVG skips.
+The same script uses desktop's headless Electron to render transparent PNGs
+at 1×, 2× and 3× for that mark.
 Mate robot thumbnails and the motion player are shared with desktop.
 From `apps/desktop`, run `node scripts/generate-mate-thumbnails.cjs` after
 changing a robot preset, mesh or shader. This updates the bundled preview,

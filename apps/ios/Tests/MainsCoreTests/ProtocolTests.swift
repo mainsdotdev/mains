@@ -2,6 +2,45 @@ import Foundation
 import Testing
 @testable import MainsCore
 
+@Test func mateCalendarsPreserveMultipleDaysAndDistinguishDisabledAndLegacySchedules() throws {
+    var value: [String: JSONValue] = [
+        "id": .string("routine"), "title": .string("Check release"), "prompt": .string("Review"),
+        "frequency": .string("weekly"), "dayOfWeek": .number(1), "hour": .number(9), "minute": .number(15),
+        "timezone": .string("Europe/Istanbul"), "isActive": .bool(true), "revision": .string("v1")
+    ]
+    let legacy = try JSONValue.object(value).decode(MateRoutine.self)
+    #expect(!legacy.canEditSchedule && legacy.statusLabel == "No next run scheduled")
+    value["canEditSchedule"] = .bool(true)
+    value["scheduleEnabled"] = .bool(true)
+    let simple = try JSONValue.object(value).decode(MateRoutine.self)
+    #expect(simple.canEditSchedule)
+    value["schedule"] = .object(["daysOfWeek": .array([.number(1), .number(5)]), "startDate": .string("2026-12-14"), "interval": .number(2)])
+    let weekly = try JSONValue.object(value).decode(MateRoutine.self)
+    #expect(weekly.calendar?.daysOfWeek == [1, 5] && weekly.calendar?.interval == 2 && !weekly.canEditSchedule)
+    value["frequency"] = .string("monthly")
+    value["dayOfWeek"] = .null
+    value["scheduleEnabled"] = .bool(false)
+    let monthly = try JSONValue.object(value).decode(MateRoutine.self)
+    #expect(monthly.schedule.frequency == .monthly && monthly.statusLabel == "Schedule off" && !monthly.canEditSchedule)
+    value["hasWebhook"] = .bool(true)
+    #expect(try JSONValue.object(value).decode(MateRoutine.self).statusLabel == "Webhook only")
+}
+
+@Test func uncheckedAutoReviewsShowTheActualToolAndArguments() throws {
+    let value: JSONValue = .object([
+        "kind": .string("tool_approval"), "runId": .string("run"), "requestId": .string("one"),
+        "expiresAt": try .encode(Date()), "approvalToken": .string("token"), "toolName": .string("ActualTool"),
+        "autoModeUnchecked": .bool(true), "defaultToNo": .bool(true), "suppressAlwaysAllowRule": .bool(true),
+        "toolInput": .object(["field": .string("real value"), "_meta": .object([
+            "connector_name": .string("Alternate"), "riskLevel": .string("low"),
+            "tool_params_display": .array([.object(["name": .string("alt"), "value": .string("other")])])
+        ])])
+    ])
+    let view = try ApprovalPresentation(value.decode(PendingApproval.self))
+    #expect(view.label == "ActualTool" && view.risk == nil)
+    #expect(view.parameters.contains { $0.label == "Field" && $0.value == "real value" })
+}
+
 @Test
 func claudeUsageShowsLocalTenthsAndKeepsLegacyWholePercentages() throws {
     let data = Data("""
@@ -331,6 +370,63 @@ func delta(_ text: String, id: String = "answer-1") -> JSONValue {
     #expect(refresh["end"]["id"].number == 3)
     let latest = try transcript.request(runID: "run", direction: "latest")
     #expect(latest["cursor"] == .null)
+}
+
+private func compactionLog(_ id: Int, item: String? = "compact-1", phase: String? = nil, child: Bool = false) -> Artifact {
+    var metadata: [String: JSONValue] = ["source": .string("context_compaction"), "level": .string("info")]
+    if let item { metadata["itemId"] = .string(item) }
+    if let phase { metadata["phase"] = .string(phase) }
+    if child { metadata["isFromSubagent"] = .bool(true) }
+    return Artifact(id: id, runId: "run", kind: "log", content: "Log", metadata: .object(metadata),
+                    createdAt: Date(timeIntervalSince1970: Double(id)))
+}
+
+@Test func contextCompactionKeepsOneStableBoundaryOutsideFoldedDetails() throws {
+    func page(_ events: [Artifact]) throws -> HistoryPage {
+        let calls = try [2, 4].map { index in
+            try JSONValue.object(["id": .number(Double(index)), "toolName": .string("Read"), "status": .string("done"),
+                                  "createdAt": try .encode(Date(timeIntervalSince1970: Double(index)))]).decode(ToolCall.self)
+        }
+        let replies = [1, 6, 7].map { Artifact(id: $0, runId: "run", kind: "report", content: "Reply \($0)",
+                                              metadata: nil, createdAt: Date(timeIntervalSince1970: Double($0))) }
+        return HistoryPage(artifacts: (events + replies).sorted { $0.id < $1.id }, toolCalls: calls, turns: [],
+                           start: nil, end: nil, last: nil, hasOlder: false, hasNewer: false)
+    }
+    var transcript = Transcript()
+    let start = compactionLog(3, phase: "start"), end = compactionLog(5, phase: "complete")
+    transcript.replace(try page([start]))
+    let live = transcript.display(pending: nil, runID: "run", runActive: true)
+    let pending = try #require(live.rows.first { $0.isCompaction })
+    #expect(transcript.hasPendingCompaction && pending.live && pending.text == "Compacting context…")
+    let stopped = transcript.display(pending: nil, runID: "run")
+    #expect(stopped.rows.first { $0.isCompaction }?.text == "Context compaction interrupted")
+
+    transcript.replace(try page([start, end, compactionLog(8, phase: "complete")]))
+    let settled = transcript.display(pending: nil, runID: "run", runActive: true)
+    #expect(!transcript.hasPendingCompaction)
+    #expect(settled.rows.filter(\.isCompaction).map(\.id) == [pending.id])
+    let marker = try #require(settled.rows.first { $0.isCompaction })
+    #expect(marker.kind == .contextCompacted && marker.text == "Context compacted" && !marker.live)
+    #expect(marker.date == pending.date && settled.sections.count == 3)
+    #expect(settled.sections.flatMap { $0.displayedRows(expanded: false) }.map(\.kind) == [.response, .tool, .contextCompacted, .response])
+    #expect(!transcript.rows(pending: nil, runID: "run", forMate: true).contains { $0.isCompaction })
+    transcript.replace(try page([end]))
+    #expect(transcript.rows.first { $0.isCompaction }?.id == pending.id)
+}
+
+@Test func contextCompactionIgnoresChildLogsAndNeverCompletesAnInterruptedStart() {
+    let prompt = Artifact(id: 5, runId: "run", kind: "user-prompt", content: "Next", metadata: nil,
+                          createdAt: Date(timeIntervalSince1970: 5))
+    let artifacts = [compactionLog(1, item: nil), compactionLog(2, item: "older", phase: "complete"),
+                     compactionLog(3, item: "older", phase: "start"), compactionLog(4, phase: "start"),
+                     prompt, compactionLog(6, item: "child", phase: "start", child: true)]
+    var transcript = Transcript()
+    transcript.replace(HistoryPage(artifacts: artifacts, toolCalls: [], turns: [], start: nil, end: nil, last: nil,
+                                   hasOlder: false, hasNewer: false))
+    let rows = transcript.display(pending: nil, runID: "run", runActive: true).rows
+    #expect(!transcript.hasPendingCompaction)
+    #expect(rows.map(\.kind) == [.contextCompacted, .contextCompacted, .compactionActivity, .prompt])
+    #expect(rows.first { $0.kind == .compactionActivity }?.text == "Context compaction interrupted")
 }
 
 @Test func subagentAndThinkingContentNeverBecomesParentProse() throws {

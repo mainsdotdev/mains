@@ -46,6 +46,7 @@ struct ConversationView: View {
     @State private var initializedHistoryEntry: HistoryEntry?
     private var historyEntry: HistoryEntry { HistoryEntry(runID: runID, cursor: initialCursor) }
     @State private var consent: ConsentContext?
+    @State private var consentTarget: ConversationTarget?
     @State private var consentQueuesMessage = false
     @State private var consentResumesQueue = false
     @State private var consentFork: TranscriptForkAnchor?
@@ -171,7 +172,7 @@ struct ConversationView: View {
     private var uncertain: Bool { session.pendingMessage?.status == .uncertain }
     private var showsConnectionPill: Bool { session.pairing != nil && !session.isConnected }
     private var usesQueue: Bool {
-        run?.supportsSteering == true && (run?.isActive == true || !queue.messages.isEmpty || queue.editingID != nil)
+        queue.editingID != nil || (run?.supportsSteering == true && (run?.isActive == true || !queue.messages.isEmpty))
     }
     private var sendLabel: String {
         if queue.editingID != nil { return "Save queued message" }
@@ -385,9 +386,13 @@ struct ConversationView: View {
             ConsentView(context: context) {
                 guard owner == session.ownership else { return }
                 session.grantConsent(providerID: context.providerID, backendID: context.backendID)
-                if let consentFork { Task { await fork(consentFork) } }
+                guard let consentTarget, consentTarget == run?.target else {
+                    session.actionError = "The provider or Space changed. Review the conversation before continuing."
+                    return
+                }
+                if let consentFork { Task { await fork(consentFork, target: consentTarget) } }
                 else if consentResumesQueue { Task { await session.resumeMessageQueue(runID) } }
-                else { Task { await send(queued: consentQueuesMessage) } }
+                else { Task { await send(queued: consentQueuesMessage, target: consentTarget) } }
             }
         }
         .sheet(item: $content) { reference in
@@ -703,7 +708,7 @@ struct ConversationView: View {
                 if !focusedVoice {
                     RemoteConversationQueueView(queues: session.viewingRunID == runID ? session.remoteQueues : [])
                 }
-                if !focusedVoice, run?.supportsSteering == true, run?.isReplica != true {
+                if !focusedVoice, !queue.messages.isEmpty {
                     ConversationQueueView(session: session, queue: queue, canSteer: run?.canSteer == true && session.pendingPlanDecision?.runID != runID, resume: prepareQueueResume)
                 }
                 if uncertain, let pending = session.pendingMessage,
@@ -787,8 +792,9 @@ struct ConversationView: View {
         #endif
         if !session.hasConsent(providerID: run.providerId) {
             consentQueuesMessage = queued; consentResumesQueue = false; consentFork = nil
+            consentTarget = run.target
             consent = ConsentContext(backendID: backendID, providerID: run.providerId, isDemo: session.isDemo)
-        } else { Task { await send(queued: queued, origin: origin) } }
+        } else { Task { await send(queued: queued, target: run.target, origin: origin) } }
     }
 
     #if MAINS_GPT_LIVE
@@ -819,12 +825,17 @@ struct ConversationView: View {
         guard !archivedMate, let run, let backendID = session.pairing?.descriptor.backendId, owner == session.ownership else { return }
         if !session.hasConsent(providerID: run.providerId) {
             consentResumesQueue = true; consentFork = nil
+            consentTarget = run.target
             consent = ConsentContext(backendID: backendID, providerID: run.providerId, isDemo: session.isDemo)
         } else { Task { await session.resumeMessageQueue(runID) } }
     }
 
-    private func send(queued: Bool, origin: CGRect? = nil) async {
+    private func send(queued: Bool, target: ConversationTarget, origin: CGRect? = nil) async {
         guard !archivedMate, owner == session.ownership else { return }
+        guard run?.target == target else {
+            draft.showFailure("The provider or Space changed. Review your message before sending again.")
+            return
+        }
         if queued {
             do { try session.submitQueuedDraft(runID); acceptedCount += 1 }
             catch { draft.showFailure(error.localizedDescription) }
@@ -845,6 +856,9 @@ struct ConversationView: View {
             } else { scroll.viewport.follow() }
             session.setHistoryFollowing(true)
             guard owner == session.ownership else { throw MainsError.changedBackend }
+            guard run?.target == target else {
+                throw MainsError.server("The provider or Space changed. Review your message before sending again.")
+            }
             _ = try await session.send(submission.text, runID: runID, attachments: submission.attachments,
                                        contextSkills: submission.contextSkills, contextScope: submission.contextScope) { pending in
                 guard session.viewingRunID == runID, !mainPaneCovered else { return }
@@ -872,13 +886,17 @@ struct ConversationView: View {
               let backendID = session.pairing?.descriptor.backendId else { return }
         if !session.hasConsent(providerID: run.providerId) {
             consentFork = anchor; consentResumesQueue = false
+            consentTarget = run.target
             consent = ConsentContext(backendID: backendID, providerID: run.providerId, isDemo: session.isDemo)
-        } else { Task { await fork(anchor) } }
+        } else { Task { await fork(anchor, target: run.target) } }
     }
 
-    private func fork(_ anchor: TranscriptForkAnchor) async {
+    private func fork(_ anchor: TranscriptForkAnchor, target: ConversationTarget) async {
         guard !archivedMate, owner == session.ownership, session.viewingRunID == runID else { return }
         do {
+            guard run?.target == target else {
+                throw MainsError.server("The provider or Space changed. Select a reply from the new session.")
+            }
             let id = try await session.forkConversation(runID, from: anchor)
             guard owner == session.ownership, session.viewingRunID == runID else { return }
             onFork(id)

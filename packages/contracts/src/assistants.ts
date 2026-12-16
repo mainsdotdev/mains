@@ -1,6 +1,7 @@
 import type { ModeId } from "./modes";
 import type { PrRefInput, PrRevision } from "./pull-requests";
 import type { ConversationSettings } from "./run-settings";
+import type { PulseFrequency, RoutineSchedule } from "./routine-schedule";
 import type { ApprovalKind } from "./runs";
 
 export const ASSISTANT_AVATAR_COLORS = ["coral", "amber", "lime", "mint", "cyan", "blue", "violet", "rose"] as const;
@@ -466,7 +467,7 @@ export interface MobileMateTasks {
 export interface MobileMateSchedule {
     title: string;
     prompt: string;
-    frequency: "hourly" | "daily" | "weekdays" | "weekly";
+    frequency: PulseFrequency;
     dayOfWeek: number | null;
     hour: number;
     minute: number;
@@ -475,6 +476,11 @@ export interface MobileMateSchedule {
 
 /** List responses carry a prompt preview. A selected id returns the complete schedule. */
 export interface MobileMateRoutine extends MobileMateSchedule {
+    /** Only requested by clients advertising support for the full calendar response. */
+    schedule?: RoutineSchedule | null;
+    scheduleEnabled?: boolean;
+    hasWebhook?: boolean;
+    canEditSchedule?: boolean;
     id: string;
     workspaceId: string | null;
     isActive: boolean;

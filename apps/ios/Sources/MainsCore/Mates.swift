@@ -337,7 +337,7 @@ public struct MateTasks: Decodable, Sendable {
 
 public struct MateRoutineSchedule: Codable, Equatable, Sendable {
     public enum Frequency: String, Codable, CaseIterable, Identifiable, Sendable {
-        case hourly, daily, weekdays, weekly
+        case hourly, daily, weekdays, weekly, monthly
         public var id: Self { self }
     }
 
@@ -361,8 +361,23 @@ public struct MateRoutine: Decodable, Identifiable, Sendable {
     public let lastError: String?
     public let revision: String
     public let schedule: MateRoutineSchedule
+    public struct CalendarRule: Decodable, Sendable {
+        public let startDate: String
+        public let interval: Int
+        public let daysOfWeek: [Int]
+    }
+    public let calendar: CalendarRule?
+    public let scheduleEnabled: Bool?
+    public let hasWebhook: Bool
+    public let canEditSchedule: Bool
 
-    private enum CodingKeys: String, CodingKey { case id, workspaceId, isActive, nextRunAt, lastRunId, lastAssignmentStatus, lastError, revision }
+    public var statusLabel: String {
+        if !isActive { return "Paused" }
+        if scheduleEnabled == false { return hasWebhook ? "Webhook only" : "Schedule off" }
+        return nextRunAt == nil ? "No next run scheduled" : "Scheduled"
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, workspaceId, isActive, nextRunAt, lastRunId, lastAssignmentStatus, lastError, revision, schedule, scheduleEnabled, hasWebhook, canEditSchedule }
 
     public init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -375,6 +390,11 @@ public struct MateRoutine: Decodable, Identifiable, Sendable {
         lastError = try fields.decodeIfPresent(String.self, forKey: .lastError)
         revision = try fields.decode(String.self, forKey: .revision)
         schedule = try MateRoutineSchedule(from: decoder)
+        calendar = try fields.decodeIfPresent(CalendarRule.self, forKey: .schedule)
+        scheduleEnabled = try fields.decodeIfPresent(Bool.self, forKey: .scheduleEnabled)
+        hasWebhook = try fields.decodeIfPresent(Bool.self, forKey: .hasWebhook) ?? false
+        let editable = try fields.decodeIfPresent(Bool.self, forKey: .canEditSchedule)
+        canEditSchedule = editable == true && calendar == nil && scheduleEnabled == true && schedule.frequency != .monthly
     }
 }
 

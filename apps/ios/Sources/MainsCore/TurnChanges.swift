@@ -45,7 +45,7 @@ public enum TurnChangeFooters {
         for section in sections {
             for row in section.rows {
                 lastAt = max(lastAt, row.date)
-                guard row.kind != .prompt else { continue }
+                guard !row.isSectionBoundary else { continue }
                 if let id = row.turnID {
                     if turnIDs.contains(id) { lastRows[id] = section.id }
                 } else {

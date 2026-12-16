@@ -114,6 +114,13 @@ private struct WorkInboxRow: View {
     let open: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private var run: Conversation { item.run }
+    private var providerIDs: [String] {
+        if run.previousProviderIds == nil,
+           let detail = session.conversations.first(where: { $0.id == run.id && $0.target == run.target }) {
+            return detail.providerIDs
+        }
+        return run.providerIDs
+    }
     private var showsStop: Bool { live && run.isActive && !run.isReadOnly }
     private var status: String {
         if kind == .waiting { return item.requestCount == 1 ? (item.hasQuestion ? "Answer needed" : "Approval needed") : "\(item.requestCount) requests waiting" }
@@ -162,13 +169,12 @@ private struct WorkInboxRow: View {
             }
         }
         .buttonStyle(.plain).accessibilityIdentifier("inboxRun-\(run.id)")
-        .accessibilityLabel([run.displayTitle, Provider.name(run.providerId), projectName, status, compactRelativeAge(run.updatedAt, now: now), run.isReplica == true ? "Read-only · another computer" : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([run.displayTitle, providerIDs.map(Provider.name).joined(separator: ", "), projectName, status, compactRelativeAge(run.updatedAt, now: now), run.isReplica == true ? "Read-only · another computer" : nil].compactMap { $0 }.joined(separator: ", "))
         .accessibilityHint(kind == .waiting ? "Open conversation to review and answer" : "Open conversation")
     }
 
     private var rowLabel: some View {
-        let provider = Provider.name(run.providerId)
-        return HStack(spacing: 10) {
+        HStack(spacing: 10) {
             GroupedListRowIcon(symbol: symbol).foregroundStyle(tint)
             VStack(alignment: .leading, spacing: 3) {
                 Text(run.displayTitle).foregroundStyle(.primary)
@@ -180,12 +186,12 @@ private struct WorkInboxRow: View {
                 }
                 .font(.footnote).foregroundStyle(.secondary)
                 if dynamicTypeSize.isAccessibilitySize {
-                    Text(provider).font(.footnote).foregroundStyle(.secondary)
+                    ProviderMarks(ids: providerIDs, size: 19)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if !dynamicTypeSize.isAccessibilitySize {
-                Text(provider).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                ProviderMarks(ids: providerIDs, size: 19)
             }
             if !showsStop {
                 GroupedListRowIcon(symbol: "chevron.right").foregroundStyle(.primary)

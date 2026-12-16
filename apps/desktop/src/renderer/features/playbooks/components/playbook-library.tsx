@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { isPlaybookTask, type PlaybookSummary } from "@mains/contracts/playbooks";
 import { PageShell } from "@/components/layout/page-shell";
 import { Alert, Button, Heading3, HorizontalFadeScroller, Input, LibraryLayoutToggle, Modal, ModalHeader, Muted } from "@/components/ui";
-import { Chat, Condition, Document, DocumentSparkle, Fork, Plan, Plus, Search, Sun, Webhook } from "@/components/ui/icons";
+import { Calendar, Chart, Chat, Clipboard, Condition, Document, DocumentSparkle, Fork, Github, Plan, Plus, Search, Sun, Webhook } from "@/components/ui/icons";
 import { Rocket, Telescope } from "@/components/ui/icons/space";
 import { useGetPlaybooksQuery } from "@/lib/redux/api/playbooksApi";
 import { usePlaybookLibraryActions } from "../hooks/use-playbook-library-actions";
@@ -23,6 +23,10 @@ const templateIcons = {
   parallel: { Icon: Fork, color: "text-[var(--viz-cat-1)]" },
   condition: { Icon: Condition, color: "text-violet-500" },
   webhook: { Icon: Webhook, color: "text-[var(--viz-cat-3)]" },
+  chart: { Icon: Chart, color: "text-[var(--viz-cat-1)]" },
+  github: { Icon: Github, color: "text-primary-800 dark:text-primary-200" },
+  calendar: { Icon: Calendar, color: "text-[var(--viz-cat-2)]" },
+  clipboard: { Icon: Clipboard, color: "text-[var(--viz-cat-3)]" },
 };
 
 function TemplateCard({ template, busy, loading, onStart }: {
@@ -31,8 +35,9 @@ function TemplateCard({ template, busy, loading, onStart }: {
   const input = useRef<HTMLInputElement>(null);
   const { Icon, color } = templateIcons[template.icon];
   const tasks = template.steps.filter(isPlaybookTask);
+  const schedules = template.steps.filter(step => step.kind === "entry" && step.timing).length;
   const meta = [
-    template.steps.some(step => step.kind === "entry" && step.timing) && "Scheduled",
+    schedules > 1 ? `${schedules} schedules` : schedules === 1 && "Scheduled",
     template.steps.some(step => step.kind === "entry" && step.webhook) && "Webhook",
     template.steps.some(step => step.kind === "parallel") && "Parallel",
     template.steps.some(step => step.kind === "condition" && step.mode === "ai") && "Agent Condition",
@@ -53,8 +58,8 @@ function TemplateCard({ template, busy, loading, onStart }: {
       className="flex flex-col items-start gap-1 rounded-3xl bg-(--glass-fill-surface) p-4 text-left enabled:hover:bg-primary-200/70 dark:enabled:hover:bg-primary/10"
     >
       <span className="mb-1.5 flex w-full items-center justify-between gap-2">
-        <Icon aria-hidden className={`size-5 ${color}`} />
-        <span className="text-xs text-primary-600 dark:text-primary-400">{meta}</span>
+        <Icon aria-hidden className={`size-5 shrink-0 ${color}`} />
+        <span className="text-right text-xs text-balance text-primary-600 dark:text-primary-400">{meta}</span>
       </span>
       <span className="text-s font-medium">{template.title}</span>
       <span className="text-xs leading-4 text-primary-600 dark:text-primary-400">{template.description}</span>
