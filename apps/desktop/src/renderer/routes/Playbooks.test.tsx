@@ -683,6 +683,89 @@ it("places, formats and persists canvas notes without changing the published ste
   expect(invoke).not.toHaveBeenCalledWith(channels.setSchedule, expect.anything());
 });
 
+it("draws with independent brushes, cancels unfinished strokes and saves drawings separately from steps", async () => {
+  const draft = newPlaybook(playbookTemplates()[0]);
+  book = { ...createBook(draft), scheduledRevision: 1, nextRunAt: 123456 };
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const canvas = await screen.findByRole("region", { name: "Playbook canvas" });
+  fireEvent.keyDown(canvas, { key: "p" });
+  expect(button("Draw").getAttribute("aria-pressed")).toBe("true");
+  expect(button("Select").getAttribute("aria-pressed")).toBe("false");
+  const stroke = (cancel = false) => {
+    const layer = canvas.querySelector<HTMLElement>(".playbook-drawing-layer")!;
+    layer.setPointerCapture = vi.fn();
+    fireEvent.pointerDown(layer, { pointerId: 1, clientX: 50, clientY: 90, button: 0 });
+    fireEvent.pointerMove(layer, { pointerId: 1, clientX: 110, clientY: 135 });
+    fireEvent.pointerUp(layer, { pointerId: 2, clientX: 220, clientY: 220 });
+    if (cancel) fireEvent.pointerCancel(layer, { pointerId: 1 });
+    fireEvent.pointerUp(layer, { pointerId: 1, clientX: 150, clientY: 90 });
+  };
+  stroke(true);
+  expect(canvas.querySelector(".react-flow__node-drawing")).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(button("blue ink"));
+  fireEvent.click(button("thick stroke"));
+  stroke();
+  fireEvent.click(button("Highlighter"));
+  expect(button("yellow ink").getAttribute("aria-pressed")).toBe("true");
+  stroke();
+  fireEvent.click(button("Pen"));
+  expect(button("thick stroke").getAttribute("aria-pressed")).toBe("true");
+  expect(button("blue ink").getAttribute("aria-pressed")).toBe("true");
+  fireEvent.keyDown(canvas, { key: "Escape" });
+  expect(screen.queryByRole("toolbar", { name: "Drawing tools" })).toBeNull();
+  expect(canvas.querySelectorAll(".react-flow__node-drawing [data-handlepos]")).toHaveLength(0);
+  expect(screen.queryByRole("button", { name: "Update schedule" })).toBeNull();
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(book.steps).toEqual(draft.steps);
+  expect(book.annotations).toMatchObject([
+    { kind: "drawing", brush: "pen", size: "thick", color: "blue" },
+    { kind: "drawing", brush: "highlighter", size: "medium", color: "yellow" },
+  ]);
+  const pen = book.annotations?.[0];
+  if (pen?.kind !== "drawing") throw new Error("Expected a drawing");
+  expect(pen.points).toHaveLength(3);
+  const [start, middle, end] = pen.points;
+  expect(start[1]).toBe(end[1]);
+  expect(middle[1]).toBeGreaterThan(start[1]);
+  expect((middle[0] - start[0]) / (end[0] - start[0])).toBeCloseTo(0.6, 2);
+  fireEvent.click(tab(draft.title));
+  const drawing = await screen.findByRole("group", { name: "Pen drawing" });
+  fireEvent.click(drawing);
+  fireEvent.click(button("Delete drawing"));
+  await waitFor(() => expect(book.annotations).toHaveLength(1));
+  expect(book.annotations?.[0]).toMatchObject({ brush: "highlighter" });
+});
+
+it("erases a crossed stroke between pointer samples and leaves other annotations alone", async ({ onTestFinished }) => {
+  const draft = newPlaybook(playbookTemplates()[0]);
+  const stroke = { kind: "drawing", brush: "pen", color: "default", size: "thin", x: 18, y: 0, width: 12, height: 42 } as const;
+  book = createBook({ ...draft, annotations: [
+    { ...stroke, id: "crossed", points: [[2, 2], [2, 40]] },
+    { ...stroke, id: "untouched", x: 100, points: [[2, 2], [2, 40]] },
+    { id: "note", kind: "sticky", color: "yellow", text: "Reminder", size: "medium", bold: false, strike: false,
+      x: 0, y: 0, width: 180, height: 180 },
+  ] });
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const canvas = await screen.findByRole("region", { name: "Playbook canvas" });
+  fireEvent.click(button("Draw"));
+  fireEvent.click(button("Eraser"));
+  const layer = canvas.querySelector<HTMLElement>(".playbook-drawing-layer")!;
+  layer.setPointerCapture = vi.fn();
+  const original = document.elementsFromPoint;
+  document.elementsFromPoint = x => Math.abs(x - 20) < 3 ? [layer, canvas.querySelector('[data-drawing-id="crossed"]')!] : [layer];
+  onTestFinished(() => {
+    if (original) document.elementsFromPoint = original;
+    else Reflect.deleteProperty(document, "elementsFromPoint");
+  });
+  fireEvent.pointerDown(layer, { pointerId: 1, button: 0, clientX: 0, clientY: 10 });
+  fireEvent.pointerMove(layer, { pointerId: 1, clientX: 40, clientY: 10 });
+  fireEvent.pointerUp(layer, { pointerId: 1, clientX: 40, clientY: 10 });
+  await waitFor(() => expect(book.annotations?.map(item => item.id)).toEqual(["untouched", "note"]));
+  expect(book.steps).toEqual(draft.steps);
+});
+
 it("cancels annotation placement and keeps annotations independent of the step toolbar", async () => {
   open(PLAYBOOKS_PATH + "/" + book.id);
   const canvas = await screen.findByRole("region", { name: "Playbook canvas" });

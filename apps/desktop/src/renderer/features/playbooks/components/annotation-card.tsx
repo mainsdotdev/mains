@@ -1,12 +1,12 @@
 import { useLayoutEffect, useRef, useState, type Ref } from "react";
 import { NodeResizer, NodeToolbar, Position, useViewportStore, type Node, type NodeProps } from "@xyflow/react";
 import { PLAYBOOK_ANNOTATION_LENGTH, playbookAnnotationBounds, playbookAnnotationColors, playbookAnnotationSizes,
-  type PlaybookAnnotation } from "@mains/contracts/playbooks";
+  type PlaybookNote } from "@mains/contracts/playbooks";
 import { Button, DropdownMenu, DropdownMenuItem, Textarea } from "@/components/ui";
 import { ArrowUp, Trash } from "@/components/ui/icons";
 import { annotationTools } from "../lib/annotations";
 
-type Kind = PlaybookAnnotation["kind"];
+type Kind = PlaybookNote["kind"];
 
 export function AnnotationPreview({ kind, ref }: { kind: Kind; ref: Ref<HTMLDivElement> }) {
   const zoom = useViewportStore(state => state.transform[2]);
@@ -20,11 +20,11 @@ export function AnnotationPreview({ kind, ref }: { kind: Kind; ref: Ref<HTMLDivE
 }
 
 type AnnotationData = {
-  item: PlaybookAnnotation;
+  item: PlaybookNote;
   editable: boolean;
   editing: boolean;
   onEdit(edit: boolean): void;
-  onChange(item: PlaybookAnnotation): void;
+  onChange(item: PlaybookNote): void;
   onRemove(): void;
 };
 

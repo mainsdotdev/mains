@@ -458,6 +458,12 @@ attempts and delivery receipts together.
 
 Text (T) and Sticky Note (N) place annotations at the next canvas click.
 Double-click to edit. Select an annotation to format, move, resize or delete it.
+Draw (P) opens the pen, highlighter and eraser above the editing toolbar.
+Pen and highlighter retain their own color and width while the canvas is open.
+Each completed stroke stores local points and optional pen pressure. Select
+the stroke to move or delete it, or sweep the eraser over whole strokes.
+Escape cancels an unfinished stroke and returns to Select. Prompt stays in
+the All steps (+) menu.
 Migration 0062 stores these items in the draft's `annotations` column. Draft copies
 receive fresh annotation IDs. Annotations have no ports, do not count toward the
 step limit and never enter Mate inputs, published versions or run history.

@@ -62,6 +62,8 @@ export type PlaybookStep = PlaybookAction & {
 
 export const PLAYBOOK_MAX_ANNOTATIONS = 100;
 export const PLAYBOOK_ANNOTATION_LENGTH = 6000;
+export const PLAYBOOK_MAX_STROKE_POINTS = 2048;
+export const playbookStrokeSizes = ["thin", "medium", "thick"] as const;
 export const playbookAnnotationColors = ["default", "yellow", "orange", "pink", "blue", "green"] as const;
 export const playbookAnnotationSizes = ["small", "medium", "large", "title"] as const;
 export const playbookAnnotationBounds = {
@@ -70,20 +72,33 @@ export const playbookAnnotationBounds = {
   maxWidth: 1600, maxHeight: 1600,
 };
 
-/** Visual notes belong to the draft canvas only. They have no ports or execution semantics. */
-export interface PlaybookAnnotation {
+interface AnnotationBase {
   id: string;
-  kind: "text" | "sticky";
   x: number;
   y: number;
   width: number;
   height: number;
-  text: string;
   color: (typeof playbookAnnotationColors)[number];
+}
+
+export interface PlaybookNote extends AnnotationBase {
+  kind: "text" | "sticky";
+  text: string;
   size: (typeof playbookAnnotationSizes)[number];
   bold: boolean;
   strike: boolean;
 }
+
+export interface PlaybookDrawing extends AnnotationBase {
+  kind: "drawing";
+  brush: "pen" | "highlighter";
+  size: (typeof playbookStrokeSizes)[number];
+  /** Coordinates relative to the drawing origin, optionally including stylus pressure. */
+  points: ([number, number] | [number, number, number])[];
+}
+
+/** Annotations belong to the draft canvas only. They have no ports or execution semantics. */
+export type PlaybookAnnotation = PlaybookNote | PlaybookDrawing;
 
 export interface PlaybookDraft {
   title: string;

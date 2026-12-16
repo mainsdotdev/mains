@@ -1,5 +1,6 @@
 import { checkPlaybookLinks, ruleOperators, PLAYBOOK_FILE_LIMIT, PLAYBOOK_MAX_STEPS, type PlaybookDraft, type PlaybookIdentity,
   PLAYBOOK_MAX_ANNOTATIONS, PLAYBOOK_ANNOTATION_LENGTH, playbookAnnotationBounds, playbookAnnotationColors, playbookAnnotationSizes, type PlaybookAnnotation,
+  PLAYBOOK_MAX_STROKE_POINTS, playbookStrokeSizes, type PlaybookDrawing,
   type PlaybookStep, type PlaybookTiming, type PlaybookWebhook, type StartPlaybook } from "@mains/contracts/playbooks";
 import { validateRecurrence } from "../pulse";
 
@@ -154,8 +155,35 @@ export function webhookTarget(input: PlaybookWebhook): PlaybookWebhook {
   return { playbookId: identifier(value.playbookId), entryId: identifier(value.entryId) };
 }
 
+const annotationFields = ["id", "kind", "x", "y", "width", "height", "color", "size"];
+
+function drawing(input: unknown): PlaybookDrawing {
+  const value = fields(input, [...annotationFields, "brush", "points"]);
+  const width = integer(value.width, 100_000, 1);
+  const height = integer(value.height, 100_000, 1);
+  if (!Array.isArray(value.points) || !value.points.length || value.points.length > PLAYBOOK_MAX_STROKE_POINTS) {
+    throw new Error("Invalid drawing length");
+  }
+  const points = Array.from(value.points, (point): PlaybookDrawing["points"][number] => {
+    if (!Array.isArray(point) || (point.length !== 2 && point.length !== 3)) throw new Error("Invalid drawing point");
+    const [x, y, pressure] = point;
+    if (!Number.isFinite(x) || x < 0 || x > width || !Number.isFinite(y) || y < 0 || y > height) {
+      throw new Error("Drawing point outside its bounds");
+    }
+    if (point.length === 2) return [x, y];
+    if (!Number.isFinite(pressure) || pressure < 0 || pressure > 1) throw new Error("Invalid pen pressure");
+    return [x, y, pressure];
+  });
+  return {
+    id: identifier(value.id), kind: "drawing", x: coordinate(value.x), y: coordinate(value.y), width, height, points,
+    brush: option(value.brush, ["pen", "highlighter"] as const),
+    color: option(value.color, playbookAnnotationColors), size: option(value.size, playbookStrokeSizes),
+  };
+}
+
 function annotation(input: unknown): PlaybookAnnotation {
-  const value = fields(input, ["id", "kind", "x", "y", "width", "height", "text", "color", "size", "bold", "strike"]);
+  if (input && typeof input === "object" && "kind" in input && input.kind === "drawing") return drawing(input);
+  const value = fields(input, [...annotationFields, "text", "bold", "strike"]);
   const kind = option(value.kind, ["text", "sticky"] as const);
   const { minWidth, minHeight } = playbookAnnotationBounds[kind];
   return {

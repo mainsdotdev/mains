@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHANNELS } from "@mains/contracts/channels";
 import { sealPulseWebhook } from "@mains/contracts/pulse-webhook-crypto";
 import { PULSE_WEBHOOK_TTL_MS, type PulseWebhookDelivery } from "@mains/contracts/pulse-webhooks";
-import { link, type PlaybookAction, type PlaybookDraft, type PlaybookChange, type PlaybookIdentity, playbookPath } from "@mains/contracts/playbooks";
+import { link, PLAYBOOK_MAX_STROKE_POINTS, type PlaybookAction, type PlaybookDraft, type PlaybookDrawing, type PlaybookChange, type PlaybookIdentity, playbookPath } from "@mains/contracts/playbooks";
 import { createAccount, createProvider, createRun, createSpace, createWorkspace } from "../../../test/factories";
 import { createTestDb } from "../../../test/setup-db";
 import { installTestBackendRuntime } from "../../../test/backend-runtime";
@@ -246,12 +246,16 @@ describe("Playbook editing and admission", () => {
     const text = { id: "title", kind: "text", text: "Internal canvas title", x: -50, y: 32, width: 220, height: 48,
       color: "default", size: "medium", bold: true, strike: false } as const;
     const note = { ...text, id: "note", kind: "sticky", color: "yellow", text: "Private reminder", height: 220 } as const;
-    const book = books.create({ ...flow, annotations: [text, note] });
-    expect(books.getById(book.id)?.annotations).toEqual([text, note]);
+    const ink: PlaybookDrawing = { id: "private-stroke", kind: "drawing", brush: "pen", size: "medium", color: "orange",
+      x: -70, y: 16, width: 45, height: 90, points: [[5.8, 43, 0.5], [35, 84, 0.8]] };
+    const book = books.create({ ...flow, annotations: [text, note, ink] });
+    expect(books.getById(book.id)?.annotations).toEqual([text, note, ink]);
     expect(book.stepCount).toBe(3);
     const live = books.setSchedule({ ...key(book), enabled: true });
     expect(rows("playbooks")[0]).toHaveProperty("scheduled", expect.not.stringContaining(note.text));
-    const changed = books.update({ ...key(live), ...flow, annotations: [{ ...note, x: 72 }] });
+    expect(rows("playbooks")[0]).toHaveProperty("scheduled", expect.not.stringContaining(ink.id));
+    const changed = books.update({ ...key(live), ...flow, annotations: [{ ...note, x: 72 }, { ...ink, x: 120, brush: "highlighter" }] });
+    expect(books.getById(book.id)?.annotations?.[1]).toEqual({ ...ink, x: 120, brush: "highlighter" });
     expect(changed.hasUnpublishedChanges).toBe(false);
     expect(changed.scheduledRevision).toBe(live.scheduledRevision);
     const saved = books.update({ ...key(changed), ...flow });
@@ -260,7 +264,18 @@ describe("Playbook editing and admission", () => {
     await books.tick();
     expect(run(id).snapshot).not.toHaveProperty("annotations");
     expect(assignedText(id)).not.toContain(note.text);
+    expect(assignedText(id)).not.toContain(ink.id);
     expect(books.update({ ...key(saved), ...flow, annotations: [] }).annotations).toEqual([]);
+  });
+  it("bounds drawing data and rejects invalid geometry or executable fields", () => {
+    const item: PlaybookDrawing = { id: "stroke", kind: "drawing", brush: "highlighter", x: 0, y: 0, width: 66, height: 24,
+      color: "yellow", size: "thick", points: [[1, 2]] };
+    for (const invalid of [{ points: [] }, { points: [[0, 1, 1.2]] }, { points: [[0, NaN]] },
+      { points: [[67, 1]] }, { points: [[0, 1, 0, 1]] }, { points: [null] },
+      { points: Array.from({ length: PLAYBOOK_MAX_STROKE_POINTS + 1 }, () => [0, 0]) },
+      { brush: "eraser" }, { color: "url()" }, { size: "unknown" }, { links: [] }, { text: "prompt" }]) {
+      expect(() => books.create({ ...draft(prompt), annotations: [{ ...item, ...invalid } as PlaybookDrawing] })).toThrow();
+    }
   });
   it("validates annotations separately and prevents them from serving as connection targets", () => {
     const item = { id: "a", kind: "text", text: "Hello", x: 0, y: 0, width: 160, height: 64,

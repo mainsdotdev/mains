@@ -1,12 +1,13 @@
 import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { useReactFlow, useViewport } from "@xyflow/react";
-import { isMateInput, PLAYBOOK_MAX_ANNOTATIONS, PLAYBOOK_MAX_STEPS, type PlaybookAnnotation, type PlaybookStep } from "@mains/contracts/playbooks";
+import { isMateInput, PLAYBOOK_MAX_ANNOTATIONS, PLAYBOOK_MAX_STEPS, playbookAnnotationColors, playbookStrokeSizes, type PlaybookAnnotation, type PlaybookStep } from "@mains/contracts/playbooks";
 import { Button, DropdownMenu, DropdownMenuItem } from "@/components/ui";
 import { BrowserCursor, Hand, Layers, Maximize, Minus, Plus } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 import { maxZoom, minZoom } from "../hooks/use-playbook-viewport";
 import { stepKinds, stepNames, type NewStepKind } from "../lib/steps";
 import type { FileSelection } from "../lib/files";
+import type { DrawingTools } from "../lib/drawing";
 import { FileInput } from "./file-card";
 import { StepIcon } from "./step-icon";
 import { ToolArtwork } from "./tool-artwork";
@@ -96,6 +97,41 @@ interface ToolsProps {
   onFiles(selection: FileSelection): void;
 }
 
+const brushes = [
+  { tool: "pen", label: "Pen" },
+  { tool: "highlighter", label: "Highlighter" },
+  { tool: "eraser", label: "Eraser" },
+] as const;
+
+export function DrawingPalette({ tools, onChange, full }: { tools: DrawingTools; onChange(tools: DrawingTools): void; full: boolean }) {
+  const { tool } = tools;
+  return <div role="toolbar" aria-label="Drawing tools" onKeyDown={navigateTools}
+    className="playbook-tools playbook-drawing-tools">
+    {brushes.map(brush => <Button key={brush.tool} tooltip={brush.label} aria-label={brush.label}
+      className="playbook-brush" aria-pressed={tool === brush.tool} onClick={() => onChange({ ...tools, tool: brush.tool })}>
+      <ToolArtwork kind={brush.tool} />
+    </Button>)}
+    <span aria-hidden className="playbook-tool-divider" />
+    {full || tool === "eraser" ? <span role="status" className="px-2 text-xs text-primary-600 dark:text-primary-300">
+      {tool === "eraser" ? "Drag to erase whole strokes" : "Remove a note or drawing to add more."}
+    </span> : <>
+      {playbookStrokeSizes.map(size => <Button key={size} tooltip={size + " stroke"} aria-label={size + " stroke"}
+        aria-pressed={tools[tool].size === size} onClick={() => onChange({ ...tools, [tool]: { ...tools[tool], size } })}>
+        <svg aria-hidden viewBox="0 0 24 24" className="size-5" fill="none">
+          <path d="M2 16Q8 3 12 12T22 8" stroke="currentColor" strokeLinecap="round"
+            strokeWidth={size === "thin" ? 1.5 : size === "medium" ? 3 : 5} />
+        </svg>
+      </Button>)}
+      <span aria-hidden className="playbook-tool-divider" />
+      {playbookAnnotationColors.map(color => <Button key={color} className="playbook-ink-color"
+        tooltip={color} aria-label={color + " ink"} aria-pressed={tools[tool].color === color}
+        onClick={() => onChange({ ...tools, [tool]: { ...tools[tool], color } })}>
+        <span className="playbook-swatch" data-color={color} />
+      </Button>)}
+    </>}
+  </div>;
+}
+
 export function PlaybookTools({ steps, annotationCount, placing, onPlace, pan, busy, onPan, onAdd, onFiles }: ToolsProps) {
   const full = annotationCount >= PLAYBOOK_MAX_ANNOTATIONS;
   const imageInput = useRef<HTMLInputElement>(null);
@@ -128,6 +164,10 @@ export function PlaybookTools({ steps, annotationCount, placing, onPlace, pan, b
       <Hand aria-hidden className="size-5" />
     </Button>
     <span aria-hidden className="playbook-tool-divider" />
+    <Button aria-label="Draw" aria-pressed={placing === "drawing"} aria-keyshortcuts="P" disabled={busy}
+      tooltip="Draw" tooltipShortcut="P" className={cn(editTool, "playbook-art-tool")} onClick={() => onPlace("drawing")}>
+      <ToolArtwork kind="pen" />
+    </Button>
     <FileInput ref={imageInput} kind="image" onFiles={onFiles} />
     <FileInput ref={documentInput} kind="document" onFiles={onFiles} />
     {inputs.map(stepButton)}

@@ -50,8 +50,14 @@
   /* Keep the editing tools centered until the zoom controls need the space. */
   grid-template-columns: minmax(max-content, 1fr) max-content 1fr;
   justify-items: start;
+  align-items: end;
   gap: 0.75rem;
   pointer-events: none;
+}
+.playbook-edit-stack {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
 }
 .playbook-edit-tools {
   gap: 4px;
@@ -96,6 +102,36 @@
 .playbook-art-tool[aria-pressed="true"]:enabled svg {
   transform: translateY(-8px);
 }
+.playbook-drawing-tools {
+  width: min(29rem, 100cqw - 1.5rem);
+  border-radius: 14px;
+  padding: 5px 7px;
+}
+.playbook-drawing-tools button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  min-width: 0;
+  height: 32px;
+  border-radius: 8px;
+  overflow: clip;
+}
+.playbook-drawing-tools button:hover {
+  background: color-mix(in srgb, var(--color-primary-500) 12%, transparent);
+}
+.playbook-drawing-tools button:not(.playbook-ink-color)[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--color-accent) 22%, transparent);
+  color: var(--color-accent);
+}
+.playbook-brush svg {
+  width: 38px;
+  max-width: 115%;
+  margin-top: 3px;
+}
+.playbook-ink-color[aria-pressed="true"] .playbook-swatch {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
 .playbook-history-panel {
   --history-height: clamp(26rem, 48cqw, 36rem);
   inset-block: 0;
@@ -138,7 +174,7 @@
     grid-template-columns: 1fr;
     gap: 0.5rem;
   }
-  .playbook-edit-tools {
+  .playbook-edit-stack {
     justify-self: center;
   }
 }
@@ -162,6 +198,14 @@
 }
 /* Keep a single row. All steps remain available from the + menu. */
 @container playbook (width < 33rem) {
+  .playbook-drawing-tools {
+    gap: 0;
+    padding-inline: 5px;
+  }
+  .playbook-drawing-tools .playbook-swatch {
+    width: min(16px, 4cqw);
+    height: min(16px, 4cqw);
+  }
   .playbook-edit-tools :is([data-step="condition"], [data-step="parallel"], [data-step="approval"]) {
     display: none;
   }
@@ -257,6 +301,41 @@
 }
 
 /* Canvas annotations are independent of the workflow cards and their ports. */
+.playbook-drawing-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  touch-action: none;
+  cursor: crosshair;
+}
+.playbook-drawing-layer[data-tool="eraser"] {
+  cursor: cell;
+}
+.playbook-ink {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  fill: var(--ink);
+}
+.playbook-ink[data-brush="highlighter"] {
+  opacity: 0.4;
+}
+.playbook-ink [data-drawing-id] {
+  pointer-events: all;
+}
+.playbook-board .react-flow__node-drawing.selected {
+  outline: 1.5px solid var(--color-accent);
+  border-radius: 6px;
+}
+.playbook-board[data-placing="drawing"] .react-flow__viewport-portal {
+  z-index: 2;
+}
+.playbook-ink-preview {
+  position: absolute;
+  inset: 0;
+}
 .playbook-board[data-placing="text"] .react-flow__pane {
   cursor: text;
 }
@@ -274,24 +353,23 @@
 .playbook-annotation-preview .playbook-annotation {
   transform-origin: top left;
 }
-.playbook-annotation,
-.playbook-swatch {
+:is(.playbook-annotation, .playbook-swatch, .playbook-ink) {
   --ink: var(--color-primary-900);
   --paper: var(--color-primary);
 }
-.dark :is(.playbook-annotation, .playbook-swatch) {
+.dark :is(.playbook-annotation, .playbook-swatch, .playbook-ink) {
   --ink: var(--color-primary-100);
 }
-:is(.playbook-annotation, .playbook-swatch)[data-color="yellow"] { --pigment: var(--viz-cat-4); }
-:is(.playbook-annotation, .playbook-swatch)[data-color="orange"] { --pigment: var(--viz-cat-2); }
-:is(.playbook-annotation, .playbook-swatch)[data-color="pink"] { --pigment: var(--viz-cat-5); }
-:is(.playbook-annotation, .playbook-swatch)[data-color="blue"] { --pigment: var(--viz-cat-1); }
-:is(.playbook-annotation, .playbook-swatch)[data-color="green"] { --pigment: var(--viz-cat-3); }
-:is(.playbook-annotation, .playbook-swatch):not([data-color="default"]) {
+:is(.playbook-annotation, .playbook-swatch, .playbook-ink)[data-color="yellow"] { --pigment: var(--viz-cat-4); }
+:is(.playbook-annotation, .playbook-swatch, .playbook-ink)[data-color="orange"] { --pigment: var(--viz-cat-2); }
+:is(.playbook-annotation, .playbook-swatch, .playbook-ink)[data-color="pink"] { --pigment: var(--viz-cat-5); }
+:is(.playbook-annotation, .playbook-swatch, .playbook-ink)[data-color="blue"] { --pigment: var(--viz-cat-1); }
+:is(.playbook-annotation, .playbook-swatch, .playbook-ink)[data-color="green"] { --pigment: var(--viz-cat-3); }
+:is(.playbook-annotation, .playbook-swatch, .playbook-ink):not([data-color="default"]) {
   --ink: color-mix(in srgb, var(--pigment) 72%, var(--color-primary-950));
   --paper: color-mix(in srgb, var(--pigment) 39%, var(--color-primary));
 }
-.dark :is(.playbook-annotation, .playbook-swatch):not([data-color="default"]) {
+.dark :is(.playbook-annotation, .playbook-swatch, .playbook-ink):not([data-color="default"]) {
   --ink: color-mix(in srgb, var(--pigment) 65%, var(--color-primary));
 }
 .playbook-swatch {

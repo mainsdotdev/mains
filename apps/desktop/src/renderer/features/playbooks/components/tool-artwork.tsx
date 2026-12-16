@@ -1,7 +1,7 @@
 import { memo, useId } from "react";
-import type { PlaybookAnnotation } from "@mains/contracts/playbooks";
+import type { PlaybookNote } from "@mains/contracts/playbooks";
 
-type ArtworkKind = "pen" | "image" | "document" | PlaybookAnnotation["kind"];
+type ArtworkKind = "pen" | "highlighter" | "eraser" | "image" | "document" | PlaybookNote["kind"];
 const violet = "color-mix(in oklch, var(--color-action) 62%, var(--viz-cat-5))";
 const gold = "oklch(from color-mix(in oklch, var(--color-warning) 78%, var(--viz-cat-3)) calc(l + .11) c h)";
 
@@ -9,7 +9,7 @@ const gold = "oklch(from color-mix(in oklch, var(--color-warning) 78%, var(--viz
 export const ToolArtwork = memo(function ToolArtwork({ kind }: { kind: ArtworkKind }) {
   const id = useId();
   return <svg aria-hidden viewBox="0 0 56 58" fill="none">
-    {kind === "pen" && <>
+    {(kind === "pen" || kind === "highlighter") && <>
       <defs>
         <linearGradient id={id}>
           <stop stopColor="var(--color-primary-300)" />
@@ -20,12 +20,28 @@ export const ToolArtwork = memo(function ToolArtwork({ kind }: { kind: ArtworkKi
           <stop offset="1" stopColor="var(--color-primary-300)" />
         </linearGradient>
       </defs>
-      <path d="M24 12 26.5 3.5Q28 0 29.5 3.5L32 12Z" fill="var(--color-primary-900)" stroke="var(--color-primary-500)" strokeWidth=".6" />
-      <path d="M17 58V34Q17 30 18.4 26L24 11H32L37.6 26Q39 30 39 34V58" fill={`url(#${id})`} stroke="var(--color-primary-400)" strokeWidth=".6" />
+      {kind === "pen" ?
+        <path d="M24 12 26.5 3.5Q28 0 29.5 3.5L32 12Z" fill="var(--color-primary-900)" stroke="var(--color-primary-500)" strokeWidth=".6" /> :
+        <path d="M20 16V7L36 2V16Z" fill={gold} stroke="var(--color-warning)" strokeWidth=".8" />}
+      <path d={kind === "pen" ? "M17 58V34Q17 30 18.4 26L24 11H32L37.6 26Q39 30 39 34V58" : "M12 58V34Q12 29 16 26L18 14H38L40 26Q44 29 44 34V58"}
+        fill={`url(#${id})`} stroke="var(--color-primary-400)" strokeWidth=".6" />
       <path d="M17 33H39" stroke="var(--color-primary-500)" />
-      <path d="M17.5 34.5H38.5" stroke="var(--viz-cat-2)" strokeWidth="2" />
+      <path d={kind === "pen" ? "M17.5 34.5H38.5" : "M12.5 34.5H43.5"} stroke={kind === "pen" ? "var(--viz-cat-2)" : gold} strokeWidth="2" />
       <path d="M20 34.5H29" stroke="var(--color-primary)" strokeOpacity=".45" strokeWidth="2" />
       <path d="M30 12 33 27Q33.7 29.5 33.7 32" stroke="var(--color-primary)" strokeOpacity=".8" />
+    </>}
+    {kind === "eraser" && <>
+      <defs>
+        <linearGradient id={id}>
+          <stop stopColor="var(--viz-cat-5)" />
+          <stop offset=".18" stopColor="color-mix(in srgb, var(--viz-cat-5) 62%, var(--color-primary))" />
+          <stop offset="1" stopColor="var(--viz-cat-5)" />
+        </linearGradient>
+      </defs>
+      <rect x="10" y="9" width="36" height="53" rx="6" fill={`url(#${id})`} />
+      <rect x="11" y="10" width="34" height="13" rx="5" fill="var(--color-primary)" opacity=".35" />
+      <path d="M10 26H46V58H10Z" fill="var(--color-primary-800)" opacity=".14" />
+      <path d="M12 24H44" stroke="var(--color-primary)" strokeOpacity=".45" />
     </>}
     {kind === "image" && <>
       <defs>
