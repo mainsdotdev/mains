@@ -13,31 +13,31 @@ function Shortcut({ binding }: { binding: string }) {
   return <kbd aria-hidden className="ml-auto font-sans text-xs text-primary-500">{label}</kbd>;
 }
 
-export type MenuTarget = { position: CanvasPoint } & ({ id: string } | { point: CanvasPoint });
+export type MenuTarget = { position: CanvasPoint } & ({ ids: string[] } | { point: CanvasPoint });
 
 interface Props {
   target: MenuTarget;
   empty: boolean;
   onClose(): void;
-  onCopy(id: string): void;
-  onDuplicate(id: string): void;
-  onRemove(id: string): void;
+  onCopy(ids: string[]): void;
+  onDuplicate(ids: string[]): void;
+  onRemove(ids: string[]): void;
   onPaste?(point: CanvasPoint): void;
   onFit(): void;
 }
 
 export function CanvasMenu({ target, empty, onClose, onCopy, onDuplicate, onRemove, onPaste, onFit }: Props) {
-  return <DropdownMenu isOpen aria-label={"id" in target ? "Item actions" : "Canvas actions"}
+  return <DropdownMenu isOpen aria-label={"ids" in target ? "Item actions" : "Canvas actions"}
     position={target.position} className="w-48" onClose={onClose}>
-    {"id" in target ? <>
-      <DropdownMenuItem className={row} onClick={() => { onClose(); onCopy(target.id); }}>
+    {"ids" in target ? <>
+      <DropdownMenuItem className={row} onClick={() => { onClose(); onCopy(target.ids); }}>
         <Clipboard aria-hidden className="size-4" />Copy<Shortcut binding="C" />
       </DropdownMenuItem>
-      <DropdownMenuItem className={row} onClick={() => { onClose(); onDuplicate(target.id); }}>
+      <DropdownMenuItem className={row} onClick={() => { onClose(); onDuplicate(target.ids); }}>
         <Duplicate aria-hidden className="size-4" />Duplicate<Shortcut binding="D" />
       </DropdownMenuItem>
       <div role="separator" className="mx-2 my-1.5 border-t border-primary-200/70 dark:border-primary/10" />
-      <DropdownMenuItem variant="danger" className={row} onClick={() => { onClose(); onRemove(target.id); }}>
+      <DropdownMenuItem variant="danger" className={row} onClick={() => { onClose(); onRemove(target.ids); }}>
         <Trash aria-hidden className="size-4" />Remove<Shortcut binding="Delete" />
       </DropdownMenuItem>
     </> : <>

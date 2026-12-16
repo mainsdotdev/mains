@@ -245,6 +245,8 @@
 }
 .playbook-board .react-flow {
   --xy-resize-background-color: var(--color-accent);
+  --xy-selection-background-color: color-mix(in srgb, var(--color-accent) 10%, transparent);
+  --xy-selection-border: 1px solid var(--color-accent);
   --xy-edge-stroke: var(--playbook-edge);
   --xy-edge-stroke-width: 1.8;
   --xy-connectionline-stroke: var(--color-accent);
@@ -285,7 +287,20 @@
 .playbook-board[data-pan="true"] .react-flow__node {
   cursor: grab;
 }
-.playbook-board[data-history="false"]:not([inert]) .react-flow__node.selected .playbook-step {
+/* Keep each selected item reachable for Shift-click and context menus after a box drag. */
+.playbook-board .react-flow__nodesselection-rect {
+  pointer-events: none;
+  border: 0;
+  background: transparent;
+}
+.playbook-board[data-multiple="true"] .react-flow__node.selected .playbook-step-body > .nodrag {
+  pointer-events: none;
+}
+.playbook-board[data-multiple="true"] .react-flow__node-annotation.selected {
+  outline: 1.5px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.playbook-board[data-history="false"][data-multiple="false"]:not([inert]) .react-flow__node.selected .playbook-step {
   view-transition-name: playbook-step;
 }
 .playbook-board[inert] .react-flow__node.selected .playbook-step {

@@ -2,7 +2,7 @@ import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { useReactFlow, useViewport } from "@xyflow/react";
 import { isMateInput, PLAYBOOK_MAX_ANNOTATIONS, PLAYBOOK_MAX_STEPS, playbookAnnotationColors, playbookStrokeSizes, type PlaybookAnnotation, type PlaybookStep } from "@mains/contracts/playbooks";
 import { Button, DropdownMenu, DropdownMenuItem } from "@/components/ui";
-import { BrowserCursor, Hand, Layers, Maximize, Minus, Plus, Undo } from "@/components/ui/icons";
+import { BrowserCursor, Check, Clipboard, Duplicate, Hand, Layers, Maximize, Minus, Plus, Trash, Undo } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 import { keyboardShortcutLabel } from "../../../../shared/keyboard-shortcuts";
 import { getRuntimeOS } from "../../../../shared/runtime-platform";
@@ -157,7 +157,7 @@ export function PlaybookTools({ steps, annotationCount, placing, onPlace, pan, b
   };
   return <div role="toolbar" aria-label="Playbook tools" onKeyDown={navigateTools}
     className="playbook-tools playbook-edit-tools">
-    <Button aria-label="Select" aria-pressed={!pan && !placing} aria-keyshortcuts="V" tooltip="Select" tooltipShortcut="V"
+    <Button aria-label="Select" aria-pressed={!pan && !placing} aria-keyshortcuts="V" tooltip="Drag to select or Shift-click items" tooltipShortcut="V"
       className={cn(editTool, !pan && !placing && active)} onClick={() => onPan(false)}>
       <BrowserCursor aria-hidden className="size-5" />
     </Button>
@@ -190,6 +190,30 @@ export function PlaybookTools({ steps, annotationCount, placing, onPlace, pan, b
 }
 
 const modifier = getRuntimeOS() === "darwin" ? "Command" : "Control";
+
+interface SelectionToolsProps {
+  count: number;
+  copied: boolean;
+  onCopy(): void;
+  onDuplicate(): void;
+  onRemove(): void;
+}
+
+export function SelectionTools({ count, copied, onCopy, onDuplicate, onRemove }: SelectionToolsProps) {
+  const CopyIcon = copied ? Check : Clipboard;
+  return <div role="toolbar" aria-label="Selection actions" className="playbook-tools p-1" onKeyDown={navigateTools}>
+    <span aria-live="polite" className="px-2 text-xs font-medium tabular-nums">
+      {count} selected{copied && <span className="sr-only">. Copied</span>}
+    </span>
+    <span aria-hidden className="mx-1 h-4 w-px bg-primary-500/25" />
+    <Button className={tool} tooltip={copied ? "Copied" : "Copy"} tooltipShortcut={copied ? undefined : keyboardShortcutLabel(modifier + "+C")}
+      aria-label="Copy selection" onClick={onCopy}><CopyIcon aria-hidden className="size-4.5" /></Button>
+    <Button className={tool} tooltip="Duplicate" tooltipShortcut={keyboardShortcutLabel(modifier + "+D")}
+      aria-label="Duplicate selection" onClick={onDuplicate}><Duplicate aria-hidden className="size-4.5" /></Button>
+    <Button className={cn(tool, "enabled:hover:text-danger")} tooltip="Remove"
+      aria-label="Remove selection" onClick={onRemove}><Trash aria-hidden className="size-4.5" /></Button>
+  </div>;
+}
 
 export function PlaybookEditHistory({ onUndo, onRedo }: { onUndo?: () => void; onRedo?: () => void }) {
   return <div role="toolbar" aria-label="Undo and redo" className="playbook-tools playbook-undo-tools" onKeyDown={navigateTools}>

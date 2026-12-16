@@ -9,11 +9,11 @@ it("keeps open canvas views and last selection scoped to their backend and accou
   let state = reducer(undefined, openPlaybookTab(first));
   state = reducer(state, openPlaybookTab({ ...first, ownerKey: remote }));
   state = reducer(state, openPlaybookTab({ ...first, ownerKey: teammate }));
-  state = reducer(state, updatePlaybookTab({ ...first, patch: { pan: true, showGrid: false, selectedId: "step" } }));
+  state = reducer(state, updatePlaybookTab({ ...first, patch: { pan: true, showGrid: false, selectedIds: ["step", "note"] } }));
   state = reducer(state, openPlaybookTab({ ownerKey, id: "b", title: "Report" }));
   state = reducer(state, openPlaybookTab({ ...first, title: "Renamed", runId: "last" }));
   expect(state.byOwner[ownerKey].tabs).toEqual([
-    { id: "a", title: "Renamed", pan: true, showGrid: false, selectedId: "step", runId: "last" },
+    { id: "a", title: "Renamed", pan: true, showGrid: false, selectedIds: ["step", "note"], runId: "last" },
     { id: "b", title: "Report" },
   ]);
   expect(state.byOwner[ownerKey].lastId).toBe("a");

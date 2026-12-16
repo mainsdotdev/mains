@@ -1,10 +1,12 @@
 import { nanoid } from "@reduxjs/toolkit";
-import { useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
+import { shallowEqual } from "react-redux";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { isMateInput, playbookInProgress, samePlaybookAutomation, type Playbook, type PlaybookStep, type StartPlaybook } from "@mains/contracts/playbooks";
+import { isMateInput, playbookInProgress, samePlaybookAutomation, type Playbook, type PlaybookDraft, type PlaybookStep, type StartPlaybook } from "@mains/contracts/playbooks";
 import { Body, Button, Modal, ModalHeader, Muted } from "@/components/ui";
 import { Clock, Close } from "@/components/ui/icons";
 import { assistantsReadyForWork, errorText } from "@/features/assistants/lib/assistant-ui";
+import { COPY_FEEDBACK_DURATION_MS } from "@/hooks/use-copy-to-clipboard";
 import { useModalViewTransition } from "@/hooks/use-modal-view-transition";
 import { cn } from "@/lib/cn";
 import { useAssistantOverviewQuery } from "@/lib/redux/api/assistantsApi";
@@ -17,7 +19,7 @@ import { PLAYBOOKS_PATH, playbookHref } from "../lib/navigation";
 import { ConditionModel } from "./condition-model";
 import { useLazyGetAppSettingsQuery } from "@/lib/redux/api/appSettingsApi";
 import { attachFiles, type FileSelection } from "../lib/files";
-import { copyCanvasItem, pasteCanvasItem, type CanvasCopy, type CanvasPoint } from "../lib/canvas-copy";
+import { copyCanvasItems, pasteCanvasItems, type CanvasCopy, type CanvasPoint } from "../lib/canvas-copy";
 import type { EditDirection, EditGroup, TabEdits } from "../lib/draft-edits";
 import { addStep, arrange, openPorts, portLabel, removeStep, timeLabel, updateStep, type NewStepKind } from "../lib/steps";
 import { duplicatePlaybook, newPlaybook } from "../lib/templates";
@@ -45,6 +47,10 @@ interface Props {
   onRemoved(): void;
 }
 
+function existingItems(draft: PlaybookDraft, ids: string[]) {
+  return ids.filter(id => draft.steps.some(step => step.id === id) || draft.annotations?.some(item => item.id === id));
+}
+
 export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCopy, tab, onTabChange, onRemoved }: Props) {
   const { currentData: overview } = useAssistantOverviewQuery(accountId);
   const mates = assistantsReadyForWork(overview);
@@ -52,8 +58,15 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
   const typing = useRef<{ field: EventTarget; group: symbol } | null>(null);
   const { draft, dirty } = editor;
   const saved = editor.saved.revision > book.revision ? editor.saved : book;
-  const selectedId = tab?.selectedId;
-  const select = (id?: string) => onTabChange({ selectedId: id });
+  const selectedIds = existingItems(draft, tab?.selectedIds ?? []);
+  const [copiedIds, setCopiedIds] = useState<string[]>();
+  useEffect(() => {
+    if (!copiedIds) return;
+    const timer = setTimeout(() => setCopiedIds(undefined), COPY_FEEDBACK_DURATION_MS);
+    return () => clearTimeout(timer);
+  }, [copiedIds]);
+  const selectedId = selectedIds.length === 1 ? selectedIds[0] : undefined;
+  const select = (id?: string) => onTabChange({ selectedIds: id ? [id] : [] });
   const showGrid = tab?.showGrid ?? true;
   useLayoutEffect(() => {
     onTabChange({ title: draft.title.trim() || "Untitled playbook" });
@@ -173,9 +186,8 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
     setError("");
     setEditingName(null);
     setAddition(undefined);
-    if (selectedId && !next.steps.some(step => step.id === selectedId) && !next.annotations?.some(item => item.id === selectedId)) {
-      select(undefined);
-    }
+    const remaining = existingItems(next, selectedIds);
+    if (remaining.length !== selectedIds.length) onTabChange({ selectedIds: remaining });
   };
   const editSteps = (next: PlaybookStep[], group?: EditGroup) => {
     if (history || busy) return;
@@ -222,19 +234,22 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
       select(selected ? result.id : undefined);
     } catch (cause) { setError(errorText(cause)); }
   };
-  const remove = (id: string) => {
+  const remove = (ids: string[]) => {
+    if (history || busy) return;
     details.dismiss();
-    editSteps(removeStep(steps, id));
+    setError("");
+    const next = ids.reduce((items, id) => items.some(step => step.id === id) ? removeStep(items, id) : items, steps);
+    editor.change({ ...draft, steps: next, annotations: draft.annotations?.filter(item => !ids.includes(item.id)) });
     select(undefined);
   };
   const insertCopy = (copy?: CanvasCopy, point?: CanvasPoint) => {
     if (!copy || history || lock.current || expanded || deleting || adding || promptModel) return;
     try {
-      const result = pasteCanvasItem(draft, copy, point);
+      const result = pasteCanvasItems(draft, copy, point);
       setError("");
       editor.change(result.draft);
       setAddition({ ids: result.ids, atPointer: !!point });
-      onTabChange({ selectedId: result.id, pan: false });
+      onTabChange({ selectedIds: result.ids, pan: false });
     } catch (cause) { setError(errorText(cause)); }
   };
 
@@ -282,20 +297,23 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
       cardEditor={history ? undefined : { mates, onEdit: editStep, onSelect: select, onExpand: expand,
         published: scheduled && !unpublished, webhookEntryIds: saved.webhookEntryIds, liveWebhookEntryIds: saved.liveWebhookEntryIds }}
       stepExpanded={expanded} history={!!history} busy={busy} showGrid={showGrid} notice={expanded ? null : notice}
-      selected={history ? inspected?.stepId : selectedId} addition={history ? undefined : addition}
+      selectedIds={history ? (inspected ? [inspected.stepId] : []) : selectedIds} addition={history ? undefined : addition}
       annotations={history ? [] : draft.annotations ?? []}
-      onCopy={id => {
-        const copy = copyCanvasItem(draft, id);
-        if (copy) onCopy(copy);
+      selectionCopied={shallowEqual(copiedIds, selectedIds)}
+      onCopy={ids => {
+        const copy = copyCanvasItems(draft, ids);
+        if (!copy) return;
+        onCopy(copy);
+        setCopiedIds(ids.length > 1 ? [...ids] : undefined);
       }}
       onPaste={clipboard ? point => insertCopy(clipboard, point) : undefined}
-      onDuplicate={id => insertCopy(copyCanvasItem(draft, id))}
+      onDuplicate={ids => insertCopy(copyCanvasItems(draft, ids))}
       onUndo={editor.canUndo ? () => moveEdit("undo") : undefined}
       onRedo={editor.canRedo ? () => moveEdit("redo") : undefined}
-      onAnnotations={(annotations, group) => {
+      onChange={(patch, group) => {
         if (history || busy) return;
         setError("");
-        editor.change({ ...draft, annotations }, group ?? typing.current?.group);
+        editor.change({ ...draft, ...patch }, group ?? typing.current?.group);
       }}
       titleBar={<PlaybookTitle title={history ? snapshot?.title ?? book.title : editingName ?? draft.title}
         readOnly={!!history} busy={busy} active={active} onBack={back}
@@ -312,8 +330,9 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
           needsReview={latest?.status === "waiting"}
           onHistory={() => latest && void perform(() => visit(latest.id))} onSchedule={setSchedule}
           onRun={entryId => void execute({ entryId })} onError={setError} />}
-      onSelect={history ? inspectStep : select} onDismiss={() => history ? visit() : select(undefined)}
-      onChange={editSteps} onAdd={add} onFiles={onFiles} onArrange={() => editSteps(arrange(steps))} onRemove={remove}>
+      onSelect={ids => history ? inspectStep(ids[0]) : onTabChange({ selectedIds: ids })}
+      onDismiss={() => history ? visit() : select(undefined)}
+      onAdd={add} onFiles={onFiles} onArrange={() => editSteps(arrange(steps))} onRemove={remove}>
       {history && (run ? <PlaybookHistory key={locationKey} book={book} run={run} mates={overview?.assistants ?? []}
         inspected={inspected} onInspect={inspect} onChoose={visit} onClose={() => visit()} /> :
         <div className="flex items-center justify-between gap-2 p-4 text-s">
@@ -330,7 +349,7 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
           onOpenRun={id => void perform(() => visit(id))}
           stepTest={tab?.stepTest} onTestChange={stepTest => onTabChange({ stepTest })}
           notice={error || editor.failure ? notice : null} onChange={editStep}
-          onClose={() => details.collapse()} onRemove={() => remove(selected.id)} onTest={test => void execute({ test })} />
+          onClose={() => details.collapse()} onRemove={() => remove([selected.id])} onTest={test => void execute({ test })} />
       </div>
     </Modal>}
     {promptModel && <ConditionModel onClose={() => setPromptModel(false)} />}

@@ -366,11 +366,10 @@ it("uses left inputs and right outputs and only writes after an edit", async () 
   ]);
 });
 
-it("disconnects only the chosen Output on the canvas and hides disconnect controls in pan mode", async ({ onTestFinished }) => {
-  // React Flow needs non-zero measurements to render edges in jsdom.
+function measureCanvasNodes() {
+  // React Flow needs non-zero measurements for connections and box hit testing in jsdom.
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(296);
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(148);
-  onTestFinished(() => { vi.restoreAllMocks(); });
   vi.stubGlobal("ResizeObserver", class {
     constructor(private notify: (entries: { target: Element }[]) => void) {}
     observe(target: Element) {
@@ -379,6 +378,11 @@ it("disconnects only the chosen Output on the canvas and hides disconnect contro
     disconnect() {}
     unobserve() {}
   });
+}
+
+it("disconnects only the chosen Output on the canvas and hides disconnect controls in pan mode", async ({ onTestFinished }) => {
+  measureCanvasNodes();
+  onTestFinished(() => { vi.restoreAllMocks(); });
   const draft = newPlaybook(playbookTemplates()[0]);
   const [entry, mate, notify] = draft.steps;
   const atlas = { ...notify, id: "atlas", kind: "output", destination: "atlas", title: "", y: 200 } as const;
@@ -578,6 +582,111 @@ it("targets the right-clicked card and pastes the copied contents at the pointer
     x: Math.round((680 - tx) / zoom - stepWidth / 2), y: Math.round((408 - ty) / zoom - stepHeight / 2) });
 });
 
+it("toggles cards and annotations, acts on the right-clicked selection and undoes the whole operation", async () => {
+  const original = newPlaybook(playbookTemplates()[0]);
+  book = createBook({ ...original, annotations: [{ id: "ink", kind: "drawing", brush: "pen", color: "blue",
+    size: "medium", x: 15, y: 25, width: 30, height: 40, points: [[8, 10, 0.5], [23, 18, 0.8]] }] });
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const canvas = await screen.findByRole("region", { name: "Playbook canvas" });
+  const entry = within(canvas).getByRole("group", { name: /^Entry ·/ });
+  const instructions = within(canvas).getByLabelText("Instructions");
+  const stroke = canvas.querySelector('[data-drawing-id="ink"]')!;
+  const selection = () => canvas.querySelectorAll(".react-flow__node.selected");
+  fireEvent.click(entry);
+  fireEvent.click(instructions, { shiftKey: true });
+  fireEvent.click(stroke, { shiftKey: true });
+  expect(selection()).toHaveLength(3);
+  expect(screen.queryByLabelText("Delete drawing")).toBeNull();
+  fireEvent.click(entry, { shiftKey: true });
+  expect(selection()).toHaveLength(2);
+  expect(entry.classList.contains("selected")).toBe(false);
+  fireEvent.keyDown(entry, { key: "Enter", shiftKey: true });
+  expect(selection()).toHaveLength(3);
+  expect(editHistory()).toBeNull();
+  fireEvent.contextMenu(stroke);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }));
+  expect(selection()).toHaveLength(3);
+  expect(screen.getAllByLabelText("Instructions")).toHaveLength(2);
+  expect(canvas.querySelectorAll("[data-drawing-id]")).toHaveLength(2);
+  fireEvent.click(button("Remove selection"));
+  expect(selection()).toHaveLength(0);
+  expect(canvas.querySelectorAll(".react-flow__node")).toHaveLength(4);
+  fireEvent.click(button("Undo"));
+  expect(canvas.querySelectorAll(".react-flow__node")).toHaveLength(7);
+  fireEvent.click(button("Undo"));
+  expect(canvas.querySelectorAll(".react-flow__node")).toHaveLength(4);
+  fireEvent.keyDown(document.body, { key: "a", metaKey: true });
+  expect(selection()).toHaveLength(4);
+  fireEvent.contextMenu(entry);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
+  expect(canvas.querySelectorAll(".react-flow__node")).toHaveLength(0);
+  fireEvent.click(button("Undo"));
+  expect(canvas.querySelectorAll(".react-flow__node")).toHaveLength(4);
+});
+
+it("moves a mixed box selection as a single edit and leaves the other cards alone", async ({ onTestFinished }) => {
+  measureCanvasNodes();
+  onTestFinished(() => { vi.restoreAllMocks(); });
+  const original = newPlaybook(playbookTemplates()[0]);
+  book = createBook({ ...original, annotations: [{ id: "line", kind: "drawing", brush: "pen", color: "blue",
+    size: "medium", x: 15, y: 185, width: 30, height: 40, points: [[8, 10, 0.5], [23, 18, 0.8]] }] });
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const canvas = await screen.findByRole("region", { name: "Playbook canvas" });
+  const pane = canvas.querySelector(".react-flow__pane")!;
+  await within(canvas).findByRole("button", { name: /^Disconnect Mate/ });
+  const transform = canvas.querySelector<HTMLElement>(".react-flow__viewport")!.style.transform;
+  const [tx, ty, zoom] = transform.match(/-?[\d.]+/g)!.map(Number);
+  const pointer = (x: number, y: number) => ({
+    pointerId: 1, button: 0, isPrimary: true, clientX: tx + x * zoom, clientY: ty + y * zoom,
+  });
+  // An empty jsdom client rect would trigger auto-pan on the first pointer move.
+  vi.spyOn(canvas.querySelector(".react-flow")!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1024, 768));
+  fireEvent.pointerDown(pane, pointer(-40, -40));
+  fireEvent.pointerMove(pane, pointer(330, 240));
+  fireEvent.pointerUp(pane, pointer(330, 240));
+  expect(canvas.querySelectorAll(".react-flow__node.selected")).toHaveLength(2);
+  expect(editHistory()).toBeNull();
+  const entry = within(canvas).getByRole("group", { name: /^Entry ·/ });
+  fireEvent.keyDown(entry, { key: "ArrowRight" });
+  fireEvent.click(button("Undo"));
+  expect(button("Undo").hasAttribute("disabled")).toBe(true);
+  fireEvent.click(button("Redo"));
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  const dx = book.steps[0].x - original.steps[0].x;
+  expect(dx).toBeGreaterThan(0);
+  expect(book.annotations![0].x).toBe(15 + dx);
+  expect(book.steps.slice(1)).toEqual(original.steps.slice(1));
+});
+
+it("shows brief copy feedback only for the copied selection and restarts it on repeat", async ({ onTestFinished }) => {
+  book = createBook(newPlaybook(playbookTemplates()[0]));
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const canvas = await screen.findByRole("region", { name: "Playbook canvas" });
+  fireEvent.click(within(canvas).getByRole("group", { name: /^Entry ·/ }));
+  fireEvent.click(within(canvas).getByLabelText("Instructions"), { shiftKey: true });
+  const toolbar = within(screen.getByRole("toolbar", { name: "Selection actions" }));
+  const copy = toolbar.getByRole("button", { name: "Copy selection" });
+  const feedback = () => toolbar.queryByText(/Copied/);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => { vi.useRealTimers(); });
+
+  expect(feedback()).toBeNull();
+  fireEvent.click(copy);
+  expect(feedback()).toBeTruthy();
+  act(() => vi.advanceTimersByTime(1000));
+  fireEvent.click(copy);
+  act(() => vi.advanceTimersByTime(1000));
+  expect(feedback()).toBeTruthy();
+  act(() => vi.advanceTimersByTime(500));
+  expect(feedback()).toBeNull();
+  fireEvent.keyDown(document.body, { key: "c", metaKey: true });
+  expect(feedback()).toBeTruthy();
+  fireEvent.keyDown(document.body, { key: "v", metaKey: true });
+  expect(canvas.querySelectorAll(".react-flow__node")).toHaveLength(5);
+  expect(feedback()).toBeNull();
+});
+
 it("shares a canvas copy across tabs and keeps Duplicate independent of the clipboard", async () => {
   book = createBook(newPlaybook(playbookTemplates()[0]));
   const other = { ...createBook({ title: "Second", steps: [] }), id: "second" };
@@ -588,7 +697,7 @@ it("shares a canvas copy across tabs and keeps Duplicate independent of the clip
   expect(fireEvent.keyDown(mate, { key: "c", metaKey: true })).toBe(false);
   const input = screen.getByLabelText("Instructions");
   act(() => input.focus());
-  for (const key of ["c", "v", "d"]) expect(fireEvent.keyDown(input, { key, metaKey: true })).toBe(true);
+  for (const key of ["a", "c", "v", "d"]) expect(fireEvent.keyDown(input, { key, metaKey: true })).toBe(true);
   expect(fireEvent.contextMenu(input)).toBe(true);
   expect(fireEvent.paste(input)).toBe(true);
   expect(editHistory()).toBeNull();
@@ -701,7 +810,11 @@ it("clears the insertion point on a blank canvas click and preserves the origina
   open(PLAYBOOKS_PATH + "/" + book.id);
   fireEvent.click(await screen.findByRole("group", { name: /^Mate ·/ }));
   const canvas = screen.getByRole("region", { name: "Playbook canvas" });
-  fireEvent.click(canvas.querySelector(".react-flow__pane")!);
+  // With box selection enabled the pane distinguishes clicks from drags on pointer up.
+  const pane = canvas.querySelector(".react-flow__pane")!;
+  fireEvent.pointerDown(pane, { pointerId: 1, button: 0, isPrimary: true });
+  fireEvent.pointerUp(pane, { pointerId: 1, button: 0, isPrimary: true });
+  expect(canvas.querySelector(".react-flow__node.selected")).toBeNull();
   addFromMenu(/^Prompt/);
   fireEvent.click(button("Add Mate"));
   fireEvent.click(button("New playbook tab"));

@@ -176,7 +176,7 @@ export function removeStep(steps: PlaybookStep[], id: string) {
   }));
 }
 
-export function overlapsStep(steps: PlaybookStep[], added: PlaybookStep, x: number, y: number) {
+function overlapsStep(steps: PlaybookStep[], added: PlaybookStep, x: number, y: number) {
   return steps.some(step => Math.abs(step.x - x) < stepWidth + 24 && Math.abs(step.y - y) < (cardHeight(step) + cardHeight(added)) / 2 + 16);
 }
 

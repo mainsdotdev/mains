@@ -13,7 +13,7 @@ export interface PlaybookTab {
   id: string;
   title: string;
   runId?: string;
-  selectedId?: string;
+  selectedIds?: string[];
   showGrid?: boolean;
   pan?: boolean;
   camera?: PlaybookCamera;
@@ -49,7 +49,9 @@ const playbooksSlice = createSlice({
       const tab = state.byOwner[payload.ownerKey]?.tabs.find(item => item.id === payload.id);
       if (!tab) return;
       const { patch } = payload;
-      if ("selectedId" in patch && patch.selectedId !== tab.selectedId) delete tab.stepTest;
+      if ("selectedIds" in patch && (patch.selectedIds?.length !== 1 || patch.selectedIds[0] !== tab.selectedIds?.[0])) {
+        delete tab.stepTest;
+      }
       Object.assign(tab, patch);
     },
     closePlaybookTab(state, { payload }: PayloadAction<TabKey>) {

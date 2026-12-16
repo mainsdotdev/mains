@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { Background, BaseEdge, getBezierPath, MarkerType, ReactFlow, useViewportStore, type Edge, type EdgeProps } from "@xyflow/react";
+import { Background, BaseEdge, getBezierPath, MarkerType, ReactFlow, SelectionMode, useViewportStore, type Edge, type EdgeProps } from "@xyflow/react";
 import type { FileSelection } from "../lib/files";
 import type { EditGroup } from "../lib/draft-edits";
 import type { CanvasPoint } from "../lib/canvas-copy";
@@ -12,7 +12,7 @@ import type { PlaybookCamera, PlaybookTab } from "@/lib/redux/slices/playbooksSl
 import { maxZoom, minZoom, usePlaybookViewport, type CanvasAddition } from "../hooks/use-playbook-viewport";
 import { variableLabel } from "../lib/variables";
 import { canConnect, connect, describeStep, cardHeight, portLabel, stepHeight, stepTitle, stepWidth, type NewStepKind } from "../lib/steps";
-import { DrawingPalette, PlaybookEditHistory, PlaybookTools, PlaybookViewTools } from "./playbook-tools";
+import { DrawingPalette, PlaybookEditHistory, SelectionTools, PlaybookTools, PlaybookViewTools } from "./playbook-tools";
 import { StepCard, type Card, type CardEditor } from "./step-card";
 import { AnnotationCard, AnnotationPreview, type AnnotationNode } from "./annotation-card";
 import { DrawingCard, DrawingLayer, type DrawingNode } from "./drawing-layer";
@@ -23,10 +23,18 @@ import "@xyflow/react/base.css";
 import "./playbook-canvas.css";
 
 type CanvasNode = Card | AnnotationNode | DrawingNode;
+type CanvasPatch = { steps?: PlaybookStep[]; annotations?: PlaybookAnnotation[] };
 const types = { playbook: StepCard, annotation: AnnotationCard, drawing: DrawingCard };
 const edgeTypes = { playbook: EditableEdge };
 const fitOptions = { padding: { top: 20, bottom: 80, x: 20 }, maxZoom: 1 };
 const marker = { type: MarkerType.ArrowClosed, width: 16, height: 16, color: "var(--playbook-edge)" };
+
+function shiftTarget(event: { shiftKey: boolean; target: EventTarget }) {
+  const target = event.target;
+  if (!event.shiftKey || !(target instanceof Element)) return;
+  if (target === document.activeElement && target.matches("input, textarea, [contenteditable]")) return;
+  return target.closest<HTMLElement>(".react-flow__node");
+}
 
 function EditableEdge(props: EdgeProps<Edge<{ label: string; disconnect(): void }>>) {
   const [path, x, y] = getBezierPath(props);
@@ -53,22 +61,22 @@ function EditableEdge(props: EdgeProps<Edge<{ label: string; disconnect(): void 
 
 interface Props {
   tab?: PlaybookTab;
-  onTabChange(patch: Pick<PlaybookTab, "pan" | "camera" | "selectedId">): void;
+  onTabChange(patch: Pick<PlaybookTab, "pan" | "camera" | "selectedIds">): void;
   steps: PlaybookStep[];
   annotations: PlaybookAnnotation[];
-  onAnnotations(items: PlaybookAnnotation[], group?: EditGroup): void;
   onUndo?: () => void;
   onRedo?: () => void;
-  onCopy(id: string): void;
+  onCopy(ids: string[]): void;
   onPaste?(point?: CanvasPoint): void;
-  onDuplicate(id: string): void;
+  onDuplicate(ids: string[]): void;
   mates: Assistant[];
   cardEditor?: CardEditor;
   retryOutput?(id: string): void;
   stepExpanded: boolean;
   routes: Map<string, string | undefined>;
   statuses: Map<string, PlaybookStatus>;
-  selected?: string;
+  selectedIds: string[];
+  selectionCopied: boolean;
   addition?: CanvasAddition;
   history: boolean;
   busy: boolean;
@@ -77,17 +85,17 @@ interface Props {
   actions: ReactNode;
   notice: ReactNode;
   children?: ReactNode;
-  onSelect(id?: string): void;
+  onSelect(ids: string[]): void;
   onDismiss(): void;
   onAdd(kind: NewStepKind): void;
   onFiles(selection: FileSelection): void;
-  onChange(steps: PlaybookStep[], group?: EditGroup): void;
+  onChange(patch: CanvasPatch, group?: EditGroup): void;
   onArrange(): void;
-  onRemove(id: string): void;
+  onRemove(ids: string[]): void;
 }
 
-export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, retryOutput, stepExpanded, statuses, routes, selected, addition, history, busy, showGrid, titleBar, actions, notice, children,
-  annotations, onAnnotations, onUndo, onRedo, onCopy, onPaste, onDuplicate, onSelect, onDismiss, onAdd, onFiles, onChange, onArrange, onRemove }: Props) {
+export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, retryOutput, stepExpanded, statuses, routes, selectedIds, addition, history, busy, showGrid, titleBar, actions, notice, children,
+  annotations, onUndo, onRedo, selectionCopied, onCopy, onPaste, onDuplicate, onSelect, onDismiss, onAdd, onFiles, onChange, onArrange, onRemove }: Props) {
   // React Flow emits a stream of position/dimension events for one drag.
   const gesture = useRef<symbol | undefined>(undefined);
   const [placing, setPlacing] = useState<PlaybookAnnotation["kind"]>();
@@ -96,6 +104,8 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
   const [editing, setEditing] = useState<string>();
   const [menu, setMenu] = useState<MenuTarget>();
   const addedIds = addition?.ids;
+  const multiple = selectedIds.length > 1;
+  const [boxSelecting, setBoxSelecting] = useState(false);
   const preview = useRef<HTMLDivElement>(null);
   const pan = !history && !!tab?.pan;
   const setPan = useCallback((value: boolean) => {
@@ -105,51 +115,53 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
   }, [onTabChange]);
   const chooseTool = useCallback((kind: PlaybookAnnotation["kind"]) => {
     if (kind !== "drawing" && annotations.length >= PLAYBOOK_MAX_ANNOTATIONS) return;
-    onTabChange({ pan: false, selectedId: undefined });
+    onTabChange({ pan: false, selectedIds: [] });
     setEditing(undefined);
     setPlacing(current => current === kind ? undefined : kind);
   }, [annotations.length, onTabChange]);
   const rememberCamera = useCallback((camera: PlaybookCamera) => onTabChange({ camera }), [onTabChange]);
   const editable = !history && !busy && !pan;
+  const selectMode = editable && !placing;
+  const annotationEditable = editable && !multiple && !boxSelecting;
   const camera = history ? undefined : tab?.camera;
   // On a blank board React Flow would defer the initial fit until the first pen stroke.
   const [fitOnLoad] = useState(() => !camera && !!(steps.length || annotations.length));
-  const { board, onInit, fit, screenToFlow } = usePlaybookViewport<CanvasNode>(steps.map(step => step.id).join("."), selected,
+  const { board, onInit, fit, screenToFlow } = usePlaybookViewport<CanvasNode>(steps.map(step => step.id).join("."), !boxSelecting && !multiple ? selectedIds[0] : undefined,
     camera, history ? undefined : rememberCamera, addition);
   const place = useCallback((x: number, y: number) => {
     if (!placing || placing === "drawing" || !editable || annotations.length >= PLAYBOOK_MAX_ANNOTATIONS) return;
     const item = newAnnotation(placing, screenToFlow(x, y) ?? { x, y });
-    onAnnotations([...annotations, item]);
+    onChange({ annotations: [...annotations, item] });
     setPlacing(undefined);
     setEditing(item.id);
-    onSelect(item.id);
-  }, [annotations, editable, onAnnotations, onSelect, placing, screenToFlow]);
-  const removeItem = useCallback((id: string) => {
-    if (steps.some(step => step.id === id)) return onRemove(id);
-    if (!annotations.some(item => item.id === id)) return;
+    onSelect([item.id]);
+  }, [annotations, editable, onChange, onSelect, placing, screenToFlow]);
+  const removeItems = useCallback((ids: string[]) => {
     setEditing(undefined);
-    onSelect();
-    onAnnotations(annotations.filter(item => item.id !== id));
-  }, [steps, annotations, onRemove, onSelect, onAnnotations]);
+    onRemove(ids);
+  }, [onRemove]);
+  const toggle = (id: string) => {
+    onSelect(selectedIds.includes(id) ? selectedIds.filter(other => other !== id) : [...selectedIds, id]);
+  };
   const notes = annotations.map((item): AnnotationNode | DrawingNode => {
     const base = {
       id: item.id, position: { x: item.x, y: item.y }, width: item.width, height: item.height,
-      measured: { width: item.width, height: item.height }, connectable: false, selected: item.id === selected,
+      measured: { width: item.width, height: item.height }, connectable: false, selected: selectedIds.includes(item.id),
     };
-    const onRemove = () => removeItem(item.id);
+    const onRemove = () => removeItems([item.id]);
     if (item.kind === "drawing") return {
       ...base, type: "drawing", zIndex: 1, style: { pointerEvents: "none" },
       ariaLabel: item.brush === "pen" ? "Pen drawing" : "Highlighter drawing",
-      data: { item, editable, onRemove },
+      data: { item, editable: annotationEditable, onRemove },
     };
     return {
       ...base, type: "annotation", ariaLabel: annotationTools[item.kind].label + " · " + item.text.slice(0, 100),
-      data: { item, editable, editing: editing === item.id, onRemove,
+      data: { item, editable: annotationEditable, editing: editing === item.id, onRemove,
         onEdit: edit => {
-          if (edit) onSelect(item.id);
+          if (edit) onSelect([item.id]);
           setEditing(edit ? item.id : undefined);
         },
-        onChange: (next, group) => onAnnotations(annotations.map(note => note.id === item.id ? next : note), group),
+        onChange: (next, group) => onChange({ annotations: annotations.map(note => note.id === item.id ? next : note) }, group),
       },
     };
   });
@@ -165,11 +177,11 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
       measured: { width: stepWidth, height },
       // Grow equally above and below the connection points so links stay level.
       origin: [0, (height - stepHeight) / (2 * height)],
-      data: { step, steps, mate, label, description, retryOutput: busy ? undefined : retryOutput, editor: cardEditor, status: statuses.get(step.id) }, selected: selected === step.id,
+      data: { step, steps, mate, label, description, retryOutput: busy ? undefined : retryOutput, editor: cardEditor, status: statuses.get(step.id) }, selected: selectedIds.includes(step.id),
       className: history && statuses.has(step.id) ? "cursor-pointer" : addedIds?.includes(step.id) ? "playbook-added" : undefined,
       ariaLabel: label + " · " + description.slice(0, 100),
     };
-  }), [steps, mates, cardEditor, statuses, selected, addedIds, history, busy, retryOutput]);
+  }), [steps, mates, cardEditor, statuses, selectedIds, addedIds, history, busy, retryOutput]);
   const edges = useMemo<Edge[]>(() => nodes.flatMap(({ data: { step, label } }) => step.links.map(({ port, to }) => {
     const used = routes.has(step.id) && (!routes.get(step.id) || routes.get(step.id) === port) &&
       statuses.has(to) && statuses.get(to) !== "skipped" && statuses.get(step.id) !== "skipped";
@@ -211,31 +223,34 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
           return;
         }
         if (shift || (keyboard && event.repeat)) return;
-        if (key === "v" && onPaste) {
+        if (key === "a" && selectMode) {
+          event.preventDefault();
+          onSelect([...steps, ...annotations].map(item => item.id));
+        } else if (key === "v" && onPaste) {
           event.preventDefault();
           setPlacing(undefined);
           setEditing(undefined);
           onPaste();
-        } else if (selected && key === "c" && !window.getSelection()?.toString()) {
+        } else if (selectedIds.length && key === "c" && !window.getSelection()?.toString()) {
           event.preventDefault();
-          onCopy(selected);
-        } else if (selected && key === "d") {
+          onCopy(selectedIds);
+        } else if (selectedIds.length && key === "d") {
           event.preventDefault();
-          onDuplicate(selected);
+          onDuplicate(selectedIds);
         }
         return;
       }
       if (!inBoard) return;
       if (event.key === "Escape") {
         if (placing) setPlacing(undefined);
-        else if (selected || history) onDismiss();
+        else if (selectedIds.length || history) onDismiss();
         else setPan(false);
         return;
       }
       if (history || field) return;
-      if (editable && selected && !event.repeat && (event.key === "Backspace" || event.key === "Delete")) {
+      if (editable && selectedIds.length && !event.repeat && (event.key === "Backspace" || event.key === "Delete")) {
         event.preventDefault();
-        removeItem(selected);
+        removeItems(selectedIds);
         return;
       }
       if (event.key === "Enter" && placing && placing !== "drawing" && board.current &&
@@ -263,20 +278,42 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
       document.removeEventListener("copy", handleKey);
       document.removeEventListener("paste", handleKey);
     };
-  }, [board, busy, history, editable, stepExpanded, menu, onUndo, onRedo, onCopy, onPaste, onDuplicate, removeItem, onDismiss, selected, setPan, placing, chooseTool, place]);
+  }, [board, busy, history, editable, stepExpanded, menu, onUndo, onRedo, onCopy, onPaste, onDuplicate, removeItems, onDismiss, selectedIds, onSelect, selectMode, steps, annotations, setPan, placing, chooseTool, place]);
 
   return <div ref={board} className="playbook-board relative isolate size-full overflow-hidden bg-primary-50 dark:bg-primary-950"
-    data-history={history} data-pan={pan} data-placing={placing} inert={stepExpanded}
+    data-multiple={multiple} data-history={history} data-pan={pan} data-placing={placing} inert={stepExpanded}
     onPointerDownCapture={event => {
       gesture.current = Symbol();
       if (menu && event.currentTarget.contains(event.target as Node)) setMenu(undefined);
+      // Shift-click also works over the inline editor, without putting the caret in it.
+      if (selectMode && event.button === 0 && shiftTarget(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }}
+    onPointerCancelCapture={() => setBoxSelecting(false)}
+    onClickCapture={event => {
+      const node = selectMode && shiftTarget(event);
+      if (!node || !node.dataset.id) return;
+      event.preventDefault();
+      event.stopPropagation();
+      node.focus({ preventScroll: true });
+      toggle(node.dataset.id);
     }}
     onMouseDownCapture={event => {
       // Right-clicking an idle card field should not start editing before contextmenu fires.
       if (!history && !busy && event.button === 2 && event.target instanceof Element &&
         event.target !== document.activeElement && event.target.matches(".playbook-step :is(input, textarea)")) event.preventDefault();
     }}
-    onKeyDownCapture={event => { if (!event.repeat) gesture.current = Symbol(); }}
+    onKeyDownCapture={event => {
+      if (!event.repeat) gesture.current = Symbol();
+      const node = selectMode && shiftTarget(event);
+      if (node && node === event.target && node.dataset.id && (event.key === "Enter" || event.key === " ")) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) toggle(node.dataset.id);
+      }
+    }}
     onContextMenu={event => {
       if (history || busy || stepExpanded || event.defaultPrevented || !(event.target instanceof Element)) return;
       const target = event.target;
@@ -293,8 +330,9 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
       setPan(false);
       if (node?.dataset.id) {
         node.focus({ preventScroll: true });
-        onSelect(node.dataset.id);
-        setMenu({ position: { x, y }, id: node.dataset.id });
+        const ids = selectedIds.includes(node.dataset.id) ? selectedIds : [node.dataset.id];
+        onSelect(ids);
+        setMenu({ position: { x, y }, ids });
       } else {
         setMenu({ position: { x, y }, point: screenToFlow(x, y) ?? { x, y } });
       }
@@ -319,7 +357,7 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
       if (editable && !placing && event.key === "Enter" && event.target instanceof HTMLElement && event.target.matches(".react-flow__node-annotation")) {
         event.preventDefault();
         const id = event.target.dataset.id;
-        onSelect(id);
+        if (id) onSelect([id]);
         setEditing(id);
         return;
       }
@@ -332,9 +370,11 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
       defaultViewport={camera?.viewport} fitView={fitOnLoad} fitViewOptions={fitOptions} minZoom={minZoom} maxZoom={maxZoom}
       deleteKeyCode={null} nodesConnectable={editable} nodesDraggable={editable}
       edgesReconnectable={false} elementsSelectable={editable} multiSelectionKeyCode={null}
-      selectNodesOnDrag={false} selectionKeyCode={null} panOnScroll={pan} panOnDrag={!drawing}
+      selectNodesOnDrag={false} selectionKeyCode={null} selectionOnDrag={selectMode} selectionMode={SelectionMode.Partial}
+      onSelectionStart={() => setBoxSelecting(true)} onSelectionEnd={() => setBoxSelecting(false)}
+      panOnScroll={pan} panOnDrag={selectMode ? [1] : !drawing}
       onMoveStart={event => { if (event && menu) setMenu(undefined); }}
-      onPaneClick={history || busy ? undefined : event => placing ? place(event.clientX, event.clientY) : onSelect()}
+      onPaneClick={history || busy ? undefined : event => placing ? place(event.clientX, event.clientY) : onSelect([])}
       onPaneMouseMove={placing ? event => {
         const el = preview.current;
         const rect = board.current?.getBoundingClientRect();
@@ -343,41 +383,51 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
         el.style.visibility = "visible";
       } : undefined}
       onPaneMouseLeave={() => { if (preview.current) preview.current.style.visibility = "hidden"; }}
-      onNodeClick={editable || (history && !busy) ? (_event, node) => { setPlacing(undefined); onSelect(node.id); } : undefined}
-      onEdgeClick={editable ? (_event, edge) => { setPlacing(undefined); onSelect(edge.source); } : undefined}
+      onNodeClick={editable || (history && !busy) ? (_event, node) => { setPlacing(undefined); onSelect([node.id]); } : undefined}
+      onEdgeClick={editable ? (_event, edge) => { setPlacing(undefined); onSelect([edge.source]); } : undefined}
       onNodesChange={changes => {
         if (!editable) return;
-        const chosen = changes.getByType("select").find(change => change.selected);
-        if (chosen && chosen.id !== selected) onSelect(chosen.id);
-        const moves = changes.getByType("position");
+        const selection = changes.getByType("select");
+        if (selection.length) {
+          const ids = new Set(selectedIds);
+          for (const change of selection) {
+            if (change.selected) ids.add(change.id);
+            else ids.delete(change.id);
+          }
+          onSelect([...ids]);
+        }
+        const moves = new Map(changes.getByType("position").map(change => [change.id, change.position]));
         const sizes = changes.getByType("dimensions").filter(change => change.resizing && change.dimensions);
-        if (sizes.length || moves.some(move => move.position && annotations.some(item => item.id === move.id))) {
-          const next = annotations.map(item => {
-            const point = moves.find(move => move.id === item.id)?.position;
+        if (!moves.size && !sizes.length) return;
+        // A drag can move cards and annotations together. Commit both in one history entry.
+        const patch: CanvasPatch = {};
+        if (sizes.length || annotations.some(item => moves.has(item.id))) {
+          patch.annotations = annotations.map(item => {
+            const point = moves.get(item.id);
             const size = sizes.find(change => change.id === item.id)?.dimensions;
             return !point && !size ? item : { ...item,
               ...(point && { x: Math.round(point.x), y: Math.round(point.y) }),
               ...(size && { width: Math.round(size.width), height: Math.round(size.height) }),
             };
           });
-          // Publish the controlled dimensions before React Flow's ResizeObserver measures this frame.
-          if (sizes.length) flushSync(() => onAnnotations(next, gesture.current));
-          else onAnnotations(next, gesture.current);
         }
-        if (moves.some(move => move.position && steps.some(step => step.id === move.id))) {
-          onChange(steps.map(step => {
-            const point = moves.find(move => move.id === step.id)?.position;
+        if (steps.some(step => moves.has(step.id))) {
+          patch.steps = steps.map(step => {
+            const point = moves.get(step.id);
             return point ? { ...step, x: Math.round(point.x), y: Math.round(point.y) } : step;
-          }), gesture.current);
+          });
         }
+        // Publish the controlled dimensions before React Flow's ResizeObserver measures this frame.
+        if (sizes.length) flushSync(() => onChange(patch, gesture.current));
+        else onChange(patch, gesture.current);
       }}
       isValidConnection={({ source, target, sourceHandle }) => canConnect(steps, source, target, sourceHandle ?? "next")}
-      onConnect={({ source, target, sourceHandle }) => { if (editable) onChange(connect(steps, source, target, sourceHandle ?? "next")); }}
+      onConnect={({ source, target, sourceHandle }) => { if (editable) onChange({ steps: connect(steps, source, target, sourceHandle ?? "next") }); }}
     >
       {showGrid && <Background color="var(--playbook-dots)" gap={20} size={1.5} />}
       {placing && placing !== "drawing" && <AnnotationPreview ref={preview} kind={placing} />}
       {drawing && editable && <DrawingLayer key={drawingTools.tool} tools={drawingTools} annotations={annotations}
-        onChange={items => onAnnotations(items, gesture.current)} />}
+        onChange={items => onChange({ annotations: items }, gesture.current)} />}
       <div className="playbook-dock">
         <div className="playbook-view-controls">
           <PlaybookViewTools empty={!steps.length && !annotations.length} hasSteps={!!steps.length} onFit={fit} onArrange={history ? undefined : () => {
@@ -388,6 +438,8 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
           {!history && (onUndo || onRedo) && <PlaybookEditHistory onUndo={busy ? undefined : onUndo} onRedo={busy ? undefined : onRedo} />}
         </div>
         {!history && <div className="playbook-edit-stack">
+          {multiple && selectMode && !boxSelecting && <SelectionTools count={selectedIds.length} copied={selectionCopied} onCopy={() => onCopy(selectedIds)}
+            onDuplicate={() => onDuplicate(selectedIds)} onRemove={() => removeItems(selectedIds)} />}
           {drawing && editable && <DrawingPalette tools={drawingTools} onChange={setDrawingTools}
             full={annotations.length >= PLAYBOOK_MAX_ANNOTATIONS} />}
           <PlaybookTools steps={steps} pan={pan} busy={busy} onPan={setPan} onAdd={onAdd}
@@ -397,7 +449,7 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
       </div>
     </ReactFlow>
     {menu && !history && !busy && !stepExpanded && <CanvasMenu target={menu} empty={!steps.length && !annotations.length}
-      onClose={() => setMenu(undefined)} onCopy={onCopy} onDuplicate={onDuplicate} onRemove={removeItem} onPaste={onPaste} onFit={fit} />}
+      onClose={() => setMenu(undefined)} onCopy={onCopy} onDuplicate={onDuplicate} onRemove={removeItems} onPaste={onPaste} onFit={fit} />}
     {!steps.length && !annotations.length && !placing && !history && <div className="pointer-events-none absolute inset-0 grid place-content-center justify-items-center gap-3 px-6 text-center">
       <Connect aria-hidden className="size-8 text-primary-400" />
       <span className="text-sm font-medium">Choose your first step</span>
