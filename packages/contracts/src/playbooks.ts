@@ -127,6 +127,8 @@ export interface PlaybookDraft {
   steps: PlaybookStep[];
   annotations?: PlaybookAnnotation[];
   groups?: PlaybookGroup[];
+  /** Layout locks on draft cards and annotations. A locked group includes all of its members. */
+  lockedIds?: string[];
 }
 
 export interface PlaybookVersion extends Pick<PlaybookDraft, "title" | "steps"> {

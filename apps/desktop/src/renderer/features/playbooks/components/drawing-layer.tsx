@@ -4,14 +4,15 @@ import { PLAYBOOK_MAX_ANNOTATIONS, type PlaybookAnnotation, type PlaybookDrawing
 import { Button } from "@/components/ui";
 import { Trash } from "@/components/ui/icons";
 import { appendPoint, newDrawing, strokePath, type DrawingTools, type StrokePoint } from "../lib/drawing";
+import { CanvasLockButton, LockBadge, type LockAction } from "./canvas-lock";
 
-export type DrawingNode = Node<{
+export type DrawingNode = Node<LockAction & {
   item: PlaybookDrawing;
   editable: boolean;
   onRemove(): void;
 }, "drawing">;
 
-export function DrawingCard({ data: { item, editable, onRemove }, selected, dragging }: NodeProps<DrawingNode>) {
+export function DrawingCard({ data: { item, editable, onRemove, locked, onToggleLock }, selected, dragging }: NodeProps<DrawingNode>) {
   const d = useMemo(() => strokePath(item.points, item.brush, item.size), [item.points, item.brush, item.size]);
   const above = useViewportStore(state => state.transform[1] + item.y * state.transform[2] > 128);
   return <>
@@ -19,9 +20,11 @@ export function DrawingCard({ data: { item, editable, onRemove }, selected, drag
       {/* Only the line catches clicks. Cards inside a hand-drawn circle remain usable. */}
       <path d={d} data-drawing-id={item.id} stroke="transparent" strokeWidth={10} vectorEffect="non-scaling-stroke" />
     </svg>
+    {locked && <LockBadge className="absolute -top-5 right-0" />}
     {selected && editable && !dragging && <NodeToolbar isVisible position={above ? Position.Top : Position.Bottom} offset={10}>
       <div className="playbook-annotation-tools nodrag nopan">
-        <Button aria-label="Delete drawing" tooltip="Delete drawing" onClick={onRemove}><Trash className="size-4" aria-hidden /></Button>
+        <CanvasLockButton name="drawing" locked={locked} onToggleLock={onToggleLock} />
+        {!locked && <Button aria-label="Delete drawing" tooltip="Delete drawing" onClick={onRemove}><Trash className="size-4" aria-hidden /></Button>}
       </div>
     </NodeToolbar>}
   </>;
@@ -54,10 +57,11 @@ function erase(gesture: Gesture, event: PointerEvent) {
 interface Props {
   tools: DrawingTools;
   annotations: PlaybookAnnotation[];
+  locked: ReadonlySet<string>;
   onChange(items: PlaybookAnnotation[]): void;
 }
 
-export function DrawingLayer({ tools, annotations, onChange }: Props) {
+export function DrawingLayer({ tools, annotations, locked, onChange }: Props) {
   const { tool } = tools;
   const { screenToFlowPosition, getZoom } = useReactFlow();
   const gesture = useRef<Gesture | null>(null);
@@ -81,7 +85,7 @@ export function DrawingLayer({ tools, annotations, onChange }: Props) {
       const before = current.erased.size;
       erase(current, event);
       if (before !== current.erased.size) {
-        onChange(annotations.filter(item => item.kind !== "drawing" || !current.erased.has(item.id)));
+        onChange(annotations.filter(item => item.kind !== "drawing" || locked.has(item.id) || !current.erased.has(item.id)));
       }
       return;
     }

@@ -28,7 +28,9 @@ it("upgrades published V1 graphs, pending approvals, attempts and receipts witho
     db.exec(migration("0061_playbook_files"));
     db.exec(migration("0062_playbook_annotations"));
     db.exec(migration("0063_playbook_groups"));
-    expect(db.prepare("SELECT annotations,canvas_groups FROM playbooks").get()).toEqual({ annotations: "[]", canvas_groups: "[]" });
+    db.exec(migration("0064_playbook_canvas_locks"));
+    expect(db.prepare("SELECT annotations,canvas_groups,canvas_locked_ids FROM playbooks").get())
+      .toEqual({ annotations: "[]", canvas_groups: "[]", canvas_locked_ids: "[]" });
     const book = db.prepare("SELECT steps,scheduled FROM playbooks").get() as {steps:string; scheduled:string};
     const published: PlaybookDraft = JSON.parse(book.scheduled);
     expect(published.steps).toEqual(JSON.parse(book.steps));

@@ -51,6 +51,25 @@ it("moves a hand-placed group as one frame and lines up both external connection
   expectLayout(draft, next);
 });
 
+it("reserves locked cards and their frames first, and routes successors from their actual position", () => {
+  const source = newPlaybook(playbookTemplates()[0]);
+  const [entry, mate, output] = source.steps;
+  const note = newAnnotation("sticky", { x: 410, y: 105 });
+  const group = { id: "frame", name: "News", itemIds: [mate.id, note.id] };
+  const draft = { ...source, steps: [entry, { ...mate, x: 5, y: 26 }, output], annotations: [note],
+    groups: [group], lockedIds: group.itemIds };
+  const next = arrangeCanvas(draft);
+  expect(next.steps[1]).toEqual(draft.steps[1]);
+  expect(next.annotations).toEqual([note]);
+  expect(next.steps[2].x).toBeGreaterThan(groupBounds([draft.steps[1], note]).right);
+  expect(next.steps[2].y).toBe(26);
+  expectLayout(draft, next);
+  const single = { ...source, steps: [{ ...entry, x: 234, y: 112 }, mate, output], lockedIds: [entry.id] };
+  const placed = arrangeCanvas(single);
+  expect(placed.steps[0]).toEqual(single.steps[0]);
+  expectLayout(single, placed);
+});
+
 it("keeps loose artwork and annotation-only frames fixed, including the space between notes", () => {
   const source = newPlaybook(playbookTemplates()[0]);
   const a = newAnnotation("text", { x: -360, y: 20 });

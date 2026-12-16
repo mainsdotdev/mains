@@ -504,6 +504,18 @@ Migration 0063 stores names, colors and membership in the draft's `canvas_groups
 column. Frames follow member bounds and stay out of execution, published
 versions and run history.
 
+Lock or unlock items from the context menu, the selection toolbar, a card
+header or the tools above a note or drawing. Locking any group member locks
+the whole group. Lock on a mixed selection locks the remaining items.
+Dragging, arrow keys, alignment, removal and the eraser skip locked items.
+Arrange steps and step insertion reserve their positions. Unlock before
+resizing or editing a note or changing group membership. Card settings and
+connections remain editable. Locking a Parallel or Merge prevents deletion
+of either end because the two are removed together.
+Migration 0064 stores the locked member IDs in the draft's `canvas_locked_ids`.
+Undo and Redo include lock changes. Duplicating a Playbook retains its locks,
+while individual copies pasted onto a canvas start unlocked.
+
 Right-click a selected item or use the selection toolbar to copy, duplicate or
 remove the selection. Right-click empty canvas to paste at that point or fit
 the view. Cmd/Ctrl+C, V and D copy, paste and duplicate the selection. Text fields keep

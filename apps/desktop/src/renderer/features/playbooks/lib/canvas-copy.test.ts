@@ -10,18 +10,20 @@ it("copies complete groups with fresh member IDs while leaving partial copies in
   const source = newPlaybook(playbookTemplates()[0]);
   const sticky = newAnnotation("sticky", { x: 20, y: 50 });
   const group = { id: "review", name: "Review", color: "blue" as const, itemIds: [sticky.id, source.steps[1].id] };
-  const draft = { ...source, annotations: [sticky], groups: [group] };
+  const draft = { ...source, annotations: [sticky], groups: [group], lockedIds: group.itemIds };
   const partial = copyCanvasItems(draft, [sticky.id])!;
   expect(pasteCanvasItems(newPlaybook(), partial).draft.groups).toBeUndefined();
   const copy = copyCanvasItems(draft, group.itemIds)!;
   const { draft: pasted, ids } = pasteCanvasItems(draft, copy);
   expect(pasted.groups).toHaveLength(2);
+  expect(pasted.lockedIds).toEqual(group.itemIds);
   expect(pasted.groups![0]).toEqual(group);
   expect(pasted.groups![1]).toEqual({ name: "Review", color: "blue", id: expect.not.stringMatching(/^review$/), itemIds: [ids[1], ids[0]] });
   const duplicate = duplicatePlaybook(draft);
   expect(duplicate.groups![0].color).toBe("blue");
   expect(duplicate.groups![0].itemIds).toEqual([duplicate.annotations![0].id, duplicate.steps[1].id]);
   expect(duplicate.groups![0].id).not.toBe(group.id);
+  expect(duplicate.lockedIds).toEqual(duplicate.groups![0].itemIds);
 });
 
 it("makes detached copies without re-routing a live path and finds a free row on each paste", () => {

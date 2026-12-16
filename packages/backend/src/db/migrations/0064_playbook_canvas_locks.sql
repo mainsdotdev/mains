@@ -1,0 +1,1 @@
+ALTER TABLE `playbooks` ADD `canvas_locked_ids` text DEFAULT '[]' NOT NULL;

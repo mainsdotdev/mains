@@ -43,7 +43,7 @@ function releaseUnused(row: BookRow, updated?: BookRow, history: string[] = []) 
 function details(row: BookRow): Playbook {
   const history = repo.history(row.id);
   const webhookEntryIds = webhookIds(row.steps).filter(entryId => playbookWebhooks.registered({ playbookId: row.id, entryId }));
-  return { ...summary(row, history[0] ?? null), steps: row.steps, annotations: row.annotations, groups: row.groups, history,
+  return { ...summary(row, history[0] ?? null), steps: row.steps, annotations: row.annotations, groups: row.groups, lockedIds: row.lockedIds, history,
     hasUnpublishedChanges: !!row.scheduled && row.revision !== row.scheduled.revision && !samePlaybookAutomation(row, row.scheduled),
     webhookEntryIds, liveWebhookEntryIds: webhookIds(row.scheduled?.steps) };
 }

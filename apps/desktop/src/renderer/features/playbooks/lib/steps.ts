@@ -202,7 +202,7 @@ export function addFiles(steps: PlaybookStep[], files: PlaybookFile[], targetId?
 }
 
 /** Only an explicit selection inserts into an existing route. */
-export function addStep(steps: PlaybookStep[], kind: NewStepKind, selected?: string, port = "next") {
+export function addStep(steps: PlaybookStep[], kind: NewStepKind, selected?: string, port = "next", locked?: ReadonlySet<string>) {
   if (steps.length + (kind === "parallel" ? 4 : 1) > PLAYBOOK_MAX_STEPS) throw new Error(`Use at most ${PLAYBOOK_MAX_STEPS} steps`);
   const id = nanoid();
   const action = initialAction(kind);
@@ -267,6 +267,8 @@ export function addStep(steps: PlaybookStep[], kind: NewStepKind, selected?: str
   const width = (kind === "parallel" ? 3 : 1) * columnSpacing;
   const shift = Math.max(0, ...after.map(next => next.x >= x - columnSpacing || Math.abs(next.y - y) < stepHeight ? x + width - next.x : 0));
   const tail = new Set(shift ? after.flatMap(s => reachable(steps, s)) : []);
+  // Reserve pinned cards before looking for room for the inserted steps.
+  for (const step of tail) if (locked?.has(step.id)) tail.delete(step);
   const occupied = steps.filter(s => !tail.has(s));
   const added: PlaybookStep[] = [];
   function place(step: PlaybookStep) {

@@ -5,6 +5,7 @@ import { PLAYBOOK_ANNOTATION_LENGTH, playbookAnnotationBounds, playbookAnnotatio
 import { Button, DropdownMenu, DropdownMenuItem, Textarea } from "@/components/ui";
 import { ArrowUp, Trash } from "@/components/ui/icons";
 import { annotationTools } from "../lib/annotations";
+import { CanvasLockButton, LockBadge, type LockAction } from "./canvas-lock";
 
 type Kind = PlaybookNote["kind"];
 
@@ -19,7 +20,7 @@ export function AnnotationPreview({ kind, ref }: { kind: Kind; ref: Ref<HTMLDivE
   </div>;
 }
 
-type AnnotationData = {
+type AnnotationData = LockAction & {
   item: PlaybookNote;
   editable: boolean;
   editing: boolean;
@@ -30,18 +31,24 @@ type AnnotationData = {
 
 export type AnnotationNode = Node<AnnotationData, "annotation">;
 
-function AnnotationTools({ item, onChange, onRemove }: AnnotationData) {
+function AnnotationTools({ item, onChange, onRemove, locked, onToggleLock }: AnnotationData) {
   const [menu, setMenu] = useState<{ type: "size" | "color"; rect: DOMRect }>();
   const [x, y, zoom] = useViewportStore(state => state.transform);
   const width = useViewportStore(state => state.width);
   const center = x + (item.x + item.width / 2) * zoom;
-  const shift = Math.max(132 - center, Math.min(0, width - 132 - center));
+  const halfWidth = locked ? 24 : 150;
+  const shift = Math.max(halfWidth - center, Math.min(0, width - halfWidth - center));
   const position = y + item.y * zoom < 130 ? Position.Bottom : Position.Top;
   const colorLabel = item.kind === "sticky" ? "Note color" : "Text color";
   const { label } = annotationTools[item.kind];
   const toggle = (type: "color" | "size", target: HTMLElement) =>
     setMenu(menu?.type === type ? undefined : { type, rect: target.getBoundingClientRect() });
 
+  if (locked) return <NodeToolbar isVisible position={position} offset={10}>
+    <div className="playbook-annotation-tools nodrag nopan">
+      <CanvasLockButton name={label} locked onToggleLock={onToggleLock} />
+    </div>
+  </NodeToolbar>;
   return <NodeToolbar isVisible position={position} offset={14}>
     <div role="group" aria-label={`${label} formatting`} className="playbook-annotation-tools nodrag nopan nowheel"
       style={{ transform: `translateX(${shift}px)` }} onMouseDown={event => event.preventDefault()}>
@@ -60,6 +67,7 @@ function AnnotationTools({ item, onChange, onRemove }: AnnotationData) {
       <Button aria-label="Strikethrough" tooltip="Strikethrough" aria-pressed={item.strike}
         onClick={() => onChange({ ...item, strike: !item.strike })}><span className="line-through">S</span></Button>
       <span aria-hidden className="h-5 w-px bg-primary/15" />
+      <CanvasLockButton name={label} locked={false} onToggleLock={onToggleLock} />
       <Button aria-label={`Delete ${label}`} tooltip="Delete" onClick={onRemove}><Trash className="size-4" aria-hidden /></Button>
     </div>
     {menu && <DropdownMenu isOpen aria-label={menu.type === "color" ? colorLabel : "Text size"}
@@ -77,8 +85,8 @@ function AnnotationTools({ item, onChange, onRemove }: AnnotationData) {
 }
 
 export function AnnotationCard({ data, selected, dragging }: NodeProps<AnnotationNode>) {
-  const { item, editable, editing, onEdit, onChange } = data;
-  const active = selected && editable;
+  const { item, editable, editing, onEdit, onChange, locked } = data;
+  const active = selected && editable && !locked;
   const { label, placeholder } = annotationTools[item.kind];
   const surface = useRef<HTMLDivElement>(null);
   // Wrapping can change after resizing or formatting, even without a keystroke.
@@ -90,15 +98,14 @@ export function AnnotationCard({ data, selected, dragging }: NodeProps<Annotatio
     onChange({ ...item, height }, "measure");
   }, [active, item, onChange]);
   return <>
-    {active && <>
-      <NodeResizer {...playbookAnnotationBounds[item.kind]} maxWidth={playbookAnnotationBounds.maxWidth}
-        maxHeight={playbookAnnotationBounds.maxHeight} />
-      {!dragging && <AnnotationTools {...data} />}
-    </>}
+    {active && <NodeResizer {...playbookAnnotationBounds[item.kind]} maxWidth={playbookAnnotationBounds.maxWidth}
+      maxHeight={playbookAnnotationBounds.maxHeight} />}
+    {locked && <LockBadge className="absolute -top-5 right-0" />}
+    {selected && editable && !dragging && <AnnotationTools {...data} />}
     <div ref={surface} className="playbook-annotation" data-color={item.color} data-kind={item.kind} data-size={item.size}
       data-bold={item.bold} data-strike={item.strike} onDoubleClick={event => {
         event.stopPropagation();
-        if (editable) onEdit(true);
+        if (editable && !locked) onEdit(true);
       }}>
       {editing && active ? <Textarea variant="bare" autoFocus className="nodrag nopan nowheel noscrollbar"
         aria-label={label} placeholder={placeholder} maxLength={PLAYBOOK_ANNOTATION_LENGTH} value={item.text}

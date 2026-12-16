@@ -25,9 +25,9 @@ function freeRow(bounds: Bounds, dy: number, occupied: Bounds[]) {
 
 /** Arrange connected cards and frames, leaving standalone artwork in place. */
 export function arrangeCanvas(draft: PlaybookDraft): PlaybookDraft {
-  const { steps, annotations = [], groups = [] } = draft;
+  const { steps, annotations = [], groups = [], lockedIds = [] } = draft;
   const layout = arrange(steps);
-  if (!groups.length && !annotations.length) return { ...draft, steps: layout };
+  if (!groups.length && !annotations.length && !lockedIds.length) return { ...draft, steps: layout };
 
   const items = new Map([...steps, ...annotations].map(item => [item.id, item]));
   const index = indexGroups(groups);
@@ -52,6 +52,16 @@ export function arrangeCanvas(draft: PlaybookDraft): PlaybookDraft {
   const occupied = annotations.filter(item => !index.has(item.id)).map(itemBounds);
   for (const [id, bounds] of frames) if (!pending.has(id)) occupied.push(bounds);
   const moves = new Map<string, { dx: number; dy: number; right: number }>();
+  // Locked cards and frames are already placed. Their successors can still
+  // follow them, and unrelated paths must leave space for them.
+  for (const itemId of lockedIds) {
+    const id = blockId(itemId);
+    const block = pending.get(id);
+    if (!block) continue;
+    pending.delete(id);
+    occupied.push(block.bounds);
+    moves.set(id, { dx: 0, dy: 0, right: block.bounds.right });
+  }
   while (pending.size) {
     // Grouping A and C in A → B → C creates a cycle only between frames. Break
     // the tie in flow order without splitting the group or changing any links.

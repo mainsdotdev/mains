@@ -12,6 +12,7 @@ import { PlaybookStatusBadge } from "./playbook-status-badge";
 import { FileCard } from "./file-card";
 import { StepFields } from "./step-fields";
 import { StepIcon } from "./step-icon";
+import { CanvasLockButton, LockBadge, type LockAction } from "./canvas-lock";
 
 export interface CardEditor extends Pick<Playbook, "webhookEntryIds" | "liveWebhookEntryIds"> {
   mates: Assistant[];
@@ -21,7 +22,7 @@ export interface CardEditor extends Pick<Playbook, "webhookEntryIds" | "liveWebh
   onExpand(id: string, opener: HTMLButtonElement): void;
 }
 
-export type Card = Node<{
+export type Card = Node<LockAction & {
   step: PlaybookStep;
   steps: PlaybookStep[];
   retryOutput?(id: string): void;
@@ -53,7 +54,7 @@ function EntrySummary({ step, editor }: { step: Entry; editor?: CardEditor }) {
   </div>;
 }
 
-export function StepCard({ data: { step, steps, retryOutput, mate, status, label, description, editor }, selected, isConnectable }: NodeProps<Card>) {
+export function StepCard({ data: { step, steps, retryOutput, mate, status, label, description, editor, locked, onToggleLock }, selected, isConnectable }: NodeProps<Card>) {
   const title = step.kind === "entry" || step.kind === "parallel" ? label : stepNames[step.kind];
   const ports = openPorts(step);
   const showLabels = ports.length > 1 || (step.kind === "condition" && ports.length === 1);
@@ -81,6 +82,11 @@ export function StepCard({ data: { step, steps, retryOutput, mate, status, label
       {step.kind === "entry" && step.timing && editor && !status &&
         <span className="text-primary-500">{editor.published ? "Scheduled" : "Draft schedule"}</span>}
       {editor && <div inert={!editable} className="nodrag nopan flex">
+        <div className="relative grid size-6 place-items-center">
+          {locked && <LockBadge className="absolute group-hover/step:hidden group-focus-within/step:hidden pointer-coarse:hidden" />}
+          <CanvasLockButton name={title + " step"} locked={locked} onToggleLock={onToggleLock}
+            className="grid size-6 place-items-center rounded-lg text-primary-500 opacity-0 hover:bg-primary-500/10 group-hover/step:opacity-100 group-focus-within/step:opacity-100 pointer-coarse:opacity-100" />
+        </div>
         <Button variant="icon" iconSize="sm" aria-label={`Expand ${title} step`} aria-haspopup="dialog" tooltip="Expand step"
           className="opacity-0 group-hover/step:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
           onClick={event => {

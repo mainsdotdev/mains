@@ -8,7 +8,7 @@ export type CanvasPoint = { x: number; y: number };
 export type CanvasCopy = { steps: PlaybookStep[]; annotations: PlaybookAnnotation[]; groups?: PlaybookGroup[]; anchor?: string };
 
 /** Keep only links within the copy. File cards share their immutable backend original. */
-export function duplicateCanvasItems(copy: CanvasCopy) {
+export function duplicateCanvasItems(copy: CanvasCopy, lockedIds?: string[]) {
   const ids = new Map([...copy.steps, ...copy.annotations].map(item => [item.id, nanoid()]));
   const remap = (text: string) => text.replace(variablePattern, (token, id) => token.replace(id, ids.get(id) ?? id));
   const steps: PlaybookStep[] = structuredClone(copy.steps).map(step => ({
@@ -24,7 +24,8 @@ export function duplicateCanvasItems(copy: CanvasCopy) {
   const groups = copy.groups?.map(group => ({
     ...group, id: nanoid(), itemIds: group.itemIds.map(id => ids.get(id)!),
   }));
-  return { steps, annotations, groups };
+  // Copy layout locks only when duplicating the whole Playbook. Pasted items start movable.
+  return { steps, annotations, groups, lockedIds: lockedIds?.map(id => ids.get(id)!) };
 }
 
 export function copyCanvasItems(draft: PlaybookDraft, ids: string[]): CanvasCopy | undefined {

@@ -754,6 +754,78 @@ it("groups with the keyboard, dissolves a group on single member removal and und
   expect(canvas.querySelectorAll(".react-flow__node-playbook")).toHaveLength(3);
 });
 
+it("locks a selection in one undoable edit and keeps the lock when reopening the draft", async () => {
+  const draft = newPlaybook(playbookTemplates()[0]);
+  book = { ...createBook(draft), scheduledRevision: 1, nextRunAt: 123456 };
+  const view = open(PLAYBOOKS_PATH + "/" + book.id);
+  const entry = await screen.findByRole("group", { name: /^Entry ·/ });
+  const mate = screen.getByRole("group", { name: /^Mate ·/ });
+  fireEvent.click(entry);
+  fireEvent.click(mate, { shiftKey: true });
+  fireEvent.click(button("Lock selection"));
+  expect(entry.classList.contains("draggable")).toBe(false);
+  expect(mate.classList.contains("draggable")).toBe(false);
+  expect(button("Remove selection").hasAttribute("disabled")).toBe(true);
+  expect(screen.queryByRole("button", { name: "Align & distribute" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Update schedule" })).toBeNull();
+  fireEvent.keyDown(entry, { key: "ArrowRight" });
+  fireEvent.keyDown(entry, { key: "Backspace" });
+  fireEvent.click(button("Undo"));
+  expect(button("Undo").hasAttribute("disabled")).toBe(true);
+  expect(button("Lock selection")).toBeTruthy();
+  fireEvent.click(button("Redo"));
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(book.lockedIds).toEqual(draft.steps.slice(0, 2).map(step => step.id));
+  expect(book.steps).toEqual(draft.steps);
+  view.unmount();
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const lockedEntry = await screen.findByRole("group", { name: /^Entry ·/ });
+  fireEvent.click(button("Expand Entry step"));
+  expect(button("Remove step").hasAttribute("disabled")).toBe(true);
+  fireEvent.click(button("Close step settings"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.contextMenu(lockedEntry);
+  expect(screen.getByRole("menuitem", { name: "Remove" }).hasAttribute("disabled")).toBe(true);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Unlock" }));
+  expect(lockedEntry.classList.contains("draggable")).toBe(true);
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(book.lockedIds).toEqual([draft.steps[1].id]);
+});
+
+it("locks the entire group, skips it in mixed deletions and unlocks it from the frame", async () => {
+  const draft = newPlaybook(playbookTemplates()[0]);
+  const group = { id: "frame", name: "Review", itemIds: [draft.steps[0].id, "note"] };
+  book = createBook({ ...draft, groups: [group], annotations: [
+    { id: "note", kind: "sticky", text: "Check", x: 0, y: 300, width: 200, height: 200,
+      color: "yellow", size: "medium", bold: false, strike: false },
+  ] });
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const frame = await screen.findByRole("button", { name: "Select group Review" });
+  fireEvent.contextMenu(frame);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Lock" }));
+  const note = screen.getByRole("group", { name: /Sticky Note · Check/ });
+  expect(note.classList.contains("draggable")).toBe(false);
+  expect(screen.queryByRole("button", { name: "Ungroup selection" })).toBeNull();
+  fireEvent.click(screen.getByRole("group", { name: /^Output ·/ }), { shiftKey: true });
+  fireEvent.click(button("Remove selection"));
+  expect(screen.queryByRole("group", { name: /^Output ·/ })).toBeNull();
+  expect(screen.getByRole("group", { name: /^Entry ·/ })).toBeTruthy();
+  fireEvent.doubleClick(note.querySelector(".playbook-annotation")!);
+  expect(screen.queryByRole("textbox", { name: "Sticky Note" })).toBeNull();
+  expect(note.querySelector(".react-flow__resize-control")).toBeNull();
+  fireEvent.click(frame);
+  fireEvent.click(button("Unlock selection"));
+  expect(button("Ungroup selection")).toBeTruthy();
+  expect(note.classList.contains("draggable")).toBe(true);
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(book.lockedIds).toEqual([]);
+  expect(book.groups).toEqual([group]);
+  expect(book.annotations?.[0]).toMatchObject({ kind: "sticky", text: "Check" });
+});
+
 it("aligns and distributes the selection from both menus as separate layout edits", async () => {
   const draft = newPlaybook(playbookTemplates()[0]);
   const steps = draft.steps.map((step, i) => ({ ...step, x: [0, 358, 870][i], y: [0, 100, 36][i] }));
@@ -1272,8 +1344,9 @@ it("draws with independent brushes, cancels unfinished strokes and saves drawing
 it("erases a crossed stroke between pointer samples and leaves other annotations alone", async ({ onTestFinished }) => {
   const draft = newPlaybook(playbookTemplates()[0]);
   const stroke = { kind: "drawing", brush: "pen", color: "default", size: "thin", x: 18, y: 0, width: 12, height: 42 } as const;
-  book = createBook({ ...draft, annotations: [
+  book = createBook({ ...draft, lockedIds: ["locked"], annotations: [
     { ...stroke, id: "crossed", points: [[2, 2], [2, 40]] },
+    { ...stroke, id: "locked", points: [[2, 2], [2, 40]] },
     { ...stroke, id: "untouched", x: 100, points: [[2, 2], [2, 40]] },
     { id: "note", kind: "sticky", color: "yellow", text: "Reminder", size: "medium", bold: false, strike: false,
       x: 0, y: 0, width: 180, height: 180 },
@@ -1285,7 +1358,8 @@ it("erases a crossed stroke between pointer samples and leaves other annotations
   const layer = canvas.querySelector<HTMLElement>(".playbook-drawing-layer")!;
   layer.setPointerCapture = vi.fn();
   const original = document.elementsFromPoint;
-  document.elementsFromPoint = x => Math.abs(x - 20) < 3 ? [layer, canvas.querySelector('[data-drawing-id="crossed"]')!] : [layer];
+  document.elementsFromPoint = x => Math.abs(x - 20) < 3
+    ? [layer, ...canvas.querySelectorAll('[data-drawing-id="crossed"], [data-drawing-id="locked"]')] : [layer];
   onTestFinished(() => {
     if (original) document.elementsFromPoint = original;
     else Reflect.deleteProperty(document, "elementsFromPoint");
@@ -1293,7 +1367,7 @@ it("erases a crossed stroke between pointer samples and leaves other annotations
   fireEvent.pointerDown(layer, { pointerId: 1, button: 0, clientX: 0, clientY: 10 });
   fireEvent.pointerMove(layer, { pointerId: 1, clientX: 40, clientY: 10 });
   fireEvent.pointerUp(layer, { pointerId: 1, clientX: 40, clientY: 10 });
-  await waitFor(() => expect(book.annotations?.map(item => item.id)).toEqual(["untouched", "note"]));
+  await waitFor(() => expect(book.annotations?.map(item => item.id)).toEqual(["locked", "untouched", "note"]));
   expect(book.steps).toEqual(draft.steps);
 });
 

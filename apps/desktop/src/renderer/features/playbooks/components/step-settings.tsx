@@ -25,7 +25,7 @@ interface Props {
   notice?: ReactNode;
   onChange(step: PlaybookStep): void;
   onClose(): void;
-  onRemove(): void;
+  onRemove?(): void;
   onFiles(selection: FileSelection): void;
   onTest(test: NonNullable<StartPlaybook["test"]>): void;
 }
@@ -60,7 +60,7 @@ export function StepSettings({ steps, step, mates, sample, stepTest, busy, saved
     <div className="shrink-0 space-y-2 px-6 py-5">
       {notice && <div className="max-h-[22vh] overflow-y-auto">{notice}</div>}
       <div className="flex items-center gap-2">
-        <Button variant="icon" tooltip="Remove step" aria-label="Remove step" onClick={onRemove}
+        <Button variant="icon" tooltip={onRemove ? "Remove step" : "Unlock before removing"} aria-label="Remove step" disabled={!onRemove} onClick={onRemove}
           className="enabled:hover:bg-danger/10 enabled:hover:text-danger">
           <Trash aria-hidden="true" />
         </Button>

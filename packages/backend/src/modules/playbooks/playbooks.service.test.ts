@@ -322,6 +322,27 @@ describe("Playbook editing and admission", () => {
     // Older editors can remove a member without knowing about groups.
     expect(books.update({ ...key(saved), ...flow, annotations: [] }).groups).toEqual([]);
   });
+  it("persists canvas locks across saves without changing publication or run inputs", async () => {
+    const flow = draft(schedule, await mate(), notify);
+    const note = { id: "note", kind: "sticky", text: "Check", x: 20, y: 10, width: 200, height: 220,
+      color: "yellow", size: "medium", bold: false, strike: false } as const;
+    const book = books.create({ ...flow, annotations: [note], lockedIds: ["1"] });
+    const live = books.setSchedule({ ...key(book), enabled: true });
+    expect(rows("playbooks")[0]).toHaveProperty("scheduled", expect.not.stringContaining("lockedIds"));
+    const groups = [{ id: "team", name: "News", itemIds: ["1", note.id] }];
+    const saved = books.update({ ...key(live), ...flow, groups });
+    expect(books.getById(book.id)?.lockedIds).toEqual(["1", note.id]);
+    expect(saved.hasUnpublishedChanges).toBe(false);
+    const id = start(saved);
+    await books.tick();
+    expect(run(id).snapshot).not.toHaveProperty("lockedIds");
+    const older = books.update({ ...key(saved), ...flow, annotations: [] });
+    expect(older.lockedIds).toEqual(["1"]);
+    expect(books.update({ ...key(older), ...flow, lockedIds: [] }).lockedIds).toEqual([]);
+    for (const lockedIds of [["missing"], ["0", "0"], ["0", "1", "2", "3"]]) {
+      expect(() => books.create({ ...flow, lockedIds })).toThrow("Invalid canvas locks");
+    }
+  });
   it("rejects missing, nested, overlapping or invalid group members", async () => {
     const flow = draft(schedule, await mate(), review, notify);
     const group = { id: "a", name: "News", itemIds: ["0", "1"] };

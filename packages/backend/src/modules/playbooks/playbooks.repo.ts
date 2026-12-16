@@ -53,7 +53,7 @@ export const playbooksRepo = {
   create(row: typeof playbooks.$inferInsert) {
     getDb().insert(playbooks).values(row).run();
   },
-  patch(id: string, values: Partial<Pick<BookRow, "title" | "steps" | "annotations" | "groups" | "revision" | "scheduled" | "nextRunAt" | "scheduleError">>) {
+  patch(id: string, values: Partial<Pick<BookRow, "title" | "steps" | "annotations" | "groups" | "lockedIds" | "revision" | "scheduled" | "nextRunAt" | "scheduleError">>) {
     getDb().update(playbooks).set({ ...values, updatedAt: sql`(unixepoch())` }).where(and(local, eq(playbooks.id, id))).run();
   },
   delete(id: string) {

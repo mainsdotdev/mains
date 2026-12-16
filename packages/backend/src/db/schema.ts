@@ -1728,6 +1728,7 @@ export const playbooks = sqliteTable("playbooks", {
   steps: text("steps", { mode: "json" }).$type<PlaybookStep[]>().notNull(),
   annotations: text("annotations", { mode: "json" }).$type<PlaybookAnnotation[]>().notNull().default([]),
   groups: text("canvas_groups", { mode: "json" }).$type<PlaybookGroup[]>().notNull().default([]),
+  lockedIds: text("canvas_locked_ids", { mode: "json" }).$type<string[]>().notNull().default([]),
   scheduled: text("scheduled", { mode: "json" }).$type<PlaybookVersion & {
     /** Sorted by due time. */
     slots: { entryId: string; at: number }[];

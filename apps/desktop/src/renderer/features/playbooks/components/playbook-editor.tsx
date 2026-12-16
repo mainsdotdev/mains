@@ -21,6 +21,7 @@ import { useLazyGetAppSettingsQuery } from "@/lib/redux/api/appSettingsApi";
 import { attachFiles, type FileSelection } from "../lib/files";
 import { copyCanvasItems, pasteCanvasItems, type CanvasCopy, type CanvasPoint } from "../lib/canvas-copy";
 import { arrangeCanvas } from "../lib/canvas-layout";
+import { canvasLocks } from "../lib/canvas-locks";
 import type { EditDirection, EditGroup, TabEdits } from "../lib/draft-edits";
 import { addStep, openPorts, portLabel, removeStep, timeLabel, updateStep, type NewStepKind } from "../lib/steps";
 import { duplicatePlaybook, newPlaybook } from "../lib/templates";
@@ -108,6 +109,7 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
   };
   const snapshot = history && run ? run.snapshot : null;
   const steps = snapshot?.steps ?? draft.steps;
+  const locks = canvasLocks(steps, history ? undefined : draft.lockedIds);
   const selected = steps.find(step => step.id === selectedId);
   const expandButton = useRef<HTMLButtonElement>(null);
   const details = useModalViewTransition({ canOpen: !history });
@@ -211,7 +213,7 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
       const latest = await editor.flush();
       if (!alive()) return;
       if (latest.revision !== current.revision) throw new Error("The playbook changed during upload. Add the files again.");
-      editor.change({ title: current.title, steps: next, annotations: current.annotations });
+      editor.change({ ...draft, steps: next });
       if (selection.kind && !selection.replaceId) setAddition({ ids: next.slice(current.steps.length).map(step => step.id) });
       if (!selection.replaceId) select(current.steps.find(s => s.id === targetId && s.kind === "mate")?.id ?? next.at(-1)?.id);
       await editor.flush();
@@ -226,7 +228,7 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
     }
     setAdding(undefined);
     try {
-      const result = addStep(steps, kind, selected?.id, port ?? ports[0]);
+      const result = addStep(steps, kind, selected?.id, port ?? ports[0], locks.locked);
       if (kind === "condition") void getSettings().then(({ data }) => {
         if (alive() && data && !data.playbookCondition) setPromptModel(true);
       });
@@ -237,11 +239,13 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
   };
   const remove = (ids: string[]) => {
     if (history || busy) return;
+    const removable = ids.filter(id => !locks.protectedIds.has(id));
+    if (!removable.length) return;
     details.dismiss();
     setError("");
-    const next = ids.reduce((items, id) => items.some(step => step.id === id) ? removeStep(items, id) : items, steps);
-    editor.change({ ...draft, steps: next, annotations: draft.annotations?.filter(item => !ids.includes(item.id)) });
-    select(undefined);
+    const next = removable.reduce((items, id) => items.some(step => step.id === id) ? removeStep(items, id) : items, steps);
+    editor.change({ ...draft, steps: next, annotations: draft.annotations?.filter(item => !removable.includes(item.id)) });
+    onTabChange({ selectedIds: ids.filter(id => locks.protectedIds.has(id)) });
   };
   const insertCopy = (copy?: CanvasCopy, point?: CanvasPoint) => {
     if (!copy || history || lock.current || expanded || deleting || adding || promptModel) return;
@@ -301,6 +305,7 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
       selectedIds={history ? (inspected ? [inspected.stepId] : []) : selectedIds} addition={history ? undefined : addition}
       annotations={history ? [] : draft.annotations ?? []}
       groups={history ? [] : draft.groups ?? []}
+      locks={locks}
       selectionCopied={shallowEqual(copiedIds, selectedIds)}
       onCopy={ids => {
         const copy = copyCanvasItems(draft, ids);
@@ -355,7 +360,8 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
           onOpenRun={id => void perform(() => visit(id))}
           stepTest={tab?.stepTest} onTestChange={stepTest => onTabChange({ stepTest })}
           notice={error || editor.failure ? notice : null} onChange={editStep}
-          onClose={() => details.collapse()} onRemove={() => remove([selected.id])} onTest={test => void execute({ test })} />
+          onClose={() => details.collapse()} onRemove={locks.protectedIds.has(selected.id) ? undefined : () => remove([selected.id])}
+          onTest={test => void execute({ test })} />
       </div>
     </Modal>}
     {promptModel && <ConditionModel onClose={() => setPromptModel(false)} />}

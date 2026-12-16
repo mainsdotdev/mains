@@ -96,14 +96,15 @@ export function newPlaybook(template?: PlaybookTemplate): PlaybookDraft {
 }
 
 /** Copy only the draft. Links follow step IDs, even for disconnected or hand-placed cards. */
-export function duplicatePlaybook({ title, steps, annotations, groups }: PlaybookDraft): PlaybookDraft {
+export function duplicatePlaybook({ title, steps, annotations, groups, lockedIds }: PlaybookDraft): PlaybookDraft {
   const suffix = " (copy)";
   const name = title.slice(0, playbookTitleLimit - suffix.length).replace(/[\uD800-\uDBFF]$/, "").trimEnd();
-  const copied = duplicateCanvasItems({ steps, annotations: annotations ?? [], groups });
+  const copied = duplicateCanvasItems({ steps, annotations: annotations ?? [], groups }, lockedIds);
   return {
     title: name + suffix,
     steps: copied.steps,
     ...(copied.annotations.length && { annotations: copied.annotations }),
     ...(copied.groups?.length && { groups: copied.groups }),
+    ...(copied.lockedIds?.length && { lockedIds: copied.lockedIds }),
   };
 }

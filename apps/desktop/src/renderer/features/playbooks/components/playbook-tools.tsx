@@ -13,6 +13,7 @@ import type { DrawingTools } from "../lib/drawing";
 import type { GroupAction } from "../lib/canvas-groups";
 import type { SelectionAlignment } from "../lib/canvas-alignment";
 import { AlignmentMenuItems } from "./canvas-menu";
+import { CanvasLockButton, type LockAction } from "./canvas-lock";
 import { FileInput } from "./file-card";
 import { StepIcon } from "./step-icon";
 import { ToolArtwork } from "./tool-artwork";
@@ -226,7 +227,8 @@ function SelectionMenu({ label, description, icon, width, children }: {
   </>;
 }
 
-interface SelectionToolsProps {
+interface SelectionToolsProps extends LockAction {
+  canRemove: boolean;
   count: number;
   copied: boolean;
   grouping?: GroupAction;
@@ -236,7 +238,7 @@ interface SelectionToolsProps {
   onRemove(): void;
 }
 
-export function SelectionTools({ count, copied, grouping, alignment, onCopy, onDuplicate, onRemove }: SelectionToolsProps) {
+export function SelectionTools({ count, copied, grouping, alignment, locked, onToggleLock, canRemove, onCopy, onDuplicate, onRemove }: SelectionToolsProps) {
   const CopyIcon = copied ? Check : Clipboard;
   const GroupIcon = grouping?.label === "Ungroup" ? CanvasUngroup : CanvasGroup;
   const palette = grouping?.palette;
@@ -261,11 +263,12 @@ export function SelectionTools({ count, copied, grouping, alignment, onCopy, onD
     </SelectionMenu>}
     {grouping && <Button className={tool} tooltip={grouping.label} tooltipShortcut={keyboardShortcutLabel(modifier + "+" + grouping.shortcut)}
       aria-label={grouping.label + " selection"} onClick={grouping.run}><GroupIcon aria-hidden className="size-4.5" /></Button>}
+    <CanvasLockButton name="selection" className={cn(tool, "[&>svg]:size-4.5")} locked={locked} onToggleLock={onToggleLock} />
     <Button className={tool} tooltip={copied ? "Copied" : "Copy"} tooltipShortcut={copied ? undefined : keyboardShortcutLabel(modifier + "+C")}
       aria-label="Copy selection" onClick={onCopy}><CopyIcon aria-hidden className="size-4.5" /></Button>
     <Button className={tool} tooltip="Duplicate" tooltipShortcut={keyboardShortcutLabel(modifier + "+D")}
       aria-label="Duplicate selection" onClick={onDuplicate}><Duplicate aria-hidden className="size-4.5" /></Button>
-    <Button className={cn(tool, "enabled:hover:text-danger")} tooltip="Remove"
+    <Button className={cn(tool, "enabled:hover:text-danger disabled:opacity-40")} disabled={!canRemove} tooltip={canRemove ? "Remove" : "Unlock before removing"}
       aria-label="Remove selection" onClick={onRemove}><Trash aria-hidden className="size-4.5" /></Button>
   </div>;
 }

@@ -220,7 +220,7 @@ function readGroups(input: unknown, ids: Set<string>): PlaybookGroup[] {
 }
 
 export function readDraft(input: unknown, previous?: PlaybookDraft): PlaybookDraft {
-  const keys = ["title", "steps", "annotations", "groups"];
+  const keys = ["title", "steps", "annotations", "groups", "lockedIds"];
   const value = fields(input, previous ? ["id", "revision", ...keys] : keys);
   const title = string(value.title, 120, "Playbook name").trim();
   if (!title) throw new Error("Name your playbook");
@@ -243,7 +243,15 @@ export function readDraft(input: unknown, previous?: PlaybookDraft): PlaybookDra
   const groups = value.groups === undefined
     ? retainPlaybookGroups(previous?.groups ?? [], ids)
     : readGroups(value.groups, ids);
-  return { title, steps, annotations, groups };
+  const locks = value.lockedIds === undefined ? previous?.lockedIds?.filter(id => ids.has(id)) ?? [] : value.lockedIds;
+  if (!Array.isArray(locks) || locks.length > ids.size) throw new Error("Invalid canvas locks");
+  const locked = new Set(Array.from(locks, identifier));
+  if (locked.size !== locks.length || [...locked].some(id => !ids.has(id))) throw new Error("Invalid canvas locks");
+  // An older client may have grouped a locked item with unlocked items.
+  for (const group of groups) {
+    if (group.itemIds.some(id => locked.has(id))) group.itemIds.forEach(id => locked.add(id));
+  }
+  return { title, steps, annotations, groups, lockedIds: [...locked] };
 }
 
 export function readStart(input: StartPlaybook): StartPlaybook {
