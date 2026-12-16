@@ -1,20 +1,45 @@
-import { useCallback, useEffect, useMemo, type ReactNode } from "react";
-import { Background, MarkerType, ReactFlow } from "@xyflow/react";
+import { useCallback, useEffect, useId, useMemo, type ReactNode } from "react";
+import { Background, BaseEdge, getBezierPath, MarkerType, ReactFlow, useViewportStore, type Edge, type EdgeProps } from "@xyflow/react";
 import type { PlaybookStatus, PlaybookStep } from "@mains/contracts/playbooks";
 import type { Assistant } from "@mains/contracts/assistants";
-import { Connect } from "@/components/ui/icons";
+import { Button } from "@/components/ui";
+import { Close, Connect } from "@/components/ui/icons";
 import type { PlaybookCamera, PlaybookTab } from "@/lib/redux/slices/playbooksSlice";
 import { maxZoom, minZoom, usePlaybookViewport } from "../hooks/use-playbook-viewport";
 import { variableLabel } from "../lib/variables";
-import { canConnect, connect, describeStep, cardHeight, stepHeight, stepTitle, stepWidth } from "../lib/steps";
+import { canConnect, connect, describeStep, cardHeight, portLabel, stepHeight, stepTitle, stepWidth } from "../lib/steps";
 import { PlaybookTools, PlaybookViewTools } from "./playbook-tools";
 import { StepCard, type Card, type CardEditor } from "./step-card";
 import "@xyflow/react/base.css";
 import "./playbook-canvas.css";
 
 const types = { playbook: StepCard };
+const edgeTypes = { playbook: EditableEdge };
 const fitOptions = { padding: { top: 20, bottom: 80, x: 20 }, maxZoom: 1 };
 const marker = { type: MarkerType.ArrowClosed, width: 16, height: 16, color: "var(--playbook-edge)" };
+
+function EditableEdge(props: EdgeProps<Edge<{ label: string; disconnect(): void }>>) {
+  const [path, x, y] = getBezierPath(props);
+  const zoom = useViewportStore(state => state.transform[2]);
+  const clip = useId();
+  const center = `translate(${x} ${y}) scale(${1 / zoom})`;
+  const span = Math.hypot(props.targetX - props.sourceX, props.targetY - props.sourceY) * zoom + 32;
+  const { data } = props;
+  // Leave a transparent gap behind the icon without interrupting the edge's hit area.
+  return <g className="playbook-link">
+    <clipPath id={clip}>
+      <path transform={center} clipRule="evenodd"
+        d={`M-${span} -${span} H${span} V${span} H-${span} Z M-10 -10 H10 V10 H-10 Z`} />
+    </clipPath>
+    <BaseEdge path={path} markerEnd={props.markerEnd} clipPath={`url(#${clip})`} />
+    {data && <foreignObject className="playbook-disconnect" x={-13} y={-13} width={26} height={26} transform={center}>
+      <Button className="nodrag nopan grid size-full place-items-center" aria-label={`Disconnect ${data.label}`}
+        onClick={event => { event.stopPropagation(); data.disconnect(); }}>
+        <Close className="size-5" aria-hidden />
+      </Button>
+    </foreignObject>}
+  </g>;
+}
 
 interface Props {
   tab?: PlaybookTab;
@@ -65,14 +90,23 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
       ariaLabel: label + " · " + description.slice(0, 100),
     };
   }), [steps, mates, cardEditor, statuses, selected, history, busy, retryOutput]);
-  const edges = useMemo(() => steps.flatMap(step => step.links.map(({port, to}) => {
+  const edges = useMemo<Edge[]>(() => nodes.flatMap(({ data: { step, label } }) => step.links.map(({ port, to }) => {
     const used = routes.has(step.id) && (!routes.get(step.id) || routes.get(step.id) === port) &&
       statuses.has(to) && statuses.get(to) !== "skipped" && statuses.get(step.id) !== "skipped";
+    const target = nodes.find(node => node.id === to)?.data;
+    const name = `${label} · ${portLabel(step, port)} → ${target?.step.kind === "output" ? target.description : target?.label ?? "step"}`;
     return {
       id: `${step.id}:${port}:${to}`, source: step.id, sourceHandle: port, target: to, markerEnd: marker, selectable: false,
-      style: { strokeWidth: 1.8, stroke: used ? "var(--color-success)" : "var(--playbook-edge)" },
+      className: used ? "playbook-link-used" : undefined, ariaLabel: `Connection ${name}`,
+      ...(editable && cardEditor && {
+        type: "playbook", focusable: false, ariaRole: "group" as const,
+        data: {
+          label: name,
+          disconnect: () => cardEditor.onEdit(connect(steps, step.id, null, port, to).find(s => s.id === step.id)!),
+        },
+      }),
     };
-  })), [steps, statuses, routes]);
+  })), [nodes, steps, statuses, routes, editable, cardEditor]);
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
@@ -106,7 +140,7 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
       {titleBar}
       <div className="playbook-tools playbook-actions" role="group" aria-label="Run controls">{actions}</div>
     </div>
-    <ReactFlow<Card> nodes={nodes} edges={edges} nodeTypes={types} onInit={onInit}
+    <ReactFlow<Card> nodes={nodes} edges={edges} nodeTypes={types} edgeTypes={edgeTypes} onInit={onInit}
       defaultViewport={camera?.viewport} fitView={!camera} fitViewOptions={fitOptions} minZoom={minZoom} maxZoom={maxZoom}
       deleteKeyCode={null} nodesConnectable={editable} nodesDraggable={editable}
       edgesReconnectable={false} elementsSelectable={editable} multiSelectionKeyCode={null}

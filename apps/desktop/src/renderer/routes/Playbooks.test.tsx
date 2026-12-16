@@ -361,6 +361,34 @@ it("uses left inputs and right outputs and only writes after an edit", async () 
   ]);
 });
 
+it("disconnects only the chosen Output on the canvas and hides disconnect controls in pan mode", async ({ onTestFinished }) => {
+  // React Flow needs non-zero measurements to render edges in jsdom.
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(296);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(148);
+  onTestFinished(() => { vi.restoreAllMocks(); });
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private notify: (entries: { target: Element }[]) => void) {}
+    observe(target: Element) {
+      if (target.matches(".react-flow__node")) requestAnimationFrame(() => this.notify([{ target }]));
+    }
+    disconnect() {}
+    unobserve() {}
+  });
+  const draft = newPlaybook(playbookTemplates()[0]);
+  const [entry, mate, notify] = draft.steps;
+  const atlas = { ...notify, id: "atlas", kind: "output", destination: "atlas", title: "", y: 200 } as const;
+  book = createBook({ ...draft, steps: [entry, { ...mate, links: [...mate.links, ...link(atlas.id)] }, notify, atlas] });
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const disconnect = { name: /^Disconnect Mate .*Create an Atlas page/ };
+  await screen.findByRole("button", disconnect);
+  fireEvent.click(button("Pan"));
+  expect(screen.queryByRole("button", { name: /^Disconnect / })).toBeNull();
+  fireEvent.click(button("Select"));
+  fireEvent.click(await screen.findByRole("button", disconnect));
+  expect(document.querySelector(".react-flow__node.selected")).toBeNull();
+  await waitFor(() => expect(book.steps).toEqual([entry, mate, notify, atlas]), { timeout: 2000 });
+});
+
 it("preserves a hand-placed path until Arrange steps is requested", async () => {
   const draft = newPlaybook(playbookTemplates()[0]);
   book = createBook({ ...draft, steps: draft.steps.map((step, i) => ({ ...step, x: 45 + 25 * i, y: 180 * i })) });

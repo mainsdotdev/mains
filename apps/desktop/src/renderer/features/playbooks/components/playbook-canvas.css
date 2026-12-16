@@ -109,9 +109,39 @@
   }
 }
 .playbook-board .react-flow {
+  --xy-edge-stroke: var(--playbook-edge);
+  --xy-edge-stroke-width: 1.8;
   --xy-connectionline-stroke: var(--color-accent);
   --xy-connectionline-stroke-width: 2;
   --xy-attribution-background-color: transparent;
+}
+.playbook-link-used {
+  --xy-edge-stroke: var(--color-success);
+}
+.playbook-link {
+  --disconnect-color: color-mix(in srgb, var(--color-warning) 55%, var(--viz-cat-2));
+}
+.playbook-link .react-flow__edge-interaction {
+  vector-effect: non-scaling-stroke;
+}
+.playbook-link:not(:hover, :focus-within) .react-flow__edge-path {
+  clip-path: none;
+}
+.playbook-link:is(:hover, :focus-within) .react-flow__edge-path {
+  stroke: var(--disconnect-color);
+  marker-end: none;
+}
+.playbook-disconnect {
+  color: var(--disconnect-color);
+  opacity: 0;
+  pointer-events: none;
+}
+.playbook-link:is(:hover, :focus-within) .playbook-disconnect {
+  opacity: 1;
+  pointer-events: all;
+}
+.playbook-board .playbook-disconnect svg {
+  position: static;
 }
 .playbook-board .react-flow__attribution {
   color: var(--color-primary-500);
