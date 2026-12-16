@@ -293,6 +293,7 @@
   border: 0;
   background: transparent;
 }
+.playbook-board .playbook-group-member:not(.selected) .playbook-step-body > .nodrag,
 .playbook-board[data-multiple="true"] .react-flow__node.selected .playbook-step-body > .nodrag {
   pointer-events: none;
 }
@@ -398,11 +399,23 @@
 .dark :is(.playbook-annotation, .playbook-swatch, .playbook-ink) {
   --ink: var(--color-primary-100);
 }
-:is(.playbook-annotation, .playbook-swatch, .playbook-ink)[data-color="yellow"] { --pigment: var(--viz-cat-4); }
-:is(.playbook-annotation, .playbook-swatch, .playbook-ink)[data-color="orange"] { --pigment: var(--viz-cat-2); }
-:is(.playbook-annotation, .playbook-swatch, .playbook-ink)[data-color="pink"] { --pigment: var(--viz-cat-5); }
-:is(.playbook-annotation, .playbook-swatch, .playbook-ink)[data-color="blue"] { --pigment: var(--viz-cat-1); }
-:is(.playbook-annotation, .playbook-swatch, .playbook-ink)[data-color="green"] { --pigment: var(--viz-cat-3); }
+:is(.playbook-annotation, .playbook-swatch, .playbook-ink, .playbook-group-frame)[data-color="yellow"] { --pigment: var(--viz-cat-4); }
+:is(.playbook-annotation, .playbook-swatch, .playbook-ink, .playbook-group-frame)[data-color="orange"] { --pigment: var(--viz-cat-2); }
+:is(.playbook-annotation, .playbook-swatch, .playbook-ink, .playbook-group-frame)[data-color="pink"] { --pigment: var(--viz-cat-5); }
+:is(.playbook-annotation, .playbook-swatch, .playbook-ink, .playbook-group-frame)[data-color="blue"] { --pigment: var(--viz-cat-1); }
+:is(.playbook-annotation, .playbook-swatch, .playbook-ink, .playbook-group-frame)[data-color="green"] { --pigment: var(--viz-cat-3); }
+:is(.playbook-swatch, .playbook-group-frame)[data-color="purple"] {
+  --pigment: color-mix(in oklch, var(--viz-cat-1), var(--viz-cat-5));
+}
+.playbook-group-frame {
+  --group-color: var(--pigment, var(--color-primary-500));
+  border-color: color-mix(in srgb, var(--group-color) 35%, transparent);
+  background: color-mix(in srgb, var(--group-color) 5%, transparent);
+}
+.playbook-group-frame[data-active="true"] {
+  --group-color: var(--pigment, var(--color-accent));
+  border-color: color-mix(in srgb, var(--group-color) 70%, transparent);
+}
 :is(.playbook-annotation, .playbook-swatch, .playbook-ink):not([data-color="default"]) {
   --ink: color-mix(in srgb, var(--pigment) 72%, var(--color-primary-950));
   --paper: color-mix(in srgb, var(--pigment) 39%, var(--color-primary));
@@ -419,6 +432,9 @@
 }
 .playbook-swatch[data-kind="sticky"] {
   background: var(--paper);
+}
+.playbook-swatch[data-kind="group"] {
+  background: var(--pigment, var(--color-primary-500));
 }
 .playbook-annotation {
   width: 100%;

@@ -299,6 +299,7 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
       stepExpanded={expanded} history={!!history} busy={busy} showGrid={showGrid} notice={expanded ? null : notice}
       selectedIds={history ? (inspected ? [inspected.stepId] : []) : selectedIds} addition={history ? undefined : addition}
       annotations={history ? [] : draft.annotations ?? []}
+      groups={history ? [] : draft.groups ?? []}
       selectionCopied={shallowEqual(copiedIds, selectedIds)}
       onCopy={ids => {
         const copy = copyCanvasItems(draft, ids);

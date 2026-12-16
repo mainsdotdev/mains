@@ -1,6 +1,7 @@
 import { checkPlaybookLinks, ruleOperators, PLAYBOOK_FILE_LIMIT, PLAYBOOK_MAX_STEPS, type PlaybookDraft, type PlaybookIdentity,
   PLAYBOOK_MAX_ANNOTATIONS, PLAYBOOK_ANNOTATION_LENGTH, playbookAnnotationBounds, playbookAnnotationColors, playbookAnnotationSizes, type PlaybookAnnotation,
   PLAYBOOK_MAX_STROKE_POINTS, playbookStrokeSizes, type PlaybookDrawing,
+  PLAYBOOK_GROUP_NAME_LENGTH, playbookGroupColors, retainPlaybookGroups, type PlaybookGroup,
   type PlaybookStep, type PlaybookTiming, type PlaybookWebhook, type StartPlaybook } from "@mains/contracts/playbooks";
 import { validateRecurrence } from "../pulse";
 
@@ -196,8 +197,30 @@ function annotation(input: unknown): PlaybookAnnotation {
   };
 }
 
+function readGroups(input: unknown, ids: Set<string>): PlaybookGroup[] {
+  if (!Array.isArray(input) || input.length * 2 > ids.size) throw new Error("Invalid playbook groups");
+  const used = new Set<string>();
+  return Array.from(input, item => {
+    const value = fields(item, ["id", "name", "itemIds", "color"]);
+    const id = identifier(value.id);
+    if (ids.has(id) || used.has(id)) throw new Error("Each group needs its own ID");
+    used.add(id);
+    const name = string(value.name, PLAYBOOK_GROUP_NAME_LENGTH, "Group name").trim();
+    if (!name) throw new Error("Name your group");
+    if (!Array.isArray(value.itemIds) || value.itemIds.length < 2 || value.itemIds.length > ids.size) {
+      throw new Error("A group needs at least two canvas items");
+    }
+    const itemIds = Array.from(value.itemIds, identifier);
+    for (const member of itemIds) {
+      if (!ids.has(member) || used.has(member)) throw new Error("Each group member must be a unique canvas item");
+      used.add(member);
+    }
+    return { id, name, itemIds, ...(value.color !== undefined && { color: option(value.color, playbookGroupColors) }) };
+  });
+}
+
 export function readDraft(input: unknown, previous?: PlaybookDraft): PlaybookDraft {
-  const keys = ["title", "steps", "annotations"];
+  const keys = ["title", "steps", "annotations", "groups"];
   const value = fields(input, previous ? ["id", "revision", ...keys] : keys);
   const title = string(value.title, 120, "Playbook name").trim();
   if (!title) throw new Error("Name your playbook");
@@ -217,7 +240,10 @@ export function readDraft(input: unknown, previous?: PlaybookDraft): PlaybookDra
     if (ids.has(item.id)) throw new Error("Each annotation needs its own ID");
     ids.add(item.id);
   }
-  return { title, steps, annotations };
+  const groups = value.groups === undefined
+    ? retainPlaybookGroups(previous?.groups ?? [], ids)
+    : readGroups(value.groups, ids);
+  return { title, steps, annotations, groups };
 }
 
 export function readStart(input: StartPlaybook): StartPlaybook {

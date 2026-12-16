@@ -100,10 +100,33 @@ export interface PlaybookDrawing extends AnnotationBase {
 /** Annotations belong to the draft canvas only. They have no ports or execution semantics. */
 export type PlaybookAnnotation = PlaybookNote | PlaybookDrawing;
 
+export const playbookGroupColors = [...playbookAnnotationColors, "purple"] as const;
+export type PlaybookGroupColor = (typeof playbookGroupColors)[number];
+
+/** Canvas organization only. Members keep their own coordinates and connections. */
+export interface PlaybookGroup {
+  id: string;
+  name: string;
+  color?: PlaybookGroupColor;
+  itemIds: string[];
+}
+
+export const PLAYBOOK_GROUP_NAME_LENGTH = 80;
+
+/** Removing an item (including a paired card or erased stroke) can dissolve a group. */
+export function retainPlaybookGroups(groups: PlaybookGroup[], remaining: Set<string>): PlaybookGroup[] {
+  return groups.flatMap(group => {
+    const itemIds = group.itemIds.filter(id => remaining.has(id));
+    if (itemIds.length < 2) return [];
+    return itemIds.length === group.itemIds.length ? group : { ...group, itemIds };
+  });
+}
+
 export interface PlaybookDraft {
   title: string;
   steps: PlaybookStep[];
   annotations?: PlaybookAnnotation[];
+  groups?: PlaybookGroup[];
 }
 
 export interface PlaybookVersion extends Pick<PlaybookDraft, "title" | "steps"> {

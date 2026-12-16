@@ -1,9 +1,9 @@
 import type { PlaybookAction } from "@mains/contracts/playbooks";
-import { Condition, Document, Picture, Fork, Merge, AssistantSteps, CheckCircle, DocumentSparkle, TextCursor, TimerReset } from "@/components/ui/icons";
+import { ClockPlay, Condition, Document, Picture, Fork, Merge, AssistantSteps, CheckCircle, DocumentSparkle, TextCursor } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 
 const icons = {
-  entry: { icon: TimerReset, tone: "text-[var(--viz-cat-1)]" },
+  entry: { icon: ClockPlay, tone: "text-[var(--viz-cat-1)]" },
   prompt: { icon: TextCursor, tone: "text-[var(--viz-cat-2)]" },
   image: { icon: Picture, tone: "text-[var(--viz-cat-3)]" },
   document: { icon: Document, tone: "text-[var(--viz-cat-1)]" },

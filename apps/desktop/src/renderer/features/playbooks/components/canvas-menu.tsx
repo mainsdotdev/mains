@@ -1,8 +1,9 @@
 import { DropdownMenu, DropdownMenuItem } from "@/components/ui";
-import { Clipboard, Duplicate, Maximize, Notes, Trash } from "@/components/ui/icons";
+import { CanvasFit, CanvasGroup, CanvasUngroup, Clipboard, Duplicate, Notes, Trash } from "@/components/ui/icons";
 import { keyboardShortcutLabel } from "../../../../shared/keyboard-shortcuts";
 import { getRuntimeOS } from "../../../../shared/runtime-platform";
 import type { CanvasPoint } from "../lib/canvas-copy";
+import type { GroupAction } from "../lib/canvas-groups";
 
 const mac = getRuntimeOS() === "darwin";
 const modifier = mac ? "Command" : "Control";
@@ -17,6 +18,7 @@ export type MenuTarget = { position: CanvasPoint } & ({ ids: string[] } | { poin
 
 interface Props {
   target: MenuTarget;
+  grouping?: GroupAction;
   empty: boolean;
   onClose(): void;
   onCopy(ids: string[]): void;
@@ -26,10 +28,14 @@ interface Props {
   onFit(): void;
 }
 
-export function CanvasMenu({ target, empty, onClose, onCopy, onDuplicate, onRemove, onPaste, onFit }: Props) {
+export function CanvasMenu({ target, grouping, empty, onClose, onCopy, onDuplicate, onRemove, onPaste, onFit }: Props) {
+  const GroupIcon = grouping?.label === "Ungroup" ? CanvasUngroup : CanvasGroup;
   return <DropdownMenu isOpen aria-label={"ids" in target ? "Item actions" : "Canvas actions"}
     position={target.position} className="w-48" onClose={onClose}>
     {"ids" in target ? <>
+      {grouping && <DropdownMenuItem className={row} onClick={() => { onClose(); grouping.run(); }}>
+        <GroupIcon aria-hidden className="size-4" />{grouping.label}<Shortcut binding={grouping.shortcut} />
+      </DropdownMenuItem>}
       <DropdownMenuItem className={row} onClick={() => { onClose(); onCopy(target.ids); }}>
         <Clipboard aria-hidden className="size-4" />Copy<Shortcut binding="C" />
       </DropdownMenuItem>
@@ -45,7 +51,7 @@ export function CanvasMenu({ target, empty, onClose, onCopy, onDuplicate, onRemo
         <Notes aria-hidden className="size-4" />Paste<Shortcut binding="V" />
       </DropdownMenuItem>
       <DropdownMenuItem className={row} disabled={empty} onClick={() => { onClose(); onFit(); }}>
-        <Maximize aria-hidden className="size-4" />Fit to view
+        <CanvasFit aria-hidden className="size-4" />Fit to view
       </DropdownMenuItem>
     </>}
   </DropdownMenu>;

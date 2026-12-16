@@ -1,6 +1,6 @@
 import { nanoid } from "@reduxjs/toolkit";
 import { link, type PlaybookAction, type PlaybookDraft } from "@mains/contracts/playbooks";
-import { duplicateSteps } from "./canvas-copy";
+import { duplicateCanvasItems } from "./canvas-copy";
 import { columnSpacing, defaultTiming } from "./steps";
 
 export const playbookTitleLimit = 120;
@@ -96,12 +96,14 @@ export function newPlaybook(template?: PlaybookTemplate): PlaybookDraft {
 }
 
 /** Copy only the draft. Links follow step IDs, even for disconnected or hand-placed cards. */
-export function duplicatePlaybook({ title, steps, annotations }: PlaybookDraft): PlaybookDraft {
+export function duplicatePlaybook({ title, steps, annotations, groups }: PlaybookDraft): PlaybookDraft {
   const suffix = " (copy)";
   const name = title.slice(0, playbookTitleLimit - suffix.length).replace(/[\uD800-\uDBFF]$/, "").trimEnd();
+  const copied = duplicateCanvasItems({ steps, annotations: annotations ?? [], groups });
   return {
     title: name + suffix,
-    ...(annotations?.length && { annotations: annotations.map(item => ({ ...item, id: nanoid() })) }),
-    steps: duplicateSteps(steps),
+    steps: copied.steps,
+    ...(copied.annotations.length && { annotations: copied.annotations }),
+    ...(copied.groups?.length && { groups: copied.groups }),
   };
 }

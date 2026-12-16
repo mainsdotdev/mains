@@ -1,0 +1,1 @@
+ALTER TABLE `playbooks` ADD `canvas_groups` text DEFAULT '[]' NOT NULL;

@@ -475,6 +475,19 @@ the selection. Hold Space while dragging or switch to Pan (H) to move the view.
 Only a single selected card acts as an insertion point. Multi-selection belongs
 to the tab and never changes the draft or its execution order.
 
+Group two or more selected cards, notes or drawings with the selection
+toolbar, context menu or Cmd/Ctrl+G. Click a member or the frame title to
+select the group. Drag either to move all members. Double-click the title
+to rename the group or a member to edit it individually. Select a single
+group to set its frame, background and icon color in the selection toolbar.
+Default follows the theme. Ungroup with
+Cmd/Ctrl+Shift+G to keep the items and their connections in place.
+Each item belongs to at most one group. A group dissolves when fewer than
+two members remain. Copying a whole group creates independent member IDs.
+Migration 0063 stores names, colors and membership in the draft's `canvas_groups`
+column. Frames follow member bounds and stay out of execution, published
+versions and run history.
+
 Right-click a selected item or use the selection toolbar to copy, duplicate or
 remove the selection. Right-click empty canvas to paste at that point or fit
 the view. Cmd/Ctrl+C, V and D copy, paste and duplicate the selection. Text fields keep

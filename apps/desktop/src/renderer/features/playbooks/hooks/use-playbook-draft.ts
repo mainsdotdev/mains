@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import type { Playbook, PlaybookDraft } from "@mains/contracts/playbooks";
+import { retainPlaybookGroups, type Playbook, type PlaybookDraft } from "@mains/contracts/playbooks";
 import { toast } from "@/components/ui";
 import { errorText } from "@/features/assistants/lib/assistant-ui";
 import { useUpdatePlaybookMutation } from "@/lib/redux/api/playbooksApi";
@@ -7,7 +7,7 @@ import { getTransport } from "@/lib/transport";
 import { moveEdit, recordEdit, shareDraft, startEdits, undoFileIds, type DraftEdits, type EditDirection, type EditGroup, type TabEdits } from "../lib/draft-edits";
 
 function draftOf(book: Playbook): PlaybookDraft {
-  return { title: book.title, steps: book.steps, annotations: book.annotations ?? [] };
+  return { title: book.title, steps: book.steps, annotations: book.annotations ?? [], ...(book.groups && { groups: book.groups }) };
 }
 
 /** One save in flight per open editor. The next write uses the version acknowledged by the last. */
@@ -101,7 +101,16 @@ export function usePlaybookDraft(book: Playbook, tabs: TabEdits) {
     setFailure("");
     timer.current = setTimeout(() => { void flush().catch(() => {}); }, 500);
   };
-  const change = (value: PlaybookDraft, group?: EditGroup) => queue(recordEdit(pending.current ?? edits, value, group));
+  const change = (value: PlaybookDraft, group?: EditGroup) => {
+    const current = pending.current ?? edits;
+    const before = current.present;
+    if (value.groups?.length && (value.steps.length < before.steps.length ||
+      (value.annotations?.length ?? 0) < (before.annotations?.length ?? 0))) {
+      const remaining = new Set([...value.steps, ...(value.annotations ?? [])].map(item => item.id));
+      value = { ...value, groups: retainPlaybookGroups(value.groups, remaining) };
+    }
+    queue(recordEdit(current, value, group));
+  };
   const move = (direction: EditDirection) => {
     const next = moveEdit(pending.current ?? edits, direction);
     queue(next);

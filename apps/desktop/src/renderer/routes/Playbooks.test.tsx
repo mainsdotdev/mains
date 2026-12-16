@@ -624,6 +624,103 @@ it("toggles cards and annotations, acts on the right-clicked selection and undoe
   expect(canvas.querySelectorAll(".react-flow__node")).toHaveLength(4);
 });
 
+it("groups mixed items, renames the frame and selects its members together without changing connections", async () => {
+  const source = newPlaybook(playbookTemplates()[0]);
+  book = createBook({ ...source, annotations: [{ id: "note", kind: "sticky", text: "Review", color: "yellow",
+    x: 15, y: 185, width: 200, height: 200, size: "medium", bold: false, strike: false }] });
+  const view = open(PLAYBOOKS_PATH + "/" + book.id);
+  const canvas = await screen.findByRole("region", { name: "Playbook canvas" });
+  const entry = within(canvas).getByRole("group", { name: /^Entry ·/ });
+  const note = within(canvas).getByText("Review");
+  const selection = () => canvas.querySelectorAll(".react-flow__node.selected");
+  fireEvent.click(entry);
+  fireEvent.click(note, { shiftKey: true });
+  fireEvent.click(button("Group selection"));
+  fireEvent.doubleClick(button("Select group Group 1"));
+  const input = screen.getByLabelText("Group name");
+  fireEvent.change(input, { target: { value: "Morning review" } });
+  fireEvent.keyDown(input, { key: "g", metaKey: true, shiftKey: true });
+  fireEvent.blur(input);
+  expect(button("Select group Morning review")).toBeTruthy();
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  fireEvent.click(note);
+  expect(selection()).toHaveLength(2);
+  fireEvent.click(entry, { shiftKey: true });
+  expect(selection()).toHaveLength(0);
+  fireEvent.contextMenu(entry);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Ungroup" }));
+  expect(canvas.querySelector(".react-flow__node-frame")).toBeNull();
+  fireEvent.click(button("Undo"));
+  expect(button("Select group Morning review")).toBeTruthy();
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(book.groups).toEqual([{ id: expect.any(String), name: "Morning review", itemIds: [source.steps[0].id, "note"] }]);
+  expect(book.steps).toEqual(source.steps);
+  view.unmount();
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("button", { name: "Select group Morning review" }));
+  expect(button("Ungroup selection")).toBeTruthy();
+});
+
+it("changes only the selected group's color, supports undo and saves it across canvas visits", async () => {
+  const source = newPlaybook(playbookTemplates()[0]);
+  const group = { id: "news", name: "News", itemIds: source.steps.slice(0, 2).map(step => step.id) };
+  book = createBook({ ...source, groups: [group] });
+  const view = open(PLAYBOOKS_PATH + "/" + book.id);
+  await screen.findByRole("button", { name: "Select group News" });
+  const frame = () => screen.getByRole("button", { name: "Select group News" }).closest(".playbook-group-frame");
+  const color = () => frame()?.getAttribute("data-color");
+  expect(color()).toBe("default");
+  fireEvent.click(button("Select group News"));
+  fireEvent.click(button("Group color"));
+  expect(screen.getAllByRole("menuitemradio")).toHaveLength(7);
+  expect(screen.getByRole("menuitemradio", { name: /default/i, checked: true })).toBeTruthy();
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /purple/i }));
+  expect(color()).toBe("purple");
+  fireEvent.click(button("Undo"));
+  expect(color()).toBe("default");
+  fireEvent.click(button("Redo"));
+  expect(color()).toBe("purple");
+  fireEvent.keyDown(document.body, { key: "a", metaKey: true });
+  expect(screen.queryByRole("button", { name: "Group color" })).toBeNull();
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(color()).toBe("purple");
+  expect(frame()?.getAttribute("data-active")).toBe("false");
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(book.groups).toEqual([{ ...group, color: "purple" }]);
+  expect(book.steps).toEqual(source.steps);
+  view.unmount();
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("button", { name: "Select group News" }));
+  fireEvent.click(button("Group color"));
+  expect(screen.getByRole("menuitemradio", { name: /purple/i, checked: true })).toBeTruthy();
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /default/i }));
+  expect(color()).toBe("default");
+});
+
+it("groups with the keyboard, dissolves a group on single member removal and undoes it together", async () => {
+  book = createBook(newPlaybook(playbookTemplates()[0]));
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const canvas = await screen.findByRole("region", { name: "Playbook canvas" });
+  const entry = within(canvas).getByRole("group", { name: /^Entry ·/ });
+  fireEvent.click(entry);
+  fireEvent.click(within(canvas).getByLabelText("Instructions"), { shiftKey: true });
+  fireEvent.keyDown(document.body, { key: "g", ctrlKey: true });
+  expect(button("Ungroup selection")).toBeTruthy();
+  fireEvent.keyDown(document.body, { key: "G", ctrlKey: true, shiftKey: true });
+  expect(button("Group selection")).toBeTruthy();
+  fireEvent.click(button("Undo"));
+  fireEvent.doubleClick(entry);
+  expect(canvas.querySelectorAll(".react-flow__node.selected")).toHaveLength(1);
+  fireEvent.keyDown(entry, { key: "Delete" });
+  expect(canvas.querySelector(".react-flow__node-frame")).toBeNull();
+  expect(canvas.querySelectorAll(".react-flow__node-playbook")).toHaveLength(2);
+  fireEvent.click(button("Undo"));
+  expect(button("Select group Group 1")).toBeTruthy();
+  expect(canvas.querySelectorAll(".react-flow__node-playbook")).toHaveLength(3);
+});
+
 it("moves a mixed box selection as a single edit and leaves the other cards alone", async ({ onTestFinished }) => {
   measureCanvasNodes();
   onTestFinished(() => { vi.restoreAllMocks(); });

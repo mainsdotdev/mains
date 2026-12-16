@@ -4,7 +4,25 @@ import { newAnnotation } from "./annotations";
 import { copyCanvasItems, pasteCanvasItems } from "./canvas-copy";
 import { defaultDrawingTools, newDrawing } from "./drawing";
 import { addStep, cardHeight, rowSpacing, stepHeight, stepWidth } from "./steps";
-import { newPlaybook, playbookTemplates } from "./templates";
+import { duplicatePlaybook, newPlaybook, playbookTemplates } from "./templates";
+
+it("copies complete groups with fresh member IDs while leaving partial copies independent", () => {
+  const source = newPlaybook(playbookTemplates()[0]);
+  const sticky = newAnnotation("sticky", { x: 20, y: 50 });
+  const group = { id: "review", name: "Review", color: "blue" as const, itemIds: [sticky.id, source.steps[1].id] };
+  const draft = { ...source, annotations: [sticky], groups: [group] };
+  const partial = copyCanvasItems(draft, [sticky.id])!;
+  expect(pasteCanvasItems(newPlaybook(), partial).draft.groups).toBeUndefined();
+  const copy = copyCanvasItems(draft, group.itemIds)!;
+  const { draft: pasted, ids } = pasteCanvasItems(draft, copy);
+  expect(pasted.groups).toHaveLength(2);
+  expect(pasted.groups![0]).toEqual(group);
+  expect(pasted.groups![1]).toEqual({ name: "Review", color: "blue", id: expect.not.stringMatching(/^review$/), itemIds: [ids[1], ids[0]] });
+  const duplicate = duplicatePlaybook(draft);
+  expect(duplicate.groups![0].color).toBe("blue");
+  expect(duplicate.groups![0].itemIds).toEqual([duplicate.annotations![0].id, duplicate.steps[1].id]);
+  expect(duplicate.groups![0].id).not.toBe(group.id);
+});
 
 it("makes detached copies without re-routing a live path and finds a free row on each paste", () => {
   const draft = newPlaybook(playbookTemplates()[0]);

@@ -300,6 +300,38 @@ describe("Playbook editing and admission", () => {
     expect(assignedText(id)).not.toContain(ink.id);
     expect(books.update({ ...key(saved), ...flow, annotations: [] }).annotations).toEqual([]);
   });
+  it("saves groups on the draft without publishing their names or changing a live path", async () => {
+    const flow = draft(schedule, await mate(), notify);
+    const note = { id: "note", kind: "sticky", text: "Check", x: -20, y: 10, width: 200, height: 220,
+      color: "yellow", size: "medium", bold: false, strike: false } as const;
+    const group = { id: "team", name: "Private group", itemIds: ["1", "note"] };
+    const book = books.create({ ...flow, annotations: [note], groups: [group] });
+    const live = books.setSchedule({ ...key(book), enabled: true });
+    expect(rows("playbooks")[0]).toHaveProperty("scheduled", expect.not.stringContaining(group.name));
+    const groups = [{ ...group, name: "News review", color: "purple" as const }];
+    const changed = books.update({ ...key(live), ...flow, groups });
+    expect(books.getById(book.id)?.groups).toEqual(groups);
+    expect(changed.hasUnpublishedChanges).toBe(false);
+    expect(changed.stepCount).toBe(3);
+    const saved = books.update({ ...key(changed), ...flow });
+    expect(saved.groups).toEqual(groups);
+    const id = start(saved);
+    await books.tick();
+    expect(run(id).snapshot).not.toHaveProperty("groups");
+    expect(assignedText(id)).not.toContain(groups[0].name);
+    // Older editors can remove a member without knowing about groups.
+    expect(books.update({ ...key(saved), ...flow, annotations: [] }).groups).toEqual([]);
+  });
+  it("rejects missing, nested, overlapping or invalid group members", async () => {
+    const flow = draft(schedule, await mate(), review, notify);
+    const group = { id: "a", name: "News", itemIds: ["0", "1"] };
+    for (const invalid of [{ id: "0" }, { name: " " }, { color: "invalid" }, { itemIds: ["1"] }, { itemIds: ["1", "1"] },
+      { itemIds: ["0", "absent"] }, { itemIds: ["0", "a"] }, { links: [] }]) {
+      expect(() => books.create({ ...flow, groups: [{ ...group, ...invalid } as typeof group] })).toThrow();
+    }
+    expect(() => books.create({ ...flow, groups: [group, { ...group, id: "b", itemIds: ["1", "2"] }] })).toThrow();
+    expect(() => books.create({ ...flow, groups: [group, { ...group, itemIds: ["2", "3"] }] })).toThrow();
+  });
   it("bounds drawing data and rejects invalid geometry or executable fields", () => {
     const item: PlaybookDrawing = { id: "stroke", kind: "drawing", brush: "highlighter", x: 0, y: 0, width: 66, height: 24,
       color: "yellow", size: "thick", points: [[1, 2]] };
