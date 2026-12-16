@@ -21,6 +21,7 @@ import { AnnotationCard, AnnotationPreview, type AnnotationNode } from "./annota
 import { DrawingCard, DrawingLayer, type DrawingNode } from "./drawing-layer";
 import { CanvasMenu, type MenuTarget } from "./canvas-menu";
 import { GroupFrame, groupFrame, type GroupNode } from "./group-frame";
+import { selectionAlignment } from "../lib/canvas-alignment";
 import { expandSelection, groupAction, indexGroups, moveGroupMembers } from "../lib/canvas-groups";
 import { defaultDrawingTools } from "../lib/drawing";
 import { annotationTools, newAnnotation } from "../lib/annotations";
@@ -171,8 +172,8 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
     onSelect(members.every(member => selectedIds.includes(member)) ? rest : [...rest, ...members]);
   };
   const items = new Map([...steps, ...annotations].map(item => [item.id, item]));
-  // A drag can move cards and annotations together. Commit both in one history entry.
-  const commitMove = (moves: CanvasMoves, sizes: DimensionChange[] = []) => {
+  // A move can affect cards and annotations together. Commit both in one history entry.
+  const commitMove = (moves: CanvasMoves, group?: EditGroup, sizes: DimensionChange[] = []) => {
     const patch: CanvasPatch = {};
     if (sizes.length || annotations.some(item => moves.has(item.id))) {
       patch.annotations = annotations.map(item => {
@@ -191,10 +192,12 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
       });
     }
     // Publish the controlled dimensions before React Flow's ResizeObserver measures this frame.
-    if (sizes.length) flushSync(() => onChange(patch, gesture.current));
-    else onChange(patch, gesture.current);
+    if (sizes.length) flushSync(() => onChange(patch, group));
+    else onChange(patch, group);
   };
-  const snap = useCanvasSnap(selectMode && !stepExpanded, items, groups, visibleBounds, commitMove);
+  const alignment = selectMode && !boxSelecting
+    ? selectionAlignment(items, groups, selectedIds, moves => commitMove(moves, Symbol())) : undefined;
+  const snap = useCanvasSnap(selectMode && !stepExpanded, items, groups, visibleBounds, moves => commitMove(moves, gesture.current));
   const frames = groups.map(group => groupFrame(group, items, group.itemIds.every(id => selectedIds.includes(id)), selectMode,
     name => onChange({ groups: groups.map(item => item === group ? { ...item, name } : item) })));
   const notes = annotations.map((item): AnnotationNode | DrawingNode => {
@@ -400,7 +403,8 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
       setPan(false);
       if (node?.dataset.id) {
         node.focus({ preventScroll: true });
-        const ids = selectedIds.includes(node.dataset.id) ? selectedIds : expandSelection(groupIndex, [node.dataset.id]);
+        const targetIds = expandSelection(groupIndex, [node.dataset.id]);
+        const ids = selectedIds.includes(node.dataset.id) || targetIds.every(id => selectedIds.includes(id)) ? selectedIds : targetIds;
         onSelect(ids);
         setMenu({ position: { x, y }, ids });
       } else {
@@ -479,7 +483,7 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
         const positions = changes.getByType("position");
         const moves = new Map(positions.map(change => [change.id, change.position]));
         const sizes = changes.getByType("dimensions").filter(change => change.resizing && change.dimensions);
-        if (sizes.length) return commitMove(moves, sizes);
+        if (sizes.length) return commitMove(moves, gesture.current, sizes);
         if (!moves.size) return;
         moveGroupMembers(moves, groupIndex, canvasNodes, selectedIds);
         // React Flow sends the raw pointer positions once more on release.
@@ -504,7 +508,8 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
           {!history && (onUndo || onRedo) && <PlaybookEditHistory onUndo={busy ? undefined : onUndo} onRedo={busy ? undefined : onRedo} />}
         </div>
         {!history && <div className="playbook-edit-stack">
-          {multiple && selectMode && !boxSelecting && <SelectionTools count={selectedIds.length} grouping={grouping} copied={selectionCopied} onCopy={() => onCopy(selectedIds)}
+          {multiple && selectMode && !boxSelecting && <SelectionTools count={selectedIds.length} grouping={grouping} alignment={alignment}
+            copied={selectionCopied} onCopy={() => onCopy(selectedIds)}
             onDuplicate={() => onDuplicate(selectedIds)} onRemove={() => removeItems(selectedIds)} />}
           {drawing && editable && <DrawingPalette tools={drawingTools} onChange={setDrawingTools}
             full={annotations.length >= PLAYBOOK_MAX_ANNOTATIONS} />}
@@ -514,7 +519,7 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
         </div>}
       </div>
     </ReactFlow>
-    {menu && !history && !busy && !stepExpanded && <CanvasMenu target={menu} grouping={grouping} empty={!steps.length && !annotations.length}
+    {menu && !history && !busy && !stepExpanded && <CanvasMenu target={menu} grouping={grouping} alignment={alignment} empty={!steps.length && !annotations.length}
       onClose={() => setMenu(undefined)} onCopy={onCopy} onDuplicate={onDuplicate} onRemove={removeItems} onPaste={onPaste} onFit={fit} />}
     {!steps.length && !annotations.length && !placing && !history && <div className="pointer-events-none absolute inset-0 grid place-content-center justify-items-center gap-3 px-6 text-center">
       <Connect aria-hidden className="size-8 text-primary-400" />

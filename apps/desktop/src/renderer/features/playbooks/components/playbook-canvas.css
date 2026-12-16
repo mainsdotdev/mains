@@ -93,7 +93,7 @@
 }
 .playbook-tool-divider {
   align-self: stretch;
-  margin: -6px 6px;
+  margin: 4px 6px;
   width: 1px;
   background: color-mix(in srgb, var(--color-primary-500) 23%, transparent);
 }

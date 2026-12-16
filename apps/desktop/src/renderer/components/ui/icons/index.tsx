@@ -107,6 +107,7 @@ export { default as StatusCanceled } from "./status-canceled";
 export { default as StatusDuplicate } from "./status-duplicate";
 export { default as Trello } from "./trello";
 export { default as Group } from "./group";
+export { CanvasAlignLeft, CanvasAlignCenter, CanvasDistribute } from "./canvas-align";
 export { CanvasArrange } from "./canvas-arrange";
 export { CanvasFit } from "./canvas-fit";
 export { CanvasGroup, CanvasUngroup } from "./canvas-group";

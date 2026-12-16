@@ -1,7 +1,8 @@
 import { ComponentType, SVGProps } from "react";
 import * as Icons from "@/components/ui/icons/space";
 import {
-  Antigravity, CanvasArrange, CanvasFit, CanvasGroup, CanvasUngroup, CheckCircle, ClockPlay, Codex, Condition, Cursor, DocumentSparkle, Handoff, MainsStroke,
+  Antigravity, CanvasAlignCenter, CanvasAlignLeft, CanvasArrange, CanvasDistribute, CanvasFit, CanvasGroup, CanvasUngroup,
+  CheckCircle, ClockPlay, Codex, Condition, Cursor, DocumentSparkle, Handoff, MainsStroke,
   OpenCode, Palm, Slash, Sparkles, StickyNote, Text, TextCursor, TimerReset,
 } from "@/components/ui/icons";
 
@@ -68,7 +69,10 @@ export const iconRegistry: Record<string, IconComponent> = {
   "check-circle": CheckCircle,
   "clock-play": ClockPlay,
   condition: Condition,
+  "canvas-align-center": CanvasAlignCenter,
+  "canvas-align-left": CanvasAlignLeft,
   "canvas-arrange": CanvasArrange,
+  "canvas-distribute": CanvasDistribute,
   "canvas-fit": CanvasFit,
   "canvas-group": CanvasGroup,
   "canvas-ungroup": CanvasUngroup,

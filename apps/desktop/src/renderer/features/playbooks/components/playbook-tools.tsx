@@ -1,8 +1,8 @@
-import { useId, useRef, useState, type KeyboardEvent } from "react";
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useReactFlow, useViewport } from "@xyflow/react";
 import { isMateInput, PLAYBOOK_MAX_ANNOTATIONS, PLAYBOOK_MAX_STEPS, playbookAnnotationColors, playbookGroupColors, playbookStrokeSizes, type PlaybookAnnotation, type PlaybookStep } from "@mains/contracts/playbooks";
 import { Button, DropdownMenu, DropdownMenuItem } from "@/components/ui";
-import { ArrowUp, BrowserCursor, CanvasArrange, CanvasFit, CanvasGroup, CanvasUngroup, Check, Clipboard, Duplicate, Hand, Minus, Plus, Trash, Undo } from "@/components/ui/icons";
+import { ArrowUp, BrowserCursor, CanvasAlignLeft, CanvasArrange, CanvasFit, CanvasGroup, CanvasUngroup, Check, Clipboard, Duplicate, Hand, Minus, Plus, Trash, Undo } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 import { keyboardShortcutLabel } from "../../../../shared/keyboard-shortcuts";
 import { getRuntimeOS } from "../../../../shared/runtime-platform";
@@ -11,6 +11,8 @@ import { stepKinds, stepNames, type NewStepKind } from "../lib/steps";
 import type { FileSelection } from "../lib/files";
 import type { DrawingTools } from "../lib/drawing";
 import type { GroupAction } from "../lib/canvas-groups";
+import type { SelectionAlignment } from "../lib/canvas-alignment";
+import { AlignmentMenuItems } from "./canvas-menu";
 import { FileInput } from "./file-card";
 import { StepIcon } from "./step-icon";
 import { ToolArtwork } from "./tool-artwork";
@@ -192,12 +194,19 @@ export function PlaybookTools({ steps, annotationCount, placing, onPlace, pan, b
 
 const modifier = getRuntimeOS() === "darwin" ? "Command" : "Control";
 
-function GroupColorPicker({ color, onChange }: NonNullable<GroupAction["palette"]>) {
+function SelectionMenu({ label, description, icon, width, children }: {
+  label: string;
+  description?: string;
+  icon: ReactNode;
+  width: number;
+  children(close: () => void): ReactNode;
+}) {
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const id = useId();
+  const close = () => setAnchor(null);
   return <>
-    <Button ref={triggerRef} aria-label="Group color" aria-description={color} tooltip="Group color"
+    <Button ref={triggerRef} aria-label={label} aria-description={description} tooltip={label}
       aria-haspopup="menu" aria-expanded={!!anchor} aria-controls={anchor ? id : undefined}
       className={cn(tool, "w-12 gap-1 aria-expanded:bg-primary-100 dark:aria-expanded:bg-primary/10")}
       onKeyDown={event => {
@@ -206,19 +215,13 @@ function GroupColorPicker({ color, onChange }: NonNullable<GroupAction["palette"
         setAnchor(event.currentTarget.getBoundingClientRect());
       }}
       onClick={event => setAnchor(anchor ? null : event.currentTarget.getBoundingClientRect())}>
-      <span className="playbook-swatch" data-kind="group" data-color={color} />
+      {icon}
       <ArrowUp className="size-3.5 rotate-180" aria-hidden />
     </Button>
-    {anchor && <DropdownMenu id={id} triggerRef={triggerRef} isOpen aria-label="Group color" initialFocus="selected"
-      className="w-40" openUpward scrollable position={{ x: anchor.left, y: anchor.top - 10 }} onClose={() => setAnchor(null)}>
-      {playbookGroupColors.map(choice =>
-        <DropdownMenuItem key={choice} selected={choice === color} className="capitalize"
-          onClick={() => {
-            setAnchor(null);
-            if (choice !== color) onChange(choice);
-          }}>
-          <span className="playbook-swatch" data-kind="group" data-color={choice} />{choice}
-        </DropdownMenuItem>)}
+    {anchor && <DropdownMenu id={id} triggerRef={triggerRef} isOpen aria-label={label} initialFocus="selected"
+      minWidth={width} openUpward scrollable maxHeight={Math.max(120, anchor.top - 24)}
+      position={{ x: Math.round(anchor.left + (anchor.width - width) / 2), y: anchor.top - 14 }} onClose={close}>
+      {children(close)}
     </DropdownMenu>}
   </>;
 }
@@ -227,20 +230,35 @@ interface SelectionToolsProps {
   count: number;
   copied: boolean;
   grouping?: GroupAction;
+  alignment?: SelectionAlignment;
   onCopy(): void;
   onDuplicate(): void;
   onRemove(): void;
 }
 
-export function SelectionTools({ count, copied, grouping, onCopy, onDuplicate, onRemove }: SelectionToolsProps) {
+export function SelectionTools({ count, copied, grouping, alignment, onCopy, onDuplicate, onRemove }: SelectionToolsProps) {
   const CopyIcon = copied ? Check : Clipboard;
   const GroupIcon = grouping?.label === "Ungroup" ? CanvasUngroup : CanvasGroup;
+  const palette = grouping?.palette;
   return <div role="toolbar" aria-label="Selection actions" className="playbook-tools p-1" onKeyDown={navigateTools}>
     <span aria-live="polite" className="px-2 text-xs font-medium tabular-nums">
       {count} selected{copied && <span className="sr-only">. Copied</span>}
     </span>
     <span aria-hidden className="mx-1 h-4 w-px bg-primary-500/25" />
-    {grouping?.palette && <GroupColorPicker key={grouping.palette.id} {...grouping.palette} />}
+    {alignment && <SelectionMenu label="Align & distribute" width={224} icon={<CanvasAlignLeft aria-hidden className="size-4.5" />}>
+      {close => <AlignmentMenuItems alignment={alignment} onClose={close} />}
+    </SelectionMenu>}
+    {palette && <SelectionMenu key={palette.id} label="Group color" description={palette.color} width={160}
+      icon={<span className="playbook-swatch" data-kind="group" data-color={palette.color} />}>
+      {close => playbookGroupColors.map(choice =>
+        <DropdownMenuItem key={choice} selected={choice === palette.color} className="capitalize"
+          onClick={() => {
+            close();
+            if (choice !== palette.color) palette.onChange(choice);
+          }}>
+          <span className="playbook-swatch" data-kind="group" data-color={choice} />{choice}
+        </DropdownMenuItem>)}
+    </SelectionMenu>}
     {grouping && <Button className={tool} tooltip={grouping.label} tooltipShortcut={keyboardShortcutLabel(modifier + "+" + grouping.shortcut)}
       aria-label={grouping.label + " selection"} onClick={grouping.run}><GroupIcon aria-hidden className="size-4.5" /></Button>}
     <Button className={tool} tooltip={copied ? "Copied" : "Copy"} tooltipShortcut={copied ? undefined : keyboardShortcutLabel(modifier + "+C")}

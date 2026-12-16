@@ -704,6 +704,7 @@ it("changes only the selected group's color, supports undo and saves it across c
   const color = () => frame()?.getAttribute("data-color");
   expect(color()).toBe("default");
   fireEvent.click(button("Select group News"));
+  expect(screen.queryByRole("button", { name: "Align & distribute" })).toBeNull();
   fireEvent.click(button("Group color"));
   expect(screen.getAllByRole("menuitemradio")).toHaveLength(7);
   expect(screen.getByRole("menuitemradio", { name: /default/i, checked: true })).toBeTruthy();
@@ -751,6 +752,36 @@ it("groups with the keyboard, dissolves a group on single member removal and und
   fireEvent.click(button("Undo"));
   expect(button("Select group Group 1")).toBeTruthy();
   expect(canvas.querySelectorAll(".react-flow__node-playbook")).toHaveLength(3);
+});
+
+it("aligns and distributes the selection from both menus as separate layout edits", async () => {
+  const draft = newPlaybook(playbookTemplates()[0]);
+  const steps = draft.steps.map((step, i) => ({ ...step, x: [0, 358, 870][i], y: [0, 100, 36][i] }));
+  book = { ...createBook({ ...draft, steps }), scheduledRevision: 1, nextRunAt: 123456 };
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const entry = await screen.findByRole("group", { name: /^Entry ·/ });
+  const action = (name: string) => screen.getByRole("menuitem", { name });
+  fireEvent.click(entry);
+  fireEvent.click(screen.getByRole("group", { name: /^Mate ·/ }), { shiftKey: true });
+  fireEvent.click(button("Align & distribute"));
+  expect(action("Distribute horizontally").hasAttribute("disabled")).toBe(true);
+  fireEvent.keyDown(action("Align left"), { key: "Escape" });
+  fireEvent.click(screen.getByRole("group", { name: /^Output ·/ }), { shiftKey: true });
+  fireEvent.click(button("Align & distribute"));
+  fireEvent.click(action("Align vertical centers"));
+  fireEvent.contextMenu(entry);
+  fireEvent.click(action("Align & distribute"));
+  fireEvent.click(action("Distribute horizontally"));
+  expect(screen.queryByRole("button", { name: "Update schedule" })).toBeNull();
+  fireEvent.click(button("Undo"));
+  expect(button("Undo").hasAttribute("disabled")).toBe(false);
+  fireEvent.click(button("Undo"));
+  expect(button("Undo").hasAttribute("disabled")).toBe(true);
+  fireEvent.click(button("Redo"));
+  fireEvent.click(button("Redo"));
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(book.steps).toEqual(steps.map((step, i) => ({ ...step, x: i * 435, y: 55 })));
 });
 
 it("moves a mixed box selection as a single edit and leaves the other cards alone", async ({ onTestFinished }) => {

@@ -484,6 +484,13 @@ frames within six screen pixels at any zoom. Guides appear only during the
 drag. Groups and multi-selections snap as a unit. Hold Option/Alt to move
 freely. Arrow keys and resize handles remain independent of snapping.
 
+Choose Align & distribute in the selection toolbar or the right-click menu
+to align two or more items by their edges or centers. With three or more,
+distribute horizontally or vertically to even out the gaps between items.
+The outer edges stay fixed when there is room. Otherwise the items spread
+from the first using the usual column or row gap. Each complete group counts
+as one item and keeps its internal layout. Undo reverses one command at a time.
+
 Group two or more selected cards, notes or drawings with the selection
 toolbar, context menu or Cmd/Ctrl+G. Click a member or the frame title to
 select the group. Drag either to move all members. Double-click the title
