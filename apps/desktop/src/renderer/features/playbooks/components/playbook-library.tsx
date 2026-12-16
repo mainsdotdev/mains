@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { PageShell } from "@/components/layout/page-shell";
 import { Button, Heading3, HorizontalFadeScroller, Input, Muted } from "@/components/ui";
-import { Chat, ChevronLeft, Clock, Connect, Document, Plan, Plus, Search, Sun } from "@/components/ui/icons";
+import { Chat, ChevronLeft, Clock, Document, Plan, Playbooks, Plus, Search, Sun } from "@/components/ui/icons";
 import { Rocket, Telescope } from "@/components/ui/icons/space";
 import { errorText } from "@/features/assistants/lib/assistant-ui";
 import { useCreatePlaybookMutation, useGetPlaybooksQuery } from "@/lib/redux/api/playbooksApi";
@@ -100,7 +100,7 @@ export function PlaybookLibrary() {
             return <li key={item.id}>
               <Button className="flex w-full items-center gap-3 rounded-xl px-2 py-3 text-left hover:bg-primary-100/70 dark:hover:bg-primary/5"
                 onClick={() => navigate(playbookHref(item.id, attention ? latest.id : undefined))}>
-                <Connect aria-hidden className="size-4 shrink-0 text-primary-500" />
+                <Playbooks aria-hidden className="size-4 shrink-0 text-primary-500" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-s font-medium">{item.title}</span>
                   <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-primary-500">

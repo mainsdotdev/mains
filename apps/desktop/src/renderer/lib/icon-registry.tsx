@@ -3,7 +3,7 @@ import * as Icons from "@/components/ui/icons/space";
 import {
   Antigravity, CanvasAlignCenter, CanvasAlignLeft, CanvasArrange, CanvasDistribute, CanvasFit, CanvasGroup, CanvasUngroup,
   CheckCircle, ClockPlay, Codex, Condition, Cursor, DocumentSparkle, Handoff, MainsStroke,
-  OpenCode, Palm, Slash, Sparkles, StickyNote, Text, TextCursor, TimerReset,
+  OpenCode, Palm, Playbooks, Slash, Sparkles, StickyNote, Text, TextCursor, TimerReset,
 } from "@/components/ui/icons";
 
 export type IconComponent = ComponentType<SVGProps<SVGSVGElement>>;
@@ -59,6 +59,7 @@ export const iconRegistry: Record<string, IconComponent> = {
   notification: Icons.Notification,
   palette: Icons.Palette,
   play: Icons.Play,
+  playbooks: Playbooks,
   pointer: Icons.Pointer,
   smartphone: Icons.Smartphone,
   teacup: Icons.Teacup,

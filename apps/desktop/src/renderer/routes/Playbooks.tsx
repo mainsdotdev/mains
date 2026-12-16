@@ -36,7 +36,7 @@ export default function PlaybooksPage() {
   if (support.currentData === false) {
     return <div className="flex h-full flex-col items-center justify-center gap-3">
       <Muted>Update this backend to use Playbooks.</Muted>
-      <Button variant="secondary" onClick={() => navigate("/assistants")}>Back to Mates</Button>
+      <Button variant="secondary" onClick={() => navigate("/")}>Go to Home</Button>
     </div>;
   }
   if (!support.currentData || !account.currentData) return <Loading />;

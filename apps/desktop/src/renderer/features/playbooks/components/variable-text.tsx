@@ -7,7 +7,7 @@ import { presentVariables, variableOptions } from "../lib/variables";
 const SHOW_VARIABLE_PICKER = false;
 
 type Props = {
-  step: Extract<PlaybookStep, {kind: "mate" | "prompt"}>;
+  step: Extract<PlaybookStep, {kind: "mate" | "run" | "prompt"}>;
   steps: PlaybookStep[];
   mates: Assistant[];
   compact: boolean;
@@ -21,14 +21,14 @@ export function VariableText({ step, steps, mates, compact, className, onChange 
   const [field, setField] = useState("");
   const { available, names } = variableOptions(step, steps, mates);
   const showPicker = SHOW_VARIABLE_PICKER && !compact && available.length > 0;
-  const text = step.kind === "mate" ? step.instructions : step.text;
+  const text = step.kind !== "prompt" ? step.instructions : step.text;
   const display = presentVariables(text, names);
   const update = (value: string) => {
     const stored = value.replace(/@([\p{Letter}\p{Number}_-]+)\.(result|sources|payload(?:\.[\w.-]+)?)/gu, (token, name, part) => {
       const id = [...names].find(([, alias]) => alias === name)?.[0];
       return id ? `{{${id}.${part}}}` : token;
     });
-    onChange(step.kind === "mate" ? { ...step, instructions: stored } : { ...step, text: stored });
+    onChange(step.kind !== "prompt" ? { ...step, instructions: stored } : { ...step, text: stored });
   };
   const insert = (id: string, key: string) => {
     const [from, to] = range ?? [display.length, display.length];
@@ -40,8 +40,8 @@ export function VariableText({ step, steps, mates, compact, className, onChange 
     requestAnimationFrame(() => ref.current?.setSelectionRange(from + token.length, from + token.length));
   };
   return <>
-    <Textarea ref={ref} aria-label={step.kind === "mate" ? "Instructions" : "Prompt text"} value={display} maxLength={6000}
-      placeholder={step.kind === "mate" ? "What should this Mate do?" : "Set the topic or provide background"} className={className}
+    <Textarea ref={ref} aria-label={step.kind !== "prompt" ? "Instructions" : "Prompt text"} value={display} maxLength={6000}
+      placeholder={step.kind === "prompt" ? "Set the topic or provide background" : step.kind === "run" ? "Describe the task" : "What should this Mate do?"} className={className}
       onChange={({currentTarget: input}) => {
         if (showPicker) {
           const pos = input.selectionStart;
@@ -59,7 +59,7 @@ export function VariableText({ step, steps, mates, compact, className, onChange 
           value={field} maxLength={200} onChange={e => setField(e.target.value.replace(/[^\w.-]/g, ""))} />}
         {available.map(s => <div key={s.id} className="flex items-center gap-1">
           <span className="min-w-0 flex-1 truncate px-2 text-s">{names.get(s.id)}</span>
-          {(s.kind === "entry" ? ["payload"] : ["result", "sources"]).map(key =>
+          {(s.kind === "entry" ? ["payload"] : s.kind === "run" ? ["result"] : ["result", "sources"]).map(key =>
             <Button key={key} variant="secondary" className="capitalize" aria-label={`${names.get(s.id)} ${key}`}
               onClick={() => insert(s.id, key)}>{key}</Button>)}
         </div>)}

@@ -76,7 +76,7 @@ export { RichInputForm } from "./input/rich-input-form";
 export type { RichInputFormHandle, RichSkillChipData, RichFileChipData, RichCodeChipData } from "./input/rich-input-form";
 export { FileUploadDropdown, FILE_TYPES } from "./input/file-upload-dropdown";
 export type { UploadedFile } from "./input/file-upload-dropdown";
-export { ModelSelectDropdown } from "./input/model-select-dropdown";
+export { ModelSelectDropdown, ModelSelectField } from "./input/model-select-dropdown";
 export { FastModeButton } from "./input/fast-mode-button";
 export { ServiceTierSelect } from "./input/service-tier-select";
 export { GoalButton } from "./input/goal-button";

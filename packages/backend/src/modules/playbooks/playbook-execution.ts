@@ -1,15 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { conflicts, enqueue, groupMerge, inputHistory, latest, pathTo, reconcileGroup } from "./playbook-branches";
 import { chooseExit, InvalidTaskInput, taskPrompt } from "./playbook-data";
-import { mateAttachments } from "./playbook-files";
+import { taskAttachments } from "./playbook-files";
 import { CHANNELS } from "@mains/contracts/channels";
-import { playbookInProgress, reachable, type PlaybookChange, type PlaybookDecision, type PlaybookSource,
+import { isPlaybookTask, playbookInProgress, reachable, type PlaybookChange, type PlaybookDecision, type PlaybookSource,
   type PlaybookStatus, type PlaybookStep, type PlaybookVersion } from "@mains/contracts/playbooks";
 import { emit } from "../../ipc-kit/event-bus";
 import { ACCOUNT_ID } from "../account";
 import { assistantWork, assistantsService } from "../assistants";
 import { playbooksRepo as repo } from "./playbooks.repo";
 import { runSummary, type AttemptRow, type RunRow } from "./playbooks.dto";
+import { cancelDirectRun, directRun } from "./playbook-run";
 import { identifier } from "./playbooks.validation";
 
 export function changed(playbookId: string, runId?: string, notice?: PlaybookChange["notice"]) {
@@ -55,7 +56,7 @@ function decisionTarget(input: PlaybookDecision, status: PlaybookStatus) {
 function finish(run: RunRow, attempt: AttemptRow, step: PlaybookStep, result: string,
   evidence: string[] = [], port = "next", note?: string) {
   const rejected = step.kind === "approval" && port === "reject";
-  const fallback = step.kind === "mate" && port === "fallback";
+  const fallback = isPlaybookTask(step) && port === "fallback";
   const trace = { ...attempt.trace!, port, ...(note && { note }) };
   const targets = step.links.filter(e => e.port === port);
   const status = rejected ? "rejected" : fallback ? "failed" : "completed";
@@ -65,7 +66,7 @@ function finish(run: RunRow, attempt: AttemptRow, step: PlaybookStep, result: st
     const value = step.kind === "entry" || step.kind === "condition" ? attempt.input :
       note ? JSON.stringify({ report: result, rejectionReason: note }) : result;
     for (const edge of targets) enqueue(run.id, edge.to, value, { path: pathTo(attempt) });
-    if (step.kind === "condition" || step.kind === "approval" || step.kind === "mate" && step.fallback) {
+    if (step.kind === "condition" || step.kind === "approval" || isPlaybookTask(step) && step.fallback) {
       const { steps } = run.snapshot;
       const follow = (id: string) => reachable(steps, steps.find(item => item.id === id)!);
       const kept = new Set(targets.flatMap(e => follow(e.to)));
@@ -91,8 +92,8 @@ export function retry(input: PlaybookDecision) {
   const { run, attempt, step } = decisionTarget(input, "failed");
   const delivery = step.kind === "output";
   const group = attempt.trace?.group;
-  if (step.kind === "parallel" || step.kind === "merge" || step.kind === "mate" && attempt.trace?.port === "fallback" ||
-      (group && latest(run.id).get(group)?.status !== "failed")) throw new Error("Retry the failed Mate in its branch");
+  if (step.kind === "parallel" || step.kind === "merge" || isPlaybookTask(step) && attempt.trace?.port === "fallback" ||
+      (group && latest(run.id).get(group)?.status !== "failed")) throw new Error("Retry the failed task in its branch");
   if (!delivery && repo.active(run.playbookId)) throw new Error("Finish or cancel the current playbook run first");
   repo.transaction(() => {
     if (group) {
@@ -121,8 +122,10 @@ export async function cancel(runId: string) {
   });
   decisions.get(run.id)?.abort();
   changed(run.playbookId, run.id);
-  await Promise.all(active.map(a => a.assignmentId && assistantsService.assignment(ACCOUNT_ID, a.assignmentId)
-    ? assistantWork.cancel(ACCOUNT_ID, a.assignmentId) : undefined));
+  await Promise.all(active.map(a => {
+    if (a.assignmentId && assistantsService.assignment(ACCOUNT_ID, a.assignmentId)) return assistantWork.cancel(ACCOUNT_ID, a.assignmentId);
+    return a.workerRunId === a.id ? cancelDirectRun(a.id) : undefined;
+  }));
 }
 
 type MateStep = Extract<PlaybookStep, { kind: "mate" }>;
@@ -130,7 +133,7 @@ type MateStep = Extract<PlaybookStep, { kind: "mate" }>;
 async function work(run: RunRow, attempt: AttemptRow, step: MateStep, current: () => boolean) {
   if (!attempt.assignmentId) {
     const key = `playbook:${attempt.id}`;
-    const attachments = mateAttachments(run.snapshot.steps, step.id);
+    const attachments = taskAttachments(run.snapshot.steps, step.id);
     const task = await assistantWork.assign({
       accountId: ACCOUNT_ID, toAssistantId: step.assistantId, taskKey: key,
       title: run.snapshot.title, prompt: taskPrompt(run.snapshot.steps, step, attempt.input, inputHistory(attempt)),
@@ -154,17 +157,21 @@ async function work(run: RunRow, attempt: AttemptRow, step: MateStep, current: (
     return;
   }
   if (task?.status === "failed") throw new Error(task.error || task.result || "Mate task failed");
-  if (task?.status === "canceled") {
+  const blocked = !task || task.status === "blocked" || task.status === "uncertain";
+  observeTask(run, attempt, task?.status === "canceled", blocked ? task?.error || task?.result || "Check the Mate task before continuing" : null);
+}
+
+function observeTask(run: RunRow, attempt: AttemptRow, canceled: boolean, message: string | null) {
+  if (canceled) {
     repo.patchAttempt(attempt.id, { status: "canceled", finishedAt: new Date() });
     if (!attempt.trace?.group) repo.setStatus(run.id, "canceled", new Date());
     changed(run.playbookId, run.id);
     return;
   }
-  const status = !task || task.status === "blocked" || task.status === "uncertain" ? "blocked" : "running";
-  const message = status === "blocked" ? task?.error || task?.result || "Check the Mate task before continuing" : null;
+  const status = message ? "blocked" : "running";
   if (attempt.status !== status || attempt.error !== message) {
     repo.patchAttempt(attempt.id, { status, error: message });
-    changed(run.playbookId, run.id, message && !attempt.trace?.late ? { kind: "run", title: run.snapshot.title, body: "A Mate needs your attention." } : undefined);
+    changed(run.playbookId, run.id, message && !attempt.trace?.late ? { kind: "run", title: run.snapshot.title, body: attempt.assignmentId ? "A Mate needs your attention." : "A Run needs your attention." } : undefined);
   }
 }
 
@@ -172,8 +179,8 @@ function failed(run: RunRow, a: AttemptRow, step: PlaybookStep, error: unknown) 
   const reason = error instanceof Error ? error.message : "This step could not be completed";
   const trace = a.trace!;
   const merge = groupMerge(run.snapshot.steps, trace.group);
-  const canRoute = step.kind === "mate" && !trace.late && !(error instanceof InvalidTaskInput);
-  if (canRoute && !a.assignmentId) {
+  const canRoute = isPlaybookTask(step) && !trace.late && !(error instanceof InvalidTaskInput);
+  if (canRoute && step.kind === "mate" && !a.assignmentId) {
     // A throw after durable admission is not evidence of a failed send. Observe that same assignment.
     const existing = assistantsService.userAssignmentByKey(ACCOUNT_ID, step.assistantId!, `playbook:${a.id}`);
     if (existing) {
@@ -188,7 +195,7 @@ function failed(run: RunRow, a: AttemptRow, step: PlaybookStep, error: unknown) 
   repo.transaction(() => {
     repo.patchAttempt(a.id, { status: "failed", error: reason, finishedAt: new Date(),
       ...(error instanceof InvalidTaskInput && { trace: { ...trace, invalidInput: true } }) });
-    if (!a.assignmentId && transient && count < limit) {
+    if (!a.assignmentId && !a.workerRunId && transient && count < limit) {
       enqueue(run.id, a.stepId, a.input, { ...trace, automatic: count + 1, retryAt: Date.now() + [5000, 15000][count] }, a.attempt + 1);
     } else if (canRoute && !merge && step.fallback && step.links.some(e => e.port === "fallback")) {
       finish(run, { ...a, error: reason }, step, JSON.stringify({ input: a.input, error: reason.slice(0, 500) }), [], "fallback");
@@ -262,6 +269,18 @@ async function processStep(run: RunRow, a: AttemptRow, step: PlaybookStep, live:
       }
       case "merge": finish(run, a, step, a.input, a.evidence); break;
       case "mate": await work(run, a, step, current); return;
+      case "run": {
+        const admitted = !!a.workerRunId;
+        const state = await directRun(run, a, step, current);
+        if (!state || !current()) return;
+        if (state.status === "succeeded") {
+          finish(run, a, step, state.reply);
+          break;
+        }
+        if (!admitted) changed(run.playbookId, run.id);
+        observeTask(run, a, state.status === "canceled", state.message);
+        return;
+      }
       case "output": await deliver(run, a, step, current); return;
     }
     changed(run.playbookId, run.id);
@@ -300,8 +319,8 @@ export async function advance(runId: string, live: () => boolean) {
     const ready = active.filter(a => {
       const step = byId.get(a.stepId)!;
       if (checked.has(a.id) || step.kind === "parallel" || (a.trace?.retryAt && a.trace.retryAt > Date.now())) return false;
-      if (a.assignmentId) return true;
-      return !blocked && !(step.kind === "mate" && late.some(other => conflicts(step, other)));
+      if (a.assignmentId || a.workerRunId) return true;
+      return !blocked && !(isPlaybookTask(step) && late.some(other => conflicts(step, other)));
     });
     if (!ready.length) {
       if (run.finishedAt === null) settleOutputs(run, records);

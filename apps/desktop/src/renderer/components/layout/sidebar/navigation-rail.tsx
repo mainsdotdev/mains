@@ -5,12 +5,14 @@ import {
   AssistantSteps,
   Bridge,
   Home,
+  Playbooks,
   Plugin,
   Question,
   Settings,
   Task,
 } from "@/components/ui/icons";
 import { Clock, Globe } from "@/components/ui/icons/space";
+import { needsPlaybookReview, PLAYBOOKS_PATH } from "@/features/playbooks/lib/navigation";
 import { RealtimeVoiceDock } from "@/features/workspace/components/realtime-voice-dock";
 import { useResolvedAppTheme } from "@/hooks/use-app-theme";
 import { useIsDarkMode } from "@/hooks/use-is-dark-mode";
@@ -23,6 +25,7 @@ import { useMcpAppPanel } from "@/hooks/use-mcp-app-panel";
 import { McpAppRail } from "./mcp-app-rail";
 import { InstalledAppsMenu } from "./installed-apps-menu";
 import { useAppSelector } from "@/lib/redux/hooks";
+import { useGetPlaybooksQuery, usePlaybookSupportQuery } from "@/lib/redux/api/playbooksApi";
 import { useNavRailReveal } from "./use-nav-rail-reveal";
 
 interface NavigationRailProps {
@@ -63,10 +66,16 @@ export function NavigationRail({
   const homeActive = isWorkspaceRoute(pathname) && !appPanel?.isOpen;
   const settingsActive = isSettingsRoute(pathname);
   const { entries: appExtensions } = useMcpAppExtensions();
+  const { currentData: supportsPlaybooks } = usePlaybookSupportQuery();
+  const { reviewCount } = useGetPlaybooksQuery(undefined, {
+    skip: !supportsPlaybooks,
+    selectFromResult: ({ currentData }) => ({ reviewCount: currentData?.filter(needsPlaybookReview).length ?? 0 }),
+  });
   const destinations: Array<{
-    label: string; path: string; Icon: typeof Plugin; disabledReason?: string;
+    label: string; path: string; Icon: typeof Plugin; disabledReason?: string; badge?: number;
   }> = [
     { label: "Mates", path: "/assistants", Icon: AssistantSteps },
+    ...(supportsPlaybooks ? [{ label: "Playbooks", path: PLAYBOOKS_PATH, Icon: Playbooks, badge: reviewCount }] : []),
     { label: "Atlas", path: "/atlas", Icon: Globe },
     {
       label: "Plugins",
@@ -134,16 +143,18 @@ export function NavigationRail({
         >
           <Home className="size-5" filled={homeActive} aria-hidden />
         </Button>
-        {destinations.map(({ label, path, Icon, disabledReason }) => {
+        {destinations.map(({ label, path, Icon, disabledReason, badge }) => {
           const active = !disabledReason && (pathname === path || pathname.startsWith(`${path}/`));
+          const description = badge ? `${badge} awaiting review` : undefined;
           return (
             <Button
               key={path}
               variant="bare"
-              className={buttonClass(active)}
-              tooltip={disabledReason ?? label}
+              className={`relative ${buttonClass(active)}`}
+              tooltip={disabledReason ?? (description ? `${label} · ${description}` : label)}
               tooltipPosition="right"
               aria-label={label}
+              aria-description={description}
               aria-current={active ? "page" : undefined}
               disabled={!!disabledReason}
               onClick={() => {
@@ -157,6 +168,11 @@ export function NavigationRail({
                 filled={active}
                 aria-hidden
               />
+              {!!badge && (
+                <span aria-hidden className="absolute -right-0.5 -top-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-accent px-0.5 text-[10px] font-medium leading-none text-accent-foreground">
+                  {badge > 9 ? "9+" : badge}
+                </span>
+              )}
             </Button>
           );
         })}

@@ -5,6 +5,7 @@ import { validateCreate, validateUpdate } from "./pulse.validation";
 import { runsService } from "../runs/runs.service";
 import { appSettingsService } from "../appSettings";
 import { spaceService } from "../space";
+import { automationSpace } from "../space/automation-space";
 import { LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -398,18 +399,7 @@ export const pulseService = {
         const configSnapshot = buildConfigSnapshot(pulse.providerId, pulse);
         const spaces = await spaceService.getAll();
         if (!current()) return null;
-        const providerSpaces = spaces.filter((space) =>
-          space.accountId === pulse.accountId && space.providerId === pulse.providerId && !space.isArchived);
-        // Preserve the preferred Space when available. The schedule supplies
-        // the execution mode even when no Space has that default anymore.
-        const sameMode = providerSpaces.filter((space) => space.mode === pulse.mode);
-        const candidates = sameMode.length ? sameMode : providerSpaces;
-        const runSpace = candidates.find((space) => space.id === settings.activeSpaceId) ?? candidates[0];
-        if (!runSpace) {
-          throw new Error(
-            `No space is available for provider "${pulse.providerId}"`,
-          );
-        }
+        const runSpace = automationSpace(spaces, settings.activeSpaceId, pulse);
 
         launched = true;
         const result = await runsService.executeRun({

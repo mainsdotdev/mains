@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { CHANNELS } from "@mains/contracts/channels";
-import { acceptsPlaybookInput, automaticSteps, checkPlaybookStep, isPlaybookFile, mateInputs,
+import { acceptsPlaybookInput, automaticSteps, checkPlaybookStep, isPlaybookFile, isPlaybookTask, taskInputs,
   playbookPath, samePlaybookAutomation, type Playbook, type PlaybookDecision, type PlaybookDraft,
   type PlaybookIdentity, type PlaybookRun, type PlaybookStep, type PlaybookWebhook,
   type SavePlaybook, type StartPlaybook } from "@mains/contracts/playbooks";
@@ -51,8 +51,8 @@ function details(row: BookRow): Playbook {
 function checkReferences(steps: PlaybookStep[], forRun = false) {
   for (const step of steps) {
     if (isPlaybookFile(step)) checkFile(step);
-    if (step.kind !== "mate") continue;
-    if (step.assistantId) {
+    if (!isPlaybookTask(step)) continue;
+    if (step.kind === "mate" && step.assistantId) {
       if (forRun) assistantsService.requireForWork(step.assistantId, ACCOUNT_ID);
       else if (!assistantsService.get(step.assistantId, ACCOUNT_ID)) throw new Error("Mate not found");
     }
@@ -65,13 +65,13 @@ function nextSlot(entry: PlaybookStep, now: Date) {
   return { entryId: entry.id, at: computeRoutineNextRunAt(entry.timing, now).getTime() };
 }
 
-/** Keep the starting step first. Capture only inputs used by Mates on this path. */
+/** Keep the starting step first. Capture only inputs used by tasks on this path. */
 function runSteps(steps: PlaybookStep[], entryId?: string, test?: StartPlaybook["test"]) {
   let path: PlaybookStep[];
   if (test) {
     const selected = steps.find(item => item.id === test.stepId);
     if (!selected) throw new Error("Step not found");
-    if (isPlaybookFile(selected)) throw new Error("Test the Mate connected to this file");
+    if (isPlaybookFile(selected)) throw new Error("Test the Mate or Run connected to this file");
     checkPlaybookStep(selected, steps);
     if (selected.kind === "merge" || selected.kind === "parallel") throw new Error("Test parallel branches with Run");
     if (!acceptsPlaybookInput(selected.kind) && test.input) {
@@ -82,13 +82,13 @@ function runSteps(steps: PlaybookStep[], entryId?: string, test?: StartPlaybook[
     }
     path = [{ ...selected, links: [] }];
   } else path = playbookPath(steps, entryId);
-  const mates = new Set<string>();
+  const tasks = new Set<string>();
   for (const step of path) {
-    if (step.kind !== "mate") continue;
+    if (!isPlaybookTask(step)) continue;
     taskPrompt(steps, step, test?.input);
-    mates.add(step.id);
+    tasks.add(step.id);
   }
-  return [...path, ...mateInputs(steps, mates)];
+  return [...path, ...taskInputs(steps, tasks)];
 }
 
 function publishSchedule(row: BookRow, revision: number) {
@@ -289,7 +289,13 @@ export const playbooksService = {
     stopWebhooks = listenForWebhooks();
     unsubscribe = registerEventSink({
       kind: "playbooks",
-      send(channel) { if (channel === CHANNELS.assistants.changed) wake(); },
+      send(channel, payload, scope) {
+        if (channel === CHANNELS.assistants.changed) return wake();
+        if (channel !== CHANNELS.runs.statusChanged && channel !== CHANNELS.runs.toolApprovalRequest &&
+            channel !== CHANNELS.runs.toolApprovalResolved) return;
+        const id = scope?.runId ?? (payload as { runId?: string })?.runId;
+        if (id && repo.attempt(id)?.workerRunId === id) wake();
+      },
     });
     wake();
   },

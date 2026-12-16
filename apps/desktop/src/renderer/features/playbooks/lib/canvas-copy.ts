@@ -1,5 +1,5 @@
 import { nanoid } from "@reduxjs/toolkit";
-import { checkPlaybookLinks, PLAYBOOK_MAX_ANNOTATIONS, PLAYBOOK_MAX_STEPS, variablePattern,
+import { checkPlaybookLinks, isPlaybookTask, PLAYBOOK_MAX_ANNOTATIONS, PLAYBOOK_MAX_STEPS, variablePattern,
   type PlaybookAnnotation, type PlaybookDraft, type PlaybookGroup, type PlaybookStep } from "@mains/contracts/playbooks";
 import { rowSpacing } from "./steps";
 import { canvasBounds, itemBounds } from "./canvas-geometry";
@@ -16,7 +16,7 @@ export function duplicateCanvasItems(copy: CanvasCopy, lockedIds?: string[]) {
     id: ids.get(step.id)!,
     links: step.links.filter(edge => ids.has(edge.to)).map(edge => ({ ...edge, to: ids.get(edge.to)! })),
     ...(step.kind === "parallel" && { mergeId: ids.get(step.mergeId)! }),
-    ...(step.kind === "mate" && { instructions: remap(step.instructions) }),
+    ...(isPlaybookTask(step) && { instructions: remap(step.instructions) }),
     ...(step.kind === "prompt" && { text: remap(step.text) }),
   }));
   const annotations = structuredClone(copy.annotations);
@@ -30,14 +30,14 @@ export function duplicateCanvasItems(copy: CanvasCopy, lockedIds?: string[]) {
 
 export function copyCanvasItems(draft: PlaybookDraft, ids: string[]): CanvasCopy | undefined {
   const members = new Set(ids);
-  // Either endpoint includes its paired fork, Merge and Mate chains, even in an unfinished draft.
+  // Either endpoint includes its paired fork, Merge and task chains, even in an unfinished draft.
   for (const fork of draft.steps) {
     if (fork.kind !== "parallel" || !(members.has(fork.id) || members.has(fork.mergeId))) continue;
     members.add(fork.id);
     members.add(fork.mergeId);
     for (const edge of fork.links) {
       let next = draft.steps.find(item => item.id === edge.to);
-      for (let i = 0; next?.kind === "mate" && i < draft.steps.length; i++) {
+      for (let i = 0; isPlaybookTask(next) && i < draft.steps.length; i++) {
         members.add(next.id);
         const to = next.links.find(link => link.port === "next")?.to;
         next = draft.steps.find(item => item.id === to);

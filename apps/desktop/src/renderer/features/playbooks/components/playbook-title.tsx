@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { Button, DropdownMenu, DropdownMenuItem, Input } from "@/components/ui";
-import { ChevronLeft, Connect, Duplicate, Edit, Plus, Trash } from "@/components/ui/icons";
+import { ChevronLeft, Duplicate, Edit, Playbooks, Plus, Trash } from "@/components/ui/icons";
 import { playbookTitleLimit } from "../lib/templates";
 
 const divider = <div role="separator" className="mx-2 my-1.5 border-t border-primary-200/70 dark:border-primary/10" />;
@@ -46,7 +46,7 @@ export function PlaybookTitle({ title, readOnly, busy, active, showGrid, onToggl
         event.preventDefault();
         setAnchor(event.currentTarget.getBoundingClientRect());
       }}>
-      <Connect aria-hidden className="size-4" />
+      <Playbooks aria-hidden className="size-4" />
       <ChevronLeft aria-hidden className="size-3 -rotate-90" />
     </Button>
     {readOnly ? <h1 className="truncate px-1" title={title}>{title}</h1> :
@@ -69,7 +69,7 @@ export function PlaybookTitle({ title, readOnly, busy, active, showGrid, onToggl
       position={{ x: anchor.left, y: anchor.bottom + 12, anchorTop: anchor.top }}
       onClose={() => setAnchor(null)}>
       <DropdownMenuItem className={item} onClick={() => choose(onBack)}>
-        <Connect aria-hidden className="size-4" />All playbooks
+        <Playbooks aria-hidden className="size-4" />All playbooks
       </DropdownMenuItem>
       <DropdownMenuItem className={item} onClick={() => choose(onNew)}>
         <Plus aria-hidden className="size-4" />New playbook

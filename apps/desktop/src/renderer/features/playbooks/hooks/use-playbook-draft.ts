@@ -26,7 +26,7 @@ export function usePlaybookDraft(book: Playbook, tabs: TabEdits) {
   const base = useRef(book);
   const clean = useRef(edits.present);
   const pending = useRef<DraftEdits | null>(null);
-  const saving = useRef<Promise<Playbook> | null>(null);
+  const saving = useRef<Promise<Playbook | null> | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const accept = useCallback((value: Playbook, written?: DraftEdits) => {
@@ -46,7 +46,8 @@ export function usePlaybookDraft(book: Playbook, tabs: TabEdits) {
     }
   }, [tabs]);
 
-  const flush = useCallback((): Promise<Playbook> => {
+  // A failed save has its own recovery controls. Stop the pending action without a second error toast.
+  const flush = useCallback((): Promise<Playbook | null> => {
     clearTimeout(timer.current);
     if (saving.current) return saving.current;
     async function drain() {
@@ -64,7 +65,8 @@ export function usePlaybookDraft(book: Playbook, tabs: TabEdits) {
     }
     const job = drain().catch(error => {
       if (mounted.current) setFailure(errorText(error));
-      throw error;
+      else if (getTransport() === owner.current) toast.error(`Couldn't save “${base.current.title}”. ${errorText(error)}`);
+      return null;
     }).finally(() => { saving.current = null; });
     saving.current = job;
     return job;
@@ -76,11 +78,7 @@ export function usePlaybookDraft(book: Playbook, tabs: TabEdits) {
     return () => {
       mounted.current = false;
       clearTimeout(timer.current);
-      if (pending.current && getTransport() === transport) {
-        void flush().catch(cause => {
-          if (getTransport() === transport) toast.error(`Couldn't save “${base.current.title}”. ${errorText(cause)}`);
-        });
-      }
+      if (pending.current && getTransport() === transport) void flush();
     };
   }, [flush]);
 
@@ -100,7 +98,7 @@ export function usePlaybookDraft(book: Playbook, tabs: TabEdits) {
     setEdits(next);
     setDirty(true);
     setFailure("");
-    timer.current = setTimeout(() => { void flush().catch(() => {}); }, 500);
+    timer.current = setTimeout(() => { void flush(); }, 500);
   };
   const change = (value: PlaybookDraft, group?: EditGroup) => {
     const current = pending.current ?? edits;

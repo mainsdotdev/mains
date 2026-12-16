@@ -1,11 +1,10 @@
-import * as React from "react"
-import { SVGProps } from "react"
-const SvgComponent = (props: SVGProps<SVGSVGElement>) => (
+import type { SVGProps } from "react"
+const SvgComponent = ({ filled = false, ...props }: SVGProps<SVGSVGElement> & { filled?: boolean }) => (
   <svg
     xmlns="http://www.w3.org/2000/svg"
     width={24}
     height={24}
-    fill="none"
+    fill={filled ? "currentColor" : "none"}
     stroke="currentColor"
     strokeWidth={1.5}
     color="currentColor"

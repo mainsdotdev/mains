@@ -3,11 +3,12 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { configureStore } from "@reduxjs/toolkit";
 import { Provider } from "react-redux";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { McpAppEntrypoint } from "@mains/contracts/mcp-apps";
 
 const mocks = vi.hoisted(() => ({ openGlobal: vi.fn(), closePanel: vi.fn(), homeClick: vi.fn(),
+  supportsPlaybooks: true, playbooks: vi.fn(),
   entries: [] as McpAppEntrypoint[], providerId: "codex", panelOpen: false, expanded: false }));
 const app: McpAppEntrypoint = {
   id: "magicpath/account-1", name: "MagicPath", server: "codex_apps", tool: "magicpath.open_canvas",
@@ -18,6 +19,10 @@ vi.mock("@/hooks/use-app-theme", () => ({
 }));
 vi.mock("@/features/workspace/components/realtime-voice-dock", () => ({ RealtimeVoiceDock: () => <span data-testid="voice-dock" /> }));
 vi.mock("@/providers/keyboard-shortcuts-provider", () => ({ useKeyboardShortcutBinding: () => null }));
+vi.mock("@/lib/redux/api/playbooksApi", () => ({
+  usePlaybookSupportQuery: () => ({ currentData: mocks.supportsPlaybooks }),
+  useGetPlaybooksQuery: mocks.playbooks,
+}));
 vi.mock("@/hooks/use-mcp-app-extensions", () => ({
   useMcpAppExtensions: () => ({ available: true, entries: mocks.entries, isLoading: false }),
 }));
@@ -41,6 +46,8 @@ function tree(state: ReturnType<typeof railStore>, helpMenuOpen = false, plugins
     <Routes>
       <Route path="/code/:workspaceId" element={<div>Conversation</div>} />
       <Route path="/assistants" element={<div>Mates page</div>} />
+      <Route path="/playbooks" element={<Link to="/playbooks/weekly">Weekly report</Link>} />
+      <Route path="/playbooks/:playbookId" element={<div>Playbook editor</div>} />
       <Route path="/apps/:appId" element={<McpAppPage />} />
       <Route path="/plugins" element={<div>Plugins page</div>} />
       <Route path="/atlas" element={<div>Atlas page</div>} />
@@ -57,6 +64,8 @@ function renderRail() {
 beforeEach(() => {
   vi.clearAllMocks(); mocks.entries = [app]; mocks.providerId = "codex";
   mocks.panelOpen = false; mocks.expanded = false;
+  mocks.supportsPlaybooks = true;
+  mocks.playbooks.mockReturnValue({ reviewCount: 0 });
   mocks.openGlobal.mockReturnValue(new Promise<void>(() => {}));
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => window.setTimeout(() => callback(0), 0));
   vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
@@ -86,6 +95,33 @@ describe("rail app navigation", () => {
     mocks.closePanel.mockClear();
     fireEvent.click(plugins);
     expect(mocks.closePanel).not.toHaveBeenCalled();
+  });
+
+  it("opens the Playbooks library and keeps its own rail button active in the editor", () => {
+    mocks.playbooks.mockReturnValue({ reviewCount: 2 });
+    renderRail();
+    const mates = screen.getByRole("button", { name: "Mates" });
+    const playbooks = screen.getByRole("button", { name: "Playbooks" });
+    expect(playbooks.getAttribute("aria-description")).toBe("2 awaiting review");
+    expect(within(playbooks).getByText("2")).toBeTruthy();
+    fireEvent.click(mates);
+    expect(mates.getAttribute("aria-current")).toBe("page");
+    fireEvent.click(playbooks);
+    expect(mates.hasAttribute("aria-current")).toBe(false);
+    expect(playbooks.getAttribute("aria-current")).toBe("page");
+    fireEvent.click(screen.getByRole("link", { name: "Weekly report" }));
+    expect(screen.getByText("Playbook editor")).toBeTruthy();
+    expect(playbooks.getAttribute("aria-current")).toBe("page");
+    expect(playbooks.querySelector("svg")?.getAttribute("fill")).toBe("currentColor");
+    fireEvent.click(playbooks);
+    expect(screen.getByRole("link", { name: "Weekly report" })).toBeTruthy();
+  });
+
+  it("hides Playbooks and skips its directory on older backends", () => {
+    mocks.supportsPlaybooks = false;
+    renderRail();
+    expect(screen.queryByRole("button", { name: "Playbooks" })).toBeNull();
+    expect(mocks.playbooks).toHaveBeenCalledWith(undefined, expect.objectContaining({ skip: true }));
   });
 
   it("fills the Mates icon while Mates is the current page", () => {

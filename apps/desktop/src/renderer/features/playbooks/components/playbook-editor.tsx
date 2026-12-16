@@ -1,9 +1,9 @@
 import { nanoid } from "@reduxjs/toolkit";
-import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { shallowEqual } from "react-redux";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { isMateInput, playbookInProgress, samePlaybookAutomation, type Playbook, type PlaybookDraft, type PlaybookStep, type StartPlaybook } from "@mains/contracts/playbooks";
-import { Body, Button, Modal, ModalHeader, Muted } from "@/components/ui";
+import { isPlaybookTask, isTaskInput, playbookInProgress, samePlaybookAutomation, type Playbook, type PlaybookDraft, type PlaybookStep, type StartPlaybook } from "@mains/contracts/playbooks";
+import { Body, Button, Modal, ModalHeader, Muted, toast } from "@/components/ui";
 import { Clock, Close } from "@/components/ui/icons";
 import { assistantsReadyForWork, errorText } from "@/features/assistants/lib/assistant-ui";
 import { COPY_FEEDBACK_DURATION_MS } from "@/hooks/use-copy-to-clipboard";
@@ -78,7 +78,15 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
   const [deleting, setDeleting] = useState(false);
   const removalDescriptionId = useId();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const errorToast = useRef<string | null>(null);
+  const clearError = useCallback(() => {
+    if (errorToast.current) toast.dismiss(errorToast.current);
+    errorToast.current = null;
+  }, []);
+  const showError = (message: string) => {
+    clearError();
+    errorToast.current = toast.error(message);
+  };
   const [addition, setAddition] = useState<CanvasAddition>();
   const mounted = useRef(true);
   const lock = useRef(false);
@@ -114,7 +122,7 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
   const expandButton = useRef<HTMLButtonElement>(null);
   const details = useModalViewTransition({ canOpen: !history });
   const expanded = details.modalProps.isOpen && !!selected;
-  const previous = run?.snapshot.steps.find(step => !isMateInput(step.kind) && step.links.some(edge => edge.to === selectedId));
+  const previous = run?.snapshot.steps.find(step => !isTaskInput(step.kind) && step.links.some(edge => edge.to === selectedId));
   const currentResults = run && (history || !dirty && run.revision === saved.revision) ? run.attempts : [];
   const latestResults = [...new Map(currentResults.map(item => [item.stepId, item])).values()];
   const statuses = new Map(latestResults.map(item => [item.stepId, item.status]));
@@ -131,25 +139,25 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
   const alive = () => mounted.current && getTransport() === owner.current;
   useLayoutEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
+    return () => { mounted.current = false; clearError(); };
+  }, [clearError]);
 
   const visit = (id?: string) => {
     details.dismiss();
     setAddition(undefined);
-    setError("");
+    clearError();
     navigate(playbookHref(book.id, id), { replace: true });
   };
   const perform = async (action: (current: Playbook) => Promise<void> | void) => {
     if (lock.current || !alive()) return;
     lock.current = true;
     setBusy(true);
-    setError("");
+    clearError();
     try {
       const current = await editor.flush();
-      if (alive()) await action(current);
+      if (current && alive()) await action(current);
     } catch (cause) {
-      if (alive()) setError(errorText(cause));
+      if (alive()) showError(errorText(cause));
     } finally {
       lock.current = false;
       if (alive()) setBusy(false);
@@ -186,7 +194,7 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
   const moveEdit = (direction: EditDirection) => {
     if (history || lock.current || expanded || deleting || adding || promptModel) return;
     const next = editor.move(direction);
-    setError("");
+    clearError();
     setEditingName(null);
     setAddition(undefined);
     const remaining = existingItems(next, selectedIds);
@@ -194,7 +202,7 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
   };
   const editSteps = (next: PlaybookStep[], group?: EditGroup) => {
     if (history || busy) return;
-    setError("");
+    clearError();
     editor.change({ ...draft, steps: next }, group);
   };
   const editStep = (item: PlaybookStep) => editSteps(updateStep(steps, item), typing.current?.group);
@@ -211,18 +219,18 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
     void perform(async current => {
       const next = await attachFiles(current.steps, { ...selection, targetId }, alive);
       const latest = await editor.flush();
-      if (!alive()) return;
+      if (!latest || !alive()) return;
       if (latest.revision !== current.revision) throw new Error("The playbook changed during upload. Add the files again.");
       editor.change({ ...draft, steps: next });
       if (selection.kind && !selection.replaceId) setAddition({ ids: next.slice(current.steps.length).map(step => step.id) });
-      if (!selection.replaceId) select(current.steps.find(s => s.id === targetId && s.kind === "mate")?.id ?? next.at(-1)?.id);
+      if (!selection.replaceId) select(current.steps.find(s => s.id === targetId && isPlaybookTask(s))?.id ?? next.at(-1)?.id);
       await editor.flush();
     });
   };
   const [adding, setAdding] = useState<NewStepKind>();
   const ports = selected ? openPorts(selected) : [];
   const add = (kind: NewStepKind, port?: string) => {
-    if (!port && ports.length > 1 && kind !== "entry" && !(kind === "prompt" && selected?.kind === "mate")) {
+    if (!port && ports.length > 1 && kind !== "entry" && !(kind === "prompt" && isPlaybookTask(selected))) {
       setAdding(kind);
       return;
     }
@@ -235,14 +243,14 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
       editSteps(result.steps);
       setAddition({ ids: result.steps.slice(steps.length).map(step => step.id) });
       select(selected ? result.id : undefined);
-    } catch (cause) { setError(errorText(cause)); }
+    } catch (cause) { showError(errorText(cause)); }
   };
   const remove = (ids: string[]) => {
     if (history || busy) return;
     const removable = ids.filter(id => !locks.protectedIds.has(id));
     if (!removable.length) return;
     details.dismiss();
-    setError("");
+    clearError();
     const next = removable.reduce((items, id) => items.some(step => step.id === id) ? removeStep(items, id) : items, steps);
     editor.change({ ...draft, steps: next, annotations: draft.annotations?.filter(item => !removable.includes(item.id)) });
     onTabChange({ selectedIds: ids.filter(id => locks.protectedIds.has(id)) });
@@ -251,25 +259,25 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
     if (!copy || history || lock.current || expanded || deleting || adding || promptModel) return;
     try {
       const result = pasteCanvasItems(draft, copy, point);
-      setError("");
+      clearError();
       editor.change(result.draft);
       setAddition({ ids: result.ids, atPointer: !!point });
       onTabChange({ selectedIds: result.ids, pan: false });
-    } catch (cause) { setError(errorText(cause)); }
+    } catch (cause) { showError(errorText(cause)); }
   };
 
-  const notice = error || editor.failure ? (
+  const notice = editor.failure ? (
     <div role="alert" className="flex flex-wrap items-center gap-2 text-s text-danger">
-      <span className="min-w-0 flex-1 wrap-anywhere">{editor.failure || error}</span>
-      {editor.failure ? <div className="flex w-full flex-wrap gap-1">
+      <span className="min-w-0 flex-1 wrap-anywhere">{editor.failure}</span>
+      <div className="flex w-full flex-wrap gap-1">
         <Button variant="ghost" onClick={() => void perform(() => {})}>Retry save</Button>
         <Button variant="ghost" onClick={() => {
           details.dismiss();
           editor.reload();
           setEditingName(null);
-          setError("");
+          clearError();
         }}>Discard local changes</Button>
-      </div> : <Button variant="icon" aria-label="Dismiss error" onClick={() => setError("")}><Close /></Button>}
+      </div>
     </div>
   ) : !history && (unpublished || saved.scheduleError) ? (
     <div role="status" className="space-y-1 text-xs text-warning">
@@ -319,7 +327,7 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
       onRedo={editor.canRedo ? () => moveEdit("redo") : undefined}
       onChange={(patch, group) => {
         if (history || busy) return;
-        setError("");
+        clearError();
         editor.change({ ...draft, ...patch }, group ?? typing.current?.group);
       }}
       titleBar={<PlaybookTitle title={history ? snapshot?.title ?? book.title : editingName ?? draft.title}
@@ -336,12 +344,12 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
           scheduled={scheduled} canSchedule={hasTrigger && (!scheduled || unpublished)} hasLiveWebhook={saved.liveWebhookEntryIds.length > 0}
           needsReview={latest?.status === "waiting"}
           onHistory={() => latest && void perform(() => visit(latest.id))} onSchedule={setSchedule}
-          onRun={entryId => void execute({ entryId })} onError={setError} />}
+          onRun={entryId => void execute({ entryId })} onError={showError} />}
       onSelect={ids => history ? inspectStep(ids[0]) : onTabChange({ selectedIds: ids })}
       onDismiss={() => history ? visit() : select(undefined)}
       onAdd={add} onFiles={onFiles} onArrange={() => {
         if (history || busy) return;
-        setError("");
+        clearError();
         editor.change(arrangeCanvas(draft));
       }} onRemove={remove}>
       {history && (run ? <PlaybookHistory key={locationKey} book={book} run={run} mates={overview?.assistants ?? []}
@@ -359,7 +367,7 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
         <StepSettings step={selected} onFiles={onFiles} steps={steps} mates={mates} sample={sample} busy={active || busy} saved={saved}
           onOpenRun={id => void perform(() => visit(id))}
           stepTest={tab?.stepTest} onTestChange={stepTest => onTabChange({ stepTest })}
-          notice={error || editor.failure ? notice : null} onChange={editStep}
+          notice={editor.failure ? notice : null} onChange={editStep}
           onClose={() => details.collapse()} onRemove={locks.protectedIds.has(selected.id) ? undefined : () => remove([selected.id])}
           onTest={test => void execute({ test })} />
       </div>
@@ -379,7 +387,7 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
       </ModalHeader>
       <div className="space-y-5 px-6 pb-5">
         <Muted id={removalDescriptionId} size="s" className="wrap-anywhere">
-          This removes <Body as="span" size="inherit" weight="medium">“{draft.title}”</Body>, its triggers and run history. Mate chats and Atlas pages will stay available.
+          This removes <Body as="span" size="inherit" weight="medium">“{draft.title}”</Body>, its triggers and run history. Chats and Atlas pages will stay available.
         </Muted>
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={() => setDeleting(false)}>Cancel</Button>

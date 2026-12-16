@@ -33,7 +33,7 @@ export const playbooksRepo = {
       .where(and(eq(workspaces.id, id), eq(workspaces.accountId, ACCOUNT_ID), ownedHere(workspaces.ownerBackendId), eq(workspaces.isArchived, false))).get();
   },
   list() {
-    // The Mates sidebar also reads this directory. Keep drafts and run snapshots out of it.
+    // The navigation rail also reads this directory. Keep drafts and run snapshots out of it.
     const db = getDb();
     const belongsToBook = eq(runs.playbookId, playbooks.id);
     const open = db.select({ id: runs.id }).from(runs).where(and(belongsToBook, active)).limit(1);

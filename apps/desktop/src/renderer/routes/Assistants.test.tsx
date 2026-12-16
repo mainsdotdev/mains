@@ -111,10 +111,6 @@ vi.mock("@/lib/redux/api/providersApi", () => ({
   useGetProviderByIdQuery: () => ({ currentData: { config: { approvalMode: "on-request" } } }),
   useGetCodexPermissionsQuery: () => ({ currentData: { profilesSupported: true, profiles: [], allowedSandboxModes: null, allowedApprovalPolicies: null, requiresNamedProfile: false } }),
 }));
-vi.mock("@/lib/redux/api/playbooksApi", () => ({
-  usePlaybookSupportQuery: () => ({ currentData: true }),
-  useGetPlaybooksQuery: () => ({ currentData: [] }),
-}));
 vi.mock("@/lib/redux/api/pulseApi", () => ({
   useGetRoutineScheduleSupportQuery: () => ({}),
   useGetPulsesQuery: () => ({ currentData: mocks.routines, refetch: vi.fn() }),
@@ -162,7 +158,6 @@ function setup(initial = "/assistants?assistant=release&run=first", openPreview?
   const tree = () => <Wrapper>
     <Routes>
       <Route path="/assistants" element={<><AssistantsSidebar /><AssistantsPage /></>} />
-      <Route path="/assistants/playbooks" element={<h1>Playbooks library</h1>} />
       <Route path="/plugins" element={<Link to="/assistants">Return to Mates</Link>} />
     </Routes>
     <HeaderOutlet /><Location />
@@ -238,10 +233,10 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); if (originalScrollIntoView) HTMLElement.prototype.scrollIntoView = originalScrollIntoView; else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); });
 
 describe("assistant profile and conversation", () => {
-  it("opens the shared playbooks library from the Mates sidebar", () => {
+  it("keeps the Mates sidebar focused on Mates", () => {
     setup();
-    fireEvent.click(screen.getByRole("button", { name: "Playbooks" }));
-    expect(screen.getByRole("heading", { name: "Playbooks library" })).toBeTruthy();
+    expect(screen.getByRole("navigation", { name: "Mates" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Playbooks" })).toBeNull();
   });
 
   it("keeps the header, details and sidebar aligned only for the current backend and conversation", async () => {

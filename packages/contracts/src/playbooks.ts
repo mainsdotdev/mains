@@ -44,6 +44,8 @@ export type PlaybookAction =
   | { kind: "entry"; webhook: true; timing?: never }
   | { kind: "prompt"; text: string }
   | PlaybookFile
+  | { kind: "run"; providerId: string | null; model: string | null; effortLevel?: string | null;
+      workspaceId: string | null; instructions: string; retries?: number; fallback?: boolean }
   | { kind: "mate"; assistantId: string | null; workspaceId: string | null; instructions: string; retries?: number; fallback?: boolean }
   | { kind: "condition"; mode: "rule" | "ai"; field: string; operator: (typeof ruleOperators)[number];
       value: string; criteria: string; exits: ConditionExit[] }
@@ -59,6 +61,12 @@ export type PlaybookStep = PlaybookAction & {
   x: number;
   y: number;
 };
+
+export type PlaybookTaskStep = Extract<PlaybookStep, { kind: "mate" | "run" }>;
+
+export function isPlaybookTask(step: PlaybookStep | undefined): step is PlaybookTaskStep {
+  return step?.kind === "mate" || step?.kind === "run";
+}
 
 export const PLAYBOOK_MAX_ANNOTATIONS = 100;
 export const PLAYBOOK_ANNOTATION_LENGTH = 6000;
@@ -218,7 +226,7 @@ export interface PlaybookIdentity { id: string; revision: number }
 export type SavePlaybook = PlaybookIdentity & PlaybookDraft;
 export type StartPlaybook = PlaybookIdentity & {
   requestId: string;
-  /** Selects an Entry, Mate, or Parallel card with no preceding execution step. */
+  /** Selects an Entry, Run, Mate, or Parallel card with no preceding execution step. */
   entryId?: string;
   test?: { stepId: string; input: string };
 };
@@ -233,12 +241,12 @@ export function isPlaybookFile(step: PlaybookAction): step is PlaybookFile {
   return step.kind === "image" || step.kind === "document";
 }
 
-export function isMateInput(kind: PlaybookStep["kind"]) {
+export function isTaskInput(kind: PlaybookStep["kind"]) {
   return kind === "prompt" || kind === "image" || kind === "document";
 }
 
 export function acceptsPlaybookInput(kind: PlaybookStep["kind"]) {
-  return kind !== "entry" && !isMateInput(kind);
+  return kind !== "entry" && !isTaskInput(kind);
 }
 
 export function link(to?: string | null, port = "next"): PlaybookLink[] {
@@ -251,28 +259,29 @@ export function stepPorts(step: PlaybookStep) {
     case "parallel": return step.branches;
     case "condition": return step.exits.map(exit => exit.id);
     case "approval": return ["next", "reject"];
+    case "run":
     case "mate": return step.fallback ? ["next", "fallback"] : ["next"];
     default: return ["next"];
   }
 }
 
 function canStartPlaybook(step: PlaybookStep) {
-  return step.kind === "entry" || step.kind === "mate" || step.kind === "parallel";
+  return step.kind === "entry" || isPlaybookTask(step) || step.kind === "parallel";
 }
 
 export function playbookSources(steps: PlaybookStep[]) {
-  const downstream = new Set(steps.flatMap(step => isMateInput(step.kind) ? [] : step.links.map(edge => edge.to)));
+  const downstream = new Set(steps.flatMap(step => isTaskInput(step.kind) ? [] : step.links.map(edge => edge.to)));
   return steps.filter(step => canStartPlaybook(step) && step.links.length && !downstream.has(step.id));
 }
 
 export function missingPlaybookSourceMessage(steps: PlaybookStep[]) {
   return steps.some(canStartPlaybook)
-    ? "Connect Entry, Mate, or Parallel to the next step"
-    : "Add an Entry, Mate, or Parallel card to start";
+    ? "Connect Entry, Run, Mate, or Parallel to the next step"
+    : "Add an Entry, Run, Mate, or Parallel card to start";
 }
 
-export function matePromptText(steps: PlaybookStep[], mateId: string) {
-  return steps.flatMap(step => step.kind === "prompt" && step.links[0]?.to === mateId ? [step.text.trim()] : [])
+export function taskPromptText(steps: PlaybookStep[], taskId: string) {
+  return steps.flatMap(step => step.kind === "prompt" && step.links[0]?.to === taskId ? [step.text.trim()] : [])
     .filter(Boolean).join("\n\n");
 }
 
@@ -316,14 +325,14 @@ export function checkPlaybookLinks(steps: PlaybookStep[]) {
       if (isPlaybookFile(next)) throw new Error("Files cannot receive connections");
       if (!acceptsPlaybookInput(next.kind)) throw new Error(next.kind === "entry" ?
         "An Entry must be the first step" : "A Prompt cannot receive connections");
-      if (step.kind === "prompt" && next.kind !== "mate") throw new Error("Connect a Prompt directly to a Mate");
+      if (step.kind === "prompt" && !isPlaybookTask(next)) throw new Error("Connect a Prompt directly to a Mate or Run");
       if (isPlaybookFile(step)) {
-        if (next.kind !== "mate") throw new Error("Connect files directly to a Mate");
+        if (!isPlaybookTask(next)) throw new Error("Connect files directly to a Mate or Run");
         const total = (attachmentBytes.get(to) ?? 0) + step.byteSize;
-        if (total > PLAYBOOK_FILE_LIMIT) throw new Error("Each Mate can receive up to 20 MB of files");
+        if (total > PLAYBOOK_FILE_LIMIT) throw new Error("Each Mate or Run can receive up to 20 MB of files");
         attachmentBytes.set(to, total);
       }
-      if (step.kind === "parallel" && next.kind !== "mate") throw new Error("Start each parallel branch with a Mate");
+      if (step.kind === "parallel" && !isPlaybookTask(next)) throw new Error("Start each parallel branch with a Mate or Run");
       if (step.kind === "condition" && step.exits.find(e => e.id === port)?.end) throw new Error("This exit ends the run");
       if (!isPlaybookFile(step) && next.kind !== "output" && step.links.filter(e => e.port === port).length > 1) {
         throw new Error("Use Parallel to connect multiple tasks");
@@ -344,10 +353,10 @@ export function checkPlaybookLinks(steps: PlaybookStep[]) {
   return steps.filter(step => !incoming.has(step.id)).map(start => reachable(steps, start));
 }
 
-/** Shared files may also target Mates outside the published or running path. */
-export function mateInputs(steps: PlaybookStep[], targets: Set<string>): PlaybookStep[] {
+/** Shared files may also target tasks outside the published or running path. */
+export function taskInputs(steps: PlaybookStep[], targets: Set<string>): PlaybookStep[] {
   return steps.flatMap(step => {
-    if (!isMateInput(step.kind)) return [];
+    if (!isTaskInput(step.kind)) return [];
     const links = step.links.filter(edge => targets.has(edge.to));
     return links.length ? [{ ...step, links }] : [];
   });
@@ -356,7 +365,7 @@ export function mateInputs(steps: PlaybookStep[], targets: Set<string>): Playboo
 export function automaticSteps(steps: PlaybookStep[]) {
   const paths = checkPlaybookLinks(steps).filter(([first]) => first.kind === "entry" && (first.timing || first.webhook));
   const ids = new Set(paths.flat().map(step => step.id));
-  return [...steps.filter(step => ids.has(step.id)), ...mateInputs(steps, ids)];
+  return [...steps.filter(step => ids.has(step.id)), ...taskInputs(steps, ids)];
 }
 
 function stepDefinition({ x: _x, y: _y, ...definition }: PlaybookStep) {
@@ -374,9 +383,12 @@ export function samePlaybookAutomation(a: PlaybookDraft, b: PlaybookDraft) {
 }
 
 export function checkPlaybookStep(step: PlaybookStep, steps: PlaybookStep[]) {
-  if (step.kind === "mate") {
-    if (!step.assistantId) throw new Error("Choose a Mate for each task");
-    if (!step.instructions.trim() && !matePromptText(steps, step.id)) throw new Error("Add instructions or connect a Prompt to the Mate");
+  if (isPlaybookTask(step)) {
+    if (step.kind === "mate" && !step.assistantId) throw new Error("Choose a Mate for each task");
+    if (step.kind === "run" && (!step.providerId || !step.model)) throw new Error("Choose a provider and model for the Run");
+    if (!step.instructions.trim() && !taskPromptText(steps, step.id)) {
+      throw new Error(`Add instructions or connect a Prompt to the ${step.kind === "run" ? "Run" : "Mate"}`);
+    }
   }
   if (step.kind === "prompt" && !step.text.trim()) throw new Error("Enter the prompt text");
   if (step.kind === "approval" && !step.question.trim()) throw new Error("Enter an approval question");
@@ -388,12 +400,12 @@ export function checkPlaybookStep(step: PlaybookStep, steps: PlaybookStep[]) {
 }
 
 export function branchSteps(steps: PlaybookStep[], fork: Extract<PlaybookStep, {kind: "parallel"}>, branch: string) {
-  const path: PlaybookStep[] = [];
+  const path: PlaybookTaskStep[] = [];
   let target = fork.links.find(edge => edge.port === branch)?.to;
   while (target && target !== fork.mergeId && path.length < steps.length) {
     const step = steps.find(item => item.id === target);
-    if (!step || step.kind !== "mate" || step.links.length !== 1 || step.links[0].port !== "next") {
-      throw new Error("Connect each parallel branch through Mates to its Merge");
+    if (!step || !isPlaybookTask(step) || step.links.length !== 1 || step.links[0].port !== "next") {
+      throw new Error("Connect each parallel branch through Mates or Runs to its Merge");
     }
     path.push(step);
     target = step.links[0].to;
@@ -407,9 +419,9 @@ export function playbookPath(steps: PlaybookStep[], entryId?: string) {
   checkPlaybookLinks(steps);
   const sources = playbookSources(steps);
   if (!sources.length) throw new Error(missingPlaybookSourceMessage(steps));
-  if (entryId === undefined && sources.length > 1) throw new Error("Choose an Entry, Mate, or Parallel card to run");
+  if (entryId === undefined && sources.length > 1) throw new Error("Choose an Entry, Run, Mate, or Parallel card to run");
   const start = entryId === undefined ? sources[0] : sources.find(step => step.id === entryId);
-  if (!start) throw new Error("Choose an Entry, Mate, or Parallel card at the start of the flow");
+  if (!start) throw new Error("Choose an Entry, Run, Mate, or Parallel card at the start of the flow");
   const path = reachable(steps, start);
   const grouped = new Set<string>();
   for (const step of path) {
@@ -417,8 +429,8 @@ export function playbookPath(steps: PlaybookStep[], entryId?: string) {
     if (step.kind === "parallel") {
       for (const branch of step.branches) {
         for (const member of branchSteps(steps, step, branch)) {
-          if (grouped.has(member.id) || steps.filter(s => !isMateInput(s.kind)).flatMap(s => s.links).filter(e => e.to === member.id).length !== 1) {
-            throw new Error("Use a separate Mate card for each parallel branch");
+          if (grouped.has(member.id) || steps.filter(s => !isTaskInput(s.kind)).flatMap(s => s.links).filter(e => e.to === member.id).length !== 1) {
+            throw new Error("Use a separate Mate or Run card for each parallel branch");
           }
           grouped.add(member.id);
         }
@@ -441,8 +453,8 @@ export function playbookPath(steps: PlaybookStep[], entryId?: string) {
   // A manual/scheduled Entry has no result to approve or deliver.
   const empty = new Set<PlaybookStep>(start.kind === "entry" && !start.webhook ? [start] : []);
   for (const step of empty) {
-    if (step.kind === "mate") continue;
-    if (step.kind === "approval" || step.kind === "output") throw new Error("Add a Mate before reviewing or delivering a result");
+    if (isPlaybookTask(step)) continue;
+    if (step.kind === "approval" || step.kind === "output") throw new Error("Add a Mate or Run before reviewing or delivering a result");
     for (const edge of step.links) empty.add(path.find(item => item.id === edge.to)!);
   }
   return path;

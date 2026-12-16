@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { matePromptText, missingPlaybookSourceMessage, playbookSources, type PlaybookStep } from "@mains/contracts/playbooks";
+import { isPlaybookTask, taskPromptText, missingPlaybookSourceMessage, playbookSources, type PlaybookStep } from "@mains/contracts/playbooks";
 import type { Assistant } from "@mains/contracts/assistants";
 import { Button, DropdownMenu, DropdownMenuItem } from "@/components/ui";
 import { Calendar, ChevronLeft, Clock, Edit, Eye, Play, Stop, Webhook } from "@/components/ui/icons";
@@ -76,7 +76,7 @@ export function PlaybookActions({ busy, active, steps, mates, hasHistory, schedu
       {sources.map(source => {
         const next = steps.find(step => step.id === source.links[0]?.to);
         const name = source.kind === "mate" ? mates.find(mate => mate.id === source.assistantId)?.name : undefined;
-        const prompt = source.kind === "mate" && !source.instructions.trim() ? matePromptText(steps, source.id) : "";
+        const prompt = isPlaybookTask(source) && !source.instructions.trim() ? taskPromptText(steps, source.id) : "";
         return <DropdownMenuItem key={source.id} disabled={!next || busy}
           onClick={() => { setAnchor(null); onRun(source.id); }}>
           <StepIcon action={source} small />

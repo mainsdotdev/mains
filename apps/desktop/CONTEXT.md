@@ -446,8 +446,10 @@ _Avoid_: importing `electron` from a module reachable through `serve.ts`; adding
 an Electron-shaped fake to the Node entry; exporting an Electron adapter through
 a barrel used by backend modules.
 
-A **Playbook** is a local, account-scoped canvas in the Mates sidebar below
-New mate. Pulse links to the same library at `/assistants/playbooks`. Cards
+A **Playbook** is a local, account-scoped canvas. The Playbooks button below
+Mates in the navigation rail opens the library at `/playbooks` and shows the
+number of runs awaiting review. Pulse links to the same library. The library
+and editor use the full content area with no sidebar. Cards
 store ordered `links` with an exit port and target card ID. Inputs sit on the
 left and outputs on the right. Toolbar cards arrive unconnected unless a card
 is selected. Selecting a card sets the insertion point. Select an exit when
@@ -471,7 +473,7 @@ Escape cancels an unfinished stroke and returns to Select. Prompt stays in
 the All steps (+) menu.
 The draft stores these items in its `annotations` column. Draft copies
 receive fresh annotation IDs. Annotations have no ports, do not count toward the
-step limit and never enter Mate inputs, published versions or run history.
+step limit and never enter task inputs, published versions or run history.
 
 With Select (V), Shift-click to toggle individual cards, text boxes, sticky
 notes and drawings. Drag from empty canvas to select intersecting items.
@@ -537,27 +539,38 @@ queue. Undo never replays a run, republishes a schedule or restores revoked
 webhook credentials. Loading an external revision, discarding local
 changes, closing the tab or leaving Playbooks clears the edit history.
 
-The Run menu offers connected Entry, Mate and Parallel cards with no preceding
+The Run menu offers connected Entry, Run, Mate and Parallel cards with no preceding
 execution step. A Parallel group can run manually without an Entry. Schedules
-and webhooks still require an Entry. If there is no starting card, Run
-explains what to add or connect.
+and webhooks still require an Entry. Editor action errors appear as toasts.
+Failed saves keep Retry save and Discard local changes visible in the editor.
+Drafts can leave Mate cards unassigned. Each reachable Mate card needs an
+assignment to run. Manual and Scheduled Entries require a Mate or Run before
+Approval or Output because these Entries provide no input to deliver.
+
+A **Run** card starts a new conversation using the selected provider, model
+and optional reasoning effort. It uses Work by default or Developer in the
+selected workspace. It inherits normal conversation permissions. The backend
+reserves the attempt ID as the chat ID before launch and observes that chat
+across restarts. The original final reply feeds the next step. Open run in
+history navigates to the conversation. Later chat replies stay in the chat.
+
 Each run captures the reachable graph for its source, up to 32 cards per canvas.
 Entry, Prompt, Image and Document cards have only a right-side output. A Prompt connects
-directly to one Mate card. It contributes text without starting a run.
-Each Mate receives its instructions and all its nonempty connected prompts
+directly to one Mate or Run card. It contributes text without starting a run.
+Each task receives its instructions and all its nonempty connected prompts
 in card creation order, separated by blank lines. A connected prompt can
 supply the whole task when the instructions field is empty. The previous result or
 webhook payload is provided separately as reference data. Moving cards
-keeps that order. Removing a Mate detaches its prompts. The combined task,
-including runtime input, is subject to the Mate assignment limit of 24,000 characters.
+keeps that order. Removing a task detaches its prompts. The combined task,
+including runtime input, is limited to 24,000 characters.
 
-Image and Document cards supply files to one or more Mates. Select files from
-the toolbar or drop them onto the canvas. Selecting a Mate before using the
-toolbar or dropping files on a Mate connects them to that card. Files
-have no execution attempt. Removing a Mate detaches its file links. Expand a
+Image and Document cards supply files to one or more Mates or Runs. Select files from
+the toolbar or drop them onto the canvas. Selecting a task before using the
+toolbar or dropping files on a task connects them to that card. Files
+have no execution attempt. Removing a task detaches its file links. Expand a
 file card to preview, download, replace or edit targets. Documents support
 PDF, DOCX, DOC and TXT. Legacy DOC files are download-only for preview.
-Each Mate can receive up to 20 MB of files in card creation order.
+Each task can receive up to 20 MB of files in card creation order.
 The backend stores immutable originals locally in `playbook_files`.
 Drafts, copies, published versions and run snapshots reference them by ID.
 Replacing a file preserves its card and links. Published runs and retries
@@ -566,9 +579,9 @@ draft, publication or run. Autosave also supplies the detached file IDs needed
 for undo and redo. The backend retains originals previously attached to that
 Playbook until the references expire or the editor releases them. Unclaimed
 uploads expire on startup after 24 hours.
-The Mate worker receives regular run attachments and retains its own copies.
+Each chat receives regular run attachments and retains its own copies.
 
-The variable picker is hidden in Mate and Prompt fields. Existing references
+The variable picker is hidden in Mate, Run and Prompt fields. Existing references
 to results, sources and webhook payloads still display by name and are
 stored by card ID. Only values on the executed path, including the inputs
 frozen by Merge, can resolve. A missing reference stops execution before
@@ -583,7 +596,7 @@ model response fails the step immediately. Each exit needs a link or an
 explicit end.
 
 Adding Parallel creates two Mate branches and a paired Merge. Each branch
-contains one or more sequential Mate tasks. The default concurrency is two.
+contains one or more sequential Mate or Run cards. The default concurrency is two.
 With three or more branches, the user can raise the limit or choose All.
 Shared Mates or writable workspaces still serialize. Merge waits for all
 branches by default, combining results in branch order as named sections,
@@ -599,8 +612,8 @@ calendar supports a start date, time, repeat interval, weekly days and monthly
 repeats in the saved time zone. Other cards edit the draft directly.
 Expanding them opens a centered dialog with workspace, connection and test controls.
 Run history shows read-only cards from the snapshot. Entry and Prompt tests
-take no sample input. Testing a Mate includes its connected prompts and files and
-executes a real task. Testing an output only previews it.
+take no sample input. Testing a Mate or Run starts a real task with its connected
+prompts and files. Testing an output only previews it.
 
 Playbooks use the workspace tab strip in the main header. The `+` action opens
 the library as a temporary picker. Each Playbook has one tab, including when
@@ -623,9 +636,9 @@ Playbook may be open. A different Entry due during a run waits for it to finish.
 Missed times coalesce into one run per Entry. Each Mate step uses an assignment keyed by its
 attempt id and advances on its reported result and evidence. A pending approval
 survives restarts and gates subsequent steps. Only confirmed transient failures
-before assignment are eligible for automatic retry. Merge controls retries
+before a task starts are eligible for automatic retry. Merge controls retries
 within its group (two extra attempts after 5 and 15 seconds). Outside a group
-each Mate has its own retry budget, off by default, and an optional fallback.
+each Mate or Run has its own retry budget, off by default, and an optional fallback.
 Uncertain tasks wait for user review. Attempt history persists branches,
 selected exits, retry times and Merge inputs.
 
@@ -640,8 +653,9 @@ Each webhook Entry registers its own URL through the Pulse relay. Registration
 and activation are separate. The expanded editor reads credentials on demand.
 Drafts, copied Playbooks, run snapshots and Redux never store these credentials.
 **Send test event** verifies delivery by running just the Entry, even before
-activation. A real delivery follows the published path for that Entry and passes
-the event JSON to its Mate as reference data. The backend saves the run and its
+activation. A real delivery follows the published path for that Entry. Its event
+JSON can go directly to Output, through Condition or Approval, or to a Mate
+as reference data. The backend saves the run and its
 delivery receipt in one transaction. If a run is open the relay retains the event
 for retry until expiry. Events from before activation cannot launch a newer
 version. The backend revokes a URL when both the draft and the published version

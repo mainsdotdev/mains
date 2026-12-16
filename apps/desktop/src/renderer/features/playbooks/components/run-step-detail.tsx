@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import type { Assistant } from "@mains/contracts/assistants";
-import { matePromptText, type PlaybookAttempt, type PlaybookRun, type PlaybookStep } from "@mains/contracts/playbooks";
+import { isPlaybookTask, taskPromptText, type PlaybookAttempt, type PlaybookRun, type PlaybookStep } from "@mains/contracts/playbooks";
 import { CopyButton, getSegmentedTabId, HorizontalFadeScroller, SegmentedTabs } from "@/components/ui";
 import { AssistantCardReport } from "@/features/assistants/components/assistant-card-section";
 import { errorText } from "@/features/assistants/lib/assistant-ui";
@@ -31,8 +31,8 @@ function stepSections({ run, step, attempt, mates }: Props) {
     : step.kind === "entry" && !attempt.input ? null : attempt.result;
   if (result) sections.push({ value: "result", label: "Result", text: result });
   if (attempt.input && attempt.input !== result) sections.push({ value: "input", label: "Input", text: attempt.input });
-  if (step.kind === "mate") {
-    const prompts = matePromptText(run.snapshot.steps, step.id);
+  if (isPlaybookTask(step)) {
+    const prompts = taskPromptText(run.snapshot.steps, step.id);
     if (prompts) sections.push({ value: "prompts", label: "Prompts", text: variableLabel(prompts, step, run.snapshot.steps, mates) });
   }
 
@@ -95,7 +95,7 @@ export function RunStepDetail(props: Props) {
       {step.kind === "merge" && included.length > 0 && <p className="text-xs text-primary-500">Included results</p>}
       {!!children.length && <div className="flex flex-wrap gap-2">{children.map(s => {
         const row = records.get(s.id)!;
-        const name = s.kind === "mate" && props.mates.find(m => m.id === s.assistantId)?.name;
+        const name = s.kind === "run" ? s.model ?? "Run" : s.kind === "mate" && props.mates.find(m => m.id === s.assistantId)?.name;
         return <button type="button" key={s.id} onClick={() => props.onInspect(row.id)}
           className="flex items-center gap-1.5 rounded-xl bg-primary-200/60 px-2 py-1 text-xs dark:bg-primary/10">
           {name || "Mate"} <PlaybookStatusBadge status={row.status} iconOnly />

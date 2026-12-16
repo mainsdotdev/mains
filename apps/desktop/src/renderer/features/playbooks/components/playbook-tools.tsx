@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useReactFlow, useViewport } from "@xyflow/react";
-import { isMateInput, PLAYBOOK_MAX_ANNOTATIONS, PLAYBOOK_MAX_STEPS, playbookAnnotationColors, playbookGroupColors, playbookStrokeSizes, type PlaybookAnnotation, type PlaybookStep } from "@mains/contracts/playbooks";
+import { isTaskInput, PLAYBOOK_MAX_ANNOTATIONS, PLAYBOOK_MAX_STEPS, playbookAnnotationColors, playbookGroupColors, playbookStrokeSizes, type PlaybookAnnotation, type PlaybookStep } from "@mains/contracts/playbooks";
 import { Button, DropdownMenu, DropdownMenuItem } from "@/components/ui";
 import { ArrowUp, BrowserCursor, CanvasAlignLeft, CanvasArrange, CanvasFit, CanvasGroup, CanvasUngroup, Check, Clipboard, Duplicate, Hand, Minus, Plus, Trash, Undo } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
@@ -23,16 +23,17 @@ const editTool = cn(tool, "size-9 text-primary-900 dark:text-primary-100");
 const active = "bg-accent text-accent-foreground enabled:hover:bg-accent dark:text-accent-foreground dark:enabled:hover:bg-accent";
 type ToolKind = typeof stepKinds[number];
 const shortcuts = stepKinds.filter(kind => kind !== "prompt");
-const inputs = shortcuts.filter(isMateInput);
-const flow = shortcuts.filter(kind => !isMateInput(kind));
+const inputs = shortcuts.filter(isTaskInput);
+const flow = shortcuts.filter(kind => !isTaskInput(kind));
 const descriptions = {
   entry: "Run manually or set a trigger",
-  prompt: "Add text to a Mate’s instructions",
-  image: "Give an image to one or more Mates",
+  prompt: "Add instructions to a Mate or Run",
+  image: "Attach an image to Mates or Runs",
   document: "Attach a PDF, DOC, DOCX or TXT file",
+  run: "Start a new chat with a model",
   mate: "Assign a task to a Mate",
   condition: "Choose a path with a rule or AI",
-  parallel: "Run Mates together and merge results",
+  parallel: "Run tasks together and merge results",
   approval: "Wait for your decision",
   output: "Notify you or save to Atlas",
 };
@@ -80,7 +81,7 @@ function AllSteps({ count, busy, onAdd }: { count: number; busy: boolean; onAdd(
         return <DropdownMenuItem key={kind} disabled={busy || limited}
           className="text-left focus-visible:bg-primary-200/40 dark:focus-visible:bg-primary/10"
           onClick={() => { setAnchor(null); onAdd(kind); }}>
-          <StepIcon action={{ kind }} small />
+          <StepIcon action={{ kind }} small background={false} />
           <span className="flex flex-col">
             <span className="font-medium text-primary-900 dark:text-primary-100">{stepNames[kind]}</span>
             <span className="text-xs text-primary-600 dark:text-primary-400">{limited ? "Step limit reached" : descriptions[kind]}</span>
@@ -154,9 +155,9 @@ export function PlaybookTools({ steps, annotationCount, placing, onPlace, pan, b
     return <Button key={kind} aria-label={label} data-step={kind} disabled={busy || limited}
       aria-description={limited ? "Step limit reached" : descriptions[kind]}
       tooltip={limited ? `${stepNames[kind]} · Step limit reached` : label}
-      className={cn(editTool, isMateInput(kind) ? "playbook-art-tool" : "[&>svg]:text-inherit")}
+      className={cn(editTool, isTaskInput(kind) ? "playbook-art-tool" : "[&>svg]:text-inherit")}
       onClick={() => add(kind)}>
-      {isMateInput(kind) ? <ToolArtwork kind={kind} /> : <StepIcon action={{ kind }} bare />}
+      {isTaskInput(kind) ? <ToolArtwork kind={kind} /> : <StepIcon action={{ kind }} bare />}
     </Button>;
   };
   return <div role="toolbar" aria-label="Playbook tools" onKeyDown={navigateTools}

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CHANNELS } from "@mains/contracts/channels";
 import type { Playbook, PlaybookChange, PlaybookDraft, PlaybookRun, SavePlaybook, StartPlaybook } from "@mains/contracts/playbooks";
 import { MainContent } from "@/components/layout/main/main-content";
-import { Toaster } from "@/components/ui";
+import { Toaster, toastStore } from "@/components/ui";
 import { usePlaybookEvents } from "@/features/playbooks/hooks/use-playbook-events";
 import { PLAYBOOKS_PATH } from "@/features/playbooks/lib/navigation";
 import { columnSpacing, stepHeight, stepWidth } from "@/features/playbooks/lib/steps";
@@ -18,6 +18,7 @@ import { baseApi } from "@/lib/redux/api/baseApi";
 import playbooksReducer from "@/lib/redux/slices/playbooksSlice";
 import previewReducer from "@/lib/redux/slices/previewSlice";
 import workspaceReducer from "@/lib/redux/slices/workspaceSlice";
+import { WORKSPACE_BASE_PATH } from "@/lib/route-utils";
 import { getTransport, resetTransport, setTransport, type Transport } from "@/lib/transport";
 import PlaybooksPage from "./Playbooks";
 
@@ -95,6 +96,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  toastStore.dismissAll();
   if (originalScrollIntoView) HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
   else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
   store.dispatch(baseApi.util.resetApiState());
@@ -104,15 +106,20 @@ afterEach(() => {
 
 function PlaybookNotifications() {
   usePlaybookEvents();
-  return <Toaster />;
+  return null;
 }
 
 function open(path = PLAYBOOKS_PATH, notifications = false) {
   return render(<Provider store={store}><MemoryRouter initialEntries={[path]}>
     <MainHeaderProvider>
       {notifications && <PlaybookNotifications />}
+      <Toaster />
       <MainContent marginLeft="0" marginRight="0">
-        <Routes><Route path={PLAYBOOKS_PATH + "/:playbookId?"} element={<PlaybooksPage />} /></Routes>
+        <Routes>
+          <Route path={PLAYBOOKS_PATH + "/:playbookId?"} element={<PlaybooksPage />} />
+          <Route path={WORKSPACE_BASE_PATH + "/runs/chat"} element={<p>Work conversation</p>} />
+          <Route path={WORKSPACE_BASE_PATH + "/project"} element={<p>Workspace conversation</p>} />
+        </Routes>
       </MainContent>
     </MainHeaderProvider>
   </MemoryRouter></Provider>);
@@ -307,7 +314,7 @@ it("does not call Playbook channels on older backends", async () => {
   open(PLAYBOOKS_PATH + "/missing");
   expect(await screen.findByText("Update this backend to use Playbooks.")).toBeTruthy();
   expect(invoke).not.toHaveBeenCalledWith(channels.getById, expect.anything());
-  expect(button("Back to Mates")).toBeTruthy();
+  expect(button("Go to Home")).toBeTruthy();
 });
 
 it("returns from a deleted playbook to the library", async () => {
@@ -1094,12 +1101,14 @@ it("offers a starting Mate alongside an Entry without offering prompts or downst
   expect(invoke).toHaveBeenCalledWith(channels.runNow, [expect.objectContaining({ entryId: draft.steps[1].id })]);
 });
 
-it("runs a single Parallel directly without an Entry and shows validation errors on the canvas", async () => {
+it("runs a single Parallel directly without an Entry and shows validation errors as toasts", async () => {
   open(PLAYBOOKS_PATH + "/" + book.id);
   fireEvent.click(await screen.findByRole("button", { name: "Add Parallel" }));
   fireEvent.click(button("Run"));
   expect(screen.queryByRole("menu", { name: "Run from" })).toBeNull();
-  expect((await screen.findByRole("alert")).textContent).toContain("Finish the playbook with an output");
+  const alert = await screen.findByRole("alert");
+  expect(alert.dataset.toastType).toBe("error");
+  expect(alert.textContent).toContain("Finish the playbook with an output");
   expect(book.steps[0].kind).toBe("parallel");
   expect(invoke).toHaveBeenCalledWith(channels.runNow, [expect.objectContaining({ entryId: book.steps[0].id })]);
 });
@@ -1125,16 +1134,35 @@ it("explains missing and disconnected starts on Run without sending a run reques
   const runButton = await screen.findByRole("button", { name: "Run" });
   fireEvent.mouseEnter(runButton);
   const hint = (await screen.findByRole("tooltip")).textContent;
-  expect(hint).toContain("Add an Entry, Mate, or Parallel card");
+  expect(hint).toContain("Add an Entry, Run, Mate, or Parallel card");
   fireEvent.click(runButton);
   expect(screen.getByRole("alert").textContent).toBe(hint);
   fireEvent.click(button("Add Mate"));
   expect(screen.queryByRole("alert")).toBeNull();
   fireEvent.click(button("Run"));
-  expect(screen.getByRole("alert").textContent).toContain("Connect Entry, Mate, or Parallel to the next step");
-  fireEvent.click(button("Dismiss error"));
-  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain("Connect Entry, Run, Mate, or Parallel to the next step");
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   expect(invoke).not.toHaveBeenCalledWith(channels.runNow, expect.anything());
+});
+
+it("shows one missing Mate toast for a template and clears it when leaving the editor", async () => {
+  book = createBook(newPlaybook(playbookTemplates()[0]));
+  invoke.mockImplementation((channel, args) => channel === channels.runNow
+    ? Promise.resolve({ success: false, error: "Choose a Mate for each task" })
+    : read(channel, args));
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const runButton = await screen.findByRole("button", { name: "Run" });
+  for (let i = 0; i < 2; i++) {
+    fireEvent.click(runButton);
+    const alert = await screen.findByRole("alert");
+    expect(alert.dataset.toastType).toBe("error");
+    expect(alert.textContent).toBe("Choose a Mate for each task");
+    expect(document.querySelector(".playbook-notice")).toBeNull();
+  }
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("keeps a Prompt-only draft idle and limits its target picker to Mate cards", async () => {
@@ -1144,10 +1172,10 @@ it("keeps a Prompt-only draft idle and limits its target picker to Mate cards", 
   const runButton = await screen.findByRole("button", { name: "Run" });
   expect(runButton.hasAttribute("disabled")).toBe(false);
   fireEvent.click(runButton);
-  expect(screen.getByRole("alert").textContent).toContain("Add an Entry, Mate, or Parallel card");
+  expect(screen.getByRole("alert").textContent).toContain("Add an Entry, Run, Mate, or Parallel card");
   fireEvent.click(button("Add Mate"));
   fireEvent.click(button("Expand Prompt step"));
-  fireEvent.click(screen.getByLabelText("Target Mate"));
+  fireEvent.click(screen.getByLabelText("Target Mate or Run"));
   expect(screen.getByRole("option", { name: /^Mate/ })).toBeTruthy();
   expect(screen.queryByRole("option", { name: /Approval|Output/ })).toBeNull();
   expect(invoke).not.toHaveBeenCalledWith(channels.runNow, expect.anything());
@@ -1415,7 +1443,7 @@ it("opens All steps from the keyboard and adds a card from the menu at the selec
   expect(document.activeElement).toBe(all);
   fireEvent.keyDown(all, { key: "ArrowUp" });
   const menu = screen.getByRole("menu", { name: "All steps" });
-  expect(within(menu).getAllByRole("menuitem")).toHaveLength(9);
+  expect(within(menu).getAllByRole("menuitem")).toHaveLength(10);
   fireEvent.keyDown(menu, { key: "Escape" });
   expect(all.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(all);
@@ -1495,6 +1523,87 @@ it("adds steps from the bottom toolbar and keeps the selection as the insertion 
   expect(mate).toMatchObject({ kind: "mate", links: link(output.id) });
   expect(output).toMatchObject({ kind: "output", links: link(null) });
   expect([prompt, mate, output].map(step => [step.x, step.y])).toEqual([[0, 0], [columnSpacing, 0], [2 * columnSpacing, 0]]);
+});
+
+it("adds a Run before Mate on the toolbar and saves the chosen model, effort and workspace without a Mate", async () => {
+  invoke.mockImplementation(async (channel, args) => {
+    if (channel === CHANNELS.providers.getAll) return ok([
+      { id: "codex", isEnabled: true, kind: "agent_runtime" },
+      { id: "cursor", isEnabled: true, kind: "agent_runtime" },
+      { id: "claude_code", isEnabled: false, kind: "agent_runtime" },
+    ]);
+    if (channel === CHANNELS.providers.getModels) return ok([
+      { id: "test-model", displayName: "Test model", supportedEffortLevels: ["low", "high"] },
+      { id: "gpt-6.2-sol", displayName: "gpt-6.2-sol", supportedEffortLevels: ["medium", "xhigh", "ultra"] },
+      { id: "simple", displayName: "Simple model" },
+    ]);
+    if (channel === CHANNELS.projects.list) return ok([{ id: "site", name: "website", accountId: "local" }]);
+    if (channel === CHANNELS.workspace.list) return ok([{ id: "main", accountId: "local", projectId: "site", name: "website", rootPath: "/site" }]);
+    if (channel === CHANNELS.workspace.listGitStates) return ok([{ workspaceId: "main", branch: "main" }]);
+    return read(channel, args);
+  });
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const add = await screen.findByRole("button", { name: "Add Run" });
+  const tools = within(screen.getByRole("toolbar", { name: "Playbook tools" })).getAllByRole("button");
+  expect(tools[tools.indexOf(add) + 1]).toBe(button("Add Mate"));
+  fireEvent.click(add);
+  enter("Instructions", "Review the changes");
+  fireEvent.click(screen.getByLabelText("Run provider"));
+  const codex = await screen.findByRole("option", { name: "Codex" });
+  const icon = codex.querySelector("svg")?.outerHTML;
+  expect(icon).toBeTruthy();
+  expect(screen.queryByRole("option", { name: "Cursor" })).toBeNull();
+  expect(screen.queryByRole("option", { name: "Claude" })).toBeNull();
+  fireEvent.click(codex);
+  expect(screen.getByLabelText("Run provider").querySelector("svg")?.outerHTML).toBe(icon);
+  const model = screen.getByLabelText("Run model");
+  await waitFor(() => expect(model.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(model);
+  const sol = await screen.findByRole("menuitemradio", { name: "GPT 6.2 Sol" });
+  expect(sol.querySelector("svg")).toBeTruthy();
+  fireEvent.mouseEnter(sol);
+  const effortMenu = within(screen.getByRole("menu", { name: "GPT 6.2 Sol effort level" }));
+  expect(effortMenu.getAllByRole("menuitemradio").map(item => item.textContent)).toEqual(["Medium", "Extra High", "Ultra"]);
+  expect(screen.queryByText("Provider default")).toBeNull();
+  const extraHigh = effortMenu.getByRole("menuitemradio", { name: "Extra High" });
+  fireEvent.mouseDown(extraHigh);
+  fireEvent.click(extraHigh);
+  expect(screen.queryByRole("menu", { name: "Model selection" })).toBeNull();
+  expect(model.textContent).toContain("GPT 6.2 Sol");
+  expect(model.textContent).toContain("Extra High");
+  await waitFor(() => expect(book.steps[0]).toMatchObject({ model: "gpt-6.2-sol", effortLevel: "xhigh" }));
+  fireEvent.click(button("Expand Run step"));
+  const dialog = within(await screen.findByRole("dialog", { name: "Run" }));
+  expect(dialog.queryByLabelText("Assigned Mate")).toBeNull();
+  expect(dialog.getByLabelText("Run provider").querySelector("svg")?.outerHTML).toBe(icon);
+  expect(dialog.getByLabelText("Run model").textContent).toContain("Extra High");
+  expect(dialog.queryByLabelText("Reasoning effort")).toBeNull();
+  fireEvent.click(dialog.getByLabelText("Run model"));
+  const simple = await screen.findByRole("menuitemradio", { name: "Simple model" });
+  fireEvent.mouseEnter(simple);
+  expect(screen.queryByRole("menu", { name: /effort level/ })).toBeNull();
+  fireEvent.click(simple);
+  expect(dialog.getByLabelText("Run model").textContent).toBe("Simple model");
+  await waitFor(() => expect(book.steps[0]).toMatchObject({ model: "simple", effortLevel: null }));
+  expect(dialog.getByLabelText("Work in").textContent).toBe("Work (no workspace)");
+  fireEvent.click(dialog.getByLabelText("Work in"));
+  fireEvent.click(await screen.findByRole("option", { name: "website main" }));
+  pick(dialog.getByLabelText("Run provider"), "Cursor");
+  expect(dialog.getByLabelText("Run model").textContent).toBe("Choose a model");
+  await waitFor(() => expect(dialog.getByLabelText("Run model").hasAttribute("disabled")).toBe(false));
+  fireEvent.click(dialog.getByLabelText("Run model"));
+  const testModel = await screen.findByRole("menuitemradio", { name: "Test model" });
+  fireEvent.mouseDown(testModel);
+  fireEvent.mouseEnter(testModel);
+  fireEvent.click(testModel);
+  const levels = within(screen.getByRole("menu", { name: "Test model effort level" }));
+  expect(levels.getAllByRole("menuitemradio").map(item => item.textContent)).toEqual(["Low", "High"]);
+  fireEvent.click(levels.getByRole("menuitemradio", { name: "High" }));
+  expect(dialog.getByLabelText("Run model").textContent).toContain("High");
+  fireEvent.click(button("Close step settings"));
+  expect(screen.getByLabelText("Run model").textContent).toContain("High");
+  await waitFor(() => expect(book.steps[0]).toMatchObject({ kind: "run", providerId: "cursor", model: "test-model",
+    workspaceId: "main", effortLevel: "high", instructions: "Review the changes" }));
 });
 
 it("shows project branches in Work in and saves the chosen workspace", async () => {
@@ -1834,6 +1943,7 @@ it("shows a failed pre-test save in the dialog and retries the same draft", asyn
   fireEvent.click(dialog.getByText("Test step"));
   expect(dialog.queryByLabelText("Sample input")).toBeNull();
   expect((await dialog.findByRole("alert")).textContent).toContain("Could not save this change");
+  expect(toastStore.getSnapshot()).toHaveLength(0);
   expect(invoke).not.toHaveBeenCalledWith(channels.runNow, expect.anything());
   fireEvent.click(dialog.getByText("Retry save"));
   await waitFor(() => expect(dialog.queryByRole("alert")).toBeNull());
@@ -1992,7 +2102,7 @@ it("asks before removing a playbook and preserves it on cancel", async () => {
   fireEvent.click(menuItem("Remove"));
   const dialog = within(await screen.findByRole("dialog", {
     name: "Remove playbook?",
-    description: `This removes “${book.title}”, its triggers and run history. Mate chats and Atlas pages will stay available.`,
+    description: `This removes “${book.title}”, its triggers and run history. Chats and Atlas pages will stay available.`,
   }));
   fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
   expect(invoke).not.toHaveBeenCalledWith(channels.delete, expect.anything());
@@ -2148,6 +2258,22 @@ it("badges completed and rejected steps on the canvas and leaves unrun steps unm
   const mate = within(screen.getByRole("group", { name: /^Mate ·/ }));
   expect(mate.getByText("Completed").dataset.statusTone).toBe("success");
   expect(screen.getByRole("group", { name: /^Output ·/ }).querySelector("[data-status-tone]")).toBeNull();
+});
+
+it.each([null, "project"])("opens the chat from Run history with workspace %s", async workspaceId => {
+  const step = { id: "direct", kind: "run" as const, model: "test-model", providerId: "codex", workspaceId,
+    instructions: "Review", x: 0, y: 0, links: [] };
+  const latest = { id: "history", playbookId: book.id, source: "test" as const,
+    revision: 1, status: "completed" as const, startedAt: 1, finishedAt: 2 };
+  run = { ...latest, pageId: null, snapshot: { title: book.title, steps: [step], revision: 1 }, attempts: [{
+    id: "chat", stepId: step.id, attempt: 1, status: "completed", input: "", result: "Ready", evidence: [],
+    error: null, assignmentId: null, workerRunId: "chat", startedAt: 1, finishedAt: 2,
+  }] };
+  book = { ...book, latest, history: [latest] };
+  open(PLAYBOOKS_PATH + "/" + book.id + "?history=" + latest.id);
+  fireEvent.click(await screen.findByRole("button", { name: "Open run" }));
+  expect(await screen.findByText(workspaceId ? "Workspace conversation" : "Work conversation")).toBeTruthy();
+  expect(store.getState().workspace.pendingRunId).toBe("chat");
 });
 
 it("shows the final report first and lets history follow the selected step without editing the draft", async () => {

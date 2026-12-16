@@ -112,6 +112,6 @@ export function FileSettings({ file, onFiles }: { file: PlaybookFile & { id: str
     <Button variant="secondary" className="w-full gap-2" onClick={() => input.current?.click()}>
       <Icon className="size-4" />Replace {file.kind}
     </Button>
-    <p className="text-xs leading-5 text-primary-500">A copy is saved with the playbook. Only connected Mates receive this file.</p>
+    <p className="text-xs leading-5 text-primary-500">A copy is saved with the playbook. Only connected Mates and Runs receive this file.</p>
   </>;
 }

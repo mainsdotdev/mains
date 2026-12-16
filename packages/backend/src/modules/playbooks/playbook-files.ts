@@ -11,7 +11,7 @@ import { InvalidTaskInput } from "./playbook-data";
 import { identifier } from "./playbooks.validation";
 
 // Immutable originals belong to this backend. Versions and run snapshots only
-// retain the file ID and display metadata, even when several Mates share a file.
+// retain the file ID and display metadata, even when several tasks share a file.
 export function uploadFile(input: PlaybookUpload): PlaybookFile {
   if (!input || typeof input.name !== "string" || !input.name.trim() || input.name.length > 255 ||
     /[\\/\0\r\n]/.test(input.name) || typeof input.data !== "string" || !input.data ||
@@ -54,9 +54,9 @@ export function checkFile(file: PlaybookFile) {
   }
 }
 
-export function mateAttachments(steps: PlaybookStep[], mateId: string): FileAttachment[] {
+export function taskAttachments(steps: PlaybookStep[], taskId: string): FileAttachment[] {
   return steps.flatMap(step => {
-    if (!isPlaybookFile(step) || !step.links.some(edge => edge.to === mateId)) return [];
+    if (!isPlaybookFile(step) || !step.links.some(edge => edge.to === taskId)) return [];
     const { name, fileId, kind } = step;
     return [{ name, type: kind, mimeType: playbookFileType(name).mimeType, data: original(fileId).bytes.toString("base64") }];
   });

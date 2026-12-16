@@ -191,7 +191,7 @@
     max-width: calc(100% - 1.5rem);
   }
 }
-@container playbook (width < 64rem) {
+@container playbook (width < 66.5rem) {
   .playbook-dock {
     inset-inline: 0.75rem;
     grid-template-columns: 1fr;
@@ -201,7 +201,7 @@
     justify-self: center;
   }
 }
-@container playbook (width < 44rem) {
+@container playbook (width < 46.5rem) {
   .playbook-edit-tools {
     padding-inline: 6px;
     gap: 0;
@@ -220,7 +220,7 @@
   }
 }
 /* Keep a single row. All steps remain available from the + menu. */
-@container playbook (width < 33rem) {
+@container playbook (width < 35rem) {
   .playbook-drawing-tools {
     gap: 0;
     padding-inline: 5px;
@@ -233,12 +233,12 @@
     display: none;
   }
 }
-@container playbook (width < 27rem) {
+@container playbook (width < 29rem) {
   .playbook-edit-tools :is([data-step="entry"], [data-step="output"]) {
     display: none;
   }
 }
-@container playbook (width < 23rem) {
+@container playbook (width < 25rem) {
   .playbook-edit-tools :is([data-step="image"], [data-step="document"]) {
     display: none;
   }

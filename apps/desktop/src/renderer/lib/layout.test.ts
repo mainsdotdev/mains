@@ -28,4 +28,12 @@ describe("hasSidebarPanel", () => {
       expect(hasSidebarPanel(route)).toBe(false);
     }
   });
+
+  it("keeps both side panels out of the Playbooks library and editor", () => {
+    for (const route of ["/playbooks", "/playbooks/weekly"]) {
+      expect(hasSidebarPanel(route)).toBe(false);
+      expect(shouldHideRightPanel(route)).toBe(true);
+      expect(shouldHideWorkspacePanels(route)).toBe(true);
+    }
+  });
 });

@@ -1,12 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { branchSteps, playbookInProgress, type PlaybookStep, type PlaybookTrace } from "@mains/contracts/playbooks";
+import { branchSteps, isPlaybookTask, playbookInProgress, type PlaybookTaskStep, type PlaybookStep, type PlaybookTrace } from "@mains/contracts/playbooks";
 import { ACCOUNT_ID } from "../account";
 import { assistantsService } from "../assistants";
 import { playbooksRepo as repo } from "./playbooks.repo";
 import type { AttemptRow, RunRow } from "./playbooks.dto";
 
 type Fork = Extract<PlaybookStep, { kind: "parallel" }>;
-type Mate = Extract<PlaybookStep, { kind: "mate" }>;
 
 export function enqueue(runId: string, stepId: string, input: string, trace: PlaybookTrace = { path: [] },
   attempt = 1, evidence: string[] = []) {
@@ -32,8 +31,11 @@ export function groupMerge(steps: PlaybookStep[], group?: string) {
   return merge && merge.kind === "merge" ? merge : undefined;
 }
 
-export function conflicts(a: Mate, b: PlaybookStep) {
-  return b.kind === "mate" && (a.assistantId === b.assistantId || !!a.workspaceId && a.workspaceId === b.workspaceId);
+export function conflicts(a: PlaybookTaskStep, b: PlaybookStep) {
+  return isPlaybookTask(b) && (
+    a.kind === "mate" && b.kind === "mate" && a.assistantId === b.assistantId ||
+    !!a.workspaceId && a.workspaceId === b.workspaceId
+  );
 }
 
 /** Called inside one transaction. Saved attempts are the queue, including across restarts. */
@@ -41,7 +43,7 @@ export function reconcileGroup(run: RunRow, root: AttemptRow, fork: Fork, record
   const { steps } = run.snapshot;
   const merge = groupMerge(steps, fork.id)!;
   const lanes = fork.branches.map(branch => {
-    const cards = branchSteps(steps, fork, branch) as Mate[];
+    const cards = branchSteps(steps, fork, branch);
     const last = cards.flatMap(card => records.get(card.id) ?? []).at(-1);
     const next = cards.find(card => !records.has(card.id));
     return { branch, cards, last, next };
@@ -59,12 +61,12 @@ export function reconcileGroup(run: RunRow, root: AttemptRow, fork: Fork, record
   if (stop || failed.length === lanes.length) {
     // Drain already accepted tasks. Never release the active run with an unobserved task.
     for (const {last} of pending) {
-      if (!last!.assignmentId && last!.trace?.automatic !== 0) {
+      if (!last!.assignmentId && !last!.workerRunId && last!.trace?.automatic !== 0) {
         repo.patchAttempt(last!.id, { status: "skipped", finishedAt: new Date() });
       }
     }
     // Let the user recover each failed branch separately, even if several failed together.
-    if (pending.some(({last}) => last?.assignmentId || last?.trace?.automatic === 0)) return;
+    if (pending.some(({last}) => last?.assignmentId || last?.workerRunId || last?.trace?.automatic === 0)) return;
     const error = successes.length ? "A parallel branch failed" : "No successful result for Merge";
     repo.setStatus(run.id, "failed", new Date());
     repo.patchAttempt(root.id, { status: "failed", error, finishedAt: new Date() });
@@ -83,14 +85,14 @@ export function reconcileGroup(run: RunRow, root: AttemptRow, fork: Fork, record
             trace: { path: [], group: fork.id, branch },
             status: "skipped", startedAt: new Date(), finishedAt: new Date() });
         } else if (record === last && playbookInProgress(record.status)) {
-          if (record.assignmentId) repo.patchAttempt(record.id, { trace: { ...record.trace!, late: true } });
+          if (record.assignmentId || record.workerRunId) repo.patchAttempt(record.id, { trace: { ...record.trace!, late: true } });
           else repo.patchAttempt(record.id, { status: "skipped", finishedAt: new Date() });
         }
       }
     }
     const results = successes.map(item => {
-      const card = steps.find(step => step.id === item.stepId) as Mate;
-      const name = assistantsService.get(card.assistantId!, ACCOUNT_ID)?.name ?? "Mate";
+      const card = steps.find(step => step.id === item.stepId) as PlaybookTaskStep;
+      const name = card.kind === "run" ? card.model ?? "Run" : assistantsService.get(card.assistantId!, ACCOUNT_ID)?.name ?? "Mate";
       return { stepId: card.id, name, result: item.result!, sources: item.evidence };
     });
     const input = merge.format === "json" ? JSON.stringify(results) :

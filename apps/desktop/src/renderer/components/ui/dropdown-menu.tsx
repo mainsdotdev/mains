@@ -108,7 +108,7 @@ function getEnabledMenuItems(container: HTMLElement | null): HTMLElement[] {
   );
 }
 
-function moveMenuFocus(
+export function moveMenuFocus(
   event: KeyboardEvent<HTMLElement>,
   container: HTMLElement | null,
 ): boolean {

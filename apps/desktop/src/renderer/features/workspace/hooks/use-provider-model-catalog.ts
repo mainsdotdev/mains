@@ -5,7 +5,7 @@ import { dedupeModelsByPrettyName, getModelPrettyName } from "@/lib/model-displa
 import type { ProviderVariant } from "@/lib/provider-variants";
 
 /** Read-only discovery, also used when browsing a possible handoff target. */
-export function useProviderModelCatalog(activeProviderId: string, variant: ProviderVariant, skipDiscovery: boolean) {
+export function useProviderModelCatalog(activeProviderId: string, variant: ProviderVariant | undefined, skipDiscovery: boolean) {
   const {
     currentData: providerModels,
     isLoading: isLoadingModels,

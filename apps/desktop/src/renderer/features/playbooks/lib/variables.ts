@@ -1,11 +1,11 @@
 import type { Assistant } from "@mains/contracts/assistants";
-import { upstream, variablePattern, type PlaybookStep } from "@mains/contracts/playbooks";
+import { isPlaybookTask, upstream, variablePattern, type PlaybookStep } from "@mains/contracts/playbooks";
 import { stepNames } from "./steps";
 
 // Only the presentation uses the Mate name. Saved tokens always identify the card.
 export function variableOptions(step: PlaybookStep, steps: PlaybookStep[], mates: Assistant[]) {
   const target = step.kind === "prompt" ? step.links[0]?.to : step.id;
-  const available = target ? upstream(steps, target).filter(s => s.kind === "mate" || s.kind === "merge" || s.kind === "entry" && s.webhook) : [];
+  const available = target ? upstream(steps, target).filter(s => isPlaybookTask(s) || s.kind === "merge" || s.kind === "entry" && s.webhook) : [];
   const names = new Map<string, string>();
   for (const s of available) {
     const name = (s.kind === "mate" ? mates.find(m => m.id === s.assistantId)?.name : null) || stepNames[s.kind];

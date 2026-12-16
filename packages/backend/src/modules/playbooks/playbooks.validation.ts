@@ -104,9 +104,13 @@ function step(input: unknown): PlaybookStep {
       return { ...base(value), kind, fileId: identifier(value.fileId), name: string(value.name, 255, "File name"),
         byteSize: integer(value.byteSize, PLAYBOOK_FILE_LIMIT, 1) };
     }
+    case "run":
     case "mate": {
-      const value = read("assistantId", "workspaceId", "instructions", "retries", "fallback");
-      return { ...base(value), kind, assistantId: reference(value.assistantId), workspaceId: reference(value.workspaceId),
+      const value = read("workspaceId", "instructions", "retries", "fallback",
+        ...(kind === "mate" ? ["assistantId"] : ["providerId", "model", "effortLevel"]));
+      const settings = kind === "mate" ? { kind, assistantId: reference(value.assistantId) } as const :
+        { kind, providerId: reference(value.providerId), model: reference(value.model), effortLevel: reference(value.effortLevel ?? null) } as const;
+      return { ...base(value), ...settings, workspaceId: reference(value.workspaceId),
         instructions: string(value.instructions, 6000, "Instructions"),
         ...(value.retries !== undefined && { retries: integer(value.retries, 2) }),
         ...(value.fallback !== undefined && { fallback: flag(value.fallback) }) };

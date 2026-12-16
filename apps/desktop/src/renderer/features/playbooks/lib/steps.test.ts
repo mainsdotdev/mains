@@ -1,6 +1,6 @@
 import { link } from "@mains/contracts/playbooks";
 import { expect, it } from "vitest";
-import { checkPlaybookLinks, matePromptText, playbookPath, playbookSources, type PlaybookStep } from "@mains/contracts/playbooks";
+import { checkPlaybookLinks, taskPromptText, playbookPath, playbookSources, type PlaybookStep } from "@mains/contracts/playbooks";
 import { addFiles, addStep, arrange, canConnect, columnSpacing, connect, editorStepHeight, removeStep, stepHeight, stepWidth, updateStep } from "./steps";
 import { duplicatePlaybook, newPlaybook, playbookTemplates } from "./templates";
 
@@ -20,6 +20,20 @@ it("copies links independently of array order, preserves positions and keeps nam
   const [end, review, input, task] = copy.steps;
   expect(review).toMatchObject({ x: -28, y: 31, assistantId: "editor", links: link(end.id) });
   expect(checkPlaybookLinks(copy.steps)).toEqual([[review, end], [input, task]]);
+});
+
+it("connects prompts and files to Run and supports replacing a Parallel branch with a Run", () => {
+  const task = addStep([], "run");
+  const prompt = addStep(task.steps, "prompt", task.id);
+  const steps = addFiles(prompt.steps, [{ kind: "document", fileId: "doc", name: "notes.txt", byteSize: 1 }], task.id);
+  expect(steps.slice(1).map(s => s.links)).toEqual([link(task.id), link(task.id)]);
+  expect(editorStepHeight("run")).toBe(editorStepHeight("mate"));
+  const fork = addStep([], "parallel");
+  const branch = fork.steps.find(step => step.kind === "parallel")!;
+  const one = removeStep(fork.steps, branch.links[0].to);
+  const inserted = addStep(one, "run", branch.id, branch.branches[0]);
+  expect(inserted.steps.find(step => step.id === inserted.id)?.links).toEqual(link(branch.mergeId));
+  expect(inserted.steps.find(step => step.id === fork.id)?.links).toContainEqual({ port: branch.branches[0], to: inserted.id });
 });
 
 it("creates independent templates with fresh links and requires a Mate choice before running", () => {
@@ -124,10 +138,10 @@ it("keeps prompts with the selected Mate in draft order, even after rearranging 
   expect(playbookPath(ready).map(step => step.id)).toEqual([first.id, second.id, output.id]);
   expect(() => playbookPath(ready, prompt.id)).toThrow("at the start of the flow");
   expect(() => playbookPath(ready, second.id)).toThrow("at the start of the flow");
-  expect(matePromptText(ready, second.id)).toEqual("First\n\nSecond");
+  expect(taskPromptText(ready, second.id)).toEqual("First\n\nSecond");
   const copy = duplicatePlaybook({ title: "Copy", steps: arrange(ready) });
   const [, copiedSecond] = playbookPath(copy.steps);
-  expect(matePromptText(copy.steps, copiedSecond.id)).toEqual("First\n\nSecond");
+  expect(taskPromptText(copy.steps, copiedSecond.id)).toEqual("First\n\nSecond");
   const removed = removeStep(ready, second.id);
   expect(removed.find(step => step.id === first.id)?.links[0]?.to).toBe(output.id);
   expect(removed.slice(-2).every(step => step.links.length === 0)).toBe(true);
@@ -263,7 +277,7 @@ it("requires a choice for every rule exit and disallows cross-branch joins befor
   const [fork, a, b] = group.steps;
   const flow = addStep(group.steps, "entry");
   const invalid = connect(connect(flow.steps, flow.id, fork.id), a.id, b.id);
-  expect(() => playbookPath(invalid)).toThrow("separate Mate");
+  expect(() => playbookPath(invalid)).toThrow("separate Mate or Run");
 });
 
 it("connects an added parallel lane and releases the Merge when that port is removed", () => {

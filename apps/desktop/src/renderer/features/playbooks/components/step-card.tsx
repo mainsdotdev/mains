@@ -55,7 +55,7 @@ function EntrySummary({ step, editor }: { step: Entry; editor?: CardEditor }) {
 }
 
 export function StepCard({ data: { step, steps, retryOutput, mate, status, label, description, editor, locked, onToggleLock }, selected, isConnectable }: NodeProps<Card>) {
-  const title = step.kind === "entry" || step.kind === "parallel" ? label : stepNames[step.kind];
+  const title = step.kind === "entry" || step.kind === "parallel" || step.kind === "run" ? label : stepNames[step.kind];
   const ports = openPorts(step);
   const showLabels = ports.length > 1 || (step.kind === "condition" && ports.length === 1);
   const portKey = ports.join(".");

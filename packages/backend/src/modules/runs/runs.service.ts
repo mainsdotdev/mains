@@ -2071,6 +2071,22 @@ export const runsService = {
   },
 
   // ─── Run Artifact Operations ───
+  /** Return just the original answer, even if the user has since continued this chat. */
+  async getInitialReply(runId: string): Promise<string> {
+    const turns = await runsRepo.findTurnsByRun(runId);
+    const first = turns[0];
+    if (!first || first.status !== "completed") return "";
+    const artifacts = runsRepo.findOutputArtifactKeys(runId).filter(row =>
+      !row.metadata?.interrupted && !row.metadata?.streaming && row.metadata?.messagePhase !== "commentary");
+    const reply = deliverableReplies({ artifacts, turns, terminal: true }).find(item => item.key === `turn:${first.id}`);
+    if (!reply) return "";
+    const messages = await Promise.all(reply.messages.map(async parts => {
+      const rows = await Promise.all(parts.map(part => runsRepo.findArtifactById(part.id)));
+      return rows.map(row => row?.content).join("");
+    }));
+    return messages.join("\n\n").trim();
+  },
+
   async getOutputArtifacts(runId: string): Promise<RunArtifactResponse[]> {
     const run = await runsRepo.findRunById(runId);
     if (!run) return [];

@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
+import { PLAYBOOKS_PATH } from "@/features/playbooks/lib/navigation";
 import Home from "@/routes/Home";
 import { useSidebarConfig } from "@/hooks/use-sidebar-config";
 import { useModeConfig } from "@/hooks/use-mode-config";
@@ -64,7 +65,7 @@ export function MainRoutes() {
         <Route path="/plugins" element={<PluginsPage />} />
         <Route path="/apps/:appId" element={<McpApp />} />
         <Route path="/assistants" element={<Assistants />} />
-        <Route path="/assistants/playbooks/:playbookId?" element={<Playbooks />} />
+        <Route path={`${PLAYBOOKS_PATH}/:playbookId?`} element={<Playbooks />} />
         <Route path="/pulse" element={<Pulse />} />
         <Route path="/bridge" element={<Bridge />} />
         <Route path="/relay" element={<Navigate to="/settings?section=backends" replace />} />

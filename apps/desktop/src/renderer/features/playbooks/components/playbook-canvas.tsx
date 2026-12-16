@@ -7,7 +7,7 @@ import type { CanvasPoint } from "../lib/canvas-copy";
 import { PLAYBOOK_MAX_ANNOTATIONS, type PlaybookAnnotation, type PlaybookGroup, type PlaybookStatus, type PlaybookStep } from "@mains/contracts/playbooks";
 import type { Assistant } from "@mains/contracts/assistants";
 import { Button } from "@/components/ui";
-import { Close, Connect } from "@/components/ui/icons";
+import { Close, Playbooks } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 import type { PlaybookCamera, PlaybookTab } from "@/lib/redux/slices/playbooksSlice";
 import { maxZoom, minZoom, usePlaybookViewport, type CanvasAddition } from "../hooks/use-playbook-viewport";
@@ -542,9 +542,9 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
     {menu && !history && !busy && !stepExpanded && <CanvasMenu target={menu} grouping={grouping} alignment={alignment} {...selectionLock} empty={!steps.length && !annotations.length}
       onClose={() => setMenu(undefined)} onCopy={onCopy} onDuplicate={onDuplicate} onRemove={removeItems} onPaste={onPaste} onFit={fit} />}
     {!steps.length && !annotations.length && !placing && !history && <div className="pointer-events-none absolute inset-0 grid place-content-center justify-items-center gap-3 px-6 text-center">
-      <Connect aria-hidden className="size-8 text-primary-400" />
+      <Playbooks aria-hidden className="size-8 text-primary-400" />
       <span className="text-sm font-medium">Choose your first step</span>
-      <span className="max-w-64 text-s text-primary-500">Start with Entry, Mate, or Parallel. Drag between the dots to connect steps.</span>
+      <span className="max-w-64 text-s text-primary-500">Start with Entry, Run, Mate, or Parallel. Drag between the dots to connect steps.</span>
     </div>}
     {history && children && <div inert={busy}
       className="playbook-history-panel flex flex-col noscrollbar overscroll-contain overflow-y-auto">

@@ -54,6 +54,7 @@ export function StepSettings({ steps, step, mates, sample, stepTest, busy, saved
           onChange={event => onTestChange({ open: true, input: event.target.value })} />
         {step.kind === "condition" && step.mode === "rule" && <RulePreview step={step} input={input} />}
         <p className="text-xs leading-5 text-primary-500">{preview ? "Preview only. No page or notification will be created."
+          : step.kind === "run" ? "This test starts a new chat. No later step will run."
           : step.kind === "mate" ? "This test starts a real Mate task. No later step will run." : "Only this step will run."}</p>
       </Field>}
     </div>

@@ -1,19 +1,19 @@
 import { nanoid } from "@reduxjs/toolkit";
-import { branchSteps, isMateInput, isPlaybookFile, link, type PlaybookFile, reachable, stepPorts, checkPlaybookLinks, PLAYBOOK_MAX_STEPS, type PlaybookAction, type PlaybookStep,
+import { branchSteps, isPlaybookTask, isTaskInput, isPlaybookFile, link, type PlaybookFile, reachable, stepPorts, checkPlaybookLinks, PLAYBOOK_MAX_STEPS, type PlaybookAction, type PlaybookStep,
   type PlaybookStatus, type PlaybookTiming } from "@mains/contracts/playbooks";
 import { formatSchedule } from "@/features/pulse/lib/format-schedule";
 import { todayInTimezone } from "@/features/pulse/lib/schedule-date";
 
-export const stepNames = { entry: "Entry", prompt: "Prompt", image: "Image", document: "Document", mate: "Mate", condition: "Condition", parallel: "Parallel", merge: "Merge", approval: "Approval", output: "Output" };
-export const stepKinds = ["entry", "prompt", "image", "document", "mate", "condition", "parallel", "approval", "output"] as const;
+export const stepNames = { entry: "Entry", prompt: "Prompt", image: "Image", document: "Document", run: "Run", mate: "Mate", condition: "Condition", parallel: "Parallel", merge: "Merge", approval: "Approval", output: "Output" };
+export const stepKinds = ["entry", "prompt", "image", "document", "run", "mate", "condition", "parallel", "approval", "output"] as const;
 export const stepWidth = 296;
 export const stepHeight = 148;
 export const columnSpacing = stepWidth + 80;
 export const rowSpacing = stepHeight + 48;
 
 export function editorStepHeight(kind: PlaybookStep["kind"]) {
-  // Leave one more line of instructions above the Mate picker.
-  return kind === "mate" ? stepHeight + 18 : stepHeight;
+  // Leave one more line of instructions above the task controls.
+  return kind === "mate" || kind === "run" ? stepHeight + 18 : stepHeight;
 }
 
 export function defaultTiming() {
@@ -28,6 +28,7 @@ export function initialAction(kind: NewStepKind): PlaybookAction {
   switch (kind) {
     case "entry": return { kind, timing: null };
     case "prompt": return { kind, text: "" };
+    case "run": return { kind, providerId: null, model: null, effortLevel: null, workspaceId: null, instructions: "" };
     case "mate": return { kind, assistantId: null, instructions: "", workspaceId: null };
     case "parallel": return { kind, branches: [nanoid(), nanoid()], mergeId: nanoid(), limit: 2 };
     case "merge": return { kind, threshold: null, format: "sections", failure: "stop" };
@@ -44,9 +45,10 @@ export function describeStep(step: PlaybookStep): string {
     case "image":
     case "document": return step.name;
     case "prompt": return step.text.trim() || "Write a prompt";
+    case "run":
     case "mate": return step.instructions.trim() || "Describe the task";
     case "parallel": return `${step.links.length} branches · ${step.limit === "all" ? "All at once" : `Up to ${step.limit} at once`}`;
-    case "merge": return `${step.threshold ? step.threshold === 1 ? "First success" : `After ${step.threshold} successes` : "Wait for all"} · ${{ sections: "Mate sections", json: "JSON", text: "Plain text" }[step.format]}`;
+    case "merge": return `${step.threshold ? step.threshold === 1 ? "First success" : `After ${step.threshold} successes` : "Wait for all"} · ${{ sections: "Task sections", json: "JSON", text: "Plain text" }[step.format]}`;
     case "condition": return step.mode === "ai" ? step.criteria || "Describe how to choose an exit" :
       `${step.field || "Input"} ${operatorLabels[step.operator]} ${step.operator === "exists" ? "" : step.value}`;
     case "approval": return step.question.trim() || "Ask for approval";
@@ -56,7 +58,7 @@ export function describeStep(step: PlaybookStep): string {
 
 export function stepTitle(step: PlaybookStep, steps: PlaybookStep[]) {
   const name = stepNames[step.kind];
-  if (step.kind !== "entry" && step.kind !== "parallel") return name;
+  if (step.kind !== "entry" && step.kind !== "run" && step.kind !== "parallel") return name;
   const peers = steps.filter(item => item.kind === step.kind);
   return peers.length > 1 ? `${name} ${peers.findIndex(item => item.id === step.id) + 1}` : name;
 }
@@ -80,7 +82,7 @@ export function portLabel(step: PlaybookStep, port: string) {
   if (step.kind === "condition") return step.exits.find(e => e.id === port)?.label || "Unnamed exit";
   if (step.kind === "parallel") return `Branch ${step.branches.indexOf(port) + 1}`;
   if (step.kind === "approval") return port === "reject" ? "Reject" : "Approve";
-  if (isMateInput(step.kind)) return "Target Mate";
+  if (isTaskInput(step.kind)) return "Target Mate or Run";
   if (port === "fallback") return "Fallback";
   return "Next step";
 }
@@ -114,7 +116,7 @@ export function arrange(steps: PlaybookStep[]) {
   return steps.map(step => placed.find(s => s.id === step.id)!);
 }
 
-/** Files can feed several Mates, and one result can feed several Outputs. A dropdown replaces just its own edge. */
+/** Files can feed several tasks, and one result can feed several Outputs. A dropdown replaces just its own edge. */
 export function connect(steps: PlaybookStep[], from: string, to: string | null, port = "next", replace?: string) {
   const source = steps.find(step => step.id === from);
   if (!source) throw new Error("Choose a source step");
@@ -131,7 +133,7 @@ export function canConnect(steps: PlaybookStep[], from: string, to: string, port
   catch { return false; }
 }
 
-/** Removing a branch keeps the user's Mate cards, but releases their input to the paired Merge. */
+/** Removing a branch keeps the user's task cards, but releases their input to the paired Merge. */
 export function updateStep(steps: PlaybookStep[], item: PlaybookStep): PlaybookStep[] {
   const before = steps.find(step => step.id === item.id);
   if (before?.kind !== "parallel" || item.kind !== "parallel") {
@@ -169,8 +171,8 @@ export function removeStep(steps: PlaybookStep[], id: string) {
   return steps.filter(step => !deleted.has(step.id)).map(step => ({
     ...step, links: step.links.flatMap(edge => {
       if (!deleted.has(edge.to)) return [edge];
-      if (isMateInput(step.kind)) return [];
-      return successors.filter(e => step.kind !== "parallel" || steps.some(s => s.kind === "mate" && s.id === e.to))
+      if (isTaskInput(step.kind)) return [];
+      return successors.filter(e => step.kind !== "parallel" || steps.some(s => isPlaybookTask(s) && s.id === e.to))
         .map(e => ({ port: edge.port, to: e.to }));
     }),
   }));
@@ -189,7 +191,7 @@ function freePosition(steps: PlaybookStep[], added: PlaybookStep, x: number, y: 
 
 export function addFiles(steps: PlaybookStep[], files: PlaybookFile[], targetId?: string, position?: { x: number; y: number }) {
   if (steps.length + files.length > PLAYBOOK_MAX_STEPS) throw new Error(`Use at most ${PLAYBOOK_MAX_STEPS} steps`);
-  const target = steps.find(s => s.id === targetId && s.kind === "mate");
+  const target = steps.find(s => s.id === targetId && isPlaybookTask(s));
   const x = target ? target.x - columnSpacing : position?.x ?? steps[0]?.x ?? 0;
   const y = target?.y ?? position?.y ?? steps[0]?.y ?? 0;
   const updated = [...steps];
@@ -206,9 +208,10 @@ export function addStep(steps: PlaybookStep[], kind: NewStepKind, selected?: str
   if (steps.length + (kind === "parallel" ? 4 : 1) > PLAYBOOK_MAX_STEPS) throw new Error(`Use at most ${PLAYBOOK_MAX_STEPS} steps`);
   const id = nanoid();
   const action = initialAction(kind);
+  const task = kind === "mate" || kind === "run";
   const byId = (key?: string) => steps.find(s => s.id === key);
   let before = byId(selected);
-  if (before && isPlaybookFile(before) && kind !== "mate") before = undefined;
+  if (before && isPlaybookFile(before) && !task) before = undefined;
   let after: PlaybookStep[] = [];
   const last = steps.at(-1);
   const left = steps[0]?.x ?? 0;
@@ -218,8 +221,8 @@ export function addStep(steps: PlaybookStep[], kind: NewStepKind, selected?: str
   let append = false;
   let links = link();
   if (kind === "prompt") {
-    const target = before?.kind === "mate" ? before : byId(before?.links.find(e => e.port === port)?.to);
-    if (target?.kind === "mate") { links = link(target.id); x = target.x - columnSpacing; y = target.y; }
+    const target = isPlaybookTask(before) ? before : byId(before?.links.find(e => e.port === port)?.to);
+    if (isPlaybookTask(target)) { links = link(target.id); x = target.x - columnSpacing; y = target.y; }
     else x = left;
     before = undefined;
   } else if (kind === "entry") {
@@ -231,7 +234,7 @@ export function addStep(steps: PlaybookStep[], kind: NewStepKind, selected?: str
     } else x = left;
     before = undefined;
   } else {
-    if (before?.kind === "prompt" && kind !== "mate") before = byId(before.links[0]?.to);
+    if (before?.kind === "prompt" && !task) before = byId(before.links[0]?.to);
     if (before?.kind === "output") {
       const output = before;
       const source = steps.find(s => s.links.some(e => e.to === output.id));
@@ -259,7 +262,7 @@ export function addStep(steps: PlaybookStep[], kind: NewStepKind, selected?: str
         append = true;
       } else {
         after = targets;
-        links = before.kind === "parallel" && !targets.length && kind === "mate"
+        links = before.kind === "parallel" && !targets.length && task
           ? link(before.mergeId) : targets.flatMap(s => link(s.id, kind === "condition" ? "yes" : "next"));
       }
     }

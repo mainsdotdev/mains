@@ -7,6 +7,7 @@ import { Calendar, CheckCircle, ChevronLeft, Close, Refresh, Stop } from "@/comp
 import { AssistantAvatar } from "@/features/assistants/components/assistant-avatar";
 import { assistantHref } from "@/features/assistants/lib/assistant-navigation";
 import { errorText } from "@/features/assistants/lib/assistant-ui";
+import { useJumpToRun, type RunJumpTarget } from "@/features/workspace/hooks/use-jump-to-run";
 import { cn } from "@/lib/cn";
 import { formatDurationMs } from "@/lib/format";
 import { useCancelPlaybookRunMutation, useDecidePlaybookMutation, useRetryPlaybookStepMutation } from "@/lib/redux/api/playbooksApi";
@@ -30,6 +31,7 @@ interface Props {
 
 export function PlaybookHistory({ book, run, mates, inspected, onInspect, onChoose, onClose }: Props) {
   const navigate = useNavigate();
+  const jumpToRun = useJumpToRun();
   const [decide] = useDecidePlaybookMutation();
   const [retry] = useRetryPlaybookStepMutation();
   const [cancel] = useCancelPlaybookRunMutation();
@@ -41,6 +43,10 @@ export function PlaybookHistory({ book, run, mates, inspected, onInspect, onChoo
   const steps = run.snapshot.steps;
   const selected = steps.find(step => step.id === inspected?.stepId);
   const mate = selected?.kind === "mate" && inspected?.assignmentId ? mates.find(m => m.id === selected.assistantId) : undefined;
+  const chat: RunJumpTarget | undefined = selected?.kind === "run" && selected.providerId && inspected?.workerRunId ? {
+    id: inspected.workerRunId, providerId: selected.providerId, workspaceId: selected.workspaceId,
+    mode: selected.workspaceId ? "developer" : "work", spaceId: null, collectionId: null,
+  } : undefined;
   const failed = [...latest.values()].filter(a => a.status === "failed" && !a.trace?.late && a.trace?.port !== "fallback"
     && !steps.some(s => s.id === a.stepId && (s.kind === "parallel" || s.kind === "merge"))
     && (!a.trace?.group || latest.get(a.trace.group)?.status === "failed"));
@@ -98,8 +104,9 @@ export function PlaybookHistory({ book, run, mates, inspected, onInspect, onChoo
     </> : <p className="py-6 text-center text-primary-500">No steps recorded yet.</p>}
     {reviewing && attempt && <Textarea aria-label="Rejection reason" placeholder="Reason for rejecting (optional)"
       maxLength={2000} className="min-h-14 text-s" value={note} onChange={e => setReason({ id: attempt.id, text: e.target.value })} />}
-    {(mate || pageId || playbookInProgress(run.status) || retryable) &&
+    {(mate || chat || pageId || playbookInProgress(run.status) || retryable) &&
       <footer className="flex flex-wrap items-center justify-end gap-2">
+        {chat && <Button variant="ghost" className="mr-auto" onClick={() => void jumpToRun(chat)}>Open run</Button>}
         {mate && inspected && <Button variant="ghost" className="mr-auto" onClick={() =>
           navigate(assistantHref(mate.id, inspected.workerRunId, inspected.workerRunId ? undefined : "tasks"))}>
           {inspected.workerRunId ? "Open Mate chat" : "Open assignments"}

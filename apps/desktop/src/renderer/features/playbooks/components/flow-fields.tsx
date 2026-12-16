@@ -1,11 +1,11 @@
 import { nanoid } from "@reduxjs/toolkit";
 import { useNavigate } from "react-router-dom";
 import type { Assistant } from "@mains/contracts/assistants";
-import { evaluateRule, isPlaybookFile, PLAYBOOK_MAX_STEPS, ruleOperators, stepPorts, upstream, type PlaybookStep } from "@mains/contracts/playbooks";
+import { evaluateRule, isPlaybookFile, isPlaybookTask, PLAYBOOK_MAX_STEPS, ruleOperators, stepPorts, upstream, type PlaybookStep } from "@mains/contracts/playbooks";
 import { Button, Input, Label, SegmentedTabs, Select, Textarea, Toggle } from "@/components/ui";
 import { Close, Plus } from "@/components/ui/icons";
 import { useGetAppSettingsQuery } from "@/lib/redux/api/appSettingsApi";
-import { canConnect, connect, describeStep, operatorLabels, portLabel, stepNames } from "../lib/steps";
+import { canConnect, connect, describeStep, operatorLabels, portLabel, stepTitle } from "../lib/steps";
 import { Field } from "./step-fields";
 
 type Props = { step: PlaybookStep; steps: PlaybookStep[]; onChange(step: PlaybookStep): void };
@@ -44,7 +44,7 @@ export function RulePreview({ step, input }: { step: Extract<PlaybookStep, { kin
 }
 
 export function FlowFields({ step, steps, onChange }: Props) {
-  if (step.kind === "mate") {
+  if (isPlaybookTask(step)) {
     const parents = upstream(steps, step.id);
     if (parents.some(parent => parent.kind === "parallel" && !parents.some(s => s.id === parent.mergeId))) {
       return <p className={help}>Merge manages retries for this branch. Fallback is unavailable inside Parallel.</p>;
@@ -98,7 +98,7 @@ export function FlowFields({ step, steps, onChange }: Props) {
       <Select aria-label="Concurrent tasks" value={String(step.limit)} options={[...choices(step.links.length, 2), { value: "all", label: "All" }]}
         onChange={limit => onChange({ ...step, limit: limit === "all" ? limit : Number(limit) })} />
     </Field>}
-    <p className={help}>Connect each branch through one or more Mates to this group’s Merge. Tasks sharing a Mate or workspace run in order.</p>
+    <p className={help}>Connect each branch through one or more Mates or Runs to this group’s Merge. Tasks sharing a Mate or workspace run in order.</p>
   </>;
   if (step.kind !== "merge") return null;
   const fork = steps.find(s => s.kind === "parallel" && s.mergeId === step.id);
@@ -118,7 +118,7 @@ export function FlowFields({ step, steps, onChange }: Props) {
       </Field>}
     <Field label="Combine results">
       <Select aria-label="Combine results" value={step.format} options={[
-        { value: "sections", label: "Sections by Mate" }, { value: "text", label: "Plain text" }, { value: "json", label: "JSON" },
+        { value: "sections", label: "Sections by task" }, { value: "text", label: "Plain text" }, { value: "json", label: "JSON" },
       ]} onChange={format => onChange({ ...step, format })} />
     </Field>
     <Field label="On failure">
@@ -146,7 +146,7 @@ export function Connections({ step, steps, mates, onChange }: Props & { mates: A
         ? steps.map(s => s.id === step.id ? { ...step, exits: step.exits.map(e => e.id === port ? { ...e, end: false } : e) } : s)
         : steps;
       const options = (replace?: string) => steps.filter(s => canConnect(candidates, step.id, s.id, port, replace)).map(item => ({
-        value: item.id, label: item.kind === "mate" ? mates.find(m => m.id === item.assistantId)?.name ?? "Mate" : stepNames[item.kind],
+        value: item.id, label: item.kind === "mate" ? mates.find(m => m.id === item.assistantId)?.name ?? "Mate" : stepTitle(item, steps),
         description: (item.kind === "output" && item.title || describeStep(item)).slice(0, 60),
       }));
       const linkTo = (to: string, previous?: string) => {
@@ -176,8 +176,8 @@ export function Connections({ step, steps, mates, onChange }: Props & { mates: A
               onChange({ ...step, exits: step.exits.map(e => e.id === port ? { ...e, end } : e),
                 links: [...step.links.filter(e => e.port !== port), ...(id && !end ? [{ port, to: id }] : [])] });
             }} />)}
-        {more.length > 0 && <Select aria-label={file ? "Add another Mate" : `Add Output to ${name}`} value="" size="sm"
-          placeholder={file ? "Add another Mate" : "Add another Output"} options={more} onChange={id => linkTo(id)} />}
+        {more.length > 0 && <Select aria-label={file ? "Add another Mate or Run" : `Add Output to ${name}`} value="" size="sm"
+          placeholder={file ? "Add another Mate or Run" : "Add another Output"} options={more} onChange={id => linkTo(id)} />}
       </div>;
     })}
     {(editable || parallel) && ports.length < PLAYBOOK_MAX_STEPS && <Button variant="secondary" className="w-full gap-1" onClick={() => {
