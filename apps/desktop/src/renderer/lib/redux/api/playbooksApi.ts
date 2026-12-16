@@ -1,6 +1,6 @@
 import { CHANNELS } from "@mains/contracts/channels";
 import type { BackendDescriptor } from "@mains/contracts/backend";
-import type { Playbook, PlaybookSummary, PlaybookRun, PlaybookDraft, SavePlaybook, StartPlaybook,
+import type { Playbook, PlaybookListOptions, PlaybookSummary, PlaybookRun, PlaybookDraft, SavePlaybook, StartPlaybook,
   PlaybookIdentity, PlaybookRunSummary, PlaybookDecision } from "@mains/contracts/playbooks";
 import { baseApi } from "./baseApi";
 
@@ -15,8 +15,8 @@ export const playbooksApi = baseApi.injectEndpoints({
       query: () => ({ handler: CHANNELS.backend.describe }),
       transformResponse: (data: BackendDescriptor) => data?.capabilities?.includes("playbooks") === true,
     }),
-    getPlaybooks: build.query<PlaybookSummary[], void>({
-      query: () => ({ handler: channels.getAll }),
+    getPlaybooks: build.query<PlaybookSummary[], PlaybookListOptions | void>({
+      query: options => ({ handler: channels.getAll, args: options ? [options] : [] }),
       providesTags: [directory],
     }),
     getPlaybook: build.query<Playbook | null, string>({

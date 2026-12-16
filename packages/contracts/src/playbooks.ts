@@ -165,6 +165,10 @@ export interface PlaybookRunSummary {
   finishedAt: number | null;
 }
 
+export interface PlaybookListOptions {
+  includePreview?: boolean;
+}
+
 export interface PlaybookSummary {
   id: string;
   title: string;
@@ -174,6 +178,8 @@ export interface PlaybookSummary {
   scheduledRevision: number | null;
   scheduleError: string | null;
   latest: PlaybookRunSummary | null;
+  /** Only the grid requests diagram geometry. Never include instructions or file data here. */
+  preview?: Pick<PlaybookStep, "id" | "kind" | "x" | "y" | "links">[];
 }
 
 export interface Playbook extends PlaybookSummary, PlaybookDraft {

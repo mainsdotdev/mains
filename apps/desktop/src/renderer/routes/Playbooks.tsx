@@ -64,6 +64,6 @@ function PlaybookSession({ ownerKey, accountId }: { ownerKey: string; accountId:
       ? <PlaybookEditor key={playbookId} ref={editor} book={book.currentData} accountId={accountId} tabEdits={edits}
         clipboard={clipboard} onCopy={setClipboard}
         tab={current} onTabChange={updateTab} onRemoved={removed} />
-      : <PlaybookLibrary />}
+      : <PlaybookLibrary tabEdits={edits} />}
   </div>;
 }

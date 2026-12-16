@@ -4,12 +4,7 @@ import { toast } from "@/components/ui";
 import { errorText } from "@/features/assistants/lib/assistant-ui";
 import { useUpdatePlaybookMutation } from "@/lib/redux/api/playbooksApi";
 import { getTransport } from "@/lib/transport";
-import { moveEdit, recordEdit, shareDraft, startEdits, undoFileIds, type DraftEdits, type EditDirection, type EditGroup, type TabEdits } from "../lib/draft-edits";
-
-function draftOf(book: Playbook): PlaybookDraft {
-  return { title: book.title, steps: book.steps, annotations: book.annotations ?? [], lockedIds: book.lockedIds ?? [],
-    ...(book.groups && { groups: book.groups }) };
-}
+import { draftOf, moveEdit, recordEdit, shareDraft, startEdits, undoFileIds, type DraftEdits, type EditDirection, type EditGroup, type TabEdits } from "../lib/draft-edits";
 
 /** One save in flight per open editor. The next write uses the version acknowledged by the last. */
 export function usePlaybookDraft(book: Playbook, tabs: TabEdits) {

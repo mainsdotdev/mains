@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { CHANNELS } from "@mains/contracts/channels";
 import { acceptsPlaybookInput, automaticSteps, checkPlaybookStep, isPlaybookFile, isPlaybookTask, taskInputs,
   playbookPath, samePlaybookAutomation, type Playbook, type PlaybookDecision, type PlaybookDraft,
-  type PlaybookIdentity, type PlaybookRun, type PlaybookStep, type PlaybookWebhook,
+  type PlaybookIdentity, type PlaybookListOptions, type PlaybookRun, type PlaybookStep, type PlaybookWebhook,
   type SavePlaybook, type StartPlaybook } from "@mains/contracts/playbooks";
 import { registerEventSink } from "../../ipc-kit/event-bus";
 import { createSchedulerLifecycle } from "../../runtime/scheduler-lifecycle";
@@ -189,8 +189,8 @@ function claimSchedules(now: Date) {
 export const playbooksService = {
   uploadFile,
   readFile,
-  getAll() {
-    return repo.list();
+  getAll(options?: PlaybookListOptions) {
+    return repo.list(options?.includePreview === true);
   },
   getById(id: string) {
     const row = repo.book(identifier(id));

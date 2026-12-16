@@ -13,12 +13,12 @@ const DocumentRenderHost = lazy(() => import("@/features/workspace/components/do
 
 export function FileInput({ ref, kind, replaceId, onFiles }: {
   ref: Ref<HTMLInputElement>;
-  kind: PlaybookFile["kind"];
+  kind?: PlaybookFile["kind"];
   replaceId?: string;
   onFiles(selection: FileSelection): void;
 }) {
   return <Input ref={ref} type="file" hidden multiple={!replaceId}
-    accept={kind === "image" ? FILE_TYPES.IMAGE : FILE_TYPES.DOCUMENT}
+    accept={kind === "image" ? FILE_TYPES.IMAGE : kind === "document" ? FILE_TYPES.DOCUMENT : `${FILE_TYPES.IMAGE},${FILE_TYPES.DOCUMENT}`}
     onChange={event => {
       const files = Array.from(event.target.files ?? []);
       event.target.value = "";

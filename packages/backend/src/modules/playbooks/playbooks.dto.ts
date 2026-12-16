@@ -6,11 +6,14 @@ export type RunRow = typeof playbookRuns.$inferSelect;
 export type AttemptRow = typeof playbookAttempts.$inferSelect;
 
 type DirectoryRow = Pick<BookRow, "id" | "title" | "revision" | "nextRunAt" | "scheduleError">
-  & { stepCount: number; scheduledRevision: number | null };
+  & { stepCount: number; scheduledRevision: number | null; previewSteps?: BookRow["steps"] };
 
 export function summary(row: BookRow | DirectoryRow, latest: PlaybookRunSummary | null): PlaybookSummary {
   return { id: row.id, title: row.title, revision: row.revision,
     stepCount: "steps" in row ? row.steps.length : row.stepCount,
+    ...("previewSteps" in row && row.previewSteps && {
+      preview: row.previewSteps.map(({ id, kind, x, y, links }) => ({ id, kind, x, y, links })),
+    }),
     nextRunAt: row.nextRunAt?.getTime() ?? null,
     scheduledRevision: "scheduled" in row ? row.scheduled?.revision ?? null : row.scheduledRevision,
     scheduleError: row.scheduleError, latest };

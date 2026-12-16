@@ -58,7 +58,13 @@ const read: Transport["invoke"] = async (channel, args = []) => {
   if (channel === CHANNELS.account.get) return ok({ id: "local" });
   if (channel === CHANNELS.backend.describe) return ok({ capabilities: ["playbooks"] });
   if (channel === CHANNELS.assistants.overview) return ok({ assistants: [], welcomes: [] });
-  if (channel === channels.getAll) return ok([book, ...otherBooks]);
+  if (channel === channels.getAll) return ok([book, ...otherBooks].map(item => ({
+    id: item.id, title: item.title, revision: item.revision, stepCount: item.stepCount, nextRunAt: item.nextRunAt,
+    scheduledRevision: item.scheduledRevision, scheduleError: item.scheduleError, latest: item.latest,
+    ...((args[0] as { includePreview?: boolean })?.includePreview && {
+      preview: item.steps.map(({ id, kind, x, y, links }) => ({ id, kind, x, y, links })),
+    }),
+  })));
   if (channel === channels.getById) return ok([book, ...otherBooks].find(item => item.id === args[0]) ?? null);
   if (channel === channels.getRun) return ok(run);
   if (channel === channels.create) {
@@ -96,6 +102,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  localStorage.removeItem("mains.playbooks.layout");
   toastStore.dismissAll();
   if (originalScrollIntoView) HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
   else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
@@ -159,6 +166,99 @@ async function choosePlaybook(title: string) {
   await expectPlaybookName(title);
 }
 
+it("uses one preview directory for the grid and keeps the search and chosen layout across switches", async () => {
+  book = createBook(newPlaybook(playbookTemplates()[4]));
+  otherBooks = [{ ...createBook(newPlaybook()), id: "empty" }];
+  open();
+  const saved = within(await screen.findByRole("region", { name: "Saved playbooks" }));
+  const card = await saved.findByRole("button", { name: /^Release notes/ });
+  expect(button("Grid view").getAttribute("aria-pressed")).toBe("true");
+  expect(invoke).toHaveBeenCalledWith(channels.getAll, [{ includePreview: true }]);
+  expect(card.querySelectorAll("rect")).toHaveLength(book.stepCount);
+  expect(invoke).not.toHaveBeenCalledWith(channels.getById, expect.anything());
+  enter("Search playbooks", "release");
+  fireEvent.click(button("List view"));
+  expect(saved.getAllByRole("listitem")).toHaveLength(1);
+  expect(invoke).toHaveBeenCalledWith(channels.getAll, []);
+  expect(saved.queryByText("Untitled playbook")).toBeNull();
+  expect(button("List view").getAttribute("aria-pressed")).toBe("true");
+  await choosePlaybook(book.title);
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(button("List view").getAttribute("aria-pressed")).toBe("true");
+});
+
+it("renames a saved playbook without losing canvas data, its open tab or earlier undo history", async () => {
+  const draft = newPlaybook(playbookTemplates()[0]);
+  const ids = draft.steps.slice(0, 2).map(step => step.id);
+  book = createBook({ ...draft, title: "Brief", groups: [{ id: "team", name: "Team", itemIds: ids }], lockedIds: ids });
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  await expectPlaybookName("Brief");
+  enter("Playbook name", "First edit");
+  fireEvent.click(button("New playbook tab"));
+  fireEvent.click(await screen.findByRole("button", { name: "Actions for First edit" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+  enter("Playbook name", "  ");
+  expect(button("Rename").hasAttribute("disabled")).toBe(true);
+  enter("Playbook name", " Daily brief ");
+  fireEvent.click(button("Rename"));
+  await screen.findByRole("tab", { name: "Daily brief" });
+  expect(book).toMatchObject({ title: "Daily brief", steps: draft.steps, lockedIds: ids, groups: [{ itemIds: ids }] });
+  expect(tab("Playbooks").getAttribute("aria-selected")).toBe("true");
+  fireEvent.click(tab("Daily brief"));
+  await expectPlaybookName("Daily brief");
+  fireEvent.click(button("Undo"));
+  await expectPlaybookName("First edit");
+  fireEvent.click(button("Undo"));
+  await expectPlaybookName("Brief");
+});
+
+it("duplicates the draft from the list context menu without copying its enabled triggers or opening the editor", async () => {
+  const source = { ...createBook(newPlaybook(playbookTemplates()[4])), title: "My release", scheduledRevision: 1 };
+  book = source;
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "List view" }));
+  fireEvent.contextMenu(screen.getByText(source.title));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }));
+  await screen.findByText("My release (copy)");
+  expect(book.steps[0].id).not.toBe(source.steps[0].id);
+  expect(book.steps[0].links[0].to).toBe(book.steps[1].id);
+  expect(book.annotations?.[0].id).not.toBe(source.annotations?.[0].id);
+  expect(book.scheduledRevision).toBeNull();
+  expect(otherBooks).toEqual([source]);
+  expect(screen.queryByLabelText("Playbook name")).toBeNull();
+  expect(invoke).not.toHaveBeenCalledWith(channels.setSchedule, expect.anything());
+});
+
+it("protects active runs, confirms deletion and closes only the deleted background tab", async () => {
+  book = { ...book, title: "Live", latest: { id: "live-run", status: "running", source: "manual", playbookId: book.id,
+    revision: 1, startedAt: 1, finishedAt: null } };
+  otherBooks = [{ ...createBook(newPlaybook()), id: "old", title: "Old", revision: 4 }];
+  invoke.mockImplementation(async (channel, args) => {
+    if (channel !== channels.delete) return read(channel, args);
+    otherBooks = [];
+    return ok(undefined);
+  });
+  open(PLAYBOOKS_PATH + "/old");
+  await expectPlaybookName("Old");
+  fireEvent.click(button("New playbook tab"));
+  fireEvent.click(await screen.findByRole("button", { name: "Actions for Live" }));
+  expect(screen.getByRole("menuitem", { name: "Delete" }).hasAttribute("disabled")).toBe(true);
+  fireEvent.keyDown(document, { key: "Escape" });
+  const confirm = () => {
+    fireEvent.click(button("Actions for Old"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    return within(screen.getByRole("alertdialog", { name: "Delete playbook?" }));
+  };
+  fireEvent.click(confirm().getByRole("button", { name: /Cancel/ }));
+  expect(invoke).not.toHaveBeenCalledWith(channels.delete, expect.anything());
+  fireEvent.click(confirm().getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(tabNames()).toEqual([]));
+  expect(invoke).toHaveBeenCalledWith(channels.delete, [{ id: "old", revision: 4 }]);
+  expect(screen.queryByText("Old")).toBeNull();
+  expect(screen.getByText("Live")).toBeTruthy();
+});
+
 it("opens the library with + and switches between independent canvases without creating extra copies", async () => {
   book = createBook(newPlaybook(playbookTemplates()[0]));
   otherBooks = [{ ...createBook(newPlaybook(playbookTemplates()[1])), id: "report" }];
@@ -181,6 +281,8 @@ it("opens the library with + and switches between independent canvases without c
   await screen.findByText("Your playbooks");
   expect(tabNames()).toEqual(["Local brief", "Playbooks"]);
   expect(tab("Playbooks").getAttribute("aria-selected")).toBe("true");
+  expect(tab("Playbooks").querySelector("svg")?.getAttribute("fill")).toBe("currentColor");
+  expect(tab("Local brief").querySelector("svg")?.getAttribute("fill")).toBe("none");
   expect(document.activeElement).toBe(tab("Playbooks"));
   expect(save).toHaveBeenCalledTimes(1);
   expect(book.steps[1]).toMatchObject({ instructions: "Gather local headlines" });
@@ -193,6 +295,8 @@ it("opens the library with + and switches between independent canvases without c
   expect(document.querySelector(".react-flow__background")).toBeTruthy();
   fireEvent.click(tab("Local brief"));
   await screen.findByDisplayValue("Gather local headlines");
+  expect(tab("Local brief").querySelector("svg")?.getAttribute("fill")).toBe("currentColor");
+  expect(tab("Weekly report").querySelector("svg")?.getAttribute("fill")).toBe("none");
   expect(button("Pan").getAttribute("aria-pressed")).toBe("true");
   expect(document.querySelector(".react-flow__background")).toBeNull();
   fireEvent.click(button("Select"));
@@ -326,8 +430,6 @@ it("returns from a deleted playbook to the library", async () => {
 
 it.each([
   { title: "Weekly report", first: "entry", review: true, schedule: "weekly", destination: "atlas" },
-  { title: "Meeting recap", first: "prompt", review: true, schedule: null, destination: "atlas" },
-  { title: "Release notes", first: "entry", review: true, schedule: null, destination: "atlas" },
   { title: "Daily priorities", first: "entry", review: false, schedule: "weekdays", destination: "notification" },
 ])("opens $title as a draft without enabling a schedule or assigning a Mate", async ({ title, first, review, schedule, destination }) => {
   open();
@@ -345,6 +447,66 @@ it.each([
   expect(book.steps.at(-1)).toMatchObject({ destination });
   expect(!!screen.queryByRole("button", { name: "Enable schedule" })).toBe(!!schedule);
   expect(invoke).not.toHaveBeenCalledWith(channels.setSchedule, expect.anything());
+  expect(invoke).not.toHaveBeenCalledWith(channels.runNow, expect.anything());
+});
+
+it.each([
+  { title: "Meeting recap", kinds: ["prompt", "run", "approval", "output"] },
+  { title: "Release notes", kinds: ["entry", "run", "approval", "output", "output"] },
+  { title: "Launch review", kinds: ["prompt", "run", "parallel", "run", "run", "merge", "output"] },
+  { title: "Feedback triage", kinds: ["prompt", "run", "condition", "output", "approval", "output"] },
+  { title: "Webhook alerts", kinds: ["entry", "condition", "output"] },
+])("opens $title without a Mate, a default model or a live trigger", async ({ title, kinds }) => {
+  open();
+  const templates = within(await screen.findByRole("region", { name: "Playbook templates" }));
+  fireEvent.click(templates.getByRole("button", { name: title }));
+  await expectPlaybookName(title);
+  expect(book.steps.map(step => step.kind)).toEqual(kinds);
+  const runs = book.steps.filter(step => step.kind === "run");
+  expect(screen.queryAllByLabelText("Run provider")).toHaveLength(runs.length);
+  for (const step of runs) expect(step).toMatchObject({ providerId: null, model: null, workspaceId: null });
+  if (title === "Launch review") expect(screen.getByText("Independent reviews")).toBeTruthy();
+  if (title === "Release notes") {
+    expect(book.steps[2].links).toEqual([...link(book.steps[3].id), ...link(book.steps[4].id)]);
+    expect(book.steps.slice(3)).toMatchObject([{ destination: "atlas" }, { destination: "notification" }]);
+  }
+  if (title === "Feedback triage") expect(screen.getByText("AI decision")).toBeTruthy();
+  if (title === "Webhook alerts") expect(button("Enable webhook")).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalledWith(channels.configureWebhook, expect.anything());
+  expect(invoke).not.toHaveBeenCalledWith(channels.setSchedule, expect.anything());
+  expect(invoke).not.toHaveBeenCalledWith(channels.runNow, expect.anything());
+});
+
+it("only creates a File brief after attaching the selected images and documents to its Run", async () => {
+  invoke.mockImplementation(async (channel, args = []) => {
+    if (channel === channels.uploadFile) {
+      const { name } = args[0] as { name: string };
+      const image = name.endsWith(".png");
+      return ok({ name, kind: image ? "image" : "document", fileId: image ? "img" : "doc", byteSize: 3 });
+    }
+    if (channel === channels.readFile) return { success: false, error: "Preview unavailable" };
+    return read(channel, args);
+  });
+  open();
+  const templates = await screen.findByRole("region", { name: "Playbook templates" });
+  const card = within(templates).getByRole("button", { name: "File brief" });
+  const input = templates.querySelector<HTMLInputElement>("input[type=file]")!;
+  const pickFiles = vi.spyOn(input, "click");
+  fireEvent.click(card);
+  expect(pickFiles).toHaveBeenCalledOnce();
+  fireEvent.change(input, { target: { files: [] } });
+  fireEvent.change(input, { target: { files: [new File(["doc"], "draft.txt"), new File(["bad"], "bad.exe")] } });
+  await screen.findByText(/Choose an image or a PDF/);
+  expect(invoke).not.toHaveBeenCalledWith(channels.uploadFile, expect.anything());
+  expect(invoke).not.toHaveBeenCalledWith(channels.create, expect.anything());
+  fireEvent.change(input, { target: { files: [new File(["img"], "diagram.png"), new File(["doc"], "notes.txt")] } });
+  await expectPlaybookName("File brief");
+  const [target, approval, output, image, document] = book.steps;
+  expect(target).toMatchObject({ kind: "run", links: link(approval.id) });
+  expect(approval).toMatchObject({ kind: "approval", links: link(output.id) });
+  expect(output).toMatchObject({ kind: "output", destination: "atlas" });
+  expect(image).toMatchObject({ kind: "image", links: link(target.id), fileId: "img" });
+  expect(document).toMatchObject({ kind: "document", links: link(target.id), fileId: "doc" });
   expect(invoke).not.toHaveBeenCalledWith(channels.runNow, expect.anything());
 });
 
@@ -2381,7 +2543,7 @@ it.each(["Approve", "Reject"])("opens the original approval snapshot and sends %
   await saved.findByText("Renamed draft");
   const rows = saved.getAllByRole("listitem");
   expect(rows[0].textContent).toContain("Renamed draft");
-  fireEvent.click(within(rows[0]).getByRole("button"));
+  fireEvent.click(within(rows[0]).getByRole("button", { name: /^Renamed draft/ }));
   const review = await screen.findByRole("region", { name: "Review result" });
   expect(review.textContent).toContain("Original weekly report");
   expect(review.textContent).toContain("Atlas page");

@@ -1,6 +1,6 @@
-import { link } from "@mains/contracts/playbooks";
 import { expect, it } from "vitest";
-import { checkPlaybookLinks, taskPromptText, playbookPath, playbookSources, type PlaybookStep } from "@mains/contracts/playbooks";
+import { checkPlaybookLinks, evaluateRule, isTaskInput, link, taskPromptText, playbookPath, playbookSources, type PlaybookStep } from "@mains/contracts/playbooks";
+import { itemBounds } from "./canvas-geometry";
 import { addFiles, addStep, arrange, canConnect, columnSpacing, connect, editorStepHeight, removeStep, stepHeight, stepWidth, updateStep } from "./steps";
 import { duplicatePlaybook, newPlaybook, playbookTemplates } from "./templates";
 
@@ -36,22 +36,53 @@ it("connects prompts and files to Run and supports replacing a Parallel branch w
   expect(inserted.steps.find(step => step.id === fork.id)?.links).toContainEqual({ port: branch.branches[0], to: inserted.id });
 });
 
-it("creates independent templates with fresh links and requires a Mate choice before running", () => {
-  expect(newPlaybook().steps).toHaveLength(0);
-  for (const template of playbookTemplates()) {
-    const { steps } = newPlaybook(template);
-    const copy = newPlaybook(template);
-    expect(checkPlaybookLinks(steps)).toEqual([steps]);
+it("starts blank without a template", () => {
+  expect(newPlaybook()).toEqual({ title: "Untitled playbook", steps: [] });
+});
+
+it.each(playbookTemplates())("creates an independent, connected $title draft", template => {
+  const draft = newPlaybook(template);
+  const { steps, annotations = [], groups = [] } = draft;
+  const copy = newPlaybook(template);
+  const items = [...steps, ...annotations];
+  const ids = new Set([...items, ...groups].map(item => item.id));
+  expect(ids.size).toBe(items.length + groups.length);
+  expect([...copy.steps, ...copy.annotations ?? [], ...copy.groups ?? []].every(item => !ids.has(item.id))).toBe(true);
+  for (const group of groups) expect(group.itemIds.every(id => items.some(item => item.id === id))).toBe(true);
+  expect(checkPlaybookLinks(steps)).toHaveLength(1);
+  expect(playbookSources(steps)).toHaveLength(1);
+  for (const [i, item] of items.entries()) {
+    const a = itemBounds(item);
+    for (const other of items.slice(i + 1)) {
+      const b = itemBounds(other);
+      expect(a.right < b.left || b.right < a.left || a.bottom < b.top || b.bottom < a.top).toBe(true);
+    }
+  }
+  if (steps.every(step => step.links.length < 2)) {
     expect(steps).toEqual(arrange(steps));
     steps.forEach((step, index) => {
       expect(step.y).toBe(0);
       if (index) expect(step.x).toBeGreaterThan(steps[index - 1].x + stepWidth);
     });
-    expect(copy.steps.every(step => !steps.some(item => item.id === step.id))).toBe(true);
-    expect(() => playbookPath(steps)).toThrow("Choose a Mate");
-    const ready = steps.map(step => step.kind === "mate" ? { ...step, assistantId: "analyst" } : step);
-    expect(playbookPath(ready)).toEqual(ready.filter(step => step.kind !== "prompt"));
   }
+  if (steps.some(s => s.kind === "mate")) expect(() => playbookPath(steps)).toThrow("Choose a Mate");
+  if (steps.some(s => s.kind === "run")) expect(() => playbookPath(steps)).toThrow("Choose a provider and model");
+  const ready = steps.map(step => step.kind === "mate" ? { ...step, assistantId: "analyst" }
+    : step.kind === "run" ? { ...step, providerId: "test", model: "model" } : step);
+  expect(playbookPath(ready)).toEqual(ready.filter(step => !isTaskInput(step.kind)));
+});
+
+it("uses a local rule to deliver only webhook events with an error", () => {
+  const template = playbookTemplates().find(t => t.title === "Webhook alerts")!;
+  const [entry, rule, output] = playbookPath(newPlaybook(template).steps);
+  expect(entry).toMatchObject({ kind: "entry", webhook: true });
+  if (rule.kind !== "condition") throw new Error("Expected a Condition");
+  expect(rule.mode).toBe("rule");
+  expect(evaluateRule(rule, JSON.stringify({ eventId: "1", event: "build", data: { error: "Build failed" } }))).toBe(true);
+  expect(evaluateRule(rule, JSON.stringify({ eventId: "2", event: "build" }))).toBe(false);
+  expect(rule.links).toEqual(link(output.id, rule.exits[0].id));
+  expect(rule.exits[1].end).toBe(true);
+  expect(output).toMatchObject({ kind: "output", destination: "notification" });
 });
 
 it("inserts after the selection, prepends an Entry and repairs links on removal", () => {

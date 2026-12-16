@@ -1,5 +1,5 @@
 import { copyWithStructuralSharing } from "@reduxjs/toolkit/query";
-import { isPlaybookFile, PLAYBOOK_EDIT_LIMIT, type PlaybookDraft } from "@mains/contracts/playbooks";
+import { isPlaybookFile, PLAYBOOK_EDIT_LIMIT, type Playbook, type PlaybookDraft } from "@mains/contracts/playbooks";
 
 /** A gesture or a single field edit can produce many intermediate drafts. */
 export type EditGroup = symbol | "measure";
@@ -12,6 +12,11 @@ export interface DraftEdits {
 }
 
 export type TabEdits = Map<string, { revision: number; edits: DraftEdits }>;
+
+export function draftOf(book: Playbook): PlaybookDraft {
+  return { title: book.title, steps: book.steps, annotations: book.annotations ?? [], lockedIds: book.lockedIds ?? [],
+    ...(book.groups && { groups: book.groups }) };
+}
 
 export function startEdits(present: PlaybookDraft): DraftEdits {
   return { past: [], present, future: [] };

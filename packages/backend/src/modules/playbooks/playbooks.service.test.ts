@@ -376,6 +376,15 @@ describe("Playbook editing and admission", () => {
     flow.steps[0].links = link("a");
     expect(() => books.create({ ...flow, annotations: [item] })).toThrow();
   });
+  it("returns only step geometry, kinds and connections for requested library previews", async () => {
+    const book = books.create(draft(prompt, await mate(), review, notify));
+    expect(books.getAll()[0]).not.toHaveProperty("preview");
+    expect(books.getAll({ includePreview: true })).toEqual([{
+      ...books.getAll()[0],
+      preview: book.steps.map(({ id, kind, x, y, links }) => ({ id, kind, x, y, links })),
+    }]);
+  });
+
   it("lists only directory metadata and each book’s current run, including an older retry", async () => {
     const empty = books.create(draft());
     const book = books.create(draft(await mate(), notify));

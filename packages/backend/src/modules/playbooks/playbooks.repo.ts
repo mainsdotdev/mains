@@ -32,7 +32,7 @@ export const playbooksRepo = {
     return !!getDb().select({ id: workspaces.id }).from(workspaces)
       .where(and(eq(workspaces.id, id), eq(workspaces.accountId, ACCOUNT_ID), ownedHere(workspaces.ownerBackendId), eq(workspaces.isArchived, false))).get();
   },
-  list() {
+  list(includePreview: boolean) {
     // The navigation rail also reads this directory. Keep drafts and run snapshots out of it.
     const db = getDb();
     const belongsToBook = eq(runs.playbookId, playbooks.id);
@@ -42,6 +42,7 @@ export const playbooksRepo = {
     return db.select({
       id: playbooks.id, title: playbooks.title, revision: playbooks.revision, nextRunAt: playbooks.nextRunAt,
       scheduleError: playbooks.scheduleError, stepCount: sql<number>`json_array_length(${playbooks.steps})`,
+      ...(includePreview && { previewSteps: playbooks.steps }),
       scheduledRevision: sql<number | null>`json_extract(${playbooks.scheduled}, '$.revision')`, latest: runFields,
     }).from(playbooks).leftJoin(runs, eq(runs.id, sql`coalesce(${open}, ${recent})`))
       .where(local).orderBy(desc(playbooks.updatedAt), sql`${playbooks}.rowid DESC`).all()

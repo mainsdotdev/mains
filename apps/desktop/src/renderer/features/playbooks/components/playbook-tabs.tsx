@@ -50,7 +50,7 @@ export function PlaybookTabs({ tabs, activeId = "", onSelect, onClose }: Props) 
         role="tab" ariaLabel={title} ariaControls={id === activeId ? "playbook-panel" : undefined}
         tabIndex={index === focusIndex ? 0 : -1}
         isActive={id === activeId} isFirst={index === 0}
-        icon={<Playbooks aria-hidden className="size-4" />} label={title} tooltip={title}
+        icon={<Playbooks aria-hidden className="size-4" filled={id === activeId} />} label={title} tooltip={title}
         onClick={() => onSelect(id)} closeLabel={`Close ${title} tab`}
         onClose={event => { event.stopPropagation(); onClose(id); }} />)}
     </TabStrip>

@@ -1,4 +1,4 @@
-import type { Playbook, PlaybookFile, PlaybookUpload, PlaybookSummary, PlaybookRun, PlaybookRunSummary, PlaybookDraft, PlaybookIdentity,
+import type { Playbook, PlaybookFile, PlaybookUpload, PlaybookListOptions, PlaybookSummary, PlaybookRun, PlaybookRunSummary, PlaybookDraft, PlaybookIdentity,
   PlaybookDecision, PlaybookWebhook, SavePlaybook, StartPlaybook } from "@mains/contracts/playbooks";
 import type { PlanDecisionPayload, PlanDecisionResult } from "@mains/contracts/plan-decision";
 import type { SetCodexHookEnabledInput } from "@mains/contracts/codex-hooks";
@@ -1561,7 +1561,7 @@ const api = {
       ipcRenderer.invoke(CHANNELS.playbooks.configureWebhook, target, enabled),
     sendWebhookTest: (target: PlaybookWebhook): Promise<ServiceResponse<import("@mains/contracts/pulse-webhooks").PulseWebhookTestResult>> =>
       ipcRenderer.invoke(CHANNELS.playbooks.sendWebhookTest, target),
-    getAll: (): Promise<ServiceResponse<PlaybookSummary[]>> => ipcRenderer.invoke(CHANNELS.playbooks.getAll),
+    getAll: (options?: PlaybookListOptions): Promise<ServiceResponse<PlaybookSummary[]>> => ipcRenderer.invoke(CHANNELS.playbooks.getAll, options),
     getById: (id: string): Promise<ServiceResponse<Playbook | null>> => ipcRenderer.invoke(CHANNELS.playbooks.getById, id),
     create: (input: PlaybookDraft): Promise<ServiceResponse<Playbook>> => ipcRenderer.invoke(CHANNELS.playbooks.create, input),
     update: (input: SavePlaybook, undoFileIds?: string[]): Promise<ServiceResponse<Playbook>> =>

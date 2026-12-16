@@ -20,7 +20,9 @@ export function StepIcon({ action, small, bare, background = true }: {
   action: Pick<PlaybookAction, "kind">; small?: boolean; bare?: boolean; background?: boolean;
 }) {
   const { icon: Icon, tone } = icons[action.kind];
-  if (bare) return <Icon aria-hidden className={cn("shrink-0", small ? "size-3.5" : "size-5", tone)} />;
+  // Nested SVGs in the library diagram need an explicit viewport in SVG units.
+  if (bare) return <Icon aria-hidden width={small ? 14 : 20} height={small ? 14 : 20}
+    className={cn("shrink-0", small ? "size-3.5" : "size-5", tone)} />;
   return <span aria-hidden className={cn("inline-flex shrink-0 items-center justify-center", tone, background && "bg-current/10",
     small ? "size-7 rounded-[10px]" : "size-9 rounded-xl")}>
     <Icon className={small ? "size-4" : "size-5"} />

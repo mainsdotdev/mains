@@ -12,6 +12,7 @@ import {
   DropdownMenuSub,
   HorizontalFadeScroller,
   Input,
+  LibraryLayoutToggle,
   Muted,
   SegmentedTabs,
   Text,
@@ -26,8 +27,6 @@ import {
   Ellipsis,
   External,
   LibrarySquare,
-  List,
-  Grid,
   Page,
   Plan,
   Picture,
@@ -500,32 +499,8 @@ export function AtlasLibrary({ accountId }: { accountId: string }) {
               onClick={() => navigate("/settings?section=atlas")}>
               <Settings className="size-4" />
             </Button>
-            <div
-              className="mr-1 hidden items-center gap-1 sm:flex"
-              role="group"
-              aria-label="Library layout"
-            >
-              {[true, false].map((value) => (
-                <Button
-                  variant="icon"
-                  key={String(value)}
-                  aria-label={value ? "Grid view" : "List view"}
-                  aria-pressed={grid === value}
-                  className={`flex size-8 items-center justify-center focus-visible:ring-2 focus-visible:ring-accent/40 ${
-                    grid === value
-                      ? "bg-primary-200 text-primary-900 dark:bg-primary-800 dark:text-primary-100"
-                      : "text-primary-500 hover:bg-primary-100 dark:hover:bg-primary-900"
-                  }`}
-                  onClick={() => setFilter("layout", value ? "grid" : "list")}
-                >
-                  {value ? (
-                    <Grid className="size-4" />
-                  ) : (
-                    <List className="size-4" />
-                  )}
-                </Button>
-              ))}
-            </div>
+            <LibraryLayoutToggle className="mr-1 hidden sm:flex" grid={grid}
+              onChange={value => setFilter("layout", value ? "grid" : "list")} />
             <div className="relative w-40 sm:w-56">
               <Search className="pointer-events-none absolute left-3 top-2 size-3.5 text-primary-500" />
               <Input
