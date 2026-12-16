@@ -20,8 +20,9 @@ import { ConditionModel } from "./condition-model";
 import { useLazyGetAppSettingsQuery } from "@/lib/redux/api/appSettingsApi";
 import { attachFiles, type FileSelection } from "../lib/files";
 import { copyCanvasItems, pasteCanvasItems, type CanvasCopy, type CanvasPoint } from "../lib/canvas-copy";
+import { arrangeCanvas } from "../lib/canvas-layout";
 import type { EditDirection, EditGroup, TabEdits } from "../lib/draft-edits";
-import { addStep, arrange, openPorts, portLabel, removeStep, timeLabel, updateStep, type NewStepKind } from "../lib/steps";
+import { addStep, openPorts, portLabel, removeStep, timeLabel, updateStep, type NewStepKind } from "../lib/steps";
 import { duplicatePlaybook, newPlaybook } from "../lib/templates";
 import { PlaybookCanvas } from "./playbook-canvas";
 import { EditPlaybookButton, PlaybookActions } from "./playbook-header";
@@ -333,7 +334,11 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
           onRun={entryId => void execute({ entryId })} onError={setError} />}
       onSelect={ids => history ? inspectStep(ids[0]) : onTabChange({ selectedIds: ids })}
       onDismiss={() => history ? visit() : select(undefined)}
-      onAdd={add} onFiles={onFiles} onArrange={() => editSteps(arrange(steps))} onRemove={remove}>
+      onAdd={add} onFiles={onFiles} onArrange={() => {
+        if (history || busy) return;
+        setError("");
+        editor.change(arrangeCanvas(draft));
+      }} onRemove={remove}>
       {history && (run ? <PlaybookHistory key={locationKey} book={book} run={run} mates={overview?.assistants ?? []}
         inspected={inspected} onInspect={inspect} onChoose={visit} onClose={() => visit()} /> :
         <div className="flex items-center justify-between gap-2 p-4 text-s">

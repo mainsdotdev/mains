@@ -452,7 +452,11 @@ store ordered `links` with an exit port and target card ID. Inputs sit on the
 left and outputs on the right. Toolbar cards arrive unconnected unless a card
 is selected. Selecting a card sets the insertion point. Select an exit when
 there are multiple choices. Arrange steps lays out branches from left to
-right and places shared cards once. Canvas position has no effect on execution.
+right and places shared cards once. Groups containing cards move as a unit,
+preserving the relative positions of cards, notes and drawings. Standalone
+annotations and groups without cards stay in place. Arrange steps leaves
+room for their bounds. The entire arrangement is one undoable edit.
+Canvas position has no effect on execution.
 The 0060 migration upgrades drafts, published graphs, run snapshots, active
 attempts and delivery receipts together.
 

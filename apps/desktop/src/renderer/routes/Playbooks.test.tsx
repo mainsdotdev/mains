@@ -414,6 +414,38 @@ it("preserves a hand-placed path until Arrange steps is requested", async () => 
   expect(book.steps).toEqual(draft.steps);
 });
 
+it("arranges a group and its artwork in one undoable edit without republishing the schedule", async () => {
+  const draft = newPlaybook(playbookTemplates()[0]);
+  const steps = draft.steps.map((step, i) => ({ ...step, x: 280 + i * 400, y: 140 + i * 70 }));
+  const group = { id: "review", name: "Review", color: "blue" as const, itemIds: [steps[0].id, steps[1].id, "note", "pen"] };
+  book = { ...createBook({ ...draft, steps, groups: [group], annotations: [
+    { id: "note", kind: "sticky", x: 320, y: -100, width: 200, height: 200, text: "Review", color: "yellow",
+      size: "medium", bold: false, strike: false },
+    { id: "pen", kind: "drawing", x: 580, y: 30, width: 50, height: 40, color: "blue",
+      brush: "pen", size: "medium", points: [[8, 10], [23, 18]] },
+  ] }), scheduledRevision: 1, nextRunAt: 123456 };
+  const original = book;
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("button", { name: "Select group Review" }));
+  fireEvent.click(button("Arrange steps"));
+  fireEvent.click(button("Arrange steps"));
+  expect(button("Ungroup selection")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Update schedule" })).toBeNull();
+  fireEvent.click(button("Undo"));
+  expect(button("Undo").hasAttribute("disabled")).toBe(true);
+  fireEvent.click(button("Redo"));
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  const dx = book.steps[0].x - steps[0].x;
+  const dy = book.steps[0].y - steps[0].y;
+  expect(dx).not.toBe(0);
+  expect(dy).not.toBe(0);
+  expect(book.steps[1]).toEqual({ ...steps[1], x: steps[1].x + dx, y: steps[1].y + dy });
+  expect(book.annotations).toEqual(original.annotations!.map(a => ({ ...a, x: a.x + dx, y: a.y + dy })));
+  expect(book.groups).toEqual([group]);
+  expect(invoke).not.toHaveBeenCalledWith(channels.setSchedule, expect.anything());
+});
+
 it("keeps a schedule published while moving and arranging cards, including after saving and reopening", async () => {
   const draft = newPlaybook(playbookTemplates()[0]);
   book = { ...createBook(draft), scheduledRevision: 1, nextRunAt: 123456 };

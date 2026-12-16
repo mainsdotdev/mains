@@ -20,3 +20,13 @@ export function canvasBounds(items: (PlaybookStep | PlaybookAnnotation)[]) {
     bottom: Math.max(...rects.map(rect => rect.bottom)),
   };
 }
+
+/** Include the title and frame padding in the space reserved for a group. */
+export function groupBounds(items: (PlaybookStep | PlaybookAnnotation)[]) {
+  const bounds = canvasBounds(items);
+  const left = bounds.left - 20;
+  return {
+    left, top: bounds.top - 44,
+    right: Math.max(left + 144, bounds.right + 20), bottom: bounds.bottom + 20,
+  };
+}

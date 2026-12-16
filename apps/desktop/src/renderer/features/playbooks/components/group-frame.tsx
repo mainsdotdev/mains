@@ -4,7 +4,7 @@ import { PLAYBOOK_GROUP_NAME_LENGTH, type PlaybookAnnotation, type PlaybookGroup
 import { Button, Input } from "@/components/ui";
 import { CanvasGroup } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
-import { canvasBounds } from "../lib/canvas-geometry";
+import { groupBounds } from "../lib/canvas-geometry";
 
 export type GroupNode = Node<{
   group: PlaybookGroup;
@@ -14,13 +14,11 @@ export type GroupNode = Node<{
 
 export function groupFrame(group: PlaybookGroup, items: Map<string, PlaybookStep | PlaybookAnnotation>,
   active: boolean, editable: boolean, onRename: (name: string) => void): GroupNode {
-  const bounds = canvasBounds(group.itemIds.map(id => items.get(id)!));
-  const x = bounds.left - 20;
-  const y = bounds.top - 44;
-  const width = Math.max(144, bounds.right - x + 20);
-  const height = bounds.bottom - y + 20;
+  const { left, top, right, bottom } = groupBounds(group.itemIds.map(id => items.get(id)!));
+  const width = right - left;
+  const height = bottom - top;
   return {
-    id: group.id, type: "frame", position: { x, y }, width, height, measured: { width, height },
+    id: group.id, type: "frame", position: { x: left, y: top }, width, height, measured: { width, height },
     data: { group, active, onRename }, selectable: false, focusable: false, connectable: false,
     draggable: editable, dragHandle: ".playbook-group-title", zIndex: -1, style: { pointerEvents: "none" },
   };
