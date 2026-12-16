@@ -9,7 +9,7 @@ export const stepKinds = ["entry", "prompt", "image", "document", "mate", "condi
 export const stepWidth = 296;
 export const stepHeight = 148;
 export const columnSpacing = stepWidth + 80;
-const rowSpacing = stepHeight + 48;
+export const rowSpacing = stepHeight + 48;
 
 export function editorStepHeight(kind: PlaybookStep["kind"]) {
   // Leave one more line of instructions above the Mate picker.
@@ -176,8 +176,12 @@ export function removeStep(steps: PlaybookStep[], id: string) {
   }));
 }
 
+export function overlapsStep(steps: PlaybookStep[], added: PlaybookStep, x: number, y: number) {
+  return steps.some(step => Math.abs(step.x - x) < stepWidth + 24 && Math.abs(step.y - y) < (cardHeight(step) + cardHeight(added)) / 2 + 16);
+}
+
 function freePosition(steps: PlaybookStep[], added: PlaybookStep, x: number, y: number) {
-  while (steps.some(step => Math.abs(step.x - x) < stepWidth + 24 && Math.abs(step.y - y) < (cardHeight(step) + cardHeight(added)) / 2 + 16)) {
+  while (overlapsStep(steps, added, x, y)) {
     y += rowSpacing;
   }
   return { x, y };

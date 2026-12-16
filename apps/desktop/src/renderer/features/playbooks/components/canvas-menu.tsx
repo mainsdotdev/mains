@@ -1,0 +1,52 @@
+import { DropdownMenu, DropdownMenuItem } from "@/components/ui";
+import { Clipboard, Duplicate, Maximize, Notes, Trash } from "@/components/ui/icons";
+import { keyboardShortcutLabel } from "../../../../shared/keyboard-shortcuts";
+import { getRuntimeOS } from "../../../../shared/runtime-platform";
+import type { CanvasPoint } from "../lib/canvas-copy";
+
+const mac = getRuntimeOS() === "darwin";
+const modifier = mac ? "Command" : "Control";
+const row = "focus-visible:bg-primary-200/40 dark:focus-visible:bg-primary/10";
+
+function Shortcut({ binding }: { binding: string }) {
+  const label = binding === "Delete" ? (mac ? "⌫" : "Delete") : keyboardShortcutLabel(modifier + "+" + binding);
+  return <kbd aria-hidden className="ml-auto font-sans text-xs text-primary-500">{label}</kbd>;
+}
+
+export type MenuTarget = { position: CanvasPoint } & ({ id: string } | { point: CanvasPoint });
+
+interface Props {
+  target: MenuTarget;
+  empty: boolean;
+  onClose(): void;
+  onCopy(id: string): void;
+  onDuplicate(id: string): void;
+  onRemove(id: string): void;
+  onPaste?(point: CanvasPoint): void;
+  onFit(): void;
+}
+
+export function CanvasMenu({ target, empty, onClose, onCopy, onDuplicate, onRemove, onPaste, onFit }: Props) {
+  return <DropdownMenu isOpen aria-label={"id" in target ? "Item actions" : "Canvas actions"}
+    position={target.position} className="w-48" onClose={onClose}>
+    {"id" in target ? <>
+      <DropdownMenuItem className={row} onClick={() => { onClose(); onCopy(target.id); }}>
+        <Clipboard aria-hidden className="size-4" />Copy<Shortcut binding="C" />
+      </DropdownMenuItem>
+      <DropdownMenuItem className={row} onClick={() => { onClose(); onDuplicate(target.id); }}>
+        <Duplicate aria-hidden className="size-4" />Duplicate<Shortcut binding="D" />
+      </DropdownMenuItem>
+      <div role="separator" className="mx-2 my-1.5 border-t border-primary-200/70 dark:border-primary/10" />
+      <DropdownMenuItem variant="danger" className={row} onClick={() => { onClose(); onRemove(target.id); }}>
+        <Trash aria-hidden className="size-4" />Remove<Shortcut binding="Delete" />
+      </DropdownMenuItem>
+    </> : <>
+      <DropdownMenuItem className={row} disabled={!onPaste} onClick={() => { onClose(); onPaste?.(target.point); }}>
+        <Notes aria-hidden className="size-4" />Paste<Shortcut binding="V" />
+      </DropdownMenuItem>
+      <DropdownMenuItem className={row} disabled={empty} onClick={() => { onClose(); onFit(); }}>
+        <Maximize aria-hidden className="size-4" />Fit to view
+      </DropdownMenuItem>
+    </>}
+  </DropdownMenu>;
+}

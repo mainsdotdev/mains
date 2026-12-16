@@ -12,10 +12,12 @@ import type { PlaybookTab, PlaybookTabPatch } from "@/lib/redux/slices/playbooks
 import { useCreatePlaybookMutation, useDeletePlaybookMutation, useGetPlaybookRunQuery, useRetryPlaybookStepMutation, useRunPlaybookMutation, useSetPlaybookScheduleMutation } from "@/lib/redux/api/playbooksApi";
 import { getTransport } from "@/lib/transport";
 import { usePlaybookDraft } from "../hooks/use-playbook-draft";
+import type { CanvasAddition } from "../hooks/use-playbook-viewport";
 import { PLAYBOOKS_PATH, playbookHref } from "../lib/navigation";
 import { ConditionModel } from "./condition-model";
 import { useLazyGetAppSettingsQuery } from "@/lib/redux/api/appSettingsApi";
 import { attachFiles, type FileSelection } from "../lib/files";
+import { copyCanvasItem, pasteCanvasItem, type CanvasCopy, type CanvasPoint } from "../lib/canvas-copy";
 import type { EditDirection, EditGroup, TabEdits } from "../lib/draft-edits";
 import { addStep, arrange, openPorts, portLabel, removeStep, timeLabel, updateStep, type NewStepKind } from "../lib/steps";
 import { duplicatePlaybook, newPlaybook } from "../lib/templates";
@@ -35,13 +37,15 @@ interface Props {
   ref: Ref<PlaybookEditorHandle>;
   book: Playbook;
   tabEdits: TabEdits;
+  clipboard?: CanvasCopy;
+  onCopy(item: CanvasCopy): void;
   accountId: string;
   tab?: PlaybookTab;
   onTabChange(patch: PlaybookTabPatch): void;
   onRemoved(): void;
 }
 
-export function PlaybookEditor({ ref, book, accountId, tabEdits, tab, onTabChange, onRemoved }: Props) {
+export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCopy, tab, onTabChange, onRemoved }: Props) {
   const { currentData: overview } = useAssistantOverviewQuery(accountId);
   const mates = assistantsReadyForWork(overview);
   const editor = usePlaybookDraft(book, tabEdits);
@@ -60,7 +64,7 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, tab, onTabChang
   const removalDescriptionId = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [addedIds, setAddedIds] = useState<string[]>();
+  const [addition, setAddition] = useState<CanvasAddition>();
   const mounted = useRef(true);
   const lock = useRef(false);
   const navigate = useNavigate();
@@ -116,7 +120,7 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, tab, onTabChang
 
   const visit = (id?: string) => {
     details.dismiss();
-    setAddedIds(undefined);
+    setAddition(undefined);
     setError("");
     navigate(playbookHref(book.id, id), { replace: true });
   };
@@ -168,7 +172,7 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, tab, onTabChang
     const next = editor.move(direction);
     setError("");
     setEditingName(null);
-    setAddedIds(undefined);
+    setAddition(undefined);
     if (selectedId && !next.steps.some(step => step.id === selectedId) && !next.annotations?.some(item => item.id === selectedId)) {
       select(undefined);
     }
@@ -195,7 +199,7 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, tab, onTabChang
       if (!alive()) return;
       if (latest.revision !== current.revision) throw new Error("The playbook changed during upload. Add the files again.");
       editor.change({ title: current.title, steps: next, annotations: current.annotations });
-      if (selection.kind && !selection.replaceId) setAddedIds(next.slice(current.steps.length).map(step => step.id));
+      if (selection.kind && !selection.replaceId) setAddition({ ids: next.slice(current.steps.length).map(step => step.id) });
       if (!selection.replaceId) select(current.steps.find(s => s.id === targetId && s.kind === "mate")?.id ?? next.at(-1)?.id);
       await editor.flush();
     });
@@ -214,7 +218,7 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, tab, onTabChang
         if (alive() && data && !data.playbookCondition) setPromptModel(true);
       });
       editSteps(result.steps);
-      setAddedIds(result.steps.slice(steps.length).map(step => step.id));
+      setAddition({ ids: result.steps.slice(steps.length).map(step => step.id) });
       select(selected ? result.id : undefined);
     } catch (cause) { setError(errorText(cause)); }
   };
@@ -222,6 +226,16 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, tab, onTabChang
     details.dismiss();
     editSteps(removeStep(steps, id));
     select(undefined);
+  };
+  const insertCopy = (copy?: CanvasCopy, point?: CanvasPoint) => {
+    if (!copy || history || lock.current || expanded || deleting || adding || promptModel) return;
+    try {
+      const result = pasteCanvasItem(draft, copy, point);
+      setError("");
+      editor.change(result.draft);
+      setAddition({ ids: result.ids, atPointer: !!point });
+      onTabChange({ selectedId: result.id, pan: false });
+    } catch (cause) { setError(errorText(cause)); }
   };
 
   const notice = error || editor.failure ? (
@@ -268,8 +282,14 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, tab, onTabChang
       cardEditor={history ? undefined : { mates, onEdit: editStep, onSelect: select, onExpand: expand,
         published: scheduled && !unpublished, webhookEntryIds: saved.webhookEntryIds, liveWebhookEntryIds: saved.liveWebhookEntryIds }}
       stepExpanded={expanded} history={!!history} busy={busy} showGrid={showGrid} notice={expanded ? null : notice}
-      selected={history ? inspected?.stepId : selectedId} addedIds={history ? undefined : addedIds}
+      selected={history ? inspected?.stepId : selectedId} addition={history ? undefined : addition}
       annotations={history ? [] : draft.annotations ?? []}
+      onCopy={id => {
+        const copy = copyCanvasItem(draft, id);
+        if (copy) onCopy(copy);
+      }}
+      onPaste={clipboard ? point => insertCopy(clipboard, point) : undefined}
+      onDuplicate={id => insertCopy(copyCanvasItem(draft, id))}
       onUndo={editor.canUndo ? () => moveEdit("undo") : undefined}
       onRedo={editor.canRedo ? () => moveEdit("redo") : undefined}
       onAnnotations={(annotations, group) => {

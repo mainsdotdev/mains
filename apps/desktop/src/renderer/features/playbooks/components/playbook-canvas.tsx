@@ -3,18 +3,20 @@ import { flushSync } from "react-dom";
 import { Background, BaseEdge, getBezierPath, MarkerType, ReactFlow, useViewportStore, type Edge, type EdgeProps } from "@xyflow/react";
 import type { FileSelection } from "../lib/files";
 import type { EditGroup } from "../lib/draft-edits";
+import type { CanvasPoint } from "../lib/canvas-copy";
 import { PLAYBOOK_MAX_ANNOTATIONS, type PlaybookAnnotation, type PlaybookStatus, type PlaybookStep } from "@mains/contracts/playbooks";
 import type { Assistant } from "@mains/contracts/assistants";
 import { Button } from "@/components/ui";
 import { Close, Connect } from "@/components/ui/icons";
 import type { PlaybookCamera, PlaybookTab } from "@/lib/redux/slices/playbooksSlice";
-import { maxZoom, minZoom, usePlaybookViewport } from "../hooks/use-playbook-viewport";
+import { maxZoom, minZoom, usePlaybookViewport, type CanvasAddition } from "../hooks/use-playbook-viewport";
 import { variableLabel } from "../lib/variables";
 import { canConnect, connect, describeStep, cardHeight, portLabel, stepHeight, stepTitle, stepWidth, type NewStepKind } from "../lib/steps";
 import { DrawingPalette, PlaybookEditHistory, PlaybookTools, PlaybookViewTools } from "./playbook-tools";
 import { StepCard, type Card, type CardEditor } from "./step-card";
 import { AnnotationCard, AnnotationPreview, type AnnotationNode } from "./annotation-card";
 import { DrawingCard, DrawingLayer, type DrawingNode } from "./drawing-layer";
+import { CanvasMenu, type MenuTarget } from "./canvas-menu";
 import { defaultDrawingTools } from "../lib/drawing";
 import { annotationTools, newAnnotation } from "../lib/annotations";
 import "@xyflow/react/base.css";
@@ -57,6 +59,9 @@ interface Props {
   onAnnotations(items: PlaybookAnnotation[], group?: EditGroup): void;
   onUndo?: () => void;
   onRedo?: () => void;
+  onCopy(id: string): void;
+  onPaste?(point?: CanvasPoint): void;
+  onDuplicate(id: string): void;
   mates: Assistant[];
   cardEditor?: CardEditor;
   retryOutput?(id: string): void;
@@ -64,7 +69,7 @@ interface Props {
   routes: Map<string, string | undefined>;
   statuses: Map<string, PlaybookStatus>;
   selected?: string;
-  addedIds?: string[];
+  addition?: CanvasAddition;
   history: boolean;
   busy: boolean;
   showGrid: boolean;
@@ -81,14 +86,16 @@ interface Props {
   onRemove(id: string): void;
 }
 
-export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, retryOutput, stepExpanded, statuses, routes, selected, addedIds, history, busy, showGrid, titleBar, actions, notice, children,
-  annotations, onAnnotations, onUndo, onRedo, onSelect, onDismiss, onAdd, onFiles, onChange, onArrange, onRemove }: Props) {
+export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, retryOutput, stepExpanded, statuses, routes, selected, addition, history, busy, showGrid, titleBar, actions, notice, children,
+  annotations, onAnnotations, onUndo, onRedo, onCopy, onPaste, onDuplicate, onSelect, onDismiss, onAdd, onFiles, onChange, onArrange, onRemove }: Props) {
   // React Flow emits a stream of position/dimension events for one drag.
   const gesture = useRef<symbol | undefined>(undefined);
   const [placing, setPlacing] = useState<PlaybookAnnotation["kind"]>();
   const [drawingTools, setDrawingTools] = useState(defaultDrawingTools);
   const drawing = placing === "drawing";
   const [editing, setEditing] = useState<string>();
+  const [menu, setMenu] = useState<MenuTarget>();
+  const addedIds = addition?.ids;
   const preview = useRef<HTMLDivElement>(null);
   const pan = !history && !!tab?.pan;
   const setPan = useCallback((value: boolean) => {
@@ -108,7 +115,7 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
   // On a blank board React Flow would defer the initial fit until the first pen stroke.
   const [fitOnLoad] = useState(() => !camera && !!(steps.length || annotations.length));
   const { board, onInit, fit, screenToFlow } = usePlaybookViewport<CanvasNode>(steps.map(step => step.id).join("."), selected,
-    camera, history ? undefined : rememberCamera, addedIds);
+    camera, history ? undefined : rememberCamera, addition);
   const place = useCallback((x: number, y: number) => {
     if (!placing || placing === "drawing" || !editable || annotations.length >= PLAYBOOK_MAX_ANNOTATIONS) return;
     const item = newAnnotation(placing, screenToFlow(x, y) ?? { x, y });
@@ -117,17 +124,19 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
     setEditing(item.id);
     onSelect(item.id);
   }, [annotations, editable, onAnnotations, onSelect, placing, screenToFlow]);
-  const removeAnnotation = (id: string) => {
+  const removeItem = useCallback((id: string) => {
+    if (steps.some(step => step.id === id)) return onRemove(id);
+    if (!annotations.some(item => item.id === id)) return;
     setEditing(undefined);
     onSelect();
     onAnnotations(annotations.filter(item => item.id !== id));
-  };
+  }, [steps, annotations, onRemove, onSelect, onAnnotations]);
   const notes = annotations.map((item): AnnotationNode | DrawingNode => {
     const base = {
       id: item.id, position: { x: item.x, y: item.y }, width: item.width, height: item.height,
       measured: { width: item.width, height: item.height }, connectable: false, selected: item.id === selected,
     };
-    const onRemove = () => removeAnnotation(item.id);
+    const onRemove = () => removeItem(item.id);
     if (item.kind === "drawing") return {
       ...base, type: "drawing", zIndex: 1, style: { pointerEvents: "none" },
       ariaLabel: item.brush === "pen" ? "Pen drawing" : "Highlighter drawing",
@@ -180,22 +189,40 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
   })), [nodes, steps, statuses, routes, editable, cardEditor]);
 
   useEffect(() => {
-    const handleKey = (event: KeyboardEvent) => {
-      if (busy || stepExpanded || event.defaultPrevented || event.isComposing || event.altKey) return;
+    const handleKey = (event: KeyboardEvent | ClipboardEvent) => {
+      if (busy || stepExpanded || menu || event.defaultPrevented) return;
       const target = event.target;
       if (!(target instanceof HTMLElement)) return;
       const inBoard = target === document.body || board.current?.contains(target);
       if (!inBoard && !target.closest('[aria-controls="playbook-panel"][aria-selected="true"]')) return;
       if (target.closest('[aria-expanded="true"], [data-dropdown-portal]') || document.querySelector('[role="dialog"]')) return;
       const field = target.closest("input, textarea, select, [contenteditable], .playbook-history-panel");
-      const key = event.key.toLowerCase();
-      if (event.ctrlKey || event.metaKey) {
-        if (history || field || event.ctrlKey === event.metaKey) return;
-        const redo = event.ctrlKey && !event.shiftKey && key === "y";
-        if (key !== "z" && !redo) return;
-        event.preventDefault();
-        if (event.shiftKey || redo) onRedo?.();
-        else onUndo?.();
+      // Electron's Edit menu can send copy/paste without a renderer keydown.
+      const keyboard = "key" in event;
+      if (keyboard && (event.isComposing || event.altKey)) return;
+      const key = keyboard ? event.key.toLowerCase() : event.type === "copy" ? "c" : "v";
+      if (!keyboard || event.ctrlKey || event.metaKey) {
+        if (history || field || (keyboard && event.ctrlKey === event.metaKey)) return;
+        const shift = keyboard && event.shiftKey;
+        if (key === "z" || (keyboard && event.ctrlKey && !shift && key === "y")) {
+          event.preventDefault();
+          if (shift || key === "y") onRedo?.();
+          else onUndo?.();
+          return;
+        }
+        if (shift || (keyboard && event.repeat)) return;
+        if (key === "v" && onPaste) {
+          event.preventDefault();
+          setPlacing(undefined);
+          setEditing(undefined);
+          onPaste();
+        } else if (selected && key === "c" && !window.getSelection()?.toString()) {
+          event.preventDefault();
+          onCopy(selected);
+        } else if (selected && key === "d") {
+          event.preventDefault();
+          onDuplicate(selected);
+        }
         return;
       }
       if (!inBoard) return;
@@ -206,6 +233,11 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
         return;
       }
       if (history || field) return;
+      if (editable && selected && !event.repeat && (event.key === "Backspace" || event.key === "Delete")) {
+        event.preventDefault();
+        removeItem(selected);
+        return;
+      }
       if (event.key === "Enter" && placing && placing !== "drawing" && board.current &&
         (target === document.body || target === board.current || target.matches('.playbook-edit-tools [aria-pressed="true"]'))) {
         event.preventDefault();
@@ -224,13 +256,49 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
       }
     };
     document.addEventListener("keydown", handleKey);
-    return () => document.removeEventListener("keydown", handleKey);
-  }, [board, busy, history, stepExpanded, onUndo, onRedo, onDismiss, selected, setPan, placing, chooseTool, place]);
+    document.addEventListener("copy", handleKey);
+    document.addEventListener("paste", handleKey);
+    return () => {
+      document.removeEventListener("keydown", handleKey);
+      document.removeEventListener("copy", handleKey);
+      document.removeEventListener("paste", handleKey);
+    };
+  }, [board, busy, history, editable, stepExpanded, menu, onUndo, onRedo, onCopy, onPaste, onDuplicate, removeItem, onDismiss, selected, setPan, placing, chooseTool, place]);
 
   return <div ref={board} className="playbook-board relative isolate size-full overflow-hidden bg-primary-50 dark:bg-primary-950"
     data-history={history} data-pan={pan} data-placing={placing} inert={stepExpanded}
-    onPointerDownCapture={() => { gesture.current = Symbol(); }}
+    onPointerDownCapture={event => {
+      gesture.current = Symbol();
+      if (menu && event.currentTarget.contains(event.target as Node)) setMenu(undefined);
+    }}
+    onMouseDownCapture={event => {
+      // Right-clicking an idle card field should not start editing before contextmenu fires.
+      if (!history && !busy && event.button === 2 && event.target instanceof Element &&
+        event.target !== document.activeElement && event.target.matches(".playbook-step :is(input, textarea)")) event.preventDefault();
+    }}
     onKeyDownCapture={event => { if (!event.repeat) gesture.current = Symbol(); }}
+    onContextMenu={event => {
+      if (history || busy || stepExpanded || event.defaultPrevented || !(event.target instanceof Element)) return;
+      const target = event.target;
+      if (target.closest("select, [contenteditable], [data-dropdown-portal]")) return;
+      if (target.matches("input, textarea") && (target === document.activeElement || !target.closest(".playbook-step"))) return;
+      const { clientX: x, clientY: y } = event;
+      const layer = target.matches(".playbook-drawing-layer");
+      // The active pen covers the canvas. Hit-test beneath it, just as the eraser does.
+      const node = layer ? document.elementsFromPoint(x, y).find(el => el.closest(".react-flow__node"))?.closest<HTMLElement>(".react-flow__node")
+        : target.closest<HTMLElement>(".react-flow__node");
+      if (!node && !layer && !target.matches(".react-flow__pane")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setPan(false);
+      if (node?.dataset.id) {
+        node.focus({ preventScroll: true });
+        onSelect(node.dataset.id);
+        setMenu({ position: { x, y }, id: node.dataset.id });
+      } else {
+        setMenu({ position: { x, y }, point: screenToFlow(x, y) ?? { x, y } });
+      }
+    }}
     onDragOver={event => {
       if (!event.dataTransfer.types.includes("Files")) return;
       event.preventDefault();
@@ -255,12 +323,6 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
         setEditing(id);
         return;
       }
-      if (!editable || !selected || event.defaultPrevented || event.nativeEvent.isComposing || !["Backspace", "Delete"].includes(event.key)) return;
-      if (event.target instanceof HTMLElement && event.target.matches(".react-flow__node") && event.target.dataset.id === selected) {
-        event.preventDefault();
-        if (annotations.some(item => item.id === selected)) removeAnnotation(selected);
-        else onRemove(selected);
-      }
     }}>
     <div className="playbook-top-bar">
       {titleBar}
@@ -271,6 +333,7 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
       deleteKeyCode={null} nodesConnectable={editable} nodesDraggable={editable}
       edgesReconnectable={false} elementsSelectable={editable} multiSelectionKeyCode={null}
       selectNodesOnDrag={false} selectionKeyCode={null} panOnScroll={pan} panOnDrag={!drawing}
+      onMoveStart={event => { if (event && menu) setMenu(undefined); }}
       onPaneClick={history || busy ? undefined : event => placing ? place(event.clientX, event.clientY) : onSelect()}
       onPaneMouseMove={placing ? event => {
         const el = preview.current;
@@ -333,6 +396,8 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
         </div>}
       </div>
     </ReactFlow>
+    {menu && !history && !busy && !stepExpanded && <CanvasMenu target={menu} empty={!steps.length && !annotations.length}
+      onClose={() => setMenu(undefined)} onCopy={onCopy} onDuplicate={onDuplicate} onRemove={removeItem} onPaste={onPaste} onFit={fit} />}
     {!steps.length && !annotations.length && !placing && !history && <div className="pointer-events-none absolute inset-0 grid place-content-center justify-items-center gap-3 px-6 text-center">
       <Connect aria-hidden className="size-8 text-primary-400" />
       <span className="text-sm font-medium">Choose your first step</span>

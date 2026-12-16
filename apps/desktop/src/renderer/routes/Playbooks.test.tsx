@@ -11,7 +11,7 @@ import { MainContent } from "@/components/layout/main/main-content";
 import { Toaster } from "@/components/ui";
 import { usePlaybookEvents } from "@/features/playbooks/hooks/use-playbook-events";
 import { PLAYBOOKS_PATH } from "@/features/playbooks/lib/navigation";
-import { columnSpacing } from "@/features/playbooks/lib/steps";
+import { columnSpacing, stepHeight, stepWidth } from "@/features/playbooks/lib/steps";
 import { newPlaybook, playbookTemplates } from "@/features/playbooks/lib/templates";
 import { MainHeaderProvider } from "@/hooks/use-main-header";
 import { baseApi } from "@/lib/redux/api/baseApi";
@@ -535,6 +535,105 @@ it("drops the local edit stack on a newer external revision", async () => {
   expect(editHistory()).toBeNull();
   fireEvent.keyDown(document.body, { key: "z", metaKey: true });
   expect(screen.getByDisplayValue("Updated elsewhere")).toBeTruthy();
+});
+
+it("targets the right-clicked card and pastes the copied contents at the pointer without changing links", async () => {
+  book = createBook(newPlaybook(playbookTemplates()[0]));
+  const original = book.steps;
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const canvas = await screen.findByRole("region", { name: "Playbook canvas" });
+  const pane = canvas.querySelector(".react-flow__pane")!;
+  const mate = screen.getByRole("group", { name: /^Mate ·/ });
+  const action = (name: string) => screen.getByRole("menuitem", { name });
+  fireEvent.contextMenu(pane);
+  expect(action("Paste").hasAttribute("disabled")).toBe(true);
+  fireEvent.keyDown(action("Fit to view"), { key: "Escape" });
+  expect(screen.queryByRole("menu")).toBeNull();
+  fireEvent.click(screen.getByRole("group", { name: /^Entry ·/ }));
+  const idle = within(mate).getByLabelText("Instructions");
+  expect(fireEvent.mouseDown(idle, { button: 2 })).toBe(false);
+  fireEvent.contextMenu(idle);
+  expect(mate.classList.contains("selected")).toBe(true);
+  fireEvent.click(action("Copy"));
+  expect(editHistory()).toBeNull();
+  enter("Instructions", "A different task");
+  // React Flow fits the graph even in jsdom, so the canvas can be panned and zoomed.
+  const transform = canvas.querySelector<HTMLElement>(".react-flow__viewport")!.style.transform;
+  const [tx, ty, zoom] = transform.match(/-?[\d.]+/g)!.map(Number);
+  fireEvent.contextMenu(pane, { clientX: 680, clientY: 408 });
+  fireEvent.click(action("Paste"));
+  expect(screen.queryByRole("menu")).toBeNull();
+  const copied = canvas.querySelector<HTMLElement>(".react-flow__node.selected")!;
+  expect(copied.dataset.id).not.toBe(original[1].id);
+  expect(within(copied).getByLabelText("Instructions")).toBeTruthy();
+  fireEvent.contextMenu(copied);
+  fireEvent.click(action("Remove"));
+  expect(screen.getAllByLabelText("Instructions")).toHaveLength(1);
+  fireEvent.click(button("Undo"));
+  expect(screen.getAllByLabelText("Instructions")).toHaveLength(2);
+  fireEvent.click(button("New playbook tab"));
+  await screen.findByText("Your playbooks");
+  expect(book.steps[1]).toEqual({ ...original[1], instructions: "A different task" });
+  expect(book.steps[3]).toEqual({ ...original[1], id: copied.dataset.id, links: [],
+    x: Math.round((680 - tx) / zoom - stepWidth / 2), y: Math.round((408 - ty) / zoom - stepHeight / 2) });
+});
+
+it("shares a canvas copy across tabs and keeps Duplicate independent of the clipboard", async () => {
+  book = createBook(newPlaybook(playbookTemplates()[0]));
+  const other = { ...createBook({ title: "Second", steps: [] }), id: "second" };
+  otherBooks = [other];
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const mate = await screen.findByRole("group", { name: /^Mate ·/ });
+  fireEvent.click(mate);
+  expect(fireEvent.keyDown(mate, { key: "c", metaKey: true })).toBe(false);
+  const input = screen.getByLabelText("Instructions");
+  act(() => input.focus());
+  for (const key of ["c", "v", "d"]) expect(fireEvent.keyDown(input, { key, metaKey: true })).toBe(true);
+  expect(fireEvent.contextMenu(input)).toBe(true);
+  expect(fireEvent.paste(input)).toBe(true);
+  expect(editHistory()).toBeNull();
+  const output = screen.getByRole("group", { name: /^Output ·/ });
+  fireEvent.click(output);
+  fireEvent.keyDown(output, { key: "d", ctrlKey: true });
+  expect(screen.getAllByRole("group", { name: /^Output ·/ })).toHaveLength(2);
+  fireEvent.click(button("New playbook tab"));
+  await choosePlaybook(other.title);
+  fireEvent.keyDown(tab(other.title), { key: "v", ctrlKey: true });
+  expect(screen.getAllByLabelText("Instructions")).toHaveLength(1);
+  fireEvent.keyDown(document.body, { key: "d", metaKey: true });
+  expect(screen.getAllByLabelText("Instructions")).toHaveLength(2);
+  fireEvent.keyDown(document.body, { key: "Backspace" });
+  expect(screen.getAllByLabelText("Instructions")).toHaveLength(1);
+  fireEvent.click(tab(book.title));
+  await expectPlaybookName(book.title);
+  expect(otherBooks[0].steps).toHaveLength(1);
+  expect(otherBooks[0].steps[0]).toMatchObject({ kind: "mate", links: [] });
+});
+
+it("copies and duplicates pen strokes with one undo per action and closes the menu on an outside press", async () => {
+  book = createBook({ ...newPlaybook(), annotations: [{ id: "ink", kind: "drawing", brush: "pen", color: "blue",
+    size: "medium", x: 15, y: 25, width: 30, height: 40, points: [[8, 10, 0.5], [23, 18, 0.8]] }] });
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const pen = await screen.findByRole("group", { name: "Pen drawing" });
+  const stroke = pen.querySelector("path")!;
+  const count = () => screen.getAllByRole("group", { name: "Pen drawing" }).length;
+  fireEvent.contextMenu(stroke);
+  fireEvent.pointerDown(document.querySelector(".react-flow__pane")!);
+  expect(screen.queryByRole("menu")).toBeNull();
+  fireEvent.contextMenu(stroke);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }));
+  expect(count()).toBe(2);
+  fireEvent.click(button("Undo"));
+  expect(count()).toBe(1);
+  fireEvent.click(pen);
+  expect(fireEvent.copy(pen)).toBe(false);
+  expect(fireEvent.paste(pen)).toBe(false);
+  expect(count()).toBe(2);
+  fireEvent.click(button("Undo"));
+  expect(count()).toBe(1);
+  fireEvent.click(button("Redo"));
+  expect(count()).toBe(2);
+  expect(screen.getAllByRole("group", { name: "Pen drawing" })[1].querySelector("path")?.getAttribute("d")).toBe(stroke.getAttribute("d"));
 });
 
 it("undoes note formatting, typing and placement as separate edits without saving a no-op", async () => {
@@ -1574,6 +1673,10 @@ it("disables removal during a run and copies a historical version independently 
   await screen.findByRole("region", { name: "Run history" });
   expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Redo" })).toBeNull();
+  const historyCard = document.querySelector(".react-flow__node")!;
+  expect(fireEvent.contextMenu(historyCard)).toBe(true);
+  expect(screen.queryByRole("menu", { name: "Item actions" })).toBeNull();
+  expect(fireEvent.keyDown(historyCard, { key: "d", metaKey: true })).toBe(true);
   const duplicate = menuItem("Duplicate version");
   expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull();
   expect(screen.queryByRole("menuitem", { name: "Remove" })).toBeNull();

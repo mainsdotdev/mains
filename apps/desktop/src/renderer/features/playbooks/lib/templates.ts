@@ -1,5 +1,6 @@
 import { nanoid } from "@reduxjs/toolkit";
-import { link, variablePattern, type PlaybookAction, type PlaybookDraft } from "@mains/contracts/playbooks";
+import { link, type PlaybookAction, type PlaybookDraft } from "@mains/contracts/playbooks";
+import { duplicateSteps } from "./canvas-copy";
 import { columnSpacing, defaultTiming } from "./steps";
 
 export const playbookTitleLimit = 120;
@@ -98,18 +99,9 @@ export function newPlaybook(template?: PlaybookTemplate): PlaybookDraft {
 export function duplicatePlaybook({ title, steps, annotations }: PlaybookDraft): PlaybookDraft {
   const suffix = " (copy)";
   const name = title.slice(0, playbookTitleLimit - suffix.length).replace(/[\uD800-\uDBFF]$/, "").trimEnd();
-  const ids = new Map(steps.map(step => [step.id, nanoid()]));
-  const remap = (text: string) => text.replace(variablePattern, (token, id) => token.replace(id, ids.get(id) ?? id));
   return {
     title: name + suffix,
     ...(annotations?.length && { annotations: annotations.map(item => ({ ...item, id: nanoid() })) }),
-    steps: steps.map(step => ({
-      ...step,
-      id: ids.get(step.id)!,
-      links: step.links.map(edge => ({ ...edge, to: ids.get(edge.to)! })),
-      ...(step.kind === "parallel" && { mergeId: ids.get(step.mergeId)! }),
-      ...(step.kind === "mate" && { instructions: remap(step.instructions) }),
-      ...(step.kind === "prompt" && { text: remap(step.text) }),
-    })),
+    steps: duplicateSteps(steps),
   };
 }

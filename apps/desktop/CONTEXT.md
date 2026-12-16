@@ -468,6 +468,15 @@ Migration 0062 stores these items in the draft's `annotations` column. Draft cop
 receive fresh annotation IDs. Annotations have no ports, do not count toward the
 step limit and never enter Mate inputs, published versions or run history.
 
+Right-click a card, text box, sticky note or drawing to copy, duplicate or
+remove it. Right-click empty canvas to paste at that point or fit the view.
+Cmd/Ctrl+C, V and D copy, paste and duplicate the selection. Text fields keep
+native editing shortcuts. The canvas clipboard is shared by tabs in the
+current Playbooks session and cleared on account or backend changes.
+Copies get fresh IDs and no external connections. Copying either Parallel
+or Merge includes the pair, their Mate branches and the links between them.
+Duplicate leaves the clipboard intact. Each insertion is one undoable edit.
+
 Undo and Redo appear beside the zoom controls when the tab has edit history.
 Each open tab remembers its last 50 draft edits during a Playbooks session.
 Use Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z or Ctrl+Y.

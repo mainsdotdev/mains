@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button, Muted } from "@/components/ui";
 import { useAppSelector } from "@/lib/redux/hooks";
@@ -10,6 +10,7 @@ import { PlaybookLibrary } from "@/features/playbooks/components/playbook-librar
 import { PlaybookEditor } from "@/features/playbooks/components/playbook-editor";
 import { PlaybookTabs } from "@/features/playbooks/components/playbook-tabs";
 import { usePlaybookTabs } from "@/features/playbooks/hooks/use-playbook-tabs";
+import type { CanvasCopy } from "@/features/playbooks/lib/canvas-copy";
 
 function Loading() {
   return <div role="status" className="grid h-full place-items-center text-s text-primary-500">Loading playbooks…</div>;
@@ -44,6 +45,8 @@ export default function PlaybooksPage() {
 }
 
 function PlaybookSession({ ownerKey, accountId }: { ownerKey: string; accountId: string }) {
+  // Share canvas items across tabs only within this backend and account.
+  const [clipboard, setClipboard] = useState<CanvasCopy>();
   const { tabs, current, book, editor, edits, playbookId, select, close, updateTab, removed } = usePlaybookTabs(ownerKey);
   const header = useMemo(() => tabs.length ? <PlaybookTabs tabs={tabs} activeId={playbookId}
     onSelect={select} onClose={close} /> : null, [tabs, playbookId, select, close]);
@@ -59,6 +62,7 @@ function PlaybookSession({ ownerKey, accountId }: { ownerKey: string; accountId:
     aria-labelledby={tabs.length ? `playbook-tab-${playbookId ?? ""}` : undefined}>
     {playbookId && book.currentData
       ? <PlaybookEditor key={playbookId} ref={editor} book={book.currentData} accountId={accountId} tabEdits={edits}
+        clipboard={clipboard} onCopy={setClipboard}
         tab={current} onTabChange={updateTab} onRemoved={removed} />
       : <PlaybookLibrary />}
   </div>;

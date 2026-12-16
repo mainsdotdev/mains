@@ -4,6 +4,7 @@ import type { PlaybookCamera } from "@/lib/redux/slices/playbooksSlice";
 
 export const minZoom = 0.1;
 export const maxZoom = 1.8;
+export type CanvasAddition = { ids: string[]; atPointer?: boolean };
 
 // The board always fills the surface. Only the camera accounts for floating controls.
 function insets(board: HTMLElement) {
@@ -31,12 +32,12 @@ function sameView(a: Viewport, b: Viewport) {
 }
 
 export function usePlaybookViewport<T extends Node>(structure: string, selected?: string,
-  camera?: PlaybookCamera, onLeave?: (camera: PlaybookCamera) => void, addedIds?: string[]) {
+  camera?: PlaybookCamera, onLeave?: (camera: PlaybookCamera) => void, addition?: CanvasAddition) {
   const board = useRef<HTMLDivElement>(null);
   const flow = useRef<ReactFlowInstance<T> | null>(null);
   const shift = useRef<{ before: Viewport; after: Viewport } | null>(null);
   const [initial] = useState(camera);
-  const lastAddition = useRef(addedIds);
+  const lastAddition = useRef(addition);
   const layout = useRef<Pick<PlaybookCamera, "width" | "height" | "structure"> | null>(null);
 
   const focusStep = useCallback((id?: string, framed?: Viewport) => {
@@ -87,22 +88,29 @@ export function usePlaybookViewport<T extends Node>(structure: string, selected?
     const height = el.clientHeight;
     const previous = layout.current ?? initial;
     const sameLayout = previous?.width === width && previous.height === height && previous.structure === structure;
-    // A toolbar insertion moves the camera once, independently of the connection selection.
-    if (addedIds?.length && addedIds !== lastAddition.current && addedIds.every(id => instance.getNode(id))) {
-      const viewport = getViewportForBounds(instance.getNodesBounds(addedIds), width, height,
-        minZoom, instance.getViewport().zoom, insets(el));
+    // A paste at the pointer is already in view. Keep the canvas still under the cursor.
+    if (addition && addition !== lastAddition.current && addition.ids.every(id => instance.getNode(id))) {
       shift.current = null;
-      const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-      void instance.setViewport(viewport, { duration: reduced ? 0 : 240, interpolate: "linear" });
+      // Enter and arrow keys act on the focused node. Don't leave focus on the original.
+      const node = el.querySelector<HTMLElement>(".react-flow__node.selected");
+      if (node?.dataset.id && addition.ids.includes(node.dataset.id) && !node.contains(document.activeElement)) {
+        node.focus({ preventScroll: true });
+      }
+      if (!addition.atPointer) {
+        const viewport = getViewportForBounds(instance.getNodesBounds(addition.ids), width, height,
+          minZoom, instance.getViewport().zoom, insets(el));
+        const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+        void instance.setViewport(viewport, { duration: reduced ? 0 : 240, interpolate: "linear" });
+      }
     } else if (sameLayout && !layout.current && initial) {
       shift.current = initial.shift;
       void instance.setViewport(initial.viewport);
     } else if (!sameLayout) {
       fit(true);
     }
-    lastAddition.current = addedIds;
+    lastAddition.current = addition;
     layout.current = { width, height, structure };
-  }, [addedIds, fit, initial, structure]);
+  }, [addition, fit, initial, structure]);
   const onInit = useCallback((instance: ReactFlowInstance<T>) => {
     flow.current = instance;
     reframe();
@@ -129,8 +137,8 @@ export function usePlaybookViewport<T extends Node>(structure: string, selected?
   }, [reframe]);
 
   useLayoutEffect(() => {
-    if (addedIds === lastAddition.current) focusStep(selected);
-  }, [addedIds, focusStep, selected]);
+    if (addition === lastAddition.current) focusStep(selected);
+  }, [addition, focusStep, selected]);
 
   return { board, onInit, fit: () => fit(), screenToFlow: (x: number, y: number) => flow.current?.screenToFlowPosition({ x, y }) };
 }

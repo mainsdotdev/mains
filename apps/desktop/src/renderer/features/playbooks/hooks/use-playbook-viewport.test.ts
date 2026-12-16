@@ -3,7 +3,7 @@ import { act, renderHook } from "@testing-library/react";
 import type { ReactFlowInstance, Viewport } from "@xyflow/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PlaybookCamera } from "@/lib/redux/slices/playbooksSlice";
-import { usePlaybookViewport } from "./use-playbook-viewport";
+import { usePlaybookViewport, type CanvasAddition } from "./use-playbook-viewport";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -23,7 +23,7 @@ it("centers a toolbar addition once, keeping the current zoom unless the new gro
     getNode: (id: string) => ({ id }),
     getNodesBounds: bounds,
   };
-  const initialProps: { structure: string; added?: string[]; selected?: string } = { structure: "old" };
+  const initialProps: { structure: string; added?: CanvasAddition; selected?: string } = { structure: "old" };
   const hook = renderHook(({ structure, added, selected }) =>
     usePlaybookViewport(structure, selected, undefined, undefined, added), { initialProps });
   act(() => {
@@ -32,22 +32,31 @@ it("centers a toolbar addition once, keeping the current zoom unless the new gro
     frame(0);
   });
   view = { x: -280, y: 20, zoom: 1.2 };
-  hook.rerender({ structure: "old.new", added: ["new"] });
+  hook.rerender({ structure: "old.new", added: { ids: ["new"] } });
   act(() => frame(0));
   expect(bounds).toHaveBeenLastCalledWith(["new"]);
   expect(view).toEqual({ x: -800, y: -360, zoom: 1.2 });
 
-  const added = ["parallel", "left", "right", "merge"];
-  const structure = ["old", "new", ...added].join(".");
+  const added = { ids: ["parallel", "left", "right", "merge"] };
+  const structure = ["old", "new", ...added.ids].join(".");
   bounds.mockReturnValue({ x: 0, y: 0, width: 1000, height: 400 });
   instance.setViewport.mockClear();
   hook.rerender({ structure, added, selected: "parallel" });
   act(() => frame(0));
   expect(instance.setViewport).toHaveBeenCalledOnce();
-  expect(bounds).toHaveBeenLastCalledWith(added);
+  expect(bounds).toHaveBeenLastCalledWith(added.ids);
   expect(view).toEqual({ x: 20, y: 148, zoom: 0.76 });
   hook.rerender({ structure, added });
   act(() => frame(0));
+  expect(instance.setViewport).toHaveBeenCalledOnce();
+  const pasted = document.createElement("div");
+  pasted.className = "react-flow__node selected";
+  pasted.dataset.id = "pasted";
+  board.append(pasted);
+  const focus = vi.spyOn(pasted, "focus");
+  hook.rerender({ structure: structure + ".pasted", added: { ids: ["pasted"], atPointer: true }, selected: "pasted" });
+  act(() => frame(0));
+  expect(focus).toHaveBeenCalledWith({ preventScroll: true });
   expect(instance.setViewport).toHaveBeenCalledOnce();
   hook.unmount();
 });
