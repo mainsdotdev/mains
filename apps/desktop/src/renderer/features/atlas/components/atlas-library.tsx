@@ -548,7 +548,8 @@ export function AtlasLibrary({ accountId }: { accountId: string }) {
               <AtlasMenu
                 label="New Atlas item"
                 disabled={creating.isLoading}
-                className="text-primary-700 dark:text-primary-300 button-neutral border-0 px-3 py-1.5 text-s rounded-xl gap-1"
+                variant="primary"
+                className="gap-1"
                 trigger={
                   <>
                     New
@@ -804,7 +805,7 @@ export function AtlasLibrary({ accountId }: { accountId: string }) {
             {entries.map((entry) => {
               const runId = entry.generated?.runId ?? entry.saved?.sourceRunId;
               const device = deviceOf(entry);
-              return <li key={entry.key}>
+              return <li key={entry.key} className="group/row border-t border-primary-100 first:border-t-0 hover:border-transparent hover:[&+li]:border-transparent focus-within:border-transparent focus-within:[&+li]:border-transparent dark:border-primary/5">
                 <AtlasItemRow entry={entry} menu={itemMenu(entry)} onOpen={() => show(entry)} onTag={(id) => setFilter("tag", id)}
                   onSource={runId ? () => void source(entry) : undefined}
                   sourceLabel={runId ? `${entry.generated?.runTitle ?? "Conversation"}${device ? ` · ${device}` : ""}` : undefined} />

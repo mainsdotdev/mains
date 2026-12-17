@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHANNELS } from "@mains/contracts/channels";
+import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { invokeHandler } from "../../ipc-kit/handler-registry";
 import { registerRunsIpc, unregisterRunsIpc } from "./runs.ipc";
 import { chatSectionsService } from "./chat-sections.service";
@@ -56,7 +57,7 @@ describe("paired chat metadata and actions at the real IPC seam", () => {
   });
 
   it("renames and pins through receipt-enabled channels with a bounded phone projection", async () => {
-    const device = { deviceId: "phone", hiddenProviderId: "antigravity" };
+    const device = { deviceId: "phone", hiddenProviderId: PROVIDER_IDS.antigravity };
     const title = { runId: "chat", title: "New name" };
     const pin = { runId: "chat", accountId: "account", pinned: true };
     const pinnedAt = new Date();

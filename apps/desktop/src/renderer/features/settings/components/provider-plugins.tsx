@@ -435,7 +435,7 @@ function PluginCard({
   onInstall: () => void;
   onUninstall: () => void;
   isInstalling: boolean;
-  /** Tighter padding + smaller controls, for the featured rail. */
+  /** Tighter padding and smaller controls for the featured grid. */
   compact?: boolean;
 }) {
   const name = pluginDisplayName(plugin, marketplace);
@@ -450,7 +450,7 @@ function PluginCard({
   return (
     <div
       className={`glass-surface cursor-pointer rounded-3xl transition-colors flex items-center gap-3 ${
-        compact ? "h-full px-4 py-4" : "px-4 py-6"
+        compact ? "p-4" : "px-4 py-6"
       }`}
       onClick={onSelect}
       role="button"
@@ -462,7 +462,7 @@ function PluginCard({
     >
       <PluginLogo plugin={plugin} marketplace={marketplace} size="md" />
       <div className="flex-1 min-w-0">
-        <div className={`mb-1 flex items-center gap-x-2 gap-y-1 ${compact ? "" : "flex-wrap"}`}>
+        <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1">
           <Text as="span" weight="medium" className="truncate">
             {name}
           </Text>
@@ -1256,7 +1256,7 @@ function ProviderPluginCatalog({
     return result;
   }, [allPlugins, search, categoryFilter]);
 
-  // Highlight row: curated "Featured" when the marketplace provides it, else
+  // Use curated "Featured" when the marketplace provides it, else
   // fall back to the most-installed plugins ("Popular") — useful for Claude,
   // which has no featured list but does report install counts.
   const featured = useMemo(() => {
@@ -1395,7 +1395,7 @@ function ProviderPluginCatalog({
 
   // List view
   return (
-    <div className="mb-12">
+    <div className="@container mb-12">
       <InstalledPluginShelf
         plugins={installedPlugins}
         isLoading={isLoading}
@@ -1451,27 +1451,26 @@ function ProviderPluginCatalog({
         </div>
       </div>
 
-      {/* Featured / Popular — horizontal rail in curated order */}
+      {/* Featured / Popular in curated order */}
       {highlight.length > 0 && !categoryFilter && (
         <section className="my-12" aria-label={highlightLabel}>
           <Body weight="medium" className="mb-3">
             {highlightLabel}
           </Body>
-          <HorizontalFadeScroller arrows contentClassName="grid grid-rows-2 grid-flow-col gap-3 w-max">
+          <div className="grid grid-cols-1 gap-3 @xl:grid-cols-2 @4xl:grid-cols-3 @6xl:grid-cols-4">
             {highlight.map((p) => (
-              <div key={p.id} className="w-72 snap-start">
-                <PluginCard
-                  compact
-                  plugin={p}
-                  marketplace={claudeMarketplaces?.get(p.id)?.name}
-                  onSelect={() => onSelectPlugin(p.id)}
-                  onInstall={() => handleInstall(p.id)}
-                  onUninstall={() => handleUninstall(p.id)}
-                  isInstalling={Boolean(mutations.pending(p.id))}
-                />
-              </div>
+              <PluginCard
+                key={p.id}
+                compact
+                plugin={p}
+                marketplace={claudeMarketplaces?.get(p.id)?.name}
+                onSelect={() => onSelectPlugin(p.id)}
+                onInstall={() => handleInstall(p.id)}
+                onUninstall={() => handleUninstall(p.id)}
+                isInstalling={Boolean(mutations.pending(p.id))}
+              />
             ))}
-          </HorizontalFadeScroller>
+          </div>
         </section>
       )}
 
@@ -1482,7 +1481,7 @@ function ProviderPluginCatalog({
             <Body weight="medium" className="mb-3">
               {formatCategory(category)}
             </Body>
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-8">
+            <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @2xl:gap-8 @5xl:grid-cols-3">
               {plugins.map((p) => (
                 <PluginCard
                   key={p.id}

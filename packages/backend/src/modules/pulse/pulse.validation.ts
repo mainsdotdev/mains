@@ -11,7 +11,8 @@ import {
 
 function validEffort(providerId: string, level: unknown): boolean {
   return typeof level === "string" &&
-    (providerId === PROVIDER_IDS.codex || level === "" || isEffortLevel(level));
+    (providerId === PROVIDER_IDS.codex || providerId === PROVIDER_IDS.antigravity ||
+      level === "" || isEffortLevel(level));
 }
 
 export function validateRecurrence(input: UpdatePulseInput): string | null {

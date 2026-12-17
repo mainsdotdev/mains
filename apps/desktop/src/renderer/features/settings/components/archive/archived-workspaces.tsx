@@ -25,6 +25,7 @@ import {
 import { extractErrorMessage } from "@/lib/extract-error-message";
 import { formatAbsoluteDate } from "@/lib/format-date";
 import { ProjectIcon } from "@/components/layout/sidebar/project-icon";
+import DeleteConfirmationModal from "@/components/layout/sidebar/delete-confirmation-modal";
 import { getProviderVariantById } from "@/lib/provider-variants";
 import { getTransport } from "@/lib/transport";
 import { AssistantAvatar } from "@/features/assistants/components/assistant-avatar";
@@ -353,6 +354,8 @@ function ArchivedRunsPanel({ runs }: { runs: ArchivedRun[] }) {
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
   const [pendingDelete, setPendingDelete] = useState<ArchivedRun | null>(null);
+  const [pendingGroupDelete, setPendingGroupDelete] = useState<{ group: RunGroup; noun: string } | null>(null);
+  const [isDeletingGroup, setIsDeletingGroup] = useState(false);
   const [unarchiveRun, { isLoading: isRestoring, originalArgs: restoringRunId }] = useUnarchiveRunMutation();
   const [deleteRun, { isLoading: isDeleting }] = useDeleteRunMutation();
   const mounted = useRef(false);
@@ -391,6 +394,38 @@ function ArchivedRunsPanel({ runs }: { runs: ArchivedRun[] }) {
       setPendingDelete(null);
     } catch (err: any) {
       toast.error(extractErrorMessage(err, "Failed to delete run"));
+    }
+  };
+
+  // One run at a time through the same delete path as a single row, so each
+  // run's provider-side cleanup (Codex threads) runs exactly as it would alone.
+  const handleDeleteGroup = async () => {
+    if (!pendingGroupDelete) return;
+    const { group, noun } = pendingGroupDelete;
+    const total = group.runs.length;
+    const transport = getTransport();
+    const isCurrent = () => mounted.current && getTransport() === transport;
+    let deleted = 0;
+    setIsDeletingGroup(true);
+    try {
+      for (const run of group.runs) {
+        if (!isCurrent()) return;
+        await deleteRun(run.id).unwrap();
+        deleted += 1;
+      }
+      if (isCurrent()) toast.success(`${total} ${noun}s deleted from ${group.title}`);
+    } catch (err) {
+      if (isCurrent()) {
+        const message = extractErrorMessage(err, `Failed to delete ${noun}`);
+        toast.error(deleted > 0 ? `Deleted ${deleted} of ${total} ${noun}s. ${message}` : message);
+      }
+    } finally {
+      // Close even after a failure: the group the dialog captured is stale once
+      // any of its runs is gone, and the refreshed list offers a fresh retry.
+      if (mounted.current) {
+        setIsDeletingGroup(false);
+        setPendingGroupDelete(null);
+      }
     }
   };
 
@@ -446,10 +481,23 @@ function ArchivedRunsPanel({ runs }: { runs: ArchivedRun[] }) {
                     </span>
                   )}
                   <Body className="truncate">{group.title}</Body>
-                  <Caption className="ml-auto shrink-0 opacity-70">
-                    {group.runs.length} {section.noun}
-                    {group.runs.length === 1 ? "" : "s"}
-                  </Caption>
+                  <div className="ml-auto flex shrink-0 items-center gap-3">
+                    {group.runs.length > 1 && (
+                      <Button
+                        variant="ghost"
+                        onClick={() => setPendingGroupDelete({ group, noun: section.noun })}
+                        aria-label={`Delete all ${section.noun}s in ${group.title}`}
+                        className="min-h-6 gap-1.5 rounded-lg px-2 text-xs font-normal text-primary-700 dark:text-primary-300"
+                      >
+                        <Trash className="size-3.5" />
+                        Delete all
+                      </Button>
+                    )}
+                    <Caption className="opacity-70">
+                      {group.runs.length} {section.noun}
+                      {group.runs.length === 1 ? "" : "s"}
+                    </Caption>
+                  </div>
                   {group.workspaceArchived && (
                     <StatusBadge tone="neutral" icon={Archive}>Workspace archived</StatusBadge>
                   )}
@@ -491,6 +539,17 @@ function ArchivedRunsPanel({ runs }: { runs: ArchivedRun[] }) {
         isPrimaryLoading={isDeleting}
         onPrimary={handleDelete}
         onSecondary={() => setPendingDelete(null)}
+      />
+
+      <DeleteConfirmationModal
+        isOpen={!!pendingGroupDelete}
+        isDeleting={isDeletingGroup}
+        title={`Delete all ${pendingGroupDelete?.noun ?? "run"}s?`}
+        description={pendingGroupDelete
+          ? `${pendingGroupDelete.group.runs.length} archived ${pendingGroupDelete.noun}s in ${pendingGroupDelete.group.title} will be permanently deleted along with their stored history. For Codex runs, the Codex threads and their spawned descendant threads are deleted too. This cannot be undone.`
+          : undefined}
+        onConfirm={handleDeleteGroup}
+        onCancel={() => { if (!isDeletingGroup) setPendingGroupDelete(null); }}
       />
     </>
   );

@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { CHANNELS } from "@mains/contracts/channels";
+import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { ok } from "@mains/contracts/service-response";
 import { resetTransport, setTransport } from "@/lib/transport";
 import type { Pulse } from "@/lib/redux/api/pulseApi";
@@ -17,14 +18,22 @@ vi.mock("@/lib/redux/api/pulseApi", () => ({
   useGetRoutineScheduleSupportQuery: () => ({ currentData: { pulseCalendar: mocks.calendar } }),
 }));
 vi.mock("@/lib/redux/api/accountApi", () => ({ useGetAccountQuery: () => ({ data: { id: "account" } }) }));
+vi.mock("@/lib/redux/api/providersApi", () => ({
+  useGetEnabledProvidersQuery: () => ({ data: [
+    { id: PROVIDER_IDS.codex, displayName: "Codex" },
+    { id: PROVIDER_IDS.antigravity, displayName: "Antigravity" },
+  ] }),
+  useGetProviderModelsQuery: (id: string) => ({
+    currentData: id === PROVIDER_IDS.antigravity
+      ? [{ id: "hydrogen", displayName: "Hydrogen", supportedEffortLevels: ["high"] }]
+      : id === PROVIDER_IDS.codex ? [{ id: "codex-model", displayName: "Codex model" }] : [],
+  }),
+}));
 vi.mock("@/features/workspace/hooks/use-jump-to-run", () => ({ useJumpToRun: () => vi.fn() }));
 vi.mock("./pulse-pickers", async (importOriginal) => ({
   ...await importOriginal<typeof import("./pulse-pickers")>(),
   CollectionPicker: () => <button>Select collection</button>,
   WorkspacePicker: ({ onChange }: { onChange(id: string): void }) => <button onClick={() => onChange("workspace")}>Select workspace</button>,
-  ProviderPicker: ({ onChange }: { onChange(id: string): void }) => <button onClick={() => onChange("codex")}>Select Codex</button>,
-  ModelPicker: ({ onChange }: { onChange(id: string): void }) => <button onClick={() => onChange("codex-model")}>Select model</button>,
-  PulseEffortPicker: () => null,
   SchedulePicker: () => <button>Choose schedule</button>,
 }));
 
@@ -38,6 +47,13 @@ afterEach(() => {
   if (originalScroll) HTMLElement.prototype.scrollIntoView = originalScroll;
   else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
 });
+
+async function selectProviderModel(user: ReturnType<typeof userEvent.setup>, provider: string, model: string) {
+  await user.click(screen.getByRole("button", { name: "Provider" }));
+  await user.click(screen.getByRole("menuitemradio", { name: provider }));
+  await user.click(screen.getByRole("button", { name: "Model" }));
+  await user.click(screen.getByRole("menuitemradio", { name: model }));
+}
 
 function savedPulse(overrides: Partial<Pulse> = {}): Pulse {
   return {
@@ -71,8 +87,7 @@ it("shows Pulse webhook credentials in the creation wizard before it closes", as
   expect(headerIcon()?.getAttribute("stroke")).toBe("currentColor");
   await user.type(screen.getByLabelText("Automation title"), "New bug report");
   await user.type(screen.getByLabelText("Automation prompt"), "Summarize the incident");
-  await user.click(screen.getByRole("button", { name: "Select Codex" }));
-  await user.click(screen.getByRole("button", { name: "Select model" }));
+  await selectProviderModel(user, "Codex", "Codex model");
   await user.click(screen.getByRole("button", { name: "Add webhook" }));
 
   expect(await screen.findByLabelText("Webhook URL")).toHaveProperty("value", webhook.url);
@@ -84,7 +99,7 @@ it("shows Pulse webhook credentials in the creation wizard before it closes", as
   expect(onClose).toHaveBeenCalledOnce();
 });
 
-it("creates a Code Pulse in the selected workspace when the page supplies Code mode", async () => {
+it("creates a Code Pulse with the selected Antigravity model, effort and workspace", async () => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   mocks.create.mockReturnValue({ unwrap: async () => ({ id: "new-pulse" }) });
@@ -95,13 +110,25 @@ it("creates a Code Pulse in the selected workspace when the page supplies Code m
   await user.type(screen.getByLabelText("Automation title"), "Release check");
   await user.type(screen.getByLabelText("Automation prompt"), "Summarize changes");
   await user.click(screen.getByRole("button", { name: "Select workspace" }));
-  await user.click(screen.getByRole("button", { name: "Select Codex" }));
-  await user.click(screen.getByRole("button", { name: "Select model" }));
+  await selectProviderModel(user, "Antigravity", "Hydrogen");
+  await user.click(screen.getByRole("button", { name: "Off" }));
+  await user.click(screen.getByRole("menuitemradio", { name: "High" }));
   await user.click(screen.getByRole("button", { name: "Create" }));
 
   expect(mocks.create).toHaveBeenCalledWith({ accountId: "account", input: expect.objectContaining({
     mode: "developer", workspaceId: "workspace", collectionId: null,
+    providerId: PROVIDER_IDS.antigravity, model: "hydrogen", thinkingMode: true, effortLevel: "high",
   }) });
+});
+
+it.each(["work", "chat"] as const)("excludes Antigravity from %s Pulses", async (mode) => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  const user = userEvent.setup();
+  render(<PulseModal isOpen mode={mode} onClose={vi.fn()} />);
+  await user.click(screen.getByRole("button", { name: "Provider" }));
+  expect(screen.getByRole("menuitemradio", { name: "Codex" })).toBeTruthy();
+  expect(screen.queryByRole("menuitemradio", { name: "Antigravity" })).toBeNull();
 });
 
 it("requires an explicit replacement before saving a retired Copilot schedule", () => {
@@ -128,8 +155,7 @@ it("saves a calendar schedule with the selected start date, interval, weekdays a
   render(<PulseModal isOpen mode="work" onClose={vi.fn()} />);
   await user.type(screen.getByLabelText("Automation title"), "Release check");
   await user.type(screen.getByLabelText("Automation prompt"), "Summarize changes");
-  await user.click(screen.getByRole("button", { name: "Select Codex" }));
-  await user.click(screen.getByRole("button", { name: "Select model" }));
+  await selectProviderModel(user, "Codex", "Codex model");
 
   const startDate = screen.getByRole("combobox", { name: "Start date" });
   await user.click(startDate);
@@ -217,8 +243,7 @@ it("uses a Monday–Friday weekly schedule for weekday templates without offerin
   await user.keyboard("{Escape}");
   await user.click(screen.getByRole("button", { name: "Time" }));
   await user.click(await screen.findByRole("option", { name: "9:30 AM" }));
-  await user.click(screen.getByRole("button", { name: "Select Codex" }));
-  await user.click(screen.getByRole("button", { name: "Select model" }));
+  await selectProviderModel(user, "Codex", "Codex model");
   await user.click(screen.getByRole("button", { name: "Create" }));
 
   expect(mocks.create).toHaveBeenCalledWith({ accountId: "account", input: expect.objectContaining({

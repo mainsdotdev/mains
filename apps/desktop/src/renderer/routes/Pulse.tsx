@@ -98,7 +98,7 @@ export default function PulsePage() {
   };
 
   return (
-    <PageShell bottomPadded>
+    <PageShell bottomPadded className="max-w-360 px-6 pt-8 md:px-12 md:pt-10 xl:px-16">
       <header className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">

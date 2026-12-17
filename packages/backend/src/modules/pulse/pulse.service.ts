@@ -53,6 +53,11 @@ function buildConfigSnapshot(
       snapshot.agent = "build";
       if (pulse.effortLevel) snapshot.effortLevel = pulse.effortLevel;
       break;
+    case PROVIDER_IDS.antigravity:
+      // Keep the provider's permission mode, but pin the Pulse's own effort setting.
+      snapshot.thinkingMode = pulse.thinkingMode;
+      snapshot.effortLevel = pulse.effortLevel ?? "";
+      break;
   }
 
   return snapshot;
@@ -283,9 +288,9 @@ export const pulseService = {
     if (merged.isActive || input.providerId !== undefined) assertPulseProvider(merged.providerId);
     const validationError = validateUpdate(merged);
     if (validationError) throw new Error(validationError);
-    if (existing.assistantId) {
-      const routineError = validateCreate(merged);
-      if (routineError) throw new Error(routineError);
+    if (existing.assistantId || merged.providerId !== existing.providerId) {
+      const targetError = validateCreate(merged);
+      if (targetError) throw new Error(targetError);
     }
 
     // Recompute nextRunAt if any scheduling field changed

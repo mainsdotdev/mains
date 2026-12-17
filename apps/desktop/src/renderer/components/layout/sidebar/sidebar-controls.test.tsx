@@ -39,7 +39,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 function Shell() {
-  return <MemoryRouter><SidebarControls isOpen showToggle showHistory onClick={() => {}} />
+  return <MemoryRouter><SidebarControls isOpen canToggle showHistory onClick={() => {}} />
     <MainContent sidebarCollapsed marginLeft="4rem" marginRight="0"><div>Content</div></MainContent></MemoryRouter>;
 }
 function expectPosition(trafficLightsVisible: boolean) {
@@ -106,7 +106,7 @@ describe("app history", () => {
   it("skips duplicate routes and starts fresh when the backend changes", async () => {
     const content = () => <MemoryRouter initialEntries={["/outside", "/code"]}>
       <AppNavigationProvider>
-        <SidebarControls isOpen showToggle showHistory onClick={() => {}} />
+        <SidebarControls isOpen canToggle showHistory onClick={() => {}} />
         <Link to="/atlas">Atlas</Link>
         <Link to="/atlas">Atlas again</Link>
       </AppNavigationProvider>
@@ -130,7 +130,7 @@ describe("app history", () => {
     function Routes() {
       const { pathname, search } = useLocation();
       return <>
-        <SidebarControls isOpen showToggle={pathname !== "/settings"} showHistory onClick={() => {}} />
+        <SidebarControls isOpen canToggle={pathname !== "/settings"} showHistory onClick={() => {}} />
         <Link to="/atlas?view=pages">Atlas</Link>
         <Link to="/atlas?view=docs" replace>Documents</Link>
         <Link to="/settings?section=appearance">Settings</Link>
@@ -146,8 +146,10 @@ describe("app history", () => {
     fireEvent.click(screen.getByText("Atlas"));
     fireEvent.click(screen.getByText("Documents"));
     fireEvent.click(screen.getByText("Settings"));
+    expect(screen.getByRole("button", { name: "Close sidebar" })).toHaveProperty("disabled", true);
     expect(forward.disabled).toBe(true);
     fireEvent.click(back);
+    expect(screen.getByRole("button", { name: "Close sidebar" })).toHaveProperty("disabled", false);
     expect(screen.getByRole("status").textContent).toBe("/atlas?view=docs");
     fireEvent.click(back);
     expect(screen.getByRole("status").textContent).toBe("/code/a");

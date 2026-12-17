@@ -1,5 +1,6 @@
 vi.mock("../bridge", () => ({ assertOwnedRecord: vi.fn() }));
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 
 vi.mock("./pulse.repo", () => ({
   pulseRepo: {
@@ -81,6 +82,31 @@ describe("pulseService.executePulse — space resolution by the pulse's mode", (
     expect(payload.mode).toBe("developer");
     expect(payload.workspaceId).toBe("ws-1");
     expect(payload.collectionId).toBeUndefined();
+  });
+
+  it.each(["high", "NativeEffort", null])("runs an Antigravity Code pulse with saved effort %j", async (effortLevel) => {
+    const providerId = PROVIDER_IDS.antigravity;
+    const input = {
+      ...makePulse(), mode: "developer" as const, frequency: "daily" as const,
+      providerId, model: "hydrogen", thinkingMode: !!effortLevel, effortLevel,
+    };
+    vi.mocked(pulseRepo.create).mockReturnValue(input as never);
+    const saved = pulseService.create("default", input);
+    vi.mocked(pulseRepo.findById).mockReturnValue(saved);
+    vi.mocked(spaceService.getAll).mockResolvedValue([space("sp-agy", providerId, "developer")] as never);
+    await pulseService.executePulse(saved.id);
+
+    expect(vi.mocked(runsService.executeRun).mock.calls[0][0]).toMatchObject({
+      providerId, model: "hydrogen", mode: "developer", spaceId: "sp-agy", workspaceId: "ws-1",
+      configSnapshot: { thinkingMode: !!effortLevel, effortLevel: effortLevel ?? "" },
+    });
+  });
+
+  it.each(["work", "chat"])("rejects switching a %s pulse to Antigravity", (mode) => {
+    vi.mocked(pulseRepo.findById).mockReturnValue(makePulse({ mode, workspaceId: null }) as never);
+    expect(() => pulseService.update("pulse-1", { providerId: PROVIDER_IDS.antigravity }))
+      .toThrow("antigravity pulses support developer");
+    expect(pulseRepo.update).not.toHaveBeenCalled();
   });
 
   it.each(["ultra", "FutureEffort"])("updates and executes a Codex pulse with effort %j", async (effortLevel) => {

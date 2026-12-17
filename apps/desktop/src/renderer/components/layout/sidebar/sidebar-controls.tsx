@@ -9,7 +9,7 @@ import { keyboardShortcutLabel } from "../../../../shared/keyboard-shortcuts";
 
 interface SidebarControlsProps {
   isOpen: boolean;
-  showToggle: boolean;
+  canToggle: boolean;
   showHistory: boolean;
   browserExpanded?: boolean;
   onClick: () => void;
@@ -17,7 +17,7 @@ interface SidebarControlsProps {
 
 export function SidebarControls({
   isOpen,
-  showToggle,
+  canToggle,
   showHistory,
   browserExpanded,
   onClick,
@@ -41,22 +41,17 @@ export function SidebarControls({
         left: sidebarToggleLeft,
       }}
     >
-      {/* Keep Back and Forward stationary on pages without a collapsible sidebar. */}
-      <div inert={!showToggle} aria-hidden={!showToggle} className={showToggle ? "pointer-events-auto [-webkit-app-region:no-drag]" : "invisible"}>
-        <Button
-          variant="icon"
-          tooltip={tooltip}
-          tooltipPosition="bottom"
-          onClick={onClick}
-          aria-label={isOpen ? "Close sidebar" : "Open sidebar"}
-        >
-          {isOpen ? (
-            <SidebarOpen className="size-4" />
-          ) : (
-            <SidebarClose className="size-4" />
-          )}
-        </Button>
-      </div>
+      <Button
+        variant="icon"
+        disabled={!canToggle}
+        className={canToggle ? "pointer-events-auto [-webkit-app-region:no-drag]" : undefined}
+        tooltip={canToggle ? tooltip : undefined}
+        tooltipPosition="bottom"
+        onClick={onClick}
+        aria-label={isOpen ? "Close sidebar" : "Open sidebar"}
+      >
+        {isOpen ? <SidebarOpen className="size-4" /> : <SidebarClose className="size-4" />}
+      </Button>
       {showHistory && (
         <nav aria-label="App history" className="pointer-events-auto flex items-center gap-0.5 [-webkit-app-region:no-drag]">
           <Button variant="icon" aria-label="Go back" tooltip="Go back" tooltipPosition="bottom"

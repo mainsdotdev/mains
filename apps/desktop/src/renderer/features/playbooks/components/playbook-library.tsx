@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { isPlaybookTask, type PlaybookSummary } from "@mains/contracts/playbooks";
 import { PageShell } from "@/components/layout/page-shell";
-import { Alert, Button, Heading3, HorizontalFadeScroller, Input, LibraryLayoutToggle, Modal, ModalHeader, Muted } from "@/components/ui";
+import { Alert, Body, Button, Caption, Heading3, HorizontalFadeScroller, Input, LibraryLayoutToggle, Modal, ModalHeader, Muted } from "@/components/ui";
 import { Calendar, Chart, Chat, Clipboard, Condition, Document, DocumentSparkle, Fork, Github, Plan, Plus, Search, Sun, Webhook } from "@/components/ui/icons";
 import { Rocket, Telescope } from "@/components/ui/icons/space";
 import { useGetPlaybooksQuery } from "@/lib/redux/api/playbooksApi";
@@ -55,7 +55,7 @@ function TemplateCard({ template, busy, loading, onStart }: {
       disabled={busy}
       isLoading={loading}
       onClick={() => template.pickFiles ? input.current?.click() : onStart()}
-      className="flex flex-col items-start gap-1 rounded-3xl bg-(--glass-fill-surface) p-4 text-left enabled:hover:bg-primary-200/70 dark:enabled:hover:bg-primary/10"
+      className="flex min-h-36 flex-col items-start gap-1.5 rounded-3xl bg-(--glass-fill-surface) p-5 text-left enabled:hover:bg-primary-200/70 dark:enabled:hover:bg-primary/10"
     >
       <span className="mb-1.5 flex w-full items-center justify-between gap-2">
         <Icon aria-hidden className={`size-5 shrink-0 ${color}`} />
@@ -118,7 +118,7 @@ export function PlaybookLibrary({ tabEdits }: { tabEdits: TabEdits }) {
   const query = search.trim().toLowerCase();
   const visible = books?.filter(book => book.title.toLowerCase().includes(query))
     .sort((a, b) => Number(needsPlaybookReview(b)) - Number(needsPlaybookReview(a)));
-  return <PageShell bottomPadded className="max-w-none px-4 text-primary-900 md:px-6 md:pt-6 dark:text-primary-100">
+  return <PageShell bottomPadded className="max-w-360 px-6 pt-8 text-primary-900 md:px-12 md:pt-10 xl:px-16 dark:text-primary-100">
     <header className="mb-9">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Heading3 className="font-sf-expanded">Playbooks</Heading3>
@@ -131,7 +131,7 @@ export function PlaybookLibrary({ tabEdits }: { tabEdits: TabEdits }) {
     <section aria-label="Playbook templates">
       <h2 className="mb-4 text-sm font-medium">Start with a template</h2>
       <HorizontalFadeScroller arrows className="scroll-px-12 overscroll-x-contain pb-2"
-        contentClassName="grid grid-flow-col auto-cols-[minmax(16rem,1fr)] grid-rows-1 gap-3">
+        contentClassName="grid grid-flow-col auto-cols-[minmax(min(100%,18rem),1fr)] grid-rows-1 gap-3">
         {templates.map(template => <TemplateCard key={template.title} template={template} busy={!!busy}
           loading={busy === template} onStart={files => void start(template, files)} />)}
       </HorizontalFadeScroller>
@@ -151,11 +151,11 @@ export function PlaybookLibrary({ tabEdits }: { tabEdits: TabEdits }) {
       {isError ? <div role="alert" className="flex items-center gap-3 text-s text-danger">
         Could not load your playbooks. <Button variant="ghost" onClick={() => void refetch()}>Try again</Button>
       </div> : !books ? <Muted role="status">Loading playbooks…</Muted>
-        : !books.length ? <Button disabled={!!busy} className="flex w-full items-center gap-3 rounded-2xl border border-dashed border-primary-300 p-4 text-left hover:bg-primary-50 dark:border-primary-700 dark:hover:bg-primary/5"
+        : !books.length ? <Button disabled={!!busy}
+          className="block w-full rounded-3xl border border-dashed border-primary-300/70 p-5 text-left hover:bg-primary-50 dark:border-primary-800 dark:hover:bg-primary/5"
           onClick={() => void start()}>
-          <span className="grid size-9 place-items-center rounded-xl bg-primary-100 dark:bg-primary/5"><Plus className="size-4" /></span>
-          <span className="flex flex-col gap-1"><span className="text-s font-medium">Start from scratch</span>
-            <span className="text-xs text-primary-500">Build your own playbook on a blank canvas.</span></span>
+          <Body as="span" className="block">Start from scratch</Body>
+          <Caption as="span" tone="subtle" className="mt-1 block">Build your own playbook on a blank canvas.</Caption>
         </Button> : !visible?.length ? <Muted>No matching playbooks</Muted> :
           <ul className={grid ? "grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-4" : undefined}>
             {visible.map(book => <PlaybookLibraryItem key={book.id} book={book} grid={grid} busy={!!busy}

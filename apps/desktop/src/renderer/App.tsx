@@ -24,7 +24,6 @@ import {
   isWorkspaceRoute,
   isAtlasRoute,
   isAssistantsRoute,
-  isTasksRoute,
   NAV_RAIL_WIDTH,
 } from "./lib/layout";
 import { useBrowserPanel, BrowserPanelProvider } from "./hooks/use-browser-panel";
@@ -149,7 +148,6 @@ function AppContent() {
   const assistantParams = assistantsRoute ? new URLSearchParams(location.search) : null;
   const assistantDetailsRequested = !!assistantParams?.get("assistant") && !!assistantParams.get("tab") && assistantParams.get("new") !== "1";
   const atlasRoute = isAtlasRoute(location.pathname);
-  const tasksRoute = isTasksRoute(location.pathname);
   useRealtimeVoiceLifecycle();
   const hideRightPanel = shouldHideRightPanel(location.pathname);
   const hideWorkspacePanels = shouldHideWorkspacePanels(location.pathname);
@@ -199,7 +197,7 @@ function AppContent() {
     () => !onboardingCompleted && !isWeb && !("startViewTransition" in document),
   );
   const isMobile = useIsMobile();
-  const showSidebarToggle = isMobile || workspaceRoute || atlasRoute || assistantsRoute || tasksRoute;
+  const canToggleSidebar = isMobile || (sidebarPanelRoute && !settingsRoute);
   const browserTabsInHeader = false;
 
   // Atlas and Chat/Work hide workspace tools without changing the persisted
@@ -265,7 +263,7 @@ function AppContent() {
   // so viewport-fixed overlays (the Toaster) can center over the content
   // instead of the window. Onboarding renders without the shell,
   // so the edges collapse to zero there.
-  const sidebarVisible = sidebarPanelRoute && (settingsRoute || !sidebarCollapsed);
+  const sidebarVisible = isMobile ? !sidebarCollapsed : sidebarPanelRoute && (settingsRoute || !sidebarCollapsed);
   const contentLeft = isMobile
     ? EDGE_GUTTER
     : sidebarVisible
@@ -274,7 +272,7 @@ function AppContent() {
   const contentRight = isMobile ? EDGE_GUTTER : rightLaneWidth;
   useKeyboardShortcut("app.toggleSidebar", () => {
     dispatch(setSidebarCollapsed(!sidebarCollapsed));
-  }, { enabled: showSidebarToggle, allowInEditable: true });
+  }, { enabled: canToggleSidebar, allowInEditable: true });
   useKeyboardShortcut("app.toggleBrowser", browserPanel.toggle, {
     enabled: showBrowserToggle && !hideRightPanel,
     allowInEditable: true,
@@ -379,9 +377,9 @@ function AppContent() {
           (rightPanelVisible || browserPanel.isOpen || docViewer.isOpen || mcpAppPanel?.isOpen)
         ) && (
           <SidebarControls
-            showToggle={showSidebarToggle}
+            canToggle={canToggleSidebar}
             showHistory={!isMobile}
-            isOpen={!sidebarCollapsed}
+            isOpen={sidebarVisible}
             browserExpanded={preview.isExpanded}
             onClick={() => dispatch(setSidebarCollapsed(!sidebarCollapsed))}
           />
@@ -407,7 +405,7 @@ function AppContent() {
           reserveWindowControls={showLayoutControls && rightLaneWidth === EDGE_GUTTER}
           headerHidden={preview.isExpanded}
           browserTabsInHeader={browserTabsInHeader}
-          sidebarCollapsed={isMobile ? sidebarCollapsed : !sidebarVisible}
+          sidebarCollapsed={!sidebarVisible}
         >
           <ErrorBoundary level="route">
             <MainRoutes />

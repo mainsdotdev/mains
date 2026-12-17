@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
+import { providerSupportsMode, type ModeId } from "@mains/contracts/modes";
+import { isProviderId } from "@mains/contracts/provider-ids";
 import { Button, DropdownWrapper, SegmentedTabs, Select, Text } from "@/components/ui";
 import {
   ArrowUp,
@@ -39,22 +41,6 @@ import {
 import type { Pulse, PulseFrequency } from "@/lib/redux/api/pulseApi";
 import { ScheduleDatePicker } from "./schedule-date-picker";
 import type { Workspace } from "@/lib/redux/api/workspaceApi";
-import {
-  PROVIDER_IDS,
-  type ProviderId,
-} from "../../../../shared/provider-ids";
-import {
-  providerSupportsMode,
-  type ModeId,
-} from "../../../../shared/modes";
-
-// Only providers supported by the scheduling form, in picker order.
-const SUPPORTED_PROVIDER_IDS = [
-  PROVIDER_IDS.claude,
-  PROVIDER_IDS.codex,
-  PROVIDER_IDS.cursor,
-  PROVIDER_IDS.opencode,
-] as const satisfies readonly ProviderId[];
 
 function providerLabel(id: string, fallback: string): string {
   return getProviderVariantById(id)?.label ?? fallback;
@@ -304,7 +290,7 @@ export function CollectionPicker({
         ) : (
           <>
             <Project className="size-3.5 shrink-0" />
-            <span className="truncate max-w-50">Standalone</span>
+            <span className="truncate max-w-50">No project</span>
           </>
         )}
       </PickerTrigger>
@@ -317,7 +303,7 @@ export function CollectionPicker({
               close();
             }}
           >
-            Standalone
+            No project
           </PickerOption>
           {active.map((collection) => (
             <PickerOption
@@ -432,15 +418,13 @@ export function ProviderPicker({
 }: {
   value: string;
   /** The pulse's mode — providers that don't drive it are not offered. */
-  mode?: ModeId;
+  mode: ModeId;
   onChange: (id: string) => void;
 }) {
   const { open, ref, toggle, close } = usePickerState();
   const { data: providers = [] } = useGetEnabledProvidersQuery();
   const eligible = providers.filter(
-    (p) =>
-      (SUPPORTED_PROVIDER_IDS as readonly string[]).includes(p.id) &&
-      (!mode || providerSupportsMode(p.id, mode)),
+    (p) => isProviderId(p.id) && providerSupportsMode(p.id, mode),
   );
   const selected = eligible.find((p) => p.id === value);
 
@@ -496,7 +480,7 @@ export function ModelPicker({
   onChange: (id: string, supportedEffortLevels?: string[]) => void;
 }) {
   const { open, ref, toggle, close } = usePickerState();
-  const { data: models = [] } = useGetProviderModelsQuery(providerId, {
+  const { currentData: models = [] } = useGetProviderModelsQuery(providerId, {
     skip: !providerId,
   });
   const variant: ProviderVariant | undefined =
@@ -699,7 +683,7 @@ export function PulseEffortPicker({
   onChange: (next: { thinkingMode: boolean; effortLevel: string }) => void;
 }) {
   const { open, ref, toggle, close } = usePickerState();
-  const { data: models = [] } = useGetProviderModelsQuery(providerId, {
+  const { currentData: models = [] } = useGetProviderModelsQuery(providerId, {
     skip: !providerId,
   });
   const model = models.find((m) => m.id === modelId);

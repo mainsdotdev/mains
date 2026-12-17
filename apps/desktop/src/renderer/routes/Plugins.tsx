@@ -36,7 +36,7 @@ export default function PluginsPage() {
   const loading = !isLoaded || isLoading;
 
   return (
-    <PageShell>
+    <PageShell className="max-w-360 px-6 pt-8 md:px-12 md:pt-10 xl:px-16">
       <div className="mb-6 flex flex-wrap items-center gap-4">
         <Heading3 className="font-sf-expanded">Plugins</Heading3>
         {!loading && providerId && (
