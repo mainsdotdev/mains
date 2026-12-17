@@ -1,5 +1,5 @@
 {
-  "cliVersion": "0.177.1",
+  "cliVersion": "0.178.0",
   "files": [
     {
       "path": "AbsolutePathBuf.ts",
@@ -386,8 +386,28 @@
       "sha256": "06f524009ba3c67c54612c9b878dbf90a0e1176c79b10e51c17feaf1464d50dd"
     },
     {
+      "path": "v2/AutomationDeleteStatus.ts",
+      "sha256": "5ba730b70b3c3d983cd4f9138d0f44afbf83182724736517753743136fb7f451"
+    },
+    {
+      "path": "v2/AutomationKind.ts",
+      "sha256": "3cb9b31aa6d90c313f49e6764fc27eb0e39c6eccc732b647da8114a0c958981d"
+    },
+    {
+      "path": "v2/AutomationSnapshot.ts",
+      "sha256": "e557d3a3f5e847b676505d21ec07ba4df305cb5880ef717f6121cacf1d371361"
+    },
+    {
       "path": "v2/BlockReason.ts",
       "sha256": "a9a39125450da2e5d6fa9d421ee4c0c478bb78ab6c6f0e51c264cb21fb0d1d6c"
+    },
+    {
+      "path": "v2/BrowserHistory.ts",
+      "sha256": "5377cddff5e10ef714fbdf8554eaa7535a5808d4a3855833f6a204ebced432ad"
+    },
+    {
+      "path": "v2/BrowserTab.ts",
+      "sha256": "06563420e13eb6648b54801d285467a4a32b2454c4081df587e543cc4f8b5215"
     },
     {
       "path": "v2/BrowserUseAccessApprovalLifetime.ts",
@@ -406,6 +426,10 @@
       "sha256": "7053f50b05b1f3f2244c9c5a7861fbf29b0de12fc998fa36f5d8cf247674a1f2"
     },
     {
+      "path": "v2/BrowserUseSurface.ts",
+      "sha256": "830c76e7ad9937c7d08564996255f687099c70ebbc9e18ef1227e1bb57a59ec2"
+    },
+    {
       "path": "v2/ByteRange.ts",
       "sha256": "dd61c4b71554053feaecec39f41015a5db3869b28b19b7c9a85ee73f3502a4e4"
     },
@@ -419,7 +443,7 @@
     },
     {
       "path": "v2/CodexErrorInfo.ts",
-      "sha256": "ff676d8c357ceb702a81736db29824bf6571d2f0a700d8dd8ee071308a4b39bb"
+      "sha256": "55ea63ca4806f0d4544bb75b8957367700af716278df56b57674d43967d59953"
     },
     {
       "path": "v2/CollabAgentState.ts",
@@ -464,6 +488,10 @@
     {
       "path": "v2/CommandExecutionStatus.ts",
       "sha256": "8e0e8aa0a3f4caeaa32f2ac2aa62d2e9737004f5ab33f5f37e2dfe114d4e3301"
+    },
+    {
+      "path": "v2/ComputerUseApp.ts",
+      "sha256": "4020cffbea44dab9d7bf4c8627edc4b0f6a8f0561848e6720e0878750365cfd4"
     },
     {
       "path": "v2/ComputerUseMacosRequirements.ts",
@@ -519,7 +547,7 @@
     },
     {
       "path": "v2/ConfiguredHookHandler.ts",
-      "sha256": "967c04b9415cf111d1cdae7371effc0cbfcb5684ff2bad1322b2ce02b4666efe"
+      "sha256": "e946b4f7e048e8dd3b459f8f379ec75e1714d350f871c46cb43161164360fb01"
     },
     {
       "path": "v2/ConfiguredHookMatcherGroup.ts",
@@ -552,6 +580,10 @@
     {
       "path": "v2/DaybreakAvailability.ts",
       "sha256": "6c25e249e02e9c02232301c252ee334e482c5da38e1cf13979e69569fbff7260"
+    },
+    {
+      "path": "v2/DeferredImageInput.ts",
+      "sha256": "c3677f33bd47c779a4eb0b74a97020c514413ad6c99a3af6a8e9b29a63a2e60b"
     },
     {
       "path": "v2/DynamicToolCallOutputContentItem.ts",
@@ -1222,6 +1254,26 @@
       "sha256": "9623b5e498a83918d84201cb227c420879ca1b645877f4570141e1cac2038f81"
     },
     {
+      "path": "v2/SiteAutomation.ts",
+      "sha256": "56c2c125e22d4bbab7c861081ce50da1728217dbac09b9f65ba69e81f2f0c38d"
+    },
+    {
+      "path": "v2/SiteMcpConnection.ts",
+      "sha256": "c56f21625ed2ab9cf719a9a3e9e9571ac63707bdd84bcbfaa5b858ee3183f570"
+    },
+    {
+      "path": "v2/SitePublication.ts",
+      "sha256": "6731e15a8b90153e6e5e3151712c7dc26e644d81b9c59e54f4e8d49a6209b560"
+    },
+    {
+      "path": "v2/SiteReceipt.ts",
+      "sha256": "d3eaf0bb4a34022bd6da12bbc927929d0ee20ebc65638a6ae969cb00c1daae42"
+    },
+    {
+      "path": "v2/SiteScheduleSuggestion.ts",
+      "sha256": "6695af545ec367151363ba368dc3f6f98ea119dda528e2cf3861f8a40fcfd3f6"
+    },
+    {
       "path": "v2/SkillDependencies.ts",
       "sha256": "777800a9177c0d26e58cb8d5eda982667719aad36d27a2f0ad8ae2771edcb7a7"
     },
@@ -1366,8 +1418,24 @@
       "sha256": "d04b0642316299374bf7075f68d1faee8f503bb568983075f955ce939a4b6add"
     },
     {
+      "path": "v2/ThreadImageRef.ts",
+      "sha256": "7535b6f90ef93dbf90b2c33abb0c41097b4b0563057d21f61b28b8b41cdeb4df"
+    },
+    {
       "path": "v2/ThreadItem.ts",
       "sha256": "c9f5a0230b945c0e3507bc2e8d62dc3d4780fcfdcb079cad5adb10df4e575997"
+    },
+    {
+      "path": "v2/ThreadListInput.ts",
+      "sha256": "4ba0f5d99e78817e50078a9592c288b8dedc1851ea2560523da333f94daa851a"
+    },
+    {
+      "path": "v2/ThreadListItem.ts",
+      "sha256": "9663600824b82700285826d6d91b49a78b0fedd30536c1c1f2ebd4835af3c1e7"
+    },
+    {
+      "path": "v2/ThreadListTurn.ts",
+      "sha256": "3b18d97d2176f9672e012ff4a4846c5f904658b8362d512daa2df1e6c2796197"
     },
     {
       "path": "v2/ThreadMetadataEntry.ts",
@@ -1527,7 +1595,7 @@
     },
     {
       "path": "v2/ThreadResumeResponse.ts",
-      "sha256": "080196e4c158212de187a0d3331de28bf8a62df17d90663cf5d1fc2665dd8177"
+      "sha256": "016a34573ed40f885a52c1b1cb98a0edc9f5f8d5bd855178b699cba3812536bf"
     },
     {
       "path": "v2/ThreadSampleParams.ts",
@@ -1566,8 +1634,32 @@
       "sha256": "374f9ea8a23a06808bda3435d0854aa92303547bc87a92046b6af22b6e962352"
     },
     {
+      "path": "v2/ThreadTurnAgentActivity.ts",
+      "sha256": "98625c40c101d81695a513454e3ce5e0d6a22c13553a1b7974032c723fff97c9"
+    },
+    {
+      "path": "v2/ThreadTurnMetadataAgent.ts",
+      "sha256": "f2ab7d31d9367c457b023b6bd50cb1a11db2ea2a492eba75e199e80e3951dfae"
+    },
+    {
       "path": "v2/ThreadTurnMetadataAttachment.ts",
       "sha256": "6db9459efce05d128be3f7594a439e73fb82186b165372876ac4b407605bfac7"
+    },
+    {
+      "path": "v2/ThreadTurnMetadataExternalResource.ts",
+      "sha256": "76f0adb12a33e9df4c5d9478a81643da71145c722e531f0f596497170a5d980c"
+    },
+    {
+      "path": "v2/ThreadTurnMetadataFileEdit.ts",
+      "sha256": "57a20381a95bc1ec72e1b08f97d57e21c3c5076f6b1850d22f38043a0d0d98aa"
+    },
+    {
+      "path": "v2/ThreadTurnMetadataGeneratedImage.ts",
+      "sha256": "681f95bfb4133900cde2249291868193dbf6632d28e1a6e33ac6faf4c233880b"
+    },
+    {
+      "path": "v2/ThreadTurnMetadataMcpToolCall.ts",
+      "sha256": "a4d25b2acde1a110c41df022cce07d7b862c91cd3a4a11ad7d3ce8152db860b3"
     },
     {
       "path": "v2/ThreadTurnMetadataPage.ts",
@@ -1575,7 +1667,11 @@
     },
     {
       "path": "v2/ThreadTurnMetadataRecord.ts",
-      "sha256": "dde3c2bb96f05d92963ea90c459941a6bd542e81453b85d33f00ba905d8cdca1"
+      "sha256": "ecec270d42a86a2ca8cf2b7ba79733a45a29e4232abeb54742f125672626b2de"
+    },
+    {
+      "path": "v2/ThreadTurnMetadataResourceActivity.ts",
+      "sha256": "07df1a3cc9839bb5514c14d6ef55d72513d7cccda41ce27ade1082910123ea63"
     },
     {
       "path": "v2/ThreadTurnMetadataSteer.ts",
@@ -1586,20 +1682,28 @@
       "sha256": "9302e60d3020e221df0411a7d8a51fa7f7bf5aa782cd7fd61337670161668005"
     },
     {
+      "path": "v2/ThreadTurnProviderCredit.ts",
+      "sha256": "95d0f840e706e5381921e13bcc15d0be8c654bd947e3a096ac58f98326a0a5db"
+    },
+    {
+      "path": "v2/ThreadTurnProviderIcon.ts",
+      "sha256": "cffd5495ded1079f736bcf35b5ca40d7bbdf1f33846d55f8bbd546cd15e29d65"
+    },
+    {
       "path": "v2/ThreadTurnSearchLink.ts",
       "sha256": "290f260efa485bd9c4e387591fcc0a5378431b24e7f295d74fffaf36792cd6e1"
     },
     {
+      "path": "v2/ThreadTurnToolCard.ts",
+      "sha256": "c7c458fd91e695dabcd602847b6d5eeab7a4eb2bb31246b11badd6d498eb91fa"
+    },
+    {
       "path": "v2/ThreadTurnsListParams.ts",
-      "sha256": "9d032ccc77535f30261147a0d36cab7720204b3dc26eaf15a37e7ade03436e79"
+      "sha256": "9a4cfcfd18fb30b5e4614dadcbdc2197c464884db48f3017a38be1a4d22ce678"
     },
     {
       "path": "v2/ThreadTurnsListResponse.ts",
-      "sha256": "236238adaccdd011b679b1bda64c3d0a41b1f1aa8cd0d03c834502eda78cc9d9"
-    },
-    {
-      "path": "v2/ThreadTurnsListTurn.ts",
-      "sha256": "d308523f7795705b3422c5964642db489d01e2cc7680efa1729fca2bec34c4a0"
+      "sha256": "c53173af29c7308049ca345592c562942ebcc884ee7c0e9d98fce173c49bd669"
     },
     {
       "path": "v2/ThreadUnarchiveParams.ts",
@@ -1624,6 +1728,10 @@
     {
       "path": "v2/ThreadUnsubscribeStatus.ts",
       "sha256": "0efe48aff131c9c0270d6ad2c5db92e4660e7e89a27d03c05053648ac349382a"
+    },
+    {
+      "path": "v2/ToolSurface.ts",
+      "sha256": "fe07472f1c4b644de4124dd7d8022bb9e98a2c03f5799e331d0f7497edd13efe"
     },
     {
       "path": "v2/TrustedContacts.ts",
@@ -1655,7 +1763,7 @@
     },
     {
       "path": "v2/TurnStartParams.ts",
-      "sha256": "cdebf7397d8cd936cfb80af9663ed06e05099db4663569f055ffc0fbc302c4fd"
+      "sha256": "0e84d659bb71b31f49f93708e5c24dd7620d35cc60808576923e5050a55799c4"
     },
     {
       "path": "v2/TurnStartResponse.ts",
@@ -1684,6 +1792,14 @@
     {
       "path": "v2/UserInput.ts",
       "sha256": "a07ec6b0d7ff04a6ec92458f0ecb171f7daa54e6e3bde661b5ca94e5e9495b1e"
+    },
+    {
+      "path": "v2/WebMcpCall.ts",
+      "sha256": "82a4f9385d634d2a5c37c2b6fef160e25f21b48df54e1ace475389123925357c"
+    },
+    {
+      "path": "v2/WebMcpCallKind.ts",
+      "sha256": "44c3c8f082c19c4de06c2428557fd0d6e61496faa90c3ce92c3ec66459577633"
     },
     {
       "path": "v2/WebSearchAction.ts",

@@ -10,7 +10,15 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function liveRun(beforeStart?: (coordinator: ReturnType<typeof createCodexRunCoordinator>, notify: (method: string, params: unknown) => void) => void, project?: (event: WorkRunEvent) => Promise<void>) {
+function liveRun(
+  beforeStart?: (coordinator: ReturnType<typeof createCodexRunCoordinator>, notify: (method: string, params: unknown) => void) => void,
+  project?: (event: WorkRunEvent) => Promise<void>,
+  options: {
+    goalStatus?: string;
+    signal?: AbortSignal;
+    beforeExecution?: (notify: (method: string, params: unknown) => void) => void;
+  } = {},
+) {
   const coordinator = createCodexRunCoordinator();
   let notify!: (method: string, params: unknown) => void;
   let serverRequest!: (id: number | string, method: string, params: unknown) => void;
@@ -24,18 +32,91 @@ function liveRun(beforeStart?: (coordinator: ReturnType<typeof createCodexRunCoo
   } as unknown as CodexAppServer;
   coordinator.installDispatcher(server);
   coordinator.registerRun({ runId: "run", threadId: "parent", mainsCtx: { workspaceId: null, rootPath: null, runId: "run" } });
+  options.beforeExecution?.(notify);
   const events: WorkRunEvent[] = [];
   const finished = coordinator.executeTurn(server, {
-    runId: "run", model: "model", timeout: 5000,
+    runId: "run", model: "model", timeout: 5000, goalStatus: options.goalStatus,
     startTurn: async () => {
       beforeStart?.(coordinator, notify);
       notify("turn/started", { threadId: "parent", turn: { id: "turn-parent", status: "inProgress" } });
     },
-  }, async (event) => { events.push(event); await project?.(event); }, new AbortController().signal);
+  }, async (event) => { events.push(event); await project?.(event); }, options.signal ?? new AbortController().signal);
   return { coordinator, server, ack, sendRequest, events, finished,
     serverRequest: (id: number | string, method: string, params: unknown) => serverRequest(id, method, params),
     notify: (method: string, params: unknown) => notify(method, params) };
 }
+
+describe("Codex goal continuation", () => {
+  it("projects consecutive parent turns in order with one outcome and combined usage", async () => {
+    const h = liveRun(undefined, undefined, { goalStatus: "active" });
+    try {
+      h.notify("item/agentMessage/delta", { threadId: "parent", turnId: "turn-parent", itemId: "first", delta: "Progress" });
+      h.notify("turn/completed", { threadId: "parent", turn: { id: "turn-parent", status: "completed", usage: { inputTokens: 5 } } });
+      h.notify("turn/started", { threadId: "parent", turn: { id: "other-turn", rootTurnId: "other-root", status: "inProgress" } });
+      h.notify("item/agentMessage/delta", { threadId: "parent", turnId: "other-turn", itemId: "other", delta: "Unrelated" });
+      h.serverRequest(1, "item/tool/call", { threadId: "parent", turnId: "other-turn" });
+      expect(h.server.respondToRequestError).toHaveBeenCalledWith(1, -32601, expect.any(String));
+      h.notify("thread/goal/updated", {
+        threadId: "parent", turnId: "follow-up",
+        goal: { threadId: "parent", objective: "Finish the work", status: "complete" },
+      });
+      h.notify("turn/started", { threadId: "parent", turn: { id: "follow-up", rootTurnId: "turn-parent", status: "inProgress" } });
+      h.notify("turn/completed", { threadId: "parent", turn: { id: "turn-parent", status: "interrupted" } });
+      h.notify("item/agentMessage/delta", { threadId: "parent", turnId: "follow-up", itemId: "last", delta: "Finished" });
+      h.notify("turn/completed", { threadId: "parent", turn: { id: "follow-up", status: "completed", usage: { inputTokens: 7 } } });
+      await expect(h.finished).resolves.toMatchObject({
+        status: "succeeded", providerTurnId: "follow-up", usage: { inputTokens: 12, numTurns: 2 },
+      });
+      const reports = h.events.flatMap(event =>
+        event.type === "artifact" && event.kind === "report" && !event.ephemeral ? [event.content] : []);
+      expect(reports).toEqual(["Progress", "Finished"]);
+    } finally {
+      await h.coordinator.shutdown();
+    }
+  });
+
+  it("finishes the last completed turn when the goal is paused between turns", async () => {
+    const h = liveRun(undefined, undefined, { goalStatus: "active" });
+    try {
+      h.notify("turn/completed", { threadId: "parent", turn: { id: "turn-parent", status: "completed" } });
+      await Promise.resolve();
+      expect(h.coordinator.hasLiveTurn("run")).toBe(true);
+      h.notify("thread/goal/updated", { threadId: "parent", goal: { threadId: "parent", objective: "Keep working", status: "paused" } });
+      await expect(h.finished).resolves.toMatchObject({ status: "succeeded", providerTurnId: "turn-parent" });
+      expect(h.sendRequest).not.toHaveBeenCalled();
+    } finally {
+      await h.coordinator.shutdown();
+    }
+  });
+
+  it("honors a goal cleared after acquisition and before launching the turn", async () => {
+    const h = liveRun(undefined, undefined, {
+      goalStatus: "active",
+      beforeExecution: notify => notify("thread/goal/cleared", { threadId: "parent" }),
+    });
+    try {
+      h.notify("turn/completed", { threadId: "parent", turn: { id: "turn-parent", status: "completed" } });
+      await expect(h.finished).resolves.toMatchObject({ status: "succeeded", providerTurnId: "turn-parent" });
+    } finally {
+      await h.coordinator.shutdown();
+    }
+  });
+
+  it("stops an owned goal run between turns without modifying the persisted goal", async () => {
+    const controller = new AbortController();
+    const h = liveRun(undefined, undefined, { goalStatus: "active", signal: controller.signal });
+    try {
+      h.notify("turn/completed", { threadId: "parent", turn: { id: "turn-parent", status: "completed" } });
+      await Promise.resolve();
+      controller.abort();
+      await expect(h.finished).resolves.toMatchObject({ status: "canceled" });
+      expect(h.sendRequest.mock.calls.map(([method, params]) => [method, params]))
+        .toEqual([["turn/interrupt", { threadId: "parent", turnId: "" }]]);
+    } finally {
+      await h.coordinator.shutdown();
+    }
+  });
+});
 
 describe("Codex active input delivery", () => {
   it("discards a previous turn's terminal events before projecting or finishing the new turn", async () => {

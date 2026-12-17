@@ -4,6 +4,7 @@ import type {
   AcquiredSession,
   IdleForkRequest,
   CodexAdapterConfig,
+  GoalInfo,
   RunExecutionContext,
   WorkRunContinueRequest,
   WorkRunEvent,
@@ -90,7 +91,7 @@ interface CodexSessionAcquisitionOptions {
     objective: string | undefined,
     rootPath: string | undefined,
     overwrite: boolean,
-  ) => Promise<void>;
+  ) => Promise<GoalInfo | null>;
   logger?: AdapterLogger;
 }
 
@@ -412,14 +413,14 @@ export function createCodexSessionAcquisition(
     runId: string,
     model: string | undefined,
     startTurn: () => Promise<void>,
-    preExecuteEvent?: WorkRunEvent,
+    options: Pick<CodexRunSession, "goalStatus" | "preExecuteEvent">,
   ): CodexRunSession {
     return {
       runId,
       startTurn,
       model,
       timeout: timeout(),
-      ...(preExecuteEvent ? { preExecuteEvent } : {}),
+      ...options,
     };
   }
 
@@ -456,7 +457,7 @@ export function createCodexSessionAcquisition(
       runCoordinator.attachThread(runId, threadId);
     }
 
-    await establishGoal(
+    const goal = await establishGoal(
       server,
       threadId,
       toggles.goalMode,
@@ -493,7 +494,9 @@ export function createCodexSessionAcquisition(
       await server.sendRequest("turn/start", turnStartParams);
     };
     return {
-      session: makeSession(runId, model, startTurn),
+      session: makeSession(runId, model, startTurn, {
+        goalStatus: toggles.planMode || outputSchema ? undefined : goal?.status ?? null,
+      }),
       prompt: request.goal,
       sessionId: threadId,
       model,
@@ -573,20 +576,9 @@ export function createCodexSessionAcquisition(
       !runCoordinator.hasSessionSubAgentState(runId) && findPersistedSubAgents
         ? await findPersistedSubAgents(runId)
         : [];
-    runCoordinator.registerRun({
-      runId,
-      threadId,
-      mode: request.mode,
-      mainsCtx: mainsContext(runId, request.execution),
-      assistantId: typeof request.configSnapshot?.assistantId === "string" ? request.configSnapshot.assistantId : null,
-      subAgents: persistedSubAgents,
-    });
-    const interruptedSubAgents =
-      runCoordinator.getInterruptedSubAgents(runId);
-    const currentThreadId =
-      runCoordinator.getSessionThread(runId) ?? threadId;
+    const currentThreadId = runCoordinator.getSessionThread(runId) ?? threadId;
     const resumeToggles = runTogglesFor(resumeOverrides);
-    await establishGoal(
+    const goal = await establishGoal(
       server,
       currentThreadId,
       resumeToggles.goalMode,
@@ -594,6 +586,16 @@ export function createCodexSessionAcquisition(
       request.execution.cwd,
       false,
     );
+    runCoordinator.registerRun({
+      runId,
+      threadId: currentThreadId,
+      mode: request.mode,
+      mainsCtx: mainsContext(runId, request.execution),
+      assistantId: typeof request.configSnapshot?.assistantId === "string" ? request.configSnapshot.assistantId : null,
+      subAgents: persistedSubAgents,
+    });
+    const interruptedSubAgents =
+      runCoordinator.getInterruptedSubAgents(runId);
 
     const { effort, serviceTier } = turnSettingsFor(resumeOverrides);
     const collaborationMode = buildCollaborationMode(
@@ -633,14 +635,16 @@ export function createCodexSessionAcquisition(
       }
     };
     return {
-      session: makeSession(runId, model, startTurn),
+      session: makeSession(runId, model, startTurn, {
+        goalStatus: resumeToggles.planMode || outputSchema ? undefined : goal?.status ?? null,
+      }),
       prompt: message,
       sessionId: threadId,
       model,
     };
   }
 
-  async function forkThread(request: IdleForkRequest, idle: boolean) {
+  async function forkThread(request: IdleForkRequest) {
     const { runId, sourceRunId } = request;
     let model = await effectiveModel(request.model);
     logger.info(
@@ -664,7 +668,7 @@ export function createCodexSessionAcquisition(
     const forkResult = await server.sendRequest("thread/fork", {
       threadId: sourceThreadId,
       ...(request.lastTurnId ? { lastTurnId: request.lastTurnId } : {}),
-      ...(idle ? { deferGoalContinuation: true } : {}),
+      deferGoalContinuation: true,
       excludeTurns: true,
       cwd: request.execution.cwd,
       ...settings,
@@ -681,7 +685,7 @@ export function createCodexSessionAcquisition(
   }
 
   async function forkIdleSession(request: IdleForkRequest) {
-    const { server, forkedThreadId, model } = await forkThread(request, true);
+    const { server, forkedThreadId, model } = await forkThread(request);
     // No run, goal, or input listener owns this thread yet. Release its writer
     // so that the first explicit message can resume with the user's settings.
     await server.sendRequest("thread/unsubscribe", { threadId: forkedThreadId }, 5_000)
@@ -693,10 +697,10 @@ export function createCodexSessionAcquisition(
     request: WorkRunForkRequest,
   ): Promise<AcquiredSession> {
     const { runId, message } = request;
-    const { server, forkedThreadId, model, forkOverrides } = await forkThread(request, false);
+    const { server, forkedThreadId, model, forkOverrides } = await forkThread(request);
     runCoordinator.attachThread(runId, forkedThreadId);
     const forkToggles = runTogglesFor(forkOverrides);
-    await establishGoal(
+    const goal = await establishGoal(
       server,
       forkedThreadId,
       forkToggles.goalMode,
@@ -733,7 +737,9 @@ export function createCodexSessionAcquisition(
       await server.sendRequest("turn/start", turnStartParams);
     };
     return {
-      session: makeSession(runId, model, startTurn),
+      session: makeSession(runId, model, startTurn, {
+        goalStatus: forkToggles.planMode || outputSchema ? undefined : goal?.status ?? null,
+      }),
       prompt: message,
       sessionId: forkedThreadId,
       model,
@@ -808,7 +814,7 @@ export function createCodexSessionAcquisition(
         runId,
         model,
         startTurn,
-        reviewPromptEvent(request),
+        { preExecuteEvent: reviewPromptEvent(request) },
       ),
       prompt: "",
       sessionId: threadId,

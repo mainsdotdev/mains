@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { text } from "node:stream/consumers";
 import { expect, it, onTestFinished, vi } from "vitest";
-import type { AcquiredSession, CodexAdapterConfig, WorkRunRequest } from "../../../../../shared/adapter.types";
+import type { AcquiredSession, CodexAdapterConfig, WorkRunEvent, WorkRunRequest } from "../../../../../shared/adapter.types";
 import { CodexAppServer } from "./codex-app-server.client";
 import { createCodexDriver } from "./codex.driver";
 import { createTestDb } from "../../../../../test/setup-db";
@@ -23,7 +23,7 @@ const binary = process.env.CODEX_BINARY;
 type ResponsesTool = { type: string; external_web_access?: boolean };
 
 /** Local Responses fixture. No model account or user thread is needed. */
-async function localCodex() {
+async function localCodex({ goals = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "mains-native-codex-"));
   const home = path.join(root, "codex");
   const cwd = path.join(root, "workspace");
@@ -104,6 +104,7 @@ async function localCodex() {
     "[features]",
     "apps = false",
     "plugins = false",
+    ...(goals ? ["goals = true"] : []),
   ].join("\n"));
   vi.stubEnv("CODEX_HOME", home);
   vi.stubEnv("OPENAI_BASE_URL", apiUrl);
@@ -114,6 +115,54 @@ async function localCodex() {
     holdNextResponse(callback: () => Promise<void>) { beforeNextResponse = callback; },
   };
 }
+
+it.skipIf(!binary)("keeps a real Codex Goal run open until its automatic follow-up finishes", async () => {
+  const { config, cwd, requests, holdNextResponse } = await localCodex({ goals: true });
+  const driver = createCodexDriver({ ...config, goalMode: true });
+  let releaseFollowUp!: () => void;
+  const holdFollowUp = new Promise<void>(resolve => { releaseFollowUp = resolve; });
+  let followUpStarted = false;
+  holdNextResponse(async () => {
+    holdNextResponse(async () => {
+      followUpStarted = true;
+      await holdFollowUp;
+    });
+  });
+  try {
+    const runId = "native-goal-follow-up";
+    const acquired = await driver.createSession({
+      runId,
+      accountId: "native-smoke",
+      execution: { workspaceId: "native-smoke", cwd },
+      goal: "Continue until the goal is complete.",
+    });
+    const events: WorkRunEvent[] = [];
+    let settled = false;
+    const outcome = driver.executePrompt(acquired.session, acquired.prompt, event => {
+      events.push(event);
+    }, new AbortController().signal).finally(() => { settled = true; });
+
+    await vi.waitFor(() => {
+      expect(followUpStarted).toBe(true);
+      expect(events).toContainEqual(expect.objectContaining({ type: "artifact", content: "answer-number-1" }));
+    }, { timeout: 3500 });
+    expect(settled).toBe(false);
+
+    await expect(driver.setGoal!(runId, { status: "complete" })).resolves.toMatchObject({ status: "complete" });
+    expect(settled).toBe(false);
+    releaseFollowUp();
+    await expect(outcome).resolves.toMatchObject({
+      status: "succeeded",
+      providerTurnId: expect.any(String),
+      usage: { inputTokens: 10, numTurns: 2 },
+    });
+    expect(events).toContainEqual(expect.objectContaining({ type: "artifact", content: "answer-number-2" }));
+    expect(requests.mock.calls.filter(([method]) => method === "turn/start")).toHaveLength(1);
+  } finally {
+    releaseFollowUp();
+    await driver.shutdown?.();
+  }
+});
 
 it.skipIf(!binary)("checks input history and Web Search on a real Codex thread, its continuation, and its fork", async () => {
   const { config, cwd, requests, webSearchRequests, holdNextResponse } = await localCodex();
