@@ -548,6 +548,9 @@ export function createCodexRunCoordinator(
       const turnId = requestTurnId(params);
       const parentEvent = !threadId || !state?.threadId || threadId === state.threadId;
       const goal = sink?.goal;
+      if (method === "item/started" && parentEvent &&
+        (requestParams?.item as { type?: string } | undefined)?.type === "sleep" &&
+        (!turnId || sink?.activeTurnId !== turnId)) return;
       if (isGoalUpdate) {
         if (!threadId || threadId !== state?.threadId) return;
         const status = method === "thread/goal/cleared" ? null

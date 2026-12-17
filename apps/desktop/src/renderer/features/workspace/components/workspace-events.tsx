@@ -24,6 +24,7 @@ import { TurnRail } from "./turn-rail";
 import type { TranscriptHistory } from "../hooks/use-run-history";
 import type { ProviderVariant } from "@/lib/provider-variants";
 import { useTranscriptScroll } from "../hooks/use-transcript-scroll";
+import { useRunActivity } from "../hooks/use-run-activity";
 import { RealtimeVoiceBar } from "./realtime-voice-bar";
 import { projectVoiceTranscriptEvents } from "../lib/voice-transcript-view";
 import { assistantTranscriptGroups, isAssistantReplyStreaming } from "../lib/assistant-transcript-view";
@@ -433,6 +434,8 @@ export function WorkspaceEvents({
     classifyRunErrorKind(activeRun.lastError) === "auth";
   const isRunning =
     (isSubmitting || activeRun?.status === "running" || activeRun?.status === "queued") && (!replica || replica.online === true);
+  const activity = useRunActivity(activeRun?.providerId === "codex" && activeRun.status === "running" ? activeRun.id : null);
+  const sleeping = !hasPendingUserInput && activity.some((stream) => stream.kind === "sleep");
   const isRunCompleted =
     activeRun?.status === "succeeded" ||
     activeRun?.status === "failed" ||
@@ -814,9 +817,9 @@ export function WorkspaceEvents({
                 />
               )}
               {isRunning && !history?.historical && !hasActiveImageGeneration && (appearance === "assistant"
-                ? !hasStreamingResponse && <AssistantTypingIndicator assistant={assistant} queued={activeRun?.status === "queued"} thinkingText={latestThinking} awaitingInput={hasPendingUserInput} />
-                : !activeCompaction && (latestThinking || activeTool || !hasStreamingResponse) &&
-                  <AsciiLoader activeTool={activeTool} thinkingText={latestThinking} />)}
+                ? (sleeping || !hasStreamingResponse) && <AssistantTypingIndicator assistant={assistant} queued={activeRun?.status === "queued"} thinkingText={latestThinking} awaitingInput={hasPendingUserInput} sleeping={sleeping} />
+                : !activeCompaction && (sleeping || latestThinking || activeTool || !hasStreamingResponse) &&
+                  <AsciiLoader activeTool={activeTool} thinkingText={latestThinking} sleeping={sleeping} />)}
               <div ref={eventsEndRef} />
             </div>
             </div>

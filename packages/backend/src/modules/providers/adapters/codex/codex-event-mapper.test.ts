@@ -65,6 +65,43 @@ function createHarness(state = createRunState()) {
   };
 }
 
+describe("Codex sleep activity", () => {
+  it("projects only the foreground sleep and retires its matching stream on completion", () => {
+    const { mapper } = createHarness();
+    const threadId = "thread-parent";
+    const turnId = "turn-1";
+    const params = { threadId, turnId, item: { type: "sleep", id: "sleep-1", durationMs: 1000 } };
+    mapper.mapNotification("turn/started", { threadId, turn: { id: turnId } }, "run-1");
+
+    expect(mapper.mapNotification("item/started", { ...params, threadId: "child" }, "run-1")).toEqual([]);
+    expect(mapper.mapNotification("item/started", { ...params, turnId: "earlier-turn" }, "run-1")).toEqual([]);
+    const started = mapper.mapNotification("item/started", params, "run-1");
+    expect(started).toEqual([{
+      type: "artifact", kind: "sleep", content: "Sleeping", ephemeral: true,
+      streamId: "codex-sleep-run-1-turn-1-sleep-1",
+    }]);
+    expect(mapper.mapNotification("item/completed", { ...params, item: { ...params.item, id: "earlier-sleep" } }, "run-1")).toEqual([]);
+    expect(mapper.mapNotification("item/completed", params, "run-1")).toEqual([{ ...started[0], content: "" }]);
+    expect(mapper.mapNotification("item/started", params, "run-1")).toEqual([]);
+  });
+
+  it("retires an outstanding sleep when a turn or the runtime stops", () => {
+    const { mapper } = createHarness();
+    const threadId = "thread-parent";
+    const startSleep = (turnId: string) => {
+      mapper.mapNotification("turn/started", { threadId, turn: { id: turnId } }, "run-1");
+      return mapper.mapNotification("item/started", { threadId, turnId,
+        item: { type: "sleep", id: "sleep", durationMs: 1000 },
+      }, "run-1")[0];
+    };
+    const first = startSleep("turn-1");
+    expect(mapper.mapNotification("turn/completed", { threadId, turn: { id: "turn-1", status: "interrupted" } }, "run-1"))
+      .toContainEqual({ ...first, content: "" });
+    const second = startSleep("turn-2");
+    expect(mapper.closeRuntimeStatuses("run-1")).toContainEqual({ ...second, content: "" });
+  });
+});
+
 describe("Codex live patch evidence", () => {
   it("keeps the latest patch when older item notifications are still waiting to project", () => {
     const { mapper, state } = createHarness();

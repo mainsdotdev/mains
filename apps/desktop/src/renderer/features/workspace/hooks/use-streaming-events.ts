@@ -116,7 +116,9 @@ export function useStreamingEvents(activeRunId: string | null, persistedStreamId
   }, [activeRunId, notify, revision]);
 
   const messageEvents = useSyncExternalStore(subscribe, getSnapshot);
-  const streamingEvents = useMemo(() => [...messageEvents, ...activity], [messageEvents, activity]);
+  const streamingEvents = useMemo(() => [
+    ...messageEvents, ...activity.filter((stream) => stream.kind !== "sleep"),
+  ], [messageEvents, activity]);
 
   const clearTurnStreams = useCallback((interrupted = false) => {
     if (activeRunId) runActivityStore.finish(activeRunId);

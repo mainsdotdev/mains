@@ -2,12 +2,15 @@
 import { createRef, type RefObject } from "react";
 import { configureStore } from "@reduxjs/toolkit";
 import { Provider } from "react-redux";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CHANNELS } from "@mains/contracts/channels";
 import { ok } from "@mains/contracts/service-response";
 import { baseApi } from "@/lib/redux/api/baseApi";
 import { resetTransport, setTransport } from "@/lib/transport";
+import { useRunActivityLifecycle } from "../hooks/use-run-activity";
+import { useStreamingEvents } from "../hooks/use-streaming-events";
+import { mergeTranscriptStreams } from "../lib/merge-transcript-streams";
 import type { Run, RunEvent } from "../types";
 import type { FollowUpAnchor } from "./follow-up-suggestion";
 import { WorkspaceEvents } from "./workspace-events";
@@ -358,6 +361,59 @@ it("keeps an in-flight row running when thought and progress snapshots arrive", 
   expect(view.queryByText("Running npm test")).toBeNull();
   fireEvent.click(view.getByRole("button", { name: /read a file, ran a command/i }));
   expect(view.getByText("Running npm test")).toBeTruthy();
+});
+
+it.each(["default", "assistant"] as const)("restores the %s Thinking line after a Codex sleep completes", async (appearance) => {
+  const listeners = new Set<(data: unknown) => void>();
+  setTransport({
+    kind: "test",
+    invoke: async () => ok(undefined),
+    status: () => "connected",
+    onStatusChange: () => () => {},
+    subscribe(channel, listener) {
+      if (channel === CHANNELS.runs.ephemeralEvent) listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  });
+  const persisted = new Set<string>();
+  function Transcript({ events }: { events: RunEvent[] }) {
+    useRunActivityLifecycle();
+    const { streamingEvents } = useStreamingEvents(run.id, persisted);
+    return <WorkspaceEvents {...props} appearance={appearance} currentEvents={mergeTranscriptStreams(events, streamingEvents, false)} />;
+  }
+  const sendSleep = (content: string) => act(() => {
+    for (const listener of listeners) listener({ runId: run.id, ts: 4000, event: {
+      type: "artifact", kind: "sleep", streamId: "codex-sleep-run-turn-item", content,
+    } });
+  });
+  const view = render(<Transcript events={[prompt]} />);
+  try {
+    const thinking = view.getByText("Thinking");
+    sendSleep("Sleeping");
+    const sleeping = await view.findByText("Sleeping");
+    expect(sleeping).toBe(thinking);
+    expect(sleeping.closest("[data-transcript-list]")).toBeNull();
+    expect(sleeping.classList.contains("shine-text")).toBe(false);
+
+    sendSleep("");
+    expect(await view.findByText("Thinking")).toBe(thinking);
+    expect(thinking.classList.contains("shine-text")).toBe(true);
+    expect(view.queryByText("Sleeping")).toBeNull();
+
+    if (appearance === "default") {
+      view.rerender(<Transcript events={props.currentEvents} />);
+      expect(view.getByText("Running npm test")).toBeTruthy();
+      sendSleep("Sleeping");
+      await view.findByText("Sleeping");
+      expect(view.queryByText("Running npm test")).toBeNull();
+      sendSleep("");
+      expect(await view.findByText("Running npm test")).toBeTruthy();
+      expect(view.queryByText("Sleeping")).toBeNull();
+    }
+  } finally {
+    view.unmount();
+    resetTransport();
+  }
 });
 
 it.each(["artifact", "log"] as const)("retires an earlier %s thought when the reply arrives, while showing newer thoughts", (type) => {
