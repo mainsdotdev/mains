@@ -166,8 +166,9 @@ it.skipIf(!binary)("keeps a real Codex Goal run open until its automatic follow-
 
 it.skipIf(!binary)("checks input history and Web Search on a real Codex thread, its continuation, and its fork", async () => {
   const { config, cwd, requests, webSearchRequests, holdNextResponse } = await localCodex();
-  const historyViews = () => requests.mock.calls.flatMap(([method, params]) =>
-    method === "thread/turns/list" && params && "itemsView" in params ? [params.itemsView] : []);
+  const historyReads = () => requests.mock.calls
+    .filter(([method]) => method === "thread/turns/list" || method === "thread/items/list")
+    .map(([method, params]) => ({ method, params }));
   let driver = createCodexDriver({ ...config });
   try {
     await driver.getCodexPermissions!(cwd);
@@ -195,14 +196,29 @@ it.skipIf(!binary)("checks input history and Web Search on a real Codex thread, 
     const version = (await driver.getAccountInfo!())?.cli?.version ?? "";
     const [major, minor] = version.split(".").map(Number);
     const expectsSummary = major > 0 || (major === 0 && minor >= 177 && !version.startsWith("0.177.0-"));
+    const expectsDeferral = major > 0 || (major === 0 && minor >= 178 && !version.startsWith("0.178.0-"));
+    const turnRead = (itemsView: "summary" | "full") => ({
+      method: "thread/turns/list",
+      params: {
+        threadId: created.sessionId, limit: 50, sortDirection: "desc", itemsView,
+        ...(expectsDeferral && itemsView === "summary" ? { deferImages: true } : {}),
+      },
+    });
+    const firstRead = turnRead(expectsSummary ? "summary" : "full");
+    const fullRead = expectsDeferral ? {
+      method: "thread/items/list",
+      params: { threadId: created.sessionId, limit: 100, sortDirection: "desc", deferImages: true },
+    } : turnRead("full");
+    const fallbackReads = expectsSummary ? [firstRead, fullRead] : [fullRead];
+
     requests.mockClear();
     await expect(driver.getInputStatus!(request.runId, clientUserMessageId, created.sessionId))
       .resolves.toEqual({ accepted: true, turnId: resumedTurnId });
-    expect(historyViews()).toEqual([expectsSummary ? "summary" : "full"]);
+    expect(historyReads()).toEqual([firstRead]);
     requests.mockClear();
     await expect(driver.getInputStatus!(request.runId, "never-submitted", created.sessionId))
       .resolves.toEqual({ accepted: false });
-    expect(historyViews()).toEqual(expectsSummary ? ["summary", "full"] : ["full"]);
+    expect(historyReads()).toEqual(fallbackReads);
 
     driver.updateConfig!({ ...config, webSearchMode: "cached" });
     const forked = await driver.forkSession!({
@@ -236,7 +252,7 @@ it.skipIf(!binary)("checks input history and Web Search on a real Codex thread, 
       // An acknowledged steer can still be pending in the live history.
       const live = await driver.getInputStatus!(request.runId, steerId, created.sessionId);
       if (live.accepted) expect(live.turnId).toBe(receipt.turnId);
-      expect(historyViews()).toEqual(expectsSummary ? ["summary", "full"] : ["full"]);
+      expect(historyReads()).toEqual(fallbackReads);
     } finally {
       release();
     }
@@ -248,7 +264,7 @@ it.skipIf(!binary)("checks input history and Web Search on a real Codex thread, 
     requests.mockClear();
     await expect(driver.getInputStatus!(request.runId, steerId, created.sessionId))
       .resolves.toEqual({ accepted: true, turnId: receipt.turnId });
-    expect(historyViews()).toEqual([expectsSummary ? "summary" : "full"]);
+    expect(historyReads()).toEqual([firstRead]);
     expect(requests.mock.calls.map(([method]) => method)).toEqual(["initialize", "thread/turns/list"]);
   } finally {
     await driver.shutdown?.();

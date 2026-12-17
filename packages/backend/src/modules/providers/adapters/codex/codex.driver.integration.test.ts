@@ -704,16 +704,30 @@ describe("codex.driver / app-server protocol", () => {
 
     function historyRequests(logPath: string) {
       return readProtocolLog(logPath).filter(({ method }) =>
-        method === "thread/turns/list" || method === "thread/metadata/list");
+        method === "thread/turns/list" || method === "thread/metadata/list" || method === "thread/items/list");
     }
 
     function historyViews(logPath: string) {
       return historyRequests(logPath).map(({ method, params }) =>
-        method === "thread/metadata/list" ? "metadata" : (params as { itemsView: string }).itemsView);
+        method === "thread/turns/list" ? (params as { itemsView: string }).itemsView : method);
     }
 
     function summary(id: string, clientId: string, data: unknown[] = [], nextCursor: string | null = null) {
       return { ...turn(id, clientId), itemsView: "summary", metadata: { data, nextCursor } };
+    }
+
+    function deferredMessage(turnId: string, clientId: string) {
+      const item = turn(turnId, clientId).items[0];
+      return {
+        turnId,
+        item: {
+          ...item,
+          content: [...item.content, {
+            type: "image", detail: null,
+            imageRef: { turnId, itemId: item.id, index: 1, width: 100, height: 100, sourceKey: null },
+          }],
+        },
+      };
     }
 
     function steer(turnId: string, type = "steer", contentIndex = 0) {
@@ -730,26 +744,36 @@ describe("codex.driver / app-server protocol", () => {
       ]);
       await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread"))
         .resolves.toEqual({ accepted: true, turnId: "accepted-turn" });
-      const messages = readProtocolLog(logPath);
-      expect(messages.filter((message) => message.method === "thread/turns/list").map((message) => message.params))
+      expect(historyRequests(logPath).map((message) => message.params))
         .toEqual([undefined, "empty-page", "older-page"].map((cursor) => ({
           threadId: "stored-thread", limit: 50, sortDirection: "desc", itemsView: "full",
           ...(cursor ? { cursor } : {}),
         })));
-      expect(messages.some((message) => message.method === "thread/read")).toBe(false);
+      expect(readProtocolLog(logPath).some((message) => message.method === "thread/read")).toBe(false);
     });
 
-    it.each(["0.177.0", CODEX_APP_SERVER_PROTOCOL_VERSION, NEWER_THAN_TESTED])("confirms a queued message from summaries alone with CLI %s", async (version) => {
+    it.each([
+      { version: "0.177.0", deferImages: false },
+      { version: "0.177.1", deferImages: false },
+      { version: "0.178.0-alpha.1", deferImages: false },
+      { version: "0.178.0", deferImages: true },
+      { version: NEWER_THAN_TESTED, deferImages: true },
+    ])("confirms a queued message from summaries alone with CLI $version", async ({ version, deferImages }) => {
       vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", version);
+      const accepted = summary("accepted-turn", "input-1");
       const { driver, logPath } = setup([
         { itemsView: "summary", cursor: null, result: { data: [summary("decoy", "another-input")], nextCursor: "empty" } },
         { itemsView: "summary", cursor: "empty", result: { data: [], nextCursor: "older" } },
-        { itemsView: "summary", cursor: "older", result: { data: [summary("accepted-turn", "input-1")], nextCursor: "unused" } },
+        { itemsView: "summary", cursor: "older", result: {
+          data: [deferImages ? { ...accepted, items: [deferredMessage("accepted-turn", "input-1").item] } : accepted],
+          nextCursor: "unused",
+        } },
       ]);
       await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread"))
         .resolves.toEqual({ accepted: true, turnId: "accepted-turn" });
       expect(historyRequests(logPath).map(({ params }) => params)).toEqual([undefined, "empty", "older"].map((cursor) => ({
-        threadId: "stored-thread", limit: 50, sortDirection: "desc", itemsView: "summary", ...(cursor ? { cursor } : {}),
+        threadId: "stored-thread", limit: 50, sortDirection: "desc", itemsView: "summary",
+        ...(deferImages ? { deferImages: true } : {}), ...(cursor ? { cursor } : {}),
       })));
     });
 
@@ -786,16 +810,20 @@ describe("codex.driver / app-server protocol", () => {
     });
 
     it.each([
-      { probe: "0.177.1", running: "0.176.1", view: "full" },
-      { probe: "0.176.1", running: "0.177.0", view: "summary" },
-    ])("uses the running server's version $running if it differs from $probe", async ({ probe, running, view }) => {
+      { probe: "0.177.1", running: "0.176.1", view: "full", deferImages: false },
+      { probe: "0.178.0", running: "0.177.1", view: "summary", deferImages: false },
+      { probe: "0.177.1", running: "0.178.0", view: "summary", deferImages: true },
+    ])("uses the running server's version $running if it differs from $probe", async ({ probe, running, view, deferImages }) => {
       vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", probe);
       vi.stubEnv("MAINS_CODEX_FIXTURE_USER_AGENT", `mains/${running} (macOS)`);
       const { driver, logPath } = setup([{
         cursor: null, itemsView: view, result: { data: [view === "full" ? turn("t", "input-1") : summary("t", "input-1")], nextCursor: null },
       }]);
       await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).resolves.toEqual({ accepted: true, turnId: "t" });
-      expect(historyViews(logPath)).toEqual([view]);
+      expect(historyRequests(logPath).map(({ params }) => params)).toEqual([{
+        threadId: "stored-thread", limit: 50, sortDirection: "desc", itemsView: view,
+        ...(deferImages ? { deferImages: true } : {}),
+      }]);
     });
 
     it.each([
@@ -805,7 +833,7 @@ describe("codex.driver / app-server protocol", () => {
       { reason: "an interrupted turn", data: [{ ...summary("t", "other", [steer("t")]), status: "interrupted" }] },
       { reason: "an empty summary", data: [] },
     ])("recovers a steer from full user messages after $reason", async ({ data }) => {
-      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", CODEX_APP_SERVER_PROTOCOL_VERSION);
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.177.1");
       const full = turn("t", "other");
       full.items.push({ ...full.items[0], id: "second-message", clientId: "input-1" });
       const { driver, logPath } = setup([
@@ -813,7 +841,64 @@ describe("codex.driver / app-server protocol", () => {
         { itemsView: "full", cursor: null, result: { data: [full], nextCursor: "unneeded" } },
       ]);
       await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).resolves.toEqual({ accepted: true, turnId: "t" });
-      expect(historyViews(logPath)).toEqual(["summary", "full"]);
+      expect(historyRequests(logPath).map(({ params }) => params)).toEqual(["summary", "full"].map(itemsView => ({
+        threadId: "stored-thread", limit: 50, sortDirection: "desc", itemsView,
+      })));
+    });
+
+    it("checks paginated items with deferred images when a live steer is absent from its summary", async () => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.178.0");
+      const method = "thread/items/list";
+      const { driver, logPath } = setup([
+        { itemsView: "summary", cursor: null, result: {
+          data: [{ ...summary("live-turn", "original-input"), status: "inProgress" }], nextCursor: null,
+        } },
+        { method, cursor: null, result: { data: [deferredMessage("live-turn", "original-input")], nextCursor: "older" } },
+        { method, cursor: "older", result: { data: [deferredMessage("live-turn", "input-1")], nextCursor: "unused" } },
+      ]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).resolves.toEqual({
+        accepted: true, turnId: "live-turn",
+      });
+      expect(historyRequests(logPath)).toEqual([
+        expect.objectContaining({ method: "thread/turns/list", params: {
+          threadId: "stored-thread", limit: 50, sortDirection: "desc", itemsView: "summary", deferImages: true,
+        } }),
+        ...[undefined, "older"].map(cursor => expect.objectContaining({ method, params: {
+          threadId: "stored-thread", limit: 100, sortDirection: "desc", deferImages: true, ...(cursor ? { cursor } : {}),
+        } })),
+      ]);
+    });
+
+    it("retains full turn history on a current CLI when the store does not support item pagination", async () => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.178.0");
+      const { driver, logPath } = setup([
+        { itemsView: "summary", cursor: null, result: { data: [], nextCursor: null } },
+        { method: "thread/items/list", cursor: null, error: { code: -32601, message: "thread/items/list is not supported yet" } },
+        { itemsView: "full", cursor: null, result: { data: [turn("legacy-turn", "input-1")], nextCursor: null } },
+      ]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).resolves.toEqual({
+        accepted: true, turnId: "legacy-turn",
+      });
+      expect(historyViews(logPath)).toEqual(["summary", "thread/items/list", "full"]);
+      expect(historyRequests(logPath).at(-1)?.params).toEqual({
+        threadId: "stored-thread", limit: 50, sortDirection: "desc", itemsView: "full",
+      });
+    });
+
+    it.each([
+      { reply: { error: { code: -32603, message: "Item history unavailable" } }, message: "Item history unavailable" },
+      { reply: { result: { data: [{ turnId: "t", item: { type: "userMessage" } }], nextCursor: null } }, message: "incomplete item history" },
+      { reply: { result: { data: [], nextCursor: "next" } }, message: "repeated pagination cursor" },
+    ])("keeps delivery unknown on item history failure: $message", async ({ reply, message }) => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.178.0");
+      const method = "thread/items/list";
+      const { driver, logPath } = setup([
+        { itemsView: "summary", cursor: null, result: { data: [], nextCursor: null } },
+        { method, cursor: null, result: { data: [], nextCursor: "next" } },
+        { method, cursor: "next", ...reply },
+      ]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).rejects.toThrow(message);
+      expect(historyViews(logPath)).toEqual(["summary", method, method]);
     });
 
     it.each([
@@ -821,16 +906,16 @@ describe("codex.driver / app-server protocol", () => {
       { reason: "a repeated cursor", reply: { result: { data: [], nextCursor: "next", unavailableTurnIds: [] } } },
       { reason: "an unavailable turn", reply: { result: { data: [steer("t")], nextCursor: null, unavailableTurnIds: ["t"] } } },
       { reason: "a foreign turn", reply: { result: { data: [steer("foreign")], nextCursor: null, unavailableTurnIds: [] } } },
-    ])("restarts full history when metadata reports $reason", async ({ reply }) => {
+    ])("restarts item history when metadata reports $reason", async ({ reply }) => {
       vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", CODEX_APP_SERVER_PROTOCOL_VERSION);
       const { driver, logPath } = setup([
         { itemsView: "summary", cursor: null, result: { data: [summary("t", "other", [], "next")], nextCursor: null } },
         { method: "thread/metadata/list", turnId: "t", cursor: "next", ...reply },
-        { itemsView: "full", cursor: null, result: { data: [], nextCursor: "next" } },
-        { itemsView: "full", cursor: "next", result: { data: [turn("real", "input-1")], nextCursor: null } },
+        { method: "thread/items/list", cursor: null, result: { data: [], nextCursor: "next" } },
+        { method: "thread/items/list", cursor: "next", result: { data: [deferredMessage("real", "input-1")], nextCursor: null } },
       ]);
       await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).resolves.toEqual({ accepted: true, turnId: "real" });
-      expect(historyViews(logPath)).toEqual(["summary", "metadata", "full", "full"]);
+      expect(historyViews(logPath)).toEqual(["summary", "thread/metadata/list", "thread/items/list", "thread/items/list"]);
     });
 
     it("rejects lookalike IDs and checks all original pages before reporting absence", async () => {
@@ -840,18 +925,18 @@ describe("codex.driver / app-server protocol", () => {
       ]), clientTurnId: "input-1" };
       const { driver, logPath } = setup([
         { itemsView: "summary", cursor: null, result: { data: [decoy], nextCursor: null } },
-        { itemsView: "full", cursor: null, result: { data: [turn("t", "other")], nextCursor: "last" } },
-        { itemsView: "full", cursor: "last", result: { data: [], nextCursor: null } },
+        { method: "thread/items/list", cursor: null, result: { data: [deferredMessage("t", "other")], nextCursor: "last" } },
+        { method: "thread/items/list", cursor: "last", result: { data: [], nextCursor: null } },
       ]);
       await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).resolves.toEqual({ accepted: false });
-      expect(historyViews(logPath)).toEqual(["summary", "full", "full"]);
+      expect(historyViews(logPath)).toEqual(["summary", "thread/items/list", "thread/items/list"]);
       expect(readProtocolLog(logPath).map(({ method }) => method)).toEqual([
-        "initialize", "initialized", "thread/turns/list", "thread/turns/list", "thread/turns/list",
+        "initialize", "initialized", "thread/turns/list", "thread/items/list", "thread/items/list",
       ]);
     });
 
     it("keeps delivery unknown if full history fails after a summary cursor loop", async () => {
-      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", CODEX_APP_SERVER_PROTOCOL_VERSION);
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.177.1");
       const { driver, logPath } = setup([
         { itemsView: "summary", cursor: null, result: { data: [], nextCursor: "loop" } },
         { itemsView: "summary", cursor: "loop", result: { data: [], nextCursor: "loop" } },
@@ -866,7 +951,7 @@ describe("codex.driver / app-server protocol", () => {
       { data: [], nextCursor: "" },
       { data: [] },
     ])("never treats partial full history as proof of absence (%#)", async (result) => {
-      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", CODEX_APP_SERVER_PROTOCOL_VERSION);
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.177.1");
       const { driver, logPath } = setup([
         { itemsView: "summary", cursor: null, error: { code: -32602, message: "Unsupported view" } },
         { itemsView: "full", cursor: null, result },
@@ -890,8 +975,8 @@ describe("codex.driver / app-server protocol", () => {
         cursor: null,
         result: {
           data: [
-            { ...turn("decoy", "other-input"), clientTurnId: "input-1", metadata: null },
-            { ...turn("accepted-turn", "input-1"), clientTurnId: null, metadata: { data: [], nextCursor: null } },
+            { ...summary("decoy", "other-input"), clientTurnId: "input-1" },
+            { ...summary("accepted-turn", "input-1"), clientTurnId: null },
           ],
           nextCursor: null,
           backwardsCursor: null,

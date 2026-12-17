@@ -98,6 +98,8 @@ const roots = [
   "v2/ThreadGoalGetResponse.ts",
   "v2/ThreadGoalSetParams.ts",
   "v2/ThreadGoalSetResponse.ts",
+  "v2/ThreadItemsListParams.ts",
+  "v2/ThreadItemsListResponse.ts",
   "v2/ThreadMetadataListParams.ts",
   "v2/ThreadMetadataListResponse.ts",
   "v2/ThreadReadParams.ts",

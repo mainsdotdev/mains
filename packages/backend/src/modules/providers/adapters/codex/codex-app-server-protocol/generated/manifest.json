@@ -1426,6 +1426,30 @@
       "sha256": "c9f5a0230b945c0e3507bc2e8d62dc3d4780fcfdcb079cad5adb10df4e575997"
     },
     {
+      "path": "v2/ThreadItemOutputDeferral.ts",
+      "sha256": "4aa593984524a8345668c102c8667fc97b224c31cf833f7feb5b731a66b97ce8"
+    },
+    {
+      "path": "v2/ThreadItemsListAnchor.ts",
+      "sha256": "c5d362dc82f74d325fbe8f06d00b514c96801c7e46b57f3178badcec7ab5159a"
+    },
+    {
+      "path": "v2/ThreadItemsListCursor.ts",
+      "sha256": "e4e7ce574dd8ea2bc8c318434d5472fa1321395c99efb64d56b97d0013ba3a01"
+    },
+    {
+      "path": "v2/ThreadItemsListParams.ts",
+      "sha256": "d3eeadf7a8812f8a27310fe1d8e94811cc06eceb863075c9baf7a8127342d6c6"
+    },
+    {
+      "path": "v2/ThreadItemsListResponse.ts",
+      "sha256": "fc43aa74a040c8f60ecf51647e0d3dc5de9a4a4a1b2642423f4c90466e7468bc"
+    },
+    {
+      "path": "v2/ThreadListEntry.ts",
+      "sha256": "7e831d7a3279d74d4ddcd77e554dad50b6763bf306d0237530e7cc4861f3c8b3"
+    },
+    {
       "path": "v2/ThreadListInput.ts",
       "sha256": "4ba0f5d99e78817e50078a9592c288b8dedc1851ea2560523da333f94daa851a"
     },

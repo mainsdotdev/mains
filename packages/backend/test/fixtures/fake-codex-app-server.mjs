@@ -185,6 +185,7 @@ input.on("line", (line) => {
     }
 
     case "thread/metadata/list":
+    case "thread/items/list":
     case "thread/turns/list": {
       const pages = JSON.parse(process.env.MAINS_CODEX_FIXTURE_HISTORY_PAGES ?? '[{"cursor":null,"result":{"data":[],"nextCursor":null,"backwardsCursor":null}}]');
       const page = pages.find((page) =>

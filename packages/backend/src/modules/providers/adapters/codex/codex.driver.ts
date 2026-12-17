@@ -56,7 +56,7 @@ import { workspaceRepo } from "../../../workspace/workspace.repo";
 import { adoptConfig, createLogger, resolveCatalogDefaultId } from "../adapter.shared";
 import type { CodexAppServerParams } from "./codex-app-server-protocol/rpc";
 import { CodexAppServer } from "./codex-app-server.client";
-import { getCodexInputStatus } from "./codex-input-history";
+import { getCodexInputStatus, type CodexInputHistoryCapabilities } from "./codex-input-history";
 import { codexMcpResourceTarget, createCodexMcpApps } from "./codex-mcp-apps";
 import { assertCodexMateMcpScope, codexMateMcpConfig, readCodexMateMcpServers } from "./codex-mate-mcp";
 import { readCodexMatePlugins, readCodexMatePluginSkills } from "./codex-mate-plugins";
@@ -103,6 +103,7 @@ const CODEX_REALTIME_HISTORY_VERSION = "0.171.0";
 const CODEX_ACCOUNT_VOICE_SETTINGS_VERSION = "0.174.0";
 const CODEX_VOICE_PREVIEW_LANGUAGE_VERSION = "0.176.0";
 const CODEX_STEER_METADATA_VERSION = "0.177.0";
+const CODEX_HISTORY_IMAGE_DEFERRAL_VERSION = "0.178.0";
 
 function compareCodexVersions(left: string, right: string): number | null {
   const parse = (value: string): [number, number, number] | null => {
@@ -354,7 +355,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
   const mcpThreadResumePromises = new Map<string, Promise<void>>();
   const serversWithRealtimeHistory = new WeakSet<CodexAppServer>();
   const serversWithMcpEnvironments = new WeakSet<CodexAppServer>();
-  const serversWithSteerMetadata = new WeakSet<CodexAppServer>();
+  const inputHistoryCapabilities = new WeakMap<CodexAppServer, CodexInputHistoryCapabilities>();
   const suggestFollowUp = createCodexFollowUpSuggestions();
   // One-shot generation model (titles, commit messages, PR bodies): Codex's
   // "fast and affordable agentic coding model" tier, at medium effort.
@@ -710,9 +711,10 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     if (serverVersion && (compareCodexVersions(serverVersion, CODEX_REALTIME_HISTORY_VERSION) ?? -1) >= 0) {
       serversWithRealtimeHistory.add(server);
     }
-    if (supportsStable(CODEX_STEER_METADATA_VERSION)) {
-      serversWithSteerMetadata.add(server);
-    }
+    inputHistoryCapabilities.set(server, {
+      steerMetadata: supportsStable(CODEX_STEER_METADATA_VERSION),
+      deferImages: supportsStable(CODEX_HISTORY_IMAGE_DEFERRAL_VERSION),
+    });
     const voiceVersion = serverVersion ? compareCodexVersions(serverVersion, CODEX_ACCOUNT_VOICE_SETTINGS_VERSION) : null;
     if (serverVersion && voiceVersion !== null && voiceVersion >= 0) {
       capabilities.enableAccountVoicePreferences(server, {
@@ -880,7 +882,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
       const threadId = runCoordinator.getSessionThread(runId) ?? sessionId;
       if (!threadId || !clientUserMessageId) return { accepted: false };
       const server = await ensureServer();
-      return getCodexInputStatus(server, threadId, clientUserMessageId, serversWithSteerMetadata.has(server));
+      return getCodexInputStatus(server, threadId, clientUserMessageId, inputHistoryCapabilities.get(server));
     },
 
     async executePrompt(

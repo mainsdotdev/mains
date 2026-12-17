@@ -68,6 +68,8 @@ import type { ThreadGoalGetParams } from "./generated/v2/ThreadGoalGetParams";
 import type { ThreadGoalGetResponse } from "./generated/v2/ThreadGoalGetResponse";
 import type { ThreadGoalSetParams } from "./generated/v2/ThreadGoalSetParams";
 import type { ThreadGoalSetResponse } from "./generated/v2/ThreadGoalSetResponse";
+import type { ThreadItemsListParams } from "./generated/v2/ThreadItemsListParams";
+import type { ThreadItemsListResponse } from "./generated/v2/ThreadItemsListResponse";
 import type { ThreadMetadataListParams } from "./generated/v2/ThreadMetadataListParams";
 import type { ThreadMetadataListResponse } from "./generated/v2/ThreadMetadataListResponse";
 import type { ThreadReadParams } from "./generated/v2/ThreadReadParams";
@@ -185,6 +187,7 @@ export interface CodexAppServerRpc {
   >;
   "thread/goal/get": RpcMethod<ThreadGoalGetParams, ThreadGoalGetResponse>;
   "thread/goal/set": RpcMethod<ThreadGoalSetParams, ThreadGoalSetResponse>;
+  "thread/items/list": RpcMethod<ThreadItemsListParams, ThreadItemsListResponse>;
   "thread/metadata/list": RpcMethod<ThreadMetadataListParams, ThreadMetadataListResponse>;
   "thread/read": RpcMethod<ThreadReadParams, ThreadReadResponse>;
   "thread/turns/list": RpcMethod<ThreadTurnsListParams, ThreadTurnsListResponse>;
