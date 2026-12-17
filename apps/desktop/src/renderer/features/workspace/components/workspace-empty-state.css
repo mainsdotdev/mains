@@ -1,0 +1,11 @@
+.workspace-empty-state {
+  color: var(--color-primary-100);
+  --workspace-logo-shadow: color-mix(in srgb, var(--color-primary-500) 30%, transparent);
+  --workspace-logo-highlight: color-mix(in srgb, var(--color-primary) 80%, transparent);
+}
+
+.dark .workspace-empty-state {
+  color: oklab(from var(--color-primary-950) calc(l * 0.92) a b);
+  --workspace-logo-shadow: oklab(from var(--color-primary-950) calc(l * 0.62) a b);
+  --workspace-logo-highlight: color-mix(in srgb, var(--color-primary-800) 85%, transparent);
+}

@@ -3,7 +3,7 @@ import { isPlaybookTask, type PlaybookSummary } from "@mains/contracts/playbooks
 import { PageShell } from "@/components/layout/page-shell";
 import { Alert, Body, Button, Caption, Heading3, HorizontalFadeScroller, Input, LibraryLayoutToggle, Modal, ModalHeader, Muted } from "@/components/ui";
 import { Calendar, Chart, Chat, Clipboard, Condition, Document, DocumentSparkle, Fork, Github, Plan, Plus, Search, Sun, Webhook } from "@/components/ui/icons";
-import { Rocket, Telescope } from "@/components/ui/icons/space";
+import { Rocket, Telescope, Vinyl } from "@/components/ui/icons/space";
 import { useGetPlaybooksQuery } from "@/lib/redux/api/playbooksApi";
 import { usePlaybookLibraryActions } from "../hooks/use-playbook-library-actions";
 import type { TabEdits } from "../lib/draft-edits";
@@ -27,6 +27,7 @@ const templateIcons = {
   github: { Icon: Github, color: "text-primary-800 dark:text-primary-200" },
   calendar: { Icon: Calendar, color: "text-[var(--viz-cat-2)]" },
   clipboard: { Icon: Clipboard, color: "text-[var(--viz-cat-3)]" },
+  vinyl: { Icon: Vinyl, color: "text-[var(--viz-cat-5)]" },
 };
 
 function TemplateCard({ template, busy, loading, onStart }: {

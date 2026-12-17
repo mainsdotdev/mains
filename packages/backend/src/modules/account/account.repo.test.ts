@@ -78,6 +78,15 @@ describe("accountRepo", () => {
       expect(result!.email).toBe("keep@example.com");
     });
 
+    it("preserves a profile edited after an import read it", async () => {
+      const expected = { displayName: "User", avatarUrl: null };
+      const account = createAccount(db, { id: "upd-guarded", ...expected });
+      await accountRepo.update(account.id, { displayName: "Custom" });
+
+      await expect(accountRepo.update(account.id, { displayName: "Octocat", avatarUrl: "https://avatars.githubusercontent.com/u/1" }, expected))
+        .resolves.toMatchObject({ displayName: "Custom", avatarUrl: null });
+    });
+
     it("sets updatedAt on update", async () => {
       createAccount(db, { id: "upd-3" });
 

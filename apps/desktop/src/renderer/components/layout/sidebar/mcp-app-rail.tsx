@@ -52,7 +52,7 @@ export function McpAppRail({ entries, buttonClass }: {
       aria-current={isAppActive(app) ? "page" : undefined}
       aria-busy={panel?.opening === app.id || undefined}
       onClick={() => navigate(mcpAppPath(app))}>
-      <McpAppIcon icons={app.icons} isDarkMode={isDarkMode} tool={app.tool} monochrome />
+      <McpAppIcon icons={app.icons} isDarkMode={isDarkMode} tool={app.tool} monochrome className="size-5.25" />
     </Button>)}
     <Button id={triggerId} variant="bare" className={buttonClass(isMenuOpen)}
       tooltip="App options" tooltipPosition="right" aria-label="App options"
@@ -62,11 +62,11 @@ export function McpAppRail({ entries, buttonClass }: {
         setMenu(isMenuOpen ? null : { providerId, locationKey: location.key,
           position: { x: rect.right + 8, y: rect.top, anchorTop: rect.top } });
       }}>
-      <Ellipsis className="size-5" aria-hidden />
+      <Ellipsis className="size-5.25" aria-hidden />
     </Button>
     <DropdownMenu isOpen={isMenuOpen} aria-labelledby={triggerId} surface="solid"
       position={menu?.position ?? { x: 0, y: 0 }} onClose={() => setMenu(null)} minWidth={255}
-      className={`max-w-[calc(100vw-1rem)] ${panel?.isOpen ? "z-(--z-modal-critical)" : ""}`}>
+      className={`max-w-[calc(100vw-1rem)] ring-1 ring-primary-300/50 dark:ring-primary-800 ${panel?.isOpen ? "z-(--z-modal-critical)" : ""}`}>
       <div className="flex items-center justify-between gap-4 px-2 py-1.5 text-xs text-primary-500">
         <span>Apps</span><span>{pinnedApps.length}/{MAX_PINNED_MCP_APPS} pinned</span>
       </div>

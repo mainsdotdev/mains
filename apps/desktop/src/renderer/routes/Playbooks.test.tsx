@@ -458,6 +458,7 @@ it.each([
   { title: "Webhook alerts", kinds: ["entry", "condition", "output"] },
   { title: "Vendor comparison", kinds: ["prompt", "run", "parallel", "run", "run", "run", "merge", "run", "approval", "output", "output", "output"] },
   { title: "GitHub PR review", kinds: ["entry", "condition", "prompt", "run", "output", "condition", "output", "output", "output"] },
+  { title: "Side B poster", kinds: ["prompt", "run", "parallel", "run", "run", "merge", "approval", "output", "output"] },
 ])("opens $title without a Mate, a default model or a live trigger", async ({ title, kinds }) => {
   open();
   const templates = within(await screen.findByRole("region", { name: "Playbook templates" }));
@@ -481,6 +482,12 @@ it.each([
   }
   if (title === "Webhook alerts" || title === "GitHub PR review") expect(button("Enable webhook")).toBeTruthy();
   if (title === "Vendor comparison") expect(screen.getByDisplayValue(/@Run.result/)).toBeTruthy();
+  if (title === "Side B poster") {
+    expect(screen.getByRole("group", { name: "Text · SIDE B" })).toBeTruthy();
+    expect(screen.getAllByRole("group", { name: /^Sticky Note ·/ })).toHaveLength(3);
+    expect(screen.getAllByRole("group", { name: "Pen drawing" })).toHaveLength(4);
+    expect(screen.getByRole("group", { name: "Highlighter drawing" })).toBeTruthy();
+  }
   expect(invoke).not.toHaveBeenCalledWith(channels.configureWebhook, expect.anything());
   expect(invoke).not.toHaveBeenCalledWith(channels.setSchedule, expect.anything());
   expect(invoke).not.toHaveBeenCalledWith(channels.runNow, expect.anything());

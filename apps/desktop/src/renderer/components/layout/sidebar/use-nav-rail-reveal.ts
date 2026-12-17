@@ -10,12 +10,6 @@ function hasVisibleFocus(element: Element): boolean {
   }
 }
 
-interface NavRailRevealOptions {
-  enabled: boolean;
-  /** Something anchored to the rail but rendered elsewhere (the help menu) is open. */
-  keepOpen: boolean;
-}
-
 /**
  * Reveal state for the auto-hidden navigation rail. Resting the pointer on the
  * left window edge, or moving keyboard focus into the rail, slides it in. It
@@ -24,7 +18,7 @@ interface NavRailRevealOptions {
  * the menu must not pull the trigger out from under it. Otherwise it slides
  * away after a short grace period.
  */
-export function useNavRailReveal({ enabled, keepOpen }: NavRailRevealOptions) {
+export function useNavRailReveal(enabled: boolean) {
   const railRef = useRef<HTMLElement>(null);
   const [revealed, setRevealed] = useState(false);
   const [wasEnabled, setWasEnabled] = useState(enabled);
@@ -33,7 +27,7 @@ export function useNavRailReveal({ enabled, keepOpen }: NavRailRevealOptions) {
     setWasEnabled(enabled);
     setRevealed(false);
   }
-  const state = useRef({ edge: false, rail: false, focus: false, keepOpen, timer: 0 });
+  const state = useRef({ edge: false, rail: false, focus: false, timer: 0 });
 
   const controller = useMemo(() => {
     const clearTimer = () => {
@@ -42,7 +36,7 @@ export function useNavRailReveal({ enabled, keepOpen }: NavRailRevealOptions) {
     };
     const isHeld = () => {
       const s = state.current;
-      return s.edge || s.rail || s.focus || s.keepOpen ||
+      return s.edge || s.rail || s.focus ||
         !!railRef.current?.querySelector('[aria-expanded="true"]');
     };
     const settle = () => {
@@ -84,7 +78,7 @@ export function useNavRailReveal({ enabled, keepOpen }: NavRailRevealOptions) {
           settle();
         },
         onFocus: (event: FocusEvent<HTMLElement>) => {
-          if (!hasVisibleFocus(event.target)) return;
+          if (!event.currentTarget.contains(event.target) || !hasVisibleFocus(event.target)) return;
           state.current.focus = true;
           reveal();
         },
@@ -96,11 +90,6 @@ export function useNavRailReveal({ enabled, keepOpen }: NavRailRevealOptions) {
       },
     };
   }, []);
-
-  useEffect(() => {
-    state.current.keepOpen = keepOpen;
-    if (!keepOpen) controller.settle();
-  }, [keepOpen, controller]);
 
   // Menus inside the rail announce themselves through `aria-expanded`; closing
   // one away from the rail lets it slide away again.

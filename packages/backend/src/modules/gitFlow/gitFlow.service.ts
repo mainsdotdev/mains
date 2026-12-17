@@ -866,13 +866,23 @@ export const gitFlowService = {
   // Publish (create the GitHub repo for a repo with no remote)
   // ───────────────────────────────────────────────────────────
 
-  async getGitHubCliStatus(): Promise<GitHubCliStatus> {
+  async getGitHubCliStatus(includeProfile = false): Promise<GitHubCliStatus> {
     try {
       const { stdout } = await execFileAsync(
         "gh",
-        ["api", "user", "--jq", ".login"],
+        ["api", "user", "--jq", includeProfile ? "{login, name, avatar_url}" : ".login"],
         { timeout: 15_000, env: { ...process.env, GH_PROMPT_DISABLED: "1" } },
       );
+      if (includeProfile) {
+        const user = JSON.parse(stdout) as { login?: unknown; name?: unknown; avatar_url?: unknown };
+        const login = typeof user.login === "string" ? user.login.trim() : "";
+        if (!login) return { status: "unavailable" };
+        const displayName = (typeof user.name === "string" && user.name.trim()) || login;
+        const avatarUrl = typeof user.avatar_url === "string" && URL.parse(user.avatar_url)?.protocol === "https:"
+          ? user.avatar_url
+          : "";
+        return { status: "ready", login, profile: { displayName, avatarUrl } };
+      }
       const login = stdout.trim();
       return login ? { status: "ready", login } : { status: "unavailable" };
     } catch (error) {

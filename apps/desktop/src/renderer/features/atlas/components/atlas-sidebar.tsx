@@ -13,6 +13,7 @@ import { Bookmark, Layers } from "@/components/ui/icons/space";
 import { ProjectIcon } from "@/components/layout/sidebar/project-icon";
 import { SidebarGroupSection } from "@/components/layout/sidebar/sidebar-group-section";
 import { SidebarTopRows } from "@/components/layout/sidebar/sidebar-top-rows";
+import { SidebarBottomRow } from "@/components/layout/sidebar/sidebar-bottom-row";
 import { cn } from "@/lib/cn";
 import { SIDEBAR_PRIMARY_ACTION_CLASS } from "@/lib/sidebar-layout";
 import { useGetAccountQuery, useListCollectionsQuery } from "@/lib/redux/api";
@@ -91,7 +92,7 @@ export function AtlasSidebar() {
         </Button>
       </SidebarTopRows>
       <nav
-        className="shrink-0 space-y-0.5 px-3 pb-3"
+        className="scroll-bounce min-h-0 space-y-0.5 overflow-y-auto noscrollbar px-3 pb-3"
         aria-label="Atlas content"
       >
         {ATLAS_TYPES.map(({ value, label }) => {
@@ -112,7 +113,7 @@ export function AtlasSidebar() {
           );
         })}
       </nav>
-      <div className="scroll-bounce min-h-0 flex-1 overflow-y-auto noscrollbar px-3 pt-7">
+      <div className="scroll-bounce min-h-12 flex-1 overflow-y-auto noscrollbar px-3 pt-7">
         <SidebarGroupSection
           groupKey="atlas-recents"
           label="Recents"
@@ -221,16 +222,15 @@ export function AtlasSidebar() {
           )}
         </nav>
       </div>
-      <div className="shrink-0 px-3 pb-3 pt-4">
+      <SidebarBottomRow>
         {account && (
           <AtlasTrashMenu
             key={ownerKey}
             accountId={account.id}
             collections={collections}
-            className={itemClass(false)}
           />
         )}
-      </div>
+      </SidebarBottomRow>
     </div>
   );
 }

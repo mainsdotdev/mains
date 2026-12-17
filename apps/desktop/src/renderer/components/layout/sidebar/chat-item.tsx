@@ -254,7 +254,7 @@ export function ChatItem({
                 }
               }}
               aria-label="Chat title"
-              className="block w-full bg-transparent text-sm text-primary-950 dark:text-primary"
+              className="block w-full bg-transparent text-s text-primary-950 dark:text-primary"
             />
           ) : (
             // The title is written twice: the generated one lands seconds
@@ -264,7 +264,7 @@ export function ChatItem({
             // Tone stays on `Text`; the animated span only carries layout.
             <Text
               as="span"
-              size="sm"
+              size="s"
               tone={isActive ? "contrast" : "default"}
               className="block min-w-0 flex-1"
             >

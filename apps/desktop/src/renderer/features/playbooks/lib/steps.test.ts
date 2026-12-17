@@ -164,6 +164,23 @@ it("combines three mixed incident reviews and saves only an approved recovery re
   expect(targets(followup)).toMatchObject([{ destination: "notification", title: "Checkout recovery needs attention" }]);
 });
 
+it("keeps the Side B sketches with their cards and reserves Atlas for approved proofs", () => {
+  const draft = newPlaybook(playbookTemplates().find(t => t.title === "Side B poster")!);
+  const copy = duplicatePlaybook(draft);
+  const [event, brief, fork, words, layout, proof, approval, page, revise] = copy.steps;
+  const design = copy.groups!.find(group => group.itemIds.includes(fork.id))!;
+  const notes = copy.annotations!.filter(item => design.itemIds.includes(item.id));
+  expect(design.itemIds).toEqual(expect.arrayContaining([words.id, layout.id, proof.id]));
+  expect(notes.map(item => item.kind).sort()).toEqual(["drawing", "sticky", "sticky"]);
+  expect(copy.annotations).toEqual(draft.annotations!.map(item => ({ ...item, id: expect.any(String) })));
+  const originalIds = new Set(draft.annotations!.map(item => item.id));
+  expect(copy.annotations!.every(item => !originalIds.has(item.id))).toBe(true);
+  expect(event.links).toEqual(link(brief.id));
+  expect(proof.links).toEqual(link(approval.id));
+  expect(approval.links).toEqual([...link(page.id), ...link(revise.id, "reject")]);
+  expect([page, revise]).toMatchObject([{ destination: "atlas" }, { destination: "notification" }]);
+});
+
 it("uses a local rule to deliver only webhook events with an error", () => {
   const template = playbookTemplates().find(t => t.title === "Webhook alerts")!;
   const [entry, rule, output] = playbookPath(newPlaybook(template).steps);

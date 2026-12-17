@@ -32,11 +32,9 @@ import { AtlasPageIcon } from "./atlas-page-icon";
 export function AtlasTrashMenu({
   accountId,
   collections,
-  className,
 }: {
   accountId: string;
   collections: { id: string; name: string }[];
-  className: string;
 }) {
   const id = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -53,7 +51,6 @@ export function AtlasTrashMenu({
   const [position, setPosition] = useState<{
     x: number;
     y: number;
-    anchorTop: number;
   } | null>(null);
   const [query, setQuery] = useState("");
   const [deleting, setDeleting] = useState<AtlasListItem | null>(null);
@@ -129,9 +126,13 @@ export function AtlasTrashMenu({
       <Button
         id={id}
         ref={triggerRef}
+        variant="icon"
+        iconSize="lg"
+        aria-label="Trash"
+        tooltip="Trash"
         aria-haspopup="menu"
         aria-expanded={!!position}
-        className={`${className} aria-expanded:bg-primary/50 dark:aria-expanded:bg-primary/5`}
+        className="ml-auto aria-expanded:bg-shell-selection"
         onClick={(event) => {
           if (position) {
             close();
@@ -140,20 +141,19 @@ export function AtlasTrashMenu({
           const rect = event.currentTarget.getBoundingClientRect();
           setQuery("");
           setPosition({
-            x: rect.right + 8,
-            y: rect.bottom,
-            anchorTop: rect.bottom,
+            x: rect.left,
+            y: rect.top - 4,
           });
         }}
       >
-        <Trash className="size-4 shrink-0" />
-        Trash
+        <Trash aria-hidden />
       </Button>
       <DropdownMenu
         isOpen={!!position}
         position={position ?? { x: 0, y: 0 }}
         onClose={close}
         aria-labelledby={id}
+        triggerRef={triggerRef}
         initialFocusRef={searchRef}
         openUpward
         origin="bottom-left"

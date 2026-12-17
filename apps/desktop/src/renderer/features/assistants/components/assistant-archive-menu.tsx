@@ -25,7 +25,7 @@ export function AssistantArchiveMenu({ accountId, assistants, error, onOpen, onR
     removedCallback.current = onRemoved;
     return () => { removedCallback.current = null; };
   }, [onRemoved]);
-  const [position, setPosition] = useState<{ x: number; y: number; anchorTop: number } | null>(null);
+  const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
   const [query, setQuery] = useState("");
   const [deleting, setDeleting] = useState<Assistant | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
@@ -63,20 +63,18 @@ export function AssistantArchiveMenu({ accountId, assistants, error, onOpen, onR
   }
 
   return <>
-    <Button id={id} ref={triggerRef} aria-haspopup="menu" aria-expanded={!!position}
-      className="flex w-full items-center gap-2 rounded-[10px] px-2 py-1.5 text-left text-s text-primary-950 hover:bg-primary/50 aria-expanded:bg-primary/50 dark:text-primary dark:hover:bg-primary/5 dark:aria-expanded:bg-primary/5"
-      onMouseDown={event => { if (position) event.stopPropagation(); }}
+    <Button id={id} ref={triggerRef} variant="icon" iconSize="lg" aria-label="Archived" tooltip="Archived"
+      aria-haspopup="menu" aria-expanded={!!position} className="ml-auto aria-expanded:bg-shell-selection"
       onClick={(event) => {
         if (position) { setPosition(null); return; }
         const rect = event.currentTarget.getBoundingClientRect();
         setQuery("");
-        setPosition({ x: rect.right + 8, y: rect.bottom, anchorTop: rect.bottom });
+        setPosition({ x: rect.left, y: rect.top - 4 });
       }}>
-      <Archive className="size-4 shrink-0" aria-hidden />
-      Archived
+      <Archive aria-hidden />
     </Button>
     <DropdownMenu isOpen={!!position} position={position ?? { x: 0, y: 0 }} onClose={() => setPosition(null)}
-      aria-labelledby={id} initialFocusRef={searchRef} openUpward origin="bottom-left" minWidth={0}
+      aria-labelledby={id} triggerRef={triggerRef} initialFocusRef={searchRef} openUpward origin="bottom-left" minWidth={0}
       className="flex max-h-[min(560px,calc(100vh-16px))] w-[min(320px,calc(100vw-16px))] flex-col p-2">
       <div className="relative m-1 mb-3 shrink-0">
         <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-primary-500" aria-hidden />

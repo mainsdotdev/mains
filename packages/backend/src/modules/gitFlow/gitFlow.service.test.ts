@@ -172,6 +172,18 @@ describe("gitFlowService — live branch invariants", () => {
     expect(workspaceMock.get).not.toHaveBeenCalled();
   });
 
+  it("reads the signed-in profile with the login as a fallback display name", async () => {
+    execFileMock.mockImplementationOnce((_command, _args, _options, callback) =>
+      callback(null, { stdout: JSON.stringify({ login: "octocat", name: null, avatar_url: "https://avatars.githubusercontent.com/u/1" }), stderr: "" }),
+    );
+
+    await expect(gitFlowService.getGitHubCliStatus(true)).resolves.toEqual({
+      status: "ready",
+      login: "octocat",
+      profile: { displayName: "octocat", avatarUrl: "https://avatars.githubusercontent.com/u/1" },
+    });
+  });
+
   it("commits and pushes the branch captured at action start", async () => {
     gitMock.getStagedDiff.mockResolvedValue("diff");
     gitMock.commit.mockResolvedValue({

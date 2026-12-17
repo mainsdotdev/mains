@@ -9,6 +9,7 @@ import {
   OpenCode,
   FolderGit,
   Keyboard,
+  Personalize,
   Playbooks,
   Relay,
   Settings,
@@ -108,6 +109,7 @@ export type SettingsNavItem = {
 
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   { id: "general", label: "General", icon: Settings, showInNav: true, navGroup: "app", Component: GeneralSettings },
+  { id: "personalization", label: "Profile", icon: Personalize, showInNav: true, navGroup: "app", Component: PersonalizationSettings },
   { id: "appearance", label: "Appearance", icon: Sun, showInNav: true, navGroup: "app", Component: AppearanceSettings },
   { id: "backends", label: "Connect", icon: Relay, showInNav: true, navGroup: "app", Component: BackendsSettings },
   { id: "playbooks", label: "Playbooks", icon: Playbooks, showInNav: true, navGroup: "features", Component: PlaybookSettings },
@@ -136,7 +138,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   { id: "opencode", label: "OpenCode", icon: OpenCode, showInNav: true, navGroup: "providers", Component: OpenCodeSettings },
   { id: "antigravity", label: antigravity.label, icon: antigravity.icon, showInNav: true, navGroup: "providers", Component: AntigravitySettings },
 
-  { id: "personalization", label: "Personalization", Component: PersonalizationSettings },
   { id: "schedules", label: "Schedules", Component: SchedulesSettings },
   { id: "security", label: "Security", Component: SecuritySettings },
   { id: "projects", label: "Projects", Component: ProjectsSettings },

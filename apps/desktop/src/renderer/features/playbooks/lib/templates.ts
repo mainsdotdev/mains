@@ -1,12 +1,13 @@
 import { link, type PlaybookAction, type PlaybookDraft, type PlaybookLink, type PlaybookNote, type PlaybookStep } from "@mains/contracts/playbooks";
 import { duplicateCanvasItems } from "./canvas-copy";
+import { newDrawing } from "./drawing";
 import { columnSpacing, defaultTiming, rowSpacing, stepHeight, stepWidth } from "./steps";
 
 export const playbookTitleLimit = 120;
 
 export interface PlaybookTemplate extends PlaybookDraft {
   icon: "sun" | "document" | "telescope" | "chat" | "rocket" | "plan" | "file" | "parallel" | "condition" | "webhook"
-    | "chart" | "github" | "calendar" | "clipboard";
+    | "chart" | "github" | "calendar" | "clipboard" | "vinyl";
   description: string;
   pickFiles?: boolean;
 }
@@ -294,7 +295,74 @@ export function playbookTemplates(): PlaybookTemplate[] {
         { ...hint(6, "Try the sample first. Then change the last line in Prompt to 40 failures out of 1,000 to test the ongoing incident path."), id: "scenario", color: "blue" },
       ],
     },
+    sideBPoster(),
   ];
+}
+
+function sideBPoster(): PlaybookTemplate {
+  const underline = newDrawing([
+    [12, -78], [48, -82], [102, -85], [143, -84], [101, -79], [34, -73],
+  ], "highlighter", { color: "pink", size: "medium" });
+  const waveform = newDrawing([
+    [199, -138], [235, -139], [253, -143], [262, -156], [270, -119], [280, -168], [291, -108],
+    [302, -184], [315, -92], [327, -163], [339, -122], [352, -145], [369, -139], [384, -139],
+    [396, -172], [410, -95], [424, -222], [439, -64], [453, -192], [465, -106], [479, -157],
+    [493, -127], [502, -140], [526, -142], [539, -160], [549, -116], [562, -150], [576, -137], [649, -139],
+  ], "pen", { color: "orange", size: "thick" });
+  const arrow = newDrawing([
+    [230, 295], [192, 311], [149, 313], [120, 300], [116, 280], [132, 269], [153, 273],
+    [153, 292], [135, 300], [104, 289], [81, 265], [73, 229], [84, 192], [99, 171], [101, 169],
+    [71, 182], [67, 184], [97, 170], [101, 169], [103, 204],
+  ], "pen", { color: "yellow", size: "thick" });
+  const headphones = newDrawing([
+    [823, 288], [822, 264], [828, 242], [843, 220], [870, 203], [903, 199], [934, 206],
+    [957, 223], [971, 247], [975, 272], [970, 306], [957, 319], [939, 314], [946, 267],
+    [954, 260], [973, 267], [972, 280], [966, 255], [952, 233], [929, 218], [900, 213],
+    [871, 218], [846, 234], [832, 255], [827, 280], [837, 268], [852, 265], [859, 312],
+    [851, 322], [833, 316], [823, 292], [834, 313], [842, 340], [870, 354], [913, 351],
+    [979, 331], [1008, 335], [1012, 350], [997, 360], [976, 349], [995, 337], [1033, 339], [1076, 354],
+  ], "pen", { color: "orange", size: "thick" });
+  const star = newDrawing([
+    [2112, -137], [2150, -144], [2152, -145], [2160, -186], [2161, -190], [2174, -151], [2176, -149],
+    [2214, -154], [2218, -154], [2182, -128], [2181, -126], [2199, -92], [2200, -89], [2165, -110],
+    [2163, -111], [2132, -84], [2130, -81], [2142, -118], [2143, -120], [2110, -137],
+  ], "pen", { color: "green", size: "thick" });
+  const text = { kind: "text", color: "default", bold: false, strike: false, size: "medium" } as const;
+  const sticky = { ...text, kind: "sticky", width: 280, height: 152 } as const;
+  return {
+    title: "Side B poster",
+    icon: "vinyl",
+    description: "Plan a record swap poster with sketches, sticky notes and a proof check.",
+    steps: [
+      card("event", 0, 0, { kind: "prompt", text: "Side B is a vinyl swap at Studio 12 this Friday. Doors at 8 PM. Free entry. Keep the line “Bring one. Spin one. Swap one.” Use a sketch of tangerine headphones on midnight blue. Loop the cable once before it trails off the page." }, link("brief")),
+      card("brief", 1, 0, run("Turn the event notes into a short poster brief. Keep the event facts, exact tagline, colors and illustration idea. Use only the supplied details."), link("studio")),
+      card("studio", 2, 0, { kind: "parallel", branches: ["copy", "art"], limit: 2, mergeId: "proof" },
+        [...link("words", "copy"), ...link("layout", "art")]),
+      card("words", 3, -1, run("Write the poster copy under the heading Poster text. Lead with the event name. Give each sentence of the tagline its own line. Include the day, venue, door time and admission."), link("proof")),
+      card("layout", 3, 1, run("Describe a two-color A3 poster under the heading Art direction. Place the illustration, title and tagline. Make the door time readable from across the room. Give the designer three short layout instructions in text."), link("proof")),
+      card("proof", 4, 0, { kind: "merge", threshold: null, format: "text", failure: "retry" }, link("approve")),
+      card("approve", 5, 0, { kind: "approval", question: "Save the poster copy and art direction to Atlas?" },
+        [...link("page"), ...link("revise", "reject")]),
+      card("page", 6, -0.75, output("atlas", "Side B poster brief")),
+      card("revise", 6, 0.75, output("notification", "Side B poster needs edits")),
+    ],
+    annotations: [
+      { ...text, id: "old-name", x: 6, y: -228, width: 164, height: 44, text: "Spin Club", strike: true, color: "pink" },
+      { ...text, id: "title", x: 6, y: -180, width: 164, height: 70, text: "SIDE B", size: "title", bold: true },
+      underline, waveform, arrow,
+      { ...sticky, id: "change", x: 260, y: 206, color: "yellow", text: "Doors moved to 8 PM.\nI fixed the brief.\nCheck the proof!" },
+      { ...sticky, id: "tagline", x: 772, y: -204, color: "pink", text: "Bring one.\nSpin one.\nSwap one.", size: "large", bold: true, height: 164 },
+      headphones,
+      { ...sticky, id: "sketch", x: 1520, y: 200, color: "blue", text: "Let the cable trail off\nthe page. Keep that\nlittle loop." },
+      { ...text, id: "check", x: 1880, y: -174, width: 212, height: 104, text: "Can you read\n8 PM from the\ndoor?", bold: true },
+      star,
+    ],
+    groups: [
+      { id: "concept", name: "The brief · v2", color: "blue", itemIds: ["event", "brief", "old-name", "title", underline.id, waveform.id, arrow.id, "change"] },
+      { id: "design", name: "Copy & art direction", color: "purple", itemIds: ["studio", "words", "layout", "proof", "tagline", headphones.id, "sketch"] },
+      { id: "review", name: "Proof check", color: "green", itemIds: ["approve", "page", "revise", "check", star.id] },
+    ],
+  };
 }
 
 function copyDraft({ title, steps, annotations, groups, lockedIds }: PlaybookDraft): PlaybookDraft {

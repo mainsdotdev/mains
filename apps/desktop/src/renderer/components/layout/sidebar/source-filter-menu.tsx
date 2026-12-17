@@ -5,7 +5,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSub,
 } from "@/components/ui";
-import { Bridge, DeviceLaptop, Layers } from "@/components/ui/icons";
+import { Bridge, DeviceLaptop, SidebarFilter } from "@/components/ui/icons";
 import type { WorkspaceListSources } from "@/lib/redux/slices/appSettingsSlice";
 
 interface SourceFilterProps {
@@ -101,7 +101,7 @@ export function SourceFilterButton({
             : undefined
         }
       >
-        <Layers className="w-3.5 h-3.5 transition-colors" />
+        <SidebarFilter className="w-3.5 h-3.5 transition-colors" />
       </Button>
       <DropdownMenu
         isOpen={isOpen}

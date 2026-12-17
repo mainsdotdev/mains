@@ -63,10 +63,10 @@ import {
   useGetProviderAccountInfoQuery,
   useGetProviderModelsQuery,
 } from "@/lib/redux/api";
-import { getProviderVariant } from "@/lib/provider-variants";
+import { getProviderVariant, getProviderVariantById } from "@/lib/provider-variants";
 import { isDocumentRenderImage } from "@/lib/document-viewer";
 import { dedupeGeneratedImageCopies } from "../lib/dedupe-generated-images";
-import { Button, Text, Tooltip } from "@/components/ui";
+import { Button, Text, Tooltip, toast } from "@/components/ui";
 import { formatCostFromMicros, formatDurationMs } from "@/lib/format";
 import { ResponseFooter } from "./response-footer";
 import { RunHandoffSource } from "./run-handoff-source";
@@ -297,7 +297,7 @@ function AgentTurnMessagesAccordion({
             >
               <span className="min-w-0 wrap-break-word">{label}</span>
               <ArrowUp
-                className={`size-3.5 shrink-0 opacity-70 transition-transform duration-300 ease-out ${open ? "rotate-180" : "rotate-90"}`}
+                className={`size-3.5 shrink-0 translate-y-px opacity-70 transition-transform duration-300 ease-out ${open ? "rotate-180" : "rotate-90"}`}
               />
             </Button>
           </div>
@@ -413,25 +413,32 @@ export function WorkspaceEvents({
   const sourceRunId = runHandoffSourceId(activeRun?.configSnapshot);
   const [viewCache] = useState(createTranscriptViewCache);
   const transcriptView = useMemo(() => isRunTabActive ? viewCache.get(activeTab) : null, [isRunTabActive, activeTab, viewCache]);
-  const { data: providerModels = [] } = useGetProviderModelsQuery(
-    activeRun?.providerId ?? "",
-    { skip: !!replica || !activeRun?.providerId },
+  const { data: providerModels = [], refetch: refetchModels, isFetching: isFetchingModels } = useGetProviderModelsQuery(
+    transcriptProviderId,
+    { skip: !!replica || !activeRun },
   );
 
-  // Being signed out entirely is already reported above the composer, with a
-  // recheck the run-anchored notice does not offer. The notice below is for the
-  // case that probe cannot see: a run that died on a refresh-token failure while
-  // the account still reads as signed in. Same query as the composer's, so RTK
-  // Query serves it from cache rather than probing twice.
-  const { data: providerAccountInfo } = useGetProviderAccountInfoQuery(
-    descriptor.providerId,
-    { refetchOnFocus: false, skip: !!replica },
-  );
+  // The composer handles signed-out accounts. A run can still fail with an
+  // expired token or invalid API key while the CLI reports an account.
+  const authProvider = getProviderVariantById(transcriptProviderId) ?? descriptor;
+  const {
+    currentData: providerAccountInfo,
+    refetch: refetchAccountInfo,
+    isFetching: isFetchingAccountInfo,
+  } = useGetProviderAccountInfoQuery(transcriptProviderId, { refetchOnFocus: false, skip: !!replica });
   const providerSignedOut =
     !!providerAccountInfo && providerAccountInfo.account === null;
   const activeRunFailedOnAuth =
     activeRun?.status === "failed" &&
     classifyRunErrorKind(activeRun.lastError) === "auth";
+  const recheckAuth = async () => {
+    const [account, models] = await Promise.all([refetchAccountInfo(), refetchModels()]);
+    if (account.isError || models.isError) {
+      toast.error(`Couldn’t check access to ${authProvider.label}. Try again.`);
+    } else if (account.data?.account) {
+      toast(`${authProvider.label} found your account. Resend your message to verify access.`);
+    }
+  };
   const isRunning =
     (isSubmitting || activeRun?.status === "running" || activeRun?.status === "queued") && (!replica || replica.online === true);
   const activity = useRunActivity(activeRun?.providerId === "codex" && activeRun.status === "running" ? activeRun.id : null);
@@ -811,9 +818,11 @@ export function WorkspaceEvents({
                   : undefined} />
               {!replica && activeRunFailedOnAuth && !providerSignedOut && (
                 <ProviderAuthNotice
-                  variant={variant}
+                  variant={authProvider.variant}
                   title="Authentication expired"
                   message={activeRun?.lastError}
+                  onRecheck={recheckAuth}
+                  isRechecking={isFetchingAccountInfo || isFetchingModels}
                 />
               )}
               {isRunning && !history?.historical && !hasActiveImageGeneration && (appearance === "assistant"

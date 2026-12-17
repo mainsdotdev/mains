@@ -17,6 +17,10 @@ export const SETTINGS_SEARCH = {
     menuIcon: setting("menu-icon", getRuntimeOS() === "darwin" ? "Menu Bar Icon" : "Tray Icon", "system status", () => capabilities.windowChrome),
     updates: setting("software-updates", "Software Updates", "version installer download", () => capabilities.windowChrome),
   },
+  personalization: {
+    displayName: setting("display-name", "Display Name", "profile account name"),
+    avatarUrl: setting("avatar-url", "Avatar URL", "profile photo picture"),
+  },
   appearance: {
     mode: setting("mode", "Mode", "theme light dark auto system"),
     glassEffects: setting("glass-effects", "Glass effects", "blur highlights", () => GLASS_EFFECTS_AVAILABLE),

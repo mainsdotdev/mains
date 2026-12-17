@@ -1,14 +1,13 @@
-import type { CSSProperties, MouseEvent } from "react";
+import type { CSSProperties } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui";
 import {
   AssistantSteps,
   Bridge,
   Home,
+  Mains,
   Playbooks,
   Plugin,
-  Question,
-  Settings,
   Task,
 } from "@/components/ui/icons";
 import { Clock, Globe } from "@/components/ui/icons/space";
@@ -16,10 +15,8 @@ import { needsPlaybookReview, PLAYBOOKS_PATH } from "@/features/playbooks/lib/na
 import { RealtimeVoiceDock } from "@/features/workspace/components/realtime-voice-dock";
 import { useResolvedAppTheme } from "@/hooks/use-app-theme";
 import { useIsDarkMode } from "@/hooks/use-is-dark-mode";
-import { isSettingsRoute, isWorkspaceRoute } from "@/lib/layout";
+import { isWorkspaceRoute } from "@/lib/layout";
 import { isElectron } from "@/lib/platform";
-import { useKeyboardShortcutBinding } from "@/providers/keyboard-shortcuts-provider";
-import { keyboardShortcutLabel } from "../../../../shared/keyboard-shortcuts";
 import { useMcpAppExtensions } from "@/hooks/use-mcp-app-extensions";
 import { useMcpAppPanel } from "@/hooks/use-mcp-app-panel";
 import { McpAppRail } from "./mcp-app-rail";
@@ -33,9 +30,6 @@ interface NavigationRailProps {
   pluginsDisabledReason?: string;
   onHomeClick: () => void;
   onAtlasClick?: () => void;
-  onSettingsClick: () => void;
-  onHelpClick: (event: MouseEvent) => void;
-  helpMenuOpen: boolean;
 }
 
 export function NavigationRail({
@@ -43,28 +37,18 @@ export function NavigationRail({
   pluginsDisabledReason,
   onHomeClick,
   onAtlasClick,
-  onSettingsClick,
-  onHelpClick,
-  helpMenuOpen,
 }: NavigationRailProps) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const appTheme = useResolvedAppTheme();
   const isDarkMode = useIsDarkMode();
   const autoHide = useAppSelector((state) => state.appSettings.navRailAutoHide === true);
-  const { railRef, revealed, edgeProps, railProps } = useNavRailReveal({
-    enabled: autoHide,
-    keepOpen: helpMenuOpen,
-  });
+  const { railRef, revealed, edgeProps, railProps } = useNavRailReveal(autoHide);
   // A rail that slides over the content needs its own surface; the window's
   // translucency only shows through the column the layout reserves for it.
   const translucent = appTheme[isDarkMode ? "dark" : "light"].translucent && !autoHide;
-  const settingsShortcut = keyboardShortcutLabel(
-    useKeyboardShortcutBinding("app.openSettings"),
-  );
   const appPanel = useMcpAppPanel();
   const homeActive = isWorkspaceRoute(pathname) && !appPanel?.isOpen;
-  const settingsActive = isSettingsRoute(pathname);
   const { entries: appExtensions } = useMcpAppExtensions();
   const { currentData: supportsPlaybooks } = usePlaybookSupportQuery();
   const { reviewCount } = useGetPlaybooksQuery(undefined, {
@@ -88,7 +72,7 @@ export function NavigationRail({
     { label: "Bridge", path: "/bridge", Icon: Bridge },
   ];
   const buttonClass = (active: boolean) =>
-    `flex size-8 shrink-0 items-center justify-center rounded-xl transition-colors ${
+    `flex size-8.5 shrink-0 items-center justify-center rounded-xl transition-colors ${
       active
         ? ` text-primary-800  ${translucent ? " dark:bg-primary/5 bg-primary/50 " :" dark:bg-primary-800 bg-primary-200/50 "}  dark:text-primary`
         : "text-primary-600 hover:bg-primary-300/20 dark:text-primary-400 dark:hover:bg-primary/10"
@@ -108,14 +92,16 @@ export function NavigationRail({
     )}
     <aside
       ref={railRef}
-      className={`fixed inset-y-0 left-0 z-(--z-panel) flex flex-col items-center overflow-hidden overscroll-none mt-(--shell-content-top) mb-1.25 mx-1.25 p-1.5 rounded-2xl ${translucent ? "bg-transparent" : "dark:bg-primary-950 bg-primary"} ${
+      className={`pointer-events-none fixed inset-y-0 left-(--nav-rail-inset) z-(--z-panel) mt-(--shell-content-top) mb-(--nav-rail-inset) grid w-(--nav-rail-size) grid-cols-1 ${
+        // Leave room for the sidebar title and profile when the rail has to scroll.
         autoHide
-          ? "shadow-lg ring-1 ring-primary-300/50 dark:ring-primary-800 transition-[transform,opacity] duration-150 ease-out motion-reduce:transition-none"
-          : ""
+          ? "grid-rows-[minmax(var(--sidebar-bottom-row-height),1fr)_minmax(0,max-content)_minmax(var(--sidebar-bottom-row-height),1fr)]"
+          : "grid-rows-[minmax(min-content,1fr)_minmax(0,max-content)_minmax(min-content,1fr)]"
+      } ${
+        autoHide ? "transition-[transform,opacity] duration-150 ease-out motion-reduce:transition-none" : ""
       }`}
       style={
         {
-          width: "var(--nav-rail-size)",
           WebkitAppRegion: "no-drag",
           ...(autoHide && {
             transform: revealed ? "translate3d(0,0,0)" : "translate3d(calc(-100% - 1.5rem),0,0)",
@@ -128,86 +114,75 @@ export function NavigationRail({
       data-revealed={autoHide ? revealed : undefined}
       {...railProps}
     >
-      <nav className="scroll-bounce flex min-h-0 flex-col items-center gap-2 overflow-y-auto" aria-label="Pages">
-        <Button
-          variant="bare"
-          className={buttonClass(homeActive)}
-          tooltip="Home"
-          tooltipPosition="right"
-          aria-label="Home"
-          aria-current={homeActive ? "page" : undefined}
-          onClick={() => {
-            appPanel?.close();
-            onHomeClick();
-          }}
-        >
-          <Home className="size-5" filled={homeActive} aria-hidden />
-        </Button>
-        {destinations.map(({ label, path, Icon, disabledReason, badge }) => {
-          const active = !disabledReason && (pathname === path || pathname.startsWith(`${path}/`));
-          const description = badge ? `${badge} awaiting review` : undefined;
-          return (
-            <Button
-              key={path}
-              variant="bare"
-              className={`relative ${buttonClass(active)}`}
-              tooltip={disabledReason ?? (description ? `${label} · ${description}` : label)}
-              tooltipPosition="right"
-              aria-label={label}
-              aria-description={description}
-              aria-current={active ? "page" : undefined}
-              disabled={!!disabledReason}
-              onClick={() => {
-                appPanel?.close();
-                if (path === "/atlas" && onAtlasClick) onAtlasClick();
-                else navigate(path);
-              }}
-            >
-              <Icon
-                className={`size-5 ${label === "Plugins" ? "-rotate-45" : ""}`}
-                filled={active}
-                aria-hidden
-              />
-              {!!badge && (
-                <span aria-hidden className="absolute -right-0.5 -top-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-accent px-0.5 text-[10px] font-medium leading-none text-accent-foreground">
-                  {badge > 9 ? "9+" : badge}
-                </span>
-              )}
-            </Button>
-          );
-        })}
-        {isElectron && <InstalledAppsMenu buttonClass={buttonClass} />}
-        {appExtensions.length > 0 && <McpAppRail entries={appExtensions} buttonClass={buttonClass} />}
+      {!autoHide && (
+        <div className="row-start-1 mt-1 grid h-8 place-items-center self-start">
+          <Mains role="img" aria-label="Mains" className="size-4.75 text-primary-800 dark:text-primary-200" />
+        </div>
+      )}
+      <nav className={`pointer-events-auto row-start-2 flex min-h-0 flex-col items-center rounded-2xl
+        ${translucent ? "bg-transparent" : "bg-primary dark:bg-primary-950"}
+        ${autoHide ? "shadow-lg ring-1 ring-primary-300/50 dark:ring-primary-800" : ""}`}
+        aria-label="Pages"
+      >
+        <div className="noscrollbar scroll-bounce flex w-full min-h-0 flex-col items-center gap-2.25 overflow-y-auto px-1.5 py-2.5">
+          <Button
+            variant="bare"
+            className={buttonClass(homeActive)}
+            tooltip="Home"
+            tooltipPosition="right"
+            aria-label="Home"
+            aria-current={homeActive ? "page" : undefined}
+            onClick={() => {
+              appPanel?.close();
+              onHomeClick();
+            }}
+          >
+            <Home className="size-5.25" filled={homeActive} aria-hidden />
+          </Button>
+          {destinations.map(({ label, path, Icon, disabledReason, badge }) => {
+            const active = !disabledReason && (pathname === path || pathname.startsWith(`${path}/`));
+            const description = badge ? `${badge} awaiting review` : undefined;
+            return (
+              <Button
+                key={path}
+                variant="bare"
+                className={`relative ${buttonClass(active)}`}
+                tooltip={disabledReason ?? (description ? `${label} · ${description}` : label)}
+                tooltipPosition="right"
+                aria-label={label}
+                aria-description={description}
+                aria-current={active ? "page" : undefined}
+                disabled={!!disabledReason}
+                onClick={() => {
+                  appPanel?.close();
+                  if (path === "/atlas" && onAtlasClick) onAtlasClick();
+                  else navigate(path);
+                }}
+              >
+                <Icon
+                  className={`size-5.25 ${label === "Plugins" ? "-rotate-45" : ""}`}
+                  filled={active}
+                  aria-hidden
+                />
+                {!!badge && (
+                  <span aria-hidden className="absolute -right-0.5 -top-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-accent px-0.5 text-[10px] font-medium leading-none text-accent-foreground">
+                    {badge > 9 ? "9+" : badge}
+                  </span>
+                )}
+              </Button>
+            );
+          })}
+          {isElectron && <InstalledAppsMenu buttonClass={buttonClass} />}
+          {appExtensions.length > 0 && <McpAppRail entries={appExtensions} buttonClass={buttonClass} />}
+        </div>
       </nav>
 
-      <div className="mt-auto flex min-h-0 flex-col items-center gap-1">
-        {/* An auto-hidden rail would hide a live call; App floats the dock instead. */}
-        {!autoHide && <RealtimeVoiceDock />}
-        <Button
-          variant="bare"
-          className={buttonClass(false)}
-          tooltip="Help & Resources"
-          tooltipPosition="right"
-          aria-label="Help & Resources"
-          aria-haspopup="menu"
-          aria-expanded={helpMenuOpen}
-          onClick={onHelpClick}
-        >
-          <Question className="size-4.5" aria-hidden />
-        </Button>
-        <Button
-          variant="bare"
-          className={buttonClass(settingsActive)}
-          tooltip="Settings"
-          tooltipShortcut={settingsShortcut}
-          tooltipPosition="right"
-          aria-label="Settings"
-          aria-current={settingsActive ? "page" : undefined}
-          onClick={onSettingsClick}
-        >
-          <Settings className="size-4.5" filled={settingsActive} aria-hidden />
-        </Button>
-      </div>
+      {/* An auto-hidden rail would hide a live call; App floats the dock instead. */}
+      {!autoHide && (
+        <div className="row-start-3 flex w-full flex-col items-center self-end pb-(--sidebar-bottom-row-height) *:pointer-events-auto">
+          <RealtimeVoiceDock />
+        </div>
+      )}
     </aside>
     </>
   );

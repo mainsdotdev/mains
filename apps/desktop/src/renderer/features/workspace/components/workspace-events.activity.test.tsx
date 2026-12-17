@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CHANNELS } from "@mains/contracts/channels";
 import { ok } from "@mains/contracts/service-response";
+import { toastStore } from "@/components/ui";
 import { baseApi } from "@/lib/redux/api/baseApi";
 import { resetTransport, setTransport } from "@/lib/transport";
 import { useRunActivityLifecycle } from "../hooks/use-run-activity";
@@ -16,6 +17,9 @@ import type { FollowUpAnchor } from "./follow-up-suggestion";
 import { WorkspaceEvents } from "./workspace-events";
 
 const settings = vi.hoisted(() => ({ showToolCalls: true, showTurnChanges: false }));
+const auth = vi.hoisted(() => ({
+  open: vi.fn(), account: vi.fn(), models: vi.fn(), signedOut: false, fetchingModels: false,
+}));
 const jumpToRun = vi.hoisted(() => vi.fn());
 vi.mock("../hooks/use-jump-to-run", () => ({ useJumpToRun: () => jumpToRun }));
 vi.mock("./tools/info-group", () => ({
@@ -28,7 +32,7 @@ vi.mock("./signal-tab-content", () => ({ SignalTabContent: () => null }));
 vi.mock("./note-tab-content", () => ({ NoteTabContent: () => null }));
 vi.mock("./turn-rail", () => ({ TurnRail: () => null }));
 vi.mock("./realtime-voice-bar", () => ({ RealtimeVoiceBar: () => null }));
-vi.mock("./provider-auth-notice", () => ({ ProviderAuthNotice: () => null }));
+vi.mock("../hooks/use-provider-auth-terminal", () => ({ useProviderAuthTerminal: () => ({ open: auth.open }) }));
 vi.mock("./turn-changes-card", () => ({ TurnChangesCard: () => <div>Workspace edited files</div> }));
 vi.mock("../hooks/use-plugin-logos", () => ({ usePluginLogoMap: () => new Map(), normalizeSlug: (name: string) => name, renderPluginIcon: () => null }));
 vi.mock("../hooks/use-open-file-in-editor", () => ({ useOpenFileInEditor: () => vi.fn() }));
@@ -36,12 +40,22 @@ vi.mock("@/hooks/use-local-image-url", () => ({ useLocalImageUrl: () => undefine
 vi.mock("@/hooks/use-mode-config", () => ({ useModeConfig: () => ({ showTurnChanges: settings.showTurnChanges }) }));
 vi.mock("@/lib/redux/api", () => ({
   useGetAppSettingsQuery: () => ({ data: settings }),
-  useGetProviderAccountInfoQuery: () => ({ data: { account: { id: "account" } } }),
-  useGetProviderModelsQuery: () => ({ data: [] }),
+  useGetProviderAccountInfoQuery: (id: string) => ({
+    currentData: { account: auth.signedOut ? null : { id: "account" } }, refetch: () => auth.account(id),
+  }),
+  useGetProviderModelsQuery: (id: string) => ({ data: [], refetch: () => auth.models(id), isFetching: auth.fetchingModels }),
 }));
 
 beforeEach(() => { settings.showToolCalls = true; settings.showTurnChanges = false; });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  auth.signedOut = false;
+  auth.fetchingModels = false;
+  auth.account.mockReset();
+  auth.models.mockReset();
+  auth.open.mockClear();
+  toastStore.dismissAll();
+});
 const run: Run = { id: "run", workspaceId: "ws", status: "running", providerId: "codex", mode: "developer", goal: "Refactor" };
 const prompt: RunEvent = { id: "prompt", type: "artifact", content: "Refactor", timestamp: new Date(1000), metadata: { kind: "user-prompt" } };
 const read: RunEvent = { id: "read", type: "tool_call", content: "Read:", timestamp: new Date(2000), metadata: { toolName: "Read", status: "done", input: { file_path: "hero.tsx" } } };
@@ -51,6 +65,40 @@ const image: RunEvent = { id: "view", type: "tool_call", content: "ImageView:", 
 } };
 const props = { runs: [run], activeTab: run.id, currentEvents: [prompt, read, command], currentWorkspace: null,
   eventsEndRef: createRef<HTMLDivElement>() as RefObject<HTMLDivElement>, issueTabs: [], variant: "codex" as const };
+
+it("rechecks the failed run's account and models without opening sign-in", async () => {
+  const failed: Run = { ...run, providerId: "claude_code", status: "failed", lastError: "Invalid API key" };
+  const events = () => <WorkspaceEvents {...props} runs={[failed]} currentEvents={[prompt]} />;
+  auth.account.mockResolvedValue({ data: { account: { type: "apiKey" } } });
+  auth.models.mockResolvedValue({ data: [] });
+  const view = render(events());
+  expect(view.getByRole("button", { name: "Sign in" })).toBeTruthy();
+  const check = view.getByRole("button", { name: "Check again" }) as HTMLButtonElement;
+  fireEvent.click(check);
+  expect(auth.account).toHaveBeenCalledExactlyOnceWith("claude_code");
+  expect(auth.models).toHaveBeenCalledExactlyOnceWith("claude_code");
+  expect(auth.open).not.toHaveBeenCalled();
+  await waitFor(() => expect(toastStore.toasts[0]?.message).toContain("Resend your message"));
+  expect(view.getByText("Authentication expired")).toBeTruthy();
+
+  auth.fetchingModels = true;
+  view.rerender(events());
+  expect(check.disabled).toBe(true);
+  auth.fetchingModels = false;
+  auth.signedOut = true;
+  view.rerender(events());
+  expect(view.queryByText("Authentication expired")).toBeNull();
+});
+
+it("reports a failed recheck even when the query still has cached account data", async () => {
+  auth.account.mockResolvedValue({ isError: true, data: { account: { type: "chatgpt" } } });
+  auth.models.mockResolvedValue({ data: [] });
+  const failed: Run = { ...run, status: "failed", lastError: "Authentication failed" };
+  const view = render(<WorkspaceEvents {...props} runs={[failed]} currentEvents={[prompt]} />);
+  fireEvent.click(view.getByRole("button", { name: "Check again" }));
+  await waitFor(() => expect(toastStore.toasts[0]?.type).toBe("error"));
+  expect(view.getByRole("button", { name: "Sign in" })).toBeTruthy();
+});
 
 it("forks from the selected Claude reply, including inherited history, with no timestamp guess", () => {
   const finished: Run = { ...run, providerId: "claude_code", status: "succeeded" };

@@ -7,10 +7,12 @@ import { accounts } from "../schema";
 
 type CreateAccountPayload = InferInsertModel<typeof accounts>;
 
+export const DEFAULT_ACCOUNT_DISPLAY_NAME = "User";
+
 export const seedAccounts: CreateAccountPayload[] = [
   {
     id: "default",
-    displayName: "User",
+    displayName: DEFAULT_ACCOUNT_DISPLAY_NAME,
     email: "user@example.com",
     company: null,
     jobTitle: null,

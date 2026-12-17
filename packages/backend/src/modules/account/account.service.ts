@@ -1,7 +1,10 @@
+import { isAccountAvatarUrl } from "@mains/contracts/account-avatar";
+import { storeAccountAvatar } from "./account-avatar.storage";
 import { ACCOUNT_ID } from "./account.constants";
 import { accountRepo } from "./account.repo";
 import { validateUpdatePayload } from "./account.validation";
 import {
+  canImportGitHubProfile,
   formatAccountResponse,
   type AccountRecord,
   type AccountResponse,
@@ -41,6 +44,25 @@ export const accountService = {
    */
   async getAccount(): Promise<AccountResponse> {
     return formatAccountResponse(await this.ensureAccount());
+  },
+
+  async importGitHubProfile(payload: unknown): Promise<AccountResponse> {
+    const { data: { displayName, avatarUrl } } = validateUpdatePayload(payload);
+    if (!displayName) throw new Error("Enter a display name.");
+    if (avatarUrl === undefined || (avatarUrl && !isAccountAvatarUrl(avatarUrl))) throw new Error("Enter an HTTP or HTTPS image URL.");
+
+    const account = await this.ensureAccount();
+    if (!canImportGitHubProfile(account)) return formatAccountResponse(account);
+
+    const { avatarImage } = payload as { avatarImage?: unknown };
+    const localAvatar = avatarImage === undefined ? undefined : await storeAccountAvatar(avatarImage);
+    let updated: AccountRecord | null = null;
+    try {
+      updated = await accountRepo.update(account.id, { displayName, avatarUrl: localAvatar?.reference ?? avatarUrl }, account);
+    } finally {
+      if (localAvatar && updated?.avatarUrl !== localAvatar.reference) await localAvatar.discard();
+    }
+    return formatAccountResponse(updated);
   },
 
   /**

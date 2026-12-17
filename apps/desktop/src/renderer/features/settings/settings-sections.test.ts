@@ -54,7 +54,7 @@ describe("Settings sections", () => {
     ]);
     const [app, features] = SETTINGS_NAV_GROUPS;
     expect(app.items.map((item) => item.id)).toEqual([
-      "general", "appearance", "backends", "notifications", "shortcuts",
+      "general", "personalization", "appearance", "backends", "notifications", "shortcuts",
     ]);
     expect(features.items.map((item) => item.id)).toEqual([
       "playbooks", "atlas", "git", "lens", "dashboard", "archive",
@@ -63,6 +63,7 @@ describe("Settings sections", () => {
     expect(getSettingsSection("shortcuts").label).toBe("Keyboard Shortcuts");
     expect(getSettingsSection("notifications").label).toBe("Notifications");
     expect(getSettingsSection("backends").label).toBe("Connect");
+    expect(getSettingsSection("personalization").label).toBe("Profile");
   });
 
   it("lists every agent provider under the Providers group", async () => {

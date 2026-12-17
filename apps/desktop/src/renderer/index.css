@@ -48,6 +48,8 @@ html:not(.app-ready) *::after {
   /* The rail's own width. `--nav-rail-width` is the room the layout reserves
      for it, which auto-hide sets to 0px (see `lib/layout.ts`). */
   --nav-rail-size: 3rem;
+  --nav-rail-inset: 0.3125rem;
+  --sidebar-bottom-row-height: 2.75rem;
 }
 
 :root.mains-macos {

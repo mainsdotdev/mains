@@ -4,11 +4,14 @@ import { AnimatePresence } from "motion/react";
 import { SidebarHeader } from "./sidebar-header";
 import { SidebarTopRows } from "./sidebar-top-rows";
 import { SidebarFooter } from "./sidebar-footer";
+import { SidebarBottomRow } from "./sidebar-bottom-row";
+import { SidebarProfileMenu } from "./sidebar-profile-menu";
 import { SidebarContent } from "./sidebar-content";
 import { NavigationRail } from "./navigation-rail";
 import { AssistantsSidebar } from "@/features/assistants/components/assistants-sidebar";
 import { AtlasSidebar } from "@/features/atlas/components/atlas-sidebar";
 import { TasksSidebar } from "@/features/tasks/components/tasks-sidebar";
+import type { SettingsRouteId } from "@/features/settings/settings-sections";
 import DeleteConfirmationModal from "./delete-confirmation-modal";
 import NewButton from "./new-button";
 import SettingsView from "./settings-view";
@@ -98,9 +101,9 @@ export default function Sidebar({ collapsed }: SidebarProps) {
     if (isHomeRoute) lastHomePath.current = { backendId, path: location.pathname + location.search };
   }, [isHomeRoute, backendId, location.pathname, location.search]);
 
-  const openSettings = () => {
+  const openSettings = (section?: SettingsRouteId) => {
     dispatch(setSidebarCollapsed(false));
-    if (!isSettingsOpen) handleOpenSettings();
+    if (!isSettingsOpen || section) handleOpenSettings(section);
   };
   const handleHomeClick = () => {
     dispatch(setSidebarCollapsed(false));
@@ -260,7 +263,6 @@ export default function Sidebar({ collapsed }: SidebarProps) {
       navigate(WORKSPACE_BASE_PATH, { replace: true });
     }
   };
-
   return (
     <>
       {!isMobile && (
@@ -272,9 +274,6 @@ export default function Sidebar({ collapsed }: SidebarProps) {
             dispatch(setSidebarCollapsed(false));
             navigate("/atlas");
           }}
-          onSettingsClick={openSettings}
-          onHelpClick={handleOpenHelpMenu}
-          helpMenuOpen={helpMenuState.isOpen}
         />
       )}
       {/* Clip at the rail's outer edge (its width plus the 5px inset) as the panel slides.
@@ -285,19 +284,19 @@ export default function Sidebar({ collapsed }: SidebarProps) {
         style={{
           clipPath: isMobile
             ? undefined
-            : "inset(0 0 0 calc(var(--nav-rail-width) + 0.3125rem))",
+            : "inset(0 0 0 calc(var(--nav-rail-width) + var(--nav-rail-inset)))",
         }}
       >
       <aside
         ref={sidebarRef}
-        className={`absolute z-(--z-sidebar) transition-[transform,opacity,left] duration-150 ease-out will-change-transform ${
+        className={`absolute z-(--z-sidebar) grid grid-cols-1 grid-rows-[minmax(0,1fr)_auto] transition-[transform,opacity,left] duration-150 ease-out will-change-transform ${
           isMobile
             ? "bg-primary dark:bg-primary-950 shadow-2xl"
             : "rounded-l-xl "
         }`}
         style={{
           top: isMobile ? 0 : "var(--shell-content-top)",
-          bottom: isMobile ? 0 : "0.3125rem",
+          bottom: isMobile ? 0 : "var(--nav-rail-inset)",
           width: isMobile ? "100%" : "var(--sidebar-width)",
           left: isMobile ? 0 : "var(--nav-rail-width)",
           transform: panelHidden
@@ -503,6 +502,7 @@ export default function Sidebar({ collapsed }: SidebarProps) {
             )}
           </div>
         )}
+        {!isMobile && !assistantsRoute && !atlasRoute && !showTasksSidebar && <SidebarBottomRow />}
         {showResizeHandle && (
           <ResizeHandle
             edge="right"
@@ -520,6 +520,7 @@ export default function Sidebar({ collapsed }: SidebarProps) {
         )}
       </aside>
       </div>
+      {!isMobile && <SidebarProfileMenu settingsActive={settingsRoute} onSettingsClick={openSettings} />}
 
       <DeleteConfirmationModal
         isOpen={!!deleteWorkspace.workspaceToDelete}

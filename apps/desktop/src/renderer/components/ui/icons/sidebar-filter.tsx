@@ -14,9 +14,7 @@ export default function SidebarFilter(props: SVGProps<SVGSVGElement>) {
       strokeLinecap="round"
       {...props}
     >
-      <path d="M2.99609 5H20.9961" />
-      <path d="M5.99609 12H17.9961" />
-      <path d="M8.99609 19H14.9961" />
+      <path d="M3.75 6h16.5M6 12h12M9 18h6" />
     </svg>
   );
 }

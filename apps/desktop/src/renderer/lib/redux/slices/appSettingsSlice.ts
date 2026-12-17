@@ -102,6 +102,7 @@ export interface AppSettingsState {
    */
   subagentPanelCollapsed: boolean;
   onboardingCompleted: boolean;
+  githubProfilePromptCompleted: boolean;
   sidebarWidth: number;
   /** Right panel width in pixels. Mirrored onto `--panel-width`. */
   rightPanelWidth: number;
@@ -168,6 +169,7 @@ const initialState: AppSettingsState = {
   sessionPanelOpen: false,
   subagentPanelCollapsed: false,
   onboardingCompleted: false,
+  githubProfilePromptCompleted: false,
   sidebarWidth: SIDEBAR_WIDTH_DEFAULT,
   rightPanelWidth: PANEL_WIDTH_DEFAULT,
   assistantInfoPanelWidth: ASSISTANT_INFO_PANEL_WIDTH_DEFAULT,
@@ -329,6 +331,9 @@ const appSettingsSlice = createSlice({
     },
     setOnboardingCompleted: (state, action: PayloadAction<boolean>) => {
       state.onboardingCompleted = action.payload;
+    },
+    completeGitHubProfilePrompt: (state) => {
+      state.githubProfilePromptCompleted = true;
     },
     setSidebarWidth: (state, action: PayloadAction<number>) => {
       state.sidebarWidth = action.payload;
@@ -495,6 +500,7 @@ export const {
   setSessionPanelOpen,
   setSubagentPanelCollapsed,
   setOnboardingCompleted,
+  completeGitHubProfilePrompt,
   setSidebarWidth,
   setRightPanelWidth,
   setAssistantInfoPanelWidth,

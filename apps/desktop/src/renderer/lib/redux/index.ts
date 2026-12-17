@@ -65,6 +65,7 @@ const appSettingsPersistConfig = {
     "activeRightPaneContextKey",
     "rightPaneByContext",
     "onboardingCompleted",
+    "githubProfilePromptCompleted",
     "showSuggestions",
     "sidebarWidth",
     "rightPanelWidth",

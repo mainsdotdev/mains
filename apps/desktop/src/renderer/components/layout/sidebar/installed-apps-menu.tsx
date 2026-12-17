@@ -129,11 +129,12 @@ export function InstalledAppsMenu({ buttonClass }: { buttonClass: (active: boole
             if (highlight) dispatch(setInstalledAppsHintSeen(true));
             setPosition({ x: rect.right + 8, y: rect.top, anchorTop: rect.top });
           }}>
-          <AppWindow className="size-5" aria-hidden />
+          <AppWindow className="size-5.25" aria-hidden />
         </Button>
       </Tooltip>
       <DropdownMenu isOpen={isOpen} aria-labelledby={triggerId} surface="solid"
-        position={position ?? { x: 0, y: 0 }} onClose={() => setPosition(null)} minWidth={255}>
+        position={position ?? { x: 0, y: 0 }} onClose={() => setPosition(null)} minWidth={255}
+        className="ring-1 ring-primary-300/50 dark:ring-primary-800">
         <div className="max-h-[min(60vh,24rem)] overflow-y-auto overscroll-contain">
           {apps.map((installed) => (
             <InstalledAppRow key={installed.id} app={installed}

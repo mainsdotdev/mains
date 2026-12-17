@@ -64,6 +64,7 @@ import { RealtimeVoiceDock } from "./features/workspace/components/realtime-voic
 import { useWindowRequests } from "./hooks/use-window-requests";
 import { useAppSettingsEvents } from "./hooks/use-app-settings-events";
 import { useOnboardingWindow } from "./features/onboarding/hooks/use-onboarding-window";
+import { GitHubProfilePrompt } from "./features/onboarding/components/github-profile-prompt";
 import { useBridgeStatus } from "./features/bridge/hooks/use-bridge";
 import { useCreatedPullRequests } from "./features/pull-requests/hooks/use-created-pull-requests";
 import { usePlaybookEvents } from "./features/playbooks/hooks/use-playbook-events";
@@ -187,6 +188,7 @@ function AppContent() {
     (state) => state.appSettings.onboardingCompleted,
   );
   const shellVisible = onboardingCompleted || isWeb;
+  const isLocalBackend = useAppSelector((state) => state.backends.activeBackendId === null);
   useStartupWorkspaceDiffRefresh(!isWeb && shellVisible && !!currentWorkspaces?.length);
   const serverSessions = useRunningServerSessions(shellVisible, workspaceRoute ? activeWorkspaceId : null);
   const hasRunningServers = serverSessions.length > 0;
@@ -347,9 +349,12 @@ function AppContent() {
       <Toaster />
       <CommandMenu />
       <AtlasBookmarkModal />
+      {!isWeb && isLocalBackend && <GitHubProfilePrompt />}
       {/* Without a visible rail (mobile, or auto-hidden), a live call floats instead. */}
       {(isMobile || navRailAutoHide) && (
-        <div className="fixed bottom-5 left-5 z-(--z-overlay)">
+        <div className={`fixed bottom-5 z-(--z-overlay) ${
+          isMobile ? "left-5" : "left-[calc(max(var(--content-left),var(--nav-rail-size))_+_1.25rem)]"
+        }`}>
           <RealtimeVoiceDock />
         </div>
       )}

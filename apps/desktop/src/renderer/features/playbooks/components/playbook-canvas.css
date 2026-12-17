@@ -49,10 +49,12 @@
   flex-shrink: 0;
 }
 .playbook-dock {
+  /* Keep the view controls beyond the fixed avatar when the rail overlays the canvas. */
+  --playbook-view-offset: calc(var(--nav-rail-size) - var(--nav-rail-width));
   inset: auto 1rem 1rem;
   display: grid;
   /* Reserve room for Undo and Redo so the editing tools stay put on the first edit. */
-  grid-template-columns: minmax(17rem, 1fr) max-content 1fr;
+  grid-template-columns: minmax(calc(17rem + var(--playbook-view-offset)), 1fr) max-content 1fr;
   justify-items: start;
   align-items: end;
   gap: 0.75rem;
@@ -61,6 +63,7 @@
 .playbook-view-controls {
   display: flex;
   gap: 0.5rem;
+  margin-inline-start: var(--playbook-view-offset);
 }
 .playbook-edit-stack {
   display: grid;

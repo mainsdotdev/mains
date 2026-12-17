@@ -7,6 +7,7 @@ import NewButton from "@/components/layout/sidebar/new-button";
 import SearchBar from "@/components/layout/sidebar/search-bar";
 import { SidebarGroupSection, SIDEBAR_ACTION_ICON } from "@/components/layout/sidebar/sidebar-group-section";
 import { SidebarTopRows } from "@/components/layout/sidebar/sidebar-top-rows";
+import { SidebarBottomRow } from "@/components/layout/sidebar/sidebar-bottom-row";
 import { useOverlayLifecycle } from "@/hooks/use-overlay-lifecycle";
 import { useGetAccountQuery } from "@/lib/redux/api";
 import { useAssistantOverviewQuery, useSetAssistantPinnedMutation } from "@/lib/redux/api/assistantsApi";
@@ -147,7 +148,7 @@ export function AssistantsSidebar({ hidden = false }: { hidden?: boolean }) {
       <nav aria-label="Mates" onScroll={closeChatsMenu} className="scroll-bounce min-h-0 flex-1 space-y-3 overflow-y-auto px-3 pb-4 select-none noscrollbar">
         {!!error && <div className="px-2 py-3 text-xs text-danger">{errorText(error)}<Button variant="ghost" onClick={() => void refetch()}>Retry</Button></div>}
         {!overview && !error && <p className="px-2 py-3 text-xs text-primary-500">Loading mates…</p>}
-        {overview && !pinned.length && !visibleGroups.length && <p className="px-2 py-3 text-xs text-primary-500">{query ? "No matching mates" : "Your mates will appear here."}</p>}
+        {overview && !pinned.length && !visibleGroups.length && <p className="px-2 py-3 text-xs text-primary-500">{query ? "No matching mates" : "Create a mate for code reviews, research or weekly reports."}</p>}
         {pinned.length > 0 && <section aria-label="Pinned">
           <SidebarGroupSection key={query ? "search" : "browse"} groupKey={query ? undefined : JSON.stringify([backendId ?? "local", account?.id ?? "", "mate-pins"])}
             label="Pinned" labelWeight="medium" count={pinned.length}>
@@ -174,13 +175,13 @@ export function AssistantsSidebar({ hidden = false }: { hidden?: boolean }) {
           );
         })}
       </nav>
-      {account && <div className="shrink-0 px-3 pt-4 pb-3">
-        <AssistantArchiveMenu key={`${backendId}:${account.id}`} accountId={account.id} assistants={overview?.assistants} error={error}
+      <SidebarBottomRow>
+        {account && <AssistantArchiveMenu key={`${backendId}:${account.id}`} accountId={account.id} assistants={overview?.assistants} error={error}
           onOpen={id => open(assistantHref(id))}
           onRemoved={id => {
             if (params.get("assistant") === id) setParams(params.get("new") === "1" ? { new: "1" } : {}, { replace: true });
-          }} />
-      </div>}
+          }} />}
+      </SidebarBottomRow>
       {chatsMenu && menuMate && <AssistantChatsMenu key={menuMate.id} id={chatsMenuId} assistant={menuMate} anchor={chatsMenu.anchor} focus={chatsMenu.focus}
         selectedRunId={params.get("assistant") === menuMate.id ? params.get("run") : null} setupRunId={menuSetupRunId}
         onClose={closeChatsMenu} onSelect={selectMenuChat} onMouseEnter={() => showChatsMenu()} onMouseLeave={leaveChatsMenu} />}

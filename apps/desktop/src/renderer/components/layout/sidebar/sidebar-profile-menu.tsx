@@ -1,0 +1,119 @@
+import { useId, useRef, useState, type CSSProperties } from "react";
+import { Button, DropdownMenu, DropdownMenuItem } from "@/components/ui";
+import { Keyboard, Relay, Settings, Sun } from "@/components/ui/icons";
+import { User } from "@/components/ui/icons/space";
+import { AccountAvatar } from "@/features/settings/components/account-avatar";
+import type { SettingsRouteId } from "@/features/settings/settings-sections";
+import { capabilities } from "@/lib/platform";
+import { useGetAccountQuery } from "@/lib/redux/api/accountApi";
+import { useKeyboardShortcutBinding } from "@/providers/keyboard-shortcuts-provider";
+import { keyboardShortcutLabel } from "../../../../shared/keyboard-shortcuts";
+import { HelpMenuItems } from "./help-menu";
+
+interface SidebarProfileMenuProps {
+  settingsActive: boolean;
+  onSettingsClick: (section: SettingsRouteId) => void;
+}
+
+const profileLinks = [
+  { section: "personalization", label: "Profile", Icon: User },
+  { section: "appearance", label: "Appearance", Icon: Sun },
+  { section: "backends", label: "Connect", Icon: Relay },
+] as const;
+
+const dividerClass = "mx-2 h-[0.5px] bg-primary-200/80 dark:bg-primary-700/60";
+
+export function SidebarProfileMenu({ settingsActive, onSettingsClick }: SidebarProfileMenuProps) {
+  const { currentData: account } = useGetAccountQuery();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const avatarRef = useRef<HTMLSpanElement>(null);
+  const menuId = useId();
+  const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
+  const settingsShortcut = keyboardShortcutLabel(useKeyboardShortcutBinding("app.openSettings"));
+
+  const displayName = account?.displayName?.trim();
+  const profileLabel = displayName || "Profile";
+  const close = () => setPosition(null);
+
+  const openSettings = (section: SettingsRouteId) => {
+    close();
+    onSettingsClick(section);
+  };
+
+  const toggle = () => {
+    const rect = avatarRef.current?.getBoundingClientRect();
+    if (rect) setPosition(position ? null : { x: rect.left, y: rect.top - 4 });
+  };
+
+  return (
+    <>
+      <div
+        className="pointer-events-none fixed bottom-(--nav-rail-inset) left-(--nav-rail-inset) z-(--z-panel) grid h-(--sidebar-bottom-row-height) w-(--nav-rail-size) place-items-center"
+        style={{ WebkitAppRegion: "no-drag" } as CSSProperties}
+      >
+        <Button
+          ref={triggerRef}
+          variant="bare"
+          className="pointer-events-auto grid size-8.5 place-items-center rounded-xl text-primary-700 hover:bg-primary-300/20 dark:text-primary-300 dark:hover:bg-primary/10"
+          tooltip={profileLabel}
+          tooltipPosition="right"
+          aria-label={displayName ? `Profile for ${displayName}` : "Profile"}
+          aria-haspopup="menu"
+          aria-expanded={!!position}
+          aria-controls={position ? menuId : undefined}
+          onClick={toggle}
+        >
+          <span ref={avatarRef}>
+            <AccountAvatar avatarUrl={account?.avatarUrl} displayName={displayName} className="size-6 text-xt" />
+          </span>
+        </Button>
+      </div>
+      {position && (
+        <DropdownMenu
+          id={menuId}
+          aria-label="Profile"
+          isOpen
+          position={position}
+          origin="bottom-left"
+          openUpward
+          onClose={close}
+          triggerRef={triggerRef}
+          surface="solid"
+          className="ring-1 ring-primary-300/50 dark:ring-primary-800"
+          scrollable
+          minWidth={256}
+        >
+          <div className="flex max-w-60 items-center gap-2.5 px-2 py-2.5 text-sm font-medium text-primary-900 dark:text-primary-50">
+            <AccountAvatar avatarUrl={account?.avatarUrl} displayName={displayName} />
+            <span className="min-w-0 wrap-anywhere">{profileLabel}</span>
+          </div>
+          <div role="group" aria-label="Preferences" className="space-y-0.5 py-0.5">
+            {profileLinks.map(({ section, label, Icon }) => (
+              <DropdownMenuItem key={section} onClick={() => openSettings(section)}>
+                <Icon className="size-4 shrink-0" aria-hidden />
+                <span className="flex-1 text-left">{label}</span>
+              </DropdownMenuItem>
+            ))}
+          </div>
+          <div role="separator" className={dividerClass} />
+          <div role="group" aria-labelledby={`${menuId}-help`} className="space-y-0.5 py-0.5">
+            <div id={`${menuId}-help`} className="px-2 pt-1 text-xs font-medium text-primary-600 dark:text-primary-400">Help</div>
+            {capabilities.windowChrome && (
+              <DropdownMenuItem onClick={() => openSettings("shortcuts")}>
+                <Keyboard className="size-4 shrink-0" aria-hidden />
+                <span className="flex-1 text-left">Keyboard Shortcuts</span>
+              </DropdownMenuItem>
+            )}
+            <HelpMenuItems onClose={close} />
+          </div>
+          <div role="separator" className={dividerClass} />
+          <DropdownMenuItem onClick={() => openSettings("general")}>
+            <Settings className="size-4 shrink-0" filled={settingsActive} aria-hidden />
+            <span className="flex-1 text-left">Settings</span>
+            {settingsShortcut && <span className="text-xs opacity-60" aria-hidden>{settingsShortcut}</span>}
+          </DropdownMenuItem>
+        </DropdownMenu>
+      )}
+    </>
+  );
+}

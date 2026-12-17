@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import type { SettingsRouteId } from "@/features/settings/settings-sections";
 import { useActiveSpace } from "@/hooks/use-active-space";
 import { useSidebarConfig } from "@/hooks/use-sidebar-config";
 
@@ -17,12 +18,13 @@ export function useSettingsNavigation() {
     spaceId: string | null;
   } | null>(null);
 
-  const handleOpenSettings = () => {
-    setPreviousLocation({
-      path: location.pathname + location.search,
-      spaceId: activeSpace?.id ?? null,
-    });
-    navigate("/settings?section=general");
+  const handleOpenSettings = (section: SettingsRouteId = "general") => {
+    const currentPath = location.pathname + location.search;
+    const settingsPath = `/settings?section=${section}`;
+    if (!isSettingsOpen) {
+      setPreviousLocation({ path: currentPath, spaceId: activeSpace?.id ?? null });
+    }
+    if (currentPath !== settingsPath) navigate(settingsPath);
   };
 
   const handleCloseSettings = () => {

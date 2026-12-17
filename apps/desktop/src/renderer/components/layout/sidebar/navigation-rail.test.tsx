@@ -7,7 +7,7 @@ import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { McpAppEntrypoint } from "@mains/contracts/mcp-apps";
 
-const mocks = vi.hoisted(() => ({ openGlobal: vi.fn(), closePanel: vi.fn(), homeClick: vi.fn(),
+const mocks = vi.hoisted(() => ({ openGlobal: vi.fn(), closePanel: vi.fn(), homeClick: vi.fn(), settingsClick: vi.fn(),
   supportsPlaybooks: true, playbooks: vi.fn(),
   entries: [] as McpAppEntrypoint[], providerId: "codex", panelOpen: false, expanded: false }));
 const app: McpAppEntrypoint = {
@@ -19,6 +19,9 @@ vi.mock("@/hooks/use-app-theme", () => ({
 }));
 vi.mock("@/features/workspace/components/realtime-voice-dock", () => ({ RealtimeVoiceDock: () => <span data-testid="voice-dock" /> }));
 vi.mock("@/providers/keyboard-shortcuts-provider", () => ({ useKeyboardShortcutBinding: () => null }));
+vi.mock("@/lib/redux/api/accountApi", () => ({
+  useGetAccountQuery: () => ({ currentData: { displayName: "Okan Bilal", avatarUrl: "https://avatars.githubusercontent.com/u/1" } }),
+}));
 vi.mock("@/lib/redux/api/playbooksApi", () => ({
   usePlaybookSupportQuery: () => ({ currentData: mocks.supportsPlaybooks }),
   useGetPlaybooksQuery: mocks.playbooks,
@@ -33,16 +36,18 @@ vi.mock("@/hooks/use-mcp-app-panel", () => ({
 }));
 vi.mock("./mcp-app-icon", () => ({ McpAppIcon: () => <span data-testid="app-logo" /> }));
 import { NavigationRail } from "./navigation-rail";
+import { SidebarProfileMenu } from "./sidebar-profile-menu";
 import McpAppPage from "@/routes/McpApp";
 import { mcpAppPinKey } from "@/lib/mcp-app-extensions";
 import appSettingsReducer, { setMcpAppPinned, setNavRailAutoHide } from "@/lib/redux/slices/appSettingsSlice";
 import { NAV_RAIL_HIDE_DELAY_MS, NAV_RAIL_REVEAL_DELAY_MS } from "@/lib/layout";
 
 function railStore() { return configureStore({ reducer: { appSettings: appSettingsReducer } }); }
-function tree(state: ReturnType<typeof railStore>, helpMenuOpen = false, pluginsDisabledReason?: string) {
+function tree(state: ReturnType<typeof railStore>, pluginsDisabledReason?: string) {
   return <Provider store={state}><MemoryRouter initialEntries={["/code/ws-1"]}>
     <NavigationRail showTasks pluginsDisabledReason={pluginsDisabledReason}
-      onHomeClick={mocks.homeClick} onSettingsClick={vi.fn()} onHelpClick={vi.fn()} helpMenuOpen={helpMenuOpen} />
+      onHomeClick={mocks.homeClick} />
+    <SidebarProfileMenu settingsActive={false} onSettingsClick={mocks.settingsClick} />
     <Routes>
       <Route path="/code/:workspaceId" element={<div>Conversation</div>} />
       <Route path="/assistants" element={<div>Mates page</div>} />
@@ -67,6 +72,7 @@ beforeEach(() => {
   mocks.supportsPlaybooks = true;
   mocks.playbooks.mockReturnValue({ reviewCount: 0 });
   mocks.openGlobal.mockReturnValue(new Promise<void>(() => {}));
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => window.setTimeout(() => callback(0), 0));
   vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
 });
@@ -80,6 +86,52 @@ describe("rail app navigation", () => {
     expect(screen.queryByRole("button", { name: "Claude" })).toBeNull();
   });
 
+  it("opens the profile menu just above the avatar, aligned to its left edge", () => {
+    renderRail();
+    const profile = screen.getByRole("button", { name: "Profile for Okan Bilal" });
+    const avatar = profile.firstElementChild!;
+    const bounds = new DOMRect(13, 610, 24, 24);
+    const avatarBounds = vi.spyOn(avatar, "getBoundingClientRect").mockReturnValue(bounds);
+    const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(256);
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute("data-dropdown-content") ? 300 : 0;
+    });
+
+    try {
+      fireEvent.click(profile);
+      const menu = screen.getByRole("menu", { name: "Profile" });
+      expect(menu.style.minWidth).toBe("256px");
+      expect(Number.parseFloat(menu.style.left)).toBe(bounds.left);
+      expect(Number.parseFloat(menu.style.top) + Number.parseFloat(menu.style.height)).toBe(bounds.top - 4);
+      expect(menu.style.transformOrigin).toBe("bottom left");
+    } finally {
+      height.mockRestore();
+      width.mockRestore();
+      avatarBounds.mockRestore();
+    }
+  });
+
+  it("opens profile settings sections and Help links directly from the same menu", () => {
+    const openExternal = vi.fn();
+    vi.stubGlobal("api", { shell: { openExternal } });
+    renderRail();
+    const trigger = screen.getByRole("button", { name: "Profile for Okan Bilal" });
+    for (const [label, section] of [["Profile", "personalization"], ["Appearance", "appearance"], ["Connect", "backends"]]) {
+      fireEvent.click(trigger);
+      fireEvent.click(within(screen.getByRole("menu", { name: "Profile" })).getByRole("menuitem", { name: label }));
+      expect(mocks.settingsClick).toHaveBeenLastCalledWith(section);
+      expect(screen.queryByRole("menu", { name: "Profile" })).toBeNull();
+    }
+
+    fireEvent.click(trigger);
+    const help = within(screen.getByRole("group", { name: "Help" }));
+    expect(help.getByRole("menuitem", { name: "Changelog" })).toBeTruthy();
+    expect(help.getByRole("menuitem", { name: "Report a Bug" })).toBeTruthy();
+    fireEvent.click(help.getByRole("menuitem", { name: "Docs" }));
+    expect(openExternal).toHaveBeenCalledWith("https://docs.mains.dev");
+    expect(screen.queryByRole("menu", { name: "Profile" })).toBeNull();
+  });
+
   it("opens Plugins from Cursor and disables the entry when no plugin providers remain", () => {
     mocks.providerId = "cursor";
     const { state, rerender } = renderRail();
@@ -89,7 +141,7 @@ describe("rail app navigation", () => {
     expect(screen.getByText("Plugins page")).toBeTruthy();
     expect(plugins.getAttribute("aria-current")).toBe("page");
 
-    rerender(tree(state, false, "Enable Claude or Codex in Settings to use plugins."));
+    rerender(tree(state, "Enable Claude or Codex in Settings to use plugins."));
     expect(plugins.disabled).toBe(true);
     expect(plugins.hasAttribute("aria-current")).toBe(false);
     mocks.closePanel.mockClear();
@@ -339,6 +391,7 @@ describe("rail auto-hide", () => {
     expect(edge()).toBeNull();
     expect(rail().getAttribute("data-auto-hide")).toBeNull();
     expect(rail().style.transform).toBe("");
+    expect(within(rail()).getByRole("img", { name: "Mains" })).toBeTruthy();
     expect(screen.getByTestId("voice-dock")).toBeTruthy();
   });
 
@@ -352,6 +405,7 @@ describe("rail auto-hide", () => {
     act(() => vi.advanceTimersByTime(1));
     expect(revealed()).toBe("true");
     expect(rail().style.opacity).toBe("1");
+    expect(within(rail()).queryByRole("img", { name: "Mains" })).toBeNull();
 
     // Moving from the edge onto the rail keeps it open, however long the pointer stays.
     fireEvent.pointerLeave(edge());
@@ -402,16 +456,26 @@ describe("rail auto-hide", () => {
     expect(revealed()).toBe("false");
   });
 
-  it("stays while the help menu it anchors is open", () => {
-    const h = renderAutoHidden();
+  it("keeps the avatar menu open while the rail hides", () => {
+    renderAutoHidden();
+    const profile = screen.getByRole("button", { name: "Profile for Okan Bilal" });
+    expect(rail().contains(profile)).toBe(false);
+    expect(profile.textContent).toBe("");
+    expect(within(rail()).queryByRole("button", { name: "Settings" })).toBeNull();
+    expect(profile.querySelector("img")?.getAttribute("src")).toContain("avatars.githubusercontent.com");
     revealFromEdge();
-    h.rerender(tree(h.state, true));
+    fireEvent.click(profile);
+    expect(within(screen.getByRole("menu", { name: "Profile" })).getByText("Okan Bilal")).toBeTruthy();
     fireEvent.pointerLeave(rail());
-    act(() => vi.advanceTimersByTime(5000));
-    expect(revealed()).toBe("true");
-    h.rerender(tree(h.state, false));
+    expect(within(screen.getByRole("group", { name: "Help" })).getByRole("menuitem", { name: "Docs" })).toBeTruthy();
+    expect(screen.getAllByRole("menu")).toHaveLength(1);
     act(() => vi.advanceTimersByTime(NAV_RAIL_HIDE_DELAY_MS));
     expect(revealed()).toBe("false");
+    const settingsItem = screen.getByRole("menuitem", { name: "Settings" });
+    expect(screen.getAllByRole("menuitem").at(-1)).toBe(settingsItem);
+    fireEvent.click(settingsItem);
+    expect(mocks.settingsClick).toHaveBeenCalledExactlyOnceWith("general");
+    expect(screen.queryByRole("menu", { name: "Profile" })).toBeNull();
   });
 
   it("slides in for keyboard focus, but not for focus a click leaves behind", () => {

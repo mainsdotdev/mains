@@ -189,8 +189,11 @@ export const gitFlowApi = baseApi.injectEndpoints({
       }),
     }),
 
-    getGitHubCliStatus: builder.query<GitHubCliStatus, void>({
-      query: () => ({ handler: CHANNELS.gitFlow.getGitHubCliStatus }),
+    getGitHubCliStatus: builder.query<GitHubCliStatus, void | true>({
+      query: (includeProfile) => ({
+        handler: CHANNELS.gitFlow.getGitHubCliStatus,
+        args: includeProfile ? [true] : undefined,
+      }),
     }),
 
     getPublishPreflight: builder.query<PublishPreflight, string>({

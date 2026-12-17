@@ -24,6 +24,7 @@ export const CHANNELS = {
   account: {
     get: "account:get",
     update: "account:update",
+    importGitHubProfile: "account:importGitHubProfile",
   },
   app: {
     consumeWindowRequest: "app:consumeWindowRequest",
