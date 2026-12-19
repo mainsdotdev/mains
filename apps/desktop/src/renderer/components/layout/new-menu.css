@@ -1,0 +1,93 @@
+@media (prefers-reduced-motion: no-preference) {
+  .new-shortcut-icon {
+    position: relative;
+    font-size: 28px;
+    width: 1em;
+    height: 1em;
+    transition: transform 120ms ease-out;
+  }
+
+  .new-shortcut:enabled:is(:hover, :focus-visible) .new-shortcut-icon {
+    transform: scale(1.1);
+  }
+
+  /* Isolate the lens and the needle without changing the shared rail icons. */
+  .new-shortcut-icon[data-kind="mate"] { --radius: 0.275em; --pivot: 48.96%; }
+  .new-shortcut-icon[data-kind="browser"] { --radius: 0.292em; --pivot: 50%; }
+
+  .new-shortcut-icon:is([data-kind="mate"], [data-kind="browser"]) > svg:first-child {
+    mask-image: radial-gradient(circle at 50% var(--pivot), transparent var(--radius), currentColor var(--radius));
+  }
+
+  .new-shortcut-icon > svg + svg {
+    display: block;
+    position: absolute;
+    inset: 0;
+    transform-origin: 50% var(--pivot);
+    clip-path: circle(var(--radius) at 50% var(--pivot));
+  }
+
+  .new-shortcut:enabled:is(:hover, :focus-visible) [data-kind="mate"] > svg + svg {
+    animation: new-mate-blink 220ms ease-in-out;
+  }
+
+  .new-shortcut:enabled:is(:hover, :focus-visible) [data-kind="mate"]::after {
+    content: "";
+    position: absolute;
+    top: var(--pivot);
+    left: 28%;
+    width: 44%;
+    height: 2px;
+    margin-top: -1px;
+    border-radius: 1px;
+    background: currentColor;
+    animation: new-mate-lid 220ms both;
+  }
+
+  .new-shortcut:enabled:is(:hover, :focus-visible) [data-kind="playbook"]::after {
+    content: "";
+    position: absolute;
+    top: 25%;
+    left: 75%;
+    width: 0.115em;
+    height: 0.115em;
+    border-radius: 50%;
+    background: currentColor;
+    translate: -50% -50%;
+    animation: new-playbook-send 270ms ease-in-out both;
+  }
+
+  .new-shortcut:enabled:is(:hover, :focus-visible) [data-kind="page"] path:last-child {
+    transform-origin: 50% 41.667%;
+    animation: new-atlas-spin 400ms ease-in-out;
+  }
+
+  .new-shortcut-icon[data-kind="browser"] > svg + svg {
+    transition: transform 140ms ease-out;
+  }
+
+  .new-shortcut:enabled:is(:hover, :focus-visible) [data-kind="browser"] > svg + svg {
+    transform: rotate(83deg);
+    transition: transform 360ms linear(0, 0.65 24%, 1.32 46%, 0.89 70%, 1.04 87%, 1);
+  }
+}
+
+@keyframes new-mate-blink {
+  36%, 48% { transform: scaleY(0.08); }
+}
+
+@keyframes new-mate-lid {
+  0%, 21%, 65%, 100% { opacity: 0; }
+  35%, 50% { opacity: 1; }
+}
+
+@keyframes new-playbook-send {
+  0% { opacity: 0; transform: translateY(0); }
+  13%, 86% { opacity: 1; }
+  50% { transform: translateY(0.25em) scaleY(1.45); }
+  100% { opacity: 0; transform: translateY(0.5em); }
+}
+
+@keyframes new-atlas-spin {
+  to { transform: rotate(1turn); }
+}

@@ -33,7 +33,6 @@ import {
   PluginLogoProvider,
 } from "@/features/workspace/hooks";
 import { CONTENT_COLUMN_GUTTER } from "@/features/workspace/lib/content-column";
-import { isFirstWorkspaceTabActive } from "@/features/workspace/lib/is-first-workspace-tab-active";
 import { projectForNewChat } from "@/features/workspace/lib/run-collection-context";
 import {
   useAbortRunMutation,
@@ -50,12 +49,10 @@ import { withoutSubmittedContext } from "../lib/composer-context";
 import { transferRightPaneContext } from "@/lib/redux/slices/appSettingsSlice";
 import type { ContextItem } from "@/features/workspace/lib/composer-context";
 import { useSetMainHeader } from "@/hooks/use-main-header";
-import { useWorkspaceRouteTopRounding } from "@/hooks/use-workspace-route-top-rounding";
 import { useBottomTerminal } from "@/hooks/use-bottom-terminal";
 import { useBrowserPanel } from "@/hooks/use-browser-panel";
 import { useMcpAppPanel } from "@/hooks/use-mcp-app-panel";
 import { useMcpAppConversation } from "../hooks/use-mcp-app-conversation";
-import { useChatActions } from "../hooks/use-chat-actions";
 import { useVoiceChatPresence } from "../hooks/use-voice-chat-presence";
 import { useActiveSpace } from "@/hooks/use-active-space";
 import { useModeConfig } from "@/hooks/use-mode-config";
@@ -120,7 +117,7 @@ export function WorkspaceProviderPage(props: WorkspaceProviderPageProps) {
       variant={showReadOnlyRun ? getProviderVariantById(run.providerId)?.variant ?? props.variant : props.variant} /></Suspense>;
   }
   // Ownership must resolve before mounting any composer/provider controller.
-  if ((requested && run === undefined && !error) || (!requested && mode === "developer" && workspaceLoading)) return <div className="flex h-full items-center justify-center"><span className="text-xs text-primary-500">Loading conversation…</span></div>;
+  if ((requested && run === undefined && !error) || (!requested && mode === "developer" && workspaceLoading)) return <div className="flex h-full items-center justify-center bg-primary dark:bg-primary-950"><span className="text-xs text-primary-500">Loading conversation…</span></div>;
   return <InteractiveWorkspaceProviderPage {...props} />;
 }
 
@@ -178,7 +175,6 @@ function InteractiveWorkspaceProviderPage({
     selectedCollectionId,
     selectedCollection,
   );
-  const { toggleChatPin } = useChatActions();
   const changeConversationSettings = ws.setConversationSettings;
   const mcpPanel = useMcpAppPanel();
   const openMcpAppTool = mcpPanel?.openTool;
@@ -192,7 +188,7 @@ function InteractiveWorkspaceProviderPage({
     }
   }, [browserChatOnly, providerData, providerId]);
   const openHtmlAppPreview = browserPanel.openHtmlAppPreview;
-  const reviewActive = ws.activeTab === "review" && !!ws.currentWorkspace && modeConfig.showChangesTab;
+  const reviewActive = !ws.splitReview && ws.activeTab === "review" && !!ws.currentWorkspace && modeConfig.showChangesTab;
   const reviewVisible = reviewActive && !browserPanel.isExpanded && !mcpPanel?.isExpanded;
   const [expandedReviewWorkspace, setExpandedReviewWorkspace] = useState<string | null>(null);
   const reviewExpanded = reviewVisible && expandedReviewWorkspace === ws.currentWorkspace?.id;
@@ -356,10 +352,12 @@ function InteractiveWorkspaceProviderPage({
               backendId, providerId: sentProvider, spaceId: targetSpaceId ?? ws.contextParts.spaceId, settings, order,
             }));
           }
-          dispatch(transferRightPaneContext({
-            fromKey: action.ownerKey,
-            toKey: runOwnerKey(store.getState().backends.activeBackendId ?? "local", action.runId),
-          }));
+          if (!chatComposerRunId) {
+            dispatch(transferRightPaneContext({
+              fromKey: action.ownerKey,
+              toKey: runOwnerKey(store.getState().backends.activeBackendId ?? "local", action.runId),
+            }));
+          }
           selectChatRunTab(action.runId);
           if (!modeConfig.showTabs) navigate(`/code/runs/${action.runId}`);
           break;
@@ -488,28 +486,23 @@ function InteractiveWorkspaceProviderPage({
 
   const tabBar = useMemo(
     () =>
-      // Project chat navigation keeps one conversation tab without a create action.
-      !modeConfig.showTabs || (!ws.useProjectChats && (ws.showEmptyState || ws.isEmptyStatePending)) ? null : (
+      // The project sidebar owns chat creation and switching.
+      !modeConfig.showTabs ? null : (
         <WorkspaceTabs
           variant={variant}
-          runs={ws.tabRuns}
-          conversationPresentation={ws.useProjectChats ? "single" : "tabs"}
-          onArchiveRun={ws.useProjectChats ? ws.handleArchiveRun : undefined}
+          conversation={ws.showNewRunTab ? undefined : ws.tabRuns[0]}
+          onArchiveRun={ws.handleArchiveRun}
           activeTab={ws.activeTab}
-          hasSelectedFile={!!ws.selectedFile}
+          hasSelectedFile={!!ws.selectedFile && !ws.splitEditor}
           fileName={ws.selectedFile?.name}
           issueTabs={ws.openIssueTabs}
           signalTabs={ws.openSignalTabs}
           noteTabs={ws.openNoteTabs}
-          reviewTabOpen={ws.reviewTabOpen}
+          reviewTabOpen={ws.reviewTabOpen && !ws.splitReview}
           onSelectReviewTab={ws.handleSelectReviewTab}
           onCloseReviewTab={ws.handleCloseReviewTab}
           onSelectEditorTab={ws.handleSelectEditorTab}
           onSelectRunTab={ws.handleSelectRunTab}
-          onCloseTab={ws.handleCloseTab}
-          onToggleRunPin={toggleChatPin}
-          onRenameRun={ws.handleRenameRun}
-          onNewRun={ws.handleNewRun}
           onSelectIssueTab={ws.handleSelectIssueTab}
           onCloseIssueTab={ws.handleCloseIssueTab}
           onSelectSignalTab={ws.handleSelectSignalTab}
@@ -517,33 +510,26 @@ function InteractiveWorkspaceProviderPage({
           onSelectNoteTab={ws.handleSelectNoteTab}
           onCloseNoteTab={ws.handleCloseNoteTab}
           onCloseEditorTab={ws.handleCloseEditorTab}
-          showNewRunTab={ws.showNewRunTab}
           onSelectNewRunTab={ws.handleSelectNewRunTab}
-          onCloseNewRunTab={ws.handleCloseNewRunTab}
         />
       ),
     [
       variant,
       modeConfig.showTabs,
-      ws.showEmptyState,
-      ws.isEmptyStatePending,
       ws.tabRuns,
-      ws.useProjectChats,
       ws.handleArchiveRun,
       ws.activeTab,
       ws.selectedFile,
+      ws.splitEditor,
       ws.openIssueTabs,
       ws.openSignalTabs,
       ws.openNoteTabs,
       ws.reviewTabOpen,
+      ws.splitReview,
       ws.handleSelectReviewTab,
       ws.handleCloseReviewTab,
       ws.handleSelectEditorTab,
       ws.handleSelectRunTab,
-      ws.handleCloseTab,
-      toggleChatPin,
-      ws.handleRenameRun,
-      ws.handleNewRun,
       ws.handleSelectIssueTab,
       ws.handleCloseIssueTab,
       ws.handleSelectSignalTab,
@@ -553,21 +539,8 @@ function InteractiveWorkspaceProviderPage({
       ws.handleCloseEditorTab,
       ws.showNewRunTab,
       ws.handleSelectNewRunTab,
-      ws.handleCloseNewRunTab,
     ],
   );
-
-  const isFirstTabActive = isFirstWorkspaceTabActive({
-    selectedFile: ws.selectedFile,
-    activeTab: ws.activeTab,
-    openIssueTabs: ws.openIssueTabs,
-    openSignalTabs: ws.openSignalTabs,
-    openNoteTabs: ws.openNoteTabs,
-    reviewTabOpen: ws.reviewTabOpen,
-    runs: ws.tabRuns,
-    pinnedRunsFirst: !ws.useProjectChats,
-    showNewRunTab: ws.showNewRunTab,
-  });
 
   const mainHeader = useMemo(
     () => modeConfig.showTabs
@@ -578,17 +551,10 @@ function InteractiveWorkspaceProviderPage({
     [modeConfig.showTabs, tabBar, ws.showEmptyState, ws.isEmptyStatePending, ws.activeRunId, ws.activeRun, variant],
   );
 
-  // Keep the full workspace strip until its run list is known, even when a
-  // saved file/new-run tab already makes the destination non-empty.
+  // Keep the current header until the destination has loaded its chats.
   const headerPending = ws.isEmptyStatePending || (modeConfig.showTabs && !ws.runsLoaded);
-  // An expanded browser owns the surface edge; workspace tabs must not square it.
-  useSetMainHeader(
-    mainHeader,
-    !!mainHeader && !reviewExpanded && !browserPanel.isExpanded && (!modeConfig.showTabs || isFirstTabActive),
-    headerPending,
-  );
+  useSetMainHeader(mainHeader, headerPending);
 
-  const routeTopRounding = useWorkspaceRouteTopRounding();
   const floatingPanel = reviewVisible ? {
     isExpanded: true, chatVisible: reviewChatVisible, chatMode: reviewChatMode,
     chatHost: reviewChatHost, setChatMode: setReviewChatMode, nativeOverlay: false,
@@ -818,7 +784,7 @@ function InteractiveWorkspaceProviderPage({
           titleControl={reviewActive && ws.sendTarget
             ? <ComposerSendTargetSelect key={floatingPanel.chatMode} target={ws.sendTarget} onChange={ws.handleSendTargetChange} variant="title" />
             : undefined}
-          iconTooltip={browserSelectedRun?.title?.trim() || "New run"}
+          iconTooltip={browserSelectedRun?.title?.trim() || "New chat"}
           activity={browserSelectedRun?.status === "running" || browserSelectedRun?.status === "queued"
             ? browserSelectedRun.status : null}
           mode={floatingPanel.chatMode}
@@ -909,8 +875,7 @@ function InteractiveWorkspaceProviderPage({
         centers over this content column (not the whole window — the embedded
         browser panel is a native view layered above the renderer). */}
     <div
-      data-workspace-route=""
-      className={`relative flex flex-col h-full ${routeTopRounding} overflow-hidden overscroll-none`}
+      className="relative flex h-full flex-col overflow-hidden overscroll-none"
     >
       {/* Separate painted panes leave the translucent shell visible between chat and terminal. */}
       <div
@@ -1005,6 +970,7 @@ function InteractiveWorkspaceProviderPage({
                 onAdditionalDirectoriesChange={ws.setAdditionalDirectories}
                 onStop={handleStop}
                 isNewRunTabActive={ws.showNewRunTab}
+                newChatFocusKey={location.key}
                 layout="centered"
                 providerNoticeClassName="mb-0"
               />

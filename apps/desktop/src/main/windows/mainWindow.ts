@@ -71,9 +71,8 @@ export function createMainWindow(options: MainWindowOptions = {}): BrowserWindow
     },
     ...(process.platform === "darwin" ? {
       titleBarStyle: "hiddenInset" as const,
-      // y is the top of the lights. 18 centers their 14px circles on the
-      // shell header (5px inset + 40px row), in line with the sidebar button.
-      trafficLightPosition: { x: 16, y: 18 },
+      // The 14pt circles share the shell header's center (5pt inset + 46pt / 2).
+      trafficLightPosition: { x: 16, y: 21 },
       transparent: true,
       vibrancy: "fullscreen-ui" as const,
       visualEffectState: "active" as const,

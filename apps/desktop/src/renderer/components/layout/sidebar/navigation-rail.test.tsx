@@ -36,6 +36,7 @@ vi.mock("@/hooks/use-mcp-app-panel", () => ({
 }));
 vi.mock("./mcp-app-icon", () => ({ McpAppIcon: () => <span data-testid="app-logo" /> }));
 import { NavigationRail } from "./navigation-rail";
+import { captureNavigationRailControls } from "./use-navigation-rail-glass";
 import { SidebarProfileMenu } from "./sidebar-profile-menu";
 import McpAppPage from "@/routes/McpApp";
 import { mcpAppPinKey } from "@/lib/mcp-app-extensions";
@@ -92,7 +93,7 @@ describe("rail app navigation", () => {
     const avatar = profile.firstElementChild!;
     const bounds = new DOMRect(13, 610, 24, 24);
     const avatarBounds = vi.spyOn(avatar, "getBoundingClientRect").mockReturnValue(bounds);
-    const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(256);
+    const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(248);
     const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
       return this.hasAttribute("data-dropdown-content") ? 300 : 0;
     });
@@ -100,7 +101,7 @@ describe("rail app navigation", () => {
     try {
       fireEvent.click(profile);
       const menu = screen.getByRole("menu", { name: "Profile" });
-      expect(menu.style.minWidth).toBe("256px");
+      expect(menu.style.minWidth).toBe("248px");
       expect(Number.parseFloat(menu.style.left)).toBe(bounds.left);
       expect(Number.parseFloat(menu.style.top) + Number.parseFloat(menu.style.height)).toBe(bounds.top - 4);
       expect(menu.style.transformOrigin).toBe("bottom left");
@@ -385,6 +386,32 @@ describe("rail auto-hide", () => {
 
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+  it("captures the visible icons inside the rail's tooltip wrappers", async () => {
+    renderAutoHidden();
+    const nav = within(rail()).getByRole("navigation", { name: "Pages" });
+    const viewport = nav.firstElementChild as HTMLElement;
+    const bounds = new DOMRect(5, 100, 48, 150);
+    const home = within(nav).getByRole("button", { name: "Home" });
+    const mates = within(nav).getByRole("button", { name: "Mates" });
+    const atlas = within(nav).getByRole("button", { name: "Atlas" });
+    expect(home.parentElement?.style.display).toBe("contents");
+    vi.spyOn(home, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 110, 34, 34));
+    vi.spyOn(mates, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 153, 34, 34));
+    vi.spyOn(atlas, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 260, 34, 34));
+
+    let artwork = "";
+    vi.stubGlobal("Image", class {
+      src = "";
+      async decode() { artwork = decodeURIComponent(this.src.split(",")[1]); }
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,test");
+
+    expect(await captureNavigationRailControls(viewport, bounds)).toBe("test");
+    expect(Array.from(artwork.matchAll(/<button[^>]*aria-label="([^"]+)"/g), match => match[1])).toEqual(["Home", "Mates"]);
+    expect(artwork.match(/<svg\b/g)).toHaveLength(3);
+  });
 
   it("keeps the rail in its column, with the voice dock, while the setting is off", () => {
     renderRail();

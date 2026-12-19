@@ -110,6 +110,14 @@ import {
   unregisterThemeSourceIpc,
   registerWindowAppearanceIpc,
   unregisterWindowAppearanceIpc,
+  registerNewMenuIpc,
+  unregisterNewMenuIpc,
+  registerNavigationRailGlassIpc,
+  unregisterNavigationRailGlassIpc,
+  registerNativeDropdownIpc,
+  unregisterNativeDropdownIpc,
+  registerPaneCaptureIpc,
+  unregisterPaneCaptureIpc,
   registerOnboardingWindowIpc,
   unregisterOnboardingWindowIpc,
   applySavedDockIcon,
@@ -1124,6 +1132,10 @@ async function initializeAppResources(scope: ResourceScope) {
     registerWindowRequestIpc();
     registerThemeSourceIpc();
     registerWindowAppearanceIpc();
+    registerNewMenuIpc();
+    registerNavigationRailGlassIpc();
+    registerNativeDropdownIpc();
+    registerPaneCaptureIpc();
     registerOnboardingWindowIpc();
     registerDockIconIpc();
 
@@ -1355,6 +1367,10 @@ async function cleanupAppResources() {
     unregisterWindowRequestIpc();
     unregisterThemeSourceIpc();
     unregisterWindowAppearanceIpc();
+    unregisterNewMenuIpc();
+    unregisterNavigationRailGlassIpc();
+    unregisterNativeDropdownIpc();
+    unregisterPaneCaptureIpc();
     unregisterOnboardingWindowIpc();
     unregisterDockIconIpc();
 

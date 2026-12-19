@@ -1,12 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useStore } from "react-redux";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import type { RootState } from "@/lib/redux";
 import { useGetAccountQuery } from "@/lib/redux/api";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { setWorkspaceGroupExpanded } from "@/lib/redux/slices/appSettingsSlice";
-import { setPreviewOpen } from "@/lib/redux/slices/previewSlice";
 import { useAssistantOverviewQuery, useAssistantConversationsQuery, useArchiveAssistantMutation } from "@/lib/redux/api/assistantsApi";
+import { OpenSplitContext, PaneChromeContext } from "@/components/layout/split/context";
 import { Button } from "@/components/ui";
 import { Bot, Plus } from "@/components/ui/icons";
 import { AssistantProfileHeader } from "@/features/assistants/components/assistant-profile-header";
@@ -18,12 +16,9 @@ import { AssistantTeamWork } from "@/features/assistants/components/assistant-te
 import { AssistantRobotAvatar } from "@/features/assistants/components/assistant-robot-avatar";
 import { useAssistantAvatarActivity } from "@/features/assistants/hooks/use-assistant-avatar-activity";
 import { useAssistantUpdates } from "@/features/assistants/hooks/use-assistant-updates";
-import { usePreviewPanel } from "@/hooks/use-preview-panel";
-import { ASSISTANT_INFO_TABS, assistantHref, assistantTeamGroupKey, type AssistantInfoTab } from "@/features/assistants/lib/assistant-navigation";
+import { ASSISTANT_INFO_TABS, assistantChatHref, assistantHref, assistantTeamGroupKey, type AssistantInfoTab } from "@/features/assistants/lib/assistant-navigation";
 import { errorText } from "@/features/assistants/lib/assistant-ui";
 import { isAvatarWorking, overviewAvatarState, type AssistantAvatarState } from "@/features/assistants/lib/assistant-avatar-activity";
-import { composerOwnerKey } from "@/features/workspace/lib/ui-context";
-import { runOwnerKey } from "../../shared/ui-state-keys";
 
 function writePanelTab(params: URLSearchParams, tab?: AssistantInfoTab) {
   if (tab) {
@@ -42,6 +37,8 @@ export default function AssistantsPage() {
   const [params, setParams] = useSearchParams();
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
+  const split = useContext(OpenSplitContext);
+  const pane = useContext(PaneChromeContext);
   const teamId = params.get("team");
   const creating = params.get("new") === "1";
   const closeCreation = useCallback(() => setParams(previous => {
@@ -59,20 +56,20 @@ export default function AssistantsPage() {
     {creating && <AssistantProfileForm key={`new-mate:${owner}`} accountId={account.id} onClose={closeCreation}
       onManagePlugins={providerId => navigate(`/plugins?provider=${providerId}`)} onCreated={(id, teamId) => {
         dispatch(setWorkspaceGroupExpanded({ groupKey: assistantTeamGroupKey(backendId, account.id, teamId), expanded: true }));
-        navigate(assistantHref(id), { replace: true, state: { createdMateId: id } });
+        if (split && (params.has("assistant") || pane)) {
+          if (params.has("assistant")) closeCreation();
+          split({ kind: "mate", id, title: "New mate" });
+        } else navigate(assistantHref(id), { replace: true, state: { createdMateId: id } });
       }} />}
   </>;
 }
 
 function AssistantConversations({ accountId, backendId }: { accountId: string; backendId: string }) {
   const dispatch = useAppDispatch();
-  const store = useStore<RootState>();
-  const chatColumnRef = useRef<HTMLDivElement>(null);
   const { currentData: overview, error, isLoading, isFetching, refetch } = useAssistantOverviewQuery(accountId);
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const { isOpen: previewOpen, ownerKey: previewOwner, hide: hidePreview } = usePreviewPanel();
   const selectedId = params.get("assistant");
   const selected = overview?.assistants.find(a => a.id === selectedId);
   const firstActiveMate = overview?.assistants.find(a => !a.isArchived);
@@ -96,28 +93,24 @@ function AssistantConversations({ accountId, backendId }: { accountId: string; b
   const { currentData: chats, error: chatsError, isFetching: loadingChats, refetch: refetchChats } = useAssistantConversationsQuery({ accountId, id: selectedId ?? "" }, { skip: !selected });
   const ownerKey = assistantConversationOwner(backendId, accountId, selectedId ?? "");
   const savedView = useAppSelector(state => state.assistants.views[ownerKey]);
-  const navigateChat = useCallback((id: string, replace = false) => {
+  const navigateChat = useCallback((id: string, replace = false, showChat = false) => {
     if (!selectedId) return;
-    setParams(previous => { const next = new URLSearchParams(previous); next.set("assistant", selectedId); next.set("run", id); return next; }, { replace });
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.set("assistant", selectedId);
+      next.set("run", id);
+      if (showChat) writePanelTab(next);
+      return next;
+    }, { replace });
   }, [selectedId, setParams]);
   const openChat = useCallback((id: string) => {
     if (!selectedId) return;
     if (chats) dispatch(visitAssistantConversation({ ownerKey, runId: id, initialIds: chats.map(chat => chat.id) }));
-    navigateChat(id);
+    navigateChat(id, false, true);
   }, [dispatch, ownerKey, selectedId, chats, navigateChat]);
   const openAssignmentChat = (id: string, chatId?: string | null) => {
-    if (id !== selectedId || !chatId) {
-      navigate(assistantHref(id, chatId));
-      return;
-    }
-    if (chatId === runId) return;
-
-    // Keep Assignments visible as the destination chat takes over preview ownership.
-    const targetOwner = runOwnerKey(backendId, chatId);
-    if (store.getState().preview.byOwner[targetOwner]?.open) {
-      dispatch(setPreviewOpen({ ownerKey: targetOwner, open: false }));
-    }
-    openChat(chatId);
+    if (id === selectedId && chatId) openChat(chatId);
+    else navigate(assistantChatHref(id, chatId));
   };
   const visitedRoute = useRef("");
   useEffect(() => {
@@ -179,32 +172,7 @@ function AssistantConversations({ accountId, backendId }: { accountId: string; b
     writePanelTab(next, value);
     return next;
   }, { replace }), [setParams]);
-  const panelRequested = !!selected && !!tab;
-  const panelOpen = panelRequested && !previewOpen;
-  const chatOwner = selected && (!selected.isArchived || runId) ? composerOwnerKey({
-    backendId, assistantId: selected.id, spaceId: selected.spaceId, providerId: selected.providerId, mode: selected.spaceSnapshot.mode,
-  }, runId) : previewOwner;
-  const panelRequest = panelRequested ? `${selectedId}:${tab}:${chatOwner}` : null;
-  const appliedPanelRequest = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    if (!panelRequest) {
-      appliedPanelRequest.current = null;
-      return;
-    }
-    // Wait for the selected chat to publish its preview owner. The prior
-    // conversation can still own the shell's preview during navigation.
-    if (chatOwner !== previewOwner || (!runParam && !selected?.isArchived)) return;
-    if (appliedPanelRequest.current !== panelRequest) {
-      appliedPanelRequest.current = panelRequest;
-      if (previewOpen) hidePreview();
-    } else if (previewOpen) {
-      changeTab(undefined, true);
-    }
-  }, [panelRequest, chatOwner, previewOwner, runParam, selected?.isArchived, previewOpen, hidePreview, changeTab]);
-  const closeInfoPanel = useCallback(() => {
-    changeTab();
-    document.getElementById("assistant-profile-trigger")?.focus({ preventScroll: true });
-  }, [changeTab]);
+  const panelOpen = !!selected && !!tab;
   const avatarScope = JSON.stringify([ownerKey, runId]);
   const reportAvatarState = useCallback((state: AssistantAvatarState | undefined) => {
     dispatch(reportAssistantAvatar({ ownerKey, runId, state }));
@@ -212,7 +180,8 @@ function AssistantConversations({ accountId, backendId }: { accountId: string; b
   const { connected, live } = useAssistantAvatarActivity(ownerKey, runId);
   const avatarState = !connected || !selected || selected.isArchived ? "idle" : live ?? overviewAvatarState(overview, selected.id);
   const working = isAvatarWorking(avatarState);
-  const toggleInfoPanel = useCallback(() => changeTab(panelOpen ? undefined : lastPanelTab), [changeTab, lastPanelTab, panelOpen]);
+  const openInfoPanel = useCallback(() => changeTab(lastPanelTab), [changeTab, lastPanelTab]);
+  const closeInfoPanel = useCallback(() => changeTab(), [changeTab]);
   const toggleArchive = async () => {
     if (!selected) return;
     const { id, isArchived } = selected;
@@ -227,65 +196,65 @@ function AssistantConversations({ accountId, backendId }: { accountId: string; b
       if (activeSelection.current?.id === id) setFailure(errorText(e));
     }
   };
-  return <div className="@container/assistant-layout relative flex h-full min-h-0 overflow-hidden text-primary-900 dark:text-primary-100">
-    <AssistantProfileHeader assistant={selected} chatColumnRef={chatColumnRef} working={working} avatarState={avatarState} isPanelOpen={panelOpen} onOpenDetails={toggleInfoPanel} pending={isLoading} />
-    <div ref={chatColumnRef} data-assistant-chat-column="" className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl bg-primary dark:bg-primary-950">
-    {archivingSelected ? <div role="status" className="flex flex-1 items-center justify-center text-sm text-primary-500">
-      Archiving mate…
-    </div> : selected ? <>
-      {selected.isArchived && !runId ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-4 text-sm text-primary-500">
-          <p>{selected.name} is archived.</p>
-          <div className="flex items-center gap-2">
-            {!!chats?.length && <Button variant="ghost" onClick={() => changeTab("chats")}>View chats</Button>}
+  return <div data-assistant-chat-column="" className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden text-primary-900 dark:text-primary-100">
+    <AssistantProfileHeader assistant={selected} working={working} avatarState={avatarState} isPanelOpen={panelOpen} onOpenDetails={openInfoPanel} pending={isLoading} />
+    {/* Keep the live chat mounted while its details occupy the same pane. */}
+    <div className={panelOpen ? "hidden" : "contents"} inert={panelOpen}>
+      {archivingSelected ? <div role="status" className="flex flex-1 items-center justify-center text-sm text-primary-500">
+        Archiving mate…
+      </div> : selected ? <>
+        {selected.isArchived && !runId ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-4 text-sm text-primary-500">
+            <p>{selected.name} is archived.</p>
+            <div className="flex items-center gap-2">
+              {!!chats?.length && <Button variant="ghost" onClick={() => changeTab("chats")}>View chats</Button>}
+              <Button variant="subtle" disabled={archiving.isLoading} onClick={() => void toggleArchive()}>Restore mate</Button>
+            </div>
+            {failure && <p role="alert" className="text-danger">{failure}</p>}
+          </div>
+        ) : runParam ? <>
+          <AssistantChat key={avatarScope} assistant={selected} welcome={overview?.welcomes?.find(w => w.assistantId === selected.id && w.runId === runId)}
+            animateWelcome={animateWelcome} selectedRunId={runId} onAvatarState={connected ? reportAvatarState : undefined} onOpenDetails={() => changeTab(lastPanelTab)}
+            onOpenChats={() => changeTab("chats")} onSelectRun={id => {
+              if (selected.isArchived) return;
+              if (!id) { openChat("new"); return; }
+              if (!runId) dispatch(replaceAssistantConversationDraft({ ownerKey, runId: id }));
+              else dispatch(visitAssistantConversation({ ownerKey, runId: id, initialIds: chats?.map(chat => chat.id) ?? [] }));
+              navigateChat(id, !runId);
+            }} />
+          {selected.isArchived && <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-4 py-3 text-sm text-primary-500">
+            <p>Restore this Mate to send messages.</p>
             <Button variant="subtle" disabled={archiving.isLoading} onClick={() => void toggleArchive()}>Restore mate</Button>
-          </div>
-          {failure && <p role="alert" className="text-danger">{failure}</p>}
-        </div>
-      ) : runParam ? <>
-        <AssistantChat key={avatarScope} assistant={selected} welcome={overview?.welcomes?.find(w => w.assistantId === selected.id && w.runId === runId)}
-          animateWelcome={animateWelcome} selectedRunId={runId} onAvatarState={connected ? reportAvatarState : undefined} onOpenDetails={() => changeTab(lastPanelTab)}
-          onOpenChats={() => changeTab("chats")} onSelectRun={id => {
-            if (selected.isArchived) return;
-            if (!id) { openChat("new"); return; }
-            if (!runId) dispatch(replaceAssistantConversationDraft({ ownerKey, runId: id }));
-            else dispatch(visitAssistantConversation({ ownerKey, runId: id, initialIds: chats?.map(chat => chat.id) ?? [] }));
-            navigateChat(id, !runId);
-          }} />
-        {selected.isArchived && <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-4 py-3 text-sm text-primary-500">
-          <p>Restore this Mate to send messages.</p>
-          <Button variant="subtle" disabled={archiving.isLoading} onClick={() => void toggleArchive()}>Restore mate</Button>
-          {failure && <p role="alert" className="text-danger">{failure}</p>}
+            {failure && <p role="alert" className="text-danger">{failure}</p>}
+          </div>}
+        </> : <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-sm text-primary-500">
+          {chatsError ? <>
+            <p role="alert" className="text-danger">{errorText(chatsError)}</p>
+            <Button variant="ghost" disabled={loadingChats} onClick={() => void refetchChats()}>Retry</Button>
+          </> : <p role="status">Loading conversation…</p>}
         </div>}
-      </> : <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-sm text-primary-500">
-        {chatsError ? <>
-          <p role="alert" className="text-danger">{errorText(chatsError)}</p>
-          <Button variant="ghost" disabled={loadingChats} onClick={() => void refetchChats()}>Retry</Button>
-        </> : <p role="status">Loading conversation…</p>}
+      </> : <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
+        {error ? <><p role="alert" className="text-sm text-danger">{errorText(error)}</p><Button variant="ghost" onClick={() => void refetch()}>Retry</Button></> : isLoading || (isFetching && animateWelcome) ? <p className="text-sm text-primary-500">Loading mates…</p> : <>
+          {selectedId ? <Bot className="size-8 text-primary-400" aria-hidden /> : (
+            <div aria-hidden="true" className="flex items-end gap-3 px-2 py-2 sm:gap-4">
+              <AssistantRobotAvatar shape="terminal-amber"
+                className="assistant-avatar--floating size-14 -rotate-10 [--avatar-float-delay:-3.2s] sm:size-16" />
+              <AssistantRobotAvatar shape="specialist-travel"
+                className="assistant-avatar--floating size-18 sm:size-20" />
+              <AssistantRobotAvatar shape="metal-silver"
+                className="assistant-avatar--floating size-14 rotate-10 [--avatar-float-delay:-1.6s] sm:size-16" />
+            </div>
+          )}
+          <h1 className="text-xl font-medium">{selectedId ? "Mate unavailable" : "Your mates"}</h1>
+          <p className="max-w-sm text-sm text-primary-500">{selectedId || firstActiveMate ? "Choose a mate from the sidebar." : "Create a mate, then start a conversation. Your team can share memory and work together."}</p>
+          <Button variant="subtle" onClick={() => setParams(previous => {
+            const next = new URLSearchParams(previous);
+            next.set("new", "1");
+            return next;
+          })}><Plus className="size-4" />New mate</Button>
+        </>}
       </div>}
-    </> : <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
-      {error ? <><p role="alert" className="text-sm text-danger">{errorText(error)}</p><Button variant="ghost" onClick={() => void refetch()}>Retry</Button></> : isLoading || (isFetching && animateWelcome) ? <p className="text-sm text-primary-500">Loading mates…</p> : <>
-        {selectedId ? <Bot className="size-8 text-primary-400" aria-hidden /> : (
-          <div aria-hidden="true" className="flex items-end gap-3 px-2 py-2 sm:gap-4">
-            <AssistantRobotAvatar shape="terminal-amber"
-              className="assistant-avatar--floating size-14 -rotate-10 [--avatar-float-delay:-3.2s] sm:size-16" />
-            <AssistantRobotAvatar shape="specialist-travel"
-              className="assistant-avatar--floating size-18 sm:size-20" />
-            <AssistantRobotAvatar shape="metal-silver"
-              className="assistant-avatar--floating size-14 rotate-10 [--avatar-float-delay:-1.6s] sm:size-16" />
-          </div>
-        )}
-        <h1 className="text-xl font-medium">{selectedId ? "Mate unavailable" : "Your mates"}</h1>
-        <p className="max-w-sm text-sm text-primary-500">{selectedId || firstActiveMate ? "Choose a mate from the sidebar." : "Create a mate, then start a conversation. Your team can share memory and work together."}</p>
-        <Button variant="subtle" onClick={() => setParams(previous => {
-          const next = new URLSearchParams(previous);
-          next.set("new", "1");
-          return next;
-        })}><Plus className="size-4" />New mate</Button>
-      </>}
-    </div>}
     </div>
-    {/* Let Details release its width as the preview reserves space in MainContent. */}
     {selected && overview && <AssistantInfoPanel key={selected.id} assistant={selected} overview={overview} avatarState={avatarState} isOpen={panelOpen}
       chats={chats} selectedRunId={runId} chatsError={chatsError} onSelectChat={openChat} onRetryChats={() => void refetchChats()}
       onRetiredChat={onRetiredChat}

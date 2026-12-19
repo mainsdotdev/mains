@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { ASSISTANT_INFO_PANEL_WIDTH_DEFAULT } from "../layout";
-import { migrateActiveMode, migrateAssistantInfoPanelWidth, migrateMcpAppPinSettings } from "./app-settings-persistence";
+import { migrateActiveMode, migrateAssistantInfoPanelWidth, migrateMcpAppPinSettings, removeSidebarViewSettings } from "./app-settings-persistence";
 
 it("preserves old pin order for live reconciliation and removes the retired persisted field", () => {
   const saved = { _persist: { version: 3, rehydrated: true }, sidebarCollapsed: true,
@@ -42,4 +42,13 @@ it("keeps one mode per backend and removes the former per-mode draft profiles", 
   expect(migrated).toEqual({ _persist: legacy._persist, sidebarCollapsed: true,
     activeModeByBackend: { local: "chat", other: "work" } });
   expect(migrateActiveMode(migrated)).toEqual(migrated);
+});
+
+it.each(["workspaces", "chats"])("retires the %s sidebar choice without resetting filters or groups", (view) => {
+  const keep = { _persist: { version: 7, rehydrated: true }, workspaceListSources: { local: true, bridge: false },
+    workspaceGroupExpanded: { "code-chats-project-mains": false } };
+  const saved = { ...keep, developerSidebarView: view, workspaceListGrouping: "none" };
+  expect(removeSidebarViewSettings(saved)).toEqual(keep);
+  expect(removeSidebarViewSettings(keep)).toEqual(keep);
+  expect(removeSidebarViewSettings(undefined)).toBeUndefined();
 });

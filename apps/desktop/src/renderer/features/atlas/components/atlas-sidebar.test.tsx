@@ -260,13 +260,23 @@ describe("Atlas recent Page options", () => {
     } finally { unsubscribe(); }
   });
 
-  it("asks the route to open a recent Page so the current editor can save first", () => {
+  it("asks the active page to create a companion from the sidebar", () => {
+    setup();
+    const listener = vi.fn();
+    const unsubscribe = subscribeAtlasPageRequests(listener);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "New Atlas page" }));
+      expect(listener).toHaveBeenCalledExactlyOnceWith({ ownerKey: '["backend","account"]', create: true });
+    } finally { unsubscribe(); }
+  });
+
+  it("passes the recent page title to the route for the split header", () => {
     setup();
     const listener = vi.fn();
     const unsubscribe = subscribeAtlasPageRequests(listener);
     try {
       fireEvent.click(screen.getByRole("button", { name: "Notes" }));
-      expect(listener).toHaveBeenCalledExactlyOnceWith({ ownerKey: '["backend","account"]', id: "notes" });
+      expect(listener).toHaveBeenCalledExactlyOnceWith({ ownerKey: '["backend","account"]', id: "notes", title: "Notes" });
     } finally { unsubscribe(); }
   });
 });

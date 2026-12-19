@@ -31,13 +31,13 @@ vi.mock("@/lib/redux/api", () => ({
   useSetChatSectionMutation: () => [state.setChatSection],
 }));
 vi.mock("./use-recent-chats", () => ({ useRecentChats: () => ({ data: state.chats, isLoading: false, isFetching: false, refetch: state.refetch }) }));
-vi.mock("@/hooks/use-active-space", () => ({ useActiveSpace: () => ({ activeSpace: { id: "codex-space", providerId: "codex" } }) }));
+vi.mock("@/hooks/use-active-space", () => ({ useActiveSpace: () => ({ activeSpace: { id: "codex-space", providerId: "codex", mode: "developer" } }) }));
 vi.mock("@/features/workspace/hooks/use-jump-to-run", () => ({ useJumpToRun: () => state.jump }));
 vi.mock("@/features/workspace/hooks/use-chat-actions", () => ({ useChatActions: () => ({
   renameChat: vi.fn(), toggleChatPin: state.toggleChatPin, archiveChat: vi.fn(), deleteChat: vi.fn(),
 }) }));
 vi.mock("@/features/bridge/hooks/use-bridge", () => ({ useBridgeStatus: () => ({}) }));
-import { DeveloperChatList } from "./developer-chat-list";
+import { SidebarContent } from "./sidebar-content";
 
 const local = { id: "local", projectId: "mains", name: "Local", rootPath: "/repo", metadata: null } as Workspace;
 const worktree = { id: "tree", projectId: "mains", name: "Login", rootPath: "/trees/login", metadata: { worktree: { enabled: true } } } as Workspace;
@@ -82,7 +82,8 @@ function setup(searchQuery = "") {
   }
   const onAddProject = vi.fn();
   const view = (workspaces: Workspace[]) => <Provider store={store}><MemoryRouter initialEntries={["/code/local"]}>
-    <DeveloperChatList workspaces={workspaces} gitStateByWorkspaceId={gitStates} searchQuery={searchQuery}
+    <SidebarContent isLoadingWorkspaces={false} onNewChatInCollection={vi.fn()} onCreateCollection={vi.fn()}
+      workspaces={workspaces} gitStateByWorkspaceId={gitStates} searchQuery={searchQuery}
       onAddProject={onAddProject} pendingClones={[]} onCancelClone={vi.fn()} onRetryClone={vi.fn()} onDismissClone={vi.fn()} />
     <Location />
   </MemoryRouter></Provider>;
@@ -91,11 +92,11 @@ function setup(searchQuery = "") {
 }
 
 describe("developer project chat sidebar", () => {
-  it("offers Add project before the sidebar view control", () => {
+  it("offers Add project before the chat filter", () => {
     const { onAddProject } = setup();
     const addProject = screen.getByRole("button", { name: "Add project" });
-    const sidebarView = screen.getByRole("button", { name: "Sidebar view" });
-    expect(addProject.compareDocumentPosition(sidebarView) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const filterButton = screen.getByRole("button", { name: "Filter chats" });
+    expect(addProject.compareDocumentPosition(filterButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     fireEvent.click(addProject);
     expect(onAddProject).toHaveBeenCalledOnce();
@@ -216,7 +217,7 @@ describe("developer project chat sidebar", () => {
 
   it("starts a new conversation in the project's existing checkout", () => {
     const { store } = setup();
-    fireEvent.click(screen.getByRole("button", { name: "New run in mains" }));
+    fireEvent.click(screen.getByRole("button", { name: "New chat in mains" }));
     expect(store.getState().workspace.activeWorkspaceId).toBe("local");
     expect(store.getState().workspace.activeTab).toBe("new-run");
     expect(screen.getByRole("status", { name: "Location" }).textContent).toBe("/code/local");
@@ -231,12 +232,12 @@ describe("developer project chat sidebar", () => {
     expect(menu.getByRole("menuitem", { name: "Section" })).toBeTruthy();
   });
 
-  it("places project options before New run and opens the project's settings without collapsing it", () => {
+  it("places project options before New chat and opens the project's settings without collapsing it", () => {
     setup();
     const header = screen.getByText("mains").parentElement!;
     const options = screen.getByRole("button", { name: "Project options" });
     expect(within(header).getAllByRole("button")).toEqual([
-      options, screen.getByRole("button", { name: "New run in mains" }),
+      options, screen.getByRole("button", { name: "New chat in mains" }),
     ]);
     fireEvent.click(options);
     expect(header.getAttribute("aria-expanded")).toBe("true");
@@ -260,19 +261,23 @@ describe("developer project chat sidebar", () => {
   it("keeps local project options available when there is no local checkout for a new chat", () => {
     const { updateWorkspaces } = setup();
     updateWorkspaces([{ ...local, isReplica: true }]);
-    expect(screen.queryByRole("button", { name: "New run in mains" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "New chat in mains" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Project options" }));
     expect(screen.getByRole("menuitem", { name: "Project settings" })).toBeTruthy();
   });
 
-  it("keeps the original workspace view accessible from the sidebar menu", () => {
+  it("always groups Code chats by project and offers only source filtering", () => {
     const { store } = setup();
-    fireEvent.click(screen.getByRole("button", { name: "Sidebar view" }));
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Chats by project" }));
-    expect(store.getState().appSettings.developerSidebarView).toBe("chats");
-    fireEvent.click(screen.getByRole("button", { name: "Sidebar view" }));
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Workspaces" }));
-    expect(store.getState().appSettings.developerSidebarView).toBe("workspaces");
+    expect(screen.getByText("Projects")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Fix login/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Filter chats" }));
+    const menu = screen.getByRole("menu", { name: "Chat filters" });
+    expect(menu.textContent).toBe("Sources");
+    expect(within(menu).queryByRole("separator")).toBeNull();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Sources" }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Bridge" }));
+    expect(store.getState().appSettings.workspaceListSources).toEqual({ local: true, bridge: false });
+    expect(screen.getByRole("menuitemcheckbox", { name: "Local" }).getAttribute("aria-checked")).toBe("true");
   });
 
   it("filters by chat title while preserving the correct project heading", () => {

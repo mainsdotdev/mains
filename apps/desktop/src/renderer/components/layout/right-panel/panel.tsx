@@ -1,7 +1,9 @@
 import { PANEL_COMPONENTS, DEFAULT_PANEL_COMPONENT } from "./panel-components";
 import { ResizeHandle } from "@/components/layout/resize-handle";
+import { Button } from "@/components/ui";
+import { Close } from "@/components/ui/icons";
 import { useAppSelector, useAppDispatch } from "@/lib/redux/hooks";
-import { setRightPanelWidth } from "@/lib/redux/slices/appSettingsSlice";
+import { setRightPanelOpen, setRightPanelWidth } from "@/lib/redux/slices/appSettingsSlice";
 import { setLayoutWidthVar } from "@/hooks/use-layout-width-vars";
 import { useIsMobile } from "@/lib/platform";
 import {
@@ -28,9 +30,7 @@ export function Panel({ isVisible, isAnimatedIn, width, component }: PanelProps)
 
   return (
     <div
-      className={`block fixed top-0 bottom-0 right-0 overflow-hidden transition-[transform,opacity] duration-150 ease-out z-(--z-overlay) will-change-transform ${
-        isMobile ? "bg-primary dark:bg-primary-950 shadow-2xl" : "bg-transparent"
-      }`}
+      className="fixed inset-y-0 right-0 z-(--z-overlay) overflow-hidden transition-[transform,opacity] duration-150 ease-out will-change-transform"
       style={{
         // Full-width overlay on mobile; resizable column on desktop.
         width: isMobile ? "100vw" : width,
@@ -51,7 +51,15 @@ export function Panel({ isVisible, isAnimatedIn, width, component }: PanelProps)
         onReset={() => dispatch(setRightPanelWidth(PANEL_WIDTH_DEFAULT))}
         ariaLabel="Resize panel"
       />
-      <PanelContent />
+      <div className="absolute inset-1.25 overflow-hidden rounded-2xl bg-primary dark:bg-primary-950">
+        <PanelContent />
+        <div className="absolute top-0 left-2 flex h-(--shell-header-height) items-center">
+          <Button variant="icon" aria-label="Close workspace panel" tooltip="Close workspace panel" tooltipPosition="bottom"
+            onClick={() => dispatch(setRightPanelOpen(false))}>
+            <Close className="size-4" aria-hidden="true" />
+          </Button>
+        </div>
+      </div>
     </div>
   );
 }

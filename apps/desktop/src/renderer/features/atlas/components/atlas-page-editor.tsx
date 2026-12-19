@@ -464,17 +464,13 @@ function PageEditor({
     if (!lifecycle.canEdit || saveState.error) return false;
     return lifecycle.run(() => {}, "send");
   }, [saveState.error, lifecycle]);
-  const backToPages = () => {
-    void lifecycle.run(() => navigate("/atlas?type=page"))
-      .catch((error: unknown) => toast.error(atlasError(error)));
-  };
 
   return (
     <div
       className="atlas-page relative flex h-full min-h-0 flex-col"
       id={`atlas-panel-${id}`}
-      role="tabpanel"
-      aria-labelledby={`atlas-tab-${id}`}
+      role="region"
+      aria-label={name || "Untitled page"}
     >
       <AtlasPageToolbar
         title={name}
@@ -483,7 +479,6 @@ function PageEditor({
         trashed={!!page.item.trashedAt}
         collectionId={page.item.collectionId}
         collections={collections}
-        onBack={backToPages}
         onFavorite={() => {
           void updateItem({ accountId, id, isFavorite: !page.item.isFavorite })
             .unwrap()

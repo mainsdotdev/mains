@@ -3,12 +3,12 @@ import { conversationSettingsFrom } from "@mains/contracts/run-settings";
 import { composerProviderSpaces, handoffRun, type ComposerHandoff } from "../lib/run-handoff";
 import { resolveRunSpaceTarget } from "../lib/background-runs";
 import { moveDraftAttachments } from "../lib/move-draft-attachments";
-import { previewOwnerKey } from "../lib/preview-tabs";
 import { useComposerRunQueue, type QueueMessageSnapshot } from "./use-composer-run-queue";
 import { composerAnnotationPrompt, hasComposerMessage, messageSubmissionOrder } from "../lib/composer-message";
 import { runMessageQueue } from "../lib/run-message-queue";
-import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useState, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { toast } from "@/components/ui";
+import { OpenWorkspaceEditorPaneContext, OpenWorkspaceReviewPaneContext } from "@/components/layout/split/context";
 import { createPath, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useAppNavigation } from "@/hooks/use-app-navigation";
 import { useAppSelector, useAppDispatch } from "@/lib/redux/hooks";
@@ -52,7 +52,7 @@ import { store } from "@/lib/redux";
 import { useMcpAppPanel } from "@/hooks/use-mcp-app-panel";
 import { withoutSubmittedContext } from "../lib/composer-context";
 import type { McpAppMessageOptions } from "../lib/mcp-app-context";
-import { providerSettingsKey, workspaceBrowserExpansionKey } from "../../../../shared/ui-state-keys";
+import { providerSettingsKey } from "../../../../shared/ui-state-keys";
 import { useConversationSettings } from "./use-conversation-settings";
 import { useRealtimeVoice } from "./use-realtime-voice";
 import { useSubmittedPrompts } from "./use-submitted-prompts";
@@ -62,6 +62,8 @@ const EMPTY_DIRECTORIES: string[] = [];
 
 export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mirroredSpaceIds?: string[]) {
   const dispatch = useAppDispatch();
+  const openSplit = useContext(OpenWorkspaceEditorPaneContext);
+  const openSplitReview = useContext(OpenWorkspaceReviewPaneContext);
   const voice = useRealtimeVoice();
   const mcpPanel = useMcpAppPanel();
   const attachAppRun = mcpPanel?.attachRun;
@@ -76,7 +78,6 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
     (state) => state.workspace.activeTab,
   );
   const openRunIds = useAppSelector((state) => state.workspace.openRunIds);
-  const useProjectChats = useAppSelector((state) => state.appSettings.developerSidebarView === "chats");
   const selectedFile = useAppSelector(
     (state) => state.workspace.selectedFile,
   );
@@ -146,7 +147,6 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
       : undefined
   );
 
-  const singleChatTab = useProjectChats && showTabs;
   const trackWorkspace = !mirrorOnly && showTabs && !routeRunId && !!workspaceId;
   const restoredTab = trackWorkspace && restore?.workspaceId === workspaceId ? restore.tab : undefined;
   const visitTab = useCallback((tab: string) => {
@@ -167,11 +167,11 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
   // The project chat sidebar owns conversation switching. Keep one chat tab
   // alongside the workspace's file/review tabs, without removing its history.
   useLayoutEffect(() => {
-    if (!singleChatTab || mirrorOnly || activeViewKey !== viewKey) return;
+    if (!showTabs || mirrorOnly || activeViewKey !== viewKey) return;
     for (const runId of openRunIds) {
       if (runId !== chatTabRunId) dispatch(closeRunTab(runId));
     }
-  }, [singleChatTab, mirrorOnly, activeViewKey, viewKey, openRunIds, chatTabRunId, dispatch]);
+  }, [showTabs, mirrorOnly, activeViewKey, viewKey, openRunIds, chatTabRunId, dispatch]);
 
   const {
     runs,
@@ -202,17 +202,17 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
     mode,
     visibleRunId,
     switchableWorkspaceIds,
-    { retainedRunIds: [...openRunIds, ...(singleChatTab && chatTabRunId ? [chatTabRunId] : []),
+    { retainedRunIds: [...openRunIds, ...(showTabs && chatTabRunId ? [chatTabRunId] : []),
       ...(pendingRunId ? [pendingRunId] : []), ...(restoredTab && isRunTab(restoredTab) ? [restoredTab] : [])] },
   );
 
   const tabRuns = useMemo(() => {
-    if (singleChatTab) return runs.filter((run) => run.id === chatTabRunId);
+    if (showTabs) return runs.filter((run) => run.id === chatTabRunId);
     const pinned = runs.filter((run) => run.pinnedAt != null);
     if (!pinned.length) return runs;
     pinned.sort((a, b) => new Date(b.pinnedAt ?? 0).getTime() - new Date(a.pinnedAt ?? 0).getTime());
     return [...pinned, ...runs.filter((run) => run.pinnedAt == null)];
-  }, [singleChatTab, runs, chatTabRunId]);
+  }, [showTabs, runs, chatTabRunId]);
 
   // The tab is authoritative. The run hook can still retain the previous
   // selection while a New Run tab is visible or a synced run is loading.
@@ -299,9 +299,6 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
     : conversationSettings, [composeTargetRunId, conversationSettings]);
   const selectedModel = conversationSettings.model;
   const handleModelChange = conversation.changeModel;
-  const browserExpansionKey = mode === "developer" && workspaceId
-    ? workspaceBrowserExpansionKey(backendId, workspaceId)
-    : ownerKey;
   const goal = useAppSelector((state) => state.workspace.draftTextByKey[ownerKey] ?? "");
   const setGoal = useCallback((text: string) => {
     dispatch(setDraftText({ key: ownerKey, text }));
@@ -419,10 +416,8 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
     dispatch(moveDraftAttachments(ownerKey, nextKey));
     setDirectoryDrafts((current) => ({ ...current, [nextKey]: additionalDirectories }));
     dispatch(transferRightPaneContext({ fromKey: ownerKey, toKey: nextKey }));
-    const currentPreview = previewOwnerKey(contextParts, ownerKey);
-    const nextPreview = previewOwnerKey(nextParts, nextKey);
-    if (currentPreview !== nextPreview) {
-      void window.api?.browser?.reassignTabs?.(currentPreview, nextPreview)
+    if (ownerKey !== nextKey) {
+      void window.api?.browser?.reassignTabs?.(ownerKey, nextKey)
         .catch((error) => console.error("Could not move the draft's browser tabs", error));
     }
     void dispatch(activateSpace(next.id));
@@ -435,6 +430,11 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
     // Moving an existing draft to another project keeps its explicit choices.
     openedDraft.current = workspaceViewKey(nextParts);
     dispatch(transferConversationSettings({ fromKey: ownerKey, toKey: nextOwnerKey }));
+    if (!composeTargetRunId && ownerKey !== nextOwnerKey) {
+      dispatch(transferRightPaneContext({ fromKey: ownerKey, toKey: nextOwnerKey }));
+      void window.api?.browser?.reassignTabs?.(ownerKey, nextOwnerKey)
+        .catch(error => console.error("Could not move the draft's browser tabs", error));
+    }
     dispatch(setDraftText({ key: nextOwnerKey, text: goal }));
     moveTransientUploadsToOwner(ownerKey, nextOwnerKey);
     setDirectoryDrafts((current) => ({ ...current, [nextOwnerKey]: additionalDirectories }));
@@ -454,12 +454,12 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
     navigate("workspaceId" in selection
       ? `${WORKSPACE_BASE_PATH}/${selection.workspaceId}`
       : WORKSPACE_BASE_PATH);
-  }, [mode, contextParts, dispatch, goal, ownerKey, additionalDirectories, contextItems, providerId, navigate, backendId]);
+  }, [mode, contextParts, composeTargetRunId, dispatch, goal, ownerKey, additionalDirectories, contextItems, providerId, navigate, backendId]);
 
   useLayoutEffect(() => {
     if (activeViewKey !== viewKey) return;
     dispatch(setComposerContextKey(ownerKey));
-    dispatch(setRightPaneContextKey({ ownerKey, browserExpansionKey }));
+    dispatch(setRightPaneContextKey({ ownerKey, browserExpansionKey: ownerKey }));
     return () => {
       if (mirrorOnly) return;
       const settings = store.getState().appSettings;
@@ -469,7 +469,7 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
       // Atlas can then own its preview without replacing the chat's document.
       dispatch(setRightPaneContextKey({ ownerKey: "default", browserExpansionKey: "default" }));
     };
-  }, [activeViewKey, viewKey, ownerKey, browserExpansionKey, dispatch, mirrorOnly]);
+  }, [activeViewKey, viewKey, ownerKey, dispatch, mirrorOnly]);
 
   // Quick actions target the currently visible composer, even after it was
   // unmounted while visiting Settings.
@@ -546,10 +546,10 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
   // A saved/closed draft can leave the neutral editor placeholder without a
   // file or chat. In the project view it is still a new conversation.
   useLayoutEffect(() => {
-    if (mirrorOnly || !singleChatTab || activeViewKey !== viewKey || !runsLoaded || pendingRunId) return;
+    if (mirrorOnly || !showTabs || activeViewKey !== viewKey || !runsLoaded || pendingRunId) return;
     if (activeTab === "editor" && !selectedFile && !chatTabRunId &&
         (!workspaceViewNeedsDefaultRun || runs.length === 0)) dispatch(openNewRunTab());
-  }, [mirrorOnly, singleChatTab, activeViewKey, viewKey, runsLoaded, pendingRunId, activeTab,
+  }, [mirrorOnly, showTabs, activeViewKey, viewKey, runsLoaded, pendingRunId, activeTab,
     selectedFile, chatTabRunId, workspaceViewNeedsDefaultRun, runs.length, dispatch]);
 
   // Tab-less modes use "editor" as the neutral placeholder for a new chat.
@@ -570,13 +570,26 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
     dispatch(setSelectedCollectionId(visibleCollectionId));
   }, [mode, activeTab, activeRun, dispatch]);
 
+  const splitEditor = !!openSplit && showTabs && !mirrorOnly && !!workspaceId;
+  const splitReview = !!openSplitReview && showTabs && !mirrorOnly && !!workspaceId;
   useFileContentLoader(selectedFile, currentWorkspace?.rootPath);
+
+  // Restore the chat once the split can host a saved editor or Review tab.
+  const movedToPane = (splitEditor && activeTab === "editor" && !!selectedFile)
+    || (splitReview && isReviewTab(activeTab) && reviewTabOpen);
+  useLayoutEffect(() => {
+    const current = store.getState().workspace;
+    if (movedToPane && runsLoaded && activeViewKey === viewKey && current.workspaceViewKey === viewKey &&
+        current.activeTab === activeTab) dispatch(setActiveTab(composeTargetRunId ?? "new-run"));
+  }, [movedToPane, activeTab, runsLoaded, activeViewKey, viewKey, composeTargetRunId, dispatch]);
 
   const tabHandlers = useTabHandlers({
     activeTab,
     visitTab,
     runs: tabRuns,
-    closeOnly: singleChatTab,
+    closeOnly: showTabs,
+    splitEditor,
+    splitReview,
     closeTab,
     selectTab,
     setActiveRunId,
@@ -658,9 +671,11 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
       dispatch(setDraftText({ key: ownerKey, text: "" }));
       dispatch(setDraftText({ key: nextOwnerKey, text: state.draftTextByKey[ownerKey] ?? "" }));
       moveTransientUploadsToOwner(ownerKey, nextOwnerKey);
-      dispatch(transferRightPaneContext({ fromKey: ownerKey, toKey: nextOwnerKey }));
-      await (window as any).api?.browser?.reassignTabs?.(previewOwnerKey(contextParts, ownerKey), previewOwnerKey(contextParts, nextOwnerKey));
-      attachAppRun?.(ownerKey, runId, contextParts);
+      if (!composeTargetRunId) {
+        dispatch(transferRightPaneContext({ fromKey: ownerKey, toKey: nextOwnerKey }));
+        await window.api?.browser?.reassignTabs?.(ownerKey, nextOwnerKey);
+        attachAppRun?.(ownerKey, runId, contextParts);
+      }
       const visible = store.getState().workspace;
       if (visible.workspaceViewKey !== viewKey ||
           (visible.composerContextKey !== ownerKey && visible.composerContextKey !== nextOwnerKey)) return null;
@@ -777,7 +792,7 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
         dispatch(setDraftText({ key: ownerKey, text: "" }));
         dispatch(setDraftText({ key: nextOwnerKey, text: remainingDraft }));
         dispatch(transferRightPaneContext({ fromKey: ownerKey, toKey: nextOwnerKey }));
-        await (window as any).api?.browser?.reassignTabs?.(previewOwnerKey(contextParts, ownerKey), previewOwnerKey(contextParts, nextOwnerKey));
+        await window.api?.browser?.reassignTabs?.(ownerKey, nextOwnerKey);
       } else if (!continuing) {
         dispatch(setRunConversationSettings({ key: nextOwnerKey, settings: newRunSettings }));
       }
@@ -855,14 +870,11 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
             if (!composeTargetRunId) {
               void saveDraftSettingsToRun(newRunId, newRunSettings);
               dispatch(transferConversationSettings({ fromKey: ownerKey, toKey: nextOwnerKey }));
+              dispatch(transferRightPaneContext({ fromKey: ownerKey, toKey: nextOwnerKey }));
+              await window.api?.browser?.reassignTabs?.(ownerKey, nextOwnerKey);
             } else {
               dispatch(setRunConversationSettings({ key: nextOwnerKey, settings: newRunSettings }));
             }
-            dispatch(transferRightPaneContext({ fromKey: ownerKey, toKey: nextOwnerKey }));
-            await (window as any).api?.browser?.reassignTabs?.(
-              previewOwnerKey(contextParts, ownerKey),
-              previewOwnerKey(contextParts, nextOwnerKey),
-            );
             clearAutomaticInput();
             if (!composeTargetRunId) moveTransientUploadsToOwner(ownerKey, nextOwnerKey, { merge: true });
             dispatch(setActiveTab(newRunId));
@@ -920,7 +932,7 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
     openIssueTabs.length === 0 &&
     openSignalTabs.length === 0 &&
     openNoteTabs.length === 0 &&
-    !showNewRunTab && !reviewTabOpen;
+    !showNewRunTab && (splitReview || !reviewTabOpen);
   const showEmptyState = runsLoaded && isEmptyViewCandidate;
   const isEmptyStatePending = !runsLoaded && isEmptyViewCandidate;
 
@@ -948,13 +960,14 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
     handleSettingsConfigChange: conversation.changeConfig,
     activeTab,
     selectedFile,
+    splitEditor,
+    splitReview,
     openIssueTabs,
     openSignalTabs,
     openNoteTabs,
     reviewTabOpen,
     runs,
     tabRuns,
-    useProjectChats,
     runsLoaded,
     activeRun,
     activeRunId,

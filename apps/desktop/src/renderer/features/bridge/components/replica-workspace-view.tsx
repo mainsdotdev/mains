@@ -29,9 +29,9 @@ import {
 import { setRightPaneContextKey } from "@/lib/redux/slices/appSettingsSlice";
 import { runOwnerKey } from "../../../../shared/ui-state-keys";
 import { useSetMainHeader } from "@/hooks/use-main-header";
-import { useWorkspaceRouteTopRounding } from "@/hooks/use-workspace-route-top-rounding";
 import { ReplicaViewContext } from "@/hooks/use-replica-view";
 import { WorkspaceEvents } from "@/features/workspace/components/workspace-events";
+import { ProjectChatHeader } from "@/features/workspace/components/project-chat-header";
 import {
   TodoSummaryBar,
   parseStructuralPlanSnapshot,
@@ -75,7 +75,6 @@ export function ReplicaWorkspaceView({
     (state) => state.backends.activeBackendId ?? "local",
   );
   const pendingRunId = useAppSelector((state) => state.workspace.pendingRunId);
-  const routeTopRounding = useWorkspaceRouteTopRounding();
   const { runId: routeRunId } = useParams<{ runId?: string }>();
   const workspaceId = mode === "developer" ? workspace?.id : undefined;
   const viewKey = workspaceViewKey({ backendId, mode, workspaceId });
@@ -150,7 +149,10 @@ export function ReplicaWorkspaceView({
   }, [load, activeRunId]);
   useRunEventRefetch(activeRunId, refresh, 250);
   const runVariantName = run ? runVariant(run, variant) : variant;
-  useSetMainHeader(null);
+  const header = useMemo(() => mode === "developer" && run
+    ? <ProjectChatHeader title={run.title || run.goal || "Untitled chat"} variant={runVariantName} isActive />
+    : null, [mode, run, runVariantName]);
+  useSetMainHeader(header);
   const visibleRun = run
     ? {
         ...run,
@@ -180,9 +182,8 @@ export function ReplicaWorkspaceView({
   return (
     <ReplicaViewContext.Provider value={context}>
       <div
-        data-workspace-route=""
         data-testid="replica-run-view"
-        className={`relative flex h-full flex-col ${routeTopRounding} overflow-hidden`}
+        className="relative flex h-full flex-col overflow-hidden"
       >
         <div className="relative flex min-h-0 flex-1 flex-col rounded-b-2xl bg-primary dark:bg-primary-950">
           <div className="content-inset min-h-0 flex-1 overflow-hidden noscrollbar">

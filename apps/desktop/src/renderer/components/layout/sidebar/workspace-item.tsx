@@ -35,7 +35,6 @@ import { useGetInstalledAppsQuery } from "@/lib/redux/api";
 import { SIDEBAR_PROJECT_CHILD_ROW_CLASS } from "@/lib/sidebar-layout";
 import { useGetLatestWorkspaceDiffSummaryQuery } from "@/lib/redux/api/workspaceApi";
 import { useSuppressBrowserView } from "@/hooks/use-suppress-browser-view";
-import type { GroupingMode } from "./workspace-group-dropdown";
 import {
   SidebarItemHoverCard,
   type SidebarItemQuickAction,
@@ -63,7 +62,7 @@ interface WorkspaceItemProps {
   isActive?: boolean;
   projectId?: string | null;
   projectIcon?: ReactNode;
-  grouping?: GroupingMode;
+  grouping?: "none" | "project";
   isPinned?: boolean;
   sortHandle?: SortableHandle;
   onClick?: () => void;

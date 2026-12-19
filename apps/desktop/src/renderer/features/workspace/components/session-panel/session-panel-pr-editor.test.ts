@@ -7,13 +7,7 @@ import { SessionPanel } from "./session-panel";
 
 const state = vi.hoisted(() => ({
   sessionPanelOpen: true,
-  animationTargets: [] as boolean[],
   changeEditor: null as null | ((open: boolean, transitioning: boolean) => void),
-}));
-
-vi.mock("@/lib/redux/api", () => ({
-  useListWorkspacesQuery: () => ({ data: [{ id: "workspace-1", projectId: "project-1", rootPath: "/repos/mains" }] }),
-  useListProjectsQuery: () => ({ data: [{ id: "project-1", name: "mains" }] }),
 }));
 
 vi.mock("@/lib/redux/hooks", () => ({
@@ -27,11 +21,9 @@ vi.mock("@/lib/redux/hooks", () => ({
     }),
 }));
 
-vi.mock("@/hooks/use-panel-animation", () => ({
-  usePanelAnimation: (open: boolean) => {
-    state.animationTargets.push(open);
-    return { isVisible: open, isAnimatedIn: open };
-  },
+vi.mock("@/lib/redux/api", () => ({
+  useResyncWorkspaceDiffMutation: () => [vi.fn()],
+  useGetLatestWorkspaceDiffSummaryQuery: () => ({}),
 }));
 
 vi.mock("@/hooks/use-mode-config", () => ({
@@ -42,8 +34,6 @@ vi.mock("@/hooks/use-mode-config", () => ({
     showTerminal: false,
   }),
 }));
-
-vi.mock("@/lib/platform", () => ({ useIsMobile: () => false }));
 
 vi.mock("./git-actions", () => ({
   GitActionsSection: ({
@@ -58,7 +48,6 @@ vi.mock("./git-actions", () => ({
 
 beforeEach(() => {
   state.sessionPanelOpen = true;
-  state.animationTargets.length = 0;
   state.changeEditor = null;
 });
 
@@ -71,8 +60,7 @@ describe("session panel PR editor handoff", () => {
         allowSessionDetails: true,
         runId: null,
         serverSessions: [],
-        laneOffset: "0rem",
-        floating: true,
+        project: { workspaceId: "workspace-1", name: "mains", icon: null },
       }),
     );
 
@@ -81,7 +69,6 @@ describe("session panel PR editor handoff", () => {
 
     act(() => state.changeEditor?.(true, false));
     expect(state.sessionPanelOpen).toBe(false);
-    expect(state.animationTargets.at(-1)).toBe(true);
     expect(panel.isConnected).toBe(true);
     expect(panel.getAttribute("aria-hidden")).toBe("true");
     expect(panel.hasAttribute("inert")).toBe(true);

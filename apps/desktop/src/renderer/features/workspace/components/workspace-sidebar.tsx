@@ -7,9 +7,6 @@ import {
   useGetLatestWorkspaceDiffSummaryQuery,
 } from "@/lib/redux/api";
 import {
-  setSelectedFile,
-  revealInEditor,
-  setActiveTab,
   addContextItem,
   toggleExplorerPath,
   expandExplorerPaths,
@@ -25,6 +22,7 @@ import { FolderIcon } from "@/components/ui/icons/file-icons";
 import { DiffSection } from "@/features/workspace/components/diff-section";
 import { useModeConfig } from "@/hooks/use-mode-config";
 import { useOpenDiffInEditor } from "@/features/workspace/hooks/use-open-diff-in-editor";
+import { useOpenWorkspaceEditor } from "@/features/workspace/hooks/use-open-workspace-editor";
 import { Button, Text } from "@/components/ui";
 import { ActivitySection } from "./activity-section";
 
@@ -47,6 +45,7 @@ export function WorkspaceSidebar() {
   const sidebarTab: WorkspaceSidebarTab =
     !showChangesTab && selectedTab === "changes" ? "files" : selectedTab;
   const openDiffInEditor = useOpenDiffInEditor();
+  const openEditor = useOpenWorkspaceEditor();
 
   // Get workspace data from the selected workspace ID
   const { currentData: workspace } = useGetWorkspaceQuery(workspaceId || "", {
@@ -102,23 +101,12 @@ export function WorkspaceSidebar() {
     dispatch(expandExplorerPaths(ancestors));
   }, [selectedFile?.fullPath, rootPath, dispatch]);
 
-  // The file the editor holds — a diff view carries the same path but isn't it.
-  const openFilePath =
-    selectedFile?.extension === "diff" ? null : (selectedFile?.fullPath ?? null);
-
   const handleFileSelect = useCallback(
     (node: FileNode, reveal?: EditorRevealTarget) => {
-      // Another hit in the file already open only moves the selection —
-      // re-selecting would reload the file and remount the editor.
-      if (!reveal || openFilePath !== node.fullPath) {
-        dispatch(setSelectedFile(node));
-      }
-      if (reveal) dispatch(revealInEditor(reveal));
-      // Switch to Editor tab when a file is selected
-      dispatch(setActiveTab("editor"));
+      openEditor(node, { reveal });
       if (isMobile) dispatch(setRightPanelOpen(false));
     },
-    [dispatch, isMobile, openFilePath],
+    [dispatch, isMobile, openEditor],
   );
 
   const handleAddToContext = useCallback(

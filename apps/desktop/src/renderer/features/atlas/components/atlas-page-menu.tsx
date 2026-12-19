@@ -18,6 +18,7 @@ export function AtlasPageMenu({
   collections,
   onAction,
   label = "Page options",
+  tooltip,
   className = "size-6 rounded-lg text-primary-500 hover:bg-primary/5",
   trigger = <Ellipsis className="size-4" />,
   side = "bottom",
@@ -27,6 +28,7 @@ export function AtlasPageMenu({
   collections: { id: string; name: string }[];
   onAction: (action: AtlasPageAction) => void;
   label?: string;
+  tooltip?: string;
   className?: string;
   trigger?: ReactNode;
   side?: "bottom" | "right";
@@ -34,6 +36,7 @@ export function AtlasPageMenu({
   return (
     <AtlasMenu
       label={label}
+      tooltip={tooltip}
       className={className}
       trigger={trigger}
       side={side}

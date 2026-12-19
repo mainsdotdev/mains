@@ -13,6 +13,9 @@ import type { ProviderConnectorsUpdatedEvent } from "@mains/contracts/provider-c
 import type { DashboardQuery, ProviderFilter } from "@mains/contracts/stats";
 import type { LocalImagePreviewSize } from "@mains/contracts/image-preview";
 import type { WindowAppearance } from "@mains/contracts/window-appearance";
+import type { NewMenuRequest } from "../shared/new-menu";
+import type { NavigationRailGlassFrame } from "../shared/navigation-rail-glass";
+import type { NativeDropdownRequest } from "../shared/native-dropdown";
 import { contextBridge, ipcRenderer } from "electron";
 import type { RunExperienceOptions, RunSteerPayload, RunInputStatusPayload, WorkspaceRunListOptions } from "@mains/contracts/runs";
 import type { AnswerAsyncQuestionsPayload, AnswerAsyncQuestionsResponse, DismissAsyncQuestionsPayload } from "@mains/contracts/async-questions";
@@ -1248,6 +1251,16 @@ const api = {
       ipcRenderer.invoke(CHANNELS.app.setThemeSource, theme),
     setWindowAppearance: (appearance: WindowAppearance): Promise<ServiceResponse<null>> =>
       ipcRenderer.invoke(CHANNELS.app.setWindowAppearance, appearance),
+    showNewMenu: (request: NewMenuRequest | null): Promise<ServiceResponse<number | null>> =>
+      ipcRenderer.invoke(CHANNELS.app.showNewMenu, request),
+    setNavigationRailGlass: process.platform === "darwin" && parseInt(process.getSystemVersion(), 10) >= 26
+      ? (frame: NavigationRailGlassFrame | null): Promise<ServiceResponse<boolean>> =>
+        ipcRenderer.invoke(CHANNELS.app.setNavigationRailGlass, frame)
+      : undefined,
+    showDropdown: (request: NativeDropdownRequest): Promise<ServiceResponse<number | null>> =>
+      ipcRenderer.invoke(CHANNELS.app.showDropdown, request),
+    capturePane: (rect: Electron.Rectangle): Promise<ServiceResponse<string | null>> =>
+      ipcRenderer.invoke(CHANNELS.app.capturePane, rect),
     setOnboardingWindow: (onboarding: boolean, contentReady = true): Promise<ServiceResponse<null>> =>
       ipcRenderer.invoke(CHANNELS.app.setOnboardingWindow, onboarding, contentReady),
     onFlushAndQuit: (callback: () => void) => {
@@ -1358,6 +1371,8 @@ const api = {
     destroy: () => ipcRenderer.invoke(CHANNELS.browser.destroy),
     setBounds: (bounds: { x: number; y: number; width: number; height: number }) =>
       ipcRenderer.invoke(CHANNELS.browser.setBounds, bounds),
+    setSideBounds: (ownerKey: string, tabId: string, bounds: { x: number; y: number; width: number; height: number } | null) =>
+      ipcRenderer.invoke(CHANNELS.browser.setSideBounds, ownerKey, tabId, bounds),
     setVisible: (visible: boolean) =>
       ipcRenderer.invoke(CHANNELS.browser.setVisible, visible),
     setSuppressed: (lease: string, suppressed: boolean) =>

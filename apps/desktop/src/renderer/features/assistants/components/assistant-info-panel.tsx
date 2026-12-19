@@ -1,15 +1,10 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { isAssistantRobotShape, type Assistant, type AssistantConversation, type AssistantOverview, type AssistantProfile, type AssistantTeam } from "@mains/contracts/assistants";
 import { Alert, Button, Input, Label, Select, SegmentedTabs, Textarea } from "@/components/ui";
 import { Close, Download, Edit, Undo } from "@/components/ui/icons";
 import { AgentMarkdown } from "@/components/agent-markdown";
-import { usePanelAnimation } from "@/hooks/use-panel-animation";
-import { ResizeHandle } from "@/components/layout/resize-handle";
-import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
-import { setAssistantInfoPanelWidth } from "@/lib/redux/slices/appSettingsSlice";
 import { useGetProviderModelsQuery } from "@/lib/redux/api";
 import { useUpdateAssistantProfileMutation } from "@/lib/redux/api/assistantsApi";
-import { ASSISTANT_INFO_PANEL_WIDTH_DEFAULT, ASSISTANT_INFO_PANEL_WIDTH_MIN, ASSISTANT_INFO_PANEL_WIDTH_MAX, clamp } from "@/lib/layout";
 import { formatEffortLevel } from "@/lib/format";
 import { formatModelDisplayName, getModelPrettyName } from "@/lib/model-display";
 import { getProviderVariantById, pickDefaultEffort } from "@/lib/provider-variants";
@@ -20,6 +15,7 @@ import { AssistantMemoryPanel } from "./assistant-memory";
 import { AssistantAssignments } from "./assistant-assignments";
 import { AssistantChatsPanel } from "./assistant-chats-panel";
 import { AssistantPanelSection } from "./assistant-panel-section";
+import { ASSISTANT_PROFILE_TRIGGER_ID, transitionAssistantDetails } from "./assistant-profile-header";
 import { AssistantRoutines } from "./assistant-routines";
 import { AssistantTools } from "./assistant-tools";
 import { AssistantTeamEditor } from "./assistant-team-editor";
@@ -30,6 +26,25 @@ import { downloadMatePackage, SHOW_MATE_PACKAGE_ACTIONS } from "../lib/mate-pack
 import { isAvatarWorking, type AssistantAvatarState } from "../lib/assistant-avatar-activity";
 
 type EditableProfile = AssistantProfile & Pick<Assistant, "teamId" | "model" | "effort"> & AssistantRuntimeDraft;
+
+function DetailsAvatar({ assistant, avatarState, className }: {
+  assistant: Assistant;
+  avatarState: AssistantAvatarState;
+  className: string;
+}) {
+  return <span className="inline-flex shrink-0" data-mate-profile-avatar="">
+    {isAssistantRobotShape(assistant.avatar.shape)
+      ? <AssistantRobotPreview shape={assistant.avatar.shape} state={avatarState} className={className} />
+      : <AssistantAvatar avatar={assistant.avatar} working={isAvatarWorking(avatarState)} seed={assistant.id} className={className} />}
+  </span>;
+}
+
+function CompactDetailsIdentity({ assistant, avatarState }: { assistant: Assistant; avatarState: AssistantAvatarState }) {
+  return <div className="flex min-w-0 items-center justify-center gap-2 px-5">
+    <DetailsAvatar assistant={assistant} avatarState={avatarState} className="size-8" />
+    <span data-mate-profile-name="" className="truncate text-sm font-medium">{assistant.name}</span>
+  </div>;
+}
 
 function AssistantProfileDetails({ assistant, overview, avatarState, archiving, error, onToggleArchive }: {
   assistant: Assistant;
@@ -67,8 +82,8 @@ function AssistantProfileDetails({ assistant, overview, avatarState, archiving, 
   const efforts = selectedModel?.supportedEffortLevels ?? [];
   const modelChanged = !!edit && (edit.draft.model !== edit.original.model || edit.draft.effort !== edit.original.effort);
   const canSaveModel = !modelChanged || !!selectedModel && (!draft?.effort || efforts.includes(draft.effort));
-  const teamLabelId = `assistant-${assistant.id}-team-label`;
-  const instructionsInputId = `assistant-${assistant.id}-instructions`;
+  const teamLabelId = useId();
+  const instructionsInputId = useId();
   const teams = new Map([...createdTeams, ...overview.teams]
     .filter(team => team.accountId === assistant.accountId).map(team => [team.id, team.name]));
   const teamName = assistant.teamId === null ? "No team" : teams.get(assistant.teamId) ?? "Unavailable team";
@@ -169,11 +184,9 @@ function AssistantProfileDetails({ assistant, overview, avatarState, archiving, 
 
   return <AssistantPanelSection action={restoreAction}>
     <form aria-label={draft ? "Edit mate profile" : undefined} onSubmit={save} className="space-y-4">
-      {!draft && <div className="flex flex-col items-center gap-2 text-center">
-        {isAssistantRobotShape(assistant.avatar.shape)
-          ? <AssistantRobotPreview shape={assistant.avatar.shape} state={avatarState} className="size-24" />
-          : <AssistantAvatar avatar={assistant.avatar} working={isAvatarWorking(avatarState)} seed={assistant.id} className="size-24" />}
-        <h3 className="max-w-full wrap-break-word text-base font-medium text-primary-950 dark:text-primary-50">{assistant.name}</h3>
+      {draft ? <CompactDetailsIdentity assistant={assistant} avatarState={avatarState} /> : <div className="flex flex-col items-center gap-2 text-center">
+        <DetailsAvatar assistant={assistant} avatarState={avatarState} className="size-24" />
+        <h3 data-mate-profile-name="" className="max-w-full wrap-break-word text-base font-medium text-primary-950 dark:text-primary-50">{assistant.name}</h3>
         {assistant.description && <p className="max-w-full wrap-break-word text-sm leading-relaxed text-primary-700 dark:text-primary-300">{assistant.description}</p>}
       </div>}
       {draft && <fieldset disabled={isLoading} className="glass-card min-w-0 space-y-3.5 rounded-2xl p-3.5">
@@ -265,7 +278,9 @@ function AssistantProfileDetails({ assistant, overview, avatarState, archiving, 
   </AssistantPanelSection>;
 }
 
-export function AssistantInfoPanel({ assistant, overview, avatarState, chats, selectedRunId, chatsError, onSelectChat, onRetryChats, onRetiredChat, isOpen, tab, onTabChange, onClose, onToggleArchive, archiving, error, openAssistant }: {
+export function AssistantInfoPanel({ id = "assistant-info-panel", triggerId = ASSISTANT_PROFILE_TRIGGER_ID, assistant, overview, avatarState, chats, selectedRunId, chatsError, onSelectChat, onRetryChats, onRetiredChat, isOpen, tab, onTabChange, onClose, onToggleArchive, archiving, error, openAssistant }: {
+  id?: string;
+  triggerId?: string;
   assistant: Assistant;
   overview: AssistantOverview;
   avatarState: AssistantAvatarState;
@@ -284,40 +299,27 @@ export function AssistantInfoPanel({ assistant, overview, avatarState, chats, se
   error: string;
   openAssistant(id: string, runId?: string | null): void;
 }) {
-  const { isVisible, isAnimatedIn } = usePanelAnimation(isOpen);
-  const dispatch = useAppDispatch();
-  const savedWidth = useAppSelector(state => state.appSettings.assistantInfoPanelWidth);
-  const width = clamp(Number.isFinite(savedWidth) ? savedWidth : ASSISTANT_INFO_PANEL_WIDTH_DEFAULT, ASSISTANT_INFO_PANEL_WIDTH_MIN, ASSISTANT_INFO_PANEL_WIDTH_MAX);
-  const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => { if (isOpen && isVisible) closeRef.current?.focus({ preventScroll: true }); }, [isOpen, isVisible]);
-  if (!isVisible) return null;
+  useLayoutEffect(() => { if (isOpen) closeRef.current?.focus({ preventScroll: true }); }, [isOpen]);
+  if (!isOpen) return null;
+  const close = () => transitionAssistantDetails(triggerId, onClose, { restoreFocus: true });
+  const contentId = id + "-content";
   const tasks = overview.assignments.filter(task => task.accountId === assistant.accountId && task.toAssistantId === assistant.id);
   const welcomeRunId = overview.welcomes?.find(welcome => welcome.assistantId === assistant.id && welcome.state !== "started")?.runId;
-  // Size the canvas against the route, so clipping the opening panel never reflows its text.
-  return <div ref={panelRef} data-assistant-info-panel="" className="absolute inset-y-0 right-0 z-(--z-panel) shrink-0 overflow-hidden transition-[width] duration-150 ease-out [--assistant-info-gap:0px] [--assistant-info-width:100cqw] motion-reduce:transition-none md:relative md:inset-auto md:[--assistant-info-gap:calc(var(--spacing)*1.25)] md:[--assistant-info-width:min(var(--assistant-info-preferred-width),65cqw)]"
-    style={{ "--assistant-info-preferred-width": `${width}px`, width: isAnimatedIn ? "calc(var(--assistant-info-width) + var(--assistant-info-gap))" : "0px" } as CSSProperties}>
-    <aside id="assistant-info-panel" aria-label={`About ${assistant.name}`} aria-hidden={!isOpen || undefined} inert={!isOpen}
-      onKeyDown={event => { if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); onClose(); } }}
-      className={`relative ms-(--assistant-info-gap) flex h-full w-(--assistant-info-width) min-w-0 flex-col overflow-hidden rounded-2xl bg-primary text-primary-900 transition-[translate,opacity] duration-150 ease-out motion-reduce:translate-x-0 motion-reduce:transition-none dark:bg-primary-950 dark:text-primary-100 ${isAnimatedIn ? "translate-x-0 opacity-100" : "translate-x-6 opacity-0"}`}>
-      <ResizeHandle edge="left" value={width} min={ASSISTANT_INFO_PANEL_WIDTH_MIN} max={ASSISTANT_INFO_PANEL_WIDTH_MAX}
-        computeWidth={clientX => (panelRef.current?.getBoundingClientRect().right ?? clientX + width) - clientX}
-        onPreview={next => panelRef.current?.style.setProperty("--assistant-info-preferred-width", `${next}px`)}
-        onCommit={next => dispatch(setAssistantInfoPanelWidth(next))}
-        onReset={() => dispatch(setAssistantInfoPanelWidth(ASSISTANT_INFO_PANEL_WIDTH_DEFAULT))}
-        ariaLabel="Resize mate panel" />
-      <div className={`flex h-full min-h-0 flex-col transition-[translate,opacity] ease-out motion-reduce:translate-y-0 motion-reduce:transition-none ${isAnimatedIn ? "translate-y-0 opacity-100 duration-200 delay-75" : "translate-y-3 opacity-0 duration-100 delay-0"}`}>
-      {/* Match the title bar action's right inset after the content gutter. */}
-      <header className="flex shrink-0 items-center justify-between gap-3 pt-5 pr-2.25 pb-4 pl-5">
-        <h2 className="text-base font-medium text-primary-950 dark:text-primary-50">Mate details</h2>
-        <Button ref={closeRef} variant="icon" aria-label="Close mate panel" tooltip="Close mate panel"
-          tooltipPosition="bottom-left" onClick={onClose}><Close className="size-4" /></Button>
+  return <aside id={id} data-assistant-info-panel="" aria-label={`About ${assistant.name}`}
+    onKeyDown={event => { if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); close(); } }}
+    className="mx-auto flex h-full min-h-0 w-full max-w-210 flex-col overflow-hidden text-primary-900 dark:text-primary-100">
+      <header className="relative flex min-h-16 shrink-0 items-center justify-center px-12 pt-3 pb-2">
+        <h2 className="text-center text-base font-medium text-primary-950 dark:text-primary-50">Mate details</h2>
+        <Button ref={closeRef} variant="icon" aria-label="Close mate panel" tooltip="Back to chat"
+          className="absolute right-2.25" tooltipPosition="bottom-left" onClick={close}><Close className="size-4" /></Button>
       </header>
       <div className="shrink-0 px-4 pb-3">
-        <SegmentedTabs aria-label="Mate information" variant="plain" className="flex-wrap" panelId="assistant-info-content" value={tab} onChange={onTabChange}
+        <SegmentedTabs aria-label="Mate information" variant="plain" className="flex-wrap justify-center" panelId={contentId} value={tab} onChange={onTabChange}
           indicatorClassName="not-dark:bg-none not-dark:bg-shell-selection" options={ASSISTANT_INFO_TABS} />
       </div>
-      <div id="assistant-info-content" role="tabpanel" aria-label={ASSISTANT_INFO_TABS.find(option => option.value === tab)?.label}
+      {tab !== "profile" && <CompactDetailsIdentity assistant={assistant} avatarState={avatarState} />}
+      <div id={contentId} role="tabpanel" aria-label={ASSISTANT_INFO_TABS.find(option => option.value === tab)?.label}
         className="flex min-h-0 flex-1 flex-col">
         {tab === "routines" ? <AssistantRoutines assistant={assistant} onOpenChat={onSelectChat} />
           : tab === "tools" ? <AssistantTools assistant={assistant} editable={!assistant.isArchived && !archiving && !overview.welcomes?.some(welcome =>
@@ -330,7 +332,5 @@ export function AssistantInfoPanel({ assistant, overview, avatarState, chats, se
           : <AssistantProfileDetails key={assistant.id} assistant={assistant} overview={overview} avatarState={avatarState}
             archiving={archiving} error={error} onToggleArchive={onToggleArchive} />}
       </div>
-      </div>
-    </aside>
-  </div>;
+    </aside>;
 }

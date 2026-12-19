@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { useRef, type CSSProperties } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui";
 import {
@@ -24,6 +24,7 @@ import { InstalledAppsMenu } from "./installed-apps-menu";
 import { useAppSelector } from "@/lib/redux/hooks";
 import { useGetPlaybooksQuery, usePlaybookSupportQuery } from "@/lib/redux/api/playbooksApi";
 import { useNavRailReveal } from "./use-nav-rail-reveal";
+import { useNavigationRailGlass } from "./use-navigation-rail-glass";
 
 interface NavigationRailProps {
   showTasks: boolean;
@@ -44,9 +45,9 @@ export function NavigationRail({
   const isDarkMode = useIsDarkMode();
   const autoHide = useAppSelector((state) => state.appSettings.navRailAutoHide === true);
   const { railRef, revealed, edgeProps, railProps } = useNavRailReveal(autoHide);
-  // A rail that slides over the content needs its own surface; the window's
-  // translucency only shows through the column the layout reserves for it.
-  const translucent = appTheme[isDarkMode ? "dark" : "light"].translucent && !autoHide;
+  const navRef = useRef<HTMLElement>(null);
+  useNavigationRailGlass(navRef, revealed);
+  const translucent = appTheme[isDarkMode ? "dark" : "light"].translucent;
   const appPanel = useMcpAppPanel();
   const homeActive = isWorkspaceRoute(pathname) && !appPanel?.isOpen;
   const { entries: appExtensions } = useMcpAppExtensions();
@@ -71,10 +72,13 @@ export function NavigationRail({
     { label: "Pulse", path: "/pulse", Icon: Clock },
     { label: "Bridge", path: "/bridge", Icon: Bridge },
   ];
+  const selectionFill = autoHide ? "bg-primary-200/65 dark:bg-primary/12" : translucent
+    ? "bg-primary/50 dark:bg-primary/5"
+    : "bg-primary-200/50 dark:bg-primary-800";
   const buttonClass = (active: boolean) =>
     `flex size-8.5 shrink-0 items-center justify-center rounded-xl transition-colors ${
       active
-        ? ` text-primary-800  ${translucent ? " dark:bg-primary/5 bg-primary/50 " :" dark:bg-primary-800 bg-primary-200/50 "}  dark:text-primary`
+        ? `${selectionFill} text-primary-800 dark:text-primary`
         : "text-primary-600 hover:bg-primary-300/20 dark:text-primary-400 dark:hover:bg-primary/10"
     }`;
 
@@ -119,9 +123,9 @@ export function NavigationRail({
           <Mains role="img" aria-label="Mains" className="size-4.75 text-primary-800 dark:text-primary-200" />
         </div>
       )}
-      <nav className={`pointer-events-auto row-start-2 flex min-h-0 flex-col items-center rounded-2xl
-        ${translucent ? "bg-transparent" : "bg-primary dark:bg-primary-950"}
-        ${autoHide ? "shadow-lg ring-1 ring-primary-300/50 dark:ring-primary-800" : ""}`}
+      <nav ref={navRef} className={`pointer-events-auto row-start-2 flex min-h-0 flex-col items-center ${
+        autoHide ? "nav-rail-glass rounded-full" : `rounded-2xl ${translucent ? "bg-transparent" : "bg-primary dark:bg-primary-950"}`
+      }`}
         aria-label="Pages"
       >
         <div className="noscrollbar scroll-bounce flex w-full min-h-0 flex-col items-center gap-2.25 overflow-y-auto px-1.5 py-2.5">

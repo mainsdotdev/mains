@@ -49,11 +49,11 @@ describe("MODE_CONFIGS table invariants", () => {
     expect(MODE_CONFIGS.chat.showDeliverables).toBe(false);
   });
 
-  it("locks developer's sidebar shape — the pixel-identity tripwire", () => {
+  it("offers New chat in Code while keeping the workspace context", () => {
     expect(MODE_CONFIGS.developer.sidebar).toEqual({
-      title: "Project",
+      title: "chat",
       itemType: "workspace",
-      actionPrefix: "Add",
+      actionPrefix: "New",
       defaultRoute: "/code",
     });
   });

@@ -11,6 +11,7 @@ import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { setPendingRunId } from "@/lib/redux/slices/workspaceSlice";
 import { mcpAppConversationPath } from "../lib/mcp-app-panel";
 import { mcpAppLaunchIssue } from "@/lib/mcp-app-extensions";
+import { PreviewSurface } from "./preview-surface";
 import { McpAppWorkspace } from "./mcp-app-workspace";
 import { createTabResourceLifecycle } from "../../../../shared/tab-resource-lifecycle";
 
@@ -22,9 +23,11 @@ function isTeardownTimeout(error: unknown): boolean {
 
 export function McpAppPanel() {
   const instances = useMcpAppInstances();
-  return <>{instances.map((instance) => <McpAppInstanceProvider key={instance.document!.id} value={instance}>
-    <AppContent />
-  </McpAppInstanceProvider>)}</>;
+  return <>{instances.map(instance => <PreviewSurface key={instance.document!.id} id={instance.document!.id} selected={instance.isOpen}>
+    {visible => <McpAppInstanceProvider value={visible === instance.isOpen ? instance : { ...instance, isOpen: visible }}>
+      <AppContent />
+    </McpAppInstanceProvider>}
+  </PreviewSurface>)}</>;
 }
 
 function AppContent() {

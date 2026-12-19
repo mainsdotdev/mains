@@ -66,6 +66,7 @@ export function AtlasSidebar() {
   const activeType = inImageCreator ? "image" : inPage ? "page" : view.type;
   const newPage = async () => {
     if (!account) return;
+    if (inPage) return requestAtlasPage({ ownerKey, create: true });
     try {
       const page = await create({
         accountId: account.id,
@@ -127,7 +128,7 @@ export function AtlasSidebar() {
                   <Button
                     className={`${itemClass(active)} pr-8`}
                     aria-current={active ? "page" : undefined}
-                    onClick={() => requestAtlasPage({ ownerKey, id: item.id })}
+                    onClick={() => requestAtlasPage({ ownerKey, id: item.id, title: item.title || "Untitled page" })}
                   >
                     <AtlasPageIcon
                       icon={item.metadata?.icon}

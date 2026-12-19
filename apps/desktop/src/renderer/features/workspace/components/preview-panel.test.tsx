@@ -18,11 +18,10 @@ vi.mock("@/features/pull-requests/components/pull-request-view", () => ({
 import settings, { setSidebarCollapsed } from "@/lib/redux/slices/appSettingsSlice";
 import workspace, { activateWorkspaceView, setComposerContextKey } from "@/lib/redux/slices/workspaceSlice";
 import preview, { openPreviewTab, setPreviewOpen, setPreviewExpanded, type PreviewTab } from "@/lib/redux/slices/previewSlice";
-import { workspaceBrowserExpansionKey } from "../../../../shared/ui-state-keys";
 import { PreviewPanel } from "./preview-panel";
 import { browserPreviewTab } from "../lib/preview-tabs";
 import { PreviewTabLifecycleProvider, usePreviewTabLifecycle } from "@/hooks/use-preview-tab-lifecycle";
-const key = workspaceBrowserExpansionKey(null, "ws");
+const key = "chat";
 const file: PreviewTab = { kind: "document", id: "pdf", doc: { path: "/tmp/a.pdf", fileName: "Report.pdf", docType: "pdf" } };
 function harness(tabs: PreviewTab[] = [file], skipCloseAnimation = false) {
   const state = configureStore({ reducer: { appSettings: settings, workspace, preview, backends: () => ({ activeBackendId: null }) } });
@@ -31,7 +30,7 @@ function harness(tabs: PreviewTab[] = [file], skipCloseAnimation = false) {
   tabs.forEach((tab) => state.dispatch(openPreviewTab({ ownerKey: key, tab })));
   let lifecycle!: ReturnType<typeof usePreviewTabLifecycle>;
   function Consumer() { lifecycle = usePreviewTabLifecycle(); return null; }
-  render(<Provider store={state}><MemoryRouter><PreviewTabLifecycleProvider><Consumer /><PreviewPanel skipCloseAnimation={skipCloseAnimation} /></PreviewTabLifecycleProvider></MemoryRouter></Provider>);
+  render(<Provider store={state}><MemoryRouter><PreviewTabLifecycleProvider><Consumer /><PreviewPanel reserveLayoutControls skipCloseAnimation={skipCloseAnimation} /></PreviewTabLifecycleProvider></MemoryRouter></Provider>);
   return { state, prepare: (id: string, callback: () => Promise<void>) => lifecycle.register(id, callback) };
 }
 beforeEach(() => { vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} }); });

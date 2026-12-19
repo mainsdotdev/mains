@@ -100,6 +100,7 @@ interface RichInputFormProps {
   /** Return true when pasted files were added as attachments. */
   onPasteFiles?: (files: File[]) => boolean;
   placeholder?: string;
+  placeholderTone?: "faint" | "subtle";
   placeholderIcon?: ReactNode;
   focusShortcutLabel?: string;
   compact?: boolean;
@@ -928,6 +929,7 @@ export const RichInputForm = forwardRef<RichInputFormHandle, RichInputFormProps>
       onCaretContextChange,
       onPasteFiles,
       placeholder,
+      placeholderTone = "faint",
       placeholderIcon,
       focusShortcutLabel,
       compact = false,
@@ -1258,8 +1260,8 @@ export const RichInputForm = forwardRef<RichInputFormHandle, RichInputFormProps>
         {isEmpty && placeholder && (
           <Text
             as="div"
-            tone="faint"
-            className={`pointer-events-none absolute flex items-start gap-1.5 opacity-75 ${compact ? "inset-x-0 top-1.5" : dense ? "left-5 right-5 top-3" : `left-5 top-4 ${showFocusHint ? "right-5 pr-20 @max-[480px]/composer:pr-0" : "right-5"}`}`}
+            tone={placeholderTone}
+            className={`pointer-events-none absolute flex items-start gap-1.5 ${placeholderTone === "faint" ? "opacity-75" : ""} ${compact ? "inset-x-0 top-1.5" : dense ? "left-5 right-5 top-3" : `left-5 top-4 ${showFocusHint ? "right-5 pr-20 @max-[480px]/composer:pr-0" : "right-5"}`}`}
           >
             {placeholderIcon ? (
               <span

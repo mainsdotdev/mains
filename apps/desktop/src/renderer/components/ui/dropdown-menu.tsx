@@ -700,7 +700,9 @@ export function DropdownMenuItem({
           className={cn("size-4", selected ? "opacity-100" : "opacity-0")}
         />
       )}
-      {selected !== undefined && indicator === "checkbox" && <CheckboxMark checked={selected} />}
+      {selected !== undefined && indicator === "checkbox" && (
+        <CheckboxMark checked={selected} className={selected ? undefined : "border border-primary-300 dark:border-primary-600"} />
+      )}
       {children}
     </Button>
   );

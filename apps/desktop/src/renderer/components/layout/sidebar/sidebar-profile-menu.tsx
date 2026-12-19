@@ -79,15 +79,16 @@ export function SidebarProfileMenu({ settingsActive, onSettingsClick }: SidebarP
           onClose={close}
           triggerRef={triggerRef}
           surface="solid"
-          className="ring-1 ring-primary-300/50 dark:ring-primary-800"
+          className="ring-1 ring-primary-300/50 dark:ring-primary-800 [&_[role=menuitem]]:min-h-7 [&_[role=menuitem]]:gap-2 [&_[role=menuitem]]:py-1 [&_[role=menuitem]>svg:first-child]:size-3.5"
           scrollable
-          minWidth={256}
+          minWidth={248}
         >
-          <div className="flex max-w-60 items-center gap-2.5 px-2 py-2.5 text-sm font-medium text-primary-900 dark:text-primary-50">
-            <AccountAvatar avatarUrl={account?.avatarUrl} displayName={displayName} />
+          <div className="flex max-w-59 items-center gap-2 px-2 py-1.5 text-s font-medium text-primary-900 dark:text-primary-50">
+            <AccountAvatar avatarUrl={account?.avatarUrl} displayName={displayName} className="size-6 text-xt" />
             <span className="min-w-0 wrap-anywhere">{profileLabel}</span>
           </div>
-          <div role="group" aria-label="Preferences" className="space-y-0.5 py-0.5">
+          <div role="separator" className={dividerClass} />
+          <div role="group" aria-label="Preferences" className="space-y-px">
             {profileLinks.map(({ section, label, Icon }) => (
               <DropdownMenuItem key={section} onClick={() => openSettings(section)}>
                 <Icon className="size-4 shrink-0" aria-hidden />
@@ -96,8 +97,8 @@ export function SidebarProfileMenu({ settingsActive, onSettingsClick }: SidebarP
             ))}
           </div>
           <div role="separator" className={dividerClass} />
-          <div role="group" aria-labelledby={`${menuId}-help`} className="space-y-0.5 py-0.5">
-            <div id={`${menuId}-help`} className="px-2 pt-1 text-xs font-medium text-primary-600 dark:text-primary-400">Help</div>
+          <div role="group" aria-labelledby={`${menuId}-help`} className="space-y-px">
+            <div id={`${menuId}-help`} className="px-2 pt-0.5 text-xs font-medium text-primary-600 dark:text-primary-400">Help</div>
             {capabilities.windowChrome && (
               <DropdownMenuItem onClick={() => openSettings("shortcuts")}>
                 <Keyboard className="size-4 shrink-0" aria-hidden />

@@ -80,7 +80,7 @@ export function BaseTab({
         }
       }}
       // A shared basis makes every tab shrink equally, including the active one.
-      className={`group relative flex shrink items-center gap-1 pl-2.5 ${trailingAction ? "pr-1.5" : "pr-6 rectangular-tabs:pr-7"} py-1.5 cursor-pointer basis-(--shell-tab-width) min-w-(--shell-tab-min-width) min-h-10`}
+      className={`group relative flex shrink items-center gap-1 pl-2.5 rectangular-tabs:pl-3 ${trailingAction ? "pr-1.5" : "pr-6 rectangular-tabs:pr-7"} py-1.5 cursor-pointer basis-(--shell-tab-width) min-w-(--shell-tab-min-width) min-h-(--shell-tab-height)`}
     >
       <TabBackground
         isActive={isActive}
@@ -133,12 +133,12 @@ export function TabBackground({ isActive, leadingCornerOpacity }: {
         aria-hidden="true"
         className={cn(
           "pointer-events-none absolute inset-0 rounded-t-2xl transition-opacity duration-150 ease-out",
-          "rectangular-tabs:inset-0.5 rectangular-tabs:rounded-[10px]",
+          "rectangular-tabs:inset-x-1 rectangular-tabs:inset-y-0.5 rectangular-tabs:rounded-[10px]",
           isActive
             ? [
                 "bg-primary opacity-100 dark:bg-primary-950",
                 LIGHT_TAB_GRADIENT,
-                "dark:bg-none rectangular-tabs:bg-none",
+                "dark:from-primary/8 dark:to-primary-950 rectangular-tabs:bg-none",
                 "dark:shadow-[inset_0_1px_0_color-mix(in_srgb,var(--color-primary)_15%,transparent)]",
                 "rectangular-tabs:bg-shell-selection rectangular-tabs:dark:shadow-none",
               ]

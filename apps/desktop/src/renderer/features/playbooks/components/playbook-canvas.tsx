@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { flushSync } from "react-dom";
+import { PaneFocusContext } from "@/hooks/pane-context";
+import { useContext, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createPortal, flushSync } from "react-dom";
 import { Background, BaseEdge, getBezierPath, MarkerType, ReactFlow, SelectionMode, useViewportStore, type DimensionChange, type Edge, type EdgeProps } from "@xyflow/react";
 import type { FileSelection } from "../lib/files";
 import type { EditGroup } from "../lib/draft-edits";
@@ -15,6 +16,7 @@ import { useCanvasSnap } from "../hooks/use-canvas-snap";
 import type { CanvasMoves, SnapGuide } from "../lib/canvas-snap";
 import { variableLabel } from "../lib/variables";
 import { canConnect, connect, describeStep, cardHeight, portLabel, stepHeight, stepTitle, stepWidth, type NewStepKind } from "../lib/steps";
+import { EditorToolbarHost } from "@/components/layout/split/editor-toolbar-host";
 import { DrawingPalette, PlaybookEditHistory, SelectionTools, PlaybookTools, PlaybookViewTools } from "./playbook-tools";
 import { StepCard, type Card, type CardEditor } from "./step-card";
 import { AnnotationCard, AnnotationPreview, type AnnotationNode } from "./annotation-card";
@@ -108,7 +110,7 @@ interface Props {
   busy: boolean;
   showGrid: boolean;
   titleBar: ReactNode;
-  actions: ReactNode;
+  controls: RefObject<HTMLDivElement | null>;
   notice: ReactNode;
   children?: ReactNode;
   onSelect(ids: string[]): void;
@@ -120,7 +122,7 @@ interface Props {
   onRemove(ids: string[]): void;
 }
 
-export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, retryOutput, stepExpanded, statuses, routes, selectedIds, addition, history, busy, showGrid, titleBar, actions, notice, children,
+export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, retryOutput, stepExpanded, statuses, routes, selectedIds, addition, history, busy, showGrid, titleBar, controls, notice, children,
   annotations, groups, locks, onUndo, onRedo, selectionCopied, onCopy, onPaste, onDuplicate, onSelect, onDismiss, onAdd, onFiles, onChange, onArrange, onRemove }: Props) {
   // React Flow emits a stream of position/dimension events for one drag.
   const gesture = useRef<symbol | undefined>(undefined);
@@ -279,13 +281,16 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
     };
   })), [nodes, steps, statuses, routes, editable, cardEditor]);
 
+  const focusedPane = useContext(PaneFocusContext);
+  const toolbar = useContext(EditorToolbarHost);
   useEffect(() => {
+    if (!focusedPane) return;
     const handleKey = (event: KeyboardEvent | ClipboardEvent) => {
       if (busy || stepExpanded || menu || event.defaultPrevented) return;
       const target = event.target;
       if (!(target instanceof HTMLElement)) return;
       const inBoard = target === document.body || board.current?.contains(target);
-      if (!inBoard && !target.closest('[aria-controls="playbook-panel"][aria-selected="true"]')) return;
+      if (!inBoard && !toolbar?.contains(target) && !controls.current?.contains(target)) return;
       if (target.closest('[aria-expanded="true"], [data-dropdown-portal]') || document.querySelector('[role="dialog"]')) return;
       const field = target.closest("input, textarea, select, [contenteditable], .playbook-history-panel");
       // Electron's Edit menu can send copy/paste without a renderer keydown.
@@ -362,9 +367,9 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
       document.removeEventListener("copy", handleKey);
       document.removeEventListener("paste", handleKey);
     };
-  }, [board, busy, history, editable, stepExpanded, menu, onUndo, onRedo, onCopy, onPaste, onDuplicate, removeItems, onDismiss, selectedIds, onSelect, selectMode, steps, annotations, setPan, placing, chooseTool, place, grouping]);
+  }, [focusedPane, toolbar, controls, board, busy, history, editable, stepExpanded, menu, onUndo, onRedo, onCopy, onPaste, onDuplicate, removeItems, onDismiss, selectedIds, onSelect, selectMode, steps, annotations, setPan, placing, chooseTool, place, grouping]);
 
-  return <div ref={board} className="playbook-board relative isolate size-full overflow-hidden bg-primary-50 dark:bg-primary-950"
+  return <div ref={board} className="playbook-board relative isolate min-h-0 w-full flex-1 overflow-hidden bg-primary-50 dark:bg-primary-950"
     data-multiple={multiple} data-history={history} data-pan={pan} data-placing={placing} inert={stepExpanded}
     onPointerDownCapture={event => {
       gesture.current = Symbol();
@@ -456,10 +461,10 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
         return;
       }
     }}>
-    <div className="playbook-top-bar">
-      {titleBar}
-      <div className="playbook-tools playbook-actions" role="group" aria-label="Run controls">{actions}</div>
-    </div>
+    {toolbar && createPortal(
+      <div className="flex min-w-0 flex-1 items-center pl-1 text-primary-900 dark:text-primary-100">{titleBar}</div>,
+      toolbar,
+    )}
     <ReactFlow<CanvasNode> nodes={canvasNodes} edges={edges} nodeTypes={types} edgeTypes={edgeTypes} onInit={onInit}
       defaultViewport={camera?.viewport} fitView={fitOnLoad} fitViewOptions={fitOptions} minZoom={minZoom} maxZoom={maxZoom}
       deleteKeyCode={null} nodesConnectable={editable} nodesDraggable={editable}

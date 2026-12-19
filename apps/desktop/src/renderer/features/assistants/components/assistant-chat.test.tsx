@@ -10,7 +10,8 @@ import type { Assistant, AssistantWelcome } from "@mains/contracts/assistants";
 import type { Workspace } from "@/lib/redux/api";
 import { Textarea } from "@/components/ui";
 import assistantsReducer, { assistantConversationOwner } from "@/lib/redux/slices/assistantsSlice";
-import workspaceReducer from "@/lib/redux/slices/workspaceSlice";
+import { ComposerOwnerContext } from "@/hooks/pane-context";
+import workspaceReducer, { setComposerContextKey } from "@/lib/redux/slices/workspaceSlice";
 import appSettingsReducer from "@/lib/redux/slices/appSettingsSlice";
 import { AssistantChat } from "./assistant-chat";
 import { AVATAR_COLORS } from "./assistant-avatar";
@@ -93,15 +94,16 @@ function ChatStage() {
   return isExpanded && <div data-testid="chat-stage" ref={setChatHost} />;
 }
 
-function setup(options: { selectedRunId?: string; welcome?: AssistantWelcome; seedWorkspaceId?: string; archived?: boolean; onAvatarState?: (state: AssistantAvatarState | undefined) => void; browser?: boolean; browserWindow?: AssistantBrowserChatContext } = {}) {
+function setup(options: { companion?: boolean; selectedRunId?: string; welcome?: AssistantWelcome; seedWorkspaceId?: string; archived?: boolean; onAvatarState?: (state: AssistantAvatarState | undefined) => void; browser?: boolean; browserWindow?: AssistantBrowserChatContext } = {}) {
   const legacyState = { ...assistantsReducer(undefined, { type: "init" }), draftExecutionByOwner: options.seedWorkspaceId ? { [ownerKey]: { mode: "developer", workspaceId: options.seedWorkspaceId } } : {} };
   const store = configureStore({ reducer: { assistants: assistantsReducer, workspace: workspaceReducer, appSettings: appSettingsReducer, preview: previewReducer, backends: () => ({ activeBackendId: "local" }) }, preloadedState: { assistants: legacyState } });
+  if (options.companion) store.dispatch(setComposerContextKey("primary"));
   const selected = vi.fn();
   const openChats = vi.fn();
   const tree = () => {
     const chat = <AssistantChat assistant={{ ...assistant, isArchived: options.archived === true }} selectedRunId={options.selectedRunId ?? null} welcome={options.welcome} onSelectRun={selected} onOpenDetails={vi.fn()} onOpenChats={openChats} onAvatarState={options.onAvatarState} browserWindow={options.browserWindow} />;
     return <Provider store={store}><MemoryRouter initialEntries={["/assistants?assistant=assistant"]}>
-      {options.browserWindow ? <BrowserChatWindowProvider context={options.browserWindow}><ChatStage />{chat}</BrowserChatWindowProvider>
+      {options.companion ? <ComposerOwnerContext.Provider value="split">{chat}</ComposerOwnerContext.Provider> : options.browserWindow ? <BrowserChatWindowProvider context={options.browserWindow}><ChatStage />{chat}</BrowserChatWindowProvider>
         : options.browser ? <BrowserPanelProvider><ChatStage />{chat}</BrowserPanelProvider> : chat}
     </MemoryRouter></Provider>;
   };
@@ -117,6 +119,12 @@ function expandBrowser(view: ReturnType<typeof setup>) {
   });
   return ownerKey;
 }
+
+it("keeps the centered Mate avatar decorative in a new conversation", () => {
+  setup();
+  expect(screen.getByRole("heading", { name: "Release" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "About Release" })).toBeNull();
+});
 
 it("moves the selected Mate chat into the browser overlay and restores its draft on collapse", async () => {
   mocks.run = { id: "existing", assistantId: assistant.id, status: "succeeded", createdAt: new Date() };
@@ -423,4 +431,33 @@ describe("assistant task location", () => {
     expect(screen.getByTestId("composer-mode").textContent).toBe("work");
     expect(screen.queryByRole("button", { name: "Repo / workspace" })).toBeNull();
   });
+});
+
+it("keeps the companion conversation when the parent chat changes during the first send", async () => {
+  let finish!: (result: { runId: string }) => void;
+  const response = new Promise<{ runId: string }>(resolve => { finish = resolve; });
+  mocks.send.mockReturnValueOnce({ unwrap: () => response });
+  const view = setup({ companion: true });
+  const user = userEvent.setup();
+  await user.type(screen.getByLabelText("Message"), "Plan");
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  expect(mocks.send).toHaveBeenCalledOnce();
+  view.unmount();
+  view.store.dispatch(setComposerContextKey("other"));
+  finish({ runId: "companion-run" });
+  await waitFor(() => expect(view.selected).toHaveBeenCalledWith("companion-run"));
+  expect(view.store.getState().workspace.composerContextKey).toBe("other");
+  expect(view.store.getState().workspace.draftTextByKey.split).toBeUndefined();
+});
+
+it("sends from a companion without replacing the primary composer or browser owner", async () => {
+  const view = setup({ companion: true });
+  const user = userEvent.setup();
+  await user.type(screen.getByLabelText("Message"), "Plan");
+  expect(view.store.getState().workspace.draftTextByKey.split).toBe("Plan");
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(view.selected).toHaveBeenCalledWith("new-run"));
+  expect(view.store.getState().workspace.composerContextKey).toBe("primary");
+  expect(view.store.getState().workspace.draftTextByKey.split).toBeUndefined();
+  expect(mocks.registerAppConversation).not.toHaveBeenCalled();
 });

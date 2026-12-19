@@ -26,7 +26,7 @@ export function AssistantPanelSection({ label, heading, action, actionRef, viewp
       {action && <Button ref={actionRef} variant="primary" disabled={action.disabled} isLoading={action.isLoading} onClick={action.onClick}
         leftIcon={<Icon aria-hidden="true" className="size-3.5" />}>{action.label}</Button>}
     </div>}
-    <div ref={viewportRef} className="scroll-bounce min-h-0 flex-1 space-y-3 overflow-y-auto scroll-pt-4 px-5 pt-4 pb-[calc(25dvh_+_1.5rem)] [mask-image:linear-gradient(to_bottom,transparent,black_0.75rem)]">
+    <div ref={viewportRef} className="noscrollbar scroll-bounce min-h-0 flex-1 space-y-3 overflow-y-auto scroll-pt-4 px-5 pt-4 pb-[calc(25dvh_+_1.5rem)] [mask-image:linear-gradient(to_bottom,transparent,black_0.75rem)]">
       {children}
     </div>
     {footer && <div className="shrink-0 border-t border-primary-200/70 px-5 py-3 dark:border-primary-800/60">{footer}</div>}

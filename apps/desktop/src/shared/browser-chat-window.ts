@@ -76,7 +76,7 @@ export type BrowserChatAction =
   | { type: "queueSubmit"; ownerKey: string; draft: string; items: unknown[]; uploads: BrowserChatUpload[]; model?: string; conversationSettings?: ConversationSettings; additionalDirectories?: string[]; editingId?: string }
   | { type: "queueAction"; ownerKey: string; action: "steer" | "edit" | "remove" | "cancelEdit" | "resume" | "queueMode" | "steerMode" | "stop"; id?: string }
   | { type: "mode"; mode: FloatingChatMode }
-  | { type: "pagePointerDown" }
+  | { type: "pagePointerDown"; tabId: string }
   | { type: "composerHeight"; height: number }
   | { type: "draft"; ownerKey: string; draft: string }
   | { type: "openProviderSettings"; ownerKey: string }

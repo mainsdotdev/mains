@@ -9,6 +9,7 @@ import atlasReducer, { updateAtlasPageChat } from "@/lib/redux/slices/atlasSlice
 import workspaceReducer, { addContextItem, setComposerContextKey } from "@/lib/redux/slices/workspaceSlice";
 import { clearTransientUploads } from "@/features/workspace/hooks/use-transient-uploads";
 import { AtlasPageChat } from "./atlas-page-chat";
+import { CompanionContext } from "@/hooks/pane-context";
 import { useActiveSpace } from "@/hooks/use-active-space";
 
 const mocks = vi.hoisted(() => ({
@@ -115,13 +116,16 @@ function SpaceMode() {
   return <output data-testid="saved-space-mode">{useActiveSpace().activeSpace?.mode}</output>;
 }
 
-function setup(starter = false) {
+function setup(starter = false, companion = false) {
   const store = configureStore({ reducer: { atlas: atlasReducer, workspace: workspaceReducer, backends: () => ({ activeBackendId: null }) } });
+  if (companion) store.dispatch(setComposerContextKey("primary"));
   if (starter) store.dispatch(updateAtlasPageChat({ ownerKey: '["local","account"]', id: "one", patch: { draft: "Create a page about ", mode: "details" } }));
   mocks.getState.mockImplementation(() => store.getState());
   const tree = (id: string) => <Provider store={store}><MemoryRouter>
     <SpaceMode />
-    <AtlasPageChat accountId="account" id={id} title={`Page ${id}`} collectionId="project" disabled={false} beforeSend={mocks.beforeSend} />
+    <CompanionContext.Provider value={companion}>
+      <AtlasPageChat accountId="account" id={id} title={`Page ${id}`} collectionId="project" disabled={false} beforeSend={mocks.beforeSend} />
+    </CompanionContext.Provider>
   </MemoryRouter></Provider>;
   const result = render(tree("one"));
   return { store, switchPage: (id: string) => result.rerender(tree(id)) };
@@ -632,4 +636,11 @@ describe("Atlas floating page chat", () => {
     cleanup();
     expect(view.store.getState().workspace.composerContextKey).toBe("another-workspace");
   });
+});
+
+it("keeps the workspace composer active while a companion page changes", () => {
+  const view = setup(false, true);
+  expect(view.store.getState().workspace.composerContextKey).toBe("primary");
+  view.switchPage("two");
+  expect(view.store.getState().workspace.composerContextKey).toBe("primary");
 });

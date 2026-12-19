@@ -47,13 +47,11 @@ const page = vi.hoisted(() => ({
   mode: "developer" as "developer" | "work" | "chat",
   runQueryReady: true,
   realTabs: false,
-  toggleChatPin: vi.fn(),
   isMobile: false,
   workspaceLoading: false,
   loadReview: vi.fn(),
   workspaceView: {} as { activeTab?: string; workspaceViewKey?: string; workspaceViews?: Record<string, { activeTab: string }> },
 }));
-vi.mock("../hooks/use-chat-actions", () => ({ useChatActions: () => ({ toggleChatPin: page.toggleChatPin }) }));
 const browser = vi.hoisted(() => ({
   isExpanded: false,
   nativeOverlay: false,
@@ -98,7 +96,7 @@ vi.mock("@/hooks/use-active-space", () => ({
 vi.mock("@/features/workspace/hooks", () => ({
   useWorkspacePage: () => ({ runsLoaded: true,
     currentTurns: [], history: { historical: false },
-    tabRuns: page.state.runs ?? [], contextParts: { spaceId: "space-codex" }, useProjectChats: false,
+    tabRuns: page.state.runs ?? [], contextParts: { spaceId: "space-codex" },
     conversationSettings: { model: "", config: {} }, conversationSettingsReady: true,
     setConversationSettings: vi.fn(), handleSettingsConfigChange: vi.fn(), ...page.state }),
   useToolApproval: () => ({ pendingApprovals: [], respond: vi.fn() }),
@@ -176,9 +174,6 @@ vi.mock("@/hooks/use-bottom-terminal", () => ({
 vi.mock("@/hooks/use-mode-config", () => ({
   useModeConfig: () => ({ mode: page.mode, showTabs: page.mode === "developer", showChangesTab: page.mode === "developer", showTerminal: false }),
 }));
-vi.mock("@/hooks/use-workspace-route-top-rounding", () => ({
-  useWorkspaceRouteTopRounding: () => "",
-}));
 vi.mock("@/components/layout/sidebar/project-icon", () => ({
   ProjectIcon: () => null,
 }));
@@ -195,8 +190,8 @@ vi.mock("./new-conversation-context-select", () => ({
 }));
 
 function Header() {
-  const { header, firstTabActive } = useMainHeader();
-  return createElement("header", { "data-first-tab-active": String(firstTabActive) }, header);
+  const { header } = useMainHeader();
+  return createElement("header", null, header);
 }
 function AssistantLocation() {
   return createElement("output", { "data-testid": "assistant-route" }, useLocation().search);
@@ -572,7 +567,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     expect(changeSettings).toHaveBeenCalledTimes(2);
   });
 
-  it.each(["editor", "new-run"])("keeps the actual run tabs mounted while loading a workspace with a saved %s tab", async (activeTab) => {
+  it.each(["editor", "new-run"])("keeps the chat heading mounted while loading a project with a saved %s tab", async (activeTab) => {
     page.realTabs = true;
     const run = { id: "run-1", title: "Existing run", goal: "Existing run", status: "succeeded" };
     const selectRun = vi.fn();
@@ -589,17 +584,16 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     let view!: ReturnType<typeof render>;
     await act(async () => { view = render(content()); });
     const tabs = screen.getByTestId("tabs");
-    const tab = screen.getByText("Existing run").closest('[role="button"]');
+    const tab = screen.getByRole("button", { name: "Existing run" });
     expect(tab).toBeTruthy();
 
-    // The restored editor/new-run tab means this is not an empty-state candidate.
-    // Its run list still has to load before replacing the previous strip.
+    // Retain the previous heading until the project has loaded its chats.
     page.state = { ...page.state, runs: [], runsLoaded: false, activeTab, activeRunId: null,
       activeRun: null, selectedFile: activeTab === "editor" ? { name: "settings.ts" } : null,
       showNewRunTab: activeTab === "new-run", currentWorkspace: { id: "workspace-2", rootPath: "/tmp/workspace-2" } };
     view.rerender(content());
     expect(screen.getByTestId("tabs")).toBe(tabs);
-    expect(screen.getByText("Existing run").closest('[role="button"]')).toBe(tab);
+    expect(screen.getByRole("button", { name: "Existing run" })).toBe(tab);
 
     const nextRun = { ...run, id: "run-2", title: "Next run" };
     const nextSelectRun = vi.fn();
@@ -607,59 +601,47 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     view.rerender(content());
     expect(screen.getByTestId("tabs")).toBe(tabs);
     expect(screen.queryByText("Existing run")).toBeNull();
-    const nextTab = screen.getByText("Next run").closest('[role="button"]')!;
-    fireEvent.click(nextTab);
-    expect(nextSelectRun).toHaveBeenCalledExactlyOnceWith(nextRun.id);
+    const nextHeading = screen.getByRole("button", { name: activeTab === "editor" ? "Next run" : "New chat" });
+    if (activeTab === "editor") {
+      fireEvent.click(nextHeading);
+      expect(nextSelectRun).toHaveBeenCalledExactlyOnceWith(nextRun.id);
+    } else {
+      expect(screen.queryByText("Next run")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Chat options" })).toBeNull();
+    }
     expect(selectRun).not.toHaveBeenCalled();
 
-    // Selecting a different tab in the loaded workspace must retain the run node.
-    page.state = { ...page.state, activeTab: nextRun.id, activeRunId: nextRun.id, activeRun: nextRun };
+    page.state = { ...page.state, activeTab: nextRun.id, activeRunId: nextRun.id, activeRun: nextRun, showNewRunTab: false };
     view.rerender(content());
-    expect(screen.getByText("Next run").closest('[role="button"]')).toBe(nextTab);
+    expect(screen.getByRole("button", { name: "Next run" })).toBe(nextHeading);
   });
 
-  it("moves a pinned Code tab before workspace tools and retains its selection and node", () => {
+  it("keeps the current chat heading beside workspace tools when its pin changes", () => {
     page.realTabs = true;
-    const ordinary = { id: "regular-chat", title: "Regular chat", goal: "", status: "succeeded" };
-    const chat = { ...ordinary, id: "pinnable-chat", title: "Pinnable chat", pinnedAt: null,
-      mode: "developer", workspaceId: "workspace-1", providerId: "codex", previousProviderIds: ["claude_code"] };
+    const chat = { id: "pinnable-chat", title: "Pinnable chat", pinnedAt: null, providerId: "codex" };
     page.state = {
-      runs: [ordinary, chat], runsLoaded: true, activeTab: chat.id, activeRunId: chat.id, activeRun: chat,
+      runs: [chat], runsLoaded: true, activeTab: chat.id, activeRunId: chat.id, activeRun: chat,
       selectedFile: { name: "readme.md" }, openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
       showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
       currentWorkspace: null, currentEvents: [], currentTurns: [], goal: "", uploadedFiles: [],
     };
-    const content = () => createElement(MemoryRouter, null, createElement(MainHeaderProvider, null,
-      createElement(Header), createElement(WorkspaceProviderPage, { providerId: "codex", variant: "codex" })));
-    const view = render(content());
-    const tab = screen.getByText(chat.title).closest<HTMLElement>('[role="button"]')!;
-    const icons = within(tab).getByTitle("Claude, Codex (current)");
-    expect(Array.from(icons.children, icon => icon.getAttribute("data-provider"))).toEqual(["claude_code", "codex"]);
-    const viewport = tab.closest("[data-tab-viewport]")!;
-    expect(viewport.firstElementChild).not.toBe(tab);
-    fireEvent.click(within(tab).getByRole("button", { name: "Chat options" }));
-    expect(screen.queryByRole("menuitem", { name: "Handoff" })).toBeNull();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Pin" }));
-    expect(page.toggleChatPin).toHaveBeenLastCalledWith(chat);
-
+    const view = renderPage();
+    const heading = screen.getByRole("button", { name: chat.title });
     const pinned = { ...chat, pinnedAt: Date.now() };
-    page.state = { ...page.state, runs: [pinned, ordinary], activeRun: pinned };
-    view.rerender(content());
-    expect(viewport.firstElementChild).toBe(tab);
-    expect(tab.getAttribute("data-tab-active")).toBe("true");
-    expect(within(tab).getByRole("img", { name: "Pinned chat" })).toBeTruthy();
-    expect(tab.closest("header")?.getAttribute("data-first-tab-active")).toBe("true");
-    fireEvent.click(within(tab).getByRole("button", { name: "Chat options" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Unpin" }));
-    expect(page.toggleChatPin).toHaveBeenLastCalledWith(pinned);
+    page.state = { ...page.state, runs: [pinned], activeRun: pinned };
+    view.rerender(pageElement());
+    expect(screen.getByRole("button", { name: chat.title })).toBe(heading);
+    expect(heading.getAttribute("aria-current")).toBe("true");
+    expect(heading.closest("[data-tab-strip]")).toBeNull();
+    expect(screen.getByRole("button", { name: /readme.md/ })).toBeTruthy();
   });
 
-  it.each([false, true])("uses one project-chat tab without New run or close controls (mobile=%s)", async (mobile) => {
+  it.each([false, true])("shows a plain project chat heading with its own options (mobile=%s)", (mobile) => {
     page.realTabs = true;
     page.isMobile = mobile;
-    const first = { id: "first-chat", title: "First chat", goal: "", status: "succeeded" };
+    const first = { id: "first-chat", title: "First chat", goal: "", status: "running", providerId: "codex" };
     page.state = {
-      useProjectChats: true, runs: [first], runsLoaded: true, activeTab: first.id,
+      runs: [first], runsLoaded: true, activeTab: first.id,
       activeRunId: first.id, activeRun: first, selectedFile: null,
       openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
       showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
@@ -668,42 +650,45 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     const content = () => createElement(MemoryRouter, null, createElement(MainHeaderProvider, null,
       createElement(Header), createElement(WorkspaceProviderPage, { providerId: "codex", variant: "codex" })));
     const view = render(content());
-    const tab = screen.getByRole("tab", { name: "First chat" });
-    expect(screen.queryByRole("button", { name: "New run" })).toBeNull();
-    expect(tab.closest('[data-tab-strip]')).toBeTruthy();
-    expect(tab.getAttribute("aria-selected")).toBe("true");
+    const heading = screen.getByRole("button", { name: "First chat" });
+    expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
+    expect(heading.closest("[data-tab-strip]")).toBeNull();
+    expect(heading.getAttribute("aria-current")).toBe("true");
+    expect(within(heading).getByTitle("Codex")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Chat options" })).toBeTruthy();
     const next = { ...first, id: "second-chat", title: "Second chat" };
     page.state = { ...page.state, runs: [next], activeTab: next.id, activeRunId: next.id, activeRun: next };
     view.rerender(content());
-    expect(screen.getByRole("tab", { name: "Second chat" })).toBe(tab);
+    expect(screen.getByRole("button", { name: "Second chat" })).toBe(heading);
     expect(screen.queryByRole("button", { name: /Close/ })).toBeNull();
     page.state = { ...page.state, activeTab: "new-run", activeRunId: null, activeRun: null, tabRuns: [], showNewRunTab: true };
     view.rerender(content());
-    expect(screen.getByRole("tab", { name: "New run" })).toBe(tab);
+    expect(screen.getByRole("button", { name: "New chat" })).toBe(heading);
     expect(screen.getByTestId("centered-input")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "New run" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Chat options" })).toBeNull();
   });
 
-  it("keeps a New run tab on a confirmed empty workspace without a plus button", () => {
+  it("labels the project draft without a create action or chat menu", () => {
     page.realTabs = true;
     page.state = {
-      useProjectChats: true, runs: [], runsLoaded: true, activeTab: "new-run", activeRunId: null,
+      runs: [], runsLoaded: true, activeTab: "new-run", activeRunId: null,
       activeRun: null, selectedFile: null, openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
       showEmptyState: true, isEmptyStatePending: false, showNewRunTab: true,
       currentWorkspace: null, currentEvents: [], currentTurns: [], goal: "", uploadedFiles: [],
     };
     renderPage();
-    expect(screen.getByRole("tab", { name: "New run" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "New chat" }).closest("[data-tab-strip]")).toBeNull();
     expect(screen.getByTestId("centered-input")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "New run" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Chat options" })).toBeNull();
   });
 
-  it("keeps editor tabs and returns to the selected project chat through its tab", () => {
+  it.each([false, true])("keeps editor navigation alongside the project chat heading (mobile=%s)", (mobile) => {
     page.realTabs = true;
+    page.isMobile = mobile;
     const chat = { id: "selected-chat", title: "Selected chat", goal: "", status: "succeeded" };
     const selectChat = vi.fn();
     page.state = {
-      useProjectChats: true, runs: [chat], runsLoaded: true, activeTab: "editor", activeRunId: null,
+      runs: [chat], runsLoaded: true, activeTab: "editor", activeRunId: null,
       activeRun: null, selectedFile: { name: "readme.md" }, openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
       showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
       currentWorkspace: null, currentEvents: [], currentTurns: [], goal: "", uploadedFiles: [],
@@ -711,17 +696,17 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     };
     renderPage();
     const editor = screen.getByRole("button", { name: /readme.md/ });
-    const conversation = screen.getByRole("tab", { name: "Selected chat" });
-    expect(editor.closest("[data-tab-viewport]")).toBe(conversation.closest("[data-tab-viewport]"));
-    expect(document.querySelectorAll("[data-tab-strip]")).toHaveLength(1);
+    const conversation = screen.getByRole("button", { name: "Selected chat" });
+    expect(conversation.closest("[data-tab-strip]")).toBeNull();
+    expect(document.querySelectorAll("[data-tab-strip]")).toHaveLength(mobile ? 0 : 1);
     expect(editor.compareDocumentPosition(conversation) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(conversation.getAttribute("aria-selected")).toBe("false");
+    expect(conversation.hasAttribute("aria-current")).toBe(false);
     fireEvent.click(conversation);
     expect(selectChat).toHaveBeenCalledExactlyOnceWith(chat.id);
-    expect(screen.queryByRole("button", { name: "New run" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
   });
 
-  it.each(["work", "chat"] as const)("updates the %s chat tab in place on sidebar selection", async (mode) => {
+  it.each(["work", "chat"] as const)("updates the %s chat heading in place on sidebar selection", async (mode) => {
     page.mode = mode;
     const firstRun = { id: "first-chat", title: "First chat", goal: "", status: "succeeded" };
     page.state = {
@@ -735,11 +720,12 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       createElement(Header), createElement(WorkspaceProviderPage, { providerId: "codex", variant: "codex" })));
     let view!: ReturnType<typeof render>;
     await act(async () => { view = render(content()); });
-    const tab = screen.getByRole("tab", { name: "First chat" });
+    const heading = screen.getByRole("button", { name: "First chat" });
+    expect(heading.getAttribute("aria-current")).toBe("true");
     page.state = { ...page.state, runs: [], runsLoaded: false, activeRunId: null,
       activeRun: null, composerRun: null, isEmptyStatePending: true };
     view.rerender(content());
-    expect(screen.getByRole("tab", { name: "First chat" })).toBe(tab);
+    expect(screen.getByRole("button", { name: "First chat" })).toBe(heading);
 
     const nextRun = { ...firstRun, id: "second-chat", title: "Second chat" };
     page.runQueryReady = false;
@@ -747,20 +733,20 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       activeRunId: nextRun.id, activeRun: nextRun, composerRun: nextRun,
       runsLoaded: true, isEmptyStatePending: false };
     view.rerender(content());
-    expect(screen.getByRole("tab", { name: "Second chat" })).toBe(tab);
+    expect(screen.getByRole("button", { name: "Second chat" })).toBe(heading);
 
     page.runQueryReady = true;
     page.state = { ...page.state, runs: [{ ...nextRun, title: "Renamed chat" }], activeRun: { ...nextRun } };
     view.rerender(content());
-    expect(screen.getByRole("tab", { name: "Renamed chat" })).toBe(tab);
+    expect(screen.getByRole("button", { name: "Renamed chat" })).toBe(heading);
 
     page.state = { ...page.state, activeTab: "new-run", activeRunId: null, activeRun: null,
       showNewRunTab: true };
     view.rerender(content());
-    expect(screen.queryByRole("tablist", { name: "Chat tabs" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Renamed chat" })).toBeNull();
   });
 
-  it("keeps the workspace strip mounted while the next workspace loads, then clears it for a confirmed empty workspace", async () => {
+  it("retains the header while loading and shows a new chat heading for an empty project", async () => {
     page.state = {
       runs: [{ id: "run-1", goal: "Existing run" }], runsLoaded: true,
       activeTab: "run-1", activeRunId: "run-1", selectedFile: null,
@@ -782,9 +768,11 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       isEmptyStatePending: false, activeTab: "run-2", activeRunId: "run-2" };
     view.rerender(content());
     expect(screen.getByTestId("tabs")).toBe(tabs);
-    page.state = { ...page.state, runs: [], showEmptyState: true, activeTab: "editor", activeRunId: null };
+    page.realTabs = true;
+    page.state = { ...page.state, runs: [], showEmptyState: true, activeTab: "new-run", activeRunId: null, showNewRunTab: true };
     view.rerender(content());
-    expect(screen.queryByTestId("tabs")).toBeNull();
+    expect(screen.getByTestId("tabs")).toBe(tabs);
+    expect(screen.getByRole("button", { name: "New chat" })).toBeTruthy();
   });
 
   it.each(["empty", "new-run"])("shows the context selector above the %s composer", (screenType) => {
@@ -904,7 +892,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       ),
     );
 
-    expect(screen.queryByTestId("tabs")).toBeNull();
+    expect(screen.getByTestId("tabs")).toBeTruthy();
     expect(screen.getByTestId("centered-input")).toBeTruthy();
     expect(screen.queryByTestId("pinned-input")).toBeNull();
   });

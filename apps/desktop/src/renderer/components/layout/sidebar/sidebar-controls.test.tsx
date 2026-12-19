@@ -45,11 +45,9 @@ function Shell() {
 function expectPosition(trafficLightsVisible: boolean) {
   const toggle = screen.getByRole("navigation", { name: "App history" }).parentElement!;
   expect(toggle.style.left).toBe(trafficLightsVisible ? "5.25rem" : "0.75rem");
-  expect(toggle.style.top).toBe(trafficLightsVisible
-    ? "calc(25px - var(--shell-header-height) / 2 + env(safe-area-inset-top))"
-    : "calc(var(--shell-header-top) + env(safe-area-inset-top))");
+  expect(toggle.style.top).toBe("calc(var(--shell-header-top) + env(safe-area-inset-top))");
   expect(screen.getByRole("main").style.getPropertyValue("--shell-header-inset-left"))
-    .toBe(`calc(${toggle.style.left} + var(--sidebar-controls-width, 0px) + 0.5rem - var(--nav-rail-width))`);
+    .toBe(`calc(${toggle.style.left} + var(--sidebar-controls-width, 0px) + 1rem - var(--content-left, calc(var(--nav-rail-width) + 0.5rem)))`);
 }
 function changeFullscreen(value: boolean) {
   native.fullscreen = value;

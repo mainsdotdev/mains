@@ -1,11 +1,12 @@
 import { nanoid } from "@reduxjs/toolkit";
-import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
+import { useContext, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { shallowEqual } from "react-redux";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { isPlaybookTask, isTaskInput, playbookInProgress, samePlaybookAutomation, type Playbook, type PlaybookDraft, type PlaybookStep, type StartPlaybook } from "@mains/contracts/playbooks";
 import { Body, Button, Modal, ModalHeader, Muted, toast } from "@/components/ui";
 import { Clock, Close } from "@/components/ui/icons";
 import { assistantsReadyForWork, errorText } from "@/features/assistants/lib/assistant-ui";
+import { OpenSplitContext } from "@/components/layout/split/context";
 import { COPY_FEEDBACK_DURATION_MS } from "@/hooks/use-copy-to-clipboard";
 import { useModalViewTransition } from "@/hooks/use-modal-view-transition";
 import { cn } from "@/lib/cn";
@@ -28,13 +29,14 @@ import { duplicatePlaybook, newPlaybook } from "../lib/templates";
 import { PlaybookCanvas } from "./playbook-canvas";
 import { EditPlaybookButton, PlaybookActions } from "./playbook-header";
 import { PlaybookHistory } from "./playbook-history";
+import { PlaybookRunControls } from "./playbook-run-controls";
 import { PlaybookTitle } from "./playbook-title";
 import { StepSettings } from "./step-settings";
 
 const identity = ({ id, revision }: Playbook) => ({ id, revision });
 
 export interface PlaybookEditorHandle {
-  beforeLeave(action: () => void): void;
+  flush(): Promise<boolean>;
 }
 
 interface Props {
@@ -46,18 +48,21 @@ interface Props {
   accountId: string;
   tab?: PlaybookTab;
   onTabChange(patch: PlaybookTabPatch): void;
+  onClose(): void;
   onRemoved(): void;
+  onPaneHistory?(id?: string): void;
 }
 
 function existingItems(draft: PlaybookDraft, ids: string[]) {
   return ids.filter(id => draft.steps.some(step => step.id === id) || draft.annotations?.some(item => item.id === id));
 }
 
-export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCopy, tab, onTabChange, onRemoved }: Props) {
+export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCopy, tab, onTabChange, onClose, onRemoved, onPaneHistory }: Props) {
   const { currentData: overview } = useAssistantOverviewQuery(accountId);
   const mates = assistantsReadyForWork(overview);
   const editor = usePlaybookDraft(book, tabEdits);
   const typing = useRef<{ field: EventTarget; group: symbol } | null>(null);
+  const controls = useRef<HTMLDivElement>(null);
   const { draft, dirty } = editor;
   const saved = editor.saved.revision > book.revision ? editor.saved : book;
   const selectedIds = existingItems(draft, tab?.selectedIds ?? []);
@@ -91,9 +96,11 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
   const mounted = useRef(true);
   const lock = useRef(false);
   const navigate = useNavigate();
-  const { key: locationKey } = useLocation();
+  const split = useContext(OpenSplitContext);
+  const { key: routeKey } = useLocation();
   const [params] = useSearchParams();
-  const history = params.get("history") || null;
+  const history = onPaneHistory ? tab?.runId ?? null : params.get("history") || null;
+  const locationKey = onPaneHistory ? history ?? book.id : routeKey;
   const latest = book.latest;
   const active = !!latest && playbookInProgress(latest.status);
   const runId = history ?? latest?.id;
@@ -107,7 +114,7 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
   const inspected = (inspection?.locationKey === locationKey && (inspection.followStep
     ? run?.attempts.filter(item => item.stepId === inspection.followStep).at(-1)
     : run?.attempts.find(item => item.id === inspection.id)))
-    || run?.attempts.filter(item => item.stepId === params.get("step")).at(-1)
+    || run?.attempts.filter(item => item.stepId === (onPaneHistory ? null : params.get("step"))).at(-1)
     || run?.attempts.find(item => item.status === "waiting" || item.status === "blocked")
     || run?.attempts.filter(item => item.status !== "skipped" && !item.trace?.late).at(-1);
   const inspect = (id: string, followStep?: string) => setInspection({ locationKey, id, followStep });
@@ -146,34 +153,41 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
     details.dismiss();
     setAddition(undefined);
     clearError();
+    if (onPaneHistory) return onPaneHistory(id);
     navigate(playbookHref(book.id, id), { replace: true });
   };
   const perform = async (action: (current: Playbook) => Promise<void> | void) => {
-    if (lock.current || !alive()) return;
+    if (lock.current || !alive()) return false;
     lock.current = true;
     setBusy(true);
     clearError();
     try {
       const current = await editor.flush();
-      if (current && alive()) await action(current);
+      if (!current || !alive()) return false;
+      await action(current);
+      return true;
     } catch (cause) {
       if (alive()) showError(errorText(cause));
+      return false;
     } finally {
       lock.current = false;
       if (alive()) setBusy(false);
     }
   };
-  useImperativeHandle(ref, () => ({ beforeLeave: action => void perform(action) }));
+  useImperativeHandle(ref, () => ({ flush: () => perform(() => {}) }));
   const [retryStep] = useRetryPlaybookStepMutation();
   const [schedule] = useSetPlaybookScheduleMutation();
   const [runNow] = useRunPlaybookMutation();
   const [create] = useCreatePlaybookMutation();
   const [removeBook] = useDeletePlaybookMutation();
-  const back = () => perform(() => navigate(PLAYBOOKS_PATH));
+  const back = onPaneHistory ? undefined : () => perform(() => navigate(PLAYBOOKS_PATH));
   const createBook = (mode: "new" | "duplicate") => perform(async current => {
     const input = mode === "new" ? newPlaybook() : duplicatePlaybook(snapshot ?? current);
     const result = await create(input).unwrap();
-    if (alive()) navigate(playbookHref(result.id));
+    if (alive()) {
+      if (split) split({ kind: "playbook", id: result.id, title: result.title });
+      else navigate(playbookHref(result.id));
+    }
   });
   const setSchedule = (enabled: boolean) => perform(async current => {
     const result = await schedule({ ...identity(current), enabled }).unwrap();
@@ -290,7 +304,7 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
     </p>
   ) : null;
 
-  return <div className="h-full text-primary-900 dark:text-primary-100"
+  return <div className="flex h-full min-h-0 flex-col text-primary-900 dark:text-primary-100"
     onChangeCapture={event => {
       const field = event.target;
       if (field === typing.current?.field) return;
@@ -299,7 +313,16 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
     }}
     onBlurCapture={() => { typing.current = null; }}
     onClickCapture={event => { if (event.target !== typing.current?.field) typing.current = null; }}>
+    <PlaybookRunControls ref={controls} title={draft.title.trim() || "Untitled playbook"} onClose={onClose}>
+      {history ? <EditPlaybookButton onClick={() => visit()} /> :
+        <PlaybookActions busy={busy} active={active} steps={steps} mates={mates} hasHistory={!!latest}
+          scheduled={scheduled} canSchedule={hasTrigger && (!scheduled || unpublished)} hasLiveWebhook={saved.liveWebhookEntryIds.length > 0}
+          needsReview={latest?.status === "waiting"}
+          onHistory={() => latest && void perform(() => visit(latest.id))} onSchedule={setSchedule}
+          onRun={entryId => void execute({ entryId })} onError={showError} />}
+    </PlaybookRunControls>
     <PlaybookCanvas key={`canvas:${history ?? "draft"}`} steps={steps} routes={routes} statuses={statuses} mates={overview?.assistants ?? []}
+      controls={controls}
       retryOutput={history && run && (run.status === "partial" || run.status === "failed") ? id => {
         const failed = currentResults.filter(a => a.stepId === id).at(-1);
         if (failed?.status !== "failed") return;
@@ -339,12 +362,6 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
           setEditingName(title);
           if (title != null) editor.change({ ...draft, title }, typing.current?.group);
         }} />}
-      actions={history ? <EditPlaybookButton onClick={() => visit()} /> :
-        <PlaybookActions busy={busy} active={active} steps={steps} mates={mates} hasHistory={!!latest}
-          scheduled={scheduled} canSchedule={hasTrigger && (!scheduled || unpublished)} hasLiveWebhook={saved.liveWebhookEntryIds.length > 0}
-          needsReview={latest?.status === "waiting"}
-          onHistory={() => latest && void perform(() => visit(latest.id))} onSchedule={setSchedule}
-          onRun={entryId => void execute({ entryId })} onError={showError} />}
       onSelect={ids => history ? inspectStep(ids[0]) : onTabChange({ selectedIds: ids })}
       onDismiss={() => history ? visit() : select(undefined)}
       onAdd={add} onFiles={onFiles} onArrange={() => {

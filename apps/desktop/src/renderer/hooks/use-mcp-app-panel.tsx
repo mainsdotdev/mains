@@ -17,7 +17,6 @@ import { useSpaceProviderVariant } from "./use-space-provider-variant";
 import { useMcpAppExtensions } from "./use-mcp-app-extensions";
 import { useWorkspaceData } from "@/features/workspace/hooks/use-workspace-data";
 import { composerOwnerKey, mcpAppConversationKey } from "@/features/workspace/lib/ui-context";
-import { previewOwnerKey } from "@/features/workspace/lib/preview-tabs";
 import { sameMcpApp, sameMcpAppScope, mcpAppConversationPath, type McpAppScope } from "@/features/workspace/lib/mcp-app-panel";
 import { hasUsableMcpAppResult } from "@/features/workspace/lib/mcp-app-tool-result";
 import { mcpAppLaunchIssue, mcpAppPath } from "@/lib/mcp-app-extensions";
@@ -42,7 +41,6 @@ interface PanelState {
   scope: McpAppScope;
   ownerKey: string;
   runId?: string;
-  previewKey: string;
   chatMode: FloatingChatMode;
   chatVisible: boolean;
   chatHost: HTMLDivElement | null;
@@ -171,14 +169,14 @@ export function McpAppPanelProvider({ children }: { children: ReactNode }) {
   const reveal = useCallback((panel: PanelState) => {
     dispatch(setRightPanelOpen(false));
     dispatch(setSessionPanelOpen(false));
-    dispatch(openPreviewTab({ ownerKey: panel.previewKey, tab: { kind: "app", id: panel.document.id, title: panel.document.app.name } }));
+    dispatch(openPreviewTab({ ownerKey: panel.ownerKey, tab: { kind: "app", id: panel.document.id, title: panel.document.app.name } }));
   }, [dispatch]);
   const rememberRun = useCallback((panel: PanelState, runId: string) => {
     dispatch(setMcpAppRunId({ key: mcpAppConversationKey(panel.scope, panel.document.app.id), runId }));
   }, [dispatch]);
   const createPanel = (document: McpAppPanelDocument, scope: McpAppScope, runId?: string): PanelState => {
     const ownerKey = composerOwnerKey(scope, runId ?? null);
-    return { document, scope, ownerKey, runId, previewKey: previewOwnerKey(scope, ownerKey),
+    return { document, scope, ownerKey, runId,
       chatMode: "input", chatVisible: true, chatHost: null };
   };
 
@@ -275,9 +273,8 @@ export function McpAppPanelProvider({ children }: { children: ReactNode }) {
           dispatch(replaceMcpAppContext({ key: ownerKey, sessionId: current.document.id, items }));
         }
       }
-      const previewKey = previewOwnerKey(scope, ownerKey);
-      dispatch(transferPreviewTab({ fromKey: current.previewKey, toKey: previewKey, id: current.document.id }));
-      const next = { ...current, scope, ownerKey, runId, previewKey, pendingNewChat: false };
+      dispatch(transferPreviewTab({ fromKey: current.ownerKey, toKey: ownerKey, id: current.document.id }));
+      const next = { ...current, scope, ownerKey, runId, pendingNewChat: false };
       commit(next);
       rememberRun(next, runId);
     }
@@ -299,9 +296,8 @@ export function McpAppPanelProvider({ children }: { children: ReactNode }) {
     dispatch(replaceMcpAppContext({ key: ownerKey, sessionId: id, items }));
     dispatch(setMcpAppRunId({ key: mcpAppConversationKey(scope, current.document.app.id), runId: null }));
     if (!scope.assistantId) dispatch(openNewRunTab());
-    const previewKey = previewOwnerKey(scope, ownerKey);
-    dispatch(transferPreviewTab({ fromKey: current.previewKey, toKey: previewKey, id }));
-    commit({ ...current, scope, ownerKey, previewKey, runId: undefined, pendingNewChat: true, chatMode: "input", chatVisible: true });
+    dispatch(transferPreviewTab({ fromKey: current.ownerKey, toKey: ownerKey, id }));
+    commit({ ...current, scope, ownerKey, runId: undefined, pendingNewChat: true, chatMode: "input", chatVisible: true });
     showConversation(scope);
   }, [dispatch, commit, showConversation]);
   const sendMessage = useCallback(async (id: string, content: unknown, options?: McpAppMessageOptions) => {
@@ -329,7 +325,7 @@ export function McpAppPanelProvider({ children }: { children: ReactNode }) {
   const appContext = useCallback((ownerKey: string): ContextItem[] => {
     const state = store.getState();
     return Object.values(panelsRef.current).flatMap((panel) => {
-      const group = state.preview.byOwner[panel.previewKey];
+      const group = state.preview.byOwner[panel.ownerKey];
       if (ownerKey !== panel.ownerKey || !group?.open || group.activeTabId !== panel.document.id) return [];
       const app = panel.document.app;
       return [{ kind: "mcp-app" as const, id: `${panel.document.id}:app`, sessionId: panel.document.id,
@@ -343,7 +339,7 @@ export function McpAppPanelProvider({ children }: { children: ReactNode }) {
     if (!panelsRef.current[id]) return;
     await prepareClose(id);
     const panel = panelsRef.current[id];
-    if (panel) dispatch(closePreviewTab({ ownerKey: panel.previewKey, id }));
+    if (panel) dispatch(closePreviewTab({ ownerKey: panel.ownerKey, id }));
   }, [dispatch, prepareClose]);
   useEffect(() => () => { launch.release(); }, [launch]);
   useEffect(() => {
@@ -366,7 +362,7 @@ export function McpAppPanelProvider({ children }: { children: ReactNode }) {
       sendMessage: (content: unknown, options?: McpAppMessageOptions) => sendMessage(id, content, options),
       updateModelContext: (value: unknown) => updateModelContext(id, value), newChat: () => newChat(id),
       closeTab: () => closeTab(id) };
-    const isOpen = !!panel && preview.isOpen && activeId === id && panel.previewKey === preview.ownerKey && (isWorkspaceRoute(pathname) || isAssistantsRoute(pathname));
+    const isOpen = !!panel && preview.isOpen && activeId === id && panel.ownerKey === preview.ownerKey && (isWorkspaceRoute(pathname) || isAssistantsRoute(pathname));
     const ownItems = panel ? (panel.ownerKey === composerKey ? contextItems : contextItemsByKey[panel.ownerKey]) : [];
     return { document: panel?.document ?? null, scope: panel?.scope ?? null, ownerKey: panel?.ownerKey ?? null, runId: panel?.runId,
       isOpen, isExpanded: isOpen && preview.isExpanded, width,

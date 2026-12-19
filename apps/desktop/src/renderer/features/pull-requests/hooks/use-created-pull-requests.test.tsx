@@ -13,11 +13,11 @@ import workspace, { activateWorkspaceView, setActiveTab, setComposerContextKey }
 import backends, { setActiveBackend } from "@/lib/redux/slices/backendsSlice";
 import preview, { closePreviewTab, openPreviewTab, setPreviewOpen } from "@/lib/redux/slices/previewSlice";
 import { resetTransport, setTransport, type Transport } from "@/lib/transport";
-import { runOwnerKey, workspaceBrowserExpansionKey } from "../../../../shared/ui-state-keys";
+import { runOwnerKey } from "../../../../shared/ui-state-keys";
 import { useCreatedPullRequests } from "./use-created-pull-requests";
 
 const event: RunPullRequestCreatedEvent = { runId: "run-a", workspaceId: "ws", mode: "developer", toolCallId: 42, url: "https://github.com/acme/widget/pull/176" };
-const owner = workspaceBrowserExpansionKey(null, "ws");
+const owner = runOwnerKey(null, "run-a");
 function fakeTransport() {
   const listeners = new Map<string, Set<(payload: unknown) => void>>();
   const transport: Transport = {
@@ -64,16 +64,18 @@ describe("automatic PR previews", () => {
 
   it.each([true, false])("keeps another chat's preview selection and open state (%s) in the same workspace", (open) => {
     const h = harness();
+    const other = runOwnerKey(null, "run-b");
     act(() => {
       h.state.dispatch(setActiveTab("run-b"));
       h.state.dispatch(setComposerContextKey(runOwnerKey(null, "run-b")));
-      h.state.dispatch(openPreviewTab({ ownerKey: owner, tab: { kind: "app", id: "canvas", title: "Canvas" } }));
-      h.state.dispatch(setPreviewOpen({ ownerKey: owner, open }));
+      h.state.dispatch(openPreviewTab({ ownerKey: other, tab: { kind: "app", id: "canvas", title: "Canvas" } }));
+      h.state.dispatch(setPreviewOpen({ ownerKey: other, open }));
     });
     act(() => h.source.emit(CHANNELS.runs.pullRequestCreated, event));
     const state = h.state.getState();
-    expect(state.preview.byOwner[owner]).toMatchObject({ open, activeTabId: "canvas" });
-    expect(state.preview.byOwner[owner].tabs).toHaveLength(2);
+    expect(state.preview.byOwner[other]).toMatchObject({ open, activeTabId: "canvas" });
+    expect(state.preview.byOwner[other].tabs).toHaveLength(1);
+    expect(state.preview.byOwner[owner]).toMatchObject({ open: false, activeTabId: "pull-request:github:acme/widget#176" });
     expect(state.workspace.activeTab).toBe("run-b");
     expect(state.appSettings.sessionPanelOpen).toBe(true);
     expect(state.appSettings.rightPanelOpen).toBe(true);
@@ -83,7 +85,7 @@ describe("automatic PR previews", () => {
     const h = harness();
     act(() => h.source.emit(CHANNELS.runs.pullRequestCreated, { ...event, runId: "elsewhere", workspaceId: "other-ws" }));
     const state = h.state.getState();
-    expect(state.preview.byOwner[workspaceBrowserExpansionKey(null, "other-ws")]).toMatchObject({ open: false });
+    expect(state.preview.byOwner[runOwnerKey(null, "elsewhere")]).toMatchObject({ open: false });
     expect(state.preview.byOwner[owner]).toBeUndefined();
     expect(state.workspace.activeWorkspaceId).toBe("ws");
   });
@@ -100,7 +102,7 @@ describe("automatic PR previews", () => {
     const h = harness("/code/runs/run-a");
     act(() => h.source.emit(CHANNELS.runs.pullRequestCreated, { ...event, mode: "work", workspaceId: null }));
     expect(h.state.getState().preview.byOwner[runOwnerKey(null, "run-a")].open).toBe(true);
-    act(() => { void h.result.current("/settings"); });
+    act(() => { h.state.dispatch(setPreviewOpen({ ownerKey: owner, open: false })); void h.result.current("/settings"); });
     act(() => h.source.emit(CHANNELS.runs.pullRequestCreated, { ...event, toolCallId: 43, url: "https://github.com/acme/widget/pull/177" }));
     expect(h.state.getState().preview.byOwner[owner].open).toBe(false);
   });
@@ -125,7 +127,7 @@ describe("automatic PR previews", () => {
     act(() => oldListener(event));
     expect(h.state.getState().preview.byOwner).toEqual({});
     act(() => remote.emit(CHANNELS.runs.pullRequestCreated, event));
-    expect(h.state.getState().preview.byOwner[workspaceBrowserExpansionKey("remote", "ws")].tabs).toHaveLength(1);
+    expect(h.state.getState().preview.byOwner[runOwnerKey("remote", "run-a")].tabs).toHaveLength(1);
     expect(h.state.getState().preview.byOwner[owner]).toBeUndefined();
   });
 });

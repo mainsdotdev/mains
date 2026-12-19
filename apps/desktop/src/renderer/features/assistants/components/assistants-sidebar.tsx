@@ -15,7 +15,7 @@ import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { setSidebarCollapsed } from "@/lib/redux/slices/appSettingsSlice";
 import { useIsMobile } from "@/lib/platform";
 import { plainActivityText } from "@/features/workspace/lib/run-activity";
-import { assistantHref, assistantTeamGroupKey, assistantTeamWorkHref } from "../lib/assistant-navigation";
+import { assistantChatHref, assistantHref, assistantTeamGroupKey, assistantTeamWorkHref } from "../lib/assistant-navigation";
 import { AssistantMonogram } from "./assistant-monogram";
 import { AssistantAvatar } from "./assistant-avatar";
 import { AssistantArchiveMenu } from "./assistant-archive-menu";
@@ -80,13 +80,7 @@ export function AssistantsSidebar({ hidden = false }: { hidden?: boolean }) {
   const selectMenuChat = (runId: string) => {
     if (!menuMate) return;
     closeChatsMenu();
-    if (params.get("assistant") === menuMate.id) {
-      const next = new URLSearchParams(params);
-      next.set("run", runId);
-      open(`/assistants?${next}`);
-    } else {
-      open(assistantHref(menuMate.id, runId));
-    }
+    open(assistantChatHref(menuMate.id, runId));
   };
   const pendingSetup = assistantIdsWithPendingSetup(overview?.welcomes);
   const menuSetupRunId = menuMate && pendingSetup.has(menuMate.id)

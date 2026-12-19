@@ -1,12 +1,7 @@
 import { useCallback } from "react";
 import { useStore } from "react-redux";
 import type { RootState } from "@/lib/redux";
-import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
-import {
-  revealInEditor,
-  setSelectedFile,
-  setActiveTab,
-} from "@/lib/redux/slices/workspaceSlice";
+import { useAppSelector } from "@/lib/redux/hooks";
 import { useGetWorkspaceQuery } from "@/lib/redux/api";
 import { useModeConfig } from "@/hooks/use-mode-config";
 import { useDocumentViewer } from "@/hooks/use-document-viewer";
@@ -23,6 +18,7 @@ import type {
 } from "@/features/workspace/types/file-explorer";
 import { isOutputMediaType } from "@mains/contracts/output-files";
 import { ANTIGRAVITY_ARTIFACT_DIRECTORY } from "@mains/contracts/runs";
+import { useOpenWorkspaceEditor } from "./use-open-workspace-editor";
 
 /**
  * Opens a file the user clicked — a link in agent markdown, a tool card's path,
@@ -38,8 +34,8 @@ import { ANTIGRAVITY_ARTIFACT_DIRECTORY } from "@mains/contracts/runs";
  */
 export function useOpenFileInEditor() {
   const replica = useReplicaView();
-  const dispatch = useAppDispatch();
   const store = useStore<RootState>();
+  const openEditor = useOpenWorkspaceEditor();
   const { showTabs } = useModeConfig();
   const { open: openDocument } = useDocumentViewer();
   const workspaceId = useAppSelector(
@@ -56,6 +52,7 @@ export function useOpenFileInEditor() {
       const reference = filePath?.trim() ?? "";
       const trimmed = /^file:/i.test(reference) ? fileHrefPath(reference) : reference;
       if (!trimmed) return;
+      const source = store.getState().workspace;
       if (replica) {
         const docType = classifyDocType(trimmed, true);
         if (!replica.runId || !docType) { toast.error(`This file is available on ${replica.label}`); return; }
@@ -81,6 +78,8 @@ export function useOpenFileInEditor() {
       }
 
       const open = (absolutePath: string) => {
+        const current = store.getState().workspace;
+        if (current.workspaceViewKey !== source.workspaceViewKey || current.composerContextKey !== source.composerContextKey) return;
         const name = fileBasename(absolutePath);
         const dotIdx = name.lastIndexOf(".");
         const extension = dotIdx > 0 ? name.slice(dotIdx + 1) : undefined;
@@ -99,15 +98,7 @@ export function useOpenFileInEditor() {
           type: "file",
           extension,
         };
-        const { selectedFile, fileContentError } = store.getState().workspace;
-        const fileAlreadyOpen = selectedFile?.fullPath === absolutePath && selectedFile.extension !== "diff";
-        if (line === undefined || !fileAlreadyOpen || fileContentError) {
-          dispatch(setSelectedFile(node));
-        }
-        if (line !== undefined) {
-          dispatch(revealInEditor({ fullPath: absolutePath, line, start: 0, end: 0 }));
-        }
-        dispatch(setActiveTab("editor"));
+        openEditor(node, { reveal: line === undefined ? undefined : { fullPath: absolutePath, line, start: 0, end: 0 } });
       };
 
       const fileExists = async (p: string): Promise<boolean> => {
@@ -182,6 +173,6 @@ export function useOpenFileInEditor() {
 
       toast.error(`File not found: ${basename}`);
     },
-    [dispatch, store, workspaceRoot, sessionRunId, showTabs, openDocument, replica],
+    [openEditor, store, workspaceRoot, sessionRunId, showTabs, openDocument, replica],
   );
 }

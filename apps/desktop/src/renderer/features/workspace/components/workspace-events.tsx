@@ -1,7 +1,8 @@
 import type { Assistant } from "@mains/contracts/assistants";
 import { runHandoffSourceId } from "@mains/contracts/run-handoff";
 import type { PlanDecisionResult } from "@mains/contracts/plan-decision";
-import { Fragment, type ReactNode, RefObject, useMemo, useRef, useState, useCallback, useEffect } from "react";
+import { Fragment, type ReactNode, RefObject, useMemo, useRef, useState, useCallback, useContext, useEffect } from "react";
+import { OpenWorkspaceEditorPaneContext } from "@/components/layout/split/context";
 import {
   ToolCallGroup,
   InfoGroup,
@@ -391,6 +392,7 @@ export function WorkspaceEvents({
   history,
 }: WorkspaceEventsProps) {
   const replica = useReplicaView();
+  const openFilePane = useContext(OpenWorkspaceEditorPaneContext);
   const descriptor = getProviderVariant(variant);
   const isEditorActive = activeTab === "editor" && !isSubmitting;
   const isIssueActive = isIssueTab(activeTab);
@@ -788,7 +790,7 @@ export function WorkspaceEvents({
         {isNewRunActive && !isSubmitting && (
           <div className="h-full min-h-0 shrink-0" aria-hidden />
         )}
-        {isEditorActive && <EditorContent className="h-full" />}
+        {isEditorActive && !openFilePane && <EditorContent className="h-full" />}
         {isIssueActive && activeIssue && <IssueTabContent issue={activeIssue} />}
         {isSignalActive && activeSignal && <SignalTabContent signal={activeSignal} />}
         {isNoteActive && activeNoteId && <NoteTabContent reviewId={activeNoteId} />}

@@ -35,7 +35,7 @@ export function SidebarControls({
   return (
     <div
       ref={controlsRef}
-      className={`pointer-events-none fixed flex h-(--shell-header-height) items-center gap-1 transition-[left] duration-150 ease-out ${browserExpanded ? "z-10000" : "z-(--z-panel-toggle)"}`}
+      className={`pointer-events-none fixed flex h-(--shell-header-height) items-center gap-1 transition-[left] duration-150 ease-out ${browserExpanded ? "z-10000" : "z-(--z-sidebar-controls)"}`}
       style={{
         top: sidebarToggleTop,
         left: sidebarToggleLeft,

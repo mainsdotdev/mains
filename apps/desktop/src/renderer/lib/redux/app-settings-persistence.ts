@@ -44,3 +44,12 @@ export function migrateActiveMode(state: PersistedState): PersistedState {
   const migrated = { ...rest, activeModeByBackend: { ...modes, ...rest.activeModeByBackend } };
   return migrated;
 }
+
+/** Code always lists chats by project. Keep source filters and expanded groups. */
+export function removeSidebarViewSettings(state: PersistedState): PersistedState {
+  if (!state) return state;
+  const settings: typeof state & { developerSidebarView?: unknown; workspaceListGrouping?: unknown } = { ...state };
+  delete settings.developerSidebarView;
+  delete settings.workspaceListGrouping;
+  return settings;
+}

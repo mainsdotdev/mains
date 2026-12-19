@@ -3,27 +3,27 @@ import {
   Alert,
   Body,
   Button,
-  DropdownMenu,
-  DropdownMenuItem,
+  ActionDropdown,
+  type DropdownAction,
   Input,
   Modal,
+  toast,
 } from "@/components/ui";
 import {
-  Archive,
+  ArrowUp,
   Clipboard,
-  Edit,
   Fork,
   Option,
-  Pin,
-  Trash,
 } from "@/components/ui/icons";
 import { useAppSelector } from "@/lib/redux/hooks";
-import { useGetRunByIdQuery } from "@/lib/redux/api";
+import { useCreateChatSectionMutation, useGetRunByIdQuery, useListChatSectionsQuery, useSetChatSectionMutation, type Run } from "@/lib/redux/api";
 import { useModeConfig } from "@/hooks/use-mode-config";
-import { useSuppressBrowserView } from "@/hooks/use-suppress-browser-view";
 import { isRunTab } from "../lib/repo-utils";
 import { useChatActions } from "../hooks/use-chat-actions";
 import { getProviderVariantById } from "@/lib/provider-variants";
+import { extractErrorMessage } from "@/lib/extract-error-message";
+import { ChatSectionNameDialog } from "./chat-section-name-dialog";
+import { chatMenuItems, type ChatSectionActions } from "./chat-menu-items";
 
 /** Same rule the sidebar row prints by: title, else the goal's first line. */
 function chatTitle(run: { title: string | null; goal: string | null }): string {
@@ -40,26 +40,55 @@ function chatTitle(run: { title: string | null; goal: string | null }): string {
  */
 const MENU_WIDTH = 240;
 
-function MenuSeparator() {
-  return (
-    <div
-      role="separator"
-      aria-orientation="horizontal"
-      className="mx-1.5 my-1 h-px bg-primary-200/70 dark:bg-primary-700/40"
-    />
-  );
+export function ChatActionsMenu({ aboveBrowser = false, compact, projectRunId, onArchive }: {
+  aboveBrowser?: boolean;
+  compact?: boolean;
+  /** Project headings remain visible while an editor or review owns the active tab. */
+  projectRunId?: string;
+  onArchive?: () => void;
+}) {
+  const { mode } = useModeConfig();
+  const sessionRunId = useAppSelector((state) => isRunTab(state.workspace.activeTab) ? state.workspace.activeTab : null);
+  const runId = mode === "developer" ? projectRunId : sessionRunId;
+  const { currentData: run } = useGetRunByIdQuery(runId ?? "", { skip: !runId });
+
+  if (!run || run.isReplica) return null;
+  if (mode === "developer") {
+    return run.mode === "developer" && <ProjectChatActions key={run.id} run={run} aboveBrowser={aboveBrowser} onArchive={onArchive} />;
+  }
+  return <ChatActions key={run.id} run={run} aboveBrowser={aboveBrowser} compact={compact} />;
 }
 
-/**
- * Everything the open chat can have done to it, from the window's top bar —
- * the sidebar row's menu reachable without hunting for the row. Work and Chat
- * place the trigger inside their single conversation tab.
- *
- * Renders nothing in Code: that mode's runs belong to a workspace, whose own
- * menus already own these verbs.
- */
-export function ChatActionsMenu({ aboveBrowser = false }: { aboveBrowser?: boolean }) {
-  const { mode } = useModeConfig();
+function ProjectChatActions({ run, aboveBrowser, onArchive }: { run: Run; aboveBrowser: boolean; onArchive?: () => void }) {
+  const { currentData: sections } = useListChatSectionsQuery(run.accountId, { skip: !run.workspaceId });
+  const [createSection] = useCreateChatSectionMutation();
+  const [setSection] = useSetChatSectionMutation();
+  const [creatingSection, setCreatingSection] = useState(false);
+  const target = { accountId: run.accountId, runId: run.id };
+
+  return <>
+    <ChatActions run={run} aboveBrowser={aboveBrowser} project onArchive={onArchive} sectionActions={sections && {
+      sections,
+      onCreate: () => setCreatingSection(true),
+      onMove: (sectionId) => {
+        void setSection({ ...target, sectionId }).unwrap().catch((error) => {
+          toast.error(extractErrorMessage(error, "Could not update chat section"));
+        });
+      },
+    }} />
+    {creatingSection && <ChatSectionNameDialog onClose={() => setCreatingSection(false)}
+      onSave={(name) => createSection({ ...target, name }).unwrap()} />}
+  </>;
+}
+
+function ChatActions({ run, aboveBrowser, project, compact = project, onArchive, sectionActions }: {
+  run: Run;
+  aboveBrowser: boolean;
+  project?: boolean;
+  compact?: boolean;
+  onArchive?: () => void;
+  sectionActions?: ChatSectionActions;
+}) {
   const titleId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
@@ -69,21 +98,6 @@ export function ChatActionsMenu({ aboveBrowser = false }: { aboveBrowser?: boole
   const [renameDraft, setRenameDraft] = useState<string | null>(null);
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
-  useSuppressBrowserView(aboveBrowser && isMenuOpen);
-
-  // The open tab, with none of the session panel's fallback to the run a file
-  // was opened from: this menu acts on the chat in front of the user, and an
-  // empty composer is not one — "new-run" and "editor" both mean no chat yet.
-  const sessionRunId = useAppSelector((state) =>
-    isRunTab(state.workspace.activeTab) ? state.workspace.activeTab : null,
-  );
-  // `currentData`, never `data`: RTK Query's `data` keeps the last successful
-  // result once the hook skips or its arg changes, so closing a chat for the
-  // new-chat screen would leave this menu on screen — still pointing at the
-  // chat that was left. `currentData` empties with the tab.
-  const { currentData: run } = useGetRunByIdQuery(sessionRunId ?? "", {
-    skip: !sessionRunId,
-  });
   const {
     renameChat,
     toggleChatPin,
@@ -93,27 +107,31 @@ export function ChatActionsMenu({ aboveBrowser = false }: { aboveBrowser?: boole
     deleteChat,
   } = useChatActions();
 
-  if (mode === "developer" || !run || run.isReplica) return null;
-
   const label = chatTitle(run);
-  const isPinned = run.pinnedAt !== null;
+  const isPinned = run.pinnedAt != null;
+  const menuWidth = project ? 144 : MENU_WIDTH;
 
   const openMenu = (event: MouseEvent<HTMLElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
-    const opensLeft = rect.right + MENU_WIDTH > window.innerWidth - 8;
+    const opensLeft = rect.left + menuWidth > window.innerWidth - 8;
     setMenuOrigin(opensLeft ? "top-right" : "top-left");
     setMenuPosition({
-      x: opensLeft ? rect.right - MENU_WIDTH : rect.left,
+      x: opensLeft ? rect.right - menuWidth : rect.left,
       y: rect.bottom + 4,
     });
-    setIsMenuOpen(true);
+    setIsMenuOpen((open) => !open);
   };
 
-  /** Every item closes the menu first — none of them leaves it standing. */
-  const act = (action: () => void) => () => {
-    setIsMenuOpen(false);
-    action();
-  };
+  const extra: DropdownAction[] = [];
+  if (!project && isMenuOpen) {
+    if (getProviderVariantById(run.providerId)?.enableForkRun && !run.isArchived &&
+        run.status !== "running" && run.status !== "queued") {
+      extra.push({ label: "Fork", symbol: "arrow.triangle.branch", icon: <Fork className="size-3.5 rotate-90" />,
+        onSelect: () => void forkChat(run) });
+    }
+    extra.push({ label: "Copy recent message", symbol: "doc.on.doc", icon: <Clipboard className="size-3.5" />,
+      onSelect: () => void copyLastMessage(run) });
+  }
 
   const commitRename = () => {
     if (renameDraft === null) return;
@@ -138,6 +156,7 @@ export function ChatActionsMenu({ aboveBrowser = false }: { aboveBrowser?: boole
     <>
       <Button
         variant="icon"
+        iconSize={compact ? "sm" : undefined}
         ref={triggerRef}
         tooltip="Chat options"
         tooltipPosition="bottom"
@@ -147,48 +166,25 @@ export function ChatActionsMenu({ aboveBrowser = false }: { aboveBrowser?: boole
         aria-expanded={isMenuOpen}
         className="relative z-(--z-panel-toggle)"
       >
-        <Option className="size-3.75" />
+        {compact ? <ArrowUp aria-hidden="true" className="size-3.5 rotate-180" /> : <Option className="size-3.75" />}
       </Button>
-      <DropdownMenu
-        isOpen={isMenuOpen}
-        aria-label="Chat actions"
+      {isMenuOpen && <ActionDropdown
+        label="Chat actions"
         position={menuPosition}
-        minWidth={MENU_WIDTH}
+        triggerRef={triggerRef}
+        minWidth={menuWidth}
         origin={menuOrigin}
+        aboveBrowser={aboveBrowser}
         className={aboveBrowser ? "z-10000" : undefined}
         onClose={() => setIsMenuOpen(false)}
-      >
-        <DropdownMenuItem onClick={act(() => setRenameDraft(label))}>
-          <Edit className="size-3.5" />
-          <span>Rename</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={act(() => void toggleChatPin(run))}>
-          <Pin className="size-3.5" />
-          <span>{isPinned ? "Unpin" : "Pin"}</span>
-        </DropdownMenuItem>
-        <MenuSeparator />
-        {getProviderVariantById(run.providerId)?.enableForkRun && !run.isArchived &&
-          run.status !== "running" && run.status !== "queued" && <DropdownMenuItem onClick={act(() => void forkChat(run))}>
-          <Fork className="size-3.5 rotate-90" />
-          <span>Fork</span>
-        </DropdownMenuItem>}
-        <DropdownMenuItem onClick={act(() => void copyLastMessage(run))}>
-          <Clipboard className="size-3.5" />
-          <span>Copy recent message</span>
-        </DropdownMenuItem>
-        <MenuSeparator />
-        <DropdownMenuItem onClick={act(() => void archiveChat(run))}>
-          <Archive className="size-3.5" />
-          <span>Archive</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          variant="danger"
-          onClick={act(() => setIsConfirmingDelete(true))}
-        >
-          <Trash className="size-3.5" />
-          <span>Delete</span>
-        </DropdownMenuItem>
-      </DropdownMenu>
+        items={chatMenuItems({
+          isPinned, sectionActions, sectionId: run.chatSectionId, extra,
+          onRename: () => setRenameDraft(label),
+          onTogglePin: () => void toggleChatPin(run),
+          onArchive: onArchive ?? (() => void archiveChat(run)),
+          onDelete: () => setIsConfirmingDelete(true),
+        })}
+      />}
 
       <Modal
         isOpen={renameDraft !== null}

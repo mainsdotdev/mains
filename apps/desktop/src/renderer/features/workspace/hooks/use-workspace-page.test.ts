@@ -25,7 +25,7 @@ import { composerOwnerKey, workspaceViewKey } from "../lib/ui-context";
 import type { ContextBrowserItem, ContextMcpAppItem, ContextReviewItem } from "../lib/composer-context";
 import type { UploadedFile } from "@/components/ui";
 import previewReducer from "@/lib/redux/slices/previewSlice";
-import appSettingsReducer, { setDeveloperSidebarView, type DeveloperSidebarView } from "@/lib/redux/slices/appSettingsSlice";
+import appSettingsReducer from "@/lib/redux/slices/appSettingsSlice";
 import { DocumentViewerProvider, useDocumentViewer } from "@/hooks/use-document-viewer";
 import { AppNavigationProvider, useAppNavigation } from "@/hooks/use-app-navigation";
 import { useJumpToRun } from "./use-jump-to-run";
@@ -224,7 +224,6 @@ beforeEach(() => {
 
 function workspacePage(
   providerId = "claude_code",
-  sidebarView: DeveloperSidebarView = "workspaces",
   runDirectoryDrafts: WorkspaceState["runDirectoryDrafts"] = {},
   routedRunId?: string,
   mirroredSpaceIds?: string[],
@@ -242,7 +241,7 @@ function workspacePage(
     preloadedState: {
       workspace: { ...workspaceReducer(undefined, { type: "init" }), runDirectoryDrafts },
       appSettings: { ...appSettingsReducer(undefined, { type: "init" }),
-        onboardingCompleted: true, developerSidebarView: sidebarView },
+        onboardingCompleted: true },
     },
   });
   mocks.getState.mockImplementation(() => store.getState());
@@ -346,7 +345,7 @@ describe("project chat sidebar", () => {
     view.unmount();
   });
 
-  it("retains both providers' tabs and restores their own Space, model and unsent follow-up", async () => {
+  it("restores each provider's Space, model and unsent follow-up in the same chat heading", async () => {
     const [first, second] = conversations();
     const chats = [
       { ...first, configSnapshot: { conversationSettings: { model: "sonnet", config: {} } } },
@@ -370,7 +369,8 @@ describe("project chat sidebar", () => {
     expect(view.store.getState().activeSpaceId).toBe("claude-space");
     act(() => view.result.current.handleSelectRunTab(second.id));
     expect(view.result.current.goal).toBe("Unsent follow-up");
-    expect(view.result.current.tabRuns.map((chat) => chat.id)).toEqual([first.id, second.id]);
+    expect(view.result.current.runs.map((chat) => chat.id)).toEqual([first.id, second.id]);
+    expect(view.result.current.tabRuns.map((chat) => chat.id)).toEqual([second.id]);
     expect(mocks.getByWorkspace).toHaveBeenCalledTimes(1);
     view.unmount();
   });
@@ -379,7 +379,7 @@ describe("project chat sidebar", () => {
     mocks.mode = mode;
     const source = { ...run, mode, configSnapshot: { conversationSettings: { model: "sonnet", config: {} } } };
     mocks.getById.mockResolvedValue({ success: true, data: source });
-    const page = workspacePage("claude_code", "workspaces", {}, run.id);
+    const page = workspacePage("claude_code", {}, run.id);
     await waitFor(() => expect(page.result.current.composerRun?.id).toBe(run.id));
     expect(page.result.current.providerSpaces.map((space) => space.providerId)).toEqual(["claude_code", "codex"]);
     const key = page.result.current.ownerKey;
@@ -413,7 +413,7 @@ describe("project chat sidebar", () => {
     mocks.getById.mockResolvedValue({ success: true, data: source });
     mocks.checkCanResume.mockResolvedValue(true);
     mocks.getByWorkspace.mockResolvedValue({ success: true, data: [source] });
-    const view = workspacePage("claude_code", "workspaces", {}, mode === "developer" ? undefined : source.id);
+    const view = workspacePage("claude_code", {}, mode === "developer" ? undefined : source.id);
     await waitFor(() => expect(view.result.current.providerInactive).toBe(true));
     expect(view.result.current.selectedModel).toBe("astra");
     expect(view.result.current.providerSpaces.map((s) => s.id)).toEqual(mode === "developer"
@@ -461,7 +461,7 @@ describe("project chat sidebar", () => {
 
   it("retains the draft if the target is disabled or the selected model disappears before sending", async () => {
     mocks.disabledProviderId = "claude_code";
-    const view = workspacePage("codex", "workspaces", {}, run.id);
+    const view = workspacePage("codex", {}, run.id);
     await waitFor(() => expect(view.result.current.providerInactive).toBe(true));
     const handoff = { targetSpaceId: "codex-space", selection: { model: "astra", effort: "high", thinkingMode: true } };
     await act(async () => { await view.result.current.handleExecute(undefined, { handoff }); });
@@ -483,7 +483,7 @@ describe("project chat sidebar", () => {
 
   it("uses the main composer's enabled profiles when the floating renderer has stale Space data", async () => {
     mocks.archivedSpaceId = "codex-space";
-    const view = workspacePage("claude_code", "workspaces", {}, run.id, ["codex-space"]);
+    const view = workspacePage("claude_code", {}, run.id, ["codex-space"]);
     await waitFor(() => expect(view.result.current.composerRun?.id).toBe(run.id));
     expect(view.result.current.providerInactive).toBe(true);
     expect(view.result.current.providerSpaces.map((space) => space.id)).toEqual(["codex-space"]);
@@ -494,7 +494,7 @@ describe("project chat sidebar", () => {
     mocks.disabledProviderId = "claude_code";
     mocks.archivedSpaceId = "codex-space";
     mocks.checkCanResume.mockResolvedValue(true);
-    const view = workspacePage("claude_code", "workspaces", {}, run.id);
+    const view = workspacePage("claude_code", {}, run.id);
     await waitFor(() => expect(view.result.current.composerRun?.id).toBe(run.id));
     expect(view.result.current.providerInactive).toBe(true);
     expect(view.result.current.providerSpaces).toEqual([]);
@@ -537,41 +537,22 @@ describe("project chat sidebar", () => {
     view.unmount();
   });
 
-  it("keeps all conversation tabs in the default view", async () => {
-    conversations();
-    const view = workspacePage();
-    await waitFor(() => expect(view.result.current.tabRuns.map((chat) => chat.id)).toEqual(["recent-chat", "older-chat"]));
-    expect(view.result.current.useProjectChats).toBe(false);
-    view.unmount();
-  });
-
-  it("puts pinned chats first in Workspaces without selecting them or adding them to the single-tab view", async () => {
+  it("opens only the current chat even when other chats are pinned", async () => {
     const [recent, older] = conversations();
     mocks.getByWorkspace.mockResolvedValue({ success: true, data: [recent, { ...older, pinnedAt: new Date() }] });
     const view = workspacePage();
-    await waitFor(() => expect(view.result.current.tabRuns.map((chat) => chat.id)).toEqual([older.id, recent.id]));
-    expect(view.result.current.activeTab).toBe(recent.id);
+    await waitFor(() => expect(view.result.current.activeTab).toBe(recent.id));
     expect(mocks.getByWorkspace).toHaveBeenCalledWith("ws-1", expect.objectContaining({ includePinned: true }));
-    act(() => view.store.dispatch(setDeveloperSidebarView("chats")));
     expect(view.result.current.tabRuns.map((chat) => chat.id)).toEqual([recent.id]);
-    view.unmount();
-  });
-
-  it("shows all chats in the original view and only the selected chat in the project view", async () => {
-    conversations();
-    const view = workspacePage("claude_code", "chats");
-    await waitFor(() => expect(view.result.current.activeTab).toBe("recent-chat"));
-    expect(view.result.current.tabRuns).toHaveLength(1);
-    act(() => view.store.dispatch(setDeveloperSidebarView("workspaces")));
-    expect(view.result.current.tabRuns).toHaveLength(2);
-    act(() => view.store.dispatch(setDeveloperSidebarView("chats")));
-    expect(view.result.current.tabRuns.map((chat) => chat.id)).toEqual(["recent-chat"]);
+    expect(view.result.current.runs).toHaveLength(2);
+    act(() => view.result.current.handleSelectRunTab(older.id));
+    expect(view.result.current.tabRuns.map((chat) => chat.id)).toEqual([older.id]);
     view.unmount();
   });
 
   it("replaces the open chat and preserves history and drafts when switching or closing it", async () => {
     conversations();
-    const view = workspacePage("claude_code", "chats");
+    const view = workspacePage();
     await waitFor(() => expect(view.result.current.activeTab).toBe("recent-chat"));
     expect(view.result.current.tabRuns.map((chat) => chat.id)).toEqual(["recent-chat"]);
     act(() => view.result.current.handleSelectRunTab("older-chat"));
@@ -594,7 +575,7 @@ describe("project chat sidebar", () => {
     view.unmount();
   });
 
-  it.each(["editor", "review"])("keeps the current chat beside %s when switching from a view with multiple chats", async (tab) => {
+  it.each(["editor", "review"])("keeps the current chat beside %s after visiting several chats", async (tab) => {
     conversations();
     const view = workspacePage();
     await waitFor(() => expect(view.result.current.activeTab).toBe("recent-chat"));
@@ -609,8 +590,7 @@ describe("project chat sidebar", () => {
       act(() => view.result.current.handleSelectReviewTab());
     }
     const selectedChatId = tab === "review" ? "older-chat" : "recent-chat";
-    expect(view.result.current.tabRuns).toHaveLength(2);
-    act(() => view.store.dispatch(setDeveloperSidebarView("chats")));
+    expect(view.result.current.runs).toHaveLength(2);
     expect(view.result.current.activeTab).toBe(tab);
     expect(view.result.current.tabRuns.map((chat) => chat.id)).toEqual([selectedChatId]);
     expect(view.result.current.selectedFile?.name).toBe("readme.md");
@@ -626,7 +606,7 @@ describe("project chat sidebar", () => {
 
   it("replaces the existing chat with a new conversation", async () => {
     conversations();
-    const view = workspacePage("claude_code", "chats");
+    const view = workspacePage();
     await waitFor(() => expect(view.result.current.activeTab).toBe("recent-chat"));
     act(() => view.result.current.handleNewRun());
     expect(view.result.current.activeTab).toBe("new-run");
@@ -643,7 +623,7 @@ describe("project chat sidebar", () => {
 
   it("restores the centered new-chat state when an old draft tab is closed", async () => {
     conversations();
-    const view = workspacePage("claude_code", "chats");
+    const view = workspacePage();
     await waitFor(() => expect(view.result.current.activeTab).toBe("recent-chat"));
     act(() => view.result.current.handleNewRun());
     act(() => view.result.current.setGoal("Unsent new conversation"));
@@ -663,7 +643,7 @@ describe("project chat sidebar", () => {
     mocks.getByWorkspace.mockImplementation(async (id: string) => ({ success: true, data: id === "ws-1" ? chats : [worktreeChat] }));
     mocks.getById.mockImplementation(async (id: string) => ({ success: true,
       data: [worktreeChat, ...chats].find((chat) => chat.id === id) }));
-    const view = workspacePage("claude_code", "chats");
+    const view = workspacePage();
     await waitFor(() => expect(view.result.current.activeTab).toBe("recent-chat"));
     act(() => view.result.current.handleSelectRunTab("older-chat"));
     mocks.workspaceId = "ws-2";
@@ -677,7 +657,7 @@ describe("project chat sidebar", () => {
     view.unmount();
   });
 
-  it("navigates between conversation tabs, skips reselecting a tab and returns to a draft", async () => {
+  it("navigates between conversations, skips reselecting a chat and returns to a draft", async () => {
     conversations();
     const view = workspacePage();
     await waitFor(() => expect(view.result.current.activeTab).toBe("recent-chat"));
@@ -701,7 +681,7 @@ describe("project chat sidebar", () => {
 
   it("restores sidebar chats sharing one workspace path without archiving either", async () => {
     const chats = conversations();
-    const view = workspacePage("claude_code", "chats");
+    const view = workspacePage();
     await waitFor(() => expect(view.result.current.activeTab).toBe("recent-chat"));
     await act(async () => view.result.current.jump(chats[1]));
     expect(view.result.current.activeTab).toBe("older-chat");
@@ -735,7 +715,7 @@ describe("project chat sidebar", () => {
     const older = { ...chats[0], id: "outside-recent-page" };
     mocks.getById.mockImplementation(async (id: string) => ({ success: true,
       data: id === older.id ? older : chats.find((chat) => chat.id === id) }));
-    const view = workspacePage("claude_code", "chats");
+    const view = workspacePage();
     await waitFor(() => expect(view.result.current.activeTab).toBe("recent-chat"));
     act(() => view.store.dispatch(setPendingRunId(older.id)));
     await waitFor(() => expect(view.result.current.activeTab).toBe(older.id));
@@ -746,7 +726,7 @@ describe("project chat sidebar", () => {
 
   it("shows a new-chat composer after the final open tab is closed", async () => {
     conversations();
-    const view = workspacePage("claude_code", "chats");
+    const view = workspacePage();
     await waitFor(() => expect(view.result.current.activeTab).toBe("recent-chat"));
     act(() => view.result.current.handleCloseTab("recent-chat"));
     expect(view.result.current.tabRuns).toEqual([]);
@@ -759,7 +739,7 @@ describe("project chat sidebar", () => {
 
   it("archives only through the separate archive action", async () => {
     conversations();
-    const view = workspacePage("claude_code", "chats");
+    const view = workspacePage();
     await waitFor(() => expect(view.result.current.activeTab).toBe("recent-chat"));
     await act(async () => { await view.result.current.handleArchiveRun("recent-chat"); });
     expect(mocks.archiveRun).toHaveBeenCalledExactlyOnceWith("recent-chat");
@@ -771,7 +751,7 @@ describe("project chat sidebar", () => {
   it("keeps an open chat selected when archiving fails", async () => {
     conversations();
     mocks.archiveRun.mockReturnValue({ unwrap: async () => { throw new Error("Offline"); } });
-    const view = workspacePage("claude_code", "chats");
+    const view = workspacePage();
     await waitFor(() => expect(view.result.current.activeTab).toBe("recent-chat"));
     await act(async () => { await view.result.current.handleArchiveRun("recent-chat"); });
     expect(view.result.current.activeTab).toBe("recent-chat");
@@ -1067,7 +1047,7 @@ describe("new conversation context", () => {
     mocks.createVoiceConversation.mockResolvedValue(created.id);
     mocks.executeReview.mockResolvedValue(created.id);
     const page = workspacePage("codex");
-    await waitFor(() => expect(page.result.current.showEmptyState).toBe(true));
+    await waitFor(() => expect(page.result.current.showNewRunTab).toBe(true));
     await act(async () => { await page.result.current.setConversationSettings(settings); });
     expect(page.store.getState().workspace.lastRunSettingsByProvider).toEqual({});
     if (startVia === "voice") {
@@ -1095,7 +1075,7 @@ describe("new conversation context", () => {
     mocks.workspaceId = "ws-1";
     mocks.getByWorkspace.mockResolvedValue({ success: true, data: [] });
     const page = workspacePage("codex");
-    await waitFor(() => expect(page.result.current.showEmptyState).toBe(true));
+    await waitFor(() => expect(page.result.current.showNewRunTab).toBe(true));
     await act(async () => {
       await page.result.current.handleModelChange("unsent-model");
       await page.result.current.handleSettingsConfigChange({ serviceTier: "fast", planMode: true });
@@ -1110,13 +1090,17 @@ describe("new conversation context", () => {
     mocks.mode = "developer";
     mocks.workspaceId = "ws-1";
     const created = { ...run, id: "voice-created", providerId: "codex", workspaceId: "ws-1", mode: "developer", goal: null };
-    mocks.getByWorkspace.mockResolvedValue({ success: true, data: [] });
-    mocks.getById.mockResolvedValue({ success: true, data: created });
+    const prior = { ...created, id: "prior", status: "succeeded" };
+    mocks.getByWorkspace.mockResolvedValue({ success: true, data: startAt === "empty" ? [] : [prior] });
+    mocks.getById.mockImplementation(async (id: string) => ({ success: true, data: id === prior.id ? prior : created }));
     mocks.createVoiceConversation.mockResolvedValue(created.id);
     const page = workspacePage("codex");
-    await waitFor(() => expect(page.result.current.showEmptyState).toBe(true));
+    if (startAt === "new-run") {
+      await waitFor(() => expect(page.result.current.activeTab).toBe(prior.id));
+      act(() => page.result.current.handleNewRun());
+    }
+    await waitFor(() => expect(page.result.current.showNewRunTab).toBe(true));
     act(() => {
-      if (startAt === "new-run") page.store.dispatch(openNewRunTab());
       page.result.current.setGoal("Unsent written draft");
       page.result.current.handleSettingsConfigChange({ modelReasoningEffort: "ultra" });
     });
@@ -1163,7 +1147,7 @@ describe("new conversation context", () => {
     mocks.getArtifacts.mockResolvedValue({ success: true, data: [] });
     let resumeDetected!: (result: boolean) => void;
     mocks.checkCanResume.mockReturnValue(new Promise<boolean>((resolve) => { resumeDetected = resolve; }));
-    const page = workspacePage(edit.providerId, "workspaces", {}, edit.id);
+    const page = workspacePage(edit.providerId, {}, edit.id);
     await waitFor(() => expect(page.result.current.composerRun?.id).toBe(edit.id));
     expect(page.result.current.canResume).toBe(false);
 
@@ -1226,7 +1210,7 @@ describe("new conversation context", () => {
     mocks.workspaceId = "ws-1";
     mocks.getByWorkspace.mockResolvedValue({ success: true, data: [] });
     const page = workspacePage("codex");
-    await waitFor(() => expect(page.result.current.showEmptyState).toBe(true));
+    await waitFor(() => expect(page.result.current.showNewRunTab).toBe(true));
     const previousOwner = page.result.current.ownerKey;
     const destination = { ...page.result.current.contextParts, workspaceId: "ws-2" };
     act(() => {
@@ -1304,7 +1288,7 @@ describe("workspace additional directory payload", () => {
     mocks.workspaceId = "ws-1";
     mocks.getByWorkspace.mockResolvedValue({ success: true, data: [] });
     const page = workspacePage(providerId);
-    await waitFor(() => expect(page.result.current.showEmptyState).toBe(true));
+    await waitFor(() => expect(page.result.current.showNewRunTab).toBe(true));
 
     act(() => {
       page.result.current.setGoal("hi");
@@ -1365,7 +1349,7 @@ describe("workspace additional directory payload", () => {
     const { runDirectoryDrafts } = page.store.getState().workspace;
     page.unmount();
 
-    const reopened = workspacePage(providerId, "workspaces", runDirectoryDrafts);
+    const reopened = workspacePage(providerId, runDirectoryDrafts);
     await waitFor(() => expect(reopened.result.current.canResume).toBe(true));
     expect(reopened.result.current.additionalDirectories).toEqual([]);
     act(() => reopened.result.current.setGoal("stop using the extra folder"));
@@ -1528,20 +1512,25 @@ describe("workspace conversations across renderers", () => {
     mocks.mode = "developer";
     mocks.workspaceId = "ws-1";
     const created = { ...run, id: "created", workspaceId: "ws-1", mode: "developer", status: "running" };
-    mocks.getByWorkspace.mockResolvedValue({ success: true, data: [] });
-    mocks.getById.mockResolvedValue({ success: true, data: created });
+    const prior = { ...created, id: "prior", status: "succeeded" };
+    mocks.getByWorkspace.mockResolvedValue({ success: true, data: startAt === "empty" ? [] : [prior] });
+    mocks.getById.mockImplementation(async (id: string) => ({ success: true, data: id === prior.id ? prior : created }));
     mocks.executeRun.mockResolvedValue(created.id);
     const page = workspacePage();
-    await waitFor(() => expect(page.result.current.showEmptyState).toBe(true));
+    if (startAt === "new-run") {
+      await waitFor(() => expect(page.result.current.activeTab).toBe(prior.id));
+      act(() => page.result.current.handleNewRun());
+    }
+    await waitFor(() => expect(page.result.current.showNewRunTab).toBe(true));
     act(() => {
-      if (startAt === "new-run") page.store.dispatch(openNewRunTab());
       page.result.current.setGoal("Start a conversation");
     });
     let submittedId: string | null | undefined;
     await act(async () => { submittedId = await page.result.current.handleExecute(); });
     expect(submittedId).toBe(created.id);
     expect(page.result.current.activeTab).toBe(created.id);
-    expect(page.result.current.runs.map((item) => item.id)).toEqual([created.id]);
+    expect(page.result.current.tabRuns.map((item) => item.id)).toEqual([created.id]);
+    expect(page.result.current.runs).toHaveLength(startAt === "empty" ? 1 : 2);
     expect(page.result.current.composerRun?.id).toBe(created.id);
   });
 
@@ -1709,7 +1698,7 @@ describe("review conversation", () => {
     mocks.getById.mockResolvedValue({ success: true, data: created });
     mocks.executeRun.mockResolvedValue(created.id);
     const page = workspacePage();
-    await waitFor(() => expect(page.result.current.showEmptyState).toBe(true));
+    await waitFor(() => expect(page.result.current.showNewRunTab).toBe(true));
     act(() => { page.store.dispatch(openReviewTab()); page.store.dispatch(addContextItem(reviewComment)); });
     expect(page.result.current.showEmptyState).toBe(false);
     expect(page.result.current.activeTab).toBe("review");

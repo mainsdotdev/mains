@@ -12,13 +12,11 @@ import { AssistantsSidebar } from "@/features/assistants/components/assistants-s
 import { AtlasSidebar } from "@/features/atlas/components/atlas-sidebar";
 import { TasksSidebar } from "@/features/tasks/components/tasks-sidebar";
 import type { SettingsRouteId } from "@/features/settings/settings-sections";
-import DeleteConfirmationModal from "./delete-confirmation-modal";
 import NewButton from "./new-button";
 import SettingsView from "./settings-view";
 import HelpMenu from "./help-menu";
 import { useCapabilities, useIsMobile } from "@/lib/platform";
 import {
-  Project,
   Bridge,
   Plugin,
   Box,
@@ -26,8 +24,6 @@ import {
 } from "@/components/ui/icons";
 import AddProjectModal from "./add-project-modal";
 import CollectionModal from "./collection-modal";
-import { useDeleteWorkspace } from "@/features/workspace/hooks";
-import { useArchiveWorkspace } from "@/features/workspace/hooks";
 import { useSidebarSearch } from "@/hooks/use-sidebar-search";
 import { useSettingsNavigation } from "@/hooks/use-settings-navigation";
 import { useSidebarData } from "@/hooks/use-sidebar-data";
@@ -80,7 +76,6 @@ export default function Sidebar({ collapsed }: SidebarProps) {
   const sidebarConfig = useSidebarConfig();
   const modeConfig = useModeConfig();
   const isChatShell = sidebarConfig.itemType === "chat";
-  const showProjectChats = useAppSelector((state) => state.appSettings.developerSidebarView === "chats");
   const sidebarPanelRoute = hasSidebarPanel(location.pathname);
   const isHomeRoute = isWorkspaceRoute(location.pathname);
   const settingsRoute = isSettingsRoute(location.pathname);
@@ -141,7 +136,7 @@ export default function Sidebar({ collapsed }: SidebarProps) {
     gitStateByWorkspaceId,
     isLoadingWorkspaces,
     handleRefreshConnections,
-  } = useSidebarData({ searchQuery: !isChatShell && showProjectChats ? "" : searchQuery });
+  } = useSidebarData();
   // Picking a local folder uses a native dialog, which can't run from the web
   // client (it would open on the headless backend). Hide the folder-picker entry.
   const { nativeDialogs } = useCapabilities();
@@ -157,7 +152,6 @@ export default function Sidebar({ collapsed }: SidebarProps) {
     isAddingLocal,
     handleCloneRepo,
     handleOpenCloneModal,
-    handleOpenCloneFor,
     pendingClones,
     handleCancelClone,
     handleRetryClone,
@@ -170,7 +164,7 @@ export default function Sidebar({ collapsed }: SidebarProps) {
     handleCloseCreateCollectionModal,
     isCreateCollectionModalOpen,
     isCreatingCollection,
-  } = useSidebarActions();
+  } = useSidebarActions(workspaces, isLoadingWorkspaces);
 
   useKeyboardShortcut("projects.addLocal", () => void handleAddProject(), {
     enabled: !isChatShell && nativeDialogs,
@@ -220,9 +214,6 @@ export default function Sidebar({ collapsed }: SidebarProps) {
       handleOpenCreateProjectModal,
     ],
   );
-
-  const deleteWorkspace = useDeleteWorkspace();
-  const archiveWorkspace = useArchiveWorkspace();
 
   // The resize handle lives inside the <aside>, so it slides out with it. Drop
   // it only once the sidebar is fully off-screen — pulling it on the `collapsed`
@@ -330,16 +321,9 @@ export default function Sidebar({ collapsed }: SidebarProps) {
               />
             }>
               <NewButton
-                onClick={isChatShell ? () => handleNewChat() : handleOpenAddProjectModal}
+                onClick={() => handleNewChat()}
                 shortcutLabel={newItemShortcut}
-                opensDialog={!isChatShell}
-                icon={
-                  isChatShell ? (
-                    <New className="size-3.5 text-primary-900 dark:text-primary-100" />
-                  ) : (
-                    <Project className="size-3.5 text-primary-900 dark:text-primary-100" />
-                  )
-                }
+                icon={<New className="size-3.5 text-primary-900 dark:text-primary-100" />}
                 title={sidebarConfig.title}
                 actionPrefix={sidebarConfig.actionPrefix}
               />
@@ -483,13 +467,10 @@ export default function Sidebar({ collapsed }: SidebarProps) {
               onDismissClone={handleDismissClone}
               gitStateByWorkspaceId={gitStateByWorkspaceId}
               isLoadingWorkspaces={isLoadingWorkspaces}
-              onDeleteWorkspace={deleteWorkspace.handleDeleteClick}
-              onArchiveWorkspace={archiveWorkspace.handleArchiveClick}
               searchQuery={searchQuery}
               onAddProject={handleOpenAddProjectModal}
               onNewChatInCollection={handleNewChat}
               onCreateCollection={handleOpenCreateCollectionModal}
-              onCloneRepository={handleOpenCloneFor}
             />
             <BackgroundRunsDock />
             <UpdateBanner />
@@ -521,15 +502,6 @@ export default function Sidebar({ collapsed }: SidebarProps) {
       </aside>
       </div>
       {!isMobile && <SidebarProfileMenu settingsActive={settingsRoute} onSettingsClick={openSettings} />}
-
-      <DeleteConfirmationModal
-        isOpen={!!deleteWorkspace.workspaceToDelete}
-        isDeleting={deleteWorkspace.isDeleting}
-        onConfirm={deleteWorkspace.handleConfirmDelete}
-        onCancel={deleteWorkspace.handleCancelDelete}
-        title="Delete Workspace?"
-        description="This action cannot be undone. The workspace will be permanently deleted."
-      />
 
       <HelpMenu
         isOpen={helpMenuState.isOpen}

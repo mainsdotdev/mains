@@ -257,6 +257,8 @@ describe("shared MCP App panel", () => {
     expect(h.result.current.isOpen).toBe(true); expect(h.result.current.isExpanded).toBe(false);
     expect(h.result.current.document?.resourceRunId).toBe("run-1");
     act(() => h.result.current.attachRun(ownerKey, "run-2", target));
+    expect(h.result.current.isOpen).toBe(false);
+    act(() => h.state.dispatch(setComposerContextKey(composerOwnerKey(target, "run-2"))));
     expect(h.result.current.document?.resourceRunId).toBe("run-1"); expect(h.result.current.runId).toBe("run-2");
   });
   it("never binds the panel to a call that failed, so a retry opens on its own call id", () => {
@@ -327,9 +329,16 @@ describe("shared MCP App panel", () => {
     const h = harness(); await openDraft(h);
     const id = h.result.current.document!.id;
     mocks.workspaceId = "ws-2";
-    act(() => h.state.dispatch(activateWorkspaceView({ key: "ws-2", workspaceId: "ws-2", providerId: "codex" })));
+    act(() => {
+      h.state.dispatch(activateWorkspaceView({ key: "ws-2", workspaceId: "ws-2", providerId: "codex" }));
+      h.state.dispatch(setComposerContextKey(composerOwnerKey(scope(), null)));
+    });
     expect(h.result.current.document).toBeNull();
-    act(() => h.state.dispatch(activateWorkspaceView({ key: "ws-1", workspaceId: "ws-1", providerId: "codex" })));
+    mocks.workspaceId = "ws-1";
+    act(() => {
+      h.state.dispatch(activateWorkspaceView({ key: "ws-1", workspaceId: "ws-1", providerId: "codex" }));
+      h.state.dispatch(setComposerContextKey(composerOwnerKey(scope(), null)));
+    });
     expect(h.result.current.document?.id).toBe(id);
     expect(h.result.current.scope?.workspaceId).toBe("ws-1");
   });

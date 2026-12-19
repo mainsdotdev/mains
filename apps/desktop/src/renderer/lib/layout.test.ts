@@ -1,5 +1,37 @@
 import { describe, expect, it } from "vitest";
-import { hasSidebarPanel, shouldHideRightPanel, shouldHideWorkspacePanels } from "./layout";
+import { getChatPanelLayout, hasSidebarPanel, shouldHideRightPanel, shouldHideWorkspacePanels } from "./layout";
+
+describe("getChatPanelLayout", () => {
+  const chat = {
+    isMobile: false,
+    splitActive: false,
+    rightEdgeOccupied: false,
+    sessionPanelOpen: true,
+    hasSubagents: false,
+    subagentPanelCollapsed: false,
+  };
+
+  it("reserves space for session details only until the standalone chat panel closes", () => {
+    expect(getChatPanelLayout(chat).contentInsetRight).toContain("var(--session-panel-width)");
+    expect(getChatPanelLayout({ ...chat, sessionPanelOpen: false }).contentInsetRight).toBeUndefined();
+  });
+
+  it.each(["splitActive", "rightEdgeOccupied", "isMobile"] as const)(
+    "keeps the session panel floating when %s is true", (flag) => {
+      expect(getChatPanelLayout({ ...chat, [flag]: true }).contentInsetRight).toBeUndefined();
+    },
+  );
+
+  it("shares one inset with the subagent list and releases it when only the pill remains", () => {
+    const both = { ...chat, hasSubagents: true };
+    const list = { ...both, sessionPanelOpen: false };
+    const inset = getChatPanelLayout(chat).contentInsetRight;
+    expect(getChatPanelLayout(both)).toEqual({ subagentPanelShown: true, contentInsetRight: inset });
+    expect(getChatPanelLayout(list).contentInsetRight).toBe(inset);
+    expect(getChatPanelLayout({ ...list, subagentPanelCollapsed: true }).contentInsetRight).toBeUndefined();
+    expect(getChatPanelLayout({ ...both, splitActive: true }).subagentPanelShown).toBe(false);
+  });
+});
 
 describe("hasSidebarPanel", () => {
   it("keeps the list panel for conversations, settings, Atlas and Tasks", () => {
@@ -29,10 +61,10 @@ describe("hasSidebarPanel", () => {
     }
   });
 
-  it("keeps both side panels out of the Playbooks library and editor", () => {
+  it("allows previews in Playbooks without the sidebar or workspace tools", () => {
     for (const route of ["/playbooks", "/playbooks/weekly"]) {
       expect(hasSidebarPanel(route)).toBe(false);
-      expect(shouldHideRightPanel(route)).toBe(true);
+      expect(shouldHideRightPanel(route)).toBe(false);
       expect(shouldHideWorkspacePanels(route)).toBe(true);
     }
   });

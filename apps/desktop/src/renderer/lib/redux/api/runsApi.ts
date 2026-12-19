@@ -44,6 +44,7 @@ export interface Run extends Partial<BackendOwnership> {
   id: string;
   accountId: string;
   workspaceId: string | null;
+  chatSectionId?: string | null;
   collectionId: string | null;
   spaceId: string | null;
   providerId: string;
@@ -102,7 +103,7 @@ export interface ActiveRun extends Run {
   workspace: ActiveRunWorkspace | null;
 }
 
-export type RecentRun = Run & { chatSectionId?: string | null };
+export type RecentRun = Run;
 
 export interface CreateRunPayload {
   id: string;
@@ -293,7 +294,9 @@ export const runsApi = baseApi.injectEndpoints({
         args: [id],
         timeoutMs: 10_000,
       }),
-      providesTags: (_result, _error, id) => [{ type: "Runs", id }],
+      providesTags: (run, _error, id) => run?.mode === "developer" && run.workspaceId && !run.isReplica
+        ? [{ type: "Runs", id }, "ChatSections"]
+        : [{ type: "Runs", id }],
     }),
 
     listRunOutputFiles: builder.query<RunOutputFile[], string>({

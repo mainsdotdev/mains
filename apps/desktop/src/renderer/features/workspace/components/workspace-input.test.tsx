@@ -3,11 +3,12 @@
 import { useCallback, useState, type ComponentProps } from "react";
 import { configureStore } from "@reduxjs/toolkit";
 import { Provider } from "react-redux";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import workspaceReducer, { rememberRunSettings } from "@/lib/redux/slices/workspaceSlice";
 import { KeyboardShortcutsProvider } from "@/providers/keyboard-shortcuts-provider";
+import { PaneFocusContext } from "@/hooks/pane-context";
 import { resolveKeyboardShortcut } from "../../../../shared/keyboard-shortcuts";
 import { buildRunContextPayload } from "../lib/run-context-payload";
 import { WorkspaceInput } from "./workspace-input";
@@ -112,6 +113,42 @@ const sendFollowUpShortcut = {
   metaKey: resolveKeyboardShortcut("composer.sendFollowUp", {})?.startsWith("Command+"),
   ctrlKey: resolveKeyboardShortcut("composer.sendFollowUp", {})?.startsWith("Control+"),
 };
+
+describe("New chat focus", () => {
+  it("focuses the draft on each visit without replacing the editor or losing text", async () => {
+    const store = configureStore({ reducer: { workspace: workspaceReducer } });
+    const draft = (visit: string, focused = true) => (
+      <Provider store={store}>
+        <KeyboardShortcutsProvider>
+          <button>New chat</button>
+          <PaneFocusContext.Provider value={focused}>
+            <WorkspaceInput mode="developer" layout="centered" goal="Keep this draft"
+              onGoalChange={vi.fn()} onSubmit={vi.fn()} activeRun={undefined} isLoading={false}
+              isNewRunTabActive newChatFocusKey={visit} />
+          </PaneFocusContext.Provider>
+        </KeyboardShortcutsProvider>
+      </Provider>
+    );
+    const view = render(draft("first"));
+    const editor = screen.getByRole("textbox");
+    await waitFor(() => expect(document.activeElement).toBe(editor));
+    const button = screen.getByRole("button", { name: "New chat" });
+    button.focus();
+    view.rerender(draft("first"));
+    await new Promise(requestAnimationFrame);
+    expect(document.activeElement).toBe(button);
+    view.rerender(draft("second"));
+    await waitFor(() => expect(document.activeElement).toBe(editor));
+    expect(editor.textContent).toBe("Keep this draft");
+    expect(window.getSelection()?.isCollapsed).toBe(true);
+    expect(window.getSelection()?.focusOffset).toBe(editor.childNodes.length);
+
+    button.focus();
+    view.rerender(draft("third", false));
+    await new Promise(requestAnimationFrame);
+    expect(document.activeElement).toBe(button);
+  });
+});
 
 describe("Codex follow-up suggestion", () => {
   const suggestion = "Run the focused tests.";

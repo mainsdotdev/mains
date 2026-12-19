@@ -32,8 +32,8 @@ import {
   Picture,
   Refresh,
   Search,
+  SidebarFilter,
   Trash,
-  Layers,
   ArrowUp,
   Generate,
   Settings,
@@ -611,7 +611,7 @@ export function AtlasLibrary({ accountId }: { accountId: string }) {
             label="Filter Atlas"
             variant="filter"
             className={(open) => `ml-auto ${open || project || params.get("tag") ? "button-neutral border-0 text-primary-900 dark:text-primary-100" : ""}`}
-            trigger={<Layers className="w-3.5 h-3.5" />}
+            trigger={<SidebarFilter aria-hidden className="size-3.5" />}
           >
             {(close) => (
               <>

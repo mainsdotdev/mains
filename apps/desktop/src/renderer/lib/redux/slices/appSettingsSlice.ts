@@ -41,9 +41,6 @@ export interface DocumentViewerDoc {
 export type ThemePreference = "light" | "dark" | "system";
 export type TabStyle = "rounded" | "rectangular";
 
-export type WorkspaceGrouping = "none" | "status" | "project";
-export type DeveloperSidebarView = "workspaces" | "chats";
-
 /** Which origins a sidebar list shows. At least one stays on. */
 export type WorkspaceListSources = { local: boolean; bridge: boolean };
 
@@ -137,10 +134,6 @@ export interface AppSettingsState {
   codeFontFamily: string;
   /** Whether the bottom terminal drawer is open. */
   bottomTerminalOpen: boolean;
-  /** How the sidebar workspace list is grouped. */
-  workspaceListGrouping: WorkspaceGrouping;
-  /** Optional project/chat sidebar; workspace navigation remains the default. */
-  developerSidebarView: DeveloperSidebarView;
   /** The Home mode is local to a backend and independent of the current agent. */
   activeModeByBackend: Record<string, ModeId>;
   /** Which origins the sidebar workspace list includes. */
@@ -188,8 +181,6 @@ const initialState: AppSettingsState = {
   uiFontFamily: "",
   codeFontFamily: "",
   bottomTerminalOpen: false,
-  workspaceListGrouping: "project",
-  developerSidebarView: "workspaces",
   activeModeByBackend: {},
   workspaceListSources: DEFAULT_WORKSPACE_LIST_SOURCES,
   chatListSources: DEFAULT_WORKSPACE_LIST_SOURCES,
@@ -205,9 +196,6 @@ const appSettingsSlice = createSlice({
   reducers: {
     setActiveMode: (state, { payload }: PayloadAction<{ backendId: string | null; mode: ModeId }>) => {
       state.activeModeByBackend[payload.backendId ?? "local"] = payload.mode;
-    },
-    setDeveloperSidebarView: (state, action: PayloadAction<DeveloperSidebarView>) => {
-      state.developerSidebarView = action.payload;
     },
     transferRightPaneContext: (state, action: PayloadAction<{ fromKey: string; toKey: string }>) => {
       const { fromKey, toKey } = action.payload;
@@ -395,12 +383,6 @@ const appSettingsSlice = createSlice({
     setBottomTerminalOpen: (state, action: PayloadAction<boolean>) => {
       state.bottomTerminalOpen = action.payload;
     },
-    setWorkspaceListGrouping: (
-      state,
-      action: PayloadAction<WorkspaceGrouping>,
-    ) => {
-      state.workspaceListGrouping = action.payload;
-    },
     setWorkspaceListSourceVisible: (
       state,
       action: PayloadAction<{
@@ -488,7 +470,6 @@ const appSettingsSlice = createSlice({
 
 export const {
   setActiveMode,
-  setDeveloperSidebarView,
   setRightPaneContextKey,
   transferRightPaneContext,
   forgetRunRightPane,
@@ -518,7 +499,6 @@ export const {
   setCodeFontSize,
   setFontFamily,
   setBottomTerminalOpen,
-  setWorkspaceListGrouping,
   setWorkspaceListSourceVisible,
   setChatListSourceVisible,
   setWorkspaceGroupExpanded,

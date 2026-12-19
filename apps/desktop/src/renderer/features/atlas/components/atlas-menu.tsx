@@ -2,9 +2,10 @@ import { useId, useState, type ReactNode } from "react";
 import { Button, DropdownMenu, type ButtonProps } from "@/components/ui";
 
 /** The same keyboard-accessible menu for library rows, tiles, Recents and the editor. */
-export function AtlasMenu({ label, trigger, children, className = "", variant, menuClassName, scrollable = false, onOpen, disabled = false, side = "bottom" }: {
+export function AtlasMenu({ label, trigger, tooltip, children, className = "", variant, menuClassName, scrollable = false, onOpen, disabled = false, side = "bottom" }: {
   label: string;
   trigger: ReactNode;
+  tooltip?: string;
   children: (close: () => void) => ReactNode;
   className?: string | ((open: boolean) => string);
   variant?: ButtonProps["variant"];
@@ -19,7 +20,7 @@ export function AtlasMenu({ label, trigger, children, className = "", variant, m
   const [position, setPosition] = useState<{ x: number; y: number; anchorTop: number } | null>(null);
   const close = () => setPosition(null);
   return <>
-    <Button id={id} variant={variant} aria-label={label} aria-haspopup="menu" aria-expanded={!!position} disabled={disabled}
+    <Button id={id} tooltip={tooltip} tooltipPosition="bottom" variant={variant} aria-label={label} aria-haspopup="menu" aria-expanded={!!position} disabled={disabled}
       className={`inline-flex items-center justify-center focus-visible:ring-2 focus-visible:ring-accent/40 ${typeof className === "function" ? className(!!position) : className}`}
       onClick={(event) => {
         const rect = event.currentTarget.getBoundingClientRect();

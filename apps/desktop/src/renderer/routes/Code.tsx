@@ -16,10 +16,10 @@ export default function CodePage() {
   const { activeSpace, isLoaded } = useActiveSpace();
   const provider = useSpaceProviderVariant();
 
-  if (!isLoaded) return null;
+  if (!isLoaded) return <div className="h-full bg-primary dark:bg-primary-950" />;
   if (!activeSpace || (activeSpace.isArchived && activeSpace.providerId === LEGACY_COPILOT_PROVIDER_ID)) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-sm text-primary-500">
+      <div className="flex h-full flex-col items-center justify-center gap-2 bg-primary px-6 text-center text-sm text-primary-500 dark:bg-primary-950">
         <p>Enable an agent in Settings to start a chat.</p>
         <Link className="text-accent underline" to="/settings">Manage agents in Settings</Link>
       </div>

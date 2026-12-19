@@ -45,6 +45,7 @@ export { default as Plus } from "./plus";
 export { default as Minus } from "./minus";
 export { default as Preset } from "./preset";
 export { default as Refresh } from "./refresh";
+export { default as Reload } from "./reload";
 export { default as Restart } from "./restart";
 export { default as Search } from "./search";
 export { default as Security } from "./security";

@@ -11,6 +11,10 @@ const thumbnails = import.meta.glob<string>("../assets/robots/*.webp", {
   eager: true, import: "default", query: "?no-inline",
 });
 
+export function robotThumbnail(shape: AssistantRobotShape) {
+  return thumbnails[`../assets/robots/${shape}.webp`];
+}
+
 function RobotStatus({ state }: { state: AssistantAvatarState }) {
   if (state === "idle") return null;
   return <span key={state} aria-hidden="true" className="assistant-robot-status" data-status={state}>
@@ -23,7 +27,7 @@ export function AssistantRobotAvatar({ shape, working, state = working ? "thinki
 }) {
   return <span aria-hidden="true" data-avatar-shape={shape} data-avatar-family="robot" data-working={isAvatarWorking(state)}
     data-avatar-state={state} className={cn("assistant-robot-avatar relative inline-flex shrink-0", className)}>
-    <img src={thumbnails[`../assets/robots/${shape}.webp`]} alt="" draggable={false} className="size-full object-contain" />
+    <img src={robotThumbnail(shape)} alt="" draggable={false} className="size-full object-contain" />
     <RobotStatus state={state} />
   </span>;
 }
@@ -176,7 +180,7 @@ export function AssistantRobotPreview({ shape, state = "idle", presentation = "i
     onPointerDown={interactive ? press : undefined} onPointerMove={move} onPointerLeave={() => player.current?.look(0, 0, false)}
     onPointerUp={interactive ? release : undefined} onPointerCancel={release} onLostPointerCapture={release}
     onKeyDown={interactive ? key : undefined}>
-    <img src={thumbnails[`../assets/robots/${shape}.webp`]} alt="" draggable={false} className="assistant-robot-preview__fallback size-full object-contain" />
+    <img src={robotThumbnail(shape)} alt="" draggable={false} className="assistant-robot-preview__fallback size-full object-contain" />
     <canvas ref={canvas} aria-hidden="true" className="assistant-robot-preview__canvas absolute inset-0 size-full" />
     {presentation !== "picker" && <RobotStatus state={state} />}
   </span>;

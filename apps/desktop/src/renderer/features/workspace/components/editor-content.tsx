@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useState, type Ref } from "react";
 import { Text } from "@/components/ui";
 import { useAppSelector } from "@/lib/redux/hooks";
 import { isPreviewableImagePath } from "../lib/previewable-image";
@@ -15,9 +15,10 @@ const DiffViewer = lazy(() =>
 
 interface EditorContentProps {
   className?: string;
+  saveRef?: Ref<() => Promise<boolean>>;
 }
 
-export function EditorContent({ className = "" }: EditorContentProps) {
+export function EditorContent({ className = "", saveRef }: EditorContentProps) {
   const [diffStyle, setDiffStyle] = useState<ReviewDiffStyle>("unified");
   const activeWorkspaceId = useAppSelector((state) => state.workspace.activeWorkspaceId);
   const selectedFile = useAppSelector((state) => state.workspace.selectedFile);
@@ -163,6 +164,7 @@ export function EditorContent({ className = "" }: EditorContentProps) {
             mtimeMs={selectedFileContent.mtimeMs}
             version={selectedFileContent.version}
             workspaceId={activeWorkspaceId ?? undefined}
+            saveRef={saveRef}
             className="h-full"
           />
         </Suspense>

@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import type { IssueStatus } from "@mains/contracts/issue-status";
 import { Button, DropdownMenu, DropdownMenuItem, DropdownMenuSub, Input, Text } from "@/components/ui";
-import { Box, Close, Connect, Layers, Project, Search } from "@/components/ui/icons";
+import { Box, Close, Connect, Project, Search, SidebarFilter } from "@/components/ui/icons";
 import type { IssueWithEntity } from "@/lib/redux/api";
 import { labelColor } from "@/lib/label-colors";
 import { proxiedImageSrc } from "@/lib/proxied-image-src";
@@ -279,7 +279,7 @@ export function IssueFilterButton({
             : undefined
         }
       >
-        <Layers className="w-3.5 h-3.5" />
+        <SidebarFilter aria-hidden className="size-3.5" />
       </Button>
       <DropdownMenu
         isOpen={position !== null}

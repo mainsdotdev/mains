@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -19,6 +20,7 @@ import {
   ActiveSpaceOverrideProvider,
   useActiveSpace,
 } from "@/hooks/use-active-space";
+import { ComposerOwnerContext, CompanionContext } from "@/hooks/pane-context";
 import { store } from "@/lib/redux";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { useAbortRunMutation, useListRecentRunsQuery, type Run, type Space } from "@/lib/redux/api";
@@ -217,17 +219,19 @@ function AtlasWorkingChat({
 }) {
   const dispatch = useAppDispatch();
   const backendId = useAppSelector((state) => state.backends.activeBackendId);
+  const companion = useContext(CompanionContext);
   const composerKey = pageComposerKey(backendId, page.accountId, page.id, space.id);
   // Use the common composer's ownership seam, so mentions and captures stay
   // with this Page and never replace another workspace's unsent context.
   useLayoutEffect(() => {
+    if (companion) return;
     const previousKey = store.getState().workspace.composerContextKey;
     dispatch(setComposerContextKey(composerKey));
     return () => {
       if (store.getState().workspace.composerContextKey === composerKey)
         dispatch(setComposerContextKey(previousKey));
     };
-  }, [dispatch, composerKey]);
+  }, [companion, dispatch, composerKey]);
   const contextItems = useAppSelector((state) =>
     state.workspace.composerContextKey === composerKey
       ? state.workspace.contextItems
@@ -449,6 +453,7 @@ function AtlasWorkingChat({
   ];
 
   return (
+    <ComposerOwnerContext.Provider value={companion ? composerKey : undefined}>
     <PluginLogoProvider providerId={space.providerId}>
     <AsyncQuestionDialogProvider ownerKey={runOwnerKey(backendId, runId ?? "new")}
       runId={runId} runStatus={ws.activeRun?.status} turns={ws.currentTurns}
@@ -542,6 +547,7 @@ function AtlasWorkingChat({
       </AtlasChatPanel>
     </AsyncQuestionDialogProvider>
     </PluginLogoProvider>
+    </ComposerOwnerContext.Provider>
   );
 }
 

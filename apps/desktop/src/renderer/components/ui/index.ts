@@ -116,6 +116,7 @@ export type { ModalHeaderProps, ModalProps } from "./modal";
 export { useDialogFocus } from "./dialog-focus";
 
 // Dropdown Menu
+export { ActionDropdown, type DropdownAction } from "./action-dropdown";
 export { DropdownMenu, DropdownMenuSub, DropdownMenuItem } from "./dropdown-menu";
 export type {
   DropdownMenuItemProps,

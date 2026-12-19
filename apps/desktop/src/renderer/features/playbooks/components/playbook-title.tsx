@@ -13,7 +13,7 @@ interface Props {
   active: boolean;
   showGrid: boolean;
   onToggleGrid(): void;
-  onBack(): void;
+  onBack?(): void;
   onNew(): void;
   onDuplicate?: () => void;
   onRename(title: string | null): void;
@@ -35,8 +35,8 @@ export function PlaybookTitle({ title, readOnly, busy, active, showGrid, onToggl
     input.current?.select();
   };
 
-  return <div className="playbook-tools playbook-title self-start text-xs font-medium">
-    <Button aria-label="Playbook actions" aria-haspopup="menu" aria-expanded={!!anchor} aria-controls={anchor ? id : undefined}
+  return <div className="flex min-w-0 max-w-92 items-center gap-0.5 text-s font-medium">
+    <Button aria-label="Playbook actions" tooltip="Playbook actions" tooltipPosition="bottom-right" aria-haspopup="menu" aria-expanded={!!anchor} aria-controls={anchor ? id : undefined}
       disabled={busy}
       className="flex h-8 shrink-0 items-center justify-center gap-0.5 rounded-[10px] px-1 hover:bg-primary-100 aria-expanded:bg-accent/10 aria-expanded:text-accent dark:hover:bg-primary/10 dark:aria-expanded:bg-accent/15"
       onMouseDown={event => { if (anchor) event.stopPropagation(); }}
@@ -51,7 +51,7 @@ export function PlaybookTitle({ title, readOnly, busy, active, showGrid, onToggl
     </Button>
     {readOnly ? <h1 className="truncate px-1" title={title}>{title}</h1> :
       <Input ref={input} variant="bare" aria-label="Playbook name"
-        className="h-8 field-sizing-content truncate rounded-[10px] bg-transparent px-1 hover:bg-primary-100 focus:text-clip focus:ring-2 focus:ring-accent focus:ring-inset dark:hover:bg-primary/5"
+        className="h-8 min-w-0 field-sizing-content truncate rounded-[10px] bg-transparent px-1 hover:bg-primary-100 focus:text-clip focus:ring-2 focus:ring-accent focus:ring-inset dark:hover:bg-primary/5"
         maxLength={playbookTitleLimit} placeholder="Untitled playbook" value={title} disabled={busy}
         onFocus={event => {
           original.current = title;
@@ -68,9 +68,9 @@ export function PlaybookTitle({ title, readOnly, busy, active, showGrid, onToggl
     {anchor && <DropdownMenu id={id} isOpen aria-label="Playbook actions" minWidth={200} scrollable
       position={{ x: anchor.left, y: anchor.bottom + 12, anchorTop: anchor.top }}
       onClose={() => setAnchor(null)}>
-      <DropdownMenuItem className={item} onClick={() => choose(onBack)}>
+      {onBack && <DropdownMenuItem className={item} onClick={() => choose(onBack)}>
         <Playbooks aria-hidden className="size-4" />All playbooks
-      </DropdownMenuItem>
+      </DropdownMenuItem>}
       <DropdownMenuItem className={item} onClick={() => choose(onNew)}>
         <Plus aria-hidden className="size-4" />New playbook
       </DropdownMenuItem>

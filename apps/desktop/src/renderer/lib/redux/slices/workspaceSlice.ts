@@ -49,6 +49,7 @@ export interface EditorRevealTarget {
 
 interface WorkspaceViewSnapshot {
   selectedFile: FileNode | null;
+  editorMinimized?: boolean;
   explorerExpandedPaths: string[];
   activeTab: string;
   openRunIds?: string[];
@@ -58,6 +59,7 @@ interface WorkspaceViewSnapshot {
   openNoteTabs: ReviewTab[];
   sidebarTab: WorkspaceSidebarTab;
   reviewTabOpen?: boolean;
+  reviewMinimized?: boolean;
   reviewRunId?: string | null;
 }
 
@@ -95,6 +97,7 @@ export interface WorkspaceState {
   lastWorkspaceByBackend: Record<string, string>;
   thinkingEnabled: boolean;
   selectedFile: FileNode | null;
+  editorMinimized: boolean;
   selectedFileContent: FileContentResponse | null;
   isLoadingFileContent: boolean;
   fileContentError: string | null;
@@ -135,6 +138,7 @@ export interface WorkspaceState {
   openSignalTabs: SignalWithEntity[];
   openNoteTabs: ReviewTab[];
   reviewTabOpen: boolean;
+  reviewMinimized: boolean;
   reviewRunId: string | null;
   pendingGoal: string | null;
   pendingAutoExecute: boolean;
@@ -184,6 +188,7 @@ const initialState: WorkspaceState = {
   lastWorkspaceByBackend: {},
   thinkingEnabled: false,
   selectedFile: null,
+  editorMinimized: false,
   selectedFileContent: null,
   isLoadingFileContent: false,
   fileContentError: null,
@@ -204,6 +209,7 @@ const initialState: WorkspaceState = {
   openSignalTabs: [],
   openNoteTabs: [],
   reviewTabOpen: false,
+  reviewMinimized: false,
   reviewRunId: null,
   pendingGoal: null,
   pendingAutoExecute: false,
@@ -217,6 +223,7 @@ const initialState: WorkspaceState = {
 function snapshotWorkspaceView(state: WorkspaceState): WorkspaceViewSnapshot {
   return {
     selectedFile: state.selectedFile?.extension === "diff" ? null : state.selectedFile,
+    editorMinimized: state.editorMinimized || undefined,
     explorerExpandedPaths: state.explorerExpandedPaths,
     activeTab: state.activeTab,
     openRunIds: state.openRunIds,
@@ -226,12 +233,14 @@ function snapshotWorkspaceView(state: WorkspaceState): WorkspaceViewSnapshot {
     openNoteTabs: state.openNoteTabs,
     sidebarTab: state.sidebarTab,
     reviewTabOpen: state.reviewTabOpen,
+    reviewMinimized: state.reviewMinimized || undefined,
     reviewRunId: state.reviewRunId,
   };
 }
 
 function restoreWorkspaceView(state: WorkspaceState, view?: WorkspaceViewSnapshot): void {
   state.selectedFile = view?.selectedFile ?? null;
+  state.editorMinimized = view?.editorMinimized ?? false;
   state.selectedFileContent = null;
   state.fileContentError = null;
   state.isLoadingFileContent = false;
@@ -245,6 +254,7 @@ function restoreWorkspaceView(state: WorkspaceState, view?: WorkspaceViewSnapsho
   state.openSignalTabs = view?.openSignalTabs ?? [];
   state.openNoteTabs = view?.openNoteTabs ?? [];
   state.reviewTabOpen = view?.reviewTabOpen ?? false;
+  state.reviewMinimized = view?.reviewMinimized ?? false;
   state.reviewRunId = view?.reviewRunId ?? null;
 }
 
@@ -467,6 +477,9 @@ const workspaceSlice = createSlice({
         state.editorRevealTarget = null;
       }
     },
+    setEditorMinimized: (state, action: PayloadAction<boolean>) => {
+      state.editorMinimized = action.payload;
+    },
     revealInEditor: (state, action: PayloadAction<EditorRevealTarget>) => {
       state.editorRevealTarget = action.payload;
     },
@@ -486,6 +499,7 @@ const workspaceSlice = createSlice({
     },
     clearSelectedFile: (state) => {
       state.selectedFile = null;
+      state.editorMinimized = false;
       state.selectedFileContent = null;
       state.fileContentError = null;
       state.isLoadingFileContent = false;
@@ -523,17 +537,24 @@ const workspaceSlice = createSlice({
       state.openRunIds = state.openRunIds.filter((id) => id !== action.payload);
       if (state.previousNonEditorTab === action.payload) state.previousNonEditorTab = null;
     },
-    openReviewTab: (state) => {
+    openReviewTab: (state, action: PayloadAction<{ inPane: true } | undefined>) => {
       if (!state.reviewTabOpen) {
         const target = isRunTab(state.activeTab) ? state.activeTab : state.previousNonEditorTab;
         state.reviewRunId = target && isRunTab(target) ? target : null;
       }
       state.reviewTabOpen = true;
-      state.workspaceViewNeedsDefaultRun = false;
-      state.activeTab = "review";
+      state.reviewMinimized = false;
+      if (!action.payload?.inPane) {
+        state.workspaceViewNeedsDefaultRun = false;
+        state.activeTab = "review";
+      }
+    },
+    setReviewMinimized: (state, action: PayloadAction<boolean>) => {
+      state.reviewMinimized = action.payload;
     },
     closeReviewTab: (state) => {
       state.reviewTabOpen = false;
+      state.reviewMinimized = false;
       if (state.activeTab === "review") state.activeTab = "editor";
     },
     setReviewRunId: (state, action: PayloadAction<string | null>) => {
@@ -619,21 +640,23 @@ const workspaceSlice = createSlice({
      */
     removeContextItem: (
       state,
-      action: PayloadAction<{ kind: ContextKind; key: string }>,
+      action: PayloadAction<{ kind: ContextKind; key: string; owner?: string }>,
     ) => {
-      const { kind, key } = action.payload;
-      const removed = state.contextItems.find((item) => item.kind === kind && contextItemKey(item) === key);
-      state.contextItems = state.contextItems.filter(
+      const { kind, key, owner = state.composerContextKey } = action.payload;
+      const current = owner === state.composerContextKey ? state.contextItems : state.contextItemsByKey[owner] ?? [];
+      const removed = current.find((item) => item.kind === kind && contextItemKey(item) === key);
+      const next = current.filter(
         (item) => item.kind !== kind || contextItemKey(item) !== key,
       );
       if (removed?.kind === "mcp-app") {
-        for (const item of state.contextItems) {
+        for (const item of next) {
           if (item.kind === "mcp-app" && item.sessionId === removed.sessionId) {
             item.updateId = `${removed.updateId}:removed:${removed.id}`;
           }
         }
       }
-      state.contextItemsByKey[state.composerContextKey] = state.contextItems;
+      state.contextItemsByKey[owner] = next;
+      if (owner === state.composerContextKey) state.contextItems = next;
     },
     clearContextItems: (state) => {
       state.contextItems = [];
@@ -769,6 +792,7 @@ export const {
   transferConversationSettings,
   setWorkspaceThinkingEnabled,
   setSelectedFile,
+  setEditorMinimized,
   revealInEditor,
   clearEditorReveal,
   setSelectedFileContent,
@@ -782,6 +806,7 @@ export const {
   closeRunTab,
   detachAssistantRun,
   openReviewTab,
+  setReviewMinimized,
   closeReviewTab,
   setReviewRunId,
   setReviewFileReviewed,

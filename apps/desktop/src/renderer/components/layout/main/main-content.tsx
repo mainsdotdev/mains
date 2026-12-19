@@ -1,4 +1,6 @@
-import { type CSSProperties, type ReactNode } from "react";
+import { PaneChromeContext } from "../split/context";
+import { useContext, type CSSProperties, type ReactNode } from "react";
+import { cn } from "@/lib/cn";
 import { useMainHeader } from "@/hooks/use-main-header";
 import { useShellHeaderChrome } from "@/hooks/use-shell-header-chrome";
 import { LAYOUT_PANEL_ANIM_MS } from "@/lib/layout";
@@ -6,21 +8,22 @@ import { ShellHeader } from "../shell-header";
 
 interface MainContentProps {
   children: ReactNode;
-  marginLeft: string;
-  marginRight: string;
+  /** Standalone margins. SplitWorkspace owns the insets across both layouts. */
+  marginLeft?: string;
+  marginRight?: string;
   transparentSurface?: boolean;
   /**
-   * Room to keep clear on the right *inside* the content surface, for something
-   * that floats over it (the session box). Published as a CSS variable rather
-   * than applied here: unlike `marginRight` it must not shrink the surface (that
-   * would expose the translucent window behind it), and only the regions the box
-   * actually covers should honour it — the bottom terminal stays full width.
-   * Consumed via the `content-inset` utility.
+   * Shared space for the session and subagent panels inside the content surface.
+   * Only regions using `content-inset` move. The surface and bottom terminal
+   * keep their full width.
    */
   contentInsetRight?: string;
   sidebarCollapsed?: boolean;
-  headerActions?: ReactNode;
+  /** Stays anchored to this pane, outside the scrollable route. */
+  contentOverlay?: ReactNode;
   reserveWindowControls?: boolean;
+  /** Empty desktop header space for routes that start below the window controls. */
+  reserveEmptyHeaderSpace?: boolean;
   /** Preserve header space while an expanded panel owns the workspace. */
   headerHidden?: boolean;
   /** Expanded Work/Chat browsers share this row without owning its title. */
@@ -36,37 +39,41 @@ export function MainContent({
   transparentSurface,
   contentInsetRight,
   sidebarCollapsed,
-  headerActions,
+  contentOverlay,
   reserveWindowControls,
+  reserveEmptyHeaderSpace = true,
   headerHidden,
   browserTabsInHeader,
 }: MainContentProps) {
-  const { header, firstTabActive, pending, setBrowserTabsHost } = useMainHeader();
-  const { headerInsetLeft: headerPaddingLeft } = useShellHeaderChrome(sidebarCollapsed);
-
-  // A leading rounded tab joins the surface when it sits at the sidebar edge.
-  const contentRounding = header && firstTabActive && !sidebarCollapsed
-    ? "rounded-2xl rounded-tl-none rectangular-tabs:rounded-tl-2xl"
-    : "rounded-2xl";
+  const { header, pending, trailingAction, setBrowserTabsHost } = useMainHeader();
+  const pane = useContext(PaneChromeContext);
+  const { headerInsetLeft: headerPaddingLeft } = useShellHeaderChrome(!pane && sidebarCollapsed);
+  const framed = !!pane || marginLeft === undefined;
 
   return (
     // Clip the tab corner gutter at the main area's edge as tabs scroll.
     // The collapsed-sidebar inset still leaves room for the leading curve.
     <main
-      className="flex-1 min-w-0 overflow-hidden mx-1.25 mt-(--shell-header-top) mb-1.25 flex flex-col transition-[margin-left,margin-right] ease-out motion-reduce:transition-none"
+      className={cn(
+        "relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl mx-1.25 my-1.25 transition-[margin-left,margin-right] ease-out motion-reduce:transition-none",
+        framed && "m-0 transition-none",
+        !transparentSurface && "bg-primary dark:bg-primary-950",
+      )}
       style={{
-        marginLeft,
-        marginRight,
+        marginLeft: framed ? 0 : marginLeft,
+        marginRight: framed ? 0 : marginRight,
         // Expanded workspace surfaces inherit the same gap as the tab strip.
         "--shell-header-inset-left": headerPaddingLeft ?? "0px",
         "--tab-leading-corner-opacity": sidebarCollapsed ? 1 : 0,
         // Match the duration and easing of the adjacent panels.
-        transitionDuration: `${LAYOUT_PANEL_ANIM_MS}ms`,
+        transitionDuration: framed ? "0ms" : `${LAYOUT_PANEL_ANIM_MS}ms`,
       } as CSSProperties}
     >
-      {(header || browserTabsInHeader || headerActions) && (
-        <ShellHeader hidden={headerHidden} pending={pending} paddingLeft={headerPaddingLeft}
-          reserveWindowControls={reserveWindowControls} actions={headerActions}>
+      {(pane || header || browserTabsInHeader) && (
+        <ShellHeader divider hidden={headerHidden} pending={pending} paddingLeft={headerPaddingLeft}
+          reserveWindowControls={!pane && reserveWindowControls} actions={<>{pane?.minimize}{trailingAction}</>}
+          className={transparentSurface ? "bg-primary dark:bg-primary-950" : undefined}>
+          {pane?.grip}
           {browserTabsInHeader ? (
             <>
               {header && (
@@ -79,12 +86,12 @@ export function MainContent({
           ) : header}
         </ShellHeader>
       )}
-      {!header && !browserTabsInHeader && !headerActions && (
-        <div className="hidden h-(--shell-header-height) shrink-0 md:block" aria-hidden="true" />
+      {reserveEmptyHeaderSpace && !pane && !header && !browserTabsInHeader && (
+        <div className={cn("hidden h-(--shell-header-height) shrink-0 md:block", transparentSurface && "bg-primary dark:bg-primary-950")} aria-hidden="true" />
       )}
       <div
         data-main-content-surface=""
-        className={`flex-1 min-h-0 overflow-hidden ${contentRounding} ${transparentSurface ? "bg-transparent" : "bg-primary dark:bg-primary-950"}`}
+        className="relative min-h-0 flex-1 overflow-hidden"
       >
         <div
           className="h-full overflow-auto overscroll-none"
@@ -96,6 +103,14 @@ export function MainContent({
         >
           {children}
         </div>
+        {contentOverlay && (
+          <div
+            className="pointer-events-none absolute inset-0"
+            hidden={headerHidden}
+          >
+            {contentOverlay}
+          </div>
+        )}
       </div>
     </main>
   );

@@ -16,7 +16,7 @@ type MainContentProps = ComponentProps<typeof MainContent>;
 const runHeader = createElement("button", null, "Selected run");
 
 function RunContent({ expanded, collapsed }: { expanded: boolean; collapsed: boolean }) {
-  useSetMainHeader(runHeader, true);
+  useSetMainHeader(runHeader);
   // children goes in as createElement's third argument, which its typings don't count.
   const props: Omit<MainContentProps, "children"> = {
     marginLeft: collapsed ? "4rem" : "22rem",
@@ -33,7 +33,7 @@ function RunContent({ expanded, collapsed }: { expanded: boolean; collapsed: boo
 
 function HeaderOwner({ label, pending }: { label: string; pending: boolean }) {
   const header = useMemo(() => pending ? null : createElement("button", null, label), [label, pending]);
-  useSetMainHeader(header, true, pending);
+  useSetMainHeader(header, pending);
   return null;
 }
 
@@ -67,6 +67,17 @@ describe("MainContent under the expanded browser", () => {
 });
 
 describe("MainContent during sidebar navigation", () => {
+  it("lets Tasks start at the top of the surface when it has no shell header", () => {
+    const content = (reserveEmptyHeaderSpace: boolean) => createElement(
+      MainContent, { reserveEmptyHeaderSpace } as MainContentProps, createElement("div", null, "Tasks"),
+    );
+    const view = render(content(true));
+    const surface = screen.getByText("Tasks").closest("[data-main-content-surface]")!;
+    expect(surface.previousElementSibling?.getAttribute("aria-hidden")).toBe("true");
+    view.rerender(content(false));
+    expect(surface.previousElementSibling).toBeNull();
+  });
+
   it("keeps header padding in sync with the content margin during a sidebar toggle", () => {
     const content = (collapsed: boolean) =>
       createElement(MainHeaderProvider, null, createElement(RunContent, { expanded: false, collapsed }));
@@ -83,13 +94,13 @@ describe("MainContent during sidebar navigation", () => {
     }
   });
 
-  it("keeps contextual actions in the main header while adjacent panels change its edge", () => {
+  it("keeps the session control inside the page and outside the scrolling transcript as panels resize", () => {
     const actions = createElement("button", null, "Session details");
     const content = (right: string) => {
       const props: Omit<MainContentProps, "children"> = {
         marginLeft: "22rem",
         marginRight: right,
-        headerActions: actions,
+        contentOverlay: actions,
       };
       return createElement(MainHeaderProvider, null,
         createElement(HeaderOwner, { label: "Open chat", pending: false }),
@@ -97,17 +108,20 @@ describe("MainContent during sidebar navigation", () => {
     };
     const view = render(content("0.375rem"));
     const session = screen.getByRole("button", { name: "Session details" });
-    const header = session.closest("[data-shell-header]");
+    const surface = session.closest("[data-main-content-surface]");
+    expect(surface).toBeTruthy();
+    expect(surface?.firstElementChild?.contains(session)).toBe(false);
     for (const right of ["38rem", "45rem", "22rem", "0.375rem"]) {
       view.rerender(content(right));
       expect(screen.getByRole("button", { name: "Session details" })).toBe(session);
-      expect(session.closest("[data-shell-header]")).toBe(header);
+      expect(session.closest("[data-main-content-surface]")).toBe(surface);
+      expect(session.closest("[data-shell-header]")).toBeNull();
       expect(session.closest("main")).toBe(screen.getByRole("main"));
       expect(screen.getByRole("main").style.marginRight).toBe(right);
     }
   });
 
-  it("preserves the tab and corner while loading, disables stale actions, and clears the header when its page leaves", () => {
+  it("preserves the tab while loading, disables stale actions, and clears the header when its page leaves", () => {
     const content = (label: string, pending: boolean, showOwner = true) =>
       createElement(MainHeaderProvider, null,
         showOwner && createElement(HeaderOwner, { label, pending }),
@@ -119,13 +133,11 @@ describe("MainContent during sidebar navigation", () => {
     view.rerender(content("First chat", false));
     const tab = screen.getByRole("button", { name: "First chat" });
     const header = tab.closest("[data-shell-header]")!;
-    const surface = document.querySelector("[data-main-content-surface]")!;
     view.rerender(content("Second chat", true));
     expect(screen.getByText("First chat")).toBe(tab);
     expect(tab.closest("[data-shell-header]")).toBe(header);
     expect(header.hasAttribute("inert")).toBe(true);
     expect(header.getAttribute("aria-busy")).toBe("true");
-    expect(surface.classList.contains("rounded-tl-none")).toBe(true);
 
     view.rerender(content("Second chat", false));
     expect(screen.getByRole("button", { name: "Second chat" })).toBe(tab);
@@ -134,12 +146,11 @@ describe("MainContent during sidebar navigation", () => {
 
     view.rerender(content("", true, false));
     expect(screen.queryByRole("button")).toBeNull();
-    expect(surface.classList.contains("rounded-tl-none")).toBe(false);
   });
 });
 
 describe("getCollapsedHeaderPaddingLeft", () => {
-  const desktop = (left: string) => `calc(${left} + var(--sidebar-controls-width, 0px) + 0.5rem - var(--nav-rail-width))`;
+  const desktop = (left: string) => `calc(${left} + var(--sidebar-controls-width, 0px) + 1rem - var(--content-left, calc(var(--nav-rail-width) + 0.5rem)))`;
 
   it("clears the controls and the tab corner in fullscreen", () => {
     expect(getCollapsedHeaderPaddingLeft(true, true, true, false)).toBe(desktop("0.75rem"));

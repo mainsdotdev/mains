@@ -1,3 +1,4 @@
+import { PaneFocusContext } from "@/hooks/pane-context";
 import { useGetAccountQuery } from "@/lib/redux/api";
 import { useAssistantOverviewQuery } from "@/lib/redux/api/assistantsApi";
 import { useAtlasLibraryQuery } from "@/lib/redux/api/atlasApi";
@@ -12,6 +13,7 @@ import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 
 import {
+  useContext,
   useReducer,
   useRef,
   useEffect,
@@ -209,6 +211,8 @@ interface WorkspaceInputProps {
   onStop?: () => void;
   /** When true (e.g. new-run draft tab active), focus the prompt after layout. */
   isNewRunTabActive?: boolean;
+  /** A new visit can reopen the same draft without remounting the editor. */
+  newChatFocusKey?: string;
   /** Empty-state stack: tighter outer margins so the bar sits vertically centered with the headline. */
   layout?: "default" | "centered" | "floating";
   providerNoticeClassName?: string;
@@ -264,6 +268,7 @@ export function WorkspaceInput({
   onAdditionalDirectoriesChange,
   onStop,
   isNewRunTabActive = false,
+  newChatFocusKey,
   layout = "default",
   providerNoticeClassName,
   floatingChatMode,
@@ -289,11 +294,12 @@ export function WorkspaceInput({
   const voice = useRealtimeVoice();
   const inputRef = useRef<RichInputFormHandle>(null);
   const sendingFollowUp = useRef(false);
+  const focusedPane = useContext(PaneFocusContext);
   useEffect(() => {
-    if (suspended || layout !== "floating" || !floatingAutoFocus) return;
+    if (suspended || !focusedPane || layout !== "floating" || !floatingAutoFocus) return;
     const frame = requestAnimationFrame(() => inputRef.current?.focus({ caret: "end" }));
     return () => cancelAnimationFrame(frame);
-  }, [suspended, layout, floatingAutoFocus]);
+  }, [focusedPane, suspended, layout, floatingAutoFocus]);
   const unifiedContextDropdownRef = useRef<HTMLDivElement>(null);
   const {
     files: contextFiles,
@@ -402,24 +408,23 @@ export function WorkspaceInput({
   useKeyboardShortcut(
     "app.focusComposer",
     () => inputRef.current?.focus(),
-    { allowInEditable: true, enabled: !suspended },
+    { allowInEditable: true, enabled: !suspended && focusedPane },
   );
   const focusComposerShortcut = keyboardShortcutLabel(
     useKeyboardShortcutBinding("app.focusComposer"),
   );
 
   useEffect(() => {
-    if (suspended || !isNewRunTabActive) return;
-    const id = requestAnimationFrame(() => {
-      inputRef.current?.focus();
-    });
+    if (disabled || suspended || !focusedPane || !isNewRunTabActive) return;
+    const id = requestAnimationFrame(() => inputRef.current?.focus({ caret: "end" }));
     return () => cancelAnimationFrame(id);
-  }, [suspended, isNewRunTabActive]);
+  }, [disabled, suspended, isNewRunTabActive, focusedPane, newChatFocusKey]);
 
   // Interactive visualizations never submit autonomously. A drill-down action
   // places its proposed follow-up in the composer so the user can review,
   // edit, and explicitly send it.
   useEffect(() => {
+    if (!focusedPane) return;
     const handleVisualizationFollowUp = (event: Event) => {
       const detail = (event as CustomEvent<VisualizationFollowUpDetail>).detail;
       if (!detail?.prompt) return;
@@ -437,7 +442,7 @@ export function WorkspaceInput({
         handleVisualizationFollowUp,
       );
     };
-  }, [onGoalChange, suspended]);
+  }, [onGoalChange, suspended, focusedPane]);
 
   const [unifiedMenu, updateUnifiedMenu] = useReducer(
     (prev: UnifiedMenuState, next: Partial<UnifiedMenuState>) => ({ ...prev, ...next }),
@@ -1281,6 +1286,7 @@ export function WorkspaceInput({
               fileChipMap={fileChipMap}
               codeChipMap={codeChipMap}
               placeholder={floatingRunStatus || inputPlaceholder}
+              placeholderTone={assistantComposer ? "subtle" : "faint"}
               placeholderIcon={floatingRunStatus
                 ? <AsciiSpinner
                     variant={providerVariant}

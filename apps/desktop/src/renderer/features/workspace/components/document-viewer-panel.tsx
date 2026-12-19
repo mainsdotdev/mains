@@ -5,6 +5,7 @@ import { useAppSelector } from "@/lib/redux/hooks";
 import type { DocumentViewerDoc } from "@/lib/redux/slices/appSettingsSlice";
 import { usePreviewPanel } from "@/hooks/use-preview-panel";
 import { isTextDocType } from "@/lib/document-viewer";
+import { PreviewSurface } from "./preview-surface";
 import { DocumentRenderHost } from "./document-viewer/document-render-host";
 import { MarkdownDocument } from "./document-viewer/markdown-document";
 import { PdfDocument } from "./document-viewer/pdf-document";
@@ -20,11 +21,21 @@ export function DocumentViewerPanel() {
   const groups = useAppSelector((state) => state.preview.byOwner);
   const backendId = useAppSelector((state) => state.backends.activeBackendId);
   return <>{Object.entries(groups).flatMap(([ownerKey, group]) => documentOwnerMatchesBackend(ownerKey, backendId) ? group.tabs.flatMap((tab) => tab.kind === "document"
-    ? [<DocumentPreview key={tab.id} currentDoc={tab.doc}
-        active={preview.isOpen && preview.ownerKey === ownerKey && preview.activeTab?.id === tab.id} />] : []) : [])}</>;
+    ? [<PreviewSurface key={tab.id} id={tab.id}
+        selected={preview.isOpen && preview.ownerKey === ownerKey && preview.activeTab?.id === tab.id}>
+        {active => <DocumentPreview currentDoc={tab.doc} active={active} />}
+      </PreviewSurface>] : []) : [])}</>;
 }
 
 function DocumentPreview({ currentDoc, active }: { currentDoc: DocumentViewerDoc; active: boolean }) {
+  // Restoring groups must not read every file from every chat at startup.
+  const [visited, setVisited] = useState(active);
+  if (active && !visited) setVisited(true);
+  if (!visited && !active) return null;
+  return <OpenedDocument currentDoc={currentDoc} active={active} />;
+}
+
+function OpenedDocument({ currentDoc, active }: { currentDoc: DocumentViewerDoc; active: boolean }) {
   const [zoom, setZoom] = useState(1);
   const [isSaving, setIsSaving] = useState(false);
   const [annotating, setAnnotating] = useState(false);

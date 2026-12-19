@@ -39,29 +39,6 @@ function SourceChoices({ sources, onSourceVisibleChange }: SourceFilterProps) {
   );
 }
 
-/** Sources row. `aligned` reserves the check column used by sibling radio rows. */
-export function SourceFilterSubmenu({
-  aligned = false,
-  ...props
-}: SourceFilterProps & { aligned?: boolean }) {
-  return (
-    <DropdownMenuSub
-      label={
-        <>
-          {aligned && <span className="size-4 shrink-0" aria-hidden="true" />}
-          Sources
-        </>
-      }
-    >
-      <SourceChoices {...props} />
-    </DropdownMenuSub>
-  );
-}
-
-/**
- * A filter button whose menu is only Sources for now. More rows can land
- * beside that submenu without changing the button.
- */
 export function SourceFilterButton({
   sources,
   onSourceVisibleChange,
@@ -110,10 +87,9 @@ export function SourceFilterButton({
         onClose={() => setIsOpen(false)}
         minWidth={160}
       >
-        <SourceFilterSubmenu
-          sources={sources}
-          onSourceVisibleChange={onSourceVisibleChange}
-        />
+        <DropdownMenuSub label="Sources">
+          <SourceChoices sources={sources} onSourceVisibleChange={onSourceVisibleChange} />
+        </DropdownMenuSub>
       </DropdownMenu>
     </>
   );

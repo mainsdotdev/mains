@@ -34,6 +34,7 @@ function resetInMemory() {
   browserService.historyLoaded = false;
   browserService.historyEntries = [];
   browserService.tabs.clear();
+  browserService.sideBounds.clear();
   browserService.activeTabId = null;
   browserService.activeOwnerKey = "default";
   browserService.activeTabIdsByOwner = {};
@@ -474,10 +475,42 @@ describe("browserService — tabs by chat", () => {
     expect(browserService.visible).toBe(true);
   });
 
-  it("reports a click in the active live page without blocking the page", async () => {
+  it("presents adjacent native pages only for the current owner, without changing focus", async () => {
+    await browserService.setContext("one");
+    const first = await browserService.createTab("https://example.com/a");
+    const other = await browserService.createTab("https://example.com/b");
+    const tab = browserService.tabs.get(first.activeTabId)!;
+    liveView(tab);
+    const view = Object.assign(tab.view!, { setBounds: vi.fn() });
+    const contentView = { children: [] as typeof view[],
+      addChildView: (child: typeof view) => contentView.children.push(child),
+      removeChildView: (child: typeof view) => { contentView.children = contentView.children.filter(item => item !== child); },
+    };
+    browserService.host = { isDestroyed: () => false, contentView, webContents: { send: vi.fn() } } as unknown as typeof browserService.host;
+    browserService.visible = browserService.attached = true;
+    const bounds = { x: 420, y: 94, width: 500, height: 800 };
+    browserService.setSideBounds("stale", tab.id, bounds);
+    expect(browserService.sideBounds.size).toBe(0);
+    browserService.setSideBounds("one", tab.id, bounds);
+    await Promise.resolve();
+    expect(view.setBounds).toHaveBeenCalledWith(bounds);
+    expect(view.setVisible).toHaveBeenLastCalledWith(true);
+    expect(browserService.activeTabId).toBe(other.activeTabId);
+    expect(contentView.children).toEqual([view]);
+    browserService.setSideBounds("one", tab.id, null);
+    expect(contentView.children).toHaveLength(0);
+    expect(view.setVisible).toHaveBeenLastCalledWith(false);
+    browserService.setSideBounds("one", tab.id, bounds);
+    await browserService.setContext("two");
+    expect(contentView.children).toHaveLength(0);
+    expect(browserService.sideBounds.size).toBe(0);
+  });
+
+  it.each(["active", "adjacent"])("reports a click in the %s live page without blocking the page", async (position) => {
     await browserService.setContext("chat-a");
     await browserService.createTab("https://example.com/a");
     const record = browserService.tabs.get(browserService.activeTabId!)!;
+    if (position === "adjacent") await browserService.createTab("https://example.com/b");
     const listeners = new Map<string, (...args: unknown[]) => void>();
     const view = {
       webContents: {
@@ -487,16 +520,25 @@ describe("browserService — tabs by chat", () => {
     } as unknown as Parameters<typeof browserService._wireView>[1];
     record.view = view;
     browserService._wireView(record, view);
-    browserService.visible = true;
+    browserService.visible = browserService.attached = true;
     const send = vi.spyOn(browserService, "_sendToRenderer").mockImplementation(() => undefined);
+    const activate = vi.spyOn(browserService, "activateTab").mockResolvedValue(browserService.getState());
     const preventDefault = vi.fn();
     const onMouse = listeners.get("before-mouse-event")!;
 
     onMouse({ preventDefault }, { type: "mouseMove" });
+    if (position === "adjacent") {
+      onMouse({ preventDefault }, { type: "mouseDown" });
+      expect(activate).not.toHaveBeenCalled();
+      browserService.sideBounds.set(record.id, { x: 400, y: 90, width: 400, height: 500 });
+    }
     expect(send).not.toHaveBeenCalled();
     onMouse({ preventDefault }, { type: "mouseDown" });
-    expect(send).toHaveBeenCalledWith(CHANNELS.browser.chatAction, { type: "pagePointerDown" });
+    expect(send).toHaveBeenCalledWith(CHANNELS.browser.chatAction, { type: "pagePointerDown", tabId: record.id });
+    if (position === "adjacent") expect(activate).toHaveBeenCalledWith(record.id);
+    else expect(activate).not.toHaveBeenCalled();
     expect(preventDefault).not.toHaveBeenCalled();
+    activate.mockRestore();
     send.mockRestore();
   });
 

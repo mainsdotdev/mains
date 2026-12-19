@@ -20,6 +20,19 @@ afterEach(() => {
 });
 
 describe("Tooltip", () => {
+  it("hides the hint when a menu trigger stops the click from selecting its row", () => {
+    vi.useFakeTimers();
+    render(createElement(Tooltip, { content: "Chat options", delay: 0, hideOnClick: true },
+      createElement("button", { onClick: event => event.stopPropagation() }, "Menu")));
+    const button = screen.getByRole("button");
+    fireEvent.mouseEnter(button);
+    act(() => vi.advanceTimersByTime(50));
+    expect(screen.getByRole("tooltip")).toBeTruthy();
+    fireEvent.click(button);
+    act(() => vi.advanceTimersByTime(200));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
   it("keeps a focused hint open after the pointer leaves, then closes on blur", () => {
     vi.useFakeTimers();
     render(createElement(Tooltip, { content: "Focused hint", delay: 0 }, createElement("button", null, "Trigger")));

@@ -43,7 +43,8 @@ function Header() {
 
 function open(mode: "developer" | "work", initialRun?: Run, historyOnly = false) {
   const store = configureStore({ reducer: {
-    workspace: workspaceReducer, backends: () => ({ activeBackendId: null }), appSettings: () => ({ sidebarCollapsed: false }),
+    workspace: workspaceReducer, backends: () => ({ activeBackendId: null }),
+    appSettings: () => ({ sidebarCollapsed: false }),
   } });
   render(<Provider store={store}>
     <MemoryRouter initialEntries={[initialRun ? `/code/runs/${initialRun.id}` : "/code/source-workspace"]}>
@@ -76,12 +77,13 @@ describe("Bridge conversation navigation", () => {
   it("follows the sidebar's Code chat selection without rendering a workspace picker", () => {
     fixture.runs = [chat("work", "Work chat", "work"), chat("one", "First Code chat", "developer"), chat("two", "Second Code chat", "developer")];
     const store = open("developer");
-    expect(screen.getByRole("banner", { name: "Main header" }).textContent).toBe("");
+    expect(screen.getByRole("banner", { name: "Main header" }).textContent).toBe("First Code chat");
     expect(screen.getByLabelText("Transcript").textContent).toBe("one");
     expect(screen.queryByRole("button", { name: "Workspace conversations" })).toBeNull();
 
     act(() => { store.dispatch(setPendingRunId("two")); });
     expect(screen.getByLabelText("Transcript").textContent).toBe("two");
+    expect(screen.getByRole("banner", { name: "Main header" }).textContent).toBe("Second Code chat");
   });
 
   it("opens a Work replica without loading a Code workspace list or adding a header tab", () => {
@@ -92,5 +94,13 @@ describe("Bridge conversation navigation", () => {
     expect(screen.getByRole("banner", { name: "Main header" }).textContent).toBe("");
     expect(screen.getByLabelText("Transcript").textContent).toBe("work");
     expect(screen.queryByRole("button", { name: "Workspace conversations" })).toBeNull();
+  });
+
+  it("shows the title of a synced project chat without mutation actions", () => {
+    const synced = chat("code", "Synced chat", "developer");
+    fixture.runs = [synced];
+    open("developer", synced);
+    expect(screen.getByRole("banner", { name: "Main header" }).textContent).toBe("Synced chat");
+    expect(screen.queryByRole("button", { name: "Chat options" })).toBeNull();
   });
 });

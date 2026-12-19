@@ -1,5 +1,5 @@
-import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
-import { openReviewTab } from "@/lib/redux/slices/workspaceSlice";
+import { useAppSelector } from "@/lib/redux/hooks";
+import { useOpenWorkspaceReview } from "../hooks/use-open-workspace-review";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useGetLatestWorkspaceDiffQuery,
@@ -82,7 +82,7 @@ export function DiffSection({
   workspaceId,
   onSelectDiffFile,
 }: DiffSectionProps) {
-  const dispatch = useAppDispatch();
+  const openReview = useOpenWorkspaceReview(workspaceId);
   const [selectedDiffFile, setSelectedDiffFile] = useState<string | null>(null);
   const panelOpen = useAppSelector((state) => state.appSettings.rightPanelOpen);
 
@@ -192,7 +192,7 @@ export function DiffSection({
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      <Button type="button" onClick={() => dispatch(openReviewTab())}
+      <Button type="button" onClick={openReview}
         onPointerEnter={preloadWorkspaceReview} onFocus={preloadWorkspaceReview}
         className="button-neutral border-0 bg-primary-200/60 dark:bg-primary/6 hover:bg-primary-200/80 dark:hover:bg-primary/8! mb-2 flex shrink-0 items-center justify-center gap-2 rounded-xl px-3 py-1.5 text-s text-primary-900 dark:text-primary-100">
         <Review className="size-4" />Review mode

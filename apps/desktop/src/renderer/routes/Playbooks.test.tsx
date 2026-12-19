@@ -7,6 +7,9 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CHANNELS } from "@mains/contracts/channels";
 import type { Playbook, PlaybookChange, PlaybookDraft, PlaybookRun, SavePlaybook, StartPlaybook } from "@mains/contracts/playbooks";
+import { SplitWorkspace } from "@/components/layout/split/split-workspace";
+import { useSplitLayout } from "@/components/layout/split/use-split-layout";
+import { useAppSelector } from "@/lib/redux/hooks";
 import { MainContent } from "@/components/layout/main/main-content";
 import { Toaster, toastStore } from "@/components/ui";
 import { usePlaybookEvents } from "@/features/playbooks/hooks/use-playbook-events";
@@ -16,7 +19,7 @@ import { newPlaybook, playbookTemplates } from "@/features/playbooks/lib/templat
 import { MainHeaderProvider } from "@/hooks/use-main-header";
 import { baseApi } from "@/lib/redux/api/baseApi";
 import playbooksReducer from "@/lib/redux/slices/playbooksSlice";
-import previewReducer from "@/lib/redux/slices/previewSlice";
+import previewReducer, { EMPTY_PREVIEW_GROUP } from "@/lib/redux/slices/previewSlice";
 import workspaceReducer from "@/lib/redux/slices/workspaceSlice";
 import { WORKSPACE_BASE_PATH } from "@/lib/route-utils";
 import { getTransport, resetTransport, setTransport, type Transport } from "@/lib/transport";
@@ -108,6 +111,7 @@ afterEach(() => {
   else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
   store.dispatch(baseApi.util.resetApiState());
   resetTransport();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -155,8 +159,8 @@ function pick(field: HTMLElement, name: string | RegExp) {
   fireEvent.click(field);
   fireEvent.click(screen.getByRole("option", { name }));
 }
-const tab = (name: string) => screen.getByRole("tab", { name });
-const tabNames = () => screen.queryAllByRole("tab").map(item => item.getAttribute("aria-label"));
+const sessionTitles = () => store.getState().playbooks.byOwner['["local","local"]']?.tabs.map(tab => tab.title) ?? [];
+const showLibrary = () => fireEvent.click(menuItem("All playbooks"));
 async function expectPlaybookName(title: string) {
   await waitFor(() => expect((screen.getByLabelText("Playbook name") as HTMLInputElement).value).toBe(title));
 }
@@ -183,7 +187,7 @@ it("uses one preview directory for the grid and keeps the search and chosen layo
   expect(saved.queryByText("Untitled playbook")).toBeNull();
   expect(button("List view").getAttribute("aria-pressed")).toBe("true");
   await choosePlaybook(book.title);
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   expect(button("List view").getAttribute("aria-pressed")).toBe("true");
 });
@@ -195,17 +199,16 @@ it("renames a saved playbook without losing canvas data, its open tab or earlier
   open(PLAYBOOKS_PATH + "/" + book.id);
   await expectPlaybookName("Brief");
   enter("Playbook name", "First edit");
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   fireEvent.click(await screen.findByRole("button", { name: "Actions for First edit" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
   enter("Playbook name", "  ");
   expect(button("Rename").hasAttribute("disabled")).toBe(true);
   enter("Playbook name", " Daily brief ");
   fireEvent.click(button("Rename"));
-  await screen.findByRole("tab", { name: "Daily brief" });
+  await screen.findByRole("button", { name: "Actions for Daily brief" });
   expect(book).toMatchObject({ title: "Daily brief", steps: draft.steps, lockedIds: ids, groups: [{ itemIds: ids }] });
-  expect(tab("Playbooks").getAttribute("aria-selected")).toBe("true");
-  fireEvent.click(tab("Daily brief"));
+  await choosePlaybook("Daily brief");
   await expectPlaybookName("Daily brief");
   fireEvent.click(button("Undo"));
   await expectPlaybookName("First edit");
@@ -241,7 +244,7 @@ it("protects active runs, confirms deletion and closes only the deleted backgrou
   });
   open(PLAYBOOKS_PATH + "/old");
   await expectPlaybookName("Old");
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   fireEvent.click(await screen.findByRole("button", { name: "Actions for Live" }));
   expect(screen.getByRole("menuitem", { name: "Delete" }).hasAttribute("disabled")).toBe(true);
   fireEvent.keyDown(document, { key: "Escape" });
@@ -253,59 +256,51 @@ it("protects active runs, confirms deletion and closes only the deleted backgrou
   fireEvent.click(confirm().getByRole("button", { name: /Cancel/ }));
   expect(invoke).not.toHaveBeenCalledWith(channels.delete, expect.anything());
   fireEvent.click(confirm().getByRole("button", { name: "Delete" }));
-  await waitFor(() => expect(tabNames()).toEqual([]));
+  await waitFor(() => expect(sessionTitles()).toEqual([]));
   expect(invoke).toHaveBeenCalledWith(channels.delete, [{ id: "old", revision: 4 }]);
   expect(screen.queryByText("Old")).toBeNull();
   expect(screen.getByText("Live")).toBeTruthy();
 });
 
-it("opens the library with + and switches between independent canvases without creating extra copies", async () => {
+it("switches between independent canvases via the library without creating extra copies", async () => {
   book = createBook(newPlaybook(playbookTemplates()[0]));
   otherBooks = [{ ...createBook(newPlaybook(playbookTemplates()[1])), id: "report" }];
   open(PLAYBOOKS_PATH + "/" + book.id);
   fireEvent.click(await screen.findByRole("group", { name: /^Mate ·/ }));
-  const strip = screen.getByRole("tablist", { name: "Playbook tabs" });
-  expect(strip.closest("[data-shell-header]")).toBeTruthy();
-  expect(button("New playbook tab").closest("[data-tab-create]")).toBeTruthy();
+  expect(screen.queryByRole("tablist")).toBeNull();
+  expect(screen.queryByRole("button", { name: "New playbook tab" })).toBeNull();
   enter("Instructions", "Gather local headlines");
   fireEvent.click(button("Expand Mate step"));
   fireEvent.click(button("Test step"));
   enter("Sample input", "Preview for the design team");
   fireEvent.click(button("Close step settings"));
   enter("Playbook name", "Local brief");
-  expect(tab("Local brief").getAttribute("aria-selected")).toBe("true");
+  expect(button("Close Local brief")).toBeTruthy();
   fireEvent.click(button("Playbook actions"));
   fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Show grid" }));
   fireEvent.click(button("Pan"));
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
-  expect(tabNames()).toEqual(["Local brief", "Playbooks"]);
-  expect(tab("Playbooks").getAttribute("aria-selected")).toBe("true");
-  expect(tab("Playbooks").querySelector("svg")?.getAttribute("fill")).toBe("currentColor");
-  expect(tab("Local brief").querySelector("svg")?.getAttribute("fill")).toBe("none");
-  expect(document.activeElement).toBe(tab("Playbooks"));
-  expect(save).toHaveBeenCalledTimes(1);
-  expect(book.steps[1]).toMatchObject({ instructions: "Gather local headlines" });
+  expect(screen.queryByRole("tablist")).toBeNull();
   await choosePlaybook("Weekly report");
-  expect(tabNames()).toEqual(["Local brief", "Weekly report"]);
-  expect(tab("Weekly report").getAttribute("aria-selected")).toBe("true");
+  expect(sessionTitles()).toEqual(["Local brief", "Weekly report"]);
+  expect(button("Close Weekly report")).toBeTruthy();
   expect(screen.queryByDisplayValue("Gather local headlines")).toBeNull();
   expect(screen.queryByLabelText("Sample input")).toBeNull();
   expect(button("Pan").getAttribute("aria-pressed")).toBe("false");
   expect(document.querySelector(".react-flow__background")).toBeTruthy();
-  fireEvent.click(tab("Local brief"));
+  showLibrary();
+  await choosePlaybook("Local brief");
   await screen.findByDisplayValue("Gather local headlines");
-  expect(tab("Local brief").querySelector("svg")?.getAttribute("fill")).toBe("currentColor");
-  expect(tab("Weekly report").querySelector("svg")?.getAttribute("fill")).toBe("none");
   expect(button("Pan").getAttribute("aria-pressed")).toBe("true");
   expect(document.querySelector(".react-flow__background")).toBeNull();
   fireEvent.click(button("Select"));
   fireEvent.click(button("Expand Mate step"));
   expect(screen.getByDisplayValue("Preview for the design team")).toBeTruthy();
   fireEvent.click(button("Close step settings"));
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await choosePlaybook("Weekly report");
-  expect(tabNames()).toEqual(["Local brief", "Weekly report"]);
+  expect(sessionTitles()).toEqual(["Local brief", "Weekly report"]);
   expect(invoke).not.toHaveBeenCalledWith(channels.create, expect.anything());
   expect(invoke).not.toHaveBeenCalledWith(channels.runNow, expect.anything());
 });
@@ -313,29 +308,25 @@ it("opens the library with + and switches between independent canvases without c
 it("keeps the existing canvas when picking a template and closes tabs without removing playbooks", async () => {
   book = createBook({ ...newPlaybook(), title: "First" });
   open(PLAYBOOKS_PATH + "/" + book.id);
-  fireEvent.click(await screen.findByRole("button", { name: "New playbook tab" }));
+  await screen.findByLabelText("Playbook name");
+  showLibrary();
   const templates = within(await screen.findByRole("region", { name: "Playbook templates" }));
   fireEvent.click(templates.getByRole("button", { name: "Meeting recap" }));
   await expectPlaybookName("Meeting recap");
-  expect(tabNames()).toEqual(["First", "Meeting recap"]);
+  expect(sessionTitles()).toEqual(["First", "Meeting recap"]);
   fireEvent.click(menuItem("Duplicate"));
   await screen.findByDisplayValue("Meeting recap (copy)");
-  expect(tabNames()).toEqual(["First", "Meeting recap", "Meeting recap (copy)"]);
-  fireEvent.keyDown(tab("Meeting recap (copy)"), { key: "ArrowLeft" });
-  await expectPlaybookName("Meeting recap");
-  expect(document.activeElement).toBe(tab("Meeting recap"));
-  fireEvent.click(button("New playbook tab"));
-  fireEvent.click(await screen.findByRole("button", { name: "Close Playbooks tab" }));
-  await expectPlaybookName("Meeting recap");
-  fireEvent.click(button("Close Meeting recap tab"));
-  await screen.findByDisplayValue("Meeting recap (copy)");
-  expect(tabNames()).toEqual(["First", "Meeting recap (copy)"]);
-  fireEvent.click(button("Close First tab"));
-  expect(tabNames()).toEqual(["Meeting recap (copy)"]);
-  expect(screen.getByDisplayValue("Meeting recap (copy)")).toBeTruthy();
-  fireEvent.click(button("Close Meeting recap (copy) tab"));
+  expect(sessionTitles()).toEqual(["First", "Meeting recap", "Meeting recap (copy)"]);
+  fireEvent.click(button("Close Meeting recap (copy)"));
+  await screen.findByText("Your playbooks");
+  expect(sessionTitles()).toEqual(["First", "Meeting recap"]);
+  await choosePlaybook("Meeting recap");
+  fireEvent.click(button("Close Meeting recap"));
+  await screen.findByText("Your playbooks");
+  await choosePlaybook("First");
+  fireEvent.click(button("Close First"));
   const saved = within(await screen.findByRole("region", { name: "Saved playbooks" }));
-  expect(tabNames()).toEqual([]);
+  expect(sessionTitles()).toEqual([]);
   expect(await saved.findAllByRole("listitem")).toHaveLength(3);
   expect(invoke).not.toHaveBeenCalledWith(channels.delete, expect.anything());
 });
@@ -344,44 +335,127 @@ it("blocks switching, closing and opening the picker when saving fails", async (
   book = createBook({ title: "One", steps: [] });
   otherBooks = [{ ...createBook({ title: "Two", steps: [] }), id: "two" }];
   open(PLAYBOOKS_PATH + "/" + book.id);
-  fireEvent.click(await screen.findByRole("button", { name: "New playbook tab" }));
+  await screen.findByLabelText("Playbook name");
+  showLibrary();
   await choosePlaybook("Two");
   enter("Playbook name", "Changed");
-  for (const action of [tab("One"), button("Close Changed tab"), button("New playbook tab")]) {
+  for (const action of [() => button("Close Changed"), () => menuItem("All playbooks"), () => menuItem("New playbook")]) {
     const error = "Save conflict " + save.mock.calls.length;
     save.mockResolvedValueOnce({ success: false, error });
-    fireEvent.click(action);
+    fireEvent.click(action());
     await screen.findByText(error);
-    expect(tabNames()).toEqual(["One", "Changed"]);
+    expect(sessionTitles()).toEqual(["One", "Changed"]);
     expect(screen.getByDisplayValue("Changed")).toBeTruthy();
   }
   fireEvent.click(button("Discard local changes"));
-  expect(tabNames()).toEqual(["One", "Two"]);
-  fireEvent.click(button("Close Two tab"));
-  await screen.findByDisplayValue("One");
-  expect(tabNames()).toEqual(["One"]);
+  expect(sessionTitles()).toEqual(["One", "Two"]);
+  fireEvent.click(button("Close Two"));
+  await screen.findByText("Your playbooks");
+  expect(sessionTitles()).toEqual(["One"]);
 });
 
-it("does not reopen a background tab closed while the current tab was saving", async () => {
+function SplitBooks() {
+  const ownerKey = "playbooks";
+  const group = useAppSelector(state => state.preview.byOwner[ownerKey] ?? EMPTY_PREVIEW_GROUP);
+  const split = useSplitLayout(true, {
+    ownerKey, group, activeTab: null, isOpen: false, canOpen: true, canExpand: false, isExpanded: false,
+    workspaceScoped: false, reveal: vi.fn(), toggleExpanded: vi.fn(), hide: vi.fn(), select: vi.fn(),
+  });
+  return <>
+    <button onClick={() => split.open?.({ kind: "playbook", id: "second", title: "Second" })}>Open second</button>
+    <SplitWorkspace controller={split} mainTitle="First" left="0" right="0" sidebarCollapsed={false} previewPanel={null}>
+      <MainContent><Routes>
+        <Route path="/playbooks/:playbookId?" element={<PlaybooksPage />} />
+      </Routes></MainContent>
+    </SplitWorkspace>
+  </>;
+}
+
+async function openPair() {
   book = createBook({ title: "First", steps: [] });
   otherBooks = [{ ...createBook({ title: "Second", steps: [] }), id: "second" }];
-  open(PLAYBOOKS_PATH + "/" + book.id);
-  fireEvent.click(await screen.findByRole("button", { name: "New playbook tab" }));
-  await choosePlaybook("Second");
+  const bounds = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("split-stage") ? new DOMRect(0, 0, 1200, 750) : bounds.call(this);
+  });
+  render(<Provider store={store}><MemoryRouter initialEntries={["/playbooks/weekly"]}>
+    <MainHeaderProvider><SplitBooks /></MainHeaderProvider>
+  </MemoryRouter></Provider>);
+  await screen.findByDisplayValue("First");
+  fireEvent.click(button("Open second"));
+  await screen.findByDisplayValue("Second");
+}
+
+it("keeps the second editor's changes and undo stack when closing the first, then returns to the library", async () => {
+  await openPair();
+  fireEvent.click(button("Open second"));
+  expect(screen.getAllByRole("region", { name: "Playbook canvas" })).toHaveLength(2);
+  expect(screen.getAllByLabelText("Minimize pane")).toHaveLength(2);
+  for (const title of ["First", "Second"]) {
+    const pane = screen.getByDisplayValue(title).closest<HTMLElement>("[data-split-pane]")!;
+    const controls = within(pane).getByRole("group", { name: "Run controls" });
+    expect(controls.closest("[data-shell-header]")).toBeNull();
+    expect(within(controls).getByRole("button", { name: "Run" })).toBeTruthy();
+    expect(within(controls).getByRole("button", { name: "Close " + title })).toBeTruthy();
+  }
+  fireEvent.change(screen.getByDisplayValue("Second"), { target: { value: "Revised" } });
+  expect(button("Close Revised")).toBeTruthy();
+  fireEvent.click(button("Close First"));
+  await waitFor(() => expect(screen.queryByDisplayValue("First")).toBeNull());
+  await expectPlaybookName("Revised");
+  expect(otherBooks[0].title).toBe("Revised");
+  fireEvent.click(button("Undo"));
+  await expectPlaybookName("Second");
+  fireEvent.click(button("Close Second"));
+  await screen.findByText("Your playbooks");
+  expect(screen.queryByRole("button", { name: /^Close / })).toBeNull();
+  expect(invoke).not.toHaveBeenCalledWith(channels.delete, expect.anything());
+});
+
+it("sends canvas keyboard shortcuts only to the focused playbook", async () => {
+  await openPair();
+  fireEvent.change(screen.getByDisplayValue("First"), { target: { value: "Left" } });
+  fireEvent.change(screen.getByDisplayValue("Second"), { target: { value: "Right" } });
+  const [first, second] = screen.getAllByRole("region", { name: "Playbook canvas" });
+  fireEvent.pointerDown(first);
+  fireEvent.keyDown(document.body, { metaKey: true, key: "z" });
+  expect(screen.getByDisplayValue("First")).toBeTruthy();
+  expect(screen.getByDisplayValue("Right")).toBeTruthy();
+  fireEvent.pointerDown(second);
+  fireEvent.keyDown(document.body, { metaKey: true, key: "z" });
+  expect(screen.getByDisplayValue("Second")).toBeTruthy();
+});
+
+it("keeps both editors open if the companion cannot save before promotion", async () => {
+  await openPair();
+  save.mockResolvedValueOnce({ success: false, error: "Could not save second" });
+  fireEvent.change(screen.getByDisplayValue("Second"), { target: { value: "Revised" } });
+  fireEvent.click(button("Close First"));
+  await screen.findByText("Could not save second");
+  expect(screen.getByDisplayValue("First")).toBeTruthy();
+  expect(screen.getByDisplayValue("Revised")).toBeTruthy();
+  fireEvent.click(button("Close Revised"));
+  await waitFor(() => expect(screen.queryByDisplayValue("Revised")).toBeNull());
+  await expectPlaybookName("First");
+});
+
+it("does not reopen a companion closed while the current editor was saving", async () => {
+  await openPair();
   let release!: () => void;
   save.mockImplementationOnce(input => new Promise(resolve => {
     release = () => {
-      otherBooks[0] = { ...otherBooks[0], ...input, revision: input.revision + 1 };
-      resolve(ok(otherBooks[0]));
+      book = { ...book, ...input, revision: input.revision + 1 };
+      resolve(ok(book));
     };
   }));
-  enter("Playbook name", "Revised");
-  fireEvent.click(tab("First"));
+  fireEvent.change(screen.getByDisplayValue("First"), { target: { value: "Revised" } });
+  fireEvent.click(button("Close Revised"));
   await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
-  fireEvent.click(button("Close First tab"));
+  fireEvent.click(button("Close Second"));
+  await waitFor(() => expect(screen.queryByDisplayValue("Second")).toBeNull());
   await act(async () => release());
-  expect(tabNames()).toEqual(["Revised"]);
-  expect(screen.getByDisplayValue("Revised")).toBeTruthy();
+  await screen.findByText("Your playbooks");
+  expect(sessionTitles()).toEqual([]);
 });
 
 it("restores a history link in its own tab across route remounts without opening two editors", async () => {
@@ -393,20 +467,21 @@ it("restores a history link in its own tab across route remounts without opening
   otherBooks = [{ ...createBook(newPlaybook()), id: "another", title: "Another" }];
   const first = open(PLAYBOOKS_PATH + "/" + book.id + "?history=review");
   await screen.findByRole("region", { name: "Run history" });
-  expect(tab("Current name").getAttribute("aria-selected")).toBe("true");
-  fireEvent.click(button("New playbook tab"));
+  expect(button("Close Current name")).toBeTruthy();
+  showLibrary();
   await choosePlaybook("Another");
   first.unmount();
-  open();
-  fireEvent.click(await screen.findByRole("tab", { name: "Current name" }));
+  open(PLAYBOOKS_PATH + "/" + book.id + "?history=review");
   await screen.findByRole("region", { name: "Run history" });
   expect(screen.getByRole("heading", { name: draft.title })).toBeTruthy();
-  expect(tabNames()).toEqual(["Current name", "Another"]);
+  expect(sessionTitles()).toEqual(["Current name", "Another"]);
   fireEvent.click(button("Edit playbook"));
   await screen.findByDisplayValue("Current name");
-  fireEvent.click(tab("Another"));
+  showLibrary();
+  await choosePlaybook("Another");
   await screen.findByDisplayValue("Another");
-  fireEvent.click(tab("Current name"));
+  showLibrary();
+  await choosePlaybook("Current name");
   await screen.findByDisplayValue("Current name");
   expect(screen.queryByRole("region", { name: "Run history" })).toBeNull();
   expect(screen.getAllByRole("region", { name: "Playbook canvas" })).toHaveLength(1);
@@ -569,13 +644,13 @@ it("uses left inputs and right outputs and only writes after an edit", async () 
   expect(handles(entry)).toEqual([["source", "right"]]);
   expect(handles(mate)).toEqual([["target", "left"], ["source", "right"]]);
   expect(handles(output)).toEqual([["target", "left"]]);
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   expect(save).not.toHaveBeenCalled();
-  fireEvent.click(tab(draft.title));
+  await choosePlaybook(draft.title);
   fireEvent.click(await screen.findByRole("group", { name: /^Mate ·/ }));
   fireEvent.click(button("Add Approval"));
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   expect(book.steps.map(item => [item.x, item.y])).toEqual([
     [0, 0], [columnSpacing, 0], [3 * columnSpacing, 0], [2 * columnSpacing, 0],
@@ -625,7 +700,7 @@ it("preserves a hand-placed path until Arrange steps is requested", async () => 
   const arrange = await screen.findByRole("button", { name: "Arrange steps" });
   expect(save).not.toHaveBeenCalled();
   fireEvent.click(arrange);
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   expect(book.steps).toEqual(draft.steps);
 });
@@ -650,7 +725,7 @@ it("arranges a group and its artwork in one undoable edit without republishing t
   fireEvent.click(button("Undo"));
   expect(button("Undo").hasAttribute("disabled")).toBe(true);
   fireEvent.click(button("Redo"));
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   const dx = book.steps[0].x - steps[0].x;
   const dy = book.steps[0].y - steps[0].y;
@@ -675,11 +750,11 @@ it("keeps a schedule published while moving and arranging cards, including after
   fireEvent.click(mate);
   fireEvent.keyDown(mate, { key: "ArrowRight" });
   expectPublished();
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   expect(book.steps[1].x).toBeGreaterThan(draft.steps[1].x);
   expect(book.revision).toBeGreaterThan(book.scheduledRevision!);
-  fireEvent.click(tab(draft.title));
+  await choosePlaybook(draft.title);
   fireEvent.click(await screen.findByRole("button", { name: "Arrange steps" }));
   expectPublished();
   await waitFor(() => expect(book.steps).toEqual(draft.steps), { timeout: 2000 });
@@ -715,7 +790,7 @@ it("undoes an entire Parallel insertion, redoes it and clears redo on a new edit
   expect(button("Redo").hasAttribute("disabled")).toBe(true);
   fireEvent.keyDown(canvas, { ctrlKey: true, shiftKey: true, key: "z" });
   expect(nodes()).toHaveLength(1);
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   expect(book.steps.map(step => step.kind)).toEqual(["mate"]);
 });
@@ -732,20 +807,20 @@ it("groups typing, respects native text undo and keeps edit history per open tab
   expect(fireEvent.keyDown(input, { key: "z", metaKey: true })).toBe(true);
   expect(input.value).toBe("New instructions");
   fireEvent.blur(input);
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await choosePlaybook(other.title);
   expect(editHistory()).toBeNull();
   fireEvent.click(button("Add Approval"));
-  fireEvent.click(tab(book.title));
-  await expectPlaybookName(book.title);
-  fireEvent.keyDown(tab(book.title), { key: "z", ctrlKey: true });
+  showLibrary();
+  await choosePlaybook(book.title);
+  fireEvent.keyDown(button("Playbook actions"), { key: "z", ctrlKey: true });
   expect((screen.getByLabelText("Instructions") as HTMLTextAreaElement).value).toBe(original);
   expect(button("Undo").hasAttribute("disabled")).toBe(true);
-  fireEvent.click(tab(other.title));
-  await expectPlaybookName(other.title);
+  showLibrary();
+  await choosePlaybook(other.title);
   expect(button("Redo").hasAttribute("disabled")).toBe(true);
-  fireEvent.click(tab(book.title));
-  await expectPlaybookName(book.title);
+  showLibrary();
+  await choosePlaybook(book.title);
   fireEvent.click(button("Redo"));
   expect((screen.getByLabelText("Instructions") as HTMLTextAreaElement).value).toBe("New instructions");
 });
@@ -823,7 +898,7 @@ it("targets the right-clicked card and pastes the copied contents at the pointer
   expect(screen.getAllByLabelText("Instructions")).toHaveLength(1);
   fireEvent.click(button("Undo"));
   expect(screen.getAllByLabelText("Instructions")).toHaveLength(2);
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   expect(book.steps[1]).toEqual({ ...original[1], instructions: "A different task" });
   expect(book.steps[3]).toEqual({ ...original[1], id: copied.dataset.id, links: [],
@@ -900,7 +975,7 @@ it("groups mixed items, renames the frame and selects its members together witho
   expect(canvas.querySelector(".react-flow__node-frame")).toBeNull();
   fireEvent.click(button("Undo"));
   expect(button("Select group Morning review")).toBeTruthy();
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   expect(book.groups).toEqual([{ id: expect.any(String), name: "Morning review", itemIds: [source.steps[0].id, "note"] }]);
   expect(book.steps).toEqual(source.steps);
@@ -935,7 +1010,7 @@ it("changes only the selected group's color, supports undo and saves it across c
   fireEvent.keyDown(document.body, { key: "Escape" });
   expect(color()).toBe("purple");
   expect(frame()?.getAttribute("data-active")).toBe("false");
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   expect(book.groups).toEqual([{ ...group, color: "purple" }]);
   expect(book.steps).toEqual(source.steps);
@@ -990,7 +1065,7 @@ it("locks a selection in one undoable edit and keeps the lock when reopening the
   expect(button("Undo").hasAttribute("disabled")).toBe(true);
   expect(button("Lock selection")).toBeTruthy();
   fireEvent.click(button("Redo"));
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   expect(book.lockedIds).toEqual(draft.steps.slice(0, 2).map(step => step.id));
   expect(book.steps).toEqual(draft.steps);
@@ -1005,7 +1080,7 @@ it("locks a selection in one undoable edit and keeps the lock when reopening the
   expect(screen.getByRole("menuitem", { name: "Remove" }).hasAttribute("disabled")).toBe(true);
   fireEvent.click(screen.getByRole("menuitem", { name: "Unlock" }));
   expect(lockedEntry.classList.contains("draggable")).toBe(true);
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   expect(book.lockedIds).toEqual([draft.steps[1].id]);
 });
@@ -1035,7 +1110,7 @@ it("locks the entire group, skips it in mixed deletions and unlocks it from the 
   fireEvent.click(button("Unlock selection"));
   expect(button("Ungroup selection")).toBeTruthy();
   expect(note.classList.contains("draggable")).toBe(true);
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   expect(book.lockedIds).toEqual([]);
   expect(book.groups).toEqual([group]);
@@ -1067,7 +1142,7 @@ it("aligns and distributes the selection from both menus as separate layout edit
   expect(button("Undo").hasAttribute("disabled")).toBe(true);
   fireEvent.click(button("Redo"));
   fireEvent.click(button("Redo"));
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   expect(book.steps).toEqual(steps.map((step, i) => ({ ...step, x: i * 435, y: 55 })));
 });
@@ -1099,7 +1174,7 @@ it("moves a mixed box selection as a single edit and leaves the other cards alon
   fireEvent.click(button("Undo"));
   expect(button("Undo").hasAttribute("disabled")).toBe(true);
   fireEvent.click(button("Redo"));
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   const dx = book.steps[0].x - original.steps[0].x;
   expect(dx).toBeGreaterThan(0);
@@ -1153,16 +1228,16 @@ it("shares a canvas copy across tabs and keeps Duplicate independent of the clip
   fireEvent.click(output);
   fireEvent.keyDown(output, { key: "d", ctrlKey: true });
   expect(screen.getAllByRole("group", { name: /^Output ·/ })).toHaveLength(2);
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await choosePlaybook(other.title);
-  fireEvent.keyDown(tab(other.title), { key: "v", ctrlKey: true });
+  fireEvent.keyDown(button("Playbook actions"), { key: "v", ctrlKey: true });
   expect(screen.getAllByLabelText("Instructions")).toHaveLength(1);
   fireEvent.keyDown(document.body, { key: "d", metaKey: true });
   expect(screen.getAllByLabelText("Instructions")).toHaveLength(2);
   fireEvent.keyDown(document.body, { key: "Backspace" });
   expect(screen.getAllByLabelText("Instructions")).toHaveLength(1);
-  fireEvent.click(tab(book.title));
-  await expectPlaybookName(book.title);
+  showLibrary();
+  await choosePlaybook(book.title);
   expect(otherBooks[0].steps).toHaveLength(1);
   expect(otherBooks[0].steps[0]).toMatchObject({ kind: "mate", links: [] });
 });
@@ -1211,10 +1286,10 @@ it("undoes note formatting, typing and placement as separate edits without savin
   expect(screen.getByText("Type anything")).toBeTruthy();
   fireEvent.click(button("Undo"));
   expect(canvas.querySelector(".playbook-annotation")).toBeNull();
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   expect(save).not.toHaveBeenCalled();
-  fireEvent.click(tab(book.title));
+  await choosePlaybook(book.title);
   fireEvent.click(await screen.findByRole("button", { name: "Redo" }));
   fireEvent.click(button("Redo"));
   expect(screen.getByText("Review")).toBeTruthy();
@@ -1241,7 +1316,7 @@ it("adds blank cards without selecting or linking them and lets users connect th
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   fireEvent.keyDown(document.body, { key: "Escape" });
   fireEvent.click(button("Add Output"));
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   const [approval, output, first, second, prompt, mate, extra] = book.steps;
   expect(approval).toMatchObject({ kind: "approval", question: "", links: link(null) });
@@ -1280,7 +1355,7 @@ it("clears the insertion point on a blank canvas click and preserves the origina
   expect(canvas.querySelector(".react-flow__node.selected")).toBeNull();
   addFromMenu(/^Prompt/);
   fireEvent.click(button("Add Mate"));
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   expect(book.steps.slice(0, 3)).toEqual(original.steps);
   expect(book.steps.slice(3)).toMatchObject([
@@ -1384,7 +1459,7 @@ it("shows one missing Mate toast for a template and clears it when leaving the e
     expect(alert.textContent).toBe("Choose a Mate for each task");
     expect(document.querySelector(".playbook-notice")).toBeNull();
   }
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   expect(screen.queryByRole("alert")).toBeNull();
 });
@@ -1487,7 +1562,7 @@ it("restores a saved Document and its link, then releases undo files when the ta
   await waitFor(() => expect(book.steps.at(-1)).toEqual(doc));
   expect(invoke).not.toHaveBeenCalledWith(channels.uploadFile, expect.anything());
   fireEvent.click(button("Redo"));
-  fireEvent.click(button("Close " + book.title + " tab"));
+  fireEvent.click(button("Close " + book.title));
   await screen.findByText("Your playbooks");
   expect(invoke).toHaveBeenCalledWith(channels.releaseUndoFiles, [{ id: book.id, revision: book.revision }]);
   await choosePlaybook(book.title);
@@ -1517,14 +1592,14 @@ it("places, formats and persists canvas notes without changing the published ste
   fireEvent.click(screen.getByRole("menuitemradio", { name: /blue/i }));
   expect(canvas.querySelectorAll(".react-flow__node-annotation [data-handlepos]")).toHaveLength(0);
   expect(screen.queryByRole("button", { name: "Update schedule" })).toBeNull();
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   expect(book.steps).toEqual(draft.steps);
   expect(book.annotations).toMatchObject([
     { kind: "text", text: "Morning review", bold: true },
     { kind: "sticky", text: "Review the sources", color: "blue" },
   ]);
-  fireEvent.click(tab(draft.title));
+  await choosePlaybook(draft.title);
   fireEvent.doubleClick(await screen.findByText("Review the sources"));
   enter("Sticky Note", "Done");
   fireEvent.click(button("Delete Sticky Note"));
@@ -1571,7 +1646,7 @@ it("draws with independent brushes, cancels unfinished strokes and saves drawing
   expect(screen.queryByRole("toolbar", { name: "Drawing tools" })).toBeNull();
   expect(canvas.querySelectorAll(".react-flow__node-drawing [data-handlepos]")).toHaveLength(0);
   expect(screen.queryByRole("button", { name: "Update schedule" })).toBeNull();
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   expect(book.steps).toEqual(draft.steps);
   expect(book.annotations).toMatchObject([
@@ -1585,7 +1660,7 @@ it("draws with independent brushes, cancels unfinished strokes and saves drawing
   expect(start[1]).toBe(end[1]);
   expect(middle[1]).toBeGreaterThan(start[1]);
   expect((middle[0] - start[0]) / (end[0] - start[0])).toBeCloseTo(0.6, 2);
-  fireEvent.click(tab(draft.title));
+  await choosePlaybook(draft.title);
   const drawing = await screen.findByRole("group", { name: "Pen drawing" });
   fireEvent.click(drawing);
   fireEvent.click(button("Delete drawing"));
@@ -1740,7 +1815,7 @@ it("adds steps from the bottom toolbar and keeps the selection as the insertion 
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByLabelText("Next step")).toBeNull();
   expect(screen.getByRole("toolbar", { name: "Canvas view" })).toBeTruthy();
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   const [prompt, mate, output] = book.steps;
   expect(prompt).toMatchObject({ kind: "prompt", text: "Check our latest release", links: link(mate.id) });
@@ -1857,7 +1932,7 @@ it("shows project branches in Work in and saves the chosen workspace", async () 
   fireEvent.click(preview);
   expect(field.textContent).toBe("website feat/preview");
   fireEvent.click(button("Close step settings"));
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   expect(book.steps[1]).toMatchObject({ workspaceId: "preview" });
 });
@@ -1932,7 +2007,7 @@ it("shows an Entry summary, edits its calendar on expand and keeps other cards e
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByLabelText("Work in")).toBeNull();
   expect(invoke).not.toHaveBeenCalledWith(CHANNELS.workspace.list, expect.anything());
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   const first = draft.steps[0];
   if (first.kind !== "entry") throw new Error("Expected a schedule");
@@ -1974,7 +2049,7 @@ it("expands only the chosen card and keeps inline and detailed changes in the sa
   expect(within(reviewer).getByDisplayValue("Check all citations and links")).toBe(inline);
   expect(within(researcher).queryByDisplayValue("Check all citations and links")).toBeNull();
   await waitFor(() => expect(document.activeElement).toBe(opener));
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   expect(book.steps[1]).toEqual(draft.steps[1]);
   expect(book.steps[2]).toEqual({ ...draft.steps[2], instructions: "Check all citations and links" });
@@ -2036,7 +2111,7 @@ it("switches between Manual and Scheduled in the Entry without publishing the dr
   fireEvent.click(button("Close step settings"));
   expect(entry.getByText("Run manually")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Enable schedule" })).toBeNull();
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   expect(book.steps[0]).toEqual(original);
   expect(invoke).not.toHaveBeenCalledWith(channels.setSchedule, expect.anything());
@@ -2128,7 +2203,7 @@ it.each(["Manual", "Scheduled"])("confirms replacing a live webhook with %s and 
   fireEvent.click(button("Close step settings"));
   expect(!!screen.queryByRole("button", { name: "Update schedule" })).toBe(mode === "Scheduled");
   expect(button("Pause triggers")).toBeTruthy();
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   expect(book.steps[0]).toMatchObject({ id, links, x, y, timing: mode === "Scheduled" ? { frequency: "daily" } : null });
   expect(book.steps[0]).not.toHaveProperty("webhook");
@@ -2186,7 +2261,7 @@ it("removes an expanded step and reconnects the adjacent cards", async () => {
   expect(screen.queryByLabelText("Approval question")).toBeNull();
   fireEvent.click(screen.getByRole("group", { name: /^Mate ·/ }));
   expect(screen.queryByRole("dialog")).toBeNull();
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   expect(book.steps).toEqual([entry, { ...mate, links: link(output.id) }, output]);
 });
@@ -2218,7 +2293,7 @@ it("switches between select and pan without intercepting text edits", async () =
   expect(save).not.toHaveBeenCalled();
 });
 
-it("keeps the title and run controls on the canvas and shows tabs without a back button", async () => {
+it("keeps the title in the header and the run and close controls inside the playbook", async () => {
   const draft = newPlaybook(playbookTemplates()[0]);
   const latest = { id: "last", playbookId: "weekly", revision: 1, source: "manual" as const,
     status: "completed" as const, startedAt: 1, finishedAt: 2 };
@@ -2226,29 +2301,29 @@ it("keeps the title and run controls on the canvas and shows tabs without a back
   run = { ...latest, pageId: null, attempts: [], snapshot: { ...draft, revision: 1 } };
   open(PLAYBOOKS_PATH + "/" + book.id);
   const name = await screen.findByLabelText("Playbook name");
-  const canvas = screen.getByRole("region", { name: "Playbook canvas" });
-  expect(canvas.contains(name)).toBe(true);
-  expect(canvas.contains(button("Playbook actions"))).toBe(true);
-  const controls = within(canvas).getByRole("group", { name: "Run controls" });
-  for (const action of ["Enable schedule", "History", "Run"]) {
+  const header = name.closest<HTMLElement>("[data-shell-header]")!;
+  expect(header.contains(button("Playbook actions"))).toBe(true);
+  const controls = screen.getByRole("group", { name: "Run controls" });
+  expect(controls.closest("[data-main-content-surface]")).toBeTruthy();
+  expect(header.contains(controls)).toBe(false);
+  for (const action of ["Enable schedule", "History", "Run", "Close " + draft.title]) {
     expect(controls.contains(button(action))).toBe(true);
   }
-  expect(button("New playbook tab").closest("[data-shell-header]")).toBeTruthy();
+  expect(screen.queryByRole("tablist")).toBeNull();
   expect(screen.queryByRole("button", { name: "All playbooks" })).toBeNull();
   expect(document.querySelector("[data-assistant-header-track]")).toBeNull();
   expect(screen.queryByText("Saved")).toBeNull();
   expect(screen.queryByText(/Last (test|run)/)).toBeNull();
   fireEvent.click(button("History"));
   await screen.findByRole("region", { name: "Run history" });
-  const snapshot = screen.getByRole("region", { name: "Playbook canvas" });
-  expect(within(snapshot).getByRole("heading", { name: draft.title })).toBeTruthy();
-  expect(within(snapshot).getByRole("group", { name: "Run controls" }).contains(button("Edit playbook"))).toBe(true);
+  expect(within(header).getByRole("heading", { name: draft.title })).toBeTruthy();
+  expect(controls.contains(button("Edit playbook"))).toBe(true);
   expect(screen.queryByRole("button", { name: "Run" })).toBeNull();
   expect(screen.queryByLabelText("Playbook name")).toBeNull();
   fireEvent.click(button("Edit playbook"));
   await expectPlaybookName(draft.title);
   expect(screen.getAllByRole("region", { name: "Playbook canvas" })).toHaveLength(1);
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   expect(screen.queryByRole("button", { name: "Back to canvas" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Playbook actions" })).toBeNull();
@@ -2333,7 +2408,7 @@ it("asks before removing a playbook and preserves it on cancel", async () => {
   fireEvent.click(menuItem("Remove"));
   fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
   await screen.findByText("Your playbooks");
-  expect(tabNames()).toEqual([]);
+  expect(sessionTitles()).toEqual([]);
   expect(invoke).toHaveBeenCalledWith(channels.delete, [{ id: "weekly", revision: 1 }]);
 });
 
@@ -2401,7 +2476,7 @@ it("serializes saves during editing and flushes the last change before leaving",
   enter("Playbook name", "First edit");
   await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
   enter("Playbook name", "Final edit");
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   expect(save).toHaveBeenCalledTimes(1);
   await act(async () => release());
   expect(await screen.findByText("Your playbooks")).toBeTruthy();
@@ -2634,7 +2709,7 @@ it("keeps a space between words typed across an autosave", async () => {
   expect((title as HTMLInputElement).value).toBe("Week ");
   enter("Playbook name", "Week one");
   fireEvent.blur(title);
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   const saved = await screen.findByRole("region", { name: "Saved playbooks" });
   expect(await within(saved).findByText("Week one")).toBeTruthy();
 });
@@ -2749,7 +2824,7 @@ it.each(["Mate", "Prompt"])("hides variable insertion in %s while preserving sav
   expect(dialog.queryByRole("button", { name: /Mate (result|sources)/ })).toBeNull();
   fireEvent.click(button("Close step settings"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  fireEvent.click(button("New playbook tab"));
+  showLibrary();
   await screen.findByText("Your playbooks");
   if (card === "Mate") expect(book.steps[2]).toMatchObject({ instructions: reference + " @" });
   else expect(book.steps[0]).toMatchObject({ text: reference + " @" });

@@ -10,7 +10,20 @@ import appSettings, { setRightPanelOpen, setSessionPanelOpen } from "@/lib/redux
 import workspace from "@/lib/redux/slices/workspaceSlice";
 import preview, { openPreviewTab } from "@/lib/redux/slices/previewSlice";
 import { DocumentViewerProvider, useDocumentViewer } from "./use-document-viewer";
+import { usePreviewPanel } from "./use-preview-panel";
 afterEach(cleanup);
+
+it.each(["/playbooks", "/playbooks/weekly?history=review"])("keeps the Playbooks browser group shared across library and editor at %s", path => {
+  const state = configureStore({ reducer: { appSettings, workspace, preview, backends: () => ({ activeBackendId: "remote" }) } });
+  const key = JSON.stringify(["remote", "playbooks-preview"]);
+  state.dispatch(openPreviewTab({ ownerKey: key, tab: { kind: "browser", id: "site", title: "Site", faviconUrl: null, isLoading: false, isCrashed: false } }));
+  const { result } = renderHook(usePreviewPanel, { wrapper: ({ children }: { children: ReactNode }) =>
+    <Provider store={state}><MemoryRouter initialEntries={[path]}>{children}</MemoryRouter></Provider> });
+  expect(result.current).toMatchObject({
+    ownerKey: key, activeTab: { id: "site" }, canOpen: true, isOpen: true, canExpand: false, workspaceScoped: false,
+  });
+});
+
 describe("document preview tabs", () => {
   it.each(["pdf", "xlsx", "docx"] as const)("opens real %s files alongside other resources in Atlas", (docType) => {
     const state = configureStore({ reducer: { appSettings, workspace, preview, backends: () => ({ activeBackendId: null }) } });

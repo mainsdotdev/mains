@@ -10,7 +10,7 @@ import {
   type PullRequestSummary,
 } from "@/lib/redux/api";
 import { Button, DropdownWrapper, Input, SegmentedTabs, toast } from "@/components/ui";
-import { Close, Layers, Search, Trash } from "@/components/ui/icons";
+import { Close, Search, SidebarFilter, Trash } from "@/components/ui/icons";
 import GitHubModal from "@/features/settings/components/connections/github/github-modal";
 import { useClickOutside } from "@/hooks/use-click-outside";
 import { useIsMobile } from "@/lib/platform";
@@ -351,7 +351,7 @@ function PullRequestsList({
                     : undefined
                 }
               >
-                <Layers className="w-3.5 h-3.5" />
+                <SidebarFilter aria-hidden className="size-3.5" />
               </Button>
               <DropdownWrapper
                 isOpen={repoFilterOpen}

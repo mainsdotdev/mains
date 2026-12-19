@@ -287,7 +287,8 @@ export default function Tooltip({
           if (!isOverlayAutoFocus(event.target)) showTooltip("focus");
         }}
         onBlur={() => overlay.release("focus")}
-        onClick={hideOnClick ? () => hideTooltip() : undefined}
+        // Nested menu buttons stop bubbling to avoid selecting the row.
+        onClickCapture={hideOnClick ? hideTooltip : undefined}
         onKeyDown={(event) => {
           if (event.key === "Escape") hideTooltip();
         }}

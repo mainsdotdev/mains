@@ -19,11 +19,11 @@ import { MODE_COMPOSER_CONTROLS } from "@mains/contracts/modes";
 export type SidebarItemType = "workspace" | "chat";
 
 export interface ModeSidebarConfig {
-  /** Noun after the new-button prefix ("Add Project", "New chat"). */
+  /** Noun after the new-button prefix. */
   title: string;
-  /** What the sidebar lists: workspaces (developer) or chats (= runs). */
+  /** Code groups chats by project. Work and Chat group them by collection. */
   itemType: SidebarItemType;
-  /** New-button verb: developer "Add", chat/work "New". */
+  /** Verb for the primary sidebar action. */
   actionPrefix: string;
   defaultRoute: string;
 }
@@ -92,9 +92,9 @@ export const MODE_CONFIGS: Record<ModeId, ModeConfigDescriptor> = {
     label: "Code",
     description: "Shape and ship your codebase",
     sidebar: {
-      title: "Project",
+      title: "chat",
       itemType: "workspace",
-      actionPrefix: "Add",
+      actionPrefix: "New",
       defaultRoute: "/code",
     },
     composerPlaceholder: {

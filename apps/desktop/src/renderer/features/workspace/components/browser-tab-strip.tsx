@@ -7,6 +7,7 @@ import { useShellHeaderChrome } from "@/hooks/use-shell-header-chrome";
 import { useHtmlAppIcon } from "@/hooks/use-html-app-icon";
 import { proxiedImageSrc } from "@/lib/proxied-image-src";
 import { useMainHeader } from "@/hooks/use-main-header";
+import { cn } from "@/lib/cn";
 import { BaseTab } from "./base-tab";
 
 export interface BrowserTabViewModel {
@@ -67,7 +68,12 @@ export function BrowserTabIcon({
   isLoading,
   isCrashed,
   isHtmlPreview,
-}: Pick<BrowserTabViewModel, "tabId" | "faviconUrl" | "isLoading" | "isCrashed" | "isHtmlPreview">) {
+  fallbackIcon = Web,
+  className,
+}: Pick<BrowserTabViewModel, "tabId" | "faviconUrl" | "isLoading" | "isCrashed" | "isHtmlPreview"> & {
+  fallbackIcon?: typeof Web;
+  className?: string;
+}) {
   const appIcon = useHtmlAppIcon(isHtmlPreview ? { tabId } : null, !isLoading);
   const src = isHtmlPreview ? appIcon : proxiedImageSrc(faviconUrl);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -80,18 +86,16 @@ export function BrowserTabIcon({
         aria-hidden="true"
         draggable={false}
         onError={() => setFailedSrc(src)}
-        className={`size-4 shrink-0 rounded-[3px] object-contain ${
-          isLoading ? "animate-pulse opacity-60" : ""
-        }`}
+        className={cn("size-4 shrink-0 rounded-[3px] object-contain", isLoading && "animate-pulse opacity-60", className)}
       />
     );
   }
 
-  const Icon = isHtmlPreview ? AppWindow : Web;
+  const Icon = isHtmlPreview ? AppWindow : fallbackIcon;
   return (
     <Icon
       aria-hidden="true"
-      className={`size-4 shrink-0 ${isCrashed ? "text-danger" : ""} ${isLoading ? "animate-pulse" : ""}`}
+      className={cn("size-4 shrink-0", isCrashed && "text-danger", isLoading && "animate-pulse", className)}
     />
   );
 }

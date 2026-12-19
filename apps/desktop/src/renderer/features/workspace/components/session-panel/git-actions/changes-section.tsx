@@ -4,7 +4,6 @@ import { Diff, FileIconComponent, Review, Undo } from "@/components/ui/icons";
 import { Alert, Button, Text, toast } from "@/components/ui";
 import { useAppDispatch } from "@/lib/redux/hooks";
 import { setSessionPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
-import { openReviewTab } from "@/lib/redux/slices/workspaceSlice";
 import { preloadWorkspaceReview } from "../../lazy-workspace-review";
 import {
   useResyncWorkspaceDiffMutation,
@@ -15,6 +14,7 @@ import {
 import { extractErrorMessage } from "@/lib/extract-error-message";
 import { DIFF_ADDED_TEXT, DIFF_REMOVED_TEXT } from "@/features/workspace/lib/severity";
 import { useOpenFileInEditor } from "@/features/workspace/hooks/use-open-file-in-editor";
+import { useOpenWorkspaceReview } from "@/features/workspace/hooks/use-open-workspace-review";
 import { useOpenDiffInEditor } from "@/features/workspace/hooks/use-open-diff-in-editor";
 import {
   parseFileDiffSegment,
@@ -50,6 +50,7 @@ export function ChangesSection({ panel }: { panel: GitActionsPanel }) {
     toggleSection,
   } = panel;
 
+  const openReview = useOpenWorkspaceReview(workspaceId);
   const openFileInEditor = useOpenFileInEditor();
   const openDiffInEditor = useOpenDiffInEditor();
 
@@ -222,7 +223,7 @@ export function ChangesSection({ panel }: { panel: GitActionsPanel }) {
               onPointerEnter={preloadWorkspaceReview}
               onFocus={preloadWorkspaceReview}
               onClick={() => {
-                dispatch(openReviewTab());
+                openReview();
                 dispatch(setSessionPanelOpen(false));
               }}
               className="button-neutral border-0 flex w-full items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-xs font-medium text-primary-900 dark:text-primary-100"

@@ -79,7 +79,7 @@ function validAction(value: unknown): value is BrowserChatAction {
       ["steer", "edit", "remove", "cancelEdit", "resume", "queueMode", "steerMode", "stop"].includes(String(action.action)) &&
       (action.id === undefined || typeof action.id === "string");
     case "mode": return action.mode === "details" || action.mode === "input" || action.mode === "icon";
-    case "pagePointerDown": return true;
+    case "pagePointerDown": return typeof action.tabId === "string" && action.tabId.length > 0;
     case "composerHeight": return typeof action.height === "number" && Number.isFinite(action.height) && action.height >= 48 && action.height <= 1024;
     case "draft": return typeof action.ownerKey === "string" && typeof action.draft === "string";
     case "openProviderSettings": return typeof action.ownerKey === "string" && action.ownerKey.length > 0;

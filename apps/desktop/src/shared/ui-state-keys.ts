@@ -8,12 +8,12 @@ export function providerSettingsKey(backendId: string | null, providerId: string
   return JSON.stringify([backendId ?? "local", providerId]);
 }
 
-/** Code preview tabs and their expansion are shared by chats in one workspace. */
+/** Legacy Code browser owner, retained for migration and workspace cleanup. */
 export function workspaceBrowserExpansionKey(backendId: string | null, workspaceId: string): string {
   return JSON.stringify([backendId ?? "local", "browser-workspace", workspaceId]);
 }
 
-/** Code preview tabs share the existing backend/workspace browser owner. */
+/** Recognize legacy browser owners during reconciliation. */
 export function workspaceIdFromPreviewOwnerKey(key: string, backendId: string): string | null {
   const parts = keyParts(key);
   return parts?.length === 3 && parts[0] === backendId && parts[1] === "browser-workspace" && typeof parts[2] === "string"

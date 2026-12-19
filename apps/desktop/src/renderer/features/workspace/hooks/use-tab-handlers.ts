@@ -33,6 +33,8 @@ interface UseTabHandlersParams {
   runs: Array<{ id: string }>;
   closeTab: (runId: string) => Promise<boolean>;
   closeOnly?: boolean;
+  splitEditor?: boolean;
+  splitReview?: boolean;
   selectTab: (runId: string) => void;
   setActiveRunId: (id: string | null) => void;
   forkRun: (sourceRunId: string, target?: ForkTarget) => Promise<string | null>;
@@ -45,6 +47,8 @@ export function useTabHandlers({
   runs,
   closeTab,
   closeOnly = false,
+  splitEditor = false,
+  splitReview = false,
   selectTab,
   setActiveRunId,
   forkRun,
@@ -74,11 +78,11 @@ export function useTabHandlers({
         const id = `note:${t.id}`;
         if (id !== closingTabId) return id;
       }
-      if (reviewTabOpen && closingTabId !== "review") return "review";
-      if (selectedFile && closingTabId !== "editor") return "editor";
+      if (!splitReview && reviewTabOpen && closingTabId !== "review") return "review";
+      if (!splitEditor && selectedFile && closingTabId !== "editor") return "editor";
       return closeOnly ? "new-run" : "editor";
     },
-    [runs, openIssueTabs, openSignalTabs, openNoteTabs, reviewTabOpen, selectedFile, closeOnly],
+    [runs, openIssueTabs, openSignalTabs, openNoteTabs, reviewTabOpen, selectedFile, closeOnly, splitEditor, splitReview],
   );
 
   const handleArchiveRun = useCallback(async (runId: string) => {
@@ -219,7 +223,7 @@ export function useTabHandlers({
   const isTabStillValid = useCallback(
     (tabId: string | null): tabId is string => {
       if (!tabId || tabId === "editor") return false;
-      if (isReviewTab(tabId)) return !!reviewTabOpen;
+      if (isReviewTab(tabId)) return !splitReview && reviewTabOpen;
       if (isNewRunTab(tabId)) return true;
       if (isIssueTab(tabId)) {
         const id = getIssueEntityId(tabId);
@@ -235,7 +239,7 @@ export function useTabHandlers({
       }
       return runs.some((r) => r.id === tabId);
     },
-    [openIssueTabs, openSignalTabs, openNoteTabs, reviewTabOpen, runs],
+    [openIssueTabs, openSignalTabs, openNoteTabs, reviewTabOpen, runs, splitReview],
   );
 
   const handleCloseEditorTab = useCallback(

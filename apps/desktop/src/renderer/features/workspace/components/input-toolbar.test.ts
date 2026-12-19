@@ -97,6 +97,33 @@ describe("floating composer controls", () => {
     expect(permission.textContent).toBe("Accept edits");
   });
 
+  it("keeps the permission menu within the chat pane as the split is resized", () => {
+    const props = { ...nativeToolbarProps(), onPlanModeToggle: vi.fn() };
+    const { container } = render(createElement("div", { "data-split-pane": "main" }, createElement(InputToolbar, props)));
+    const permission = screen.getByRole("button", { name: "Permission mode" });
+    const pane = container.firstElementChild!;
+    let paneWidth = 400;
+    let triggerLeft = 275;
+    pane.getBoundingClientRect = () => new DOMRect(100, 0, paneWidth, 700);
+    fireEvent.click(permission);
+    const menu = screen.getByRole("menu", { name: "Permission mode" });
+    menu.parentElement!.getBoundingClientRect = () => new DOMRect(triggerLeft, 600, 48, 28);
+    Object.defineProperty(menu, "offsetWidth", { value: 256 });
+    fireEvent.resize(window);
+    expect(menu.style.translate).toBe("-39px 0");
+    expect(menu.style.getPropertyValue("--permission-menu-available-width")).toBe("384px");
+
+    paneWidth = 500;
+    fireEvent.resize(window);
+    expect(menu.style.translate).toBe("0px 0");
+
+    triggerLeft = 103;
+    fireEvent.resize(window);
+    expect(menu.style.translate).toBe("5px 0");
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /Plan Mode/ }));
+    expect(props.onPlanModeToggle).toHaveBeenCalledOnce();
+  });
+
   it.each([
     ["Accept edits", "accept-edits"],
     ["Auto", "auto"],

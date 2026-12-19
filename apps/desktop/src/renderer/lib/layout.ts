@@ -1,4 +1,4 @@
-const ROUTES_WITHOUT_RIGHT_PANEL = ["/playbooks", "/settings", "/plugins", "/pulse", "/bridge", "/relay", "/tasks", "/apps"];
+const ROUTES_WITHOUT_RIGHT_PANEL = ["/settings", "/plugins", "/pulse", "/bridge", "/relay", "/tasks", "/apps"];
 
 export function isWorkspaceRoute(pathname: string): boolean {
   return pathname === "/" ||
@@ -15,6 +15,10 @@ export function isSettingsRoute(pathname: string): boolean {
 
 export function isAtlasRoute(pathname: string): boolean {
   return pathname === "/atlas" || pathname.startsWith("/atlas/");
+}
+
+export function isPlaybooksRoute(pathname: string): boolean {
+  return pathname === "/playbooks" || pathname.startsWith("/playbooks/");
 }
 
 export function isTasksRoute(pathname: string): boolean {
@@ -38,9 +42,9 @@ export function shouldHideRightPanel(pathname: string): boolean {
   );
 }
 
-/** Atlas keeps document/browser previews, but never workspace tool panels. */
+/** Libraries keep previews without displaying workspace tools. */
 export function shouldHideWorkspacePanels(pathname: string): boolean {
-  return isAtlasRoute(pathname) || isAssistantsRoute(pathname) || shouldHideRightPanel(pathname);
+  return isAtlasRoute(pathname) || isPlaybooksRoute(pathname) || isAssistantsRoute(pathname) || shouldHideRightPanel(pathname);
 }
 
 /**
@@ -99,13 +103,28 @@ export const BROWSER_PANEL_WIDTH_MAX = 1260;
 /** App previews use the browser's width range with an independent live width. */
 export const MCP_APP_PANEL_WIDTH_VAR = "--mcp-app-panel-width";
 
-/**
- * Gap left on either side of the session panel — between it and whatever panel
- * owns the right edge, and between it and the content it pushes left. Shared so
- * the panel's `right` offset and the content margin that reserves its column
- * can't drift apart. Its width is fixed (`--session-panel-width`, not resizable).
- */
+/** Inset for the session overlay and the bottom-right subagent panel. */
 export const SESSION_PANEL_GUTTER = "0.4375rem";
+
+/** A standalone chat makes room once for both panels sharing its right edge. */
+export function getChatPanelLayout(options: {
+  isMobile: boolean;
+  splitActive: boolean;
+  rightEdgeOccupied: boolean;
+  sessionPanelOpen: boolean;
+  hasSubagents: boolean;
+  subagentPanelCollapsed: boolean;
+}) {
+  const standalone = !options.splitActive && !options.rightEdgeOccupied;
+  const subagentPanelShown = standalone && options.hasSubagents;
+  const needsSpace = options.sessionPanelOpen || (subagentPanelShown && !options.subagentPanelCollapsed);
+  return {
+    subagentPanelShown,
+    contentInsetRight: standalone && !options.isMobile && needsSpace
+      ? `calc(var(--session-panel-width) + ${SESSION_PANEL_GUTTER})`
+      : undefined,
+  };
+}
 
 /**
  * Fixed height of the bottom terminal drawer. Shared between the drawer itself
@@ -120,7 +139,7 @@ export const BOTTOM_TERMINAL_CONTENT_HEIGHT = `calc(${BOTTOM_TERMINAL_HEIGHT} - 
 
 /**
  * The content column's live left/right edges, published on `:root` by
- * `AppContent` (sidebar, right-lane panel, and docked session box all fold in).
+ * `AppContent` (sidebar, right-lane panel and the shared chat panel inset).
  * Viewport-fixed overlays that should center over the *content* rather than
  * the window (the `Toaster`) consume these with a `0px` fallback, paired with
  * a `LAYOUT_PANEL_ANIM_MS` transition so they track the panel slide.

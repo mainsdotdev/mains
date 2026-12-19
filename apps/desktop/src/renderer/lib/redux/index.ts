@@ -12,16 +12,18 @@ import { baseApi } from "./api/baseApi";
 import appSettingsReducer from "./slices/appSettingsSlice";
 import workspaceReducer from "./slices/workspaceSlice";
 import backendsReducer from "./slices/backendsSlice";
+import recentItemsReducer from "./slices/recentItemsSlice";
 import runQueueReducer from "./slices/runQueueSlice";
 import assistantsReducer from "./slices/assistantsSlice";
 import atlasReducer from "./slices/atlasSlice";
 import playbooksReducer from "./slices/playbooksSlice";
 import terminalReducer from "./slices/terminalSlice";
+import { previewPersistConfig } from "./preview-persistence";
 import previewReducer from "./slices/previewSlice";
 import { workspacePersistConfig } from "./workspace-persistence";
 import { onTransportChange } from "../transport";
 import { parseAppThemeSettings } from "../app-themes";
-import { migrateActiveMode, migrateAssistantInfoPanelWidth, migrateMcpAppPinSettings } from "./app-settings-persistence";
+import { migrateActiveMode, migrateAssistantInfoPanelWidth, migrateMcpAppPinSettings, removeSidebarViewSettings } from "./app-settings-persistence";
 
 // Renderer-persisted UI state lives in these slices and nowhere else: the
 // whitelists here and in workspace-persistence.ts list what survives a restart.
@@ -51,12 +53,13 @@ const appSettingsMigrations = {
   5: (state: PersistedState) => migrateAssistantInfoPanelWidth(state, 416),
   6: migrateActiveMode,
   7: (state: PersistedState) => migrateAssistantInfoPanelWidth(state, 480),
+  8: removeSidebarViewSettings,
 };
 
 const appSettingsPersistConfig = {
   key: "appSettings",
   storage,
-  version: 7,
+  version: 8,
   migrate: createMigrate(appSettingsMigrations),
   whitelist: [
     "sidebarCollapsed",
@@ -90,8 +93,6 @@ const appSettingsPersistConfig = {
     // its own with the run's agents, but HOW it shows is the user's choice
     // and survives tab switches and restarts.
     "subagentPanelCollapsed",
-    "workspaceListGrouping",
-    "developerSidebarView",
     "activeModeByBackend",
     "workspaceListSources",
     "chatListSources",
@@ -106,6 +107,7 @@ const persistedAppSettingsReducer = persistReducer(
   appSettingsPersistConfig,
   appSettingsReducer,
 );
+const persistedPreviewReducer = persistReducer(previewPersistConfig, previewReducer);
 const persistedWorkspaceReducer = persistReducer(
   workspacePersistConfig,
   workspaceReducer,
@@ -139,6 +141,13 @@ const persistedAssistantsReducer = persistReducer({
   whitelist: ["views", "screens"],
 }, assistantsReducer);
 
+const persistedRecentItemsReducer = persistReducer({
+  key: "recentItems",
+  version: 1,
+  storage,
+  whitelist: ["byOwner"],
+}, recentItemsReducer);
+
 export const store = configureStore({
   reducer: {
     [baseApi.reducerPath]: baseApi.reducer,
@@ -151,7 +160,8 @@ export const store = configureStore({
     playbooks: playbooksReducer,
     assistants: persistedAssistantsReducer,
     terminal: terminalReducer,
-    preview: previewReducer,
+    preview: persistedPreviewReducer,
+    recentItems: persistedRecentItemsReducer,
   },
   middleware: (getDefaultMiddleware) =>
     getDefaultMiddleware({

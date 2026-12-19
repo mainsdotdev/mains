@@ -8,12 +8,10 @@ export type CanvasAddition = { ids: string[]; atPointer?: boolean };
 
 // The board always fills the surface. Only the camera accounts for floating controls.
 function insets(board: HTMLElement) {
-  const topBar = board.querySelector<HTMLElement>(".playbook-top-bar");
   const dock = board.querySelector<HTMLElement>(".playbook-dock");
   const panel = board.querySelector<HTMLElement>(".playbook-history-panel");
   const notice = board.querySelector<HTMLElement>(".playbook-notice");
   const space = { top: 20, right: 20, bottom: 20, left: 20 };
-  if (topBar) space.top = topBar.offsetTop + topBar.offsetHeight + 12;
   if (dock) space.bottom = board.clientHeight - dock.offsetTop + 14;
   if (panel) {
     if (panel.offsetLeft > 20) space.right = board.clientWidth - panel.offsetLeft + 16;

@@ -1,10 +1,12 @@
 import { useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useMatch, useNavigate } from "react-router-dom";
 import {
   useGetAccountQuery,
   useCreateCollectionMutation,
+  type Workspace,
 } from "@/lib/redux/api";
 import { toast } from "@/components/ui";
+import { useNewWorkspaceChat } from "@/features/workspace/hooks/use-new-workspace-chat";
 import { useWorkspaceIntake } from "./use-workspace-intake";
 import { useActiveSpace, useRememberMode } from "@/hooks/use-active-space";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
@@ -33,7 +35,7 @@ function getErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
-export function useSidebarActions() {
+export function useSidebarActions(workspaces: readonly Workspace[], isLoadingWorkspaces: boolean) {
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
   const { activeSpace } = useActiveSpace();
@@ -41,6 +43,10 @@ export function useSidebarActions() {
   const { data: account } = useGetAccountQuery();
   const accountId = account?.id || "default";
   const backendId = useAppSelector((state) => state.backends.activeBackendId ?? "local");
+  const routeWorkspaceId = useMatch(`${WORKSPACE_BASE_PATH}/:workspaceId`)?.params.workspaceId;
+  const activeWorkspaceId = useAppSelector((state) => state.workspace.activeWorkspaceId);
+  const lastWorkspaceId = useAppSelector((state) => state.workspace.lastWorkspaceByBackend[backendId]);
+  const newWorkspaceChat = useNewWorkspaceChat();
 
   const [createCollection] = useCreateCollectionMutation();
 
@@ -68,8 +74,18 @@ export function useSidebarActions() {
     if (dialog === dialogGeneration.current) { setAddProjectDialog(null); goToWorkspace(result.workspace.id); }
   };
 
-  /** Top-level New is standalone; a Collection row's + supplies its id. */
+  /** Code keeps its checkout. Work and Chat start standalone unless a collection was selected. */
   const handleNewChat = (collectionId?: string) => {
+    if (activeSpace?.mode === "developer") {
+      const currentId = routeWorkspaceId ?? activeWorkspaceId;
+      const target = currentId
+        ? workspaces.find((workspace) => workspace.id === currentId)
+        : workspaces.find((workspace) => workspace.id === lastWorkspaceId && !workspace.isReplica && !workspace.isArchived)
+          ?? workspaces.find((workspace) => !workspace.isReplica && !workspace.isArchived);
+      if (target) newWorkspaceChat(target);
+      else if (!isLoadingWorkspaces) handleOpenAddProjectModal();
+      return;
+    }
     if (activeSpace) rememberMode(activeSpace.mode);
     dispatch(setSelectedCollectionId(collectionId ?? null));
     navigate(WORKSPACE_BASE_PATH);

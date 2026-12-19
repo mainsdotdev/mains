@@ -12,11 +12,10 @@ import {
 } from "@/lib/redux/api";
 import { appEvents } from "@/lib/transport";
 import { normalizeWorkspaceListSources, setWorkspaceListSourceVisible } from "@/lib/redux/slices/appSettingsSlice";
-import { activateWorkspaceView, openNewRunTab } from "@/lib/redux/slices/workspaceSlice";
 import { useActiveSpace } from "@/hooks/use-active-space";
 import { useChatActions } from "@/features/workspace/hooks/use-chat-actions";
 import { useJumpToRun } from "@/features/workspace/hooks/use-jump-to-run";
-import { workspaceViewKey } from "@/features/workspace/lib/ui-context";
+import { useNewWorkspaceChat } from "@/features/workspace/hooks/use-new-workspace-chat";
 import { getProviderVariantById } from "@/lib/provider-variants";
 import { extractErrorMessage } from "@/lib/extract-error-message";
 import {
@@ -31,11 +30,11 @@ import { bridgeBackend } from "@/features/bridge/lib/backends";
 import { useRecentChats } from "./use-recent-chats";
 import { groupDeveloperChats, matchesDeveloperWorkspace } from "./developer-chat-groups";
 import { DeveloperChatSection } from "./developer-chat-section";
-import { ChatSectionNameDialog } from "./chat-section-name-dialog";
+import { ChatSectionNameDialog } from "@/features/workspace/components/chat-section-name-dialog";
 import { ChatItem, chatLabel } from "./chat-item";
 import { ProjectIcon } from "./project-icon";
 import { SIDEBAR_ACTION_ICON, SidebarGroupSection } from "./sidebar-group-section";
-import { WorkspaceGroupDropdown } from "./workspace-group-dropdown";
+import { SourceFilterButton } from "./source-filter-menu";
 import PendingWorkspaceItem from "./pending-workspace-item";
 import type { PendingWorkspaceClone } from "@/hooks/use-sidebar-actions";
 import DeleteConfirmationModal from "./delete-confirmation-modal";
@@ -60,6 +59,7 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
   const navigate = useNavigate();
   const location = useLocation();
   const jumpToRun = useJumpToRun();
+  const newChat = useNewWorkspaceChat();
   const { activeSpace } = useActiveSpace();
   const { data: projects = [], isLoading: isLoadingProjects, error: projectsError, refetch: refetchProjects } = useListProjectsQuery();
   const { data: account } = useGetAccountQuery();
@@ -130,13 +130,6 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
     }
   };
 
-  const newChat = (workspace: Workspace) => {
-    if (!activeSpace || providerId === LEGACY_COPILOT_PROVIDER_ID) return;
-    dispatch(activateWorkspaceView({ key: workspaceViewKey({ backendId, mode: "developer", workspaceId: workspace.id }),
-      workspaceId: workspace.id, backendId, providerId: activeSpace.providerId }));
-    dispatch(openNewRunTab());
-    navigate(`/code/${workspace.id}`);
-  };
   const renderChat = (run: RecentRun, inProject = false) => {
     const workspace = run.workspaceId ? workspaceMap.get(run.workspaceId) : undefined;
     const branch = workspace?.isReplica ? workspace.metadata?.lastBranch ?? null
@@ -182,7 +175,7 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
           <Plus className="size-3" aria-hidden="true" />
         </Button>
         <div className="-mr-1">
-          <WorkspaceGroupDropdown grouping="project" onGroupingChange={() => {}}
+          <SourceFilterButton
             sources={sources} onSourceVisibleChange={(source, visible) => dispatch(setWorkspaceListSourceVisible({ source, visible }))} />
         </div>
       </div>
@@ -205,7 +198,7 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
       return <SidebarGroupSection key={project.id} groupKey={`code-chats-project-${project.id}`} label={project.name}
         labelWeight="medium"
         count={projectChats.length} icon={(expanded) => <ProjectIcon projectName={project.name} icon={project.icon} expanded={expanded} />}
-        action={target && providerId !== LEGACY_COPILOT_PROVIDER_ID ? { label: `New run in ${project.name}`, onClick: () => newChat(target) } : undefined}
+        action={target && providerId !== LEGACY_COPILOT_PROVIDER_ID ? { label: `New chat in ${project.name}`, onClick: () => newChat(target) } : undefined}
         secondaryAction={!project.isReplica ? {
           label: "Project options",
           icon: <Option className={SIDEBAR_ACTION_ICON} />,
@@ -227,7 +220,8 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
     {placement.recents.length > 0 && <SidebarGroupSection groupKey="code-chats-recents" label="Recents" labelWeight="medium" labelTint="text-primary-700 dark:text-primary-300" count={placement.recents.length}>
       <div className={`${SIDEBAR_PROJECT_ITEMS_CLASS} mt-2`}>{placement.recents.map((run) => renderChat(run))}</div>
     </SidebarGroupSection>}
-    {!error && !projectsError && !placement.groups.length && !placement.recents.length && !placement.pinned.length && !sections?.length &&
+    {!error && !projectsError && !(sources.local && pendingClones.length) &&
+      !placement.groups.length && !placement.recents.length && !placement.pinned.length && !sections?.length &&
       <Text size="xs" tone="subtle" className="px-2 py-3">{searchQuery.trim() ? "No matching chats" : "No projects yet"}</Text>}
     </>}
     {chats && chats.length >= limit && <Button disabled={isFetching} onClick={() => setLimit((value) => value + PAGE_SIZE)}

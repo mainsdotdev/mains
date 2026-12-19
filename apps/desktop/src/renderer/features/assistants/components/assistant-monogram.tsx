@@ -19,18 +19,18 @@ export function AssistantMonogram({ name, avatar, working = false, robotState, s
   robotState?: AssistantAvatarState;
   size?: keyof typeof sizeClasses;
   welcome?: boolean;
-  onClick(): void;
+  onClick?(): void;
 }) {
   const shape = avatar?.shape;
+  const image = welcome && isAssistantRobotShape(shape)
+    ? <AssistantRobotPreview shape={shape} state={robotState} presentation="welcome" className="size-full" />
+    : <AssistantAvatar avatar={avatar} working={working} robotState={robotState} seed={name} className="size-full" />;
+  const classes = cn("flex shrink-0 items-center justify-center font-medium text-primary-900 dark:text-primary-100", sizeClasses[size]);
+  if (!onClick) return <div className={classes}>{image}</div>;
   return (
     <Button variant="bare" aria-label={`About ${name}`} aria-description={robotState && avatarDescription[robotState]} tooltip="Mate information" onClick={onClick}
-      className={cn(
-        "flex shrink-0 items-center justify-center font-medium text-primary-900 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent dark:text-primary-100",
-        sizeClasses[size],
-      )}>
-      {welcome && isAssistantRobotShape(shape)
-        ? <AssistantRobotPreview shape={shape} state={robotState} presentation="welcome" className="size-full" />
-        : <AssistantAvatar avatar={avatar} working={working} robotState={robotState} seed={name} className="size-full" />}
+      className={cn(classes, "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent")}>
+      {image}
     </Button>
   );
 }

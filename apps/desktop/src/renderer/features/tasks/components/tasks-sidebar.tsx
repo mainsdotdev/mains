@@ -21,6 +21,7 @@ import {
 import { useTasksScope } from "../hooks/use-tasks-scope";
 import {
   ALL_SCOPE,
+  allTasksLabel,
   issueScopeCounts,
   resourceLabel,
   supportsPullRequests,
@@ -139,7 +140,7 @@ export function TasksSidebar() {
           <ScopeRow
             className={SIDEBAR_PRIMARY_ACTION_CLASS}
             icon={<Inbox className="size-3.5 shrink-0" />}
-            label={tab === "issues" ? "All issues" : "All pull requests"}
+            label={allTasksLabel(tab)}
             count={issuesTabConnected ? counts?.total ?? null : null}
             capped={countsCapped}
             active={!scope.provider}

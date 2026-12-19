@@ -20,7 +20,7 @@ const run: Run = {
 
 const presentation = (selected: Run | null) => ({
   title: selected?.title?.trim() || selected?.goal?.trim() || "New chat",
-  iconTooltip: selected?.title?.trim() || "New run",
+  iconTooltip: selected?.title?.trim() || "New chat",
   activity: selected?.status === "running" || selected?.status === "queued"
     ? selected.status : null,
 });
@@ -287,7 +287,7 @@ describe("floating chat overlay", () => {
     expect(onShowDetails).toHaveBeenCalledTimes(2);
   });
 
-  it("uses the run title for the icon tooltip and New run when no title exists", async () => {
+  it("uses the run title for the icon tooltip and New chat when no title exists", async () => {
     const props = {
       mode: "icon" as const,
       onShowDetails: vi.fn(),
@@ -302,7 +302,7 @@ describe("floating chat overlay", () => {
     await waitFor(() => expect(screen.getByRole("tooltip").textContent).toBe("Hello Greeting"));
 
     rerender(createElement(FloatingChatOverlay, { ...props, ...presentation(null) }));
-    await waitFor(() => expect(screen.getByRole("tooltip").textContent).toBe("New run"));
+    await waitFor(() => expect(screen.getByRole("tooltip").textContent).toBe("New chat"));
   });
 
 });

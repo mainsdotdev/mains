@@ -8,7 +8,6 @@
   --playbook-edge: var(--color-primary-500);
   --playbook-surface: color-mix(in srgb, var(--color-primary-800) 60%, var(--color-primary-900));
 }
-.playbook-top-bar,
 .playbook-dock,
 .playbook-history-panel,
 .playbook-notice {
@@ -29,24 +28,9 @@
   padding: 6px;
   pointer-events: auto;
 }
-.playbook-top-bar > .playbook-tools,
 .playbook-view-controls > .playbook-tools {
   padding: 4px;
   border-radius: 14px;
-}
-.playbook-top-bar {
-  inset: 1rem 1rem auto;
-  display: flex;
-  justify-content: space-between;
-  gap: 0.75rem;
-  pointer-events: none;
-}
-.playbook-title {
-  min-width: 0;
-  max-width: 23rem;
-}
-.playbook-actions {
-  flex-shrink: 0;
 }
 .playbook-dock {
   /* Keep the view controls beyond the fixed avatar when the rail overlays the canvas. */
@@ -168,7 +152,7 @@
   max-height: min(var(--history-height), 100% - 10rem);
 }
 .playbook-notice {
-  top: 4.75rem;
+  top: 1rem;
   left: 1rem;
   max-width: min(24rem, 100% - 2rem);
   max-height: 30%;
@@ -178,10 +162,6 @@
 }
 /* On narrower screens, place the run history above the canvas controls. */
 @container playbook (width < 40rem) or ((width < 50rem) and (height >= 30rem)) {
-  .playbook-top-bar {
-    inset: 0.75rem 0.75rem auto;
-    gap: 0.5rem;
-  }
   .playbook-history-panel {
     inset: auto 0.75rem 5rem;
     margin-block: 0;
@@ -189,7 +169,7 @@
     max-height: min(55%, 100% - 9.5rem);
   }
   .playbook-notice {
-    top: 4.5rem;
+    top: 0.75rem;
     left: 0.75rem;
     max-width: calc(100% - 1.5rem);
   }
