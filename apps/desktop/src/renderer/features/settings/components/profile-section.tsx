@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { accountAvatarFileName } from "@mains/contracts/account-avatar";
+import DeleteConfirmationModal from "@/components/layout/sidebar/delete-confirmation-modal";
 import { Button, Input, Muted, toast } from "@/components/ui";
+import { Close } from "@/components/ui/icons";
 import { extractErrorMessage } from "@/lib/extract-error-message";
 import { useGetAccountQuery, useUpdateAccountMutation, type Account, type UpdateAccountPayload } from "@/lib/redux/api";
 import { SETTINGS_SEARCH } from "../lib/settings-search";
@@ -46,8 +48,10 @@ function ProfileForm({ initialValues, onSave }: {
   const [upload, setUpload] = useState<AvatarUpload>();
   const [readingFile, setReadingFile] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [removal, setRemoval] = useState<"picture" | "form" | null>(null);
   const busy = saving || readingFile;
   const { displayName, avatarUrl } = { ...initialValues, ...changes };
+  const picture = upload?.dataUrl ?? (avatarUrl ? initialValues.avatarUrl : "");
   const hasStoredAvatar = !!accountAvatarFileName(avatarUrl);
   const isDirty = !!upload || Object.keys(changes).length > 0;
   const search = SETTINGS_SEARCH.general;
@@ -60,21 +64,17 @@ function ProfileForm({ initialValues, onSave }: {
     });
   }
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy || !isDirty) return;
-
+  async function save(patch: ProfileChanges) {
+    if (busy) return;
     setSaving(true);
     try {
-      const patch: ProfileChanges = { ...changes };
-      if (upload) {
-        delete patch.avatarUrl;
-        patch.avatarImage = upload.base64;
-      }
       await onSave(patch);
-      setChanges({});
-      setUpload(undefined);
-      toast.success("Profile updated");
+      if (removal !== "picture") {
+        setChanges({});
+        setUpload(undefined);
+      }
+      setRemoval(null);
+      toast.success(removal ? "Profile picture removed" : "Profile updated");
     } catch (err) {
       toast.error(extractErrorMessage(err, "A problem occurred while saving"));
     } finally {
@@ -82,12 +82,36 @@ function ProfileForm({ initialValues, onSave }: {
     }
   }
 
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || !isDirty || removal) return;
+
+    const patch: ProfileChanges = { ...changes };
+    if (upload) {
+      delete patch.avatarUrl;
+      patch.avatarImage = upload.base64;
+    } else if (initialValues.avatarUrl && !avatarUrl.trim()) {
+      setRemoval("form");
+      return;
+    }
+    void save(patch);
+  }
+
+  function confirmRemoval() {
+    if (upload) {
+      setUpload(undefined);
+      setRemoval(null);
+      return;
+    }
+    void save(removal === "form" ? { ...changes, avatarUrl: "" } : { avatarUrl: "" });
+  }
+
   return (
     <form aria-label="Profile" onSubmit={handleSubmit}>
       <SettingsSection
         title="Profile"
         footerActions={
-          <Button type="submit" variant="primary" disabled={busy || !isDirty} isLoading={saving}>Save</Button>
+          <Button type="submit" variant="primary" disabled={busy || !isDirty} isLoading={saving && !removal}>Save</Button>
         }
       >
         <SettingsRow {...search.displayName} description="Your name displayed across the app">
@@ -103,13 +127,23 @@ function ProfileForm({ initialValues, onSave }: {
         </SettingsRow>
         <SettingsDivider />
         <SettingsRow {...search.avatarUrl} description="Upload a picture or enter an image URL">
-          <div className="flex min-w-0 items-center gap-2 md:gap-3">
-            <AvatarUploadButton disabled={busy} onReadingChange={setReadingFile} onSelect={setUpload} />
-            <AccountAvatar
-              avatarUrl={upload?.dataUrl ?? (avatarUrl ? initialValues.avatarUrl : "")}
-              displayName={displayName}
-              className="size-9"
-            />
+          <div className="flex min-w-0 items-center gap-1">
+            <AvatarUploadButton variant="bare" disabled={busy} onReadingChange={setReadingFile} onSelect={setUpload} />
+            <span className="relative shrink-0">
+              <AccountAvatar avatarUrl={picture} displayName={displayName} className="size-9" />
+              {picture && (
+                <Button
+                  variant="bare"
+                  aria-label="Remove profile picture"
+                  aria-haspopup="dialog"
+                  disabled={busy}
+                  onClick={() => setRemoval("picture")}
+                  className="absolute right-0 top-0 grid size-9 place-items-center rounded-full bg-primary-950/70 text-primary opacity-0 enabled:hover:opacity-100 focus-visible:opacity-100 disabled:opacity-0 pointer-coarse:-right-1 pointer-coarse:-top-1 pointer-coarse:size-5 pointer-coarse:opacity-100"
+                >
+                  <Close className="size-5 pointer-coarse:size-4" aria-hidden />
+                </Button>
+              )}
+            </span>
             <Input
               id="avatarUrl"
               aria-label={search.avatarUrl.title}
@@ -122,16 +156,21 @@ function ProfileForm({ initialValues, onSave }: {
               }}
               disabled={busy}
               placeholder={upload?.name ?? (hasStoredAvatar ? "Replace with a URL" : "https://")}
-              className="min-w-0"
+              className="ml-1 min-w-0 md:ml-2"
             />
-            {(upload || hasStoredAvatar) && (
-              <Button variant="ghost" disabled={busy} onClick={() => upload ? setUpload(undefined) : change("avatarUrl", "")}>
-                {upload ? "Undo" : "Remove"}
-              </Button>
-            )}
           </div>
         </SettingsRow>
       </SettingsSection>
+      <DeleteConfirmationModal
+        isOpen={removal !== null}
+        isDeleting={saving}
+        title={upload ? "Discard selected picture?" : "Remove profile picture?"}
+        description={upload
+          ? "Your saved profile picture will stay the same."
+          : "This will remove the picture from your profile immediately."}
+        onConfirm={confirmRemoval}
+        onCancel={() => setRemoval(null)}
+      />
     </form>
   );
 }

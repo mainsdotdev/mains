@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { configureStore } from "@reduxjs/toolkit";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Provider } from "react-redux";
 import { afterEach, expect, it, vi } from "vitest";
@@ -18,7 +18,11 @@ const image = new File(["selected image"], "avatar.png", { type: "image/png" });
 async function mountProfile() {
   let account = { id: "one", displayName: "Alex", avatarUrl: originalUrl };
   const update = vi.fn(async (payload) => {
-    account = { ...account, avatarUrl: payload.avatarImage ? localAvatar : payload.avatarUrl };
+    account = {
+      ...account,
+      displayName: payload.displayName ?? account.displayName,
+      avatarUrl: payload.avatarImage ? localAvatar : payload.avatarUrl ?? account.avatarUrl,
+    };
     return ok(account);
   });
   const sign = vi.fn(async () => ok("mains-localimg://image?avatar=1"));
@@ -73,20 +77,63 @@ it("previews an upload, retries a failed save, then shows the stored avatar", as
   await user.click(save);
   await waitFor(() => expect(sign).toHaveBeenCalledWith(localAvatar));
   expect(save.disabled).toBe(true);
-  await user.click(screen.getByRole("button", { name: "Remove" }));
-  await user.click(save);
+  expect(screen.queryByText("Remove")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Remove profile picture" }));
+  const dialog = await screen.findByRole("alertdialog", { name: "Remove profile picture?" });
+  expect(update).toHaveBeenCalledTimes(2);
+  await user.click(within(dialog).getByRole("button", { name: "Delete" }));
   expect(update).toHaveBeenLastCalledWith({ avatarUrl: "" });
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Remove profile picture" })).toBeNull());
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(save.disabled).toBe(true);
 });
 
-it("undoes a selection and lets a typed URL replace a pending upload", async () => {
+it("confirms discarding an upload without deleting the saved picture", async () => {
   const { user, update, picker, save, url } = await mountProfile();
   await user.upload(picker, image);
-  await user.click(await screen.findByRole("button", { name: "Undo" }));
+  await screen.findByPlaceholderText(image.name);
+  await user.click(screen.getByRole("button", { name: "Remove profile picture" }));
+  const dialog = await screen.findByRole("alertdialog", { name: "Discard selected picture?" });
+  await user.click(within(dialog).getByRole("button", { name: "Delete" }));
   expect(url.value).toBe(originalUrl);
   expect(save.disabled).toBe(true);
+  expect(update).not.toHaveBeenCalled();
   await user.upload(picker, image);
   await screen.findByPlaceholderText(image.name);
   await user.type(url, "https://example.com/new.png");
   await user.click(save);
   expect(update).toHaveBeenCalledExactlyOnceWith({ avatarUrl: "https://example.com/new.png" });
+});
+
+it("keeps unsaved name edits separate from picture removal and allows cancel and retry", async () => {
+  const { user, update, save, url } = await mountProfile();
+  const name = screen.getByRole<HTMLInputElement>("textbox", { name: "Display Name" });
+  await user.type(name, " Smith");
+  const remove = screen.getByRole("button", { name: "Remove profile picture" });
+  await user.click(remove);
+  await user.click(screen.getByRole("button", { name: /Cancel/ }));
+  expect(update).not.toHaveBeenCalled();
+  expect(url.value).toBe(originalUrl);
+
+  update.mockResolvedValueOnce(fail("Couldn’t remove picture"));
+  await user.click(remove);
+  await user.click(screen.getByRole("button", { name: "Delete" }));
+  expect(update).toHaveBeenCalledExactlyOnceWith({ avatarUrl: "" });
+  expect(url.value).toBe(originalUrl);
+  await user.click(await screen.findByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(url.value).toBe(""));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(name.value).toBe("Alex Smith");
+  await user.click(save);
+  expect(update).toHaveBeenLastCalledWith({ displayName: "Alex Smith" });
+});
+
+it("also asks before saving a cleared avatar URL", async () => {
+  const { user, update, save, url } = await mountProfile();
+  await user.clear(url);
+  await user.click(save);
+  expect(screen.getByRole("alertdialog", { name: "Remove profile picture?" })).toBeTruthy();
+  expect(update).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Delete" }));
+  expect(update).toHaveBeenCalledExactlyOnceWith({ avatarUrl: "" });
 });

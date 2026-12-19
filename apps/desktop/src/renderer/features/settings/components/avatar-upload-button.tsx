@@ -10,12 +10,13 @@ export interface AvatarUpload {
 }
 
 interface AvatarUploadButtonProps {
+  variant?: "secondary" | "bare";
   disabled: boolean;
   onReadingChange: (reading: boolean) => void;
   onSelect: (upload: AvatarUpload) => void;
 }
 
-export function AvatarUploadButton({ disabled, onReadingChange, onSelect }: AvatarUploadButtonProps) {
+export function AvatarUploadButton({ variant = "secondary", disabled, onReadingChange, onSelect }: AvatarUploadButtonProps) {
   const fileRef = useRef<HTMLInputElement>(null);
 
   function selectImage(event: ChangeEvent<HTMLInputElement>) {
@@ -51,14 +52,16 @@ export function AvatarUploadButton({ disabled, onReadingChange, onSelect }: Avat
         onChange={selectImage}
       />
       <Button
-        variant="secondary"
-        className="size-9 shrink-0 p-0"
+        variant={variant}
+        className={variant === "bare"
+          ? "grid size-9 shrink-0 place-items-center rounded-xl text-primary-800 dark:text-primary-200"
+          : "size-9 shrink-0 p-0"}
         aria-label="Upload profile picture"
         tooltip="Upload profile picture"
         disabled={disabled}
         onClick={() => fileRef.current?.click()}
       >
-        <Upload className="size-5" aria-hidden />
+        <Upload className={variant === "bare" ? "size-6" : "size-5"} aria-hidden />
       </Button>
     </>
   );
