@@ -1,5 +1,6 @@
 import { baseApi } from './baseApi';
 import { CHANNELS } from "../../../../shared/ipc-kit/channels";
+import type { UpdateAccountRequest } from "@mains/contracts/account";
 import type { ImportGitHubProfileRequest } from "@mains/contracts/github-cli";
 
 export interface Account {
@@ -18,17 +19,7 @@ export interface Account {
   updatedAt: Date | null;
 }
 
-export interface UpdateAccountPayload {
-  displayName?: string;
-  email?: string;
-  company?: string;
-  jobTitle?: string;
-  timezone?: string;
-  locale?: string;
-  website?: string;
-  avatarUrl?: string;
-  bio?: string;
-}
+export type UpdateAccountPayload = UpdateAccountRequest;
 
 export const accountApi = baseApi.injectEndpoints({
   endpoints: (builder) => ({

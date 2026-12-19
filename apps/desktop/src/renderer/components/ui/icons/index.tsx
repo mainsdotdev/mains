@@ -55,6 +55,7 @@ export { default as TabBar } from "./tab-bar";
 export { default as Trash } from "./trash";
 export { default as Option } from "./option";
 export { default as Unlock } from "./unlock";
+export { default as Upload } from "./upload";
 export { default as Mcp } from "./mcp";
 export { default as Gpt } from "./gpt";
 export { default as DeepSeek } from "./deep-seek";

@@ -1,15 +1,16 @@
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import type { TerminalSession } from "@mains/contracts/terminal";
 import { Text, toast } from "@/components/ui";
 import { ArrowUp, Trash } from "@/components/ui/icons";
 import { useActiveSpace } from "@/hooks/use-active-space";
 import { useStopTerminalMutation } from "@/lib/redux/api";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
-import { setBottomTerminalOpen } from "@/lib/redux/slices/appSettingsSlice";
+import { setSessionPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
+import { isWorkspaceRoute } from "@/lib/layout";
 import { WORKSPACE_BASE_PATH } from "@/lib/route-utils";
 import {
   forgetTerminal,
-  selectTerminal,
+  requestTerminal,
   terminalWorkspaceKey,
 } from "@/lib/redux/slices/terminalSlice";
 import { PanelItem } from "./panel-item";
@@ -26,7 +27,7 @@ function SessionServerPorts({ session, allowStop, onOpen }: {
 
   const stopTerminal = async () => {
     try {
-      await stop(session.id).unwrap();
+      await stop(session).unwrap();
       if (session.workspaceId) {
         dispatch(forgetTerminal({
           key: terminalWorkspaceKey(backendId, session.workspaceId),
@@ -82,7 +83,9 @@ export function SessionServersSection({
 }) {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const backendId = useAppSelector((state) => state.backends.activeBackendId ?? "local");
+  const currentWorkspace = useAppSelector(state => state.workspace.activeWorkspaceId);
   const { activeSpace, spaces } = useActiveSpace();
 
   const openTerminal = ({ id, workspaceId }: TerminalSession) => {
@@ -92,9 +95,9 @@ export function SessionServersSection({
       return;
     }
     // The workspace route supplies Code mode without changing agents.
-    dispatch(selectTerminal({ key: terminalWorkspaceKey(backendId, workspaceId), id }));
-    dispatch(setBottomTerminalOpen(true));
-    navigate(`${WORKSPACE_BASE_PATH}/${encodeURIComponent(workspaceId)}`);
+    dispatch(requestTerminal({ key: terminalWorkspaceKey(backendId, workspaceId), id }));
+    dispatch(setSessionPanelOpen(false));
+    if (currentWorkspace !== workspaceId || !isWorkspaceRoute(pathname)) navigate(`${WORKSPACE_BASE_PATH}/${encodeURIComponent(workspaceId)}`);
   };
 
   const count = sessions.reduce((total, session) => total + (session.servers?.length ?? 0), 0);

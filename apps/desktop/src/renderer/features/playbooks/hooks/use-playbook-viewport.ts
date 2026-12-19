@@ -10,14 +10,14 @@ export type CanvasAddition = { ids: string[]; atPointer?: boolean };
 function insets(board: HTMLElement) {
   const dock = board.querySelector<HTMLElement>(".playbook-dock");
   const panel = board.querySelector<HTMLElement>(".playbook-history-panel");
-  const notice = board.querySelector<HTMLElement>(".playbook-notice");
+  const controls = board.querySelector<HTMLElement>(".playbook-top-controls");
   const space = { top: 20, right: 20, bottom: 20, left: 20 };
   if (dock) space.bottom = board.clientHeight - dock.offsetTop + 14;
   if (panel) {
     if (panel.offsetLeft > 20) space.right = board.clientWidth - panel.offsetLeft + 16;
     else space.bottom = board.clientHeight - panel.offsetTop + 12;
   }
-  if (notice) space.top = Math.max(space.top, notice.offsetTop + notice.offsetHeight + 12);
+  if (controls) space.top = Math.max(space.top, controls.offsetTop + controls.offsetHeight + 12);
   return space;
 }
 

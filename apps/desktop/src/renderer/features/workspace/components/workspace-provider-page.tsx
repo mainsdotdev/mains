@@ -20,7 +20,6 @@ import {
   WorkspaceInput,
   WorkspaceTabs,
   TerminalSection,
-  WorkspaceTerminal,
   GoalSummaryBar,
   TodoSummaryBar,
 } from "@/features/workspace/components";
@@ -49,7 +48,6 @@ import { withoutSubmittedContext } from "../lib/composer-context";
 import { transferRightPaneContext } from "@/lib/redux/slices/appSettingsSlice";
 import type { ContextItem } from "@/features/workspace/lib/composer-context";
 import { useSetMainHeader } from "@/hooks/use-main-header";
-import { useBottomTerminal } from "@/hooks/use-bottom-terminal";
 import { useBrowserPanel } from "@/hooks/use-browser-panel";
 import { useMcpAppPanel } from "@/hooks/use-mcp-app-panel";
 import { useMcpAppConversation } from "../hooks/use-mcp-app-conversation";
@@ -119,14 +117,6 @@ export function WorkspaceProviderPage(props: WorkspaceProviderPageProps) {
   // Ownership must resolve before mounting any composer/provider controller.
   if ((requested && run === undefined && !error) || (!requested && mode === "developer" && workspaceLoading)) return <div className="flex h-full items-center justify-center bg-primary dark:bg-primary-950"><span className="text-xs text-primary-500">Loading conversation…</span></div>;
   return <InteractiveWorkspaceProviderPage {...props} />;
-}
-
-function WorkspaceTerminalDock({ workspace }: {
-  workspace: { id: string; name: string; rootPath: string };
-}) {
-  const { isOpen, close } = useBottomTerminal();
-  return <WorkspaceTerminal workspaceId={workspace.id} workspaceName={workspace.name}
-    rootPath={workspace.rootPath} isOpen={isOpen} onHide={close} />;
 }
 
 function InteractiveWorkspaceProviderPage({
@@ -420,9 +410,6 @@ function InteractiveWorkspaceProviderPage({
     authTerminal.session?.providerId === providerId
       ? authTerminal.session
       : null;
-  const showWorkspaceTerminal =
-    !!ws.currentWorkspace && modeConfig.showTerminal;
-
   const { pendingApprovals, respond: respondToolApproval } = useToolApproval(
     ws.runs,
   );
@@ -877,7 +864,6 @@ function InteractiveWorkspaceProviderPage({
     <div
       className="relative flex h-full flex-col overflow-hidden overscroll-none"
     >
-      {/* Separate painted panes leave the translucent shell visible between chat and terminal. */}
       <div
         className="relative flex min-h-0 flex-1 flex-col rounded-b-2xl bg-primary dark:bg-primary-950"
         onDragEnter={chatDropEnabled ? (event) => {
@@ -920,9 +906,6 @@ function InteractiveWorkspaceProviderPage({
           <span className="mt-2 text-sm text-primary-700 dark:text-primary-200">Drop a file here to attach it to the conversation</span>
         </div>
       )}
-      {/* `content-inset` on the transcript and composer, but not on the
-          terminal below them: the session box only covers the top-right of the
-          content, so the terminal keeps the full width. */}
       <div className="content-inset flex-1 overflow-hidden noscrollbar min-h-0">
         {reviewVisible && ws.currentWorkspace ? (
           <LazyWorkspaceReview key={ws.currentWorkspace.id}
@@ -1081,7 +1064,7 @@ function InteractiveWorkspaceProviderPage({
       </div>
       </div>
 
-      {activeAuthTerminal ? (
+      {activeAuthTerminal && (
         <TerminalSection
           id={`auth-${activeAuthTerminal.id}`}
           isOpen
@@ -1090,7 +1073,7 @@ function InteractiveWorkspaceProviderPage({
           onPendingCommandSent={authTerminal.markCommandSent}
           onClose={authTerminal.close}
         />
-      ) : showWorkspaceTerminal && <WorkspaceTerminalDock workspace={ws.currentWorkspace!} />}
+      )}
     </div>
     </AsyncQuestionDialogProvider>
     </PluginLogoProvider>

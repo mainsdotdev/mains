@@ -16,6 +16,7 @@ interface Props {
   steps: PlaybookStep[];
   step: PlaybookStep;
   mates: Assistant[];
+  onCreateMate?(): void;
   sample?: string;
   stepTest?: PlaybookTab["stepTest"];
   onTestChange(value: NonNullable<PlaybookTab["stepTest"]>): void;
@@ -30,7 +31,7 @@ interface Props {
   onTest(test: NonNullable<StartPlaybook["test"]>): void;
 }
 
-export function StepSettings({ steps, step, mates, sample, stepTest, busy, saved, notice, onChange, onClose, onRemove, onTest, onTestChange, onOpenRun, onFiles }: Props) {
+export function StepSettings({ steps, step, mates, onCreateMate, sample, stepTest, busy, saved, notice, onChange, onClose, onRemove, onTest, onTestChange, onOpenRun, onFiles }: Props) {
   const acceptsInput = acceptsPlaybookInput(step.kind);
   const testing = acceptsInput && stepTest?.open;
   const setTesting = (open: boolean) => onTestChange({ ...stepTest, open });
@@ -46,7 +47,7 @@ export function StepSettings({ steps, step, mates, sample, stepTest, busy, saved
     <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain px-6">
       {isPlaybookFile(step) ? <FileSettings file={step} onFiles={onFiles} />
         : step.kind === "entry" ? <EntrySettings key={step.id} saved={saved} step={step} onChange={onChange} onOpenRun={onOpenRun} />
-        : <StepFields step={step} steps={steps} mates={mates} onChange={onChange} />}
+        : <StepFields step={step} steps={steps} mates={mates} onCreateMate={onCreateMate} onChange={onChange} />}
       <FlowFields step={step} steps={steps} onChange={onChange} />
       <Connections steps={steps} step={step} mates={mates} onChange={onChange} />
       {testing && <Field label={needsInput ? "Sample input" : "Sample input (optional)"}>

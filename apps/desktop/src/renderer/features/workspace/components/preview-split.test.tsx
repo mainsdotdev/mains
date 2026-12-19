@@ -24,7 +24,7 @@ import { useAppSelector } from "@/lib/redux/hooks";
 import recentItems from "@/lib/redux/slices/recentItemsSlice";
 import settings from "@/lib/redux/slices/appSettingsSlice";
 import workspace, { activateWorkspaceView, setActiveTab, setComposerContextKey } from "@/lib/redux/slices/workspaceSlice";
-import preview, { openPreviewTab, syncBrowserPreviewTabs } from "@/lib/redux/slices/previewSlice";
+import preview, { openPreviewTab, setPreviewExpanded, syncBrowserPreviewTabs } from "@/lib/redux/slices/previewSlice";
 import { PreviewPanel } from "./preview-panel";
 
 vi.mock("@/lib/redux/api/accountApi", () => ({ useGetAccountQuery: () => ({ currentData: { id: "me" } }) }));
@@ -46,10 +46,19 @@ vi.mock("@/components/layout/split/genie", () => ({ animateGenie: vi.fn() }));
 vi.mock("@/hooks/use-mode-config", () => ({ useModeConfig: () => ({ mode: "developer" }) }));
 vi.mock("@/hooks/use-shell-header-chrome", () => ({ useShellHeaderChrome: () => ({}) }));
 vi.mock("@/hooks/use-is-dark-mode", () => ({ useIsDarkMode: () => false }));
-vi.mock("@/hooks/use-mcp-app-panel", () => ({ useMcpAppInstances: () => [] }));
+vi.mock("@/hooks/use-mcp-app-panel", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/hooks/use-mcp-app-panel")>(),
+  useMcpAppInstances() {
+    const preview = usePreviewPanel();
+    return preview.group.tabs.filter(tab => tab.kind === "app").map(tab => ({
+      document: { id: tab.id, app: { name: tab.title, tool: "example.open" } },
+      ownerKey: preview.ownerKey, isOpen: preview.activeTab?.id === tab.id, setChatHost: () => {},
+    }));
+  },
+}));
 vi.mock("./document-viewer/pdf-document", () => ({ PdfDocument: () => <div>PDF contents</div> }));
 vi.mock("./document-viewer/document-fallback", () => ({ DocumentFallback: () => <div>File preview unavailable</div> }));
-vi.mock("./mcp-app-panel", () => ({ McpAppPanel: () => null }));
+vi.mock("./mcp-app-workspace", () => ({ McpAppWorkspace: () => <iframe title="App canvas" /> }));
 
 const ownerKey = JSON.stringify(["local", "run", "chat"]);
 const page = (id: string) => ({ kind: "browser" as const, id, title: id, faviconUrl: null, isLoading: false, isCrashed: false });
@@ -301,6 +310,35 @@ it("opens a link beside the PDF, minimizes each separately and closes just the P
   expect(screen.queryByText("PDF contents")).toBeNull();
   expect(activePane("Link")).toBeTruthy();
   expect(store.getState().preview.byOwner[ownerKey].split?.layout.recent).toEqual(["main", "preview:Link"]);
+});
+
+it("puts Reload before the pane controls and reloads only its own app", () => {
+  const store = harness();
+  for (const id of ["Flights", "Maps"]) {
+    act(() => store.dispatch(openPreviewTab({ ownerKey, tab: { kind: "app", id, title: id } })));
+  }
+  const flights = within(screen.getByRole("tabpanel", { name: "Flights" }));
+  const maps = within(screen.getByRole("tabpanel", { name: "Maps" }));
+  const original = flights.getByTitle("App canvas");
+  const other = maps.getByTitle("App canvas");
+  const reload = flights.getByRole("button", { name: "Reload app" });
+  expect(within(reload.closest<HTMLElement>("[data-shell-header-actions]")!).getAllByRole("button")).toEqual([
+    reload, flights.getByRole("button", { name: "Minimize pane" }), flights.getByRole("button", { name: "Close preview tab" }),
+  ]);
+  expect(reload.classList.contains("button-quiet")).toBe(true);
+  expect(reload.classList.contains("button-neutral")).toBe(false);
+  expect(flights.queryByRole("toolbar", { name: "App controls" })).toBeNull();
+  fireEvent.click(reload);
+  expect(flights.getByTitle("App canvas")).not.toBe(original);
+  expect(maps.getByTitle("App canvas")).toBe(other);
+
+  act(() => store.dispatch(setPreviewExpanded({ ownerKey, expanded: true })));
+  const shared = screen.getByRole("button", { name: "Reload app" });
+  expect(shared.closest("[data-shell-header-actions]")).not.toBeNull();
+  const active = () => document.querySelector("[data-mcp-app-panel-visible] iframe");
+  expect(active()).toBe(other);
+  fireEvent.click(shared);
+  expect(active()).not.toBe(other);
 });
 
 it("puts Save a copy before Minimize and Close for Markdown and video and saves the clicked file", async () => {

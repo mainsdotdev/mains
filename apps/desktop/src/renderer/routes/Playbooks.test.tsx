@@ -3,7 +3,7 @@ import { link } from "@mains/contracts/playbooks";
 import { configureStore } from "@reduxjs/toolkit";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Provider } from "react-redux";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CHANNELS } from "@mains/contracts/channels";
 import type { Playbook, PlaybookChange, PlaybookDraft, PlaybookRun, SavePlaybook, StartPlaybook } from "@mains/contracts/playbooks";
@@ -120,6 +120,11 @@ function PlaybookNotifications() {
   return null;
 }
 
+function RouteLocation() {
+  const { pathname, search } = useLocation();
+  return <p>{pathname}{search}</p>;
+}
+
 function open(path = PLAYBOOKS_PATH, notifications = false) {
   return render(<Provider store={store}><MemoryRouter initialEntries={[path]}>
     <MainHeaderProvider>
@@ -128,6 +133,7 @@ function open(path = PLAYBOOKS_PATH, notifications = false) {
       <MainContent marginLeft="0" marginRight="0">
         <Routes>
           <Route path={PLAYBOOKS_PATH + "/:playbookId?"} element={<PlaybooksPage />} />
+          <Route path="/assistants" element={<RouteLocation />} />
           <Route path={WORKSPACE_BASE_PATH + "/runs/chat"} element={<p>Work conversation</p>} />
           <Route path={WORKSPACE_BASE_PATH + "/project"} element={<p>Workspace conversation</p>} />
         </Routes>
@@ -149,6 +155,13 @@ const editHistory = () => screen.queryByRole("toolbar", { name: "Undo and redo" 
 function addFromMenu(name: RegExp) {
   fireEvent.click(button("All steps"));
   fireEvent.click(screen.getByRole("menuitem", { name }));
+}
+function confirmParallel() {
+  const dialog = within(screen.getByRole("dialog", { name: "Parallel branches" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Add" }));
+}
+function branchChoice(branch: number, name: "Mate" | "Run") {
+  return within(screen.getByRole("radiogroup", { name: `Branch ${branch}` })).getByRole("radio", { name });
 }
 function menuItem(name: string) {
   fireEvent.click(button("Playbook actions"));
@@ -777,6 +790,7 @@ it("undoes an entire Parallel insertion, redoes it and clears redo on a new edit
   const view = screen.getByRole("toolbar", { name: "Canvas view" });
   expect(editHistory()).toBeNull();
   fireEvent.click(button("Add Parallel"));
+  confirmParallel();
   expect(view.nextElementSibling).toBe(screen.getByRole("toolbar", { name: "Undo and redo" }));
   expect(button("Redo").hasAttribute("disabled")).toBe(true);
   const ids = nodes();
@@ -1408,6 +1422,7 @@ it("offers a starting Mate alongside an Entry without offering prompts or downst
 it("runs a single Parallel directly without an Entry and shows validation errors as toasts", async () => {
   open(PLAYBOOKS_PATH + "/" + book.id);
   fireEvent.click(await screen.findByRole("button", { name: "Add Parallel" }));
+  confirmParallel();
   fireEvent.click(button("Run"));
   expect(screen.queryByRole("menu", { name: "Run from" })).toBeNull();
   const alert = await screen.findByRole("alert");
@@ -1421,7 +1436,9 @@ it("offers independent Parallel starts without listing the Mates in their branch
   book = createBook(newPlaybook(playbookTemplates()[0]));
   open(PLAYBOOKS_PATH + "/" + book.id);
   fireEvent.click(await screen.findByRole("button", { name: "Add Parallel" }));
+  confirmParallel();
   fireEvent.click(button("Add Parallel"));
+  confirmParallel();
   fireEvent.click(button("Run"));
   const menu = within(screen.getByRole("menu", { name: "Run from" }));
   expect(menu.getAllByRole("menuitem")).toHaveLength(3);
@@ -1762,6 +1779,7 @@ it("highlights just the cards added from All steps without setting a new inserti
   open(PLAYBOOKS_PATH + "/" + book.id);
   const canvas = await screen.findByRole("region", { name: "Playbook canvas" });
   addFromMenu(/^Parallel/);
+  confirmParallel();
   expect(canvas.querySelectorAll(".playbook-added")).toHaveLength(4);
   addFromMenu(/^Approval/);
   expect(canvas.querySelectorAll(".playbook-added")).toHaveLength(1);
@@ -1942,6 +1960,37 @@ it("shows project branches in Work in and saves the chosen workspace", async () 
   expect(book.steps[1]).toMatchObject({ workspaceId: "preview" });
 });
 
+it.each(["card", "settings"])("saves the draft and opens Create Mate from the empty %s picker", async surface => {
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("button", { name: "Add Mate" }));
+  if (surface === "settings") fireEvent.click(button("Expand Mate step"));
+  const scope = surface === "settings" ? within(await screen.findByRole("dialog", { name: "Mate" })) : screen;
+  fireEvent.change(scope.getByLabelText("Instructions"), { target: { value: "Review the draft" } });
+  fireEvent.click(scope.getByLabelText("Assigned Mate"));
+  const create = await screen.findByRole("option", { name: "Create Mate" });
+  expect(screen.queryByRole("searchbox")).toBeNull();
+  fireEvent.click(create);
+  expect(await screen.findByText("/assistants?new=1")).toBeTruthy();
+  expect(book.steps).toMatchObject([{ kind: "mate", assistantId: null, instructions: "Review the draft" }]);
+});
+
+it("offers creation when all Mates are archived or still in setup and stays on the card if saving fails", async () => {
+  invoke.mockImplementation((channel, args) => channel === CHANNELS.assistants.overview
+    ? Promise.resolve(ok({
+      assistants: [{ id: "old", name: "Archived", isArchived: true }, { id: "new", name: "Pending" }],
+      welcomes: [{ assistantId: "new", question: { profileSetup: { saved: false } } }],
+    })) : read(channel, args));
+  save.mockResolvedValueOnce({ success: false, error: "Could not save the draft" });
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("button", { name: "Add Mate" }));
+  fireEvent.click(screen.getByLabelText("Assigned Mate"));
+  const create = await screen.findByRole("option", { name: "Create Mate" });
+  expect(screen.getAllByRole("option")).toEqual([create]);
+  fireEvent.click(create);
+  expect(await screen.findByText("Could not save the draft")).toBeTruthy();
+  expect(screen.getByLabelText("Assigned Mate").textContent).toBe("Choose a Mate");
+});
+
 it("shows searchable catalogue model names next to Mates on the canvas and in the expanded picker", async () => {
   book = createBook(newPlaybook(playbookTemplates()[0]));
   invoke.mockImplementation(async (channel, args) => {
@@ -1959,6 +2008,7 @@ it("shows searchable catalogue model names next to Mates on the canvas and in th
   fireEvent.click(picker);
   const researcher = "Researcher (Claude Sonnet 5)";
   const news = "News (GPT 6.1 Terra)";
+  expect(screen.queryByRole("option", { name: "Create Mate" })).toBeNull();
   fireEvent.click(await screen.findByRole("option", { name: researcher }));
   expect(picker.textContent).toBe(researcher);
 
@@ -1968,6 +2018,9 @@ it("shows searchable catalogue model names next to Mates on the canvas and in th
   expect(expanded.textContent).toBe(researcher);
   expect(dialog.queryByText("sonnet")).toBeNull();
   fireEvent.click(expanded);
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "missing" } });
+  expect(screen.getByText("No matching Mates")).toBeTruthy();
+  expect(screen.queryByRole("option", { name: "Create Mate" })).toBeNull();
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "6.1 terra" } });
   expect(screen.queryByRole("option", { name: researcher })).toBeNull();
   fireEvent.click(screen.getByRole("option", { name: news }));
@@ -2298,7 +2351,7 @@ it("switches between select and pan without intercepting text edits", async () =
   expect(save).not.toHaveBeenCalled();
 });
 
-it("keeps the title and close button in the header with run controls inside the playbook", async () => {
+it("keeps the title and close button in the header and floats run controls over the canvas", async () => {
   const draft = newPlaybook(playbookTemplates()[0]);
   const latest = { id: "last", playbookId: "weekly", revision: 1, source: "manual" as const,
     status: "completed" as const, startedAt: 1, finishedAt: 2 };
@@ -2309,7 +2362,10 @@ it("keeps the title and close button in the header with run controls inside the 
   const header = name.closest<HTMLElement>("[data-shell-header]")!;
   expect(header.contains(button("Playbook actions"))).toBe(true);
   expect(header.contains(button("Close " + draft.title))).toBe(true);
-  const controls = screen.getByRole("group", { name: "Run controls" });
+  const canvasControls = () => within(screen.getByRole("region", { name: "Playbook canvas" }))
+    .getByRole("group", { name: "Run controls" });
+  const controls = canvasControls();
+  expect(controls.closest(".react-flow__viewport")).toBeNull();
   expect(controls.closest("[data-main-content-surface]")).toBeTruthy();
   expect(header.contains(controls)).toBe(false);
   for (const action of ["Enable schedule", "History", "Run"]) {
@@ -2324,7 +2380,7 @@ it("keeps the title and close button in the header with run controls inside the 
   await screen.findByRole("region", { name: "Run history" });
   expect(within(header).getByRole("heading", { name: draft.title })).toBeTruthy();
   expect(header.contains(button("Close " + draft.title))).toBe(true);
-  expect(controls.contains(button("Edit playbook"))).toBe(true);
+  expect(canvasControls().contains(button("Edit playbook"))).toBe(true);
   expect(screen.queryByRole("button", { name: "Run" })).toBeNull();
   expect(screen.queryByLabelText("Playbook name")).toBeNull();
   fireEvent.click(button("Edit playbook"));
@@ -2781,9 +2837,47 @@ it("asks once for a shared model, permits rule-only decisions and previews both 
   expect(screen.queryByText("Not now")).toBeNull();
 });
 
+it("discards unconfirmed Parallel choices and can create two Runs from All steps", async () => {
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  const canvas = await screen.findByRole("region", { name: "Playbook canvas" });
+  fireEvent.click(button("Add Parallel"));
+  fireEvent.click(branchChoice(1, "Run"));
+  fireEvent.click(button("Cancel"));
+  expect(canvas.querySelectorAll(".react-flow__node")).toHaveLength(0);
+  expect(editHistory()).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+
+  addFromMenu(/^Parallel/);
+  for (const branch of [1, 2]) {
+    expect(branchChoice(branch, "Mate").getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(branchChoice(branch, "Run"));
+  }
+  confirmParallel();
+  await waitFor(() => expect(book.steps.map(step => step.kind)).toEqual(["parallel", "run", "run", "merge"]));
+});
+
+it("connects a Parallel with independent Run and Mate choices to the selected exit and Merge", async () => {
+  book = createBook({ title: "Review", steps: [{ id: "decision", kind: "approval", question: "Ready?", links: [], x: 0, y: 0 }] });
+  open(PLAYBOOKS_PATH + "/" + book.id);
+  fireEvent.click(await screen.findByRole("group", { name: /^Approval ·/ }));
+  fireEvent.click(button("Add Parallel"));
+  fireEvent.click(button("Reject"));
+  fireEvent.click(branchChoice(1, "Run"));
+  confirmParallel();
+  await waitFor(() => expect(book.steps).toHaveLength(5));
+  const [approval, fork, first, second, merge] = book.steps;
+  if (fork.kind !== "parallel") throw new Error("Missing Parallel");
+  expect(approval.links).toEqual(link(fork.id, "reject"));
+  expect(fork.links).toEqual([...link(first.id, fork.branches[0]), ...link(second.id, fork.branches[1])]);
+  expect(first).toMatchObject({ kind: "run", providerId: null, model: null, links: link(merge.id) });
+  expect(second).toMatchObject({ kind: "mate", assistantId: null, links: link(merge.id) });
+  expect(merge).toMatchObject({ id: fork.mergeId, kind: "merge" });
+});
+
 it("creates paired branches, keeps Retry under Merge and defaults to waiting for all", async () => {
   open(PLAYBOOKS_PATH + "/" + book.id);
   fireEvent.click(await screen.findByRole("button", { name: "Add Parallel" }));
+  confirmParallel();
   const lanes = screen.getAllByRole("button", {name: "Expand Mate step"});
   expect(lanes).toHaveLength(2);
   fireEvent.click(lanes[0]);

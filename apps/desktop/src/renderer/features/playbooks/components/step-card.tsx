@@ -16,6 +16,7 @@ import { CanvasLockButton, LockBadge, type LockAction } from "./canvas-lock";
 
 export interface CardEditor extends Pick<Playbook, "webhookEntryIds" | "liveWebhookEntryIds"> {
   mates: Assistant[];
+  onCreateMate?(): void;
   published: boolean;
   onSelect(id: string): void;
   onEdit(step: PlaybookStep): void;
@@ -108,7 +109,7 @@ export function StepCard({ data: { step, steps, retryOutput, mate, status, label
           <p className="line-clamp-3 wrap-anywhere">{describeStep(step)}</p>
         </div> : editor ? <div inert={!editable} className="nodrag nopan nowheel flex min-h-0 flex-1 flex-col gap-1.5"
         onDoubleClick={event => event.stopPropagation()}>
-        <StepFields compact steps={steps} step={step} mates={editor.mates} onChange={editor.onEdit} />
+        <StepFields compact steps={steps} step={step} mates={editor.mates} onCreateMate={editor.onCreateMate} onChange={editor.onEdit} />
       </div> : <p className="line-clamp-4 text-s leading-[18px] wrap-anywhere text-primary-600 dark:text-primary-300">{description}</p>}
       {step.kind === "output" && status === "failed" && retryOutput && <Button variant="secondary"
         className="nodrag nopan mt-auto" aria-label={`Retry ${step.title || describeStep(step)}`}

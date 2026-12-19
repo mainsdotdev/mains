@@ -37,7 +37,7 @@ import { McpAppPanelProvider, useMcpAppPanel } from "./hooks/use-mcp-app-panel";
 import { PreviewPanel } from "./features/workspace/components/preview-panel";
 import { usePreviewPanel } from "./hooks/use-preview-panel";
 import { PreviewTabLifecycleProvider } from "./hooks/use-preview-tab-lifecycle";
-import { useBottomTerminal } from "./hooks/use-bottom-terminal";
+import { isTerminalOwnerReady, TerminalActionsContext, useTerminalActions, useTerminalPanes } from "./components/layout/split/terminal-actions";
 import { useDocumentViewer, DocumentViewerProvider } from "./hooks/use-document-viewer";
 import { useWorkspaceVariant } from "./hooks/use-workspace-variant";
 import { useModeConfig } from "./hooks/use-mode-config";
@@ -184,12 +184,6 @@ function AppContent() {
   const workspaceAccess = selectedWorkspace ?? knownWorkspaces.find((workspace) => workspace.id === activeWorkspaceId);
   const replicaView = workspaceAccess?.isReplica === true || selectedRun?.isReplica === true;
   const operationalAccess = !replicaView && (!activeWorkspaceId || !!workspaceAccess) && (!sessionRunId || !!selectedRun);
-  const { isOpen: bottomTerminalOpen, toggle: toggleTerminal } = useBottomTerminal();
-  useKeyboardShortcut("app.toggleTerminal", toggleTerminal, {
-    enabled: operationalAccess && !hideWorkspacePanels && variant !== "default" && modeConfig.showTerminal &&
-      (!!activeWorkspaceId || bottomTerminalOpen),
-    allowInEditable: true,
-  });
   const onboardingCompleted = useAppSelector(
     (state) => state.appSettings.onboardingCompleted,
   );
@@ -208,7 +202,19 @@ function AppContent() {
   const isMobile = useIsMobile();
   const canToggleSidebar = isMobile || (sidebarPanelRoute && !settingsRoute);
   const browserTabsInHeader = false;
-  const split = useSplitLayout(!isMobile && !hideRightPanel && shellVisible && !replicaView, preview);
+  const splitEnabled = !isMobile && !hideRightPanel && shellVisible && !replicaView;
+  const terminalOwnerReady = useAppSelector(({ workspace, backends }) =>
+    isTerminalOwnerReady(workspace, backends.activeBackendId ?? "local"),
+  );
+  const terminalWorkspace = splitEnabled && workspaceRoute && operationalAccess && modeConfig.showTerminal &&
+    variant !== "default" && preview.workspaceScoped && preview.canOpen && terminalOwnerReady ? workspaceAccess : undefined;
+  const terminals = useTerminalPanes(terminalWorkspace?.id);
+  const split = useSplitLayout(splitEnabled, preview, terminals.panes);
+  const terminalActions = useTerminalActions(terminalWorkspace, terminals, split);
+  useKeyboardShortcut("app.toggleTerminal", () => terminalActions?.toggle(), {
+    enabled: !!terminalActions,
+    allowInEditable: true,
+  });
   const atlasId = split.mainPageId;
   const atlasTitle = useAppSelector(state => atlasId
     ? state.atlas.byOwner[split.owner]?.tabs.find(tab => tab.id === atlasId)?.title : undefined);
@@ -318,7 +324,7 @@ function AppContent() {
 
   const showLayoutControls = !hideRightPanel && !(isMobile && !sidebarCollapsed);
   return (
-    <>
+    <TerminalActionsContext.Provider value={terminalActions}>
       <StartupReady />
       <Toaster />
       <CommandMenu />
@@ -407,7 +413,7 @@ function AppContent() {
             browserEnabled={operationalAccess && preview.canOpen} previewOpen={preview.isOpen} />
         </OpenSplitContext.Provider>}
       </MainLayout>
-    </>
+    </TerminalActionsContext.Provider>
   );
 }
 

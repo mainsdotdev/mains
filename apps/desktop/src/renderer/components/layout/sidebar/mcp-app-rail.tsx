@@ -4,6 +4,7 @@ import type { McpAppEntrypoint } from "@mains/contracts/mcp-apps";
 import { Button, DropdownMenu, DropdownMenuItem } from "@/components/ui";
 import { Ellipsis, Pin, PinFilled } from "@/components/ui/icons";
 import { useIsDarkMode } from "@/hooks/use-is-dark-mode";
+import { useMcpAppExtensions } from "@/hooks/use-mcp-app-extensions";
 import { useMcpAppPanel } from "@/hooks/use-mcp-app-panel";
 import { useSpaceProviderVariant } from "@/hooks/use-space-provider-variant";
 import { MAX_PINNED_MCP_APPS, mcpAppPath, mcpAppPinKey, normalizeMcpAppPins } from "@/lib/mcp-app-extensions";
@@ -13,8 +14,13 @@ import { McpAppIcon } from "./mcp-app-icon";
 
 const EMPTY_PINS: string[] = [];
 
+export function McpAppRail({ buttonClass }: { buttonClass: (active: boolean) => string }) {
+  const { entries } = useMcpAppExtensions();
+  return entries.length ? <McpAppButtons entries={entries} buttonClass={buttonClass} /> : null;
+}
+
 /** Apps stay in the menu until the user explicitly pins them to the rail. */
-export function McpAppRail({ entries, buttonClass }: {
+function McpAppButtons({ entries, buttonClass }: {
   entries: McpAppEntrypoint[];
   buttonClass: (active: boolean) => string;
 }) {

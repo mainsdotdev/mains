@@ -1344,21 +1344,45 @@ describe("runsService", () => {
       expect(await runsService.getRunsByAccount("default")).toEqual([]);
     });
 
-    it("starts and resumes a Cursor Atlas image run from a Developer Space", async () => {
+    it("only allows Codex to start Atlas image conversations", async () => {
+      createProvider(db, { id: "cursor" });
+      const startRun = mockStartAdapter();
+      for (const providerId of ["cursor", "claude_code"] as const) {
+        const space = createSpace(db, { providerId, mode: "developer" });
+        const payload = { accountId: "default", providerId, spaceId: space.id, mode: "work" as const, goal: "Draw a mountain" };
+        await expect(runsService.executeRun({ ...payload, atlasImage: true })).rejects.toThrow("requires a Codex");
+        await expect(runsService.executeRun({ ...payload, configSnapshot: { atlasImage: true } })).rejects.toThrow("requires a Codex");
+      }
+      expect(startRun).not.toHaveBeenCalled();
+      expect(await runsService.getRunsByAccount("default")).toEqual([]);
+    });
+
+    it("keeps previous Cursor image runs readable without accepting new turns or forks", async () => {
       createProvider(db, { id: "cursor" });
       const space = createSpace(db, { providerId: "cursor", mode: "developer" });
+      const run = createRun(db, { providerId: "cursor", spaceId: space.id, mode: "work", status: "succeeded",
+        configSnapshot: JSON.stringify({ atlasImage: true }) });
+      const input = { accountId: "default", message: "Make it snowy" };
+      expect(await runsService.canResumeRun(run.id)).toBe(false);
+      await expect(runsService.continueRun({ runId: run.id, ...input })).rejects.toThrow("read-only");
+      await expect(runsService.forkRun({ sourceRunId: run.id, ...input })).rejects.toThrow("read-only");
+      expect(await runsService.getRunById(run.id)).toMatchObject({ providerId: "cursor", status: "succeeded" });
+    });
+
+    it("starts and resumes a Codex Atlas image run from a Developer Space", async () => {
+      createProvider(db, { id: "codex" });
+      const space = createSpace(db, { providerId: "codex", mode: "developer" });
       const collection = createCollection(db);
       const startRun = vi.fn().mockResolvedValue({ status: "succeeded" });
       const continueRun = vi.fn().mockResolvedValue({ status: "succeeded" });
       vi.mocked(createWorkAdapter).mockReturnValue({ startRun, continueRun } as never);
-      const payload = { accountId: "default", spaceId: space.id, providerId: "cursor", mode: "work" as const,
+      const payload = { accountId: "default", spaceId: space.id, providerId: "codex", mode: "work" as const,
         collectionId: collection.id, goal: "Generate an image of a mountain" };
 
-      await expect(runsService.executeRun(payload)).rejects.toThrow("does not support work mode");
       const { runId } = await runsService.executeRun({ ...payload, atlasImage: true });
       await flushBackground();
       expect(await runsService.getRunById(runId)).toMatchObject({
-        providerId: "cursor", mode: "work", spaceId: space.id, workspaceId: null,
+        providerId: "codex", mode: "work", spaceId: space.id, workspaceId: null,
         collectionId: collection.id, configSnapshot: { atlasImage: true },
       });
       expect(startRun).toHaveBeenCalledOnce();

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "react-redux";
 import { useLocation, useNavigate, matchPath } from "react-router-dom";
 import { assistantChatHref, mateChatKey } from "@/features/assistants/lib/assistant-navigation";
@@ -10,9 +10,10 @@ import type { RootState } from "@/lib/redux";
 import { useGetAccountQuery } from "@/lib/redux/api/accountApi";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { openReviewTab, setEditorMinimized, setReviewMinimized, type WorkspaceState } from "@/lib/redux/slices/workspaceSlice";
+import { selectTerminal, terminalWorkspaceKey } from "@/lib/redux/slices/terminalSlice";
 import { recordVisit } from "@/lib/redux/slices/recentItemsSlice";
 import { moveMatePanes, saveSplitLayout, type PreviewGroup } from "@/lib/redux/slices/previewSlice";
-import { focusPane, initialLayout, layoutForPreview, layoutWithWorkspacePane, nextEditorKey, openPane, promoteEditor, promotePane, type Companion, type EditorKind, type FileEditorPane, type Layout } from "./layout";
+import { focusPane, initialLayout, layoutForPreview, layoutWithWorkspacePane, layoutWithTerminals, nextEditorKey, openPane, promoteEditor, promotePane, type Companion, type EditorKind, type FileEditorPane, type Layout, type TerminalPane } from "./layout";
 
 function chatLayout(group: PreviewGroup | undefined, owner: string) {
   const saved = group?.split && (!group.split.owner || group.split.owner === owner) ? group.split.layout : initialLayout;
@@ -36,7 +37,14 @@ function useVisit(ownerKey: string | undefined, kind?: EditorKind, id?: string |
   }, [dispatch, ownerKey, kind, id]);
 }
 
-export function useSplitLayout(enabled: boolean, preview: ReturnType<typeof usePreviewPanel>) {
+const NO_TERMINALS: TerminalPane[] = [];
+
+export function useSplitLayout(
+  enabled: boolean,
+  preview: ReturnType<typeof usePreviewPanel>,
+  terminals: TerminalPane[] = NO_TERMINALS,
+) {
+  const [capacity, setCapacity] = useState(1);
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const store = useStore<RootState>();
@@ -64,8 +72,9 @@ export function useSplitLayout(enabled: boolean, preview: ReturnType<typeof useP
   const savedLayout = available
     ? layoutWithWorkspacePane(layoutWithWorkspacePane(chatLayout(group, owner), "editor", editor, editorMinimized), "review", review, reviewMinimized)
     : initialLayout;
-  const layout = promoteEditor(savedLayout, editorKind, editorId);
-  const promoted = layout !== savedLayout;
+  const withTerminals = layoutWithTerminals(savedLayout, workspacePanes ? terminals : NO_TERMINALS);
+  const layout = promoteEditor(withTerminals, editorKind, editorId);
+  const promoted = layout !== withTerminals;
   const setLayout = useCallback((update: (current: Layout) => Layout) => {
     // Read at event time: a preview activation and a pane focus can occur
     // in the same event, before the subscribed component has rendered.
@@ -84,7 +93,8 @@ export function useSplitLayout(enabled: boolean, preview: ReturnType<typeof useP
     const currentEditor = currentWorkspaceId ? fileEditor(currentWorkspaceId, workspace.selectedFile) : undefined;
     const currentReview = currentWorkspaceId && workspace.reviewTabOpen ? reviewPane(currentWorkspaceId) : undefined;
     const withEditor = layoutWithWorkspacePane(chatLayout(latest, owner), "editor", currentEditor, !!workspace?.editorMinimized);
-    const current = layoutWithWorkspacePane(withEditor, "review", currentReview, !!workspace?.reviewMinimized);
+    const withReview = layoutWithWorkspacePane(withEditor, "review", currentReview, !!workspace?.reviewMinimized);
+    const current = layoutWithTerminals(withReview, currentWorkspaceId ? terminals : NO_TERMINALS);
     const next = update(promoteEditor(current, editorKind, editorId));
     if (next === current) return;
     for (const pane of [currentEditor, currentReview]) {
@@ -98,7 +108,7 @@ export function useSplitLayout(enabled: boolean, preview: ReturnType<typeof useP
     store.dispatch(saveSplitLayout({ ownerKey: key, split: {
       owner, id: saved?.id ?? crypto.randomUUID(), layout: next,
     } }));
-  }, [store, ownerKey, owner, groupId, editorKind, editorId, workspacePanes, workspaceId]);
+  }, [store, ownerKey, owner, groupId, editorKind, editorId, workspacePanes, workspaceId, terminals]);
 
   // Navigating within a library reuses the same group. A minimized primary pane
   // must become visible again when it takes on a different page or library.
@@ -111,7 +121,19 @@ export function useSplitLayout(enabled: boolean, preview: ReturnType<typeof useP
     previousPath.current = routeKey;
   }, [available, routeKey, pathname, mates, playbooks, promoted, setLayout]);
 
-  function open(pane: Companion | { kind: "preview" }) {
+  // Only a user selection changes the shortcut target. When minimizing a
+  // shell, the sibling that inherits focus must not steal the next toggle.
+  function select(key: string, previewId?: string) {
+    if (previewId) preview.select(previewId);
+    const pane = layout.panes.find(item => item.key === key);
+    if (pane?.kind === "terminal" && workspaceId) {
+      const backend = store.getState().backends.activeBackendId ?? "local";
+      store.dispatch(selectTerminal({ key: terminalWorkspaceKey(backend, workspaceId), id: pane.id }));
+    }
+    setLayout(current => focusPane(current, key));
+  }
+
+  function open(pane: Companion | TerminalPane | { kind: "preview" }) {
     if (pane.kind !== "editor" && pane.kind !== "review") preview.reveal();
     if (group.expanded) preview.toggleExpanded();
     if (mates && !mainMateId && pane.kind === "mate") {
@@ -156,7 +178,7 @@ export function useSplitLayout(enabled: boolean, preview: ReturnType<typeof useP
 
   const visitOwner = account?.id ? owner : undefined;
   const focused = active ? layout.panes.find(pane => pane.key === layout.recent.at(-1)) : undefined;
-  const companion = focused && focused.kind !== "main" && focused.kind !== "preview" && focused.kind !== "editor" && focused.kind !== "review" ? focused : undefined;
+  const companion = focused && (focused.kind === "page" || focused.kind === "playbook" || focused.kind === "mate") ? focused : undefined;
   useVisit(visitOwner, "page", page);
   useVisit(visitOwner, "playbook", book);
   useVisit(visitOwner, "mate", mainMateId);
@@ -164,7 +186,7 @@ export function useSplitLayout(enabled: boolean, preview: ReturnType<typeof useP
 
   const mainIcon: EditorKind | "atlas" | "main" = mates ? "mate" : playbooks ? "playbook" : page ? "page" : isAtlasRoute(pathname) ? "atlas" : "main";
   return {
-    owner, groupId: groupId ?? ownerKey, accountId: account?.id ?? "", active, layout, setLayout, preview,
+    capacity, setCapacity, select, owner, groupId: groupId ?? ownerKey, accountId: account?.id ?? "", active, layout, setLayout, preview,
     mainPageId: page, mainBookId: book, mainMateId, mainIcon,
     closeMate: active && mainMateId && layout.panes.some(pane => pane.kind === "mate") ? closeMate : undefined,
     openFileEditor: workspacePanes ? open : null,

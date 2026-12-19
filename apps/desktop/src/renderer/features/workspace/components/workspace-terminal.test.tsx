@@ -1,18 +1,29 @@
 // @vitest-environment jsdom
 import { configureStore } from "@reduxjs/toolkit";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Provider } from "react-redux";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHANNELS } from "@mains/contracts/channels";
 import type { TerminalCreateOptions, TerminalSession } from "@mains/contracts/terminal";
-import { BOTTOM_TERMINAL_ANIM_MS } from "@/lib/layout";
-import { installOverlayFrameClock } from "@/lib/overlay-test-fixtures";
+import { MemoryRouter } from "react-router-dom";
+import { SplitWorkspace } from "@/components/layout/split/split-workspace";
+import { useSplitLayout } from "@/components/layout/split/use-split-layout";
+import workspaceReducer, { activateWorkspaceView, setActiveTab, setComposerContextKey } from "@/lib/redux/slices/workspaceSlice";
+import { composerOwnerKey } from "../lib/ui-context";
+import { isTerminalOwnerReady, useTerminalActions, useTerminalPanes } from "@/components/layout/split/terminal-actions";
+import { useAppSelector } from "@/lib/redux/hooks";
+import preview, { EMPTY_PREVIEW_GROUP } from "@/lib/redux/slices/previewSlice";
 import { baseApi } from "@/lib/redux/api/baseApi";
-import { terminalApi } from "@/lib/redux/api/terminalApi";
-import terminalReducer, { selectTerminal, terminalWorkspaceKey } from "@/lib/redux/slices/terminalSlice";
+import terminalReducer, { requestTerminal, terminalWorkspaceKey } from "@/lib/redux/slices/terminalSlice";
 import appSettingsReducer from "@/lib/redux/slices/appSettingsSlice";
 import { resetTransport, setTransport, type Transport } from "@/lib/transport";
-import { WorkspaceTerminal } from "./workspace-terminal";
+vi.mock("@/lib/redux/api/accountApi", async original => ({
+  ...await original<typeof import("@/lib/redux/api/accountApi")>(),
+  useGetAccountQuery: () => ({ currentData: { id: "account" } }),
+}));
+vi.mock("@/features/atlas/hooks/use-atlas-tabs", () => ({ useAtlasOwnerKey: () => "account" }));
+vi.mock("@/hooks/use-shell-header-chrome", () => ({ useShellHeaderChrome: () => ({}) }));
+vi.mock("@/components/layout/split/companion-pane", () => ({ CompanionPane: () => null }));
 
 vi.mock("./xterm-terminal", () => ({ XtermTerminal: ({ id, persistent }: { id: string; persistent: boolean }) => <div data-testid="terminal-view" data-session={id} data-persistent={persistent} /> }));
 
@@ -24,7 +35,7 @@ let sessions: TerminalSession[];
 let testStore: ReturnType<typeof makeStore>;
 const events = new Map<string, Set<(payload: unknown) => void>>();
 const invoke = vi.fn();
-const hide = vi.fn();
+
 const transport: Transport = {
   kind: "test", invoke, status: () => "connected", onStatusChange: () => () => {},
   subscribe(channel, callback) {
@@ -37,25 +48,46 @@ const transport: Transport = {
 function changed() { for (const callback of events.get(CHANNELS.terminal.changed) ?? []) callback({}); }
 function makeStore() {
   return configureStore({ reducer: { [baseApi.reducerPath]: baseApi.reducer, terminal: terminalReducer,
+    preview, workspace: (state = { activeWorkspaceId: "a" }, action) =>
+      action.type === "test/switch" ? { activeWorkspaceId: action.payload as string } : state,
     appSettings: appSettingsReducer, backends: () => ({ activeBackendId: null }) },
   middleware: (defaults) => defaults().concat(baseApi.middleware) });
 }
-function workspace(workspaceId = "a", isOpen = true) {
-  return <Provider store={testStore}><WorkspaceTerminal workspaceId={workspaceId}
-    workspaceName={workspaceId === "a" ? "Website" : "API"} rootPath={`/tmp/${workspaceId}`} isOpen={isOpen} onHide={hide} /></Provider>;
+function Shell({ enabled }: { enabled: boolean }) {
+  const id = useAppSelector(state => state.workspace.activeWorkspaceId)!;
+  const group = useAppSelector(state => state.preview.byOwner[id] ?? EMPTY_PREVIEW_GROUP);
+  const catalog = useTerminalPanes(enabled ? id : undefined);
+  const controller = useSplitLayout(true, {
+    group, ownerKey: id, activeTab: null, isOpen: false, canOpen: true, isExpanded: false,
+    workspaceScoped: enabled, canExpand: true, reveal: vi.fn(), toggleExpanded: vi.fn(),
+    hide: vi.fn(), select: vi.fn(),
+  }, catalog.panes);
+  const actions = useTerminalActions(enabled ? { id, name: "Website", rootPath: "/tmp/" + id } : undefined, catalog, controller);
+  return <>
+    {actions && <>
+      <button onClick={actions.create}>New terminal</button>
+      <button onClick={actions.toggle}>Toggle terminal</button>
+    </>}
+    <SplitWorkspace left="0px" right="0px" sidebarCollapsed={false} mainTitle="Project"
+      controller={controller} previewPanel={null}>Chat</SplitWorkspace>
+  </>;
+}
+
+function workspace(enabled = true) {
+  return <Provider store={testStore}><MemoryRouter initialEntries={["/code/a"]}><Shell enabled={enabled} /></MemoryRouter></Provider>;
 }
 
 beforeEach(() => {
   sessions = [];
   events.clear();
-  hide.mockClear();
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1100, 650));
   invoke.mockReset().mockImplementation(async (channel: string, args: unknown[] = []) => {
     if (channel === CHANNELS.terminal.list) return { success: true, data: sessions.map((entry) => ({ ...entry })) };
     if (channel === CHANNELS.terminal.create) {
       const options = args[0] as TerminalCreateOptions;
       const existing = sessions.find((entry) => entry.id === options.id);
       if (existing) return { success: true, data: { session: existing, data: "", sequence: 0 } };
-      const created = { ...session(options.id, options.workspaceId), cwd: options.cwd!,
+      const created = { ...session(options.id, options.workspaceId), cwd: options.cwd!, instanceId: "process-" + options.id,
         title: `Terminal ${sessions.filter((entry) => entry.workspaceId === options.workspaceId).length + 1}` };
       sessions.push(created);
       changed();
@@ -79,192 +111,117 @@ afterEach(async () => {
   testStore.dispatch(baseApi.util.resetApiState());
   await Promise.resolve();
   resetTransport();
-  vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-describe("workspace terminal tabs", () => {
-  it("keeps the second terminal visible while a new terminal waits for the catalog refresh", async () => {
-    sessions = [session("first"), session("second", "a", "Terminal 2")];
-    const key = terminalWorkspaceKey("local", "a");
-    testStore.dispatch(selectTerminal({ key, id: "second" }));
-    render(workspace());
-    await waitFor(() => expect(screen.getByTestId("terminal-view").getAttribute("data-session")).toBe("second"));
-    const original = invoke.getMockImplementation()!;
-    const pending: ((value: unknown) => void)[] = [];
-    let delayCatalog = true;
-    invoke.mockImplementation((channel, args) => channel === CHANNELS.terminal.list && delayCatalog
-      ? new Promise((resolve) => pending.push(resolve)) : original(channel, args));
-    fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
-    await waitFor(() => expect(sessions).toHaveLength(3));
-    await waitFor(() => expect(testStore.getState().terminal.selectedByWorkspace[key]).toBe(sessions[2].id));
-    const duringRefresh = screen.getByTestId("terminal-view").getAttribute("data-session");
-    delayCatalog = false;
-    act(() => { for (const finish of pending) finish({ success: true, data: [...sessions] }); });
-    await waitFor(() => expect(screen.getByTestId("terminal-view").getAttribute("data-session")).toBe(sessions[2].id));
-    expect(duringRefresh).toBe("second");
-  });
+const terminal = (number: number) => screen.findByRole("region", { name: "Terminal " + number });
+const toggle = () => fireEvent.click(screen.getByText("Toggle terminal"));
+const create = () => fireEvent.click(screen.getByText("New terminal"));
 
-  it("creates tabs on demand and retains each workspace's selected terminal through hide and navigation", async () => {
-    const view = render(workspace("a", false));
-    await waitFor(() => expect(invoke).toHaveBeenCalledWith(CHANNELS.terminal.list, []));
-    expect(sessions).toHaveLength(0);
-    view.rerender(workspace());
-    await screen.findByRole("tab", { name: "Terminal 1" });
-    fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
-    await screen.findByRole("tab", { name: "Terminal 2" });
-    fireEvent.click(screen.getByRole("tab", { name: "Terminal 1" }));
-    await waitFor(() => expect(screen.getByTestId("terminal-view").getAttribute("data-session")).toBe(sessions[0].id));
-    expect(screen.getByTestId("terminal-view").getAttribute("data-persistent")).toBe("true");
-    fireEvent.click(screen.getByRole("button", { name: "Hide terminal" }));
-    expect(hide).toHaveBeenCalledOnce();
-    view.rerender(workspace("a", false));
-    expect(screen.getByTestId("terminal-view").closest("section")?.hasAttribute("inert")).toBe(true);
-    view.rerender(workspace("b"));
-    await waitFor(() => expect(sessions.filter((entry) => entry.workspaceId === "b")).toHaveLength(1));
-    view.rerender(workspace("a"));
-    await screen.findByRole("tab", { name: "Terminal 2" });
-    expect(screen.getByRole("tab", { name: "Terminal 1" }).getAttribute("aria-selected")).toBe("true");
-    view.unmount();
-    expect(sessions).toHaveLength(3);
-    expect(invoke.mock.calls.some(([channel]) => channel === CHANNELS.terminal.destroy)).toBe(false);
-  });
-
-  it("mounts xterm on the frame after the current opening transition finishes", async () => {
-    sessions = [session("existing")];
-    const frames = installOverlayFrameClock();
-    const view = render(workspace("a", false));
-    const drawer = view.container.firstElementChild!;
+describe("workspace terminal panes", () => {
+  it("waits for the first catalog before handling a shortcut and reuses the existing shell", async () => {
     let finish!: () => void;
-    const finished = new Promise<void>((resolve) => { finish = resolve; });
-    Object.defineProperty(drawer, "getAnimations", {
-      value: () => [{ transitionProperty: "height", finished }],
-    });
-
-    view.rerender(workspace());
-    await screen.findByRole("tab", { name: "Terminal 1" });
-    act(() => frames.flush());
-    expect(screen.queryByTestId("terminal-view")).toBeNull();
-    await act(async () => finish());
-    expect(screen.queryByTestId("terminal-view")).toBeNull();
-    act(() => frames.flush());
-    expect(await screen.findByTestId("terminal-view")).toBeTruthy();
-  });
-
-  it("ignores an opening transition that reports completion while the drawer is closing", async () => {
-    sessions = [session("existing")];
-    const frames = installOverlayFrameClock();
-    const view = render(workspace("a", false));
-    const drawer = view.container.firstElementChild!;
-    let finish!: () => void;
-    const finished = new Promise<void>((resolve) => { finish = resolve; });
-    Object.defineProperty(drawer, "getAnimations", {
-      value: () => [{ transitionProperty: "height", finished }],
-    });
-
-    view.rerender(workspace());
-    await screen.findByRole("tab", { name: "Terminal 1" });
-    act(() => frames.flush());
-    view.rerender(workspace("a", false));
-    await act(async () => finish());
-    act(() => frames.flush());
-    expect(screen.queryByTestId("terminal-view")).toBeNull();
-  });
-
-  it("keeps the same terminal view through a reversed close and detaches it after a full exit", async () => {
-    sessions = [session("existing")];
-    const view = render(workspace());
-    const terminal = await screen.findByTestId("terminal-view");
-    vi.useFakeTimers();
-    view.rerender(workspace("a", false));
-    act(() => vi.advanceTimersByTime(BOTTOM_TERMINAL_ANIM_MS / 2));
-    expect(screen.getByTestId("terminal-view")).toBe(terminal);
-    view.rerender(workspace());
-    act(() => vi.advanceTimersByTime(BOTTOM_TERMINAL_ANIM_MS));
-    expect(screen.getByTestId("terminal-view")).toBe(terminal);
-    expect(terminal.closest("section")?.hasAttribute("inert")).toBe(false);
-
-    view.rerender(workspace("a", false));
-    act(() => vi.advanceTimersByTime(BOTTOM_TERMINAL_ANIM_MS));
-    expect(screen.queryByTestId("terminal-view")).toBeNull();
-  });
-
-  it("retains the closing tab when idle cleanup removes it", async () => {
-    sessions = [session("idle")];
-    const view = render(workspace());
-    const terminal = await screen.findByTestId("terminal-view");
-    vi.useFakeTimers();
-    view.rerender(workspace("a", false));
-    sessions = [];
-    changed();
-    await act(() => vi.advanceTimersByTimeAsync(100));
-    expect(terminalApi.endpoints.getTerminalSessions.select()(testStore.getState()).data).toEqual([]);
-    expect(screen.getByTestId("terminal-view")).toBe(terminal);
-  });
-
-  it("restores a shell when idle cleanup finishes after the drawer has reopened", async () => {
-    sessions = [session("idle")];
-    const view = render(workspace());
-    const terminal = await screen.findByTestId("terminal-view");
-    vi.useFakeTimers();
-    view.rerender(workspace("a", false));
-    view.rerender(workspace());
-    expect(screen.getByTestId("terminal-view")).toBe(terminal);
-    sessions = [];
-    changed();
-    await act(() => vi.advanceTimersByTimeAsync(BOTTOM_TERMINAL_ANIM_MS));
-    expect(screen.getByTestId("terminal-view").getAttribute("data-session")).toBe("terminal-a");
-  });
-
-  it("detaches immediately when reduced motion is enabled", async () => {
-    vi.mocked(window.matchMedia).mockReturnValue({
-      matches: true, addEventListener() {}, removeEventListener() {},
-    } as unknown as MediaQueryList);
-    sessions = [session("existing")];
-    const view = render(workspace());
-    await screen.findByTestId("terminal-view");
-    view.rerender(workspace("a", false));
-    expect(screen.queryByTestId("terminal-view")).toBeNull();
-  });
-
-  it("stops only the selected terminal and does not respawn the last stopped tab", async () => {
-    sessions = [session("existing")];
+    invoke.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ success: true, data: [session("existing")] });
+    }));
     render(workspace());
-    await screen.findByRole("tab", { name: "Terminal 1" });
-    const id = sessions[0].id;
-    fireEvent.click(screen.getByRole("button", { name: "Stop Terminal 1" }));
-    await waitFor(() => expect(hide).toHaveBeenCalledOnce());
-    await screen.findByText("No open terminals");
-    expect(invoke).toHaveBeenCalledWith(CHANNELS.terminal.destroy, [id]);
-    expect(sessions).toHaveLength(0);
-    expect(invoke.mock.calls.filter(([channel]) => channel === CHANNELS.terminal.create)).toHaveLength(0);
-    fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
-    await screen.findByRole("tab", { name: "Terminal 1" });
-    expect(sessions).toHaveLength(1);
-  });
-
-  it("reopens existing backend sessions without creating another shell", async () => {
-    sessions = [session("existing")];
-    render(workspace());
-    await screen.findByRole("tab", { name: "Terminal 1" });
+    toggle();
+    await act(async () => finish());
+    expect((await screen.findByTestId("terminal-view")).dataset.session).toBe("existing");
     expect(invoke.mock.calls.some(([channel]) => channel === CHANNELS.terminal.create)).toBe(false);
   });
 
-  it("uses the same initial shell when rapid navigation overlaps create replies", async () => {
-    const original = invoke.getMockImplementation()!;
-    const pending: (() => void)[] = [];
-    invoke.mockImplementation((channel, args) => channel === CHANNELS.terminal.create
-      ? new Promise((resolve) => { pending.push(() => { void original(channel, args).then(resolve); }); })
-      : original(channel, args));
-    const first = render(workspace());
-    await waitFor(() => expect(pending).toHaveLength(1));
-    first.unmount();
+  it("creates independent workspace shells, lets them move and closes just one process", async () => {
     render(workspace());
-    await waitFor(() => expect(pending).toHaveLength(2));
-    const ids = invoke.mock.calls.filter(([channel]) => channel === CHANNELS.terminal.create).map(([, args]) => args[0].id);
-    expect(ids).toEqual(["terminal-a", "terminal-a"]);
-    act(() => { for (const finish of pending) finish(); });
-    await screen.findByRole("tab", { name: "Terminal 1" });
+    create();
+    const first = await terminal(1);
+    const view = await within(first).findByTestId("terminal-view");
+    expect(view.dataset.persistent).toBe("true");
+    create();
+    const second = await terminal(2);
+    expect(sessions).toHaveLength(2);
+    expect(sessions[0].id).not.toBe(sessions[1].id);
+    expect(invoke).toHaveBeenCalledWith(CHANNELS.terminal.create, [{
+      id: sessions[0].id, cwd: "/tmp/a", workspaceId: "a", workspaceName: "Website",
+    }]);
+    expect(screen.queryByRole("tablist")).toBeNull();
+    fireEvent.keyDown(within(second).getByLabelText("Move pane"), { key: "ArrowLeft", altKey: true });
+    expect(testStore.getState().preview.byOwner.a.split?.layout.panes.map(item => item.key))
+      .toEqual(["main", "terminal:" + sessions[1].id, "terminal:" + sessions[0].id]);
+    const stopped = sessions[1];
+    fireEvent.click(within(second).getByLabelText("Close Terminal 2"));
+    await waitFor(() => expect(second.isConnected).toBe(false));
+    expect(invoke).toHaveBeenCalledWith(CHANNELS.terminal.destroy, [stopped.id, stopped.instanceId]);
+    expect(view.isConnected).toBe(true);
+    fireEvent.click(within(first).getByLabelText("Close Terminal 1"));
+    await waitFor(() => expect(first.isConnected).toBe(false));
+    expect(sessions).toHaveLength(0);
+  });
+
+  it("toggles the last focused shell and preserves minimized processes across mode and workspace changes", async () => {
+    const host = render(workspace());
+    create();
+    const first = await terminal(1);
+    create();
+    await terminal(2);
+    fireEvent.pointerDown(first);
+    toggle();
+    expect(screen.getByLabelText("Restore Terminal 1")).toBeTruthy();
+    expect(screen.getByLabelText("Close Terminal 2")).toBeTruthy();
+    toggle();
+    await terminal(1);
+    expect(screen.getByLabelText("Close Terminal 2")).toBeTruthy();
+    fireEvent.click(within(await terminal(1)).getByLabelText("Minimize pane"));
+    host.rerender(workspace(false));
+    expect(screen.queryByText("New terminal")).toBeNull();
+    expect(screen.queryAllByTestId("terminal-view")).toHaveLength(0);
+    host.rerender(workspace());
+    act(() => { testStore.dispatch({ type: "test/switch", payload: "b" }); });
+    expect(screen.queryByLabelText("Restore Terminal 1")).toBeNull();
+    act(() => { testStore.dispatch({ type: "test/switch", payload: "a" }); });
+    expect(screen.getByLabelText("Restore Terminal 1")).toBeTruthy();
+    expect(invoke.mock.calls.some(([channel]) => [CHANNELS.terminal.destroy, CHANNELS.terminal.destroyIdle].includes(channel))).toBe(false);
+    expect(sessions).toHaveLength(2);
+  });
+
+  it("waits for the destination chat when navigating to a server in another project", () => {
+    const context = { backendId: null, workspaceId: "b", spaceId: "s", providerId: "codex", mode: "developer" };
+    const oldOwner = composerOwnerKey({ ...context, workspaceId: "a" }, "first");
+    let state = workspaceReducer(undefined, setComposerContextKey(oldOwner));
+    state = workspaceReducer(state, activateWorkspaceView({ key: "b", workspaceId: "b", providerId: "codex" }));
+    expect(isTerminalOwnerReady(state, "local")).toBe(false);
+    state = workspaceReducer(state, setComposerContextKey(composerOwnerKey(context, null)));
+    expect(isTerminalOwnerReady(state, "local")).toBe(false);
+    state = workspaceReducer(state, setActiveTab("second"));
+    expect(isTerminalOwnerReady(state, "local")).toBe(false);
+    state = workspaceReducer(state, setComposerContextKey(composerOwnerKey(context, "second")));
+    expect(isTerminalOwnerReady(state, "local")).toBe(true);
+  });
+
+  it("restores an existing server by id after navigation without starting a shell", async () => {
+    sessions = [session("first", "b"), session("server", "b", "Terminal 2")];
+    render(workspace());
+    act(() => { testStore.dispatch(requestTerminal({ key: terminalWorkspaceKey("local", "b"), id: "server" })); });
+    expect(screen.queryByTestId("terminal-view")).toBeNull();
+    act(() => { testStore.dispatch({ type: "test/switch", payload: "b" }); });
+    expect((await screen.findByTestId("terminal-view")).dataset.session).toBe("server");
+    toggle();
+    expect(screen.getByLabelText("Restore Terminal 2")).toBeTruthy();
+    toggle();
+    expect((await screen.findByTestId("terminal-view")).dataset.session).toBe("server");
+    expect(invoke.mock.calls.some(([channel]) => channel === CHANNELS.terminal.create)).toBe(false);
+  });
+
+  it("resumes sessions from the backend and removes a stopped server from the group", async () => {
+    sessions = [session("restored")];
+    render(workspace());
+    fireEvent.click(await screen.findByLabelText("Restore Terminal 1"));
+    expect((await screen.findByTestId("terminal-view")).dataset.session).toBe("restored");
+    act(() => { sessions = []; changed(); });
+    await waitFor(() => expect(screen.queryByLabelText("Close Terminal 1")).toBeNull());
+    toggle();
+    expect((await screen.findByTestId("terminal-view")).dataset.session).toBe("terminal-a");
     expect(sessions).toHaveLength(1);
   });
 });

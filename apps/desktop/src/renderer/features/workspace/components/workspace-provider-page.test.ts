@@ -117,7 +117,6 @@ vi.mock("@/features/workspace/components", () => ({
   WorkspaceTabs: (props: ComponentProps<typeof WorkspaceTabs>) =>
     createElement("div", { "data-testid": "tabs" }, page.realTabs && createElement(WorkspaceTabs, props)),
   TerminalSection: () => null,
-  WorkspaceTerminal: () => null,
   GoalSummaryBar: () => null,
   TodoSummaryBar: () => null,
 }));
@@ -168,9 +167,6 @@ vi.mock("@/lib/redux/hooks", () => ({
     }),
 }));
 
-vi.mock("@/hooks/use-bottom-terminal", () => ({
-  useBottomTerminal: () => ({ isOpen: false }),
-}));
 vi.mock("@/hooks/use-mode-config", () => ({
   useModeConfig: () => ({ mode: page.mode, showTabs: page.mode === "developer", showChangesTab: page.mode === "developer", showTerminal: false }),
 }));

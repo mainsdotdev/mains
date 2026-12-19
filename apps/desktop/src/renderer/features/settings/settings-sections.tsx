@@ -9,7 +9,6 @@ import {
   OpenCode,
   FolderGit,
   Keyboard,
-  Personalize,
   Playbooks,
   Relay,
   Settings,
@@ -24,9 +23,6 @@ import AppearanceSettings from "./components/appearance";
 import GitSettings from "./components/git";
 import { PlaceholderSection } from "./components/settings-layout";
 
-const PersonalizationSettings = lazy(
-  () => import("./components/personalization"),
-);
 const ConnectionsSettings = lazy(
   () => import("./components/connections/connections"),
 );
@@ -66,7 +62,6 @@ export type SettingsRouteId =
   | "lens"
   | "shortcuts"
   | "notifications"
-  | "personalization"
   | "connections"
   | "schedules"
   | "security"
@@ -109,7 +104,6 @@ export type SettingsNavItem = {
 
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   { id: "general", label: "General", icon: Settings, showInNav: true, navGroup: "app", Component: GeneralSettings },
-  { id: "personalization", label: "Profile", icon: Personalize, showInNav: true, navGroup: "app", Component: PersonalizationSettings },
   { id: "appearance", label: "Appearance", icon: Sun, showInNav: true, navGroup: "app", Component: AppearanceSettings },
   { id: "backends", label: "Connect", icon: Relay, showInNav: true, navGroup: "app", Component: BackendsSettings },
   { id: "playbooks", label: "Playbooks", icon: Playbooks, showInNav: true, navGroup: "features", Component: PlaybookSettings },

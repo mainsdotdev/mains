@@ -39,6 +39,16 @@ afterEach(() => {
 });
 
 describe("native New menu", () => {
+  it("returns a Terminal shortcut index without sending workspace data to AppKit", async () => {
+    const [, handle] = mock.handle.mock.calls[0];
+    const result = handle(sender, { ...request, items: [...request.items,
+      { kind: "terminal", title: "New terminal", create: true, cwd: "/private" }] });
+    const [, bytes, choose] = mock.show.mock.calls[0];
+    expect(JSON.parse(bytes.toString()).items[1]).toEqual({ kind: "terminal", title: "New terminal", create: true });
+    choose(1);
+    await expect(result).resolves.toEqual({ success: true, data: 1 });
+  });
+
   it("projects labels and zoomed coordinates, then releases the host listeners", async () => {
     const [channel, handle] = mock.handle.mock.calls[0];
     expect(channel).toBe(CHANNELS.app.showNewMenu);

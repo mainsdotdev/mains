@@ -1,7 +1,8 @@
 import { lazy, Suspense } from "react";
 import { Close, Bash } from "@/components/ui/icons";
 import { Body, Button } from "@/components/ui";
-import { BOTTOM_TERMINAL_CONTENT_HEIGHT, BOTTOM_TERMINAL_HEIGHT } from "@/lib/layout";
+
+const SIGN_IN_HEIGHT = "15.5rem";
 
 // xterm is only useful after the user opens the terminal. Keeping it behind
 // this boundary removes its parser and renderer from normal app startup.
@@ -40,13 +41,13 @@ export function TerminalSection({
     <div
       className="w-full min-w-0 shrink-0 overflow-hidden transition-[height,padding-top] duration-300 ease-out"
       style={{
-        height: isOpen ? BOTTOM_TERMINAL_HEIGHT : "0px",
+        height: isOpen ? SIGN_IN_HEIGHT : "0px",
         paddingTop: isOpen ? "0.3125rem" : "0px",
       }}
     >
       <div
         className={`flex flex-col overflow-hidden ${panel ? "rounded-3xl bg-(--glass-fill-surface)" : "rounded-2xl bg-primary dark:bg-primary-950"}`}
-        style={{ height: BOTTOM_TERMINAL_CONTENT_HEIGHT }}
+        style={{ height: `calc(${SIGN_IN_HEIGHT} - 0.3125rem)` }}
       >
         <div className={`flex items-center justify-between pt-3 pb-1 ${panel ? "px-4" : "px-3"}`}>
           <div className="flex items-center gap-1">

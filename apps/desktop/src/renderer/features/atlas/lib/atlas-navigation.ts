@@ -1,5 +1,4 @@
 import type { AtlasKind } from "@mains/contracts/atlas";
-import type { ImageProvider } from "./image-creation";
 
 export type AtlasType = "all" | AtlasKind;
 export type AtlasScope = "all" | "generated" | "uploads" | "saved" | "favorites";
@@ -31,10 +30,9 @@ export function atlasLibraryHref(type: AtlasType = "all", scope: AtlasScope = "a
   return `/atlas${params.size ? `?${params}` : ""}`;
 }
 
-export function atlasImageCreatorHref(collectionId = "", runId?: string, providerId?: ImageProvider) {
+export function atlasImageCreatorHref(collectionId = "", runId?: string) {
   const path = runId ? `/atlas/images/runs/${encodeURIComponent(runId)}` : "/atlas/images/new";
   const params = new URLSearchParams();
   if (collectionId) params.set("project", collectionId);
-  if (!runId && providerId) params.set("provider", providerId);
   return params.size ? `${path}?${params}` : path;
 }

@@ -1,7 +1,8 @@
 import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "../../db/client";
 import { accounts } from "../../db/schema";
-import type { AccountRecord, UpdateAccountRequest } from "./account.dto";
+import type { AccountUpdateFields } from "@mains/contracts/account";
+import type { AccountRecord } from "./account.dto";
 
 // ─────────────────────────────────────────────────────────────
 // Repository - Drizzle queries
@@ -22,7 +23,7 @@ export const accountRepo = {
 
   async update(
     id: string,
-    data: UpdateAccountRequest,
+    data: AccountUpdateFields,
     expectedProfile?: Pick<AccountRecord, "displayName" | "avatarUrl">,
   ): Promise<AccountRecord | null> {
     const db = getDb();

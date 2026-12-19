@@ -17,7 +17,6 @@ import { useResolvedAppTheme } from "@/hooks/use-app-theme";
 import { useIsDarkMode } from "@/hooks/use-is-dark-mode";
 import { isWorkspaceRoute } from "@/lib/layout";
 import { isElectron } from "@/lib/platform";
-import { useMcpAppExtensions } from "@/hooks/use-mcp-app-extensions";
 import { useMcpAppPanel } from "@/hooks/use-mcp-app-panel";
 import { McpAppRail } from "./mcp-app-rail";
 import { InstalledAppsMenu } from "./installed-apps-menu";
@@ -28,6 +27,7 @@ import { useNavigationRailGlass } from "./use-navigation-rail-glass";
 
 interface NavigationRailProps {
   showTasks: boolean;
+  showMcpApps?: boolean;
   pluginsDisabledReason?: string;
   onHomeClick: () => void;
   onAtlasClick?: () => void;
@@ -35,6 +35,7 @@ interface NavigationRailProps {
 
 export function NavigationRail({
   showTasks,
+  showMcpApps = false,
   pluginsDisabledReason,
   onHomeClick,
   onAtlasClick,
@@ -50,7 +51,6 @@ export function NavigationRail({
   const translucent = appTheme[isDarkMode ? "dark" : "light"].translucent;
   const appPanel = useMcpAppPanel();
   const homeActive = isWorkspaceRoute(pathname) && !appPanel?.isOpen;
-  const { entries: appExtensions } = useMcpAppExtensions();
   const { currentData: supportsPlaybooks } = usePlaybookSupportQuery();
   const { reviewCount } = useGetPlaybooksQuery(undefined, {
     skip: !supportsPlaybooks,
@@ -177,7 +177,7 @@ export function NavigationRail({
             );
           })}
           {isElectron && <InstalledAppsMenu buttonClass={buttonClass} />}
-          {appExtensions.length > 0 && <McpAppRail entries={appExtensions} buttonClass={buttonClass} />}
+          {showMcpApps && <McpAppRail buttonClass={buttonClass} />}
         </div>
       </nav>
 

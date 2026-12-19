@@ -12,14 +12,12 @@ type SearchableSetting = ReturnType<typeof setting>;
 // Pages render these titles on the same row or section that owns the search ID.
 export const SETTINGS_SEARCH = {
   general: {
+    displayName: setting("display-name", "Display Name", "profile account name"),
+    avatarUrl: setting("avatar-url", "Avatar URL", "profile photo picture upload"),
     runDetail: setting("run-detail", "Run Detail", "output tool calls steps"),
     preventSleep: setting("prevent-sleep", "Prevent Sleep", "keep awake", () => capabilities.preventSleep),
     menuIcon: setting("menu-icon", getRuntimeOS() === "darwin" ? "Menu Bar Icon" : "Tray Icon", "system status", () => capabilities.windowChrome),
     updates: setting("software-updates", "Software Updates", "version installer download", () => capabilities.windowChrome),
-  },
-  personalization: {
-    displayName: setting("display-name", "Display Name", "profile account name"),
-    avatarUrl: setting("avatar-url", "Avatar URL", "profile photo picture"),
   },
   appearance: {
     mode: setting("mode", "Mode", "theme light dark auto system"),

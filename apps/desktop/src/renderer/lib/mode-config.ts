@@ -61,7 +61,7 @@ export interface ModeConfigDescriptor {
   showSources: boolean;
   /** Files/media produced by the active run, kept separate from its sources. */
   showDeliverables: boolean;
-  /** Workspace terminal drawer and its toggle. */
+  /** Workspace terminal panes and the terminal shortcut. */
   showTerminal: boolean;
   /** The right panel's Changes (git diff) tab. */
   showChangesTab: boolean;

@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { isAssistantRobotShape, normalizeAssistantAvatar } from "@mains/contracts/assistants";
-import { AssistantSteps, Playbooks } from "@/components/ui/icons";
+import { AssistantSteps, Bash, Playbooks } from "@/components/ui/icons";
 import { Compass, Globe } from "@/components/ui/icons/space";
 import { AssistantAvatar } from "@/features/assistants/components/assistant-avatar";
 import avatarCss from "@/features/assistants/components/assistant-avatar.css?inline";
@@ -9,7 +9,7 @@ import { iconTintClass, parseIcon } from "@/lib/icon-registry";
 import type { NewMenuKind, NewMenuRequest } from "../../../shared/new-menu";
 import type { NewMenuCatalog } from "./use-new-menu-actions";
 
-export const menuIcons = { mate: AssistantSteps, playbook: Playbooks, page: Globe, browser: Compass };
+export const menuIcons = { mate: AssistantSteps, playbook: Playbooks, page: Globe, browser: Compass, terminal: Bash };
 const size = 64;
 const svgUrl = (svg: string) => "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
 

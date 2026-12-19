@@ -14,7 +14,7 @@ interface NativeNewMenu {
 let native: NativeNewMenu | undefined;
 const dismiss = () => native?.close();
 
-const kinds: NewMenuKind[] = ["mate", "playbook", "page", "browser"];
+const kinds: NewMenuKind[] = ["mate", "playbook", "page", "browser", "terminal"];
 
 function present(window: BrowserWindow, request: NewMenuRequest | null) {
   if (!request) {

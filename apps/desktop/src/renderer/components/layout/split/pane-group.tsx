@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import { ActionDropdown, Button } from "@/components/ui";
-import { AssistantSteps, Chat, FileIconComponent, Page, Playbooks, Review, Web } from "@/components/ui/icons";
+import { AssistantSteps, Bash, Chat, FileIconComponent, Page, Playbooks, Review, Web } from "@/components/ui/icons";
 import { Globe } from "@/components/ui/icons/space";
 import { AssistantAvatar } from "@/features/assistants/components/assistant-avatar";
 import { AtlasPageIcon } from "@/features/atlas/components/atlas-page-icon";
@@ -14,8 +14,8 @@ import type { PreviewTab } from "@/lib/redux/slices/previewSlice";
 import type { Entry } from "./layout";
 import type { SplitController } from "./use-split-layout";
 
-const symbols = { atlas: "globe", main: "bubble.left", page: "doc.text", playbook: "play.rectangle", mate: "person.crop.circle", preview: "globe", review: "doc.text.magnifyingglass" };
-const icons = { atlas: Globe, main: Chat, page: Page, playbook: Playbooks, mate: AssistantSteps, preview: Web, review: Review };
+const symbols = { terminal: "terminal", atlas: "globe", main: "bubble.left", page: "doc.text", playbook: "play.rectangle", mate: "person.crop.circle", preview: "globe", review: "doc.text.magnifyingglass" };
+const icons = { terminal: Bash, atlas: Globe, main: Chat, page: Page, playbook: Playbooks, mate: AssistantSteps, preview: Web, review: Review };
 
 interface GroupItem {
   pane: Entry;

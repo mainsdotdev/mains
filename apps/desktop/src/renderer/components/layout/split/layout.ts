@@ -12,7 +12,14 @@ export type Companion = { id: string; title: string } & (
   | { kind: "page" }
   | WorkspacePane
 );
-export type Pane = { kind: "main" } | { kind: "preview"; id: string } | Companion;
+export interface TerminalPane {
+  kind: "terminal";
+  id: string;
+  instanceId?: string;
+  title: string;
+}
+
+export type Pane = TerminalPane | { kind: "main" } | { kind: "preview"; id: string } | Companion;
 export type Entry = Pane & { key: string };
 
 // Keep the visual order independent from recency. A narrow window temporarily
@@ -48,8 +55,37 @@ export function layoutWithWorkspacePane(
   return { ...layout, panes, recent };
 }
 
+// The backend owns the shells. Preserve order and visibility for known ones,
+// and park rediscovered sessions until explicitly restored (e.g. after reload).
+export function layoutWithTerminals(layout: Layout, terminals: readonly TerminalPane[]): Layout {
+  if (!terminals.length && !layout.panes.some(pane => pane.kind === "terminal")) return layout;
+  const remaining = new Map(terminals.map(pane => [pane.id, pane]));
+  const panes: Entry[] = [];
+  const removed = new Set<string>();
+  for (const pane of layout.panes) {
+    if (pane.kind !== "terminal") {
+      panes.push(pane);
+      continue;
+    }
+    const current = remaining.get(pane.id);
+    if (!current || current.instanceId !== pane.instanceId) {
+      removed.add(pane.key);
+      continue;
+    }
+    panes.push({ ...current, key: pane.key });
+    remaining.delete(pane.id);
+  }
+  for (const pane of remaining.values()) panes.push({ ...pane, key: "terminal:" + pane.id });
+  const recent = layout.recent.filter(key => !removed.has(key));
+  return { ...layout, panes, recent: recent.length ? recent : ["main"] };
+}
+
+export function paneCapacity(width: number) {
+  return Math.max(1, Math.min(3, Math.floor((width + GAP) / (MIN_WIDTH + GAP))));
+}
+
 export function visiblePanes(layout: Layout, width: number) {
-  const count = Math.max(1, Math.min(3, Math.floor((width + GAP) / (MIN_WIDTH + GAP))));
+  const count = paneCapacity(width);
   const visible = layout.recent.slice(-count);
   return layout.panes.filter(pane => visible.includes(pane.key));
 }

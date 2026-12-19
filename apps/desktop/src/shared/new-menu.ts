@@ -1,4 +1,4 @@
-export type NewMenuKind = "mate" | "playbook" | "page" | "browser";
+export type NewMenuKind = "mate" | "playbook" | "page" | "browser" | "terminal";
 
 /** Local window coordinates in CSS pixels. A null request dismisses the popover. */
 export interface NewMenuRequest {

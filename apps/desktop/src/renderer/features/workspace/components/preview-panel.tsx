@@ -50,6 +50,7 @@ export function PreviewPanel({ reserveLayoutControls = false, skipCloseAnimation
   const { prepareClose } = usePreviewTabLifecycle();
   const [closing, setClosing] = useState<Set<string>>(new Set());
   const [savingCopies, setSavingCopies] = useState<Set<string>>(new Set());
+  const [appActionsHost, setAppActionsHost] = useState<HTMLDivElement | null>(null);
   const instances = useMcpAppInstances();
 
   const saveCopy = async ({ id, doc }: Extract<PreviewTab, { kind: "document" }>) => {
@@ -134,6 +135,7 @@ export function PreviewPanel({ reserveLayoutControls = false, skipCloseAnimation
           }
         }}
         actions={<>
+          {preview.activeTab?.kind === "app" && <div ref={setAppActionsHost} className="contents" />}
           {tabActions(preview.activeTab)}
           <PreviewPanelControls label="preview" isExpanded={preview.isExpanded}
             onToggleExpanded={preview.canExpand ? preview.toggleExpanded : undefined}
@@ -154,7 +156,7 @@ export function PreviewPanel({ reserveLayoutControls = false, skipCloseAnimation
       <div id="preview-content" role={split ? undefined : "tabpanel"}
         aria-labelledby={!split && preview.activeTab ? `preview-tab-${preview.activeTab.id}` : undefined}
         className={split ? "contents" : "relative min-h-0 flex-1 overflow-hidden overscroll-none"}>
-        <PreviewControlsContext.Provider value={{ tabs: preview.group.tabs, tabActions, close: closeTab }}>
+        <PreviewControlsContext.Provider value={{ tabs: preview.group.tabs, tabActions, close: closeTab, appActionsHost }}>
           <BrowserPanel embedded splitTabId={split ? browserId ?? null : undefined}
             previewAnimatedIn={split ? !!browserId : isAnimatedIn} />
           <DocumentViewerPanel />

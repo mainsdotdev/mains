@@ -9,7 +9,7 @@ import {
 } from "@/lib/redux/slices/workspaceSlice";
 import { WORKSPACE_BASE_PATH } from "@/lib/route-utils";
 import { atlasImageCreatorHref } from "@/features/atlas/lib/atlas-navigation";
-import { isImageProvider } from "@/features/atlas/lib/image-creation";
+import { isAtlasImageRun } from "@/features/atlas/lib/image-creation";
 
 /** What a jump needs to know about a run: where it lives, and under which agent. */
 export type RunJumpTarget = Pick<
@@ -31,7 +31,7 @@ export function useJumpToRun(): (run: RunJumpTarget) => Promise<void> {
         navigate(`/assistants?${new URLSearchParams({ assistant: run.assistantId, run: run.id })}`);
         return;
       }
-      if (run.mode === "work" && isImageProvider(run.providerId) && run.configSnapshot?.atlasImage === true) {
+      if (isAtlasImageRun(run)) {
         navigate(atlasImageCreatorHref(run.collectionId ?? "", run.id));
         return;
       }

@@ -757,6 +757,17 @@ function assertProviderRunnable(providerId: string): void {
   }
 }
 
+function isLegacyCursorImageRun(run: RunResponse): boolean {
+  return run.providerId === PROVIDER_IDS.cursor && run.mode === "work" && run.configSnapshot?.atlasImage === true;
+}
+
+function assertRunRunnable(run: RunResponse): void {
+  assertProviderRunnable(run.providerId);
+  if (isLegacyCursorImageRun(run)) {
+    throw new Error("This Atlas image conversation is read-only. Start a new image with Codex.");
+  }
+}
+
 function assertRunTarget(run: RunResponse, expected: RunTarget | undefined): void {
   if (expected !== undefined && (!expected || expected.providerId !== run.providerId ||
       expected.spaceId !== (run.spaceId ?? null))) {
@@ -1863,7 +1874,7 @@ export const runsService = {
     assertOwnedRecord("runs", id);
     const storedRun = await runsRepo.findRunById(id);
     if (storedRun && Object.keys(payload).some((key) => key !== "title")) {
-      assertProviderRunnable(storedRun.providerId);
+      assertRunRunnable(storedRun);
     }
     if (storedRun?.assistantId && (payload.model !== undefined || payload.conversationSettings !== undefined || payload.configSnapshot !== undefined || payload.systemPrompt !== undefined || payload.toolPolicySnapshot !== undefined)) throw new Error("Assistant execution profiles are fixed in V1");
     if ("assistantId" in payload) throw new Error("Conversation assistant identity cannot be changed");
@@ -2535,13 +2546,12 @@ export const runsService = {
       }
       const mode = payload.mode === undefined ? spaceMode : payload.mode;
       if (!isModeId(mode)) throw new Error("Invalid run mode");
-      const atlasImage = payload.atlasImage === true;
-      const cursor = payload.providerId === PROVIDER_IDS.cursor;
+      const atlasImage = payload.atlasImage === true || payload.configSnapshot?.atlasImage === true;
       if (atlasImage && (mode !== "work" || assistant || payload.atlasPageId || payload.configSnapshot?.atlasPageId ||
-        (!cursor && payload.providerId !== PROVIDER_IDS.codex))) {
-        throw new Error("Atlas image creation requires a Codex or Cursor image conversation");
+        payload.providerId !== PROVIDER_IDS.codex)) {
+        throw new Error("Atlas image creation requires a Codex Work conversation");
       }
-      if (!providerSupportsMode(payload.providerId, mode) && !(atlasImage && cursor)) {
+      if (!providerSupportsMode(payload.providerId, mode)) {
         throw new Error(
           `Provider "${provider.displayName}" does not support ${mode} mode`,
         );
@@ -2909,7 +2919,7 @@ export const runsService = {
           !existing.sessionId && existing.configSnapshot?.handoffPending === true) {
         throw new Error("The conversation changed providers. Review your queued message on an updated iPhone.");
       }
-      assertProviderRunnable(existing.providerId);
+      assertRunRunnable(existing);
       const mentions = prepareAssistantMentions({ accountId, mode: existing.mode, assistantId: existing.assistantId ?? null, prompt: message, promptId: payload.clientPromptId, fallbackPromptId: payload.clientUserMessageId,
         context: { initialContext: additionalContext, contextFiles: payload.contextFiles, contextIssues: payload.contextIssues, contextSignals: payload.contextSignals, contextSkills: payload.contextSkills } });
       additionalContext = mentions.items;
@@ -3361,7 +3371,7 @@ export const runsService = {
       }
       assertProviderVisible(sourceRun.providerId, hiddenProviderId);
       assertRunTarget(sourceRun, payload.expectedTarget);
-      assertProviderRunnable(sourceRun.providerId);
+      assertRunRunnable(sourceRun);
       if (message === undefined) {
         assertRecordAvailable(recordKey("run", sourceRunId));
         assertRunCanContinue(sourceRun, runSessionRegistry.get(sourceRunId)?.phase, realtimeConnections.has(sourceRunId));
@@ -3633,7 +3643,7 @@ export const runsService = {
   // ─── Session inspection / deletion ───
   async canResumeRun(runId: string): Promise<boolean> {
     const run = await runsRepo.findRunById(runId);
-    if (!run || run.isReplica) return false;
+    if (!run || run.isReplica || isLegacyCursorImageRun(run)) return false;
 
     // Can only resume runs that completed (succeeded, failed, or canceled)
     if (run.status === "running" || run.status === "queued") {

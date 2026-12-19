@@ -4,7 +4,6 @@
 #import <QuartzCore/QuartzCore.h>
 #include <node_api.h>
 
-static const CGFloat Width = 408;
 static const CGFloat RowHeight = 41;
 static const CGFloat ListInset = 10;
 static const NSRect RowIconFrame = {{6, 7}, {27, 27}};
@@ -58,10 +57,14 @@ static MainsNewMenu *currentMenu;
 @implementation MainsNewMenu
 
 - (void)loadView {
+    NSSet *available = [NSSet setWithArray:[_items valueForKey:@"kind"]];
+    BOOL hasTerminal = [available containsObject:@"terminal"];
+    CGFloat shortcutStride = hasTerminal ? 88 : 96;
+    CGFloat width = 24 + (hasTerminal ? 5 : 4) * shortcutStride;
     CGFloat height = 340;
-    NSView *body = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, Width, height)];
+    NSView *body = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
     self.view = body;
-    NSView *input = [[NSView alloc] initWithFrame:NSMakeRect(10, height - 46, Width - 20, 36)];
+    NSView *input = [[NSView alloc] initWithFrame:NSMakeRect(10, height - 46, width - 20, 36)];
     _search = [NSTextField new];
     _search.font = [NSFont systemFontOfSize:13 weight:NSFontWeightRegular];
     _search.delegate = self;
@@ -89,19 +92,20 @@ static MainsNewMenu *currentMenu;
         [body addSubview:input];
     }
 
-    NSArray *titles = @[@"Mates", @"Playbook", @"Atlas page", @"Browser"];
-    NSArray *symbols = @[@"person.2", @"play.rectangle", @"globe", @"safari"];
-    NSArray *kinds = @[@"mate", @"playbook", @"page", @"browser"];
-    NSSet *available = [NSSet setWithArray:[_items valueForKey:@"kind"]];
+    NSArray *titles = @[@"Mates", @"Playbook", @"Atlas page", @"Browser", @"Terminal"];
+    NSArray *symbols = @[@"person.2", @"play.rectangle", @"globe", @"safari", @"terminal"];
+    NSArray *kinds = @[@"mate", @"playbook", @"page", @"browser", @"terminal"];
     NSMutableArray *shortcuts = [NSMutableArray array];
     BOOL hasMates = [available containsObject:@"mate"];
-    NSArray *visible = hasMates && [available containsObject:@"page"] ? kinds :
+    NSArray *visible = hasTerminal ? kinds :
+        hasMates && [available containsObject:@"page"] ? [kinds subarrayWithRange:NSMakeRange(0, 4)] :
         hasMates ? @[@"mate", @"browser"] :
         ([available containsObject:@"page"] ? @[@"page", @"browser"] : @[@"playbook", @"browser"]);
-    CGFloat start = (Width - visible.count * 96) / 2 + 2;
+    CGFloat start = (width - visible.count * shortcutStride) / 2 + 2;
     for (NSString *kind in visible) {
         NSUInteger i = [kinds indexOfObject:kind];
-        MainsNewShortcut *button = [[MainsNewShortcut alloc] initWithFrame:NSMakeRect(start + 96 * shortcuts.count, height - 123, 92, 68)];
+        NSRect frame = NSMakeRect(start + shortcutStride * shortcuts.count, height - 123, shortcutStride - 4, 68);
+        MainsNewShortcut *button = [[MainsNewShortcut alloc] initWithFrame:frame];
         button.title = titles[i];
         button.target = self;
         button.action = @selector(chooseKind:);
@@ -120,10 +124,10 @@ static MainsNewMenu *currentMenu;
     }
     _shortcuts = shortcuts;
 
-    NSBox *rule = [[NSBox alloc] initWithFrame:NSMakeRect(0, height - 133, Width, 1)];
+    NSBox *rule = [[NSBox alloc] initWithFrame:NSMakeRect(0, height - 133, width, 1)];
     rule.boxType = NSBoxSeparator;
     [body addSubview:rule];
-    NSView *viewport = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, Width, NSMinY(rule.frame))];
+    NSView *viewport = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width, NSMinY(rule.frame))];
     viewport.wantsLayer = YES;
     viewport.layer.masksToBounds = YES;
     [body addSubview:viewport];
@@ -140,7 +144,7 @@ static MainsNewMenu *currentMenu;
     _heading = Label(@"", 13, NSFontWeightSemibold, NSColor.secondaryLabelColor);
     [_list addSubview:_heading];
 
-    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(ListInset, 9, Width - 2 * ListInset, RowHeight * 4)];
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(ListInset, 9, width - 2 * ListInset, RowHeight * 4)];
     scroll.drawsBackground = NO;
     scroll.hasVerticalScroller = YES;
     scroll.autohidesScrollers = YES;
@@ -162,7 +166,7 @@ static MainsNewMenu *currentMenu;
     scroll.documentView = _table;
     [_list addSubview:scroll];
     _empty = Label(@"No recent items", 13, NSFontWeightRegular, NSColor.secondaryLabelColor);
-    _empty.frame = NSMakeRect(20, 141, Width - 40, 20);
+    _empty.frame = NSMakeRect(20, 141, width - 40, 20);
     [_list addSubview:_empty];
     [self showCategory:nil];
 }
@@ -194,7 +198,7 @@ static MainsNewMenu *currentMenu;
         : query.length ? @"Search results" : headings[_category];
     CGFloat x = _category ? ListInset + RowTitleX : 20;
     CGFloat height = _heading.intrinsicContentSize.height;
-    _heading.frame = NSMakeRect(x, NSMidY(_back.frame) - height / 2, Width - x - 20, height);
+    _heading.frame = NSMakeRect(x, NSMidY(_back.frame) - height / 2, NSWidth(_list.bounds) - x - 20, height);
     [_table deselectAll:nil];
     [_table reloadData];
     if (_indices.count) [_table scrollRowToVisible:0];
@@ -205,8 +209,8 @@ static MainsNewMenu *currentMenu;
 - (NSView *)tableView:(NSTableView *)table viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
     NSDictionary *item = _items[_indices[row].integerValue];
     NSString *kind = item[@"kind"];
-    NSDictionary *symbols = @{@"mate": @"person.2", @"playbook": @"play.rectangle", @"page": @"globe", @"browser": @"safari"};
-    NSDictionary *labels = @{@"mate": @"Mate", @"playbook": @"Playbook", @"page": @"Atlas page", @"browser": @"Browser"};
+    NSDictionary *symbols = @{@"mate": @"person.2", @"playbook": @"play.rectangle", @"page": @"globe", @"browser": @"safari", @"terminal": @"terminal"};
+    NSDictionary *labels = @{@"mate": @"Mate", @"playbook": @"Playbook", @"page": @"Atlas page", @"browser": @"Browser", @"terminal": @"Terminal"};
     BOOL create = [item[@"create"] boolValue];
     NSTableCellView *cell = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, column.width, RowHeight)];
     NSImage *customIcon = [kind isEqual:@"page"] ? MenuImage(item[@"icon"], 19, NO) : MenuImage(item[@"avatar"], 26, NO);
@@ -233,9 +237,9 @@ static MainsNewMenu *currentMenu;
 - (void)chooseKind:(NSButton *)sender {
     NSString *kind = sender.identifier;
     if ([kind isEqual:_category]) { [self reset:nil]; return; }
-    if ([kind isEqual:@"browser"]) {
+    if ([kind isEqual:@"browser"] || [kind isEqual:@"terminal"]) {
         _choice = [_items indexOfObjectPassingTest:^BOOL(NSDictionary *item, NSUInteger index, BOOL *stop) {
-            return [item[@"kind"] isEqual:@"browser"] && [item[@"create"] boolValue];
+            return [item[@"kind"] isEqual:kind] && [item[@"create"] boolValue];
         }];
         [_popover close];
         return;
@@ -255,7 +259,8 @@ static MainsNewMenu *currentMenu;
     for (MainsNewShortcut *button in _shortcuts) [button setChosen:[button.identifier isEqual:kind]];
     NSDictionary *prompts = @{@"mate": @"Search mates", @"playbook": @"Search playbooks", @"page": @"Search Atlas pages"};
     _search.placeholderString = kind ? prompts[kind] :
-        (_shortcuts.count > 2 ? @"Search mates, playbooks, pages and sites" :
+        (_shortcuts.count == 5 ? @"Search mates, playbooks, pages, sites and terminals" :
+         _shortcuts.count > 2 ? @"Search mates, playbooks, pages and sites" :
          [_shortcuts.firstObject.identifier isEqual:@"mate"] ? @"Search mates and sites" :
          [_shortcuts.firstObject.identifier isEqual:@"page"] ? @"Search Atlas pages and sites" : @"Search playbooks and sites");
     _search.stringValue = @"";
@@ -271,7 +276,7 @@ static MainsNewMenu *currentMenu;
     snapshot.frame = _list.frame;
     snapshot.contents = (__bridge id)previous.CGImage;
     _outgoing = snapshot;
-    CGFloat offset = forward ? Width : -Width;
+    CGFloat offset = forward ? NSWidth(_list.bounds) : -NSWidth(_list.bounds);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     [CATransaction setCompletionBlock:^{ [snapshot removeFromSuperlayer]; }];

@@ -6,12 +6,13 @@ import { useSuppressBrowserView } from "@/hooks/use-suppress-browser-view";
 import { useShellHeaderChrome } from "@/hooks/use-shell-header-chrome";
 import { LAYOUT_PANEL_ANIM_MS } from "@/lib/layout";
 import { cn } from "@/lib/cn";
+import { WorkspaceTerminal } from "@/features/workspace/components/workspace-terminal";
 import { PlaybookSessionProvider } from "@/features/playbooks/components/playbook-session";
 import { ShellHeader } from "../shell-header";
 import { ResizeHandle } from "../resize-handle";
 import { OpenSplitContext, OpenWorkspaceEditorPaneContext, OpenWorkspaceReviewPaneContext, PaneChromeContext, PreviewLayoutContext } from "./context";
 import { CompanionPane, type EditorSuccessor } from "./companion-pane";
-import { focusPane, GAP, lastPreviewId, MIN_WIDTH, movePane, nextEditorKey, paneTracks, previewKey, visiblePanes, type Entry } from "./layout";
+import { GAP, lastPreviewId, MIN_WIDTH, movePane, nextEditorKey, paneCapacity, paneTracks, previewKey, visiblePanes, type Entry } from "./layout";
 import { MinimizedPanes, PaneGroup } from "./pane-group";
 import { usePaneGenie } from "./use-pane-genie";
 import { usePaneDrag } from "./use-pane-drag";
@@ -30,7 +31,7 @@ interface Props {
 }
 
 export function SplitWorkspace({ controller, mainTitle, mainPaneIcon, children, previewPanel, left, right, sidebarCollapsed }: Props) {
-  const { active, layout, setLayout, owner, groupId, accountId, preview } = controller;
+  const { active, layout, setLayout, owner, groupId, accountId, preview, setCapacity, select } = controller;
   const { headerInsetLeft } = useShellHeaderChrome(sidebarCollapsed);
   const row = useRef<HTMLDivElement>(null);
   const nextKey = controller.mainPageId ? nextEditorKey(layout, "page")
@@ -67,12 +68,16 @@ export function SplitWorkspace({ controller, mainTitle, mainPaneIcon, children, 
   useLayoutEffect(() => {
     const node = row.current;
     if (!node) return;
-    const measure = () => setWidth(node.getBoundingClientRect().width);
+    const measure = () => {
+      const width = node.getBoundingClientRect().width;
+      setWidth(width);
+      setCapacity(paneCapacity(width));
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, []);
+  }, [setCapacity]);
 
   // A native WebContentsView cannot be transformed with its DOM host. Keep
   // its overlay frame until the last transition (including a drop) settles.
@@ -101,10 +106,6 @@ export function SplitWorkspace({ controller, mainTitle, mainPaneIcon, children, 
     };
   }, []);
 
-  function select(key: string, previewId?: string) {
-    if (previewId) preview.select(previewId);
-    setLayout(current => focusPane(current, key));
-  }
   function grip(key: string, position: number) {
     if (visible.length < 2) return null;
     return <Button variant="icon" aria-label="Move pane" aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
@@ -163,12 +164,12 @@ export function SplitWorkspace({ controller, mainTitle, mainPaneIcon, children, 
     // on pointer down would interrupt the grip, minimize and close controls.
     const focus = () => { if (active && show && key !== focused && (!native || pane.id === browserId)) select(key); };
     const reactKey = browser ? "browser" : pane.kind === "main" || pane.kind === "preview" ? key
-      : (pane.kind === "editor" || pane.kind === "review" ? owner : groupId) + ":" + key;
+      : (pane.kind === "editor" || pane.kind === "review" || pane.kind === "terminal" ? owner : groupId) + ":" + key;
     return <div key={reactKey} data-split-pane={active ? key : undefined}
       data-dragging={dragging || undefined}
       inert={restoring}
       data-enter={active && show && pane.kind !== "main" ? entrance : undefined}
-      onPointerDownCapture={focus} onFocusCapture={focus}
+      onPointerDownCapture={pane.kind === "terminal" && show ? () => select(key) : focus} onFocusCapture={focus}
       data-browser-pane={active && show && native ? "" : undefined}
       className={cn(!show ? "hidden" : !active && pane.kind === "preview" ? "contents"
         : "split-pane flex min-h-0 min-w-0 rounded-2xl", dragging && "shadow-2xl",
@@ -178,6 +179,7 @@ export function SplitWorkspace({ controller, mainTitle, mainPaneIcon, children, 
       <PaneChromeContext.Provider value={chrome}>
         <PaneFocusContext.Provider value={active ? focused === key : show}>
           {pane.kind === "preview" ? resource :
+            pane.kind === "terminal" ? show && <WorkspaceTerminal key={pane.instanceId} pane={pane} focused={focused === key && !restoring} /> :
             <OpenSplitContext.Provider value={controller.open}>
               {pane.kind === "main" ? children : <CompanionPane pane={pane} owner={owner} groupId={groupId}
                 successorRef={key === nextKey ? successor : undefined} accountId={accountId} setLayout={setLayout} />}

@@ -13,7 +13,7 @@ import { useAppSelector } from "@/lib/redux/hooks";
 import { baseApi } from "@/lib/redux/api/baseApi";
 import { terminalApi } from "@/lib/redux/api/terminalApi";
 import terminalReducer, { selectTerminal, terminalWorkspaceKey } from "@/lib/redux/slices/terminalSlice";
-import appSettingsReducer, { setBottomTerminalOpen, setSessionPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
+import appSettingsReducer, { setSessionPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
 import { resetTransport, setTransport, type Transport } from "@/lib/transport";
 import { useModeConfig } from "@/hooks/use-mode-config";
 import { useRunningServerSessions } from "./use-running-server-sessions";
@@ -263,9 +263,8 @@ describe("session panel running servers", () => {
     render(panel());
     fireEvent.click(await screen.findByRole("button", { name: /^node :8080/ }));
     expect(screen.getByTestId("location").textContent).toBe("/code/b");
-    expect(testStore.getState().terminal.selectedByWorkspace[terminalWorkspaceKey("local", "b")]).toBe("api");
-    expect(testStore.getState().appSettings.bottomTerminalOpen).toBe(true);
-    expect(screen.getByRole("region", { name: "Running servers" })).toBeTruthy();
+    expect(testStore.getState().terminal.pendingByWorkspace[terminalWorkspaceKey("local", "b")]).toEqual(["api"]);
+    expect(testStore.getState().appSettings.sessionPanelOpen).toBe(false);
     expect(invoke.mock.calls.some(([channel]) => channel === CHANNELS.terminal.create)).toBe(false);
   });
 
@@ -294,15 +293,15 @@ describe("session panel running servers", () => {
     expect(screen.getByRole("button", { name: "Open session details" }).querySelector('[aria-label="Running servers"]')).toBeNull();
   });
 
-  it("updates live port changes without destroying the shell or hiding the terminal drawer", async () => {
+  it("updates live port changes without destroying the shell or changing its selection", async () => {
     sessions = [session("website")];
-    testStore.dispatch(setBottomTerminalOpen(true));
+    testStore.dispatch(selectTerminal({ key: terminalWorkspaceKey("local", "a"), id: "website" }));
     render(panel());
     await screen.findByText(":3000");
     act(() => { sessions[0].servers = []; changed(); });
     await waitFor(() => expect(screen.queryByRole("region", { name: "Running servers" })).toBeNull());
     expect(sessions[0].status).toBe("running");
-    expect(testStore.getState().appSettings.bottomTerminalOpen).toBe(true);
+    expect(testStore.getState().terminal.selectedByWorkspace[terminalWorkspaceKey("local", "a")]).toBe("website");
     act(() => { sessions[0].servers = [{ pid: 11, port: 3001, command: "node" }]; changed(); });
     await screen.findByText(":3001");
     act(() => testStore.dispatch(setSessionPanelOpen(false)));
@@ -348,6 +347,6 @@ describe("session panel running servers", () => {
     fireEvent.click(screen.getByRole("button", { name: /^node :8080/ }));
     await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/code/b"));
     expect(activeSpaceId).toBe("code");
-    expect(testStore.getState().terminal.selectedByWorkspace[terminalWorkspaceKey("local", "b")]).toBe("api");
+    expect(testStore.getState().terminal.pendingByWorkspace[terminalWorkspaceKey("local", "b")]).toEqual(["api"]);
   });
 });

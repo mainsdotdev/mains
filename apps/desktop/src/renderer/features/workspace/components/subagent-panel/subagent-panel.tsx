@@ -4,9 +4,6 @@ import { setSubagentPanelCollapsed } from "@/lib/redux/slices/appSettingsSlice";
 import { usePanelAnimation } from "@/hooks/use-panel-animation";
 import { useIsMobile } from "@/lib/platform";
 import {
-  BOTTOM_TERMINAL_ANIM_MS,
-  BOTTOM_TERMINAL_EASE,
-  BOTTOM_TERMINAL_HEIGHT,
   LAYOUT_PANEL_ANIM_MS,
   SESSION_PANEL_GUTTER,
 } from "@/lib/layout";
@@ -92,9 +89,6 @@ export function SubagentPanel({
   const runId = useAppSelector((state) => selectSessionRunId(state.workspace));
   const collapsed = useAppSelector(
     (state) => state.appSettings.subagentPanelCollapsed,
-  );
-  const terminalOpen = useAppSelector(
-    (state) => state.appSettings.bottomTerminalOpen,
   );
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [isExpandedList, setIsExpandedList] = useState(false);
@@ -182,10 +176,7 @@ export function SubagentPanel({
         expanded || collapsed ? "shadow-2xl" : ""
       }`}
       style={{
-        // Hops above the bottom terminal when it opens.
-        bottom: terminalOpen
-          ? `calc(0.8125rem + env(safe-area-inset-bottom) + ${BOTTOM_TERMINAL_HEIGHT})`
-          : "calc(1.375rem + env(safe-area-inset-bottom))",
+        bottom: "calc(1.375rem + env(safe-area-inset-bottom))",
         right,
         // Grows out of the bottom-right corner — leftward and upward — so it
         // reads as inflating from where it lives, mirroring the session box.
@@ -200,8 +191,6 @@ export function SubagentPanel({
           `width ${RESIZE_MS}ms ${RESIZE_EASE}`,
           `height ${RESIZE_MS}ms ${RESIZE_EASE}`,
           `right ${LAYOUT_PANEL_ANIM_MS}ms ease-out`,
-          // Matches the terminal drawer's transition so the hop rides with it.
-          `bottom ${BOTTOM_TERMINAL_ANIM_MS}ms ${BOTTOM_TERMINAL_EASE}`,
         ].join(", "),
       }}
       role="complementary"

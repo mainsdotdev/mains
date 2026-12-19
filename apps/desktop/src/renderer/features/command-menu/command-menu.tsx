@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -41,7 +42,7 @@ import {
   useListProjectsQuery,
 } from "@/lib/redux/api";
 import { useAppSelector } from "@/lib/redux/hooks";
-import { useBottomTerminal } from "@/hooks/use-bottom-terminal";
+import { TerminalActionsContext } from "@/components/layout/split/terminal-actions";
 import { isElectron, useCapabilities } from "@/lib/platform";
 import { useActiveSpace } from "@/hooks/use-active-space";
 import { useDarkMode } from "@/hooks/use-dark-mode";
@@ -248,7 +249,7 @@ export function CommandMenu() {
   const sessionRunId = useAppSelector((state) =>
     selectSessionRunId(state.workspace),
   );
-  const bottomTerminal = useBottomTerminal();
+  const terminal = useContext(TerminalActionsContext);
   const { data: account } = useGetAccountQuery();
   const { data: recentRuns = [] } = useGetRunsQuery(10, { skip: !open });
   const { data: projects = [] } = useListProjectsQuery(undefined, {
@@ -343,13 +344,13 @@ export function CommandMenu() {
       },
     ];
 
-    if (mode === "developer") {
+    if (terminal) {
       items.push({
         id: "command:terminal",
-        title: bottomTerminal.isOpen ? "Hide terminal" : "Open terminal",
+        title: terminal.isOpen ? "Hide terminal" : "Open terminal",
         keywords: "terminal shell console toggle",
         icon: Terminal,
-        onSelect: runAndClose(bottomTerminal.toggle),
+        onSelect: runAndClose(terminal.toggle),
       });
     }
 
@@ -381,7 +382,7 @@ export function CommandMenu() {
       });
     }
     return items;
-  }, [activeSpace, spaces, bottomTerminal.isOpen, bottomTerminal.toggle, darkMode, mode, navigate, runAndClose, switchMode, toggleDarkMode]);
+  }, [activeSpace, spaces, terminal, darkMode, navigate, runAndClose, switchMode, toggleDarkMode]);
 
   const quickActions = useMemo<MenuItemModel[]>(() => {
     const items: MenuItemModel[] = [];

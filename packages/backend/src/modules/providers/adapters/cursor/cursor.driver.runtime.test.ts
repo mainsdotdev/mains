@@ -200,10 +200,10 @@ describe("Cursor ACP transcript", () => {
     fs.writeFileSync(source, "generated image bytes");
     const image = await driver.createSession({
       runId: "image", accountId: "account-1", execution: { cwd, workspaceId: null },
-      mode: "work", configSnapshot: { atlasImage: true, mode: "ask" }, goal: "A yellow triangle",
+      mode: "developer", configSnapshot: { mode: "agent" }, goal: "A yellow triangle",
     });
     const other = await acquire("other");
-    expect(image.prompt).toContain("built-in image generation tool");
+    expect(image.prompt).toContain("A yellow triangle");
     expect(fixture.calls).toContainEqual(expect.objectContaining({ method: "session/set_mode",
       params: { sessionId: image.sessionId, modeId: "agent" } }));
     const events: WorkRunEvent[] = [];

@@ -1,7 +1,6 @@
 import { useId, useRef, useState, type CSSProperties } from "react";
 import { Button, DropdownMenu, DropdownMenuItem } from "@/components/ui";
 import { Keyboard, Relay, Settings, Sun } from "@/components/ui/icons";
-import { User } from "@/components/ui/icons/space";
 import { AccountAvatar } from "@/features/settings/components/account-avatar";
 import type { SettingsRouteId } from "@/features/settings/settings-sections";
 import { capabilities } from "@/lib/platform";
@@ -16,7 +15,6 @@ interface SidebarProfileMenuProps {
 }
 
 const profileLinks = [
-  { section: "personalization", label: "Profile", Icon: User },
   { section: "appearance", label: "Appearance", Icon: Sun },
   { section: "backends", label: "Connect", Icon: Relay },
 ] as const;

@@ -83,6 +83,7 @@ export function SettingsSection({
   searchId,
   titleActions,
   actions,
+  footerActions,
   children,
 }: {
   title?: string;
@@ -91,6 +92,7 @@ export function SettingsSection({
   titleActions?: ReactNode;
   /** Controls beside the title, e.g. a section-wide picker or copy button. */
   actions?: React.ReactNode;
+  footerActions?: ReactNode;
   children: React.ReactNode;
 }) {
   const target = useSearchTarget(searchId, title);
@@ -114,6 +116,7 @@ export function SettingsSection({
       <div className="rounded-3xl glass-surface px-6 py-1.5">
         {children}
       </div>
+      {footerActions && <div className="mt-3 flex justify-end gap-2">{footerActions}</div>}
     </div>
   );
 }

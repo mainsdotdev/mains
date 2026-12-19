@@ -9,17 +9,7 @@ export type AccountRecord = typeof accounts.$inferSelect;
 // ─────────────────────────────────────────────────────────────
 // Request DTOs
 // ─────────────────────────────────────────────────────────────
-export interface UpdateAccountRequest {
-  displayName?: string;
-  email?: string;
-  company?: string;
-  jobTitle?: string;
-  timezone?: string;
-  locale?: string;
-  website?: string;
-  avatarUrl?: string;
-  bio?: string;
-}
+export type { UpdateAccountRequest } from "@mains/contracts/account";
 
 // ─────────────────────────────────────────────────────────────
 // Response DTOs

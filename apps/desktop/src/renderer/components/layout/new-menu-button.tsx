@@ -11,7 +11,7 @@ import { useNewMenuActions } from "./use-new-menu-actions";
 import { menuIcons, newMenuImages } from "./new-menu-images";
 import "./new-menu.css";
 
-const fallbackWidth = 376;
+const menuWidth = (menu: NewMenuRequest) => menu.items.some(item => item.kind === "terminal") ? 428 : 376;
 type FallbackMenu = NewMenuRequest & { select(index: number | null): void };
 
 export function NewMenuButton({ browserEnabled, previewOpen }: { browserEnabled: boolean; previewOpen: boolean }) {
@@ -46,7 +46,7 @@ export function NewMenuButton({ browserEnabled, previewOpen }: { browserEnabled:
     if (signal.aborted) return null;
     return new Promise<number | null>(resolve => {
       signal.addEventListener("abort", () => resolve(null), { once: true });
-      setFallback({ ...request, x: right - fallbackWidth, select: resolve });
+      setFallback({ ...request, x: right - menuWidth(request), select: resolve });
     });
   }
 
@@ -94,8 +94,8 @@ export function NewMenuButton({ browserEnabled, previewOpen }: { browserEnabled:
   </>;
 }
 
-const labels = { mate: "Mates", playbook: "Playbook", page: "Atlas page", browser: "Browser" };
-const headings = { mate: "Mates", playbook: "Playbooks", page: "Atlas pages", browser: "Browser" };
+const labels = { mate: "Mates", playbook: "Playbook", page: "Atlas page", browser: "Browser", terminal: "Terminal" };
+const headings = { mate: "Mates", playbook: "Playbooks", page: "Atlas pages", browser: "Browser", terminal: "Terminal" };
 
 function NewDropdown({ menu, trigger }: { menu: FallbackMenu; trigger: React.RefObject<HTMLButtonElement | null> }) {
   const search = useRef<HTMLInputElement>(null);
@@ -109,20 +109,23 @@ function NewDropdown({ menu, trigger }: { menu: FallbackMenu; trigger: React.Ref
   const fullMenu = hasMates && hasPages;
   const shortcuts: NewMenuKind[] = fullMenu ? ["mate", "playbook", "page", "browser"]
     : hasMates ? ["mate", "browser"] : hasPages ? ["page", "browser"] : ["playbook", "browser"];
+  const hasTerminal = items.some(item => item.kind === "terminal");
+  if (hasTerminal) shortcuts.push("terminal");
   const indices = !category && !term ? recents : items.flatMap((item, index) =>
     (!category || item.kind === category) && item.title.toLocaleLowerCase().includes(term) ? [index] : []);
   function choose(kind?: NewMenuKind) {
-    if (kind === "browser") return select(items.findIndex(item => item.kind === kind && item.create));
+    if (kind === "browser" || kind === "terminal") return select(items.findIndex(item => item.kind === kind && item.create));
     setCategory(kind === category ? undefined : kind);
     setQuery("");
     search.current?.focus();
   }
   return <DropdownMenu isOpen aria-label="New" position={menu} initialFocusRef={search}
-    onClose={() => select(null)} triggerRef={trigger} origin="top-right" scrollable minWidth={fallbackWidth}
-    maxHeight={366} className="w-[376px]">
+    onClose={() => select(null)} triggerRef={trigger} origin="top-right" scrollable minWidth={menuWidth(menu)}
+    maxHeight={366} className={hasTerminal ? "w-[428px]" : "w-[376px]"}>
     <div className="p-1">
       <Input variant="bare" ref={search} aria-label="Search" type="text" value={query} onChange={event => setQuery(event.target.value)}
         placeholder={category ? "Search " + headings[category].toLowerCase()
+          : hasTerminal ? "Search mates, playbooks, pages, sites and terminals"
           : fullMenu ? "Search mates, playbooks, pages and sites"
           : hasMates ? "Search mates and sites"
           : hasPages ? "Search Atlas pages and sites" : "Search playbooks and sites"}
@@ -134,11 +137,11 @@ function NewDropdown({ menu, trigger }: { menu: FallbackMenu; trigger: React.Ref
             choose();
           }
         }} />
-      <div className="mt-2 grid auto-cols-[calc(25%-3px)] grid-flow-col justify-center gap-1">
+      <div className={`mt-2 grid grid-flow-col justify-center gap-1 ${hasTerminal ? "auto-cols-fr" : "auto-cols-[calc(25%-3px)]"}`}>
         {shortcuts.map(kind => {
           const Icon = menuIcons[kind];
           return <DropdownMenuItem key={kind} indicator="none" disabled={!items.some(item => item.kind === kind)}
-            selected={kind === "browser" ? undefined : category === kind}
+            selected={kind === "browser" || kind === "terminal" ? undefined : category === kind}
             className="new-shortcut flex-col gap-1.5 px-0 py-2 text-xs font-medium disabled:opacity-40" onClick={() => choose(kind)}>
             <span aria-hidden className="new-shortcut-icon" data-kind={kind}>
               <Icon className="size-7" />

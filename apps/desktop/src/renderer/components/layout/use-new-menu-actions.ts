@@ -1,4 +1,5 @@
 import { useContext } from "react";
+import { TerminalActionsContext } from "./split/terminal-actions";
 import { OpenSplitContext } from "./split/context";
 import { matchPath, useLocation, useNavigate } from "react-router-dom";
 import type { AssistantAvatar } from "@mains/contracts/assistants";
@@ -44,6 +45,7 @@ async function browserVisits(): Promise<BrowserHistoryEntryViewModel[]> {
 export function useNewMenuActions(browserEnabled: boolean) {
   const location = useLocation();
   const split = useContext(OpenSplitContext);
+  const terminal = useContext(TerminalActionsContext);
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
   const { currentData: account } = useGetAccountQuery();
@@ -61,7 +63,7 @@ export function useNewMenuActions(browserEnabled: boolean) {
   const visits = useAppSelector(state => state.recentItems?.byOwner[ownerKey]);
   const browser = useBrowserPanel();
   const { embeddedBrowser } = useCapabilities();
-  const scope = JSON.stringify([location.key, ownerKey, browser.tabOwnerKey, browserEnabled]);
+  const scope = JSON.stringify([location.key, ownerKey, browser.tabOwnerKey, browserEnabled, terminal?.scope]);
 
   // Load only when invoked. The native surface receives display data and
   // returns an index into this exact snapshot, even if a query updates later.
@@ -113,6 +115,10 @@ export function useNewMenuActions(browserEnabled: boolean) {
         await browser.newTab();
         if (current()) split?.({ kind: "preview" });
       } });
+    }
+
+    if (terminal) {
+      actions.push({ item: { kind: "terminal", title: "New terminal", create: true }, run: terminal.create });
     }
 
     const recent: { index: number; openedAt: number }[] = [];

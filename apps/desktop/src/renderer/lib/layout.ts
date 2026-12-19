@@ -127,17 +127,6 @@ export function getChatPanelLayout(options: {
 }
 
 /**
- * Fixed height of the bottom terminal drawer. Shared between the drawer itself
- * and the corner-anchored subagent box, which lifts above the terminal when it
- * opens — one constant so the two can't drift apart.
- */
-export const BOTTOM_TERMINAL_HEIGHT = "15.5rem";
-export const BOTTOM_TERMINAL_ANIM_MS = 300;
-export const BOTTOM_TERMINAL_EASE = "cubic-bezier(0.33, 0, 0.67, 1)";
-/** Keep xterm's grid stable while the drawer's outer height animates. */
-export const BOTTOM_TERMINAL_CONTENT_HEIGHT = `calc(${BOTTOM_TERMINAL_HEIGHT} - 0.3125rem)`;
-
-/**
  * The content column's live left/right edges, published on `:root` by
  * `AppContent` (sidebar, right-lane panel and the shared chat panel inset).
  * Viewport-fixed overlays that should center over the *content* rather than

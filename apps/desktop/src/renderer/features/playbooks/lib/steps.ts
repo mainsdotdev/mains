@@ -1,6 +1,6 @@
 import { nanoid } from "@reduxjs/toolkit";
 import { branchSteps, isPlaybookTask, isTaskInput, isPlaybookFile, link, type PlaybookFile, reachable, stepPorts, checkPlaybookLinks, PLAYBOOK_MAX_STEPS, type PlaybookAction, type PlaybookStep,
-  type PlaybookStatus, type PlaybookTiming } from "@mains/contracts/playbooks";
+  type PlaybookStatus, type PlaybookTaskStep, type PlaybookTiming } from "@mains/contracts/playbooks";
 import { formatSchedule } from "@/features/pulse/lib/format-schedule";
 import { todayInTimezone } from "@/features/pulse/lib/schedule-date";
 
@@ -23,6 +23,9 @@ export function defaultTiming() {
 }
 
 export type NewStepKind = Exclude<PlaybookStep["kind"], PlaybookFile["kind"]>;
+type TaskKind = PlaybookTaskStep["kind"];
+export type ParallelBranches = readonly [TaskKind, TaskKind];
+export const defaultParallelBranches: ParallelBranches = ["mate", "mate"];
 
 export function initialAction(kind: NewStepKind): PlaybookAction {
   switch (kind) {
@@ -30,7 +33,7 @@ export function initialAction(kind: NewStepKind): PlaybookAction {
     case "prompt": return { kind, text: "" };
     case "run": return { kind, providerId: null, model: null, effortLevel: null, workspaceId: null, instructions: "" };
     case "mate": return { kind, assistantId: null, instructions: "", workspaceId: null };
-    case "parallel": return { kind, branches: [nanoid(), nanoid()], mergeId: nanoid(), limit: 2 };
+    case "parallel": return { kind, branches: defaultParallelBranches.map(() => nanoid()), mergeId: nanoid(), limit: 2 };
     case "merge": return { kind, threshold: null, format: "sections", failure: "stop" };
     case "condition": return { kind, mode: "rule", field: "", operator: "equals", value: "", criteria: "",
       exits: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }] };
@@ -204,7 +207,8 @@ export function addFiles(steps: PlaybookStep[], files: PlaybookFile[], targetId?
 }
 
 /** Only an explicit selection inserts into an existing route. */
-export function addStep(steps: PlaybookStep[], kind: NewStepKind, selected?: string, port = "next", locked?: ReadonlySet<string>) {
+export function addStep(steps: PlaybookStep[], kind: NewStepKind, selected?: string, port = "next",
+  locked?: ReadonlySet<string>, branches: ParallelBranches = defaultParallelBranches) {
   if (steps.length + (kind === "parallel" ? 4 : 1) > PLAYBOOK_MAX_STEPS) throw new Error(`Use at most ${PLAYBOOK_MAX_STEPS} steps`);
   const id = nanoid();
   const action = initialAction(kind);
@@ -280,9 +284,9 @@ export function addStep(steps: PlaybookStep[], kind: NewStepKind, selected?: str
     return placed;
   }
   if (action.kind === "parallel") {
-    const lanes = action.branches.map((port, i) => ({ port, to: nanoid(), y: y + i * (rowSpacing + 24) }));
+    const lanes = action.branches.map((port, i) => ({ port, kind: branches[i], to: nanoid(), y: y + i * (rowSpacing + 24) }));
     added.push(place({ ...action, id, links: lanes.map(({ port, to }) => ({ port, to })), x, y }));
-    for (const lane of lanes) added.push(place({ ...initialAction("mate"), id: lane.to, links: link(action.mergeId), x: x + columnSpacing, y: lane.y }));
+    for (const lane of lanes) added.push(place({ ...initialAction(lane.kind), id: lane.to, links: link(action.mergeId), x: x + columnSpacing, y: lane.y }));
     added.push(place({ ...initialAction("merge"), id: action.mergeId, x: x + 2 * columnSpacing, y, links }));
   } else added.push(place({ ...action, id, links, x, y }));
   const updated = steps.map(step => {

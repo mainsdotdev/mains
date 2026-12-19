@@ -1223,7 +1223,7 @@ html.mains-web.dark #root {
 
 /*
  * In a standalone chat the session and subagent panels share one right inset.
- * The terminal stays full width. In split view the panel overlays the chat.
+ * In split view the panel overlays the chat.
  * Duration mirrors LAYOUT_PANEL_ANIM_MS in lib/layout.ts.
  *
  * Keep `px-*` and `pr-*` on a child element so this utility's padding-right

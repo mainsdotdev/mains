@@ -48,7 +48,6 @@ vi.mock("@/lib/redux/api/providersApi", () => ({
   useGetProviderInstalledPluginsQuery: () => ({ data: mocks.installed, isLoading: false, refetch: vi.fn() }),
   useGetProviderPluginsQuery: () => ({ data: mocks.catalog }),
   useGetProviderByIdQuery: () => ({ data: mocks.settings, currentData: mocks.settings }),
-  useGetProviderAccountInfoQuery: () => ({ data: { account: { type: "cursor" } } }),
   useGetProviderModelsQuery: () => ({ data: mocks.models, currentData: mocks.models }),
   useGetProviderCommandsQuery: () => ({ data: mocks.empty, currentData: mocks.empty }),
   useGetProviderSkillsQuery: () => ({ data: mocks.skills, currentData: mocks.skills, isLoading: mocks.skillsLoading, isFetching: mocks.skillsFetching, error: mocks.skillsError, refetch: mocks.refreshSkills }),
@@ -373,35 +372,35 @@ describe("Atlas image creator", () => {
     expect(screen.getByTestId("saved-mode").textContent).toBe("chat");
   });
 
-  it("keeps the image draft across provider changes and opens a Cursor run for follow-ups", async () => {
+  it("ignores old Cursor links and creates images with Codex without a provider picker", async () => {
     mocks.spaces.push({ id: "cursor-code", accountId: "account", name: "Cursor", providerId: "cursor", mode: "developer" });
-    mocks.runProvider = "cursor";
-    const { store, owner } = setup();
-    typePrompt("$imagegen A mountain at sunrise");
-    fireEvent.change(screen.getByLabelText("Upload images"), {
-      target: { files: [new File(["pixels"], "photo.png", { type: "image/png" })] },
-    });
-    fireEvent.click(screen.getByRole("radio", { name: "Cursor" }));
-    expect(screen.getByRole("radio", { name: "Cursor" }).getAttribute("aria-checked")).toBe("true");
-    expect(store.getState().workspace.composerContextKey).toBe(owner);
-    expect(store.getState().workspace.draftTextByKey[owner]).toBe("A mountain at sunrise");
-    expect(store.getState().workspace.contextItems).toEqual([]);
+    setup("/atlas/images/new?provider=cursor&project=project");
+    expect(screen.queryByRole("radiogroup", { name: "Image provider" })).toBeNull();
+    expect(screen.queryByText("Cursor")).toBeNull();
+    expect(mocks.provider).toHaveBeenLastCalledWith("codex");
     expect(mocks.selection).toMatchObject({ selection: "local", atlasImage: true });
-    expect(screen.getByRole("img", { name: "photo.png" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("radio", { name: "Codex" }));
-    expect(store.getState().workspace.draftTextByKey[owner]).toBe("$imagegen A mountain at sunrise");
-    fireEvent.click(screen.getByRole("radio", { name: "Cursor" }));
+    expect(mocks.create).not.toHaveBeenCalled();
+    typePrompt("A mountain at sunrise");
     fireEvent.click(screen.getByRole("button", { name: "Create image" }));
     await screen.findByText("Image run conversation");
-    expect(mocks.execute).toHaveBeenCalledWith("A mountain at sunrise", undefined, "cursor", expect.any(String),
-      [{ type: "image", name: "photo.png", content: "base64" }], [], "project", undefined, expect.anything());
-    expect(screen.queryByRole("radiogroup", { name: "Image provider" })).toBeNull();
-    expect(screen.getByText("Cursor")).toBeTruthy();
-    typePrompt("Make the sky warmer");
-    fireEvent.click(screen.getByRole("button", { name: "Create image" }));
-    await waitFor(() => expect(mocks.continue).toHaveBeenCalledWith("image-run", "Make the sky warmer",
-      expect.any(String), undefined, [], undefined, expect.anything()));
-    expect(screen.getByTestId("saved-mode").textContent).toBe("chat");
+    expect(mocks.execute).toHaveBeenCalledWith("$imagegen A mountain at sunrise", undefined, "codex", expect.any(String),
+      undefined, [expect.objectContaining({ name: "imagegen" })], "project", undefined, expect.anything());
+    expect(screen.getByTestId("url").textContent).toBe("/atlas/images/runs/image-run?project=project");
+  });
+
+  it("keeps the Cursor transcript readable and starts the next image in the same project with Codex", async () => {
+    mocks.spaces.push({ id: "cursor-code", accountId: "account", name: "Cursor", providerId: "cursor", mode: "developer" });
+    mocks.runProvider = "cursor";
+    setup("/atlas/images/runs/image-run?project=project");
+    expect(screen.getByText("Image run conversation")).toBeTruthy();
+    expect(screen.getByText("This image conversation is read-only.")).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Image prompt" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create image" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "New image" }));
+    await screen.findByRole("textbox", { name: "Image prompt" });
+    expect(screen.getByTestId("url").textContent).toBe("/atlas/images/new?project=project");
+    expect(mocks.provider).toHaveBeenLastCalledWith("codex");
+    expect(mocks.continue).not.toHaveBeenCalled();
   });
 
   it("keeps the prompt and photo after a rejected start", async () => {

@@ -27,6 +27,7 @@ import {
   Text,
   TextCursor,
   TimerReset,
+  Upload,
 } from "@/components/ui/icons";
 
 export type IconComponent = ComponentType<SVGProps<SVGSVGElement>>;
@@ -116,6 +117,7 @@ export const iconRegistry: Record<string, IconComponent> = {
   text: Text,
   "sticky-note": StickyNote,
   "timer-reset": TimerReset,
+  upload: Upload,
   palm: Palm,
   mains: MainsStroke,
 
@@ -150,6 +152,7 @@ const retiredIconNames = new Set([
   "sparkles",
   "sticky-note",
   "timer-reset",
+  "upload",
   "text-cursor",
   "text",
   "check-circle",

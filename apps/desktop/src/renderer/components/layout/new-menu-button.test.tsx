@@ -9,6 +9,7 @@ import type { NewMenuRequest } from "../../../shared/new-menu";
 import recentItems, { recordVisit } from "@/lib/redux/slices/recentItemsSlice";
 import { baseApi } from "@/lib/redux/api/baseApi";
 import { subscribeAtlasPageRequests } from "@/features/atlas/lib/page-actions";
+import { TerminalActionsContext } from "./split/terminal-actions";
 import { OpenSplitContext } from "./split/context";
 import { NewMenuButton } from "./new-menu-button";
 
@@ -44,13 +45,16 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.resetAllMocks(); browser.tabOwnerKey = "workspace"; });
 
-async function mount(title: string, enabled = true, open: React.ContextType<typeof OpenSplitContext> = null, path = "/code") {
+async function mount(title: string, enabled = true, open: React.ContextType<typeof OpenSplitContext> = null, path = "/code", createTerminal?: () => Promise<void>) {
   const store = configureStore({
     reducer: { api: baseApi.reducer, recentItems, backends: () => ({ activeBackendId: null }) },
     middleware: get => get().concat(baseApi.middleware),
   });
   const ui = () => <Provider store={store}><MemoryRouter initialEntries={[path]}>
-    <OpenSplitContext.Provider value={open}><NewMenuButton browserEnabled={enabled} previewOpen /></OpenSplitContext.Provider><CurrentRoute />
+    <TerminalActionsContext.Provider value={createTerminal ? { scope: "workspace", isOpen: false, create: createTerminal, toggle: vi.fn() } : null}>
+      <OpenSplitContext.Provider value={open}><NewMenuButton browserEnabled={enabled} previewOpen /></OpenSplitContext.Provider>
+    </TerminalActionsContext.Provider>
+    <CurrentRoute />
   </MemoryRouter></Provider>;
   present.mockImplementation(async (request: NewMenuRequest | null) =>
     ({ success: true, data: request?.items.findIndex(item => item.title === title) ?? null }));
@@ -61,6 +65,27 @@ async function mount(title: string, enabled = true, open: React.ContextType<type
 }
 
 describe("New menu", () => {
+  it("opens a terminal directly after Browser in the native Code menu", async () => {
+    const create = vi.fn();
+    const { button } = await mount("New terminal", true, vi.fn(), "/code/a", create);
+    fireEvent.click(button);
+    await waitFor(() => expect(create).toHaveBeenCalledOnce());
+    const request = present.mock.calls[0][0] as NewMenuRequest;
+    expect(request.items.filter(item => item.create).map(item => item.kind))
+      .toEqual(["mate", "playbook", "page", "browser", "terminal"]);
+    expect(request.recents.some(index => request.items[index].kind === "terminal")).toBe(false);
+  });
+
+  it("offers Terminal in the renderer even without embedded browsing", async () => {
+    const create = vi.fn();
+    const { button } = await mount("New terminal", false, vi.fn(), "/code/a", create);
+    vi.stubGlobal("api", { app: {} });
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    fireEvent.click(button);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Terminal" }));
+    await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  });
+
   it("loads only Mates and Browser on the Mates route and retains the current chat during creation", async () => {
     const { button } = await mount("New mate", true, vi.fn(), "/assistants?assistant=other&run=first");
     fireEvent.click(button);

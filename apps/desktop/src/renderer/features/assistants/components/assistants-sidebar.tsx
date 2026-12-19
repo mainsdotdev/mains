@@ -142,7 +142,7 @@ export function AssistantsSidebar({ hidden = false }: { hidden?: boolean }) {
       <nav aria-label="Mates" onScroll={closeChatsMenu} className="scroll-bounce min-h-0 flex-1 space-y-3 overflow-y-auto px-3 pb-4 select-none noscrollbar">
         {!!error && <div className="px-2 py-3 text-xs text-danger">{errorText(error)}<Button variant="ghost" onClick={() => void refetch()}>Retry</Button></div>}
         {!overview && !error && <p className="px-2 py-3 text-xs text-primary-500">Loading mates…</p>}
-        {overview && !pinned.length && !visibleGroups.length && <p className="px-2 py-3 text-xs text-primary-500">{query ? "No matching mates" : "Create a mate for code reviews, research or weekly reports."}</p>}
+        {overview && !pinned.length && !visibleGroups.length && <p className="px-2 py-3 text-xs text-primary-500">{query ? "No matching mates" : "No mates yet"}</p>}
         {pinned.length > 0 && <section aria-label="Pinned">
           <SidebarGroupSection key={query ? "search" : "browse"} groupKey={query ? undefined : JSON.stringify([backendId ?? "local", account?.id ?? "", "mate-pins"])}
             label="Pinned" labelWeight="medium" count={pinned.length}>

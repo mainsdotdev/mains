@@ -8,9 +8,9 @@
   --playbook-edge: var(--color-primary-500);
   --playbook-surface: color-mix(in srgb, var(--color-primary-800) 60%, var(--color-primary-900));
 }
+.playbook-top-controls,
 .playbook-dock,
-.playbook-history-panel,
-.playbook-notice {
+.playbook-history-panel {
   position: absolute;
   z-index: var(--z-base);
 }
@@ -28,9 +28,22 @@
   padding: 6px;
   pointer-events: auto;
 }
+.playbook-run-controls,
 .playbook-view-controls > .playbook-tools {
   padding: 4px;
   border-radius: 14px;
+}
+.playbook-top-controls {
+  inset: 1rem 1rem auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  pointer-events: none;
+}
+.playbook-run-controls {
+  flex-shrink: 0;
+  margin-left: auto;
+  gap: 4px;
 }
 .playbook-dock {
   /* Keep the view controls beyond the fixed avatar when the rail overlays the canvas. */
@@ -152,10 +165,10 @@
   max-height: min(var(--history-height), 100% - 10rem);
 }
 .playbook-notice {
-  top: 1rem;
-  left: 1rem;
-  max-width: min(24rem, 100% - 2rem);
-  max-height: 30%;
+  order: -1;
+  pointer-events: auto;
+  max-width: min(24rem, 100%);
+  max-height: 30cqh;
   overflow: auto;
   padding: 0.5rem 0.75rem;
   border-radius: 0.875rem;
@@ -168,10 +181,12 @@
     width: auto;
     max-height: min(55%, 100% - 9.5rem);
   }
+  .playbook-top-controls {
+    inset: 0.75rem 0.75rem auto;
+    flex-direction: column;
+  }
   .playbook-notice {
-    top: 0.75rem;
-    left: 0.75rem;
-    max-width: calc(100% - 1.5rem);
+    order: 0;
   }
 }
 @container playbook (width < 66.5rem) {

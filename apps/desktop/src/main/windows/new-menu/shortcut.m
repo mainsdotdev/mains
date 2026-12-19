@@ -1,11 +1,11 @@
 #import "shortcut.h"
 #import <QuartzCore/QuartzCore.h>
 
-// Masks follow the rail SVGs' 24-point viewBox. Both layers use the same
-// template image, so the moving part and the stationary outline stay aligned.
+// Masks follow the rail SVGs' 24-point viewBox. The moving parts and the
+// stationary outline share a template image to keep them aligned.
 static const CGFloat Scale = 32.0 / 24.0;
 
-static CALayer *IconPart(CGImageRef image, CGPoint center, CGFloat radius, BOOL outside) {
+static CALayer *IconPart(CGImageRef image, CGPoint center, CGPathRef region, BOOL outside) {
     CALayer *part = [CALayer layer];
     part.bounds = CGRectMake(0, 0, 32, 32);
     part.anchorPoint = CGPointMake(center.x / 24, center.y / 24);
@@ -15,18 +15,25 @@ static CALayer *IconPart(CGImageRef image, CGPoint center, CGFloat radius, BOOL 
     ink.contents = (__bridge id)image;
     ink.minificationFilter = kCAFilterTrilinear;
     part.mask = ink;
-    if (radius) {
+    if (region) {
         CGMutablePathRef path = CGPathCreateMutable();
         if (outside) CGPathAddRect(path, NULL, part.bounds);
-        CGPathAddEllipseInRect(path, NULL, CGRectMake((center.x - radius) * Scale, (center.y - radius) * Scale,
-                                                       radius * 2 * Scale, radius * 2 * Scale));
+        CGPathAddPath(path, NULL, region);
         CAShapeLayer *clip = [CAShapeLayer layer];
         clip.frame = part.bounds;
+        clip.contentsScale = 2;
         clip.path = path;
         clip.fillRule = kCAFillRuleEvenOdd;
         CGPathRelease(path);
         ink.mask = clip;
     }
+    return part;
+}
+
+static CALayer *TerminalPart(CGImageRef image, CGRect rect, BOOL outside) {
+    CGPathRef region = CGPathCreateWithRect(rect, NULL);
+    CALayer *part = IconPart(image, CGPointMake(12, 12), region, outside);
+    CGPathRelease(region);
     return part;
 }
 
@@ -40,7 +47,7 @@ static void Animate(CALayer *layer, NSString *key, NSArray *values, NSArray *tim
 }
 
 @implementation MainsNewShortcut {
-    CALayer *_icon, *_outline, *_detail, *_lid;
+    CALayer *_icon, *_outline, *_detail, *_lid, *_cursor;
 }
 
 - (void)installIcon:(NSImage *)image fallback:(NSImage *)fallback {
@@ -71,18 +78,31 @@ static void Animate(CALayer *layer, NSString *key, NSArray *values, NSArray *tim
     } else if ([self.identifier isEqual:@"browser"]) {
         radius = 7;
     }
-    _outline = IconPart(bitmap, center, radius, YES);
-    [_icon addSublayer:_outline];
-    if (radius) {
-        _detail = IconPart(bitmap, center, radius, NO);
+    if ([self.identifier isEqual:@"terminal"]) {
+        // Split the 32pt Bash icon between > and _ at pixel 27 of the 2x bitmap.
+        CGRect prompt = CGRectMake(7, 7, 6.5, 10);
+        CGRect cursor = CGRectMake(13.5, 7, 8, 10);
+        _outline = TerminalPart(bitmap, CGRectUnion(prompt, cursor), YES);
+        _detail = TerminalPart(bitmap, prompt, NO);
+        _cursor = TerminalPart(bitmap, cursor, NO);
+        [_icon addSublayer:_cursor];
+    } else if (radius) {
+        CGRect bounds = CGRectMake((center.x - radius) * Scale, (center.y - radius) * Scale,
+                                   radius * 2 * Scale, radius * 2 * Scale);
+        CGPathRef region = CGPathCreateWithEllipseInRect(bounds, NULL);
+        _outline = IconPart(bitmap, center, region, YES);
+        _detail = IconPart(bitmap, center, region, NO);
+        CGPathRelease(region);
     } else {
         // Playbook sends a small pulse from the diamond to the play node.
+        _outline = IconPart(bitmap, center, NULL, YES);
         _detail = [CALayer layer];
         _detail.bounds = CGRectMake(0, 0, 3.6, 3.6);
         _detail.cornerRadius = 1.8;
         _detail.position = CGPointMake(18 * Scale, 6 * Scale);
         _detail.opacity = 0;
     }
+    [_icon addSublayer:_outline];
     [_icon addSublayer:_detail];
     if ([self.identifier isEqual:@"mate"]) {
         _lid = [CALayer layer];
@@ -102,6 +122,7 @@ static void Animate(CALayer *layer, NSString *key, NSArray *values, NSArray *tim
     _outline.backgroundColor = tint;
     _detail.backgroundColor = tint;
     _lid.backgroundColor = tint;
+    _cursor.backgroundColor = tint;
     self.layer.backgroundColor = self.state == NSControlStateValueOn
         ? [NSColor.labelColor colorWithAlphaComponent:.06].CGColor : nil;
 }
@@ -121,6 +142,13 @@ static void Animate(CALayer *layer, NSString *key, NSArray *values, NSArray *tim
 
 - (void)setHovered:(BOOL)hovered {
     if (!_icon || !self.enabled || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
+    if (_cursor) {
+        if (hovered) {
+            Animate(_detail, @"transform.translation.x", @[@0, @2, @0, @0], @[@0, @.45, @.85, @1], .36);
+            Animate(_cursor, @"opacity", @[@1, @0, @0, @1], @[@0, @.2, @.65, @1], .36);
+        }
+        return;
+    }
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     NSNumber *scale = [_icon.presentationLayer ?: _icon valueForKeyPath:@"transform.scale"];

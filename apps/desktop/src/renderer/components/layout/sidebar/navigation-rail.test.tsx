@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { McpAppEntrypoint } from "@mains/contracts/mcp-apps";
 
 const mocks = vi.hoisted(() => ({ openGlobal: vi.fn(), closePanel: vi.fn(), homeClick: vi.fn(), settingsClick: vi.fn(),
-  supportsPlaybooks: true, playbooks: vi.fn(),
+  supportsPlaybooks: true, playbooks: vi.fn(), showMcpApps: undefined as boolean | undefined,
   entries: [] as McpAppEntrypoint[], providerId: "codex", panelOpen: false, expanded: false }));
 const app: McpAppEntrypoint = {
   id: "magicpath/account-1", name: "MagicPath", server: "codex_apps", tool: "magicpath.open_canvas",
@@ -46,7 +46,7 @@ import { NAV_RAIL_HIDE_DELAY_MS, NAV_RAIL_REVEAL_DELAY_MS } from "@/lib/layout";
 function railStore() { return configureStore({ reducer: { appSettings: appSettingsReducer } }); }
 function tree(state: ReturnType<typeof railStore>, pluginsDisabledReason?: string) {
   return <Provider store={state}><MemoryRouter initialEntries={["/code/ws-1"]}>
-    <NavigationRail showTasks pluginsDisabledReason={pluginsDisabledReason}
+    <NavigationRail showTasks showMcpApps={mocks.showMcpApps} pluginsDisabledReason={pluginsDisabledReason}
       onHomeClick={mocks.homeClick} />
     <SidebarProfileMenu settingsActive={false} onSettingsClick={mocks.settingsClick} />
     <Routes>
@@ -70,6 +70,7 @@ function renderRail() {
 beforeEach(() => {
   vi.clearAllMocks(); mocks.entries = [app]; mocks.providerId = "codex";
   mocks.panelOpen = false; mocks.expanded = false;
+  mocks.showMcpApps = undefined;
   mocks.supportsPlaybooks = true;
   mocks.playbooks.mockReturnValue({ reviewCount: 0 });
   mocks.openGlobal.mockReturnValue(new Promise<void>(() => {}));
@@ -117,7 +118,7 @@ describe("rail app navigation", () => {
     vi.stubGlobal("api", { shell: { openExternal } });
     renderRail();
     const trigger = screen.getByRole("button", { name: "Profile for Okan Bilal" });
-    for (const [label, section] of [["Profile", "personalization"], ["Appearance", "appearance"], ["Connect", "backends"]]) {
+    for (const [label, section] of [["Settings", "general"], ["Appearance", "appearance"], ["Connect", "backends"]]) {
       fireEvent.click(trigger);
       fireEvent.click(within(screen.getByRole("menu", { name: "Profile" })).getByRole("menuitem", { name: label }));
       expect(mocks.settingsClick).toHaveBeenLastCalledWith(section);
@@ -125,6 +126,7 @@ describe("rail app navigation", () => {
     }
 
     fireEvent.click(trigger);
+    expect(screen.queryByRole("menuitem", { name: "Profile" })).toBeNull();
     const help = within(screen.getByRole("group", { name: "Help" }));
     expect(help.getByRole("menuitem", { name: "Changelog" })).toBeTruthy();
     expect(help.getByRole("menuitem", { name: "Report a Bug" })).toBeTruthy();
@@ -223,6 +225,24 @@ describe("rail app navigation", () => {
     expect(mocks.closePanel.mock.invocationCallOrder[0]).toBeLessThan(mocks.homeClick.mock.invocationCallOrder[0]);
     expect(screen.getByText("Conversation")).toBeTruthy();
   });
+
+  it.each([false, true])("hides the MCP app shortcuts and menu by default while preserving pins (auto-hide: %s)", (autoHide) => {
+    const state = railStore();
+    const pinKey = mcpAppPinKey(app);
+    state.dispatch(setNavRailAutoHide(autoHide));
+    state.dispatch(setMcpAppPinned({ providerId: "codex", pinKey, pinned: true, availablePinKeys: [pinKey] }));
+    render(tree(state));
+
+    const rail = within(screen.getByRole("navigation", { name: "Pages" }));
+    expect(rail.getByRole("button", { name: "Bridge" })).toBeTruthy();
+    expect(rail.queryByRole("button", { name: app.name })).toBeNull();
+    expect(rail.queryByRole("button", { name: "App options" })).toBeNull();
+    expect(state.getState().appSettings.pinnedMcpAppKeysByProvider.codex).toEqual([pinKey]);
+  });
+});
+
+describe("optional MCP app shortcuts", () => {
+  beforeEach(() => { mocks.showMcpApps = true; });
 
   it("also cancels an app opening before returning Home from its loading page", () => {
     renderRail();
@@ -467,6 +487,7 @@ describe("rail auto-hide", () => {
   });
 
   it("stays while one of its menus is open and slides away once it closes", async () => {
+    mocks.showMcpApps = true;
     renderAutoHidden();
     revealFromEdge();
     fireEvent.click(screen.getByRole("button", { name: "App options" }));

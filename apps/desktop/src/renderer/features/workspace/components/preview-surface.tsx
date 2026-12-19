@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { PaneChromeContext, PreviewLayoutContext } from "@/components/layout/split/context";
 import { PreviewPanelControls } from "@/components/layout/preview-panel-controls";
 import { ShellHeader } from "@/components/layout/shell-header";
@@ -9,6 +9,7 @@ import { PreviewTabIcon } from "./preview-tab-icon";
 
 export const PreviewControlsContext = createContext<{
   tabs: PreviewTab[];
+  appActionsHost: HTMLDivElement | null;
   tabActions(tab: PreviewTab): ReactNode;
   close(tab: PreviewTab): void;
 } | null>(null);
@@ -18,7 +19,7 @@ interface Props {
   id: string;
   selected: boolean;
   browser?: boolean;
-  children(visible: boolean, header?: BrowserHeader): ReactNode;
+  children(visible: boolean, header?: BrowserHeader, appActionsHost?: HTMLDivElement | null): ReactNode;
 }
 
 // Keep the same content subtree in desktop, minimized and single-panel modes.
@@ -32,8 +33,10 @@ export function PreviewSurface(props: Props) {
 function SurfaceContent({ id, browser, visible, children }: Props & { visible: boolean }) {
   const pane = useContext(PaneChromeContext);
   const controls = useContext(PreviewControlsContext);
+  const [paneActionsHost, setPaneActionsHost] = useState<HTMLDivElement | null>(null);
   const tab = controls?.tabs.find(item => item.id === id);
   const actions = pane && tab && <>
+    {tab.kind === "app" && <div ref={setPaneActionsHost} className="contents" />}
     {controls?.tabActions(tab)}
     {pane.minimize}
     <PreviewPanelControls label="preview tab" isExpanded={false} onClose={() => controls?.close(tab)} />
@@ -53,7 +56,7 @@ function SurfaceContent({ id, browser, visible, children }: Props & { visible: b
       </Text>
     </ShellHeader>}
     <div className={pane ? "relative min-h-0 flex-1 overflow-hidden" : "contents"}>
-      {children(visible, browserHeader)}
+      {children(visible, browserHeader, pane ? paneActionsHost : controls?.appActionsHost)}
     </div>
   </div>;
 }

@@ -130,8 +130,6 @@ export interface AppSettingsState {
   uiFontFamily: string;
   /** Code font as a CSS family; `""` is the system monospace. */
   codeFontFamily: string;
-  /** Whether the bottom terminal drawer is open. */
-  bottomTerminalOpen: boolean;
   /** The Home mode is local to a backend and independent of the current agent. */
   activeModeByBackend: Record<string, ModeId>;
   /** Which origins the sidebar workspace list includes. */
@@ -177,7 +175,6 @@ const initialState: AppSettingsState = {
   codeFontSize: DEFAULT_CODE_FONT_SIZE,
   uiFontFamily: "",
   codeFontFamily: "",
-  bottomTerminalOpen: false,
   activeModeByBackend: {},
   workspaceListSources: DEFAULT_WORKSPACE_LIST_SOURCES,
   chatListSources: DEFAULT_WORKSPACE_LIST_SOURCES,
@@ -374,9 +371,6 @@ const appSettingsSlice = createSlice({
       if (target === "ui") state.uiFontFamily = family;
       else state.codeFontFamily = family;
     },
-    setBottomTerminalOpen: (state, action: PayloadAction<boolean>) => {
-      state.bottomTerminalOpen = action.payload;
-    },
     setWorkspaceListSourceVisible: (
       state,
       action: PayloadAction<{
@@ -491,7 +485,6 @@ export const {
   setInterfaceFontSize,
   setCodeFontSize,
   setFontFamily,
-  setBottomTerminalOpen,
   setWorkspaceListSourceVisible,
   setChatListSourceVisible,
   setWorkspaceGroupExpanded,

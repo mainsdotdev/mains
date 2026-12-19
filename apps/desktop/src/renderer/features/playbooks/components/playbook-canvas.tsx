@@ -1,5 +1,5 @@
 import { PaneFocusContext } from "@/hooks/pane-context";
-import { useContext, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useContext, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { Background, BaseEdge, getBezierPath, MarkerType, ReactFlow, SelectionMode, useViewportStore, type DimensionChange, type Edge, type EdgeProps } from "@xyflow/react";
 import type { FileSelection } from "../lib/files";
@@ -18,6 +18,7 @@ import { variableLabel } from "../lib/variables";
 import { canConnect, connect, describeStep, cardHeight, portLabel, stepHeight, stepTitle, stepWidth, type NewStepKind } from "../lib/steps";
 import { EditorToolbarHost } from "@/components/layout/split/editor-toolbar-host";
 import { DrawingPalette, PlaybookEditHistory, SelectionTools, PlaybookTools, PlaybookViewTools } from "./playbook-tools";
+import { PlaybookRunControls } from "./playbook-run-controls";
 import { StepCard, type Card, type CardEditor } from "./step-card";
 import { AnnotationCard, AnnotationPreview, type AnnotationNode } from "./annotation-card";
 import { DrawingCard, DrawingLayer, type DrawingNode } from "./drawing-layer";
@@ -110,7 +111,7 @@ interface Props {
   busy: boolean;
   showGrid: boolean;
   titleBar: ReactNode;
-  controls: RefObject<HTMLDivElement | null>;
+  controls: ReactNode;
   notice: ReactNode;
   children?: ReactNode;
   onSelect(ids: string[]): void;
@@ -290,7 +291,7 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
       const target = event.target;
       if (!(target instanceof HTMLElement)) return;
       const inBoard = target === document.body || board.current?.contains(target);
-      if (!inBoard && !toolbar?.contains(target) && !controls.current?.contains(target)) return;
+      if (!inBoard && !toolbar?.contains(target)) return;
       if (target.closest('[aria-expanded="true"], [data-dropdown-portal]') || document.querySelector('[role="dialog"]')) return;
       const field = target.closest("input, textarea, select, [contenteditable], .playbook-history-panel");
       // Electron's Edit menu can send copy/paste without a renderer keydown.
@@ -329,7 +330,7 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
         }
         return;
       }
-      if (!inBoard) return;
+      if (!inBoard || target.closest(".playbook-run-controls")) return;
       if (event.key === "Escape") {
         if (placing) setPlacing(undefined);
         else if (selectedIds.length || history) onDismiss();
@@ -367,7 +368,7 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
       document.removeEventListener("copy", handleKey);
       document.removeEventListener("paste", handleKey);
     };
-  }, [focusedPane, toolbar, controls, board, busy, history, editable, stepExpanded, menu, onUndo, onRedo, onCopy, onPaste, onDuplicate, removeItems, onDismiss, selectedIds, onSelect, selectMode, steps, annotations, setPan, placing, chooseTool, place, grouping]);
+  }, [focusedPane, toolbar, board, busy, history, editable, stepExpanded, menu, onUndo, onRedo, onCopy, onPaste, onDuplicate, removeItems, onDismiss, selectedIds, onSelect, selectMode, steps, annotations, setPan, placing, chooseTool, place, grouping]);
 
   return <div ref={board} className="playbook-board relative isolate min-h-0 w-full flex-1 overflow-hidden bg-primary-50 dark:bg-primary-950"
     data-multiple={multiple} data-history={history} data-pan={pan} data-placing={placing} inert={stepExpanded}
@@ -465,6 +466,7 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
       <div className="flex min-w-0 flex-1 items-center pl-1 text-primary-900 dark:text-primary-100">{titleBar}</div>,
       toolbar,
     )}
+    <PlaybookRunControls notice={notice}>{controls}</PlaybookRunControls>
     <ReactFlow<CanvasNode> nodes={canvasNodes} edges={edges} nodeTypes={types} edgeTypes={edgeTypes} onInit={onInit}
       defaultViewport={camera?.viewport} fitView={fitOnLoad} fitViewOptions={fitOptions} minZoom={minZoom} maxZoom={maxZoom}
       deleteKeyCode={null} nodesConnectable={editable} nodesDraggable={editable}
@@ -555,6 +557,5 @@ export function PlaybookCanvas({ tab, onTabChange, steps, mates, cardEditor, ret
       className="playbook-history-panel flex flex-col noscrollbar overscroll-contain overflow-y-auto">
       {children}
     </div>}
-    {notice && <div className="playbook-notice">{notice}</div>}
   </div>;
 }

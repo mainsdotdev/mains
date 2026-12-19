@@ -5,6 +5,7 @@ import type { PlaybookFile, PlaybookStep } from "@mains/contracts/playbooks";
 import { providerSupportsMode } from "@mains/contracts/modes";
 import { LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { Input, Label, ModelSelectField, Select, Textarea } from "@/components/ui";
+import { Plus } from "@/components/ui/icons";
 import { AssistantAvatar } from "@/features/assistants/components/assistant-avatar";
 import { useRoutineWorkspaces, WORK_LOCATION } from "@/features/assistants/components/routine-workspaces";
 import { useProviderModelCatalog } from "@/features/workspace/hooks/use-provider-model-catalog";
@@ -41,6 +42,7 @@ interface Props {
   steps: PlaybookStep[];
   step: Exclude<PlaybookStep, { kind: "entry" } | PlaybookFile>;
   mates: Assistant[];
+  onCreateMate?(): void;
   onChange: Change;
   compact?: boolean;
 }
@@ -48,7 +50,7 @@ interface Props {
 const compactInput = "w-full min-h-0 resize-none rounded-xl bg-primary-50 px-2.5 py-1.5 text-s leading-[18px] dark:bg-primary/5";
 const compactSelect = "focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:bg-primary-100 dark:focus-visible:bg-primary/10";
 
-function MatePicker({ step, mates, onChange, compact }: Omit<Props, "steps"> & { step: StepOf<"mate"> }) {
+function MatePicker({ step, mates, onCreateMate, onChange, compact }: Omit<Props, "steps"> & { step: StepOf<"mate"> }) {
   const { currentData: claude = [] } = useGetProviderModelsQuery(PROVIDER_IDS.claude, {
     skip: !mates.some(mate => mate.providerId === PROVIDER_IDS.claude),
   });
@@ -67,11 +69,12 @@ function MatePicker({ step, mates, onChange, compact }: Omit<Props, "steps"> & {
       icon: <AssistantAvatar avatar={mate.avatar} seed={mate.id} className="size-5" animated={false} />,
     };
   });
-  return <Select aria-label="Assigned Mate" size="sm" searchable value={step.assistantId ?? ""}
+  return <Select aria-label="Assigned Mate" size="sm" searchable={mates.length > 0} value={onCreateMate ? "" : step.assistantId ?? ""}
     className={compact ? compactSelect + " h-8 px-2.5 py-1" : undefined}
     placeholder={step.assistantId ? "Choose a different Mate" : "Choose a Mate"}
-    options={options} emptyMessage="No available Mates"
-    onChange={assistantId => onChange({ ...step, assistantId })} />;
+    options={onCreateMate ? [{ value: "create", label: "Create Mate", icon: <Plus aria-hidden className="mr-1 size-4" /> }] : options}
+    emptyMessage={mates.length ? "No matching Mates" : "No available Mates"}
+    onChange={onCreateMate ?? (assistantId => onChange({ ...step, assistantId }))} />;
 }
 
 function RunPicker({ step, onChange, compact }: { step: StepOf<"run">; onChange: Change; compact: boolean }) {
@@ -122,7 +125,7 @@ function RunPicker({ step, onChange, compact }: { step: StepOf<"run">; onChange:
   </>;
 }
 
-export function StepFields({ step, steps, mates, onChange, compact = false }: Props) {
+export function StepFields({ step, steps, mates, onCreateMate, onChange, compact = false }: Props) {
   const textClass = compact ? compactInput + " flex-1" : "min-h-32 leading-5";
   switch (step.kind) {
     case "condition": case "parallel": case "merge": return null;
@@ -136,7 +139,7 @@ export function StepFields({ step, steps, mates, onChange, compact = false }: Pr
     case "run":
     case "mate": {
       const picker = step.kind === "run" ? <RunPicker step={step} onChange={onChange} compact={compact} />
-        : <MatePicker step={step} mates={mates} onChange={onChange} compact={compact} />;
+        : <MatePicker step={step} mates={mates} onCreateMate={onCreateMate} onChange={onChange} compact={compact} />;
       const instructions = <VariableText step={step} steps={steps} mates={mates} compact={compact} className={textClass} onChange={onChange} />;
       if (compact) return <>{instructions}{picker}</>;
       return <>
@@ -146,7 +149,7 @@ export function StepFields({ step, steps, mates, onChange, compact = false }: Pr
         </> : <>
           <Field label="Assigned Mate">
             {picker}
-            {!mates.length && <p className="text-xs text-primary-500">Open Mates to create a Mate or finish setting up an existing one.</p>}
+            {onCreateMate && <p className="text-xs text-primary-500">Mates appear here after setup.</p>}
           </Field>
           <WorkspaceField step={step} onChange={onChange} />
         </>}

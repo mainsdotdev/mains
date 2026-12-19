@@ -17,6 +17,11 @@ export function resolveAccountAvatarPath(reference: string): string | undefined 
   return fileName ? path.join(avatarDirectory(), fileName) : undefined;
 }
 
+export async function discardAccountAvatar(reference: string) {
+  const filePath = resolveAccountAvatarPath(reference);
+  if (filePath) await unlink(filePath).catch(() => undefined);
+}
+
 export async function storeAccountAvatar(encoded: unknown) {
   if (typeof encoded !== "string" || encoded.length > Math.ceil(ACCOUNT_AVATAR_MAX_BYTES / 3) * 4) {
     throw new Error(invalidImage);

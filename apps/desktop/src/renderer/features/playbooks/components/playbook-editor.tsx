@@ -24,12 +24,12 @@ import { copyCanvasItems, pasteCanvasItems, type CanvasCopy, type CanvasPoint } 
 import { arrangeCanvas } from "../lib/canvas-layout";
 import { canvasLocks } from "../lib/canvas-locks";
 import type { EditDirection, EditGroup, TabEdits } from "../lib/draft-edits";
-import { addStep, openPorts, portLabel, removeStep, timeLabel, updateStep, type NewStepKind } from "../lib/steps";
+import { addStep, openPorts, portLabel, removeStep, timeLabel, updateStep, type NewStepKind, type ParallelBranches } from "../lib/steps";
 import { duplicatePlaybook, newPlaybook } from "../lib/templates";
+import { ParallelBranchesDialog } from "./parallel-branches-dialog";
 import { PlaybookCanvas } from "./playbook-canvas";
 import { EditPlaybookButton, PlaybookActions } from "./playbook-header";
 import { PlaybookHistory } from "./playbook-history";
-import { PlaybookRunControls } from "./playbook-run-controls";
 import { PlaybookTitle } from "./playbook-title";
 import { StepSettings } from "./step-settings";
 
@@ -61,7 +61,6 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
   const mates = assistantsReadyForWork(overview);
   const editor = usePlaybookDraft(book, tabEdits);
   const typing = useRef<{ field: EventTarget; group: symbol } | null>(null);
-  const controls = useRef<HTMLDivElement>(null);
   const { draft, dirty } = editor;
   const saved = editor.saved.revision > book.revision ? editor.saved : book;
   const selectedIds = existingItems(draft, tab?.selectedIds ?? []);
@@ -180,6 +179,9 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
   const [create] = useCreatePlaybookMutation();
   const [removeBook] = useDeletePlaybookMutation();
   const back = onPaneHistory ? undefined : () => perform(() => navigate(PLAYBOOKS_PATH));
+  const createMate = overview && !mates.length
+    ? () => void perform(() => navigate("/assistants?new=1"))
+    : undefined;
   const createBook = (mode: "new" | "duplicate") => perform(async current => {
     const input = mode === "new" ? newPlaybook() : duplicatePlaybook(snapshot ?? current);
     const result = await create(input).unwrap();
@@ -240,16 +242,20 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
       await editor.flush();
     });
   };
-  const [adding, setAdding] = useState<NewStepKind>();
+  const [adding, setAdding] = useState<{ choose: "exit"; kind: NewStepKind } | { choose: "branches"; port?: string }>();
   const ports = selected ? openPorts(selected) : [];
-  const add = (kind: NewStepKind, port?: string) => {
+  const add = (kind: NewStepKind, port?: string, branches?: ParallelBranches) => {
     if (!port && ports.length > 1 && kind !== "entry" && !(kind === "prompt" && isPlaybookTask(selected))) {
-      setAdding(kind);
+      setAdding({ choose: "exit", kind });
+      return;
+    }
+    if (kind === "parallel" && !branches) {
+      setAdding({ choose: "branches", port });
       return;
     }
     setAdding(undefined);
     try {
-      const result = addStep(steps, kind, selected?.id, port ?? ports[0], locks.locked);
+      const result = addStep(steps, kind, selected?.id, port ?? ports[0], locks.locked, branches);
       if (kind === "condition") void getSettings().then(({ data }) => {
         if (alive() && data && !data.playbookCondition) setPromptModel(true);
       });
@@ -312,16 +318,13 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
     }}
     onBlurCapture={() => { typing.current = null; }}
     onClickCapture={event => { if (event.target !== typing.current?.field) typing.current = null; }}>
-    <PlaybookRunControls ref={controls}>
-      {history ? <EditPlaybookButton onClick={() => visit()} /> :
+    <PlaybookCanvas key={`canvas:${history ?? "draft"}`} steps={steps} routes={routes} statuses={statuses} mates={overview?.assistants ?? []}
+      controls={history ? <EditPlaybookButton onClick={() => visit()} /> :
         <PlaybookActions busy={busy} active={active} steps={steps} mates={mates} hasHistory={!!latest}
           scheduled={scheduled} canSchedule={hasTrigger && (!scheduled || unpublished)} hasLiveWebhook={saved.liveWebhookEntryIds.length > 0}
           needsReview={latest?.status === "waiting"}
           onHistory={() => latest && void perform(() => visit(latest.id))} onSchedule={setSchedule}
           onRun={entryId => void execute({ entryId })} onError={showError} />}
-    </PlaybookRunControls>
-    <PlaybookCanvas key={`canvas:${history ?? "draft"}`} steps={steps} routes={routes} statuses={statuses} mates={overview?.assistants ?? []}
-      controls={controls}
       retryOutput={history && run && (run.status === "partial" || run.status === "failed") ? id => {
         const failed = currentResults.filter(a => a.stepId === id).at(-1);
         if (failed?.status !== "failed") return;
@@ -329,7 +332,7 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
         void perform(() => retryStep({runId: run.id, attemptId: failed.id}).unwrap());
       } : undefined}
       tab={tab} onTabChange={onTabChange}
-      cardEditor={history ? undefined : { mates, onEdit: editStep, onSelect: select, onExpand: expand,
+      cardEditor={history ? undefined : { mates, onCreateMate: createMate, onEdit: editStep, onSelect: select, onExpand: expand,
         published: scheduled && !unpublished, webhookEntryIds: saved.webhookEntryIds, liveWebhookEntryIds: saved.liveWebhookEntryIds }}
       stepExpanded={expanded} history={!!history} busy={busy} showGrid={showGrid} notice={expanded ? null : notice}
       selectedIds={history ? (inspected ? [inspected.stepId] : []) : selectedIds} addition={history ? undefined : addition}
@@ -380,7 +383,7 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
       onClose={() => details.collapse()} returnFocusRef={expandButton}
       className={cn("max-h-[min(48rem,80dvh)] w-full text-primary-900 dark:text-primary-100", selected.kind === "entry" ? "max-w-156" : "max-w-lg")}>
       <div inert={busy} className="flex min-h-0 flex-col">
-        <StepSettings step={selected} onFiles={onFiles} steps={steps} mates={mates} sample={sample} busy={active || busy} saved={saved}
+        <StepSettings step={selected} onFiles={onFiles} steps={steps} mates={mates} onCreateMate={createMate} sample={sample} busy={active || busy} saved={saved}
           onOpenRun={id => void perform(() => visit(id))}
           stepTest={tab?.stepTest} onTestChange={stepTest => onTabChange({ stepTest })}
           notice={editor.failure ? notice : null} onChange={editStep}
@@ -389,10 +392,12 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
       </div>
     </Modal>}
     {promptModel && <ConditionModel onClose={() => setPromptModel(false)} />}
-    {adding && selected && <Modal isOpen onClose={() => setAdding(undefined)} className="w-full max-w-sm text-primary-900 dark:text-primary-100">
+    {adding?.choose === "branches" && <ParallelBranchesDialog onClose={() => setAdding(undefined)}
+      onAdd={branches => add("parallel", adding.port, branches)} />}
+    {adding?.choose === "exit" && selected && <Modal isOpen onClose={() => setAdding(undefined)} className="w-full max-w-sm text-primary-900 dark:text-primary-100">
       <ModalHeader onClose={() => setAdding(undefined)}>Choose an exit</ModalHeader>
       <div className="flex min-h-0 flex-col gap-1 overflow-y-auto px-6 pb-5">
-        {ports.map(port => <Button key={port} variant="ghost" className="justify-start" onClick={() => add(adding, port)}>
+        {ports.map(port => <Button key={port} variant="ghost" className="justify-start" onClick={() => add(adding.kind, port)}>
           {portLabel(selected, port)}
         </Button>)}
       </div>

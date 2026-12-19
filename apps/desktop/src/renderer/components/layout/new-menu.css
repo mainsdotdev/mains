@@ -7,7 +7,7 @@
     transition: transform 120ms ease-out;
   }
 
-  .new-shortcut:enabled:is(:hover, :focus-visible) .new-shortcut-icon {
+  .new-shortcut:enabled:is(:hover, :focus-visible) .new-shortcut-icon:not([data-kind="terminal"]) {
     transform: scale(1.1);
   }
 
@@ -70,6 +70,14 @@
     transform: rotate(83deg);
     transition: transform 360ms linear(0, 0.65 24%, 1.32 46%, 0.89 70%, 1.04 87%, 1);
   }
+
+  .new-shortcut:enabled:is(:hover, :focus-visible) [data-kind="terminal"] path:first-child {
+    animation: new-terminal-prompt 360ms ease-in-out;
+  }
+
+  .new-shortcut:enabled:is(:hover, :focus-visible) [data-kind="terminal"] path:nth-child(2) {
+    animation: new-terminal-cursor 360ms ease-in-out;
+  }
 }
 
 @keyframes new-mate-blink {
@@ -90,4 +98,13 @@
 
 @keyframes new-atlas-spin {
   to { transform: rotate(1turn); }
+}
+
+@keyframes new-terminal-prompt {
+  45% { transform: translateX(1.5px); }
+  85% { transform: translateX(0); }
+}
+
+@keyframes new-terminal-cursor {
+  20%, 65% { opacity: 0; }
 }

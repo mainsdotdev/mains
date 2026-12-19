@@ -1310,14 +1310,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
   // Prompt building
   // ─────────────────────────────────────────────────────────────
 
-  function atlasImageInstructions(request: { mode?: ModeId; configSnapshot?: Record<string, unknown> | null }): string {
-    return request.mode === "work" && request.configSnapshot?.atlasImage === true
-      ? "This is an Atlas image conversation. Use Cursor’s built-in image generation tool to create or revise the requested image. Use supplied image attachments as references when relevant.\n\n"
-      : "";
-  }
-
-  function sessionMode(mode: ModeId | undefined, overrides: Record<string, unknown>): string | undefined {
-    if (mode === "work" && overrides.atlasImage === true) return "agent";
+  function sessionMode(overrides: Record<string, unknown>): string | undefined {
     return (typeof overrides.mode === "string" && overrides.mode) || config.mode;
   }
 
@@ -1355,7 +1348,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       }
     }
 
-    return atlasImageInstructions(request) + prompt;
+    return prompt;
   }
 
   function buildContinuePrompt(request: WorkRunContinueRequest): string {
@@ -1377,7 +1370,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       }
     }
 
-    return atlasImageInstructions(request) + prompt;
+    return prompt;
   }
 
   /**
@@ -1453,7 +1446,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
         prompt = `${prompt}\n\n---\n\nAttached files:\n${savedPaths.map((p) => `- ${p}`).join("\n")}`;
       }
     }
-    return atlasImageInstructions(request) + prompt;
+    return prompt;
   }
 
   // ─────────────────────────────────────────────────────────────
@@ -1627,7 +1620,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
           server,
           sessionId,
           resolvedModel,
-          sessionMode(request.mode, overrides),
+          sessionMode(overrides),
           sessionConfigOptions,
           selection,
         );
@@ -1725,7 +1718,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
           server,
           sessionId,
           resolvedModel,
-          sessionMode(request.mode, resumeOverrides),
+          sessionMode(resumeOverrides),
           sessionConfigOptions,
           resolveCursorSelection(resumeOverrides, config),
         );
@@ -1789,7 +1782,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
           server,
           sessionId,
           resolvedModel,
-          sessionMode(request.mode, forkOverrides),
+          sessionMode(forkOverrides),
           sessionConfigOptions,
           resolveCursorSelection(forkOverrides, config),
         );

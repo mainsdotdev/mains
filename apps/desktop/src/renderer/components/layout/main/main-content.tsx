@@ -14,8 +14,7 @@ interface MainContentProps {
   transparentSurface?: boolean;
   /**
    * Shared space for the session and subagent panels inside the content surface.
-   * Only regions using `content-inset` move. The surface and bottom terminal
-   * keep their full width.
+   * Only regions using `content-inset` move. The surface keeps its full width.
    */
   contentInsetRight?: string;
   sidebarCollapsed?: boolean;
