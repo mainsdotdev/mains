@@ -1,6 +1,6 @@
 import { flushSync } from "react-dom";
 
-/** Fade the card before the native window expands to its workspace bounds. */
+/** Fade the setup content before the native window expands to its workspace bounds. */
 export async function prepareWorkspaceWindow(
   frame: HTMLElement | null,
   nativeWindow: boolean,
@@ -30,7 +30,7 @@ export async function prepareWorkspaceWindow(
   }
 }
 
-/** Keep the expanded gradient visible until the workspace has painted. */
+/** Keep the theme surface visible until the workspace has painted. */
 export function revealOnboardingWorkspace(commit: () => void): void {
   if (typeof document.startViewTransition !== "function") {
     commit();

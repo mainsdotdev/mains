@@ -3,6 +3,7 @@ import { appSettingsRepo } from "./appSettings.repo";
 import { sanitizeAppSettingsPatch, validateOnboardingSelection } from "./appSettings.validation";
 import type { AppSettingsRecord } from "./appSettings.dto";
 import type { AtlasAutoTagging } from "@mains/contracts/atlas";
+import { SEEDED_SPACE_IDS } from "@mains/contracts/spaces";
 
 // ─────────────────────────────────────────────────────────────
 // Service - Business Logic
@@ -32,6 +33,11 @@ export const appSettingsService = {
 
   async completeOnboarding(input: unknown) {
     const selection = validateOnboardingSelection(input);
+    const { providersService } = await import("../providers");
+    const installed = await providersService.detectInstalled();
+    if (SEEDED_SPACE_IDS.some((id) => selection.providerSpaces[id] && installed[id] !== true)) {
+      throw new Error("A selected agent’s CLI is no longer available. Recheck your providers.");
+    }
     await this.ensureSettings();
     return appSettingsRepo.completeOnboarding(SETTINGS_ID, selection);
   },

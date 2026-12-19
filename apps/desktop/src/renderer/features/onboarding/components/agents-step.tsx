@@ -161,7 +161,7 @@ export function AgentsStep({
             <code>{loginCommand ?? provider.authLoginCommand}</code>
             <CopyButton
               variant="icon"
-              tooltip="Copy sign-in command"
+              tooltip="Copy command"
               text={loginCommand ?? provider.authLoginCommand}
             />
           </div>
@@ -261,7 +261,7 @@ export function AgentsStep({
           return (
             <div className="onboarding-provider-row" key={option.variant}>
               <label
-                className="onboarding-provider-choice glass-outline"
+                className="onboarding-provider-choice"
                 data-unavailable={disabled || undefined}
               >
                 <Checkbox

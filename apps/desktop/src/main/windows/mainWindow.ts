@@ -4,6 +4,7 @@ import { CHANNELS } from "@mains/contracts/channels";
 import { attachCrashRecovery } from "./crash-recovery";
 import { getAppIconPath, getSavedDockIcon } from "./dock-icon";
 import { createOnboardingWindowState } from "./onboarding-window";
+import { prepareOnboardingIntro } from "./onboarding-intro";
 import { createOnboardingStartupState } from "./onboarding-startup";
 import { attachWindowAppearance, windowsWindowAppearanceOptions } from "./window-appearance";
 import { createWindowPlacement, MAIN_WINDOW_MIN_SIZE } from "./window-placement";
@@ -121,11 +122,17 @@ export function createMainWindow(options: MainWindowOptions = {}): BrowserWindow
     clearTimeout(fallback);
     if (window.isDestroyed()) return;
     try {
+      // Only play at cold startup, never on a reload, Back or recovery timeout.
+      const playIntro = showStartupSplash && startup.hasMountedOnboarding()
+        ? await prepareOnboardingIntro(window, devServerUrl)
+        : undefined;
+      if (window.isDestroyed()) return;
       if (onReadyToShow) {
         onReadyToShow(window);
       } else if (show) {
         window.show();
       }
+      playIntro?.();
     } finally {
       // Show the prepared main window before removing the splash; otherwise
       // the desktop is exposed between the two native windows.

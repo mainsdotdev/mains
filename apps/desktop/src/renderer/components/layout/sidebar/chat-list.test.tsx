@@ -91,11 +91,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it.each([null, "project"])("shows a Work draft in its destination (%s) until its run is selected", (collectionId) => {
-  mocks.mode = "work";
+it.each([
+  ["work", null],
+  ["work", "project"],
+  ["chat", null],
+  ["chat", "project"],
+] as const)("shows a %s draft in its destination (%s) until its run is selected", (mode, collectionId) => {
+  mocks.mode = mode;
   mocks.runs = [];
-  mocks.collections = [{ id: "project", name: "Research", accountId: "account", icon: null, isArchived: false,
-    sortOrder: 0, createdAt: new Date(0), updatedAt: new Date(0) }];
+  mocks.collections = collectionId ? [{ id: collectionId, name: "Research", accountId: "account", icon: null, isArchived: false,
+    sortOrder: 0, createdAt: new Date(0), updatedAt: new Date(0) }] : [];
   const { store, refresh } = setup("/code");
   const groupKey = collectionId ? "collection-project" : "recents";
   act(() => {
@@ -110,7 +115,7 @@ it.each([null, "project"])("shows a Work draft in its destination (%s) until its
   expect(contents.getByRole("button", { name: "New chat draft" }).getAttribute("aria-current")).toBe("page");
   expect(contents.queryByText("No chats")).toBeNull();
 
-  mocks.runs = [{ ...run, collectionId }];
+  mocks.runs = [{ ...run, mode, collectionId }];
   act(() => store.dispatch(setActiveTab(run.id)));
   refresh();
   expect(contents.queryByRole("button", { name: "New chat draft" })).toBeNull();

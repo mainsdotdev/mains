@@ -105,7 +105,7 @@ export function SidebarChatList({
     dispatch(setChatListSourceVisible({ source, visible }));
 
   const query = searchQuery.trim().toLowerCase();
-  const showDraft = sources.local && activeSpace?.mode === "work" && location.pathname === WORKSPACE_BASE_PATH &&
+  const showDraft = sources.local && location.pathname === WORKSPACE_BASE_PATH &&
     !pendingRunId && isNewRunTab(activeTab);
   const draftCollectionId = showDraft && selectedCollectionId &&
     (!collections || collections.some((collection) => collection.id === selectedCollectionId && !collection.isArchived))
@@ -354,7 +354,9 @@ export function SidebarChatList({
               );
             })}
           </SortableList>
-          {hasNoProjects && <EmptyListNote>No projects yet</EmptyListNote>}
+          {hasNoProjects && (
+            <Text size="xs" tone="subtle" className="px-2 py-3">No projects yet</Text>
+          )}
         </div>
       )}
       {(draftInRecents || standaloneRuns.length > 0) && (

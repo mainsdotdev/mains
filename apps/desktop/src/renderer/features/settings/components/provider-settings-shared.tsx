@@ -68,7 +68,8 @@ export function useProviderCliInstallation(providerId: string) {
   });
   const account = useGetProviderAccountInfoQuery(providerId);
   return {
-    installed: variant && variant.variant !== "history" && detected.data ? detected.data[variant.variant] : undefined,
+    installed: !detected.isError && variant && variant.variant !== "history" ? detected.data?.[variant.variant] : undefined,
+    detectionFailed: detected.isError,
     installCommand: variant?.installCommand ?? null,
     setupGuideUrl: variant?.setupGuideUrl,
     label: variant?.label,
@@ -120,6 +121,18 @@ export function ProviderCliSection({
       setUpdateResult(extractErrorMessage(error, "Update failed."));
     }
   };
+
+  if (installation.detectionFailed) {
+    return (
+      <SettingsSection title="CLI">
+        <SettingsRow title={cliName} description="Mains couldn’t check the CLI installation.">
+          <Button variant={buttonVariant} onClick={installation.recheck} isLoading={installation.isChecking}>
+            Recheck
+          </Button>
+        </SettingsRow>
+      </SettingsSection>
+    );
+  }
 
   if (installation.installed === false) {
     const { installCommand, setupGuideUrl, isChecking, recheck } = installation;
@@ -543,20 +556,25 @@ export function selectedSchemaLabel(config: {
 }
 
 function ActiveAgentSection({ variant, label }: { variant: Exclude<ProviderVariant, "history">; label: string }) {
-  const { spacesById, visibleAgentCount, isUpdating, toggleAgent } = useAgentSpaces();
+  const { spacesById, visibleAgentCount, isUpdating, canActivate, toggleAgent } = useAgentSpaces();
   const space = spacesById.get(variant);
   const enabled = !!space && !space.isArchived;
   const isLastActiveAgent = enabled && visibleAgentCount === 1;
+  const needsCli = !enabled && !canActivate(variant);
 
   return (
     <SettingsSection>
       <SettingsRow
         title="Active agent"
-        description={isLastActiveAgent ? "At least one agent must stay active." : `Show ${label} in the agent picker.`}
+        description={isLastActiveAgent
+          ? "At least one agent must stay active."
+          : needsCli
+            ? `Mains must detect the ${label} CLI before you can activate this agent.`
+            : `Show ${label} in the agent picker.`}
       >
         <Toggle
           enabled={enabled}
-          disabled={!space || isLastActiveAgent || isUpdating}
+          disabled={!space || isLastActiveAgent || needsCli || isUpdating}
           aria-label="Active agent"
           onChange={async () => {
             try {

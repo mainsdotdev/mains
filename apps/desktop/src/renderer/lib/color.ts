@@ -17,7 +17,7 @@ export const isHexColor = (value: unknown): value is string =>
 
 const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
 
-function hexToRgb(hex: string): Rgb {
+export function hexToRgb(hex: string): Rgb {
   if (!isHexColor(hex)) throw new Error(`Not a #rrggbb colour: ${hex}`);
   const channel = (offset: number) =>
     parseInt(hex.slice(offset, offset + 2), 16) / 255;

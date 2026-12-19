@@ -724,6 +724,7 @@ describe("onboarding flow", () => {
     const finish = await view.findByRole("button", { name: "Get started" });
     const progress = view.getByRole("progressbar");
     expect(progress.getAttribute("aria-valuetext")).toBe("Step 6 of 6");
+    expect(progress.style.getPropertyValue("--step-progress")).toBe("100%");
     expect(view.queryByLabelText("Reserved card")).toBeNull();
     fireEvent.click(finish);
     await waitFor(() =>
@@ -745,11 +746,16 @@ describe("onboarding flow", () => {
     const view = render(createElement(OnboardingScreen), { wrapper: harness.wrapper });
     fireEvent.click(view.getByRole("button", { name: "Let’s begin" }));
     expect(harness.invoke.mock.calls.some(([channel]) => channel === CHANNELS.gitFlow.getGitHubCliStatus)).toBe(false);
+    const progress = view.getByRole("progressbar");
+    const wave = progress.firstElementChild;
+    expect(progress.childElementCount).toBe(1);
     fireEvent.click(await availableProviderCheckbox(view, "Claude"));
     fireEvent.click(view.getByRole("button", { name: "Continue" }));
 
     await view.findByRole("button", { name: "Install GitHub CLI" });
-    expect(view.getByRole("progressbar").getAttribute("aria-valuetext")).toBe("Step 3 of 6");
+    expect(view.getByRole("progressbar").firstElementChild).toBe(wave);
+    expect(progress.getAttribute("aria-valuetext")).toBe("Step 3 of 6");
+    expect(progress.style.getPropertyValue("--step-progress")).toBe("50%");
     expect(view.getByRole("button", { name: "Copy sign-in command" })).toBeTruthy();
 
     harness.setGitHubCli({ status: "signed-out" });
@@ -797,7 +803,47 @@ describe("onboarding flow", () => {
     );
   });
 
-  it("respects the reduced-motion preference on the gradient and transition surface", () => {
+  it.each(["light", "dark"] as const)("returns to a single %s welcome with the keyboard", (appearance) => {
+    const harness = createHarness();
+    harness.store.dispatch(setTheme(appearance));
+    const view = render(createElement(OnboardingScreen), { wrapper: harness.wrapper });
+    expect(view.getByRole("main").dataset.appearance).toBe(appearance);
+    expect(view.container.querySelector(".onboarding-welcome-mark")).toBeTruthy();
+    expect(view.queryByRole("progressbar")).toBeNull();
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(view.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("2");
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(view.getByRole("heading", { name: "Welcome to Mains." }));
+    expect(view.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("keeps the saved Mains background and accent from welcome through setup", () => {
+    const harness = createHarness();
+    harness.store.dispatch(setTheme("dark"));
+    harness.store.dispatch(
+      setThemeChoice({
+        providerId: null,
+        appearance: "dark",
+        choice: {
+          theme: "mains",
+          background: "#121726",
+          accent: "custom",
+          accentColor: "#81c2f1",
+        },
+      }),
+    );
+    const view = render(createElement(OnboardingScreen), { wrapper: harness.wrapper });
+    const checkTheme = () => {
+      const { style } = view.getByRole("main");
+      expect(style.getPropertyValue("--color-primary-950")).toBe("#121726");
+      expect(style.getPropertyValue("--color-accent")).toBe("#81c2f1");
+    };
+    checkTheme();
+    fireEvent.click(view.getByRole("button", { name: "Let’s begin" }));
+    checkTheme();
+  });
+
+  it("respects the reduced-motion preference on the welcome and transition surface", () => {
     vi.spyOn(window, "matchMedia").mockImplementation(
       (media) =>
         ({
@@ -814,6 +860,8 @@ describe("onboarding flow", () => {
     expect(view.getByRole("main").getAttribute("data-reduced-motion")).toBe(
       "true",
     );
+    fireEvent.click(view.getByRole("button", { name: "Let’s begin" }));
+    expect(view.getByRole("progressbar").closest('[data-reduced-motion="true"]')).toBe(view.getByRole("main"));
   });
 
   it("keeps the appearance picker local and navigable without advancing setup", async () => {
@@ -860,12 +908,13 @@ describe("onboarding flow", () => {
     });
     fireEvent.click(view.getByRole("button", { name: "Let’s begin" }));
     const trigger = await view.findByRole("button", { name: "Set up Cursor" });
+    expect(view.getByRole("checkbox", { name: "Cursor" }).matches(":disabled")).toBe(true);
     fireEvent.click(trigger);
     expect(
       view.getByRole("button", { name: "Copy install command" }),
     ).toBeTruthy();
     expect(
-      view.getByRole("button", { name: "Copy sign-in command" }),
+      view.getByRole("button", { name: "Copy command" }),
     ).toBeTruthy();
     fireEvent.keyDown(view.getByRole("heading", { name: "Set up Cursor" }), {
       key: "Escape",

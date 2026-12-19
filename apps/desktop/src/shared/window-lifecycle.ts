@@ -154,6 +154,7 @@ export function createWindowStartupLifecycle(showSplash = false) {
   let finished = false;
   return {
     needsOnboarding: () => onboarding,
+    hasMountedOnboarding: () => onboarding && contentReady && !finished,
     update(next: boolean, ready: boolean) {
       if (contentReady && !ready) return { accepted: false, showSplash: false };
       onboarding = next;

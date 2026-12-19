@@ -97,8 +97,8 @@ export function createOnboardingWindowState(window: BrowserWindow, savedMaximize
         window.setMaximizable(false);
         window.setFullScreenable(false);
         const area = screen.getDisplayMatching(workspace.bounds).workArea;
-        const width = Math.min(1080, area.width);
-        const height = Math.min(740, area.height);
+        const width = Math.min(984, area.width);
+        const height = Math.min(644, area.height);
         window.setBounds({
           x: Math.round(area.x + (area.width - width) / 2),
           y: Math.round(area.y + (area.height - height) / 2),

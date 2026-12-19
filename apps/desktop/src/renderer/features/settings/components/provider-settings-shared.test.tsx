@@ -7,13 +7,14 @@ import { PROVIDER_IDS } from "../../../../shared/provider-ids";
 
 const mocks = vi.hoisted(() => ({
   detected: undefined as DetectedClis | undefined,
+  detectionFailed: false,
   detectRefetch: vi.fn(),
   accountRefetch: vi.fn(),
   updateCli: vi.fn(),
 }));
 
 vi.mock("@/lib/redux/api", () => ({
-  useDetectInstalledClisQuery: () => ({ data: mocks.detected, isFetching: false, refetch: mocks.detectRefetch }),
+  useDetectInstalledClisQuery: () => ({ data: mocks.detected, isFetching: false, isError: mocks.detectionFailed, refetch: mocks.detectRefetch }),
   useGetProviderAccountInfoQuery: () => ({ data: undefined, isFetching: false, refetch: mocks.accountRefetch }),
   useUpdateProviderCliMutation: () => [mocks.updateCli, { isLoading: false }],
 }));
@@ -55,6 +56,7 @@ const ALL_INSTALLED: DetectedClis = { claude: true, codex: true, cursor: true, o
 
 beforeEach(() => {
   mocks.detected = undefined;
+  mocks.detectionFailed = false;
   mocks.detectRefetch.mockReset();
   mocks.accountRefetch.mockReset();
   mocks.updateCli.mockReset();
@@ -71,6 +73,17 @@ function renderCodexCli() {
 }
 
 describe("ProviderCliSection", () => {
+  it("offers a recheck when detection fails after a previous success", () => {
+    mocks.detected = ALL_INSTALLED;
+    mocks.detectionFailed = true;
+    renderCodexCli();
+
+    expect(screen.queryByText("Not installed")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Update CLI" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Recheck" }));
+    expect(mocks.detectRefetch).toHaveBeenCalledOnce();
+  });
+
   it("offers the install command and a recheck in place of updating a CLI that isn't there", () => {
     mocks.detected = { ...ALL_INSTALLED, codex: false };
     renderCodexCli();

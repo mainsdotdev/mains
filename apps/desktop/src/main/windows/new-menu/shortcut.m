@@ -118,13 +118,17 @@ static void Animate(CALayer *layer, NSString *key, NSArray *values, NSArray *tim
 }
 
 - (void)updateTint {
-    CGColorRef tint = NSColor.labelColor.CGColor;
-    _outline.backgroundColor = tint;
-    _detail.backgroundColor = tint;
-    _lid.backgroundColor = tint;
-    _cursor.backgroundColor = tint;
-    self.layer.backgroundColor = self.state == NSControlStateValueOn
-        ? [NSColor.labelColor colorWithAlphaComponent:.06].CGColor : nil;
+    // CALayer stores fixed colors. Outside drawing, AppKit's current appearance
+    // can still be the previous theme when the popover opens.
+    [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+        CGColorRef tint = NSColor.labelColor.CGColor;
+        _outline.backgroundColor = tint;
+        _detail.backgroundColor = tint;
+        _lid.backgroundColor = tint;
+        _cursor.backgroundColor = tint;
+        self.layer.backgroundColor = self.state == NSControlStateValueOn
+            ? [NSColor.labelColor colorWithAlphaComponent:.06].CGColor : nil;
+    }];
 }
 
 - (void)viewDidChangeEffectiveAppearance {

@@ -6,6 +6,7 @@ export function createOnboardingStartupState(showSplash = false) {
   const lifecycle = createWindowStartupLifecycle(showSplash);
   return {
     needsOnboarding: lifecycle.needsOnboarding,
+    hasMountedOnboarding: lifecycle.hasMountedOnboarding,
     update(next: boolean, ready: boolean): boolean {
       const transition = lifecycle.update(next, ready);
       if (transition.showSplash) createSplashWindow();

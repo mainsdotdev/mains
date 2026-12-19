@@ -13,6 +13,9 @@ vi.mock("../../db/client", () => ({
   getDb: () => db,
 }));
 
+const detectInstalled = vi.hoisted(() => vi.fn());
+vi.mock("../providers", () => ({ providersService: { detectInstalled } }));
+
 import { appSettingsService } from "./appSettings.service";
 import { appSettingsRepo } from "./appSettings.repo";
 
@@ -100,6 +103,30 @@ describe("appSettingsService", () => {
   });
 
   describe("completeOnboarding", () => {
+    beforeEach(() => {
+      detectInstalled.mockResolvedValue({ claude: true, codex: true, cursor: false });
+    });
+
+    it("keeps the current selection if a chosen CLI disappeared before saving", async () => {
+      createProvider(db, { id: "cursor", isEnabled: true });
+      createSpace(db, { id: "cursor", providerId: "cursor", isArchived: true });
+      createSpace(db, { id: "claude", providerId: "claude_code" });
+      await appSettingsService.updateSettings({ activeSpaceId: "claude" });
+
+      await expect(appSettingsService.completeOnboarding({
+        providerSpaces: { cursor: "cursor" },
+        enableWorktrees: true,
+        notifyOnRunComplete: false,
+      })).rejects.toThrow(/CLI/);
+
+      expect((await appSettingsService.getSettings()).activeSpaceId).toBe("claude");
+      expect(db.select({ id: spaces.id, isArchived: spaces.isArchived })
+        .from(spaces).orderBy(spaces.id).all()).toEqual([
+        { id: "claude", isArchived: false },
+        { id: "cursor", isArchived: true },
+      ]);
+    });
+
     it("keeps the selected providers visible and opens the earliest one in onboarding order", async () => {
       createProvider(db, { id: "claude_code", isEnabled: true });
       createProvider(db, { id: "codex", isEnabled: true });

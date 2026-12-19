@@ -10,6 +10,7 @@ const { mocks, useAccount } = vi.hoisted(() => {
     info: undefined as AccountInfo | undefined,
     spaces: [] as { id: string; isArchived: boolean }[],
     installed: true,
+    detectRefetch: vi.fn(),
     refetch: vi.fn(),
     updateProvider: vi.fn(),
     updateCli: vi.fn(),
@@ -26,7 +27,7 @@ const provider = { id: "antigravity", config: { effortLevel: "high", mode: "auto
 vi.mock("@/lib/redux/api/providersApi", () => ({ useGetProviderAccountInfoQuery: useAccount }));
 vi.mock("@/lib/redux/api", () => ({
   useGetProviderAccountInfoQuery: useAccount,
-  useDetectInstalledClisQuery: () => ({ data: { antigravity: mocks.installed }, isFetching: false, refetch: vi.fn() }),
+  useDetectInstalledClisQuery: () => ({ data: { antigravity: mocks.installed }, isFetching: false, refetch: mocks.detectRefetch }),
   useGetProviderByIdQuery: () => ({ data: provider, isLoading: false }),
   useGetSpacesQuery: () => ({ data: mocks.spaces, isFetching: false }),
   useUpdateProviderCliMutation: () => [mocks.updateCli, { isLoading: false }],
@@ -71,6 +72,28 @@ it("toggles the seeded agent from its provider settings", () => {
   fireEvent.click(inactiveToggle);
   expect(mocks.unarchiveSpace).toHaveBeenCalledExactlyOnceWith("antigravity");
   expect(screen.getByRole("heading", { name: "Antigravity" })).toBeTruthy();
+});
+
+it("allows an agent with a missing CLI to be turned off but requires detection to turn it back on", () => {
+  mocks.installed = false;
+  const view = showSettings();
+  fireEvent.click(screen.getByRole("switch", { name: "Active agent", checked: true }));
+  expect(mocks.archiveSpace).toHaveBeenCalledExactlyOnceWith("antigravity");
+
+  mocks.spaces[0].isArchived = true;
+  view.rerender(<MemoryRouter><AntigravitySettings /></MemoryRouter>);
+  const toggle = screen.getByRole<HTMLButtonElement>("switch", { name: "Active agent", checked: false });
+  expect(toggle.disabled).toBe(true);
+  fireEvent.click(toggle);
+  expect(mocks.unarchiveSpace).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Recheck" }));
+  expect(mocks.detectRefetch).toHaveBeenCalledOnce();
+  mocks.installed = true;
+  view.rerender(<MemoryRouter><AntigravitySettings /></MemoryRouter>);
+  expect(toggle.disabled).toBe(false);
+  fireEvent.click(toggle);
+  expect(mocks.unarchiveSpace).toHaveBeenCalledExactlyOnceWith("antigravity");
 });
 
 it("locks the last active agent even when a custom Space is visible", () => {
