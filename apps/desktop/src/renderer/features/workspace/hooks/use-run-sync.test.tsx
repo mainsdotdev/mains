@@ -301,6 +301,7 @@ describe("workspace diff updates after turn undo", () => {
           return ok(summary);
         }
         if (channel === CHANNELS.workspace.getLatestDiff) return ok(diff());
+        if (channel === CHANNELS.gitFlow.getGitHubCliStatus) return ok({ status: "ready", login: "octocat" });
         if (channel === CHANNELS.gitFlow.getStatus) return ok({
           branch: "feature",
           hasUpstream: true,

@@ -27,6 +27,8 @@ vi.mock("../workspace", () => ({
 vi.mock("../git", () => ({
   gitService: {
     getCurrentBranch: vi.fn(),
+    getStatus: vi.fn(),
+    captureDiffSnapshot: vi.fn().mockResolvedValue(null),
     getRemotes: vi.fn(),
     stageFiles: vi.fn(),
     getStagedDiff: vi.fn(),
@@ -81,14 +83,17 @@ vi.mock("../runs/run-session-registry", () => ({
 
 import { gitFlowService } from "./gitFlow.service";
 import { gitService } from "../git";
+import { projectsService } from "../projects";
 import { workspaceService, logWorkspaceActivity } from "../workspace";
 
 describe("gitFlowService — live branch invariants", () => {
   const gitMock = vi.mocked(gitService);
   const workspaceMock = vi.mocked(workspaceService);
+  const getProject = vi.mocked(projectsService.get, { partial: true });
 
   beforeEach(() => {
     vi.clearAllMocks();
+    getProject.mockResolvedValue({ defaultBranch: "main" });
     workspaceMock.get.mockResolvedValue({
       id: "ws-1",
       ownerBackendId: "local-backend",
@@ -201,6 +206,55 @@ describe("gitFlowService — live branch invariants", () => {
     expect(gitMock.commit).toHaveBeenCalledWith("/repo", "test");
     expect(gitMock.push).toHaveBeenCalledWith("/repo", {
       branch: "feature/live",
+    });
+  });
+
+  describe("PR targets after checkout", () => {
+    beforeEach(async () => {
+      const workspace = await workspaceMock.get("ws-1");
+      workspaceMock.get.mockResolvedValue({ ...workspace!, baseBranch: "feat/playbook" });
+      gitMock.getCurrentBranch.mockResolvedValue("feat/playbook");
+      gitMock.getStatus.mockResolvedValue({
+        isClean: true, current: null, tracking: null, ahead: 0, behind: 0,
+        staged: [], modified: [], deleted: [], untracked: [], conflicted: [],
+      });
+    });
+
+    it("uses the project default on the parent and keeps the stored parent for its child", async () => {
+      await expect(gitFlowService.getStatus("ws-1")).resolves.toMatchObject({
+        branch: "feat/playbook", baseBranch: "main", isDefaultBranch: false,
+      });
+      gitMock.getCurrentBranch.mockResolvedValue("feat/child");
+      await expect(gitFlowService.getStatus("ws-1")).resolves.toMatchObject({
+        branch: "feat/child", baseBranch: "feat/playbook", isDefaultBranch: false,
+      });
+    });
+
+    it("checks the project default even when the workspace targets another branch", async () => {
+      getProject.mockResolvedValue({ defaultBranch: "develop" });
+      gitMock.getCurrentBranch.mockResolvedValue("develop");
+      await expect(gitFlowService.getStatus("ws-1")).resolves.toMatchObject({ isDefaultBranch: true });
+      gitMock.getCurrentBranch.mockResolvedValue("main");
+      await expect(gitFlowService.getStatus("ws-1")).resolves.toMatchObject({ isDefaultBranch: false });
+    });
+
+    it("generates and opens the PR against the same fallback target", async () => {
+      gitMock.getBranchDiff.mockResolvedValue("playbook-diff");
+      gitMock.getBranchLog.mockResolvedValue([]);
+      generateTextMock.mockResolvedValue("Playbook\n\nDetails");
+      await gitFlowService.createPr({ workspaceId: "ws-1", providerId: "claude_code" });
+      expect(gitMock.getBranchDiff).toHaveBeenCalledWith("/repo", "origin/main");
+      expect(execFileMock.mock.calls[0][1]).toEqual([
+        "pr", "create", "--title", "Playbook", "--head", "feat/playbook",
+        "--base", "main", "--body-file", expect.any(String),
+      ]);
+    });
+
+    it("rejects an explicit self-target before pushing", async () => {
+      await expect(gitFlowService.createPr({
+        workspaceId: "ws-1", title: "Playbook", base: "feat/playbook",
+      })).rejects.toThrow('Cannot create a pull request from "feat/playbook" to itself');
+      expect(gitMock.push).not.toHaveBeenCalled();
     });
   });
 

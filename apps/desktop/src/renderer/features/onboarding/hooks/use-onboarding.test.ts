@@ -741,6 +741,21 @@ describe("onboarding flow", () => {
     expect(visibleSpaces?.map((space) => space.id)).toEqual(["claude", "antigravity"]);
   });
 
+  it.each(["missing", "signed-out", "unavailable"] as const)(
+    "finishes onboarding when GitHub CLI is %s",
+    async (status) => {
+      const harness = createHarness({ gitHubCli: { status } });
+      const { result } = renderHook(useOnboarding, { wrapper: harness.wrapper });
+      await selectAvailableProvider(result);
+      act(() => result.current.goNext());
+      act(() => result.current.goNext());
+      await waitFor(() => expect(result.current.gitHubCliStatus?.status).toBe(status));
+      moveToLastStep(result);
+      act(() => result.current.goNext());
+      await waitFor(() => expect(harness.store.getState().appSettings.onboardingCompleted).toBe(true));
+    },
+  );
+
   it("checks GitHub CLI in step three and picks up installation and sign-in on recheck", async () => {
     const harness = createHarness({ gitHubCli: { status: "missing" } });
     const view = render(createElement(OnboardingScreen), { wrapper: harness.wrapper });
@@ -756,7 +771,8 @@ describe("onboarding flow", () => {
     expect(view.getByRole("progressbar").firstElementChild).toBe(wave);
     expect(progress.getAttribute("aria-valuetext")).toBe("Step 3 of 6");
     expect(progress.style.getPropertyValue("--step-progress")).toBe("50%");
-    expect(view.getByRole("button", { name: "Copy sign-in command" })).toBeTruthy();
+    expect(view.getByRole("button", { name: "Copy command" })).toBeTruthy();
+    expect(view.getByRole("button", { name: "Set up later" }).hasAttribute("disabled")).toBe(false);
 
     harness.setGitHubCli({ status: "signed-out" });
     fireEvent.click(view.getByRole("button", { name: "Recheck" }));

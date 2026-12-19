@@ -275,7 +275,7 @@ module.exports = {
       config: {
         title: 'Install Mains',
         format: 'UDZO',
-        background: 'src/renderer/public/dmg-background-v4.png',
+        background: 'src/renderer/public/dmg-background-v5.png',
         icon: 'src/renderer/public/icon.icns',
         iconSize: 112,
         contents: (opts) => [
@@ -283,7 +283,7 @@ module.exports = {
           { x: 500, y: 200, type: 'link', path: '/Applications' },
         ],
         additionalDMGOptions: {
-          'background-color': '#faf7f3',
+          'background-color': '#294bbc',
           window: { size: { width: 660, height: 400 } },
         },
       },

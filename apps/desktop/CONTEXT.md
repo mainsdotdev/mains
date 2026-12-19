@@ -801,6 +801,7 @@ _Avoid_: orchestrating multi-step git + workspace-state sequences in the rendere
 
 **Branch model**:
 `projects.defaultBranch` is the repository integration branch. `workspaces.baseBranch` is that workspace's explicit PR target. The workspace's current/head branch exists only in git and is read at display/action time; there is deliberately no workspace `defaultBranch`, `currentBranch`, or `metadata.worktree.branch` field. Direct intake keeps the checked-out branch live while resolving the base from `origin/HEAD` (then conventional local `main`/`master`, then current checkout). Worktree intake creates the new branch explicitly from the project default branch. `baseBranch` moves exactly once after intake: branching off `dev` repoints it at `dev`, because work started there proposes back there. That is a record of where a branch *came from*, not of where HEAD is — the PR form's base picker still overrides it per pull request without writing anything back.
+Git Flow checks the live branch against the project default to decide whether to enable the PR form. If the saved PR target matches the checkout, the form, description generator and PR creation use the project default for that checkout only.
 _Avoid_: persisting the checked-out branch; deriving PR base from the current checkout; using cached workspace metadata for commit, push, PR head, or rename.
 
 ## git module
@@ -1061,6 +1062,8 @@ The renderer enables CSS animations via `scheduleAppReady` after the active scre
 On cold startup, a mounted onboarding welcome can play the rising wave in a temporary sandboxed child on the main window's display. The child renders `onboarding-intro.html` with WebGL2. The logo emerges through the wave and settles onto the measured welcome mark before the overlay fades. The main window keeps keyboard focus. Reduced motion, unavailable graphics and preparation timeouts go directly to the welcome. The child closes on completion, skip, focus loss, geometry changes or timeout. Returning to the welcome within the same window leaves it static.
 
 The native onboarding window fits 984 × 644 points within the work area. Welcome and setup steps share one opaque surface from the draft appearance. A single bottom progress bar spans the setup columns. Its fill follows the step index while the colors move independently inside it. Reduced motion disables both movements.
+
+Desktop onboarding lets users defer GitHub CLI setup with “Set up later”. GitHub profile import stays optional. In the workspace Git panel, Push, Commit and push, and Create pull request share a GitHub CLI status check on open and refocus. Local commits and Pull keep their usual Git checks.
 
 The main window loads the Review viewer on demand. Hovering or focusing a Review button preloads it. Keep the loading and retry UI inside the workspace content area so the tab bar remains available. `npm run benchmark:renderer` follows the startup imports through `App` and checks that the viewer and its diff library stay out of that graph.
 

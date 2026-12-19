@@ -20,15 +20,16 @@ export function GitHubCliStep({
   isChecking: boolean;
   onRecheck: () => void;
 }) {
+  const checking = isChecking || !status;
   const needsInstall = status?.status === "missing";
   const needsLogin = needsInstall || status?.status === "signed-out";
 
   return (
     <section className="onboarding-install" aria-label="GitHub CLI setup">
       <Github className="onboarding-install-icon" aria-hidden="true" />
-      <h2>{status ? HEADINGS[status.status] : "GitHub CLI"}</h2>
+      <h2>{checking ? "GitHub CLI" : HEADINGS[status.status]}</h2>
       <p role="status">
-        {isChecking || !status
+        {checking
           ? "Checking GitHub CLI…"
           : status.status === "ready"
             ? `Signed in as @${status.login}.`
@@ -36,12 +37,12 @@ export function GitHubCliStep({
               ? "Install GitHub CLI, then run this command in your terminal."
               : status.status === "signed-out"
                 ? "Run this command in your terminal, then recheck here."
-                : "Try again or run gh auth status in your terminal for details."}
+                : "Check your connection and run gh auth status in your terminal, then recheck here."}
       </p>
       {needsLogin && (
         <div className="onboarding-command glass-outline">
           <code>{LOGIN_COMMAND}</code>
-          <CopyButton variant="icon" tooltip="Copy sign-in command" text={LOGIN_COMMAND} />
+          <CopyButton variant="icon" tooltip="Copy command" text={LOGIN_COMMAND} />
         </div>
       )}
       <div className="onboarding-install-actions">
@@ -57,7 +58,7 @@ export function GitHubCliStep({
         <Button
           className="onboarding-recheck ml-auto"
           onClick={onRecheck}
-          isLoading={isChecking || !status}
+          isLoading={checking}
         >
           <Refresh className="size-3.5" /> Recheck
         </Button>

@@ -8,7 +8,7 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
-import { useGetGitFlowStatusQuery, type GitFlowStatus } from "@/lib/redux/api";
+import { useGetGitFlowStatusQuery, useGetGitHubCliStatusQuery, type GitFlowStatus } from "@/lib/redux/api";
 import { createGitActionsLifecycle } from "./git-actions-lifecycle";
 export type { PendingAction } from "./git-actions-lifecycle";
 import { appEvents, onTransportChange } from "@/lib/transport";
@@ -31,6 +31,14 @@ export type Section =
 const EXCLUSIVE_WITH: Partial<Record<Section, Section>> = {
   commit: "pr",
   pr: "commit",
+};
+
+const CLI_BLOCK = {
+  checking: { label: "Checking…", title: "Checking GitHub CLI…" },
+  missing: { label: "Needs GitHub CLI", title: "Install GitHub CLI and run gh auth login in your terminal." },
+  "signed-out": { label: "Sign in to gh", title: "Run gh auth login in your terminal." },
+  unavailable: { label: "Check GitHub CLI", title: "Couldn’t verify GitHub CLI. Check your connection and run gh auth status." },
+  ready: null,
 };
 
 /**
@@ -75,6 +83,15 @@ export function useGitActionsPanel(workspaceId: string) {
     refetchOnMountOrArgChange: true,
   });
 
+  // Share one check across the remote actions, independent of frequent diff refreshes.
+  const cli = useGetGitHubCliStatusQuery(undefined, {
+    skip: !status?.hasRemote,
+    refetchOnMountOrArgChange: true,
+    refetchOnFocus: true,
+    refetchOnReconnect: true,
+  });
+  const cliStatus = cli.isError ? "unavailable" : cli.currentData?.status;
+
   const isSectionOpen = useCallback(
     (section: Section) => openSections.includes(section),
     [openSections],
@@ -108,23 +125,24 @@ export function useGitActionsPanel(workspaceId: string) {
     });
   }, [refetch, actions]);
 
-  // Live counts during a run: the run session recomputes the workspace diff
-  // whenever a file-touching tool finishes and broadcasts it. getGitFlowStatus
-  // is deliberately not WorkspaceDiffs-tagged (that invalidation cascades into
-  // a resync), so it's refetched straight off the same signal. Coalesced,
-  // because status runs its own diff snapshot and a burst of edits shouldn't
-  // queue one per event.
+  // A checkout can change both the suggested PR target and default-branch
+  // eligibility. Ask the backend for both, even on a clean checkout with no
+  // diff event. Coalesce with live edits since status takes a diff snapshot
+  // and WorkspaceDiffs tag invalidation would trigger a resync.
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const off = appEvents.runs.onDiffUpdated((event) => {
+    const scheduleRefresh = (event: { workspaceId: string }) => {
       if (event.workspaceId !== workspaceId || timer) return;
       timer = setTimeout(() => {
         timer = null;
         refreshStatus();
       }, 400);
-    });
+    };
+    const offDiff = appEvents.runs.onDiffUpdated(scheduleRefresh);
+    const offGit = appEvents.workspace.onGitStateChanged(scheduleRefresh);
     return () => {
-      off();
+      offDiff();
+      offGit();
       if (timer) clearTimeout(timer);
     };
   }, [workspaceId, refreshStatus]);
@@ -140,6 +158,8 @@ export function useGitActionsPanel(workspaceId: string) {
     begin: actions.begin,
     capture: actions.capture,
     busy: pending !== null,
+    gitHubCliBlock: CLI_BLOCK[cli.isFetching ? "checking" : cliStatus ?? "checking"],
+    checkingGitHubCli: cli.isFetching,
 
     // Derived working-tree facts, defaulted in one place so every section
     // reads the same answer.

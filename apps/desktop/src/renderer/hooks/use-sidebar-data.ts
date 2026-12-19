@@ -4,7 +4,6 @@ import {
   useGetAccountQuery,
   useListWorkspacesQuery,
   useListWorkspaceGitStatesQuery,
-  gitFlowApi,
   workspaceApi,
 } from "@/lib/redux/api";
 import { useAppDispatch } from "@/lib/redux/hooks";
@@ -37,19 +36,6 @@ export function useSidebarData() {
               } else {
                 draft.push(state);
               }
-            },
-          ),
-        );
-        dispatch(
-          gitFlowApi.util.updateQueryData(
-            "getGitFlowStatus",
-            state.workspaceId,
-            (draft) => {
-              if (!draft) return;
-              draft.branch = state.branch ?? "";
-              draft.isDefaultBranch = draft.baseBranch
-                ? draft.baseBranch === state.branch
-                : state.branch === "main" || state.branch === "master";
             },
           ),
         );

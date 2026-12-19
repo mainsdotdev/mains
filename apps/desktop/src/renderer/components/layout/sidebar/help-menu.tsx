@@ -39,7 +39,7 @@ export function HelpMenuItems({ onClose }: { onClose: () => void }) {
         <span className="flex-1 text-left">Docs</span>
         <External className="size-3 text-primary-900 dark:text-primary-100" aria-hidden />
       </DropdownMenuItem>
-      <DropdownMenuItem onClick={() => handleOpenExternal("https://mains.dev/blog?filter=changelog")}>
+      <DropdownMenuItem onClick={() => handleOpenExternal("https://mains.dev/changelog")}>
         <Feed className="size-4 shrink-0" aria-hidden />
         <span className="flex-1 text-left">Changelog</span>
         <External className="size-3 text-primary-900 dark:text-primary-100" aria-hidden />

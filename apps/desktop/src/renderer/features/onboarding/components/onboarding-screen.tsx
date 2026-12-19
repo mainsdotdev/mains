@@ -39,7 +39,7 @@ const COPY: Record<Exclude<OnboardingStepId, "welcome">, { title: string; descri
   "github-cli": {
     title: "GitHub CLI",
     description:
-      "Publish repositories and open pull requests from Mains with the GitHub CLI.",
+      "Set up GitHub CLI to push changes, publish repositories, and open pull requests from Mains. You can do this later.",
   },
   theme: {
     title: "A little more\nyou.",

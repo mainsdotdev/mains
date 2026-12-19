@@ -86,7 +86,7 @@ export function NewMenuButton({ browserEnabled, previewOpen }: { browserEnabled:
   return <>
     <Button ref={trigger} disabled={!ready} aria-haspopup={macWindowChrome && !fallback ? "dialog" : "menu"}
       aria-expanded={open} onClick={() => { void show(); }}
-      className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-primary/60 bg-primary-200 px-2.5 text-s font-semibold text-primary-950 disabled:opacity-100">
+      className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-transparent bg-primary-900 px-2.5 text-s font-semibold text-primary disabled:opacity-100 dark:border-primary/60 dark:bg-primary-200 dark:text-primary-950">
       <Plus aria-hidden="true" className="size-4" />
       New
     </Button>

@@ -200,15 +200,34 @@ function cleanGenerated(text: string): string {
   return t;
 }
 
+type GitWorkspace = {
+  rootPath: string;
+  projectId: string | null;
+  baseBranch: string | null;
+};
+
+// Checking out a stacked branch's parent leaves the saved PR target intact.
+// Fall back to the project default for this checkout only.
+async function resolvePrBranches(workspace: GitWorkspace, currentBranch?: string) {
+  const head = currentBranch ?? await gitService.getCurrentBranch(workspace.rootPath);
+  const project = workspace.projectId ? await projectsService.get(workspace.projectId) : null;
+  const defaultBranch = project?.defaultBranch ||
+    (head === "main" || head === "master" ? head : null);
+  return {
+    isDefaultBranch: head === defaultBranch,
+    baseBranch: workspace.baseBranch && workspace.baseBranch !== head
+      ? workspace.baseBranch
+      : defaultBranch,
+  };
+}
+
 export const gitFlowService = {
   // ───────────────────────────────────────────────────────────
   // Internal helpers
   // ───────────────────────────────────────────────────────────
 
   /** Resolve a workspace's on-disk root; throws when it has none. */
-  async resolveRoot(
-    workspaceId: string,
-  ): Promise<{ rootPath: string; projectId: string | null }> {
+  async resolveRoot(workspaceId: string): Promise<GitWorkspace> {
     assertOwnedRecord("workspaces", workspaceId);
     const workspace = await workspaceService.get(workspaceId);
     if (!workspace) throw new Error("Workspace not found");
@@ -217,6 +236,7 @@ export const gitFlowService = {
     return {
       rootPath: workspace.rootPath,
       projectId: workspace.projectId ?? null,
+      baseBranch: workspace.baseBranch,
     };
   },
 
@@ -303,23 +323,6 @@ export const gitFlowService = {
         `Remote origin mismatch. Expected "${project.remoteOrigin}" but found "${currentRemote}". Aborting to prevent using the wrong repository.`,
       );
     }
-  },
-
-  /**
-   * The branch a PR should target: the workspace's explicit base branch first,
-   * then the project's default branch.
-   */
-  async resolveBaseBranch(workspaceId: string | null): Promise<string | null> {
-    if (!workspaceId) return null;
-    assertOwnedRecord("workspaces", workspaceId);
-    const workspace = await workspaceService.get(workspaceId);
-    if (!workspace) return null;
-    if (workspace.baseBranch) return workspace.baseBranch;
-    if (workspace.projectId) {
-      const project = await projectsService.get(workspace.projectId);
-      if (project?.defaultBranch) return project.defaultBranch;
-    }
-    return null;
   },
 
   // ───────────────────────────────────────────────────────────
@@ -561,7 +564,8 @@ export const gitFlowService = {
      */
     base?: string;
   }): Promise<{ title: string; body: string }> {
-    const { rootPath } = await this.resolveRoot(params.workspaceId);
+    const workspace = await this.resolveRoot(params.workspaceId);
+    const { rootPath } = workspace;
 
     // Prefer the branch diff vs its base — that's what the PR will actually
     // contain, and unlike the working-tree/staged diffs it's still populated
@@ -569,7 +573,7 @@ export const gitFlowService = {
     // base first (the PR target), then the local base. Fall back to the
     // complete working-tree preview when no branch diff is available.
     const baseBranch =
-      params.base?.trim() || (await this.resolveBaseBranch(params.workspaceId));
+      params.base?.trim() || (await resolvePrBranches(workspace)).baseBranch;
     let diff = "";
     let baseRef: string | null = null;
     if (baseBranch) {
@@ -683,10 +687,7 @@ export const gitFlowService = {
     const hasRemote = remotes.some((r) => r.name === "origin");
     const branch = branchName ?? status.current ?? "";
 
-    const baseBranch = await this.resolveBaseBranch(workspaceId);
-    const isDefaultBranch = baseBranch
-      ? branch === baseBranch
-      : branch === "main" || branch === "master";
+    const { baseBranch, isDefaultBranch } = await resolvePrBranches(workspace, branch);
 
     // Use the exact same computation the sidebar / Changes tab rely on
     // (captureDiffSnapshot), anchored to the current HEAD like resyncDiff — so
@@ -1005,7 +1006,8 @@ export const gitFlowService = {
    */
   async createPr(params: CreatePrPayload): Promise<CreatePrResult> {
     return runGitOperation(params, "pr", async (scope) => {
-      const { rootPath } = await this.resolveRoot(params.workspaceId);
+      const workspace = await this.resolveRoot(params.workspaceId);
+      const { rootPath } = workspace;
       await scope.bind(rootPath);
       return scope.step("result", async () => {
         let accepted = false;
@@ -1048,7 +1050,7 @@ export const gitFlowService = {
           const context = await scope.step("context", async () => {
             const head = await gitService.getCurrentBranch(rootPath);
             if (!head || head === "HEAD") throw new Error("Cannot create a pull request from a detached HEAD");
-            const base = params.base?.trim() || (await this.resolveBaseBranch(params.workspaceId)) || undefined;
+            const base = params.base?.trim() || (await resolvePrBranches(workspace, head)).baseBranch || undefined;
             if (base === head) throw new Error(`Cannot create a pull request from "${head}" to itself`);
             return { head, base, hash: await gitService.getHeadSha(rootPath), remotes: await gitService.getRemotes(rootPath) };
           });

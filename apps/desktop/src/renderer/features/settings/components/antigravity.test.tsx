@@ -136,7 +136,7 @@ it("shows the configured sign-in command and lets the user recheck", () => {
 
   expect(screen.getByText("Not signed in")).toBeTruthy();
   expect(screen.getByText("'/test/bin/agy' acp --login")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Copy sign-in command" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Copy command" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Recheck" }));
   expect(mocks.refetch).toHaveBeenCalledOnce();
 });
