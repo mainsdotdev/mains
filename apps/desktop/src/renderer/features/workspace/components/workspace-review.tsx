@@ -19,7 +19,6 @@ import { useReviewPanelTransition } from "../hooks/use-review-panel-transition";
 import { reviewFiles, reviewLineRangeText, reviewCommentMatches, type ReviewDiffStyle, type ReviewFile } from "../lib/review-diff";
 import { useReviewFileNavigation, type ReviewFileNavigation, type ReviewFileTarget } from "../hooks/use-review-file-navigation";
 import { ReviewCommentCard, ReviewCommentEditor } from "./review-comment-card";
-import { InvertedCorner } from "./base-tab";
 import { ReviewDiffProvider } from "./review-diff-provider";
 import { ReviewToolbar } from "./review-toolbar";
 
@@ -248,7 +247,10 @@ export function WorkspaceReview({ workspaceId, rootPath, embedded = false, isExp
             embedded ? "min-h-10" : "rounded-t-2xl")}
             style={embedded ? undefined : headerStyle}>
             {!embedded && <>
-              <InvertedCorner side="left" visible={isExpanded && sidebarCollapsed} />
+              <span aria-hidden="true" className={cn("absolute -left-3 bottom-0 size-3 transition-opacity duration-150 ease-out",
+                "[--review-corner-color:var(--color-primary)] dark:[--review-corner-color:var(--color-primary-950)]",
+                isExpanded && sidebarCollapsed ? "opacity-100" : "opacity-0")}
+                style={{ background: "radial-gradient(circle at top left, transparent 12px, var(--review-corner-color) 12px)" }} />
               <Review className="size-4 text-primary-500" /><span className="text-sm font-medium text-primary-500">Review</span>
             </>}
             <span className="min-w-0 flex-1 truncate text-s ml-1 text-primary-500">Uncommitted changes · {files.length} file{files.length === 1 ? "" : "s"} · {reviewedCount} reviewed</span>

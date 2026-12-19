@@ -12,7 +12,7 @@ type Action = {
   labelClassName?: string;
 } & (
   | { submenu: DropdownAction[] }
-  | { onSelect(): void; selected?: boolean; danger?: boolean }
+  | { onSelect(): void; selected?: boolean; danger?: boolean; nativeIcon?: () => Promise<string | undefined> }
 );
 
 export type DropdownAction = { separator: true } | Action;
@@ -27,13 +27,17 @@ interface Props extends Pick<DropdownMenuProps, "triggerRef" | "origin" | "initi
 
 function nativeChoices(items: DropdownAction[]) {
   const actions: Array<() => void> = [];
+  const images: Array<() => Promise<void>> = [];
   const project = (item: DropdownAction): NativeDropdownItem => {
     if ("separator" in item) return { separator: true };
     const { label, symbol } = item;
     if ("submenu" in item) return { label, symbol, submenu: item.submenu.map(project) };
-    return { label, symbol, selected: item.selected, choice: actions.push(item.onSelect) - 1 };
+    const row: NativeDropdownItem = { label, symbol, selected: item.selected, choice: actions.push(item.onSelect) - 1 };
+    const { nativeIcon } = item;
+    if (nativeIcon) images.push(async () => { row.iconPng = await nativeIcon(); });
+    return row;
   };
-  return { rows: items.map(project), actions };
+  return { rows: items.map(project), actions, images };
 }
 
 function renderItems(items: DropdownAction[], close: () => void) {
@@ -77,6 +81,12 @@ export function ActionDropdown({ label, items, position, onClose, aboveBrowser, 
     // request before opening a system menu that would take keyboard focus.
     queueMicrotask(async () => {
       if (!pending) return;
+      // A missing image falls back to that row's symbol. The owner can
+      // change while Chromium decodes the icons, before AppKit opens.
+      if (session.images.length) {
+        await Promise.allSettled(session.images.map(load => load()));
+        if (!pending) return;
+      }
       presented = true;
       let result;
       try {

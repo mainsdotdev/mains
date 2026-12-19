@@ -1,38 +1,6 @@
 import { useEffect, type RefObject } from "react";
 import { isMacDesktop } from "@/lib/platform/platform";
-
-const SVG = "http://www.w3.org/2000/svg";
-const controlProperties = [
-  "background-color", "border", "border-bottom", "border-radius", "box-shadow", "color",
-  "fill", "stroke", "stroke-width", "fill-opacity", "stroke-opacity",
-  "display", "align-items", "justify-content", "place-items", "flex-shrink",
-  "font", "line-height", "width", "height", "min-width", "padding", "box-sizing",
-  "position", "inset", "opacity", "rotate", "transform", "object-fit",
-];
-
-function copyImage(source: HTMLImageElement, copy: HTMLImageElement, style: CSSStyleDeclaration) {
-  if (!source.complete || !source.naturalWidth) {
-    copy.removeAttribute("src");
-    return;
-  }
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(source.clientWidth * 2));
-  canvas.height = Math.max(1, Math.round(source.clientHeight * 2));
-  const context = canvas.getContext("2d")!;
-  const scale = Math.min(canvas.width / source.naturalWidth, canvas.height / source.naturalHeight);
-  const width = source.naturalWidth * scale;
-  const height = source.naturalHeight * scale;
-  context.drawImage(source, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
-  if (style.filter !== "none") {
-    // MCP's monochrome rail mark uses the source alpha with currentColor.
-    context.globalCompositeOperation = "source-in";
-    context.fillStyle = style.color;
-    context.fillRect(0, 0, canvas.width, canvas.height);
-  }
-  copy.src = canvas.toDataURL("image/png");
-  copy.removeAttribute("srcset");
-  copy.removeAttribute("loading");
-}
+import { cloneNativeControl, nativeControlPng } from "@/lib/native-control-image";
 
 function* railItems(viewport: Element): IterableIterator<Element> {
   for (const child of viewport.children) {
@@ -44,31 +12,13 @@ function* railItems(viewport: Element): IterableIterator<Element> {
 
 /** Paint only the controls, preserving CSS focus/hover and the visible scroll slice. */
 export async function captureNavigationRailControls(viewport: HTMLElement, bounds: DOMRect): Promise<string | null> {
-  const svg = document.createElementNS(SVG, "svg");
-  svg.setAttribute("width", String(bounds.width));
-  svg.setAttribute("height", String(bounds.height));
-  const content = document.createElementNS(SVG, "foreignObject");
-  content.setAttribute("width", "100%");
-  content.setAttribute("height", "100%");
-  svg.append(content);
   const frame = document.createElement("div");
   frame.style.position = "relative";
-  content.append(frame);
 
   for (const child of railItems(viewport)) {
     const rect = child.getBoundingClientRect();
     if (!rect.width || !rect.height || rect.bottom <= bounds.top || rect.top >= bounds.bottom) continue;
-    const copy = child.cloneNode(true) as HTMLElement;
-    const nodes = [child, ...child.querySelectorAll("*")];
-    const copies = [copy, ...copy.querySelectorAll<HTMLElement | SVGElement>("*")];
-    nodes.forEach((node, index) => {
-      const style = getComputedStyle(node);
-      const target = copies[index];
-      for (const property of controlProperties) {
-        target.style.setProperty(property, style.getPropertyValue(property));
-      }
-      if (node instanceof HTMLImageElement) copyImage(node, target as HTMLImageElement, style);
-    });
+    const copy = cloneNativeControl(child);
     Object.assign(copy.style, {
       position: "absolute",
       left: `${rect.left - bounds.left}px`, top: `${rect.top - bounds.top}px`,
@@ -81,14 +31,7 @@ export async function captureNavigationRailControls(viewport: HTMLElement, bound
 
   if (!frame.querySelector("button")) return null;
 
-  const image = new Image();
-  image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(svg));
-  await image.decode();
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(bounds.width * 2);
-  canvas.height = Math.round(bounds.height * 2);
-  canvas.getContext("2d")!.drawImage(image, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL("image/png").split(",")[1];
+  return nativeControlPng(frame, bounds.width, bounds.height);
 }
 
 export function useNavigationRailGlass(ref: RefObject<HTMLElement | null>, revealed: boolean) {

@@ -196,7 +196,8 @@ function AppContent() {
   const shellVisible = onboardingCompleted || isWeb;
   const isLocalBackend = useAppSelector((state) => state.backends.activeBackendId === null);
   useStartupWorkspaceDiffRefresh(!isWeb && shellVisible && !!currentWorkspaces?.length);
-  const serverSessions = useRunningServerSessions(shellVisible, workspaceRoute ? activeWorkspaceId : null);
+  const sessionPanelEnabled = modeConfig.showSessionPanel;
+  const serverSessions = useRunningServerSessions(shellVisible && sessionPanelEnabled, workspaceRoute ? activeWorkspaceId : null);
   const hasRunningServers = serverSessions.length > 0;
   // The onboarding screen announces its native mode only once its lazy chunk
   // has mounted, so the first visible window already contains the welcome UI.
@@ -228,10 +229,11 @@ function AppContent() {
     ? preview.isExpanded ? EDGE_GUTTER : BROWSER_PANEL_WIDTH
     : rightPanelVisible ? RIGHT_PANEL_WIDTH : EDGE_GUTTER;
 
-  // Environment and sources are contextual. Running terminals belong to the
-  // connected backend and are reachable from the entire app shell.
+  // Environment and sources are contextual. In Code the server list can also
+  // open terminals from elsewhere in the app shell.
   const allowSessionDetails = operationalAccess && !hideWorkspacePanels;
-  const sessionProject = useSessionProject(allowSessionDetails && modeConfig.showGitActions ? workspaceAccess : undefined);
+  const showSessionPanel = sessionPanelEnabled && (allowSessionDetails || hasRunningServers);
+  const sessionProject = useSessionProject(sessionPanelEnabled && allowSessionDetails && modeConfig.showGitActions ? workspaceAccess : undefined);
 
   const chatSessionOpen = useAppSelector(({ appSettings, workspace }) =>
     appSettings.sessionPanelOpen && (isRunTab(workspace.activeTab) || isNewRunTab(workspace.activeTab)),
@@ -246,7 +248,7 @@ function AppContent() {
     isMobile,
     splitActive: split.active,
     rightEdgeOccupied: preview.isOpen || rightPanelVisible,
-    sessionPanelOpen: workspaceRoute && chatSessionOpen && hasSessionContent,
+    sessionPanelOpen: showSessionPanel && workspaceRoute && chatSessionOpen && hasSessionContent,
     hasSubagents: allowSessionDetails && !!sessionRunId && hasSubagents,
     subagentPanelCollapsed,
   });
@@ -371,7 +373,7 @@ function AppContent() {
             transparentSurface={workspaceRoute}
             reserveEmptyHeaderSpace={!isTasksRoute(location.pathname)}
             contentInsetRight={contentInsetRight}
-            contentOverlay={(allowSessionDetails || hasRunningServers) && (
+            contentOverlay={showSessionPanel && (
               <SessionPanel
                 allowSessionDetails={allowSessionDetails}
                 project={sessionProject}

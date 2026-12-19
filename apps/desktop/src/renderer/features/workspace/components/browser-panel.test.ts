@@ -743,7 +743,7 @@ describe("BrowserPanel browser menu", () => {
     expect(mocks.setChatVisible).not.toHaveBeenCalled();
   });
 
-  it("joins the first browser tab to the content on the Work/Chat new chat screen, including hover", async () => {
+  it("keeps the browser surface corners as tabs move between the Work/Chat header and the panel", async () => {
     // Exercise the real corner rules with the tabs portaled away from the panel.
     const stylesheet = parse(readFileSync("src/renderer/index.css", "utf8"));
     const styles = document.createElement("style");
@@ -777,15 +777,15 @@ describe("BrowserPanel browser menu", () => {
       const panel = screen.getByRole("complementary", { name: "Embedded browser" });
       const surface = panel.querySelector("[data-browser-content]")!;
       expect(panel.contains(firstTab)).toBe(false);
-      expect(getComputedStyle(surface).borderTopLeftRadius).toBe("0px");
+      expect(getComputedStyle(surface).borderTopLeftRadius).toBe("16px");
       fireEvent.mouseEnter(firstTab);
-      expect(getComputedStyle(surface).borderTopLeftRadius).toBe("0px");
+      expect(getComputedStyle(surface).borderTopLeftRadius).toBe("16px");
 
       const onStateChanged = api.onStateChanged.mock.calls[0][0];
       act(() => onStateChanged({ activeTabId: secondTab.tabId, tabs }));
       expect(getComputedStyle(surface).borderTopLeftRadius).toBe("16px");
       act(() => onStateChanged(state));
-      expect(getComputedStyle(surface).borderTopLeftRadius).toBe("0px");
+      expect(getComputedStyle(surface).borderTopLeftRadius).toBe("16px");
 
       mocks.sidebarCollapsed = true;
       view.rerender(content());
@@ -794,13 +794,12 @@ describe("BrowserPanel browser menu", () => {
       view.rerender(content("Existing chat"));
       expect(getComputedStyle(surface).borderTopLeftRadius).toBe("16px");
 
-      // Code and docked browsers retain their existing edge connection.
       view.rerender(content(null, false));
       expect(panel.contains(screen.getByRole("tab", { name: "New tab" }))).toBe(true);
-      expect(getComputedStyle(surface).borderTopLeftRadius).toBe("0px");
+      expect(getComputedStyle(surface).borderTopLeftRadius).toBe("16px");
       mocks.expanded = false;
       view.rerender(content());
-      expect(getComputedStyle(surface).borderTopLeftRadius).toBe("0px");
+      expect(getComputedStyle(surface).borderTopLeftRadius).toBe("16px");
     } finally {
       styles.remove();
     }

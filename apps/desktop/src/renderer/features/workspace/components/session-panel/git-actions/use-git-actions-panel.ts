@@ -1,7 +1,6 @@
 /**
- * What the five git-action sections genuinely share: the working-tree status
- * they all read, the accordion that decides which of them is open, and the
- * single in-flight action that disables the rest.
+ * The workspace rows share the accordion. Git actions also share the
+ * working-tree status and a single in-flight action.
  *
  * Everything else — a commit message, a branch being checked out, the publish
  * form — belongs to one section and lives there. The rule for this file is
@@ -19,6 +18,7 @@ import { appEvents, onTransportChange } from "@/lib/transport";
  * row of its own, it's the form the branch row's own action opens under it.
  */
 export type Section =
+  | "files"
   | "changes"
   | "branch"
   | "newBranch"

@@ -4,8 +4,8 @@ import { useContext, useState } from "react";
 import { ShellHeader } from "@/components/layout/shell-header";
 import { ResizeHandle } from "@/components/layout/resize-handle";
 import { PreviewPanelControls } from "@/components/layout/preview-panel-controls";
-import { TabStrip, toast } from "@/components/ui";
-import { Refresh } from "@/components/ui/icons";
+import { Button, TabStrip, toast } from "@/components/ui";
+import { Download, Refresh } from "@/components/ui/icons";
 import { usePreviewPanel } from "@/hooks/use-preview-panel";
 import { usePanelAnimation } from "@/hooks/use-panel-animation";
 import { usePreviewTabLifecycle } from "@/hooks/use-preview-tab-lifecycle";
@@ -19,6 +19,8 @@ import { useMcpAppInstances } from "@/hooks/use-mcp-app-panel";
 import { useKeyboardShortcut } from "@/providers/keyboard-shortcuts-provider";
 import { useBrowserPanel } from "@/hooks/use-browser-panel";
 import { BROWSER_PANEL_WIDTH_VAR, BROWSER_PANEL_WIDTH_DEFAULT, BROWSER_PANEL_WIDTH_MIN, BROWSER_PANEL_WIDTH_MAX } from "@/lib/layout";
+import { appApi } from "@/lib/transport";
+import { documentOwnerMatchesBackend } from "../lib/document-lifecycle";
 import { browserPreviewTab } from "../lib/preview-tabs";
 import { BaseTab } from "./base-tab";
 import { PreviewTabIcon } from "./preview-tab-icon";
@@ -38,6 +40,7 @@ export function PreviewPanel({ reserveLayoutControls = false, skipCloseAnimation
   const split = !!layout?.active;
   const focused = useContext(PaneFocusContext);
   const dispatch = useAppDispatch();
+  const backendId = useAppSelector((state) => state.backends.activeBackendId);
   const width = useAppSelector((state) => state.appSettings.browserPanelWidth);
   const sidebarCollapsed = useAppSelector((state) => state.appSettings.sidebarCollapsed);
   const { headerInsetLeft } = useShellHeaderChrome(sidebarCollapsed);
@@ -46,7 +49,30 @@ export function PreviewPanel({ reserveLayoutControls = false, skipCloseAnimation
   const isMobile = useIsMobile();
   const { prepareClose } = usePreviewTabLifecycle();
   const [closing, setClosing] = useState<Set<string>>(new Set());
+  const [savingCopies, setSavingCopies] = useState<Set<string>>(new Set());
   const instances = useMcpAppInstances();
+
+  const saveCopy = async ({ id, doc }: Extract<PreviewTab, { kind: "document" }>) => {
+    if (savingCopies.has(id)) return;
+    setSavingCopies((ids) => new Set(ids).add(id));
+    try {
+      const result = await appApi.fileExplorer.saveFileAs(doc.path, doc.fileName);
+      if (!result.success) toast.error(result.error ?? "Failed to save file");
+      else if (result.data) toast.success(`Saved to ${result.data}`);
+    } catch {
+      toast.error("Failed to save file");
+    } finally {
+      setSavingCopies((ids) => { const next = new Set(ids); next.delete(id); return next; });
+    }
+  };
+  const tabActions = (tab: PreviewTab | null) => {
+    if (tab?.kind !== "document" || !documentOwnerMatchesBackend(preview.ownerKey, backendId)
+      || tab.doc.runTextFile || tab.doc.path.startsWith("blob:")) return null;
+    return <Button variant="icon" tooltip="Save a copy…" tooltipPosition="bottom-left"
+      aria-label="Save a copy of this document" disabled={savingCopies.has(tab.id)} onClick={() => void saveCopy(tab)}>
+      <Download aria-hidden className="size-3.5" />
+    </Button>;
+  };
 
   const closeTab = async (tab: PreviewTab) => {
     const ownerKey = preview.ownerKey;
@@ -107,15 +133,18 @@ export function PreviewPanel({ reserveLayoutControls = false, skipCloseAnimation
             event.preventDefault(); nextTab(event.key === "ArrowRight" ? 1 : -1);
           }
         }}
-        actions={<PreviewPanelControls label="preview" isExpanded={preview.isExpanded}
-          onToggleExpanded={preview.canExpand ? preview.toggleExpanded : undefined}
-          onClose={preview.hide} />}>
+        actions={<>
+          {tabActions(preview.activeTab)}
+          <PreviewPanelControls label="preview" isExpanded={preview.isExpanded}
+            onToggleExpanded={preview.canExpand ? preview.toggleExpanded : undefined}
+            onClose={preview.hide} />
+        </>}>
         <TabStrip activeKey={preview.group.activeTabId ?? undefined} role="tablist" aria-label="Preview tabs"
           createAction={<PreviewNewTabButton />}>
-          {preview.group.tabs.map((tab, index) => {
+          {preview.group.tabs.map((tab) => {
             const label = tab.kind === "document" ? tab.doc.fileName : tab.title;
             return <BaseTab key={tab.id} id={`preview-tab-${tab.id}`} ariaControls="preview-content" role="tab"
-              ariaLabel={label} label={label} tooltip={label} icon={<PreviewTabIcon tab={tab} />} isFirst={index === 0} showLeadingCorner={index > 0 || reserveHeaderInset}
+              ariaLabel={label} label={label} tooltip={label} icon={<PreviewTabIcon tab={tab} />}
               isActive={tab.id === preview.group.activeTabId} tabIndex={tab.id === preview.group.activeTabId ? 0 : -1}
               onClick={() => preview.select(tab.id)} onClose={() => { void closeTab(tab); }} closeLabel={`Close ${label}`}
               closeIcon={closing.has(tab.id) ? <Refresh className="size-3.25 animate-spin" /> : undefined} />;
@@ -125,7 +154,7 @@ export function PreviewPanel({ reserveLayoutControls = false, skipCloseAnimation
       <div id="preview-content" role={split ? undefined : "tabpanel"}
         aria-labelledby={!split && preview.activeTab ? `preview-tab-${preview.activeTab.id}` : undefined}
         className={split ? "contents" : "relative min-h-0 flex-1 overflow-hidden overscroll-none"}>
-        <PreviewControlsContext.Provider value={{ tabs: preview.group.tabs, close: closeTab }}>
+        <PreviewControlsContext.Provider value={{ tabs: preview.group.tabs, tabActions, close: closeTab }}>
           <BrowserPanel embedded splitTabId={split ? browserId ?? null : undefined}
             previewAnimatedIn={split ? !!browserId : isAnimatedIn} />
           <DocumentViewerPanel />

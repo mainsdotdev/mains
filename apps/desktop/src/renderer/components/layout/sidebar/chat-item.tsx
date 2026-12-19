@@ -12,6 +12,7 @@ import {
 import {
   Archive,
   Edit,
+  New,
   OpenWith,
   Option,
   Page,
@@ -30,6 +31,26 @@ import { SidebarItemHoverCard } from "./sidebar-item-hover-card";
 import type { BridgeBackendInfo } from "@mains/contracts/bridge";
 import { DeviceBadge } from "@/features/bridge/components/device-badge";
 import { SIDEBAR_PROJECT_CHILD_ROW_CLASS } from "@/lib/sidebar-layout";
+
+export const DRAFT_CHAT_TITLE = "New chat";
+
+function chatRowClass(inProject: boolean, isActive: boolean) {
+  return `group/chat relative w-full flex items-center gap-1.5 ${inProject ? SIDEBAR_PROJECT_CHILD_ROW_CLASS : "px-2.5 py-1.5"} rounded-[10px] cursor-pointer transition-colors ${
+    isActive ? "bg-shell-selection glass-outline-soft glass-outline" : "hover:bg-primary/50 dark:hover:bg-primary/5"
+  }`;
+}
+
+export function DraftChatItem({ providerId, inProject = false, onSelect }: {
+  providerId?: string;
+  inProject?: boolean;
+  onSelect(): void;
+}) {
+  const provider = providerId ? getProviderVariantById(providerId) : undefined;
+  return <Button variant="bare" aria-label={`${DRAFT_CHAT_TITLE} draft`} aria-current="page" onClick={onSelect} className={chatRowClass(inProject, true)}>
+    {provider ? <RunProviderIcons small provider={provider} /> : <New aria-hidden className="size-3.5 shrink-0" />}
+    <Text as="span" size="s" tone="contrast" className="truncate">{DRAFT_CHAT_TITLE}</Text>
+  </Button>;
+}
 
 /** What the row prints — title, else the goal's first line. */
 export function chatLabel(run: Pick<RecentRun, "title" | "goal">): string {
@@ -181,11 +202,7 @@ export function ChatItem({
             onSelect();
           }
         }}
-        className={`group/chat relative w-full flex items-center gap-1.5 ${inProject ? SIDEBAR_PROJECT_CHILD_ROW_CLASS : "px-2.5 py-1.5"} rounded-[10px] cursor-pointer transition-colors ${
-          isActive
-            ? "bg-shell-selection glass-outline-soft glass-outline"
-            : "hover:bg-primary/50 dark:hover:bg-primary/5"
-        }`}
+        className={chatRowClass(inProject, isActive)}
       >
         {isLive && (
           // Project rows place the spinner in the existing indent so titles

@@ -4,8 +4,18 @@ import { CHANNELS } from "@mains/contracts/channels";
 import { fail } from "@mains/contracts/service-response";
 import type { NativeDropdownItem, NativeDropdownRequest } from "../../shared/native-dropdown";
 import { getMainWindow } from "./mainWindow";
+import { menuImage } from "./menu-image";
 
 let current: { id: string; dismiss(): void } | undefined;
+
+function menuIcon(item: Exclude<NativeDropdownItem, { separator: true }>) {
+  const png = "choice" in item && menuImage(item.iconPng, 32);
+  if (png) {
+    const image = nativeImage.createFromBuffer(Buffer.from(png, "base64"), { scaleFactor: 2 });
+    if (!image.isEmpty()) return image;
+  }
+  return item.symbol ? nativeImage.createMenuSymbol(item.symbol) : undefined;
+}
 
 function buildMenu(items: NativeDropdownItem[], choose: (index: number) => void) {
   let remaining = 1024;
@@ -21,7 +31,7 @@ function buildMenu(items: NativeDropdownItem[], choose: (index: number) => void)
       }
       const title = item.label.replace(/[\r\n\t]+/g, " ").trim();
       const label = title.length > 64 ? title.slice(0, 63) + "…" : title;
-      const icon = item.symbol ? nativeImage.createMenuSymbol(item.symbol) : undefined;
+      const icon = menuIcon(item);
       if ("submenu" in item) return { label, icon, submenu: template(item.submenu, depth + 1) };
       const { choice, selected } = item;
       if (!Number.isSafeInteger(choice) || choice < 0 || (selected !== undefined && typeof selected !== "boolean")) {

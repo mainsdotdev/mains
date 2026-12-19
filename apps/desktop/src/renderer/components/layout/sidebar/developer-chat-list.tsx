@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useMatch, useNavigate } from "react-router-dom";
 import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
 import type { ChatSection } from "@mains/contracts/chat-sections";
 import { Button, DropdownMenu, DropdownMenuItem, Text, toast } from "@/components/ui";
@@ -11,12 +11,14 @@ import {
   useSetChatSectionMutation, type Project, type RecentRun, type Workspace, type WorkspaceGitState,
 } from "@/lib/redux/api";
 import { appEvents } from "@/lib/transport";
-import { normalizeWorkspaceListSources, setWorkspaceListSourceVisible } from "@/lib/redux/slices/appSettingsSlice";
+import { setWorkspaceListSourceVisible } from "@/lib/redux/slices/appSettingsSlice";
 import { useActiveSpace } from "@/hooks/use-active-space";
 import { useChatActions } from "@/features/workspace/hooks/use-chat-actions";
 import { useJumpToRun } from "@/features/workspace/hooks/use-jump-to-run";
 import { useNewWorkspaceChat } from "@/features/workspace/hooks/use-new-workspace-chat";
+import { isNewRunTab } from "@/features/workspace/lib/repo-utils";
 import { getProviderVariantById } from "@/lib/provider-variants";
+import { WORKSPACE_BASE_PATH } from "@/lib/route-utils";
 import { extractErrorMessage } from "@/lib/extract-error-message";
 import {
   SIDEBAR_LIST_CLASS,
@@ -31,10 +33,11 @@ import { useRecentChats } from "./use-recent-chats";
 import { groupDeveloperChats, matchesDeveloperWorkspace } from "./developer-chat-groups";
 import { DeveloperChatSection } from "./developer-chat-section";
 import { ChatSectionNameDialog } from "@/features/workspace/components/chat-section-name-dialog";
-import { ChatItem, chatLabel } from "./chat-item";
+import { ChatItem, DRAFT_CHAT_TITLE, DraftChatItem, chatLabel } from "./chat-item";
 import { ProjectIcon } from "./project-icon";
 import { SIDEBAR_ACTION_ICON, SidebarGroupSection } from "./sidebar-group-section";
 import { SourceFilterButton } from "./source-filter-menu";
+import { useSidebarChatSources } from "./use-sidebar-chat-sources";
 import PendingWorkspaceItem from "./pending-workspace-item";
 import type { PendingWorkspaceClone } from "@/hooks/use-sidebar-actions";
 import DeleteConfirmationModal from "./delete-confirmation-modal";
@@ -58,6 +61,7 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const location = useLocation();
+  const routeWorkspaceId = useMatch(`${WORKSPACE_BASE_PATH}/:workspaceId`)?.params.workspaceId;
   const jumpToRun = useJumpToRun();
   const newChat = useNewWorkspaceChat();
   const { activeSpace } = useActiveSpace();
@@ -75,8 +79,9 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
   const [deleting, setDeleting] = useState(false);
   const activeTab = useAppSelector((state) => state.workspace.activeTab);
   const activeWorkspaceId = useAppSelector((state) => state.workspace.activeWorkspaceId);
+  const pendingRunId = useAppSelector((state) => state.workspace.pendingRunId);
   const backendId = useAppSelector((state) => state.backends.activeBackendId);
-  const sources = normalizeWorkspaceListSources(useAppSelector((state) => state.appSettings.workspaceListSources));
+  const { sources, canFilterBySource } = useSidebarChatSources("workspaceListSources");
   const accountId = account?.id ?? "";
   const providerId = activeSpace?.providerId ?? "";
   const sectionScope = JSON.stringify([backendId, accountId]);
@@ -89,13 +94,23 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
   const [deleteSection, { isLoading: isDeletingSection }] = useDeleteChatSectionMutation();
   const [setChatSection] = useSetChatSectionMutation();
   const sectionIds = useMemo(() => new Set(sections?.map((section) => section.id)), [sections]);
-  const placement = useMemo(() => groupDeveloperChats(chats ?? [], projects, workspaces,
-    gitStateByWorkspaceId, sources, searchQuery, sectionIds), [chats, projects, workspaces, gitStateByWorkspaceId, sources, searchQuery, sectionIds]);
   const workspaceMap = useMemo(() => new Map(workspaces.map((workspace) => [workspace.id, workspace])), [workspaces]);
+  const query = searchQuery.trim().toLocaleLowerCase();
+  const draftWorkspace = sources.local && !pendingRunId && isNewRunTab(activeTab) && activeWorkspaceId &&
+    (location.pathname === WORKSPACE_BASE_PATH || routeWorkspaceId === activeWorkspaceId)
+    ? workspaceMap.get(activeWorkspaceId) : undefined;
+  const draftProject = draftWorkspace?.projectId
+    ? projects.find((project) => project.id === draftWorkspace.projectId && !project.isArchived) : undefined;
+  const showDraft = !!draftWorkspace && !draftWorkspace.isReplica && !draftWorkspace.isArchived &&
+    (DRAFT_CHAT_TITLE.toLocaleLowerCase().includes(query) || matchesDeveloperWorkspace(query, draftWorkspace, draftProject?.name, gitStateByWorkspaceId));
+  const draftProjectId = showDraft ? draftProject?.id : undefined;
+  const draftInRecents = showDraft && !draftProjectId;
+  const placement = useMemo(() => groupDeveloperChats(chats ?? [], projects, workspaces,
+    gitStateByWorkspaceId, sources, searchQuery, sectionIds, draftProjectId),
+    [chats, projects, workspaces, gitStateByWorkspaceId, sources, searchQuery, sectionIds, draftProjectId]);
   const recentById = useMemo(() => new Map(chats?.map((chat) => [chat.id, chat])), [chats]);
   const ownedWorkspaceIds = useMemo(() => new Set(workspaces.filter((workspace) => !workspace.isReplica && !workspace.isArchived)
     .map((workspace) => workspace.id)), [workspaces]);
-  const query = searchQuery.trim().toLocaleLowerCase();
   const matchingWorkspaceIds = useMemo(() => {
     if (!query) return undefined;
     const projectNames = new Map(projects.filter((project) => !project.isArchived).map((project) => [project.id, project.name]));
@@ -149,6 +164,7 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
       } : undefined}
       collections={[]} onMove={() => {}} />;
   };
+  const focusDraft = () => navigate(location, { replace: true, state: location.state });
 
   return <div className={SIDEBAR_LIST_CLASS}>
     {!loading && placement.pinned.length > 0 && (
@@ -174,10 +190,10 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
         <Button variant="icon" tooltip="Add project" aria-label="Add project" aria-haspopup="dialog" onClick={onAddProject}>
           <Plus className="size-3" aria-hidden="true" />
         </Button>
-        <div className="-mr-1">
+        {canFilterBySource && <div className="-mr-1">
           <SourceFilterButton
             sources={sources} onSourceVisibleChange={(source, visible) => dispatch(setWorkspaceListSourceVisible({ source, visible }))} />
-        </div>
+        </div>}
       </div>
     </div>
     {sources.local && pendingClones.map((clone) => <PendingWorkspaceItem key={clone.id} clone={clone}
@@ -195,9 +211,11 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
       const target = own.find((workspace) => workspace.id === activeWorkspaceId)
         ?? own.find((workspace) => !workspace.metadata?.worktree?.enabled) ?? own[0];
       const shown = searchQuery.trim() ? projectChats.length : shownByProject[project.id] ?? PROJECT_ROWS;
+      const hasDraft = project.id === draftProjectId;
       return <SidebarGroupSection key={project.id} groupKey={`code-chats-project-${project.id}`} label={project.name}
+        revealKey={hasDraft ? location.key : undefined}
         labelWeight="medium"
-        count={projectChats.length} icon={(expanded) => <ProjectIcon projectName={project.name} icon={project.icon} expanded={expanded} />}
+        count={projectChats.length + Number(hasDraft)} icon={(expanded) => <ProjectIcon projectName={project.name} icon={project.icon} expanded={expanded} />}
         action={target && providerId !== LEGACY_COPILOT_PROVIDER_ID ? { label: `New chat in ${project.name}`, onClick: () => newChat(target) } : undefined}
         secondaryAction={!project.isReplica ? {
           label: "Project options",
@@ -210,18 +228,23 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
           },
         } : undefined}>
         <div className={SIDEBAR_PROJECT_ITEMS_CLASS}>
+          {hasDraft && <DraftChatItem inProject providerId={providerId} onSelect={focusDraft} />}
           {projectChats.slice(0, shown).map((run) => renderChat(run, true))}
-          {!projectChats.length && <div className={`flex items-center ${SIDEBAR_PROJECT_CHILD_ROW_CLASS}`}><Text as="span" size="xs" tone="faint">No chats</Text></div>}
+          {!projectChats.length && !hasDraft && <div className={`flex items-center ${SIDEBAR_PROJECT_CHILD_ROW_CLASS}`}><Text as="span" size="xs" tone="faint">No chats</Text></div>}
           {projectChats.length > shown && <Button onClick={() => setShownByProject((previous) => ({ ...previous,
             [project.id]: shown + PROJECT_ROWS }))} className={`${SIDEBAR_PROJECT_CHILD_ROW_CLASS} block w-full text-left text-s  text-primary-500`}>Show more</Button>}
         </div>
       </SidebarGroupSection>;
     })}</div>
-    {placement.recents.length > 0 && <SidebarGroupSection groupKey="code-chats-recents" label="Recents" labelWeight="medium" labelTint="text-primary-700 dark:text-primary-300" count={placement.recents.length}>
-      <div className={`${SIDEBAR_PROJECT_ITEMS_CLASS} mt-2`}>{placement.recents.map((run) => renderChat(run))}</div>
+    {(draftInRecents || placement.recents.length > 0) && <SidebarGroupSection groupKey="code-chats-recents" label="Recents" labelWeight="medium"
+      revealKey={draftInRecents ? location.key : undefined} labelTint="text-primary-700 dark:text-primary-300" count={placement.recents.length + Number(draftInRecents)}>
+      <div className={`${SIDEBAR_PROJECT_ITEMS_CLASS} mt-2`}>
+        {draftInRecents && <DraftChatItem providerId={providerId} onSelect={focusDraft} />}
+        {placement.recents.map((run) => renderChat(run))}
+      </div>
     </SidebarGroupSection>}
     {!error && !projectsError && !(sources.local && pendingClones.length) &&
-      !placement.groups.length && !placement.recents.length && !placement.pinned.length && !sections?.length &&
+      !placement.groups.length && !draftInRecents && !placement.recents.length && !placement.pinned.length && !sections?.length &&
       <Text size="xs" tone="subtle" className="px-2 py-3">{searchQuery.trim() ? "No matching chats" : "No projects yet"}</Text>}
     </>}
     {chats && chats.length >= limit && <Button disabled={isFetching} onClick={() => setLimit((value) => value + PAGE_SIZE)}

@@ -3,7 +3,8 @@
 export type NativeDropdownItem =
   | { separator: true }
   | { label: string; symbol?: string; submenu: NativeDropdownItem[] }
-  | { label: string; symbol?: string; choice: number; selected?: boolean };
+  // Optional 32px square PNG at 2x. The symbol remains the fallback.
+  | { label: string; symbol?: string; iconPng?: string; choice: number; selected?: boolean };
 
 export type NativeDropdownRequest = { id: string } & (
   | { dismiss: true }

@@ -5,18 +5,16 @@ import { BaseTab } from "./base-tab";
 
 interface EditorTabProps {
   isActive: boolean;
-  isFirst?: boolean;
   onClick: () => void;
   hasFile?: boolean;
   fileName?: string;
   onClose?: (e: React.MouseEvent) => void;
 }
 
-export function EditorTab({ isActive, isFirst, onClick, hasFile, fileName, onClose }: EditorTabProps) {
+export function EditorTab({ isActive, onClick, hasFile, fileName, onClose }: EditorTabProps) {
   return (
     <BaseTab
       isActive={isActive}
-      isFirst={isFirst}
       onClick={onClick}
       onClose={onClose}
       tooltip={fileName || "Editor"}

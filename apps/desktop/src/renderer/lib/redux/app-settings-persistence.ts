@@ -53,3 +53,10 @@ export function removeSidebarViewSettings(state: PersistedState): PersistedState
   delete settings.workspaceListGrouping;
   return settings;
 }
+
+export function removeTabStyleSetting(state: PersistedState): PersistedState {
+  if (!state) return state;
+  const settings: typeof state & { tabStyle?: unknown } = { ...state };
+  delete settings.tabStyle;
+  return settings;
+}

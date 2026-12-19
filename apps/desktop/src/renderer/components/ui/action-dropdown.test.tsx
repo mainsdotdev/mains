@@ -48,6 +48,34 @@ it("shows one native menu with no browser suppression and selects the original a
   expect(showDropdown).toHaveBeenCalledOnce();
 });
 
+it("cancels a menu while its icons are being prepared", async () => {
+  const showDropdown = vi.fn();
+  vi.stubGlobal("api", { app: { showDropdown } });
+  let finish!: (result: string) => void;
+  const nativeIcon = vi.fn(() => new Promise<string>(resolve => { finish = resolve; }));
+  const view = render(<ActionDropdown label="Tabs" position={{ x: 0, y: 0 }} onClose={vi.fn()}
+    items={[{ label: "Chat", nativeIcon, onSelect: vi.fn() }]} />);
+  await waitFor(() => expect(nativeIcon).toHaveBeenCalledOnce());
+  view.unmount();
+  await act(async () => finish("thumbnail"));
+  expect(showDropdown).not.toHaveBeenCalled();
+});
+
+it("keeps the native menu and the other icons when a single image fails", async () => {
+  const showDropdown = vi.fn().mockResolvedValue({ success: true, data: null });
+  vi.stubGlobal("api", { app: { showDropdown } });
+  render(<ActionDropdown label="Tabs" position={{ x: 0, y: 0 }} onClose={vi.fn()}
+    items={[
+      { label: "Chat", nativeIcon: async () => "chat-png", onSelect: vi.fn() },
+      { label: "Page", symbol: "globe", nativeIcon: async () => { throw new Error("Unavailable"); }, onSelect: vi.fn() },
+    ]} />);
+  await waitFor(() => expect(showDropdown).toHaveBeenCalledOnce());
+  expect(showDropdown.mock.calls[0][0].items).toEqual([
+    { label: "Chat", choice: 0, iconPng: "chat-png" },
+    { label: "Page", choice: 1, symbol: "globe" },
+  ]);
+});
+
 it("dismisses its own menu and discards a late selection on unmount", async () => {
   let finish!: (result: unknown) => void;
   const showDropdown = vi.fn().mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))

@@ -47,12 +47,15 @@ const cancellations: Array<{
   finish: (result: ServiceResponse<unknown>) => void;
 }> = [];
 let savedWorkspaces: Workspace[] = [];
+let bridgeState: "ready" | "signed-out" = "signed-out";
+let resetQueries: (() => void) | undefined;
 
 function makeTransport(workspaces = savedWorkspaces, selectDirectory?: () => Promise<string | null>): Transport {
   return {
     kind: "test",
     invoke: vi.fn(async (channel, args) => {
       if (channel === CHANNELS.account.get) return ok({ id: "account" });
+      if (channel === CHANNELS.bridge.getAuthStatus) return ok({ state: bridgeState });
       if (channel === CHANNELS.workspace.list) return ok([...workspaces]);
       if (channel === CHANNELS.projects.list) return ok(workspaces.map((workspace) => ({
         id: workspace.projectId, accountId: "account", name: workspace.name, sortOrder: 0, isArchived: false,
@@ -125,6 +128,7 @@ function harness(path = "/code/existing") {
     reducer: { [baseApi.reducerPath]: baseApi.reducer, appSettings: appSettingsReducer, backends: backendsReducer, workspace: workspaceReducer },
     middleware: (getDefault) => getDefault({ serializableCheck: false }).concat(baseApi.middleware),
   });
+  resetQueries = () => store.dispatch(baseApi.util.resetApiState());
   const view = render(<Provider store={store}><MemoryRouter initialEntries={[path]}>
     <KeyboardShortcutsProvider><SidebarSurface /></KeyboardShortcutsProvider>
   </MemoryRouter></Provider>);
@@ -158,6 +162,7 @@ async function completeClone(index: number, name = "website") {
 
 beforeEach(() => {
   nativeDialogs = false;
+  bridgeState = "signed-out";
   jobs.length = 0;
   cancellations.length = 0;
   savedWorkspaces = [];
@@ -167,8 +172,10 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 });
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  await act(async () => resetQueries?.());
+  resetQueries = undefined;
   resetTransport();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -214,6 +221,7 @@ describe("Code sidebar New chat", () => {
   });
 
   it("does not redirect a read-only chat to an unrelated local project", async () => {
+    bridgeState = "ready";
     const replica = { ...makeWorkspace("remote"), isReplica: true };
     savedWorkspaces.push(makeWorkspace("local"), replica);
     const { store } = harness(`/code/${replica.id}`);

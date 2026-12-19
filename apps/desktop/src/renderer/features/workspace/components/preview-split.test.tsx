@@ -15,6 +15,7 @@ import { MainHeaderProvider } from "@/hooks/use-main-header";
 import { usePreviewPanel } from "@/hooks/use-preview-panel";
 import { PreviewTabLifecycleProvider } from "@/hooks/use-preview-tab-lifecycle";
 import { LAYOUT_PANEL_ANIM_MS } from "@/lib/layout";
+import { appApi } from "@/lib/transport";
 import { AssistantProfileHeader } from "@/features/assistants/components/assistant-profile-header";
 import { useOpenWorkspaceEditor } from "../hooks/use-open-workspace-editor";
 import { useOpenDiffInEditor } from "../hooks/use-open-diff-in-editor";
@@ -48,7 +49,6 @@ vi.mock("@/hooks/use-is-dark-mode", () => ({ useIsDarkMode: () => false }));
 vi.mock("@/hooks/use-mcp-app-panel", () => ({ useMcpAppInstances: () => [] }));
 vi.mock("./document-viewer/pdf-document", () => ({ PdfDocument: () => <div>PDF contents</div> }));
 vi.mock("./document-viewer/document-fallback", () => ({ DocumentFallback: () => <div>File preview unavailable</div> }));
-vi.mock("./document-viewer/document-viewer-toolbar", () => ({ DocumentViewerToolbar: () => null }));
 vi.mock("./mcp-app-panel", () => ({ McpAppPanel: () => null }));
 
 const ownerKey = JSON.stringify(["local", "run", "chat"]);
@@ -273,6 +273,8 @@ it("opens a link beside the PDF, minimizes each separately and closes just the P
   const file = screen.getByRole("tabpanel", { name: "Report.pdf" });
   const fileName = within(file).getByText("Report.pdf");
   expect(fileName.previousElementSibling?.matches('svg[aria-hidden="true"]')).toBe(true);
+  const tools = within(file).getByRole("toolbar", { name: "Document tools" });
+  expect(within(tools).getByRole("button", { name: "Zoom in" })).toBeTruthy();
   act(() => store.dispatch(syncBrowserPreviewTabs({ ownerKey, tabs: [page("Link")], activeTabId: "Link", activate: true })));
   const link = screen.getByRole("tabpanel", { name: "Link" });
   const pdfIcon = fileName.previousElementSibling!.innerHTML;
@@ -299,6 +301,29 @@ it("opens a link beside the PDF, minimizes each separately and closes just the P
   expect(screen.queryByText("PDF contents")).toBeNull();
   expect(activePane("Link")).toBeTruthy();
   expect(store.getState().preview.byOwner[ownerKey].split?.layout.recent).toEqual(["main", "preview:Link"]);
+});
+
+it("puts Save a copy before Minimize and Close for Markdown and video and saves the clicked file", async () => {
+  const store = harness();
+  const saveCopy = vi.spyOn(appApi.fileExplorer, "saveFileAs").mockResolvedValue({ success: true, data: null });
+  const files = [{ fileName: "Notes.md", docType: "md" }, { fileName: "Demo.mp4", docType: "video" }] as const;
+  for (const file of files) {
+    act(() => store.dispatch(openPreviewTab({ ownerKey, tab: { kind: "document", id: file.fileName,
+      doc: { ...file, path: `/tmp/${file.fileName}`, byteSize: Number.MAX_SAFE_INTEGER } } })));
+  }
+  for (const { fileName } of files) {
+    const pane = within(screen.getByRole("tabpanel", { name: fileName }));
+    const download = pane.getByRole("button", { name: "Save a copy of this document" });
+    const actions = within(download.closest<HTMLElement>("[data-shell-header-actions]")!);
+    expect(actions.getAllByRole("button")).toEqual([
+      download, pane.getByRole("button", { name: "Minimize pane" }), pane.getByRole("button", { name: "Close preview tab" }),
+    ]);
+    expect(download.classList.contains("button-quiet")).toBe(true);
+    expect(pane.queryByRole("toolbar", { name: "Document tools" })).toBeNull();
+    await act(async () => fireEvent.click(download));
+    expect(saveCopy).toHaveBeenLastCalledWith(`/tmp/${fileName}`, fileName);
+  }
+  expect(saveCopy).toHaveBeenCalledTimes(files.length);
 });
 
 it("keeps different document icons in the stack and on minimized cards", async () => {

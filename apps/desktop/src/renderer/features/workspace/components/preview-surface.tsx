@@ -9,6 +9,7 @@ import { PreviewTabIcon } from "./preview-tab-icon";
 
 export const PreviewControlsContext = createContext<{
   tabs: PreviewTab[];
+  tabActions(tab: PreviewTab): ReactNode;
   close(tab: PreviewTab): void;
 } | null>(null);
 
@@ -33,6 +34,7 @@ function SurfaceContent({ id, browser, visible, children }: Props & { visible: b
   const controls = useContext(PreviewControlsContext);
   const tab = controls?.tabs.find(item => item.id === id);
   const actions = pane && tab && <>
+    {controls?.tabActions(tab)}
     {pane.minimize}
     <PreviewPanelControls label="preview tab" isExpanded={false} onClose={() => controls?.close(tab)} />
   </>;

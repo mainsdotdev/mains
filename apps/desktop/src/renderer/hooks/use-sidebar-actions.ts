@@ -11,6 +11,7 @@ import { useWorkspaceIntake } from "./use-workspace-intake";
 import { useActiveSpace, useRememberMode } from "@/hooks/use-active-space";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import {
+  clearPendingRunId,
   openNewRunTab,
   setSelectedCollectionId,
 } from "@/lib/redux/slices/workspaceSlice";
@@ -87,6 +88,7 @@ export function useSidebarActions(workspaces: readonly Workspace[], isLoadingWor
       return;
     }
     if (activeSpace) rememberMode(activeSpace.mode);
+    dispatch(clearPendingRunId());
     dispatch(setSelectedCollectionId(collectionId ?? null));
     navigate(WORKSPACE_BASE_PATH);
     dispatch(openNewRunTab());

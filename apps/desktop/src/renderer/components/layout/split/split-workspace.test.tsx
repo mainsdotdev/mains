@@ -4,6 +4,7 @@ import { configureStore } from "@reduxjs/toolkit";
 import { Provider } from "react-redux";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { Input } from "@/components/ui";
+import { Codex } from "@/components/ui/icons";
 import { MemoryRouter, useNavigate } from "react-router-dom";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -18,6 +19,7 @@ vi.mock("@/features/atlas/hooks/use-atlas-tabs", () => ({ useAtlasOwnerKey: () =
 vi.mock("@/hooks/use-shell-header-chrome", () => ({ useShellHeaderChrome: () => ({}) }));
 vi.mock("@/lib/platform", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/platform")>(), useIsMobile: () => false,
+  useCapabilities: () => ({ macWindowChrome: true }),
 }));
 vi.mock("./genie", () => ({ animateGenie: vi.fn() }));
 vi.mock("./companion-pane", () => ({
@@ -63,7 +65,7 @@ function ShellContent({ owner }: { owner: string }) {
   return <>
     <button onClick={() => controller.open?.({ kind: "page", title: "Notes", id: "notes" })}>Page</button>
     <button onClick={() => controller.open?.({ kind: "playbook", title: "Review", id: "review" })}>Book</button>
-    <SplitWorkspace left="0px" right="0px" sidebarCollapsed={false} mainTitle="Project" controller={controller}
+    <SplitWorkspace left="0px" right="0px" sidebarCollapsed={false} mainTitle="Project" mainPaneIcon={<Codex />} controller={controller}
       previewPanel={<PreviewHost />}>
       <Primary />
     </SplitWorkspace>
@@ -153,6 +155,37 @@ it("automatically splits for preview tabs, keeping one host as chats change", ()
   expect(screen.queryByText("First")).toBeNull();
   expect(screen.queryByRole("button", { name: /^Open panes/ })).toBeNull();
   expect(screen.getByText("Preview host")).toBe(host);
+});
+
+it("sends the actual tab marks to the native menu, including the parked browser", async () => {
+  const showDropdown = vi.fn().mockResolvedValue({ success: true, data: 2 });
+  const setSuppressed = vi.fn();
+  vi.stubGlobal("api", { app: { showDropdown }, browser: { setSuppressed } });
+  const artwork: string[] = [];
+  vi.stubGlobal("Image", class {
+    src = "";
+    async decode() { artwork.push(decodeURIComponent(this.src.split(",")[1])); }
+  });
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockImplementation(function (this: HTMLCanvasElement) {
+    return `data:image/png;base64,${this.width}x${this.height}`;
+  });
+  render(<MemoryRouter><Shell group={browser} /></MemoryRouter>);
+  const trigger = screen.getByRole("button", { name: "Open panes, Project (3)" });
+  const marks = Array.from(trigger.querySelectorAll(".pane-card svg path"), path => path.getAttribute("d")!);
+  expect(trigger.querySelectorAll(".pane-card")).toHaveLength(2);
+  fireEvent.click(trigger);
+  await waitFor(() => expect(select).toHaveBeenCalledWith("Second"));
+  expect(showDropdown).toHaveBeenCalledOnce();
+  expect(showDropdown.mock.calls[0][0].items).toMatchObject([
+    { label: "Project", choice: 0, iconPng: "32x32" },
+    { label: "First", choice: 1, iconPng: "32x32", selected: true },
+    { label: "Second", choice: 2, iconPng: "32x32" },
+  ]);
+  expect(artwork[0]).toContain(marks[0]);
+  expect(artwork[1]).toContain(marks.at(-1));
+  expect(artwork[2]).toContain(marks.at(-1));
+  expect(setSuppressed).not.toHaveBeenCalled();
 });
 
 it("restores each chat's order and minimized panes after switching back and forth", () => {

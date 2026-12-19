@@ -53,9 +53,11 @@ export interface ModeConfigDescriptor {
    */
   composerPlaceholder: ModeComposerPlaceholder;
   rightPanel: ModeRightPanelConfig;
+  /** Contextual session overlay and its trigger, including running servers. */
+  showSessionPanel: boolean;
   /** Git/environment section inside the session panel. */
   showGitActions: boolean;
-  /** Sources used by the active run, and the session-panel trigger for them. */
+  /** Sources used by the active run in the session panel. */
   showSources: boolean;
   /** Files/media produced by the active run, kept separate from its sources. */
   showDeliverables: boolean;
@@ -104,6 +106,7 @@ export const MODE_CONFIGS: Record<ModeId, ModeConfigDescriptor> = {
         "Ask a follow-up, use @ or / for commands, files, plugins, and skills",
     },
     rightPanel: { component: "workspace" },
+    showSessionPanel: true,
     showGitActions: true,
     showSources: true,
     showDeliverables: false,
@@ -135,6 +138,7 @@ export const MODE_CONFIGS: Record<ModeId, ModeConfigDescriptor> = {
       followUp: "Ask a follow-up, use @ or / for commands, plugins, and skills",
     },
     rightPanel: { component: "workspace" },
+    showSessionPanel: false,
     showGitActions: false,
     showSources: true,
     showDeliverables: true,
@@ -163,6 +167,7 @@ export const MODE_CONFIGS: Record<ModeId, ModeConfigDescriptor> = {
       followUp: "Ask a follow-up, use @ or / for commands, plugins, and skills",
     },
     rightPanel: { component: "workspace" },
+    showSessionPanel: false,
     showGitActions: false,
     showSources: false,
     showDeliverables: false,

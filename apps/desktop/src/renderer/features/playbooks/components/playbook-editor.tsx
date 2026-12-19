@@ -48,7 +48,6 @@ interface Props {
   accountId: string;
   tab?: PlaybookTab;
   onTabChange(patch: PlaybookTabPatch): void;
-  onClose(): void;
   onRemoved(): void;
   onPaneHistory?(id?: string): void;
 }
@@ -57,7 +56,7 @@ function existingItems(draft: PlaybookDraft, ids: string[]) {
   return ids.filter(id => draft.steps.some(step => step.id === id) || draft.annotations?.some(item => item.id === id));
 }
 
-export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCopy, tab, onTabChange, onClose, onRemoved, onPaneHistory }: Props) {
+export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCopy, tab, onTabChange, onRemoved, onPaneHistory }: Props) {
   const { currentData: overview } = useAssistantOverviewQuery(accountId);
   const mates = assistantsReadyForWork(overview);
   const editor = usePlaybookDraft(book, tabEdits);
@@ -313,7 +312,7 @@ export function PlaybookEditor({ ref, book, accountId, tabEdits, clipboard, onCo
     }}
     onBlurCapture={() => { typing.current = null; }}
     onClickCapture={event => { if (event.target !== typing.current?.field) typing.current = null; }}>
-    <PlaybookRunControls ref={controls} title={draft.title.trim() || "Untitled playbook"} onClose={onClose}>
+    <PlaybookRunControls ref={controls}>
       {history ? <EditPlaybookButton onClick={() => visit()} /> :
         <PlaybookActions busy={busy} active={active} steps={steps} mates={mates} hasHistory={!!latest}
           scheduled={scheduled} canSchedule={hasTrigger && (!scheduled || unpublished)} hasLiveWebhook={saved.liveWebhookEntryIds.length > 0}

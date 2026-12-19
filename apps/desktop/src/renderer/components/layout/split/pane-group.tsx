@@ -7,6 +7,7 @@ import { AtlasPageIcon } from "@/features/atlas/components/atlas-page-icon";
 import { PreviewTabIcon } from "@/features/workspace/components/preview-tab-icon";
 import { cn } from "@/lib/cn";
 import { NEUTRAL_ICON_CLASS } from "@/lib/icon-registry";
+import { cloneNativeControl, nativeControlPng } from "@/lib/native-control-image";
 import { assistantsApi } from "@/lib/redux/api/assistantsApi";
 import { atlasApi } from "@/lib/redux/api/atlasApi";
 import type { PreviewTab } from "@/lib/redux/slices/previewSlice";
@@ -104,14 +105,47 @@ export function MinimizedPanes({ controller, mainTitle, mainPaneIcon, snapshots,
   </>;
 }
 
+// Copy the mark alone, without the fan's tilted card, border or shadow.
+async function paneIconPng(card?: HTMLElement) {
+  const icon = card?.firstElementChild;
+  if (!icon) return;
+  const image = icon instanceof HTMLImageElement ? icon : icon.querySelector("img");
+  // A parked tab may have just mounted. Give cached icons a chance to
+  // decode without waiting for a network response to open the menu.
+  if (image && !image.complete) {
+    await Promise.race([image.decode(), new Promise(resolve => setTimeout(resolve, 50))]);
+  }
+  if (image && !image.naturalWidth) return;
+  const copy = cloneNativeControl(icon);
+  const frame = document.createElement("div");
+  frame.style.cssText = "display:flex;align-items:center;justify-content:center;width:16px;height:16px";
+  // A chat can have several overlapping provider marks.
+  const size = Math.max(parseFloat(copy.style.width), parseFloat(copy.style.height));
+  if (size > 0) copy.style.scale = String(16 / size);
+  frame.append(copy);
+  return nativeControlPng(frame, 16, 16);
+}
+
 export function PaneGroup({ controller, mainTitle, mainPaneIcon, visible, onSelect }: Props) {
   const { layout, preview } = controller;
   const trigger = useRef<HTMLButtonElement>(null);
+  const cards = useRef(new Map<string, HTMLSpanElement>());
   const [position, setPosition] = useState<{ x: number; y: number }>();
   const items = layout.panes.map(pane => groupItem(pane, mainTitle, controller));
   const shown = ({ pane }: GroupItem) => visible.includes(pane);
   const stack = items.filter(shown);
   const extra = items.length - stack.length;
+  function card(item: GroupItem, index?: number) {
+    const { key } = item.pane;
+    return <span key={key} ref={node => {
+      if (node) cards.current.set(key, node);
+      else cards.current.delete(key);
+    }} className={cn("grid size-[18px] place-items-center text-sm text-primary-700 dark:text-primary-100 [&_svg]:size-3.5",
+      index === undefined ? "invisible absolute" : "pane-card rounded-md bg-primary shadow-sm ring-1 ring-primary-300/50 dark:bg-primary-700 dark:ring-primary-950/60")}
+      style={index === undefined ? undefined : { zIndex: stack.length - index, rotate: `${(index - (stack.length - 1) / 2) * 9}deg` }}>
+      <ItemIcon item={item} controller={controller} mainPaneIcon={mainPaneIcon} className="size-3.5" />
+    </span>;
+  }
 
   return <>
     <Button ref={trigger} variant="bare" aria-label={`Open panes, ${mainTitle} (${items.length})`}
@@ -123,10 +157,9 @@ export function PaneGroup({ controller, mainTitle, mainPaneIcon, visible, onSele
       }}>
       <span className="truncate">{mainTitle}</span>
       <span aria-hidden className="pane-stack flex shrink-0 items-center">
-        {stack.map((item, index) => <span key={item.pane.key} className="pane-card grid size-[18px] place-items-center rounded-md bg-primary text-sm text-primary-700 shadow-sm ring-1 ring-primary-300/50 dark:bg-primary-700 dark:text-primary-100 dark:ring-primary-950/60 [&_svg]:size-3.5"
-          style={{ zIndex: stack.length - index, rotate: `${(index - (stack.length - 1) / 2) * 9}deg` }}>
-          <ItemIcon item={item} controller={controller} mainPaneIcon={mainPaneIcon} className="size-3.5" />
-        </span>)}
+        {stack.map(card)}
+        {/* Parked and minimized panes also need an icon when opening the menu. */}
+        {position && items.filter(item => !shown(item)).map(item => card(item))}
         {extra > 0 && <span className="pl-1.5 text-xs text-primary-500">+{extra}</span>}
       </span>
     </Button>
@@ -143,6 +176,7 @@ export function PaneGroup({ controller, mainTitle, mainPaneIcon, visible, onSele
         label: item.title,
         icon: <ItemIcon item={item} controller={controller} mainPaneIcon={mainPaneIcon} />,
         symbol: symbols[item.icon],
+        nativeIcon: () => paneIconPng(cards.current.get(item.pane.key)),
         selected: shown(item) && layout.recent.at(-1) === item.pane.key,
         labelClassName: cn("max-w-64 truncate", !shown(item) && "text-primary-500"),
         onSelect: () => onSelect(item.pane.key, item.tab?.id),

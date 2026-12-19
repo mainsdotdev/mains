@@ -15,7 +15,6 @@ import { RunProviderIcons } from "./run-provider-icons";
 interface RunTabProps {
   run: Run;
   isActive: boolean;
-  isFirst?: boolean;
   onClick: () => void;
   onClose: () => void;
   onTogglePin?: () => void;
@@ -47,7 +46,7 @@ export function TabIcon({ run, variant, live, pinned }: {
   );
 }
 
-export function RunTab({ run, isActive, isFirst, onClick, onClose, onTogglePin, onArchive, onRename, title, variant = "claude" }: RunTabProps) {
+export function RunTab({ run, isActive, onClick, onClose, onTogglePin, onArchive, onRename, title, variant = "claude" }: RunTabProps) {
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const isPinned = run.pinnedAt != null;
   const menuWidth = 140;
@@ -128,7 +127,6 @@ export function RunTab({ run, isActive, isFirst, onClick, onClose, onTogglePin, 
     <>
       <BaseTab
         isActive={isActive}
-        isFirst={isFirst}
         onClick={onClick}
         onClose={handleOptionsClick}
         closeLabel="Chat options"

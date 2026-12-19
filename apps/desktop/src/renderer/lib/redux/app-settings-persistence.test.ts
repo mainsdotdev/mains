@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { ASSISTANT_INFO_PANEL_WIDTH_DEFAULT } from "../layout";
-import { migrateActiveMode, migrateAssistantInfoPanelWidth, migrateMcpAppPinSettings, removeSidebarViewSettings } from "./app-settings-persistence";
+import { migrateActiveMode, migrateAssistantInfoPanelWidth, migrateMcpAppPinSettings, removeSidebarViewSettings, removeTabStyleSetting } from "./app-settings-persistence";
 
 it("preserves old pin order for live reconciliation and removes the retired persisted field", () => {
   const saved = { _persist: { version: 3, rehydrated: true }, sidebarCollapsed: true,
@@ -51,4 +51,11 @@ it.each(["workspaces", "chats"])("retires the %s sidebar choice without resettin
   expect(removeSidebarViewSettings(saved)).toEqual(keep);
   expect(removeSidebarViewSettings(keep)).toEqual(keep);
   expect(removeSidebarViewSettings(undefined)).toBeUndefined();
+});
+
+it.each(["rounded", "rectangular"])("removes the saved %s tab style and preserves other settings", (tabStyle) => {
+  const keep = { _persist: { version: 8, rehydrated: true }, theme: "dark", navRailAutoHide: true };
+  const saved = { ...keep, tabStyle };
+  expect(removeTabStyleSetting(saved)).toEqual(keep);
+  expect(removeTabStyleSetting(undefined)).toBeUndefined();
 });

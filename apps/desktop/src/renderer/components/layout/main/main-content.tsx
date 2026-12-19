@@ -51,8 +51,7 @@ export function MainContent({
   const framed = !!pane || marginLeft === undefined;
 
   return (
-    // Clip the tab corner gutter at the main area's edge as tabs scroll.
-    // The collapsed-sidebar inset still leaves room for the leading curve.
+    // Clip the tab strip at the main area's edge as tabs scroll.
     <main
       className={cn(
         "relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl mx-1.25 my-1.25 transition-[margin-left,margin-right] ease-out motion-reduce:transition-none",
@@ -64,7 +63,6 @@ export function MainContent({
         marginRight: framed ? 0 : marginRight,
         // Expanded workspace surfaces inherit the same gap as the tab strip.
         "--shell-header-inset-left": headerPaddingLeft ?? "0px",
-        "--tab-leading-corner-opacity": sidebarCollapsed ? 1 : 0,
         // Match the duration and easing of the adjacent panels.
         transitionDuration: framed ? "0ms" : `${LAYOUT_PANEL_ANIM_MS}ms`,
       } as CSSProperties}

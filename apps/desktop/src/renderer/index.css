@@ -26,7 +26,6 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 @custom-variant glass-effects (&:not(:where(.glass-effects-off, .glass-effects-off *)));
-@custom-variant rectangular-tabs (&:where([data-tab-style="rectangular"] *));
 
 /* Suppress all animations/transitions until the app signals readiness, so
    opens/closes during the launch churn are instant instead of stuttery.
@@ -163,12 +162,6 @@ html:not(.app-ready) *::after {
 
 .app-root {
   --shell-content-top: calc(var(--shell-header-top) + var(--shell-header-height));
-}
-
-/* The standalone browser still supports rendering its tabs in the main header. */
-.app-root:not([data-tab-style="rectangular"]) [data-browser-flush-tab-active="true"] + [data-browser-content],
-.app-root:not([data-tab-style="rectangular"]):has([data-browser-tabs-host] [data-browser-flush-tab-active="true"]) [data-browser-content] {
-  border-top-left-radius: 0;
 }
 
 /* The themeable colours. App themes (lib/app-themes.ts) re-derive the neutral

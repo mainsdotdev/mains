@@ -22,6 +22,7 @@ describe("MODE_CONFIGS table invariants", () => {
 
   it("locks developer to the full coding surface", () => {
     const dev = MODE_CONFIGS.developer;
+    expect(dev.showSessionPanel).toBe(true);
     expect(dev.showGitActions).toBe(true);
     expect(dev.showSources).toBe(true);
     expect(dev.showDeliverables).toBe(false);
@@ -41,7 +42,12 @@ describe("MODE_CONFIGS table invariants", () => {
     expect(MODE_CONFIGS.chat.showTurnChanges).toBe(false);
   });
 
-  it("shows session sources in code and work, with work deliverables separate", () => {
+  it("keeps Work and Chat session panels hidden", () => {
+    expect(MODE_CONFIGS.work.showSessionPanel).toBe(false);
+    expect(MODE_CONFIGS.chat.showSessionPanel).toBe(false);
+  });
+
+  it("configures sources and deliverables within the session panel", () => {
     expect(MODE_CONFIGS.developer.showSources).toBe(true);
     expect(MODE_CONFIGS.work.showSources).toBe(true);
     expect(MODE_CONFIGS.work.showDeliverables).toBe(true);

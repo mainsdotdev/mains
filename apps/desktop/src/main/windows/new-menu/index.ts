@@ -4,6 +4,7 @@ import { handle } from "@mains/backend/ipc-kit";
 import { CHANNELS } from "@mains/contracts/channels";
 import type { NewMenuKind, NewMenuRequest } from "../../../shared/new-menu";
 import { getMainWindow } from "../mainWindow";
+import { menuImage } from "../menu-image";
 
 interface NativeNewMenu {
   show(window: Buffer, request: Buffer, reply: (index: number) => void): void;
@@ -14,14 +15,6 @@ let native: NativeNewMenu | undefined;
 const dismiss = () => native?.close();
 
 const kinds: NewMenuKind[] = ["mate", "playbook", "page", "browser"];
-
-// Accept only the small, square PNGs produced by the menu renderer.
-function menuImage(value: unknown) {
-  if (typeof value !== "string" || value.length > 32768 || !value.startsWith("iVBORw0KGgo")) return;
-  const header = Buffer.from(value.slice(0, 32), "base64");
-  if (header.length === 24 && header.readUInt32BE(16) === 64 && header.readUInt32BE(20) === 64) return value;
-  return undefined;
-}
 
 function present(window: BrowserWindow, request: NewMenuRequest | null) {
   if (!request) {

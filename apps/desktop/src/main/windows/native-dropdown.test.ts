@@ -5,12 +5,12 @@ import { CHANNELS } from "@mains/contracts/channels";
 import { registerNativeDropdownIpc, unregisterNativeDropdownIpc } from "./native-dropdown";
 
 const mock = vi.hoisted(() => ({
-  handle: vi.fn(), remove: vi.fn(), getWindow: vi.fn(), menu: vi.fn(), symbol: vi.fn(),
+  handle: vi.fn(), remove: vi.fn(), getWindow: vi.fn(), menu: vi.fn(), symbol: vi.fn(), fromBuffer: vi.fn(),
 }));
 vi.mock("electron", () => ({
   ipcMain: { handle: mock.handle, removeHandler: mock.remove },
   Menu: { buildFromTemplate: mock.menu },
-  nativeImage: { createMenuSymbol: mock.symbol },
+  nativeImage: { createMenuSymbol: mock.symbol, createFromBuffer: mock.fromBuffer },
 }));
 vi.mock("./mainWindow", () => ({ getMainWindow: mock.getWindow }));
 
@@ -57,6 +57,24 @@ describe("native action dropdown", () => {
     await expect(result).resolves.toEqual({ success: true, data: 1 });
     expect(contents.listenerCount("did-start-loading")).toBe(0);
     expect(window.listenerCount("close")).toBe(0);
+  });
+
+  it("uses a Retina pane icon and falls back per row for invalid or unreadable images", async () => {
+    const [, invoke] = mock.handle.mock.calls[0];
+    const image = { isEmpty: () => false };
+    mock.fromBuffer.mockReturnValueOnce(image).mockReturnValueOnce({ isEmpty: () => true });
+    const png = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAg";
+    const icons = [png, "file:///tmp/icon.png", "iVBORw0KGgoAAAANSUhEUgAAAEAAAABA", png + "A".repeat(32768), png];
+    const pending = invoke(sender, { ...request, items: icons.map((iconPng, choice) =>
+      ({ label: "Pane", choice, iconPng, symbol: "globe", selected: choice === 0 })) });
+    const rows = mock.menu.mock.calls[0][0] as MenuItemConstructorOptions[];
+    expect(mock.fromBuffer).toHaveBeenCalledTimes(2);
+    expect(mock.fromBuffer).toHaveBeenCalledWith(Buffer.from(png, "base64"), { scaleFactor: 2 });
+    expect(rows[0]).toMatchObject({ icon: image, checked: true, type: "checkbox" });
+    expect(rows.slice(1).map(row => row.icon)).toEqual(Array(4).fill("local-symbol"));
+    expect(mock.symbol).toHaveBeenCalledTimes(4);
+    rows[0].click!({} as never, undefined, {} as never);
+    await expect(pending).resolves.toEqual({ success: true, data: 0 });
   });
 
   it("rejects subframes, other windows and file paths before building menus", async () => {

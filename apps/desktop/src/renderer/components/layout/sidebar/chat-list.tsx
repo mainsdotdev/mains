@@ -4,7 +4,8 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
+import { useActiveSpace } from "@/hooks/use-active-space";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import {
   Button,
@@ -16,11 +17,9 @@ import {
   toast,
 } from "@/components/ui";
 import { Option, Plus, Settings, Trash } from "@/components/ui/icons";
-import {
-  normalizeWorkspaceListSources,
-  setChatListSourceVisible,
-} from "@/lib/redux/slices/appSettingsSlice";
+import { setChatListSourceVisible } from "@/lib/redux/slices/appSettingsSlice";
 import { SourceFilterButton } from "./source-filter-menu";
+import { useSidebarChatSources } from "./use-sidebar-chat-sources";
 import { useBridgeStatus } from "@/features/bridge/hooks/use-bridge";
 import { bridgeBackend } from "@/features/bridge/lib/backends";
 import {
@@ -32,12 +31,14 @@ import {
   type RecentRun,
 } from "@/lib/redux/api";
 import { useJumpToRun } from "@/features/workspace/hooks/use-jump-to-run";
+import { isNewRunTab } from "@/features/workspace/lib/repo-utils";
 import { updateAtlasPageChat } from "@/lib/redux/slices/atlasSlice";
 import { getProviderVariantById } from "@/lib/provider-variants";
+import { WORKSPACE_BASE_PATH } from "@/lib/route-utils";
 import { SIDEBAR_PROJECT_CHILD_ROW_CLASS } from "@/lib/sidebar-layout";
 import { useChatActions } from "@/features/workspace/hooks/use-chat-actions";
 import { SidebarGroupSection } from "./sidebar-group-section";
-import { ChatItem, chatLabel } from "./chat-item";
+import { ChatItem, DRAFT_CHAT_TITLE, DraftChatItem, chatLabel } from "./chat-item";
 import { ProjectIcon } from "./project-icon";
 import { useRecentChats } from "./use-recent-chats";
 import { CollectionSettingsModal } from "./collection-settings-modal";
@@ -66,6 +67,8 @@ export function SidebarChatList({
 }: SidebarChatListProps) {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
+  const location = useLocation();
+  const { activeSpace } = useActiveSpace();
   const handleSelectChat = useJumpToRun();
   const { data: account } = useGetAccountQuery();
   const { renameChat, toggleChatPin, moveChat, archiveChat, deleteChat } =
@@ -87,6 +90,8 @@ export function SidebarChatList({
   const [isDeletingRun, setIsDeletingRun] = useState(false);
 
   const activeTab = useAppSelector((state) => state.workspace.activeTab);
+  const pendingRunId = useAppSelector((state) => state.workspace.pendingRunId);
+  const selectedCollectionId = useAppSelector((state) => state.workspace.selectedCollectionId);
   const backendId = useAppSelector((state) => state.backends.activeBackendId);
   const { data: recentRuns, isLoading } = useRecentChats();
   const { data: bridgeStatus } = useBridgeStatus();
@@ -95,13 +100,19 @@ export function SidebarChatList({
     { skip: !account },
   );
 
-  const sources = normalizeWorkspaceListSources(
-    useAppSelector((state) => state.appSettings.chatListSources),
-  );
+  const { sources, canFilterBySource } = useSidebarChatSources("chatListSources");
   const setSourceVisible = (source: "local" | "bridge", visible: boolean) =>
     dispatch(setChatListSourceVisible({ source, visible }));
 
   const query = searchQuery.trim().toLowerCase();
+  const showDraft = sources.local && activeSpace?.mode === "work" && location.pathname === WORKSPACE_BASE_PATH &&
+    !pendingRunId && isNewRunTab(activeTab);
+  const draftCollectionId = showDraft && selectedCollectionId &&
+    (!collections || collections.some((collection) => collection.id === selectedCollectionId && !collection.isArchived))
+    ? selectedCollectionId : null;
+  const draftMatchesQuery = showDraft && DRAFT_CHAT_TITLE.toLowerCase().includes(query);
+  const draftInRecents = draftMatchesQuery && !draftCollectionId;
+  const focusDraft = () => navigate(location, { replace: true, state: location.state });
   // Other devices' chats sit with this device's own: in their project when it
   // exists here, otherwise in Recents. Their device badge marks them read-only.
   const runs = useMemo(() => {
@@ -127,11 +138,12 @@ export function SidebarChatList({
       ? rows.filter(
           (collection) =>
             collection.name.toLowerCase().includes(query) ||
+            (draftMatchesQuery && collection.id === draftCollectionId) ||
             (runsByCollection.get(collection.id)?.length ?? 0) > 0,
         )
       : rows;
     return filtered;
-  }, [collections, query, runsByCollection]);
+  }, [collections, query, runsByCollection, draftMatchesQuery, draftCollectionId]);
   const collectionIds = useMemo(
     () => collectionRows.map((collection) => collection.id),
     [collectionRows],
@@ -148,6 +160,7 @@ export function SidebarChatList({
     !!query &&
     pinnedRuns.length === 0 &&
     collectionRows.length === 0 &&
+    !draftInRecents &&
     standaloneRuns.length === 0;
 
   const persistCollectionOrder = (orderedIds: string[]) => {
@@ -275,12 +288,14 @@ export function SidebarChatList({
               >
                 <Plus className="size-3" />
               </Button>
-              <div className="-mr-1 ml-1">
-                <SourceFilterButton
-                  sources={sources}
-                  onSourceVisibleChange={setSourceVisible}
-                />
-              </div>
+              {canFilterBySource && (
+                <div className="-mr-1 ml-1">
+                  <SourceFilterButton
+                    sources={sources}
+                    onSourceVisibleChange={setSourceVisible}
+                  />
+                </div>
+              )}
             </div>
           </div>
           <SortableList
@@ -291,11 +306,13 @@ export function SidebarChatList({
           >
             {collectionRows.map((collection: Collection) => {
               const collectionRuns = runsByCollection.get(collection.id) ?? [];
+              const hasDraft = collection.id === draftCollectionId && (draftMatchesQuery || collection.name.toLowerCase().includes(query));
               return (
                 <SortableItem key={collection.id} id={collection.id}>
                   {(sortHandle) => (
                     <SidebarGroupSection
                       groupKey={`collection-${collection.id}`}
+                      revealKey={hasDraft ? location.key : undefined}
                       label={collection.name}
                       labelWeight="medium"
                       icon={(expanded) => (
@@ -305,7 +322,7 @@ export function SidebarChatList({
                           expanded={expanded}
                         />
                       )}
-                      count={collectionRuns.length}
+                      count={collectionRuns.length + Number(hasDraft)}
                       action={{
                         label: "New chat in project",
                         onClick: () => onNewChatInCollection(collection.id),
@@ -321,9 +338,9 @@ export function SidebarChatList({
                       sortHandle={sortHandle}
                     >
                       <div className="flex flex-col space-y-0.5">
-                        {collectionRuns.length > 0 ? (
-                          collectionRuns.map((run) => renderChat(run, true))
-                        ) : (
+                        {hasDraft && <DraftChatItem inProject providerId={activeSpace?.providerId} onSelect={focusDraft} />}
+                        {collectionRuns.map((run) => renderChat(run, true))}
+                        {!hasDraft && !collectionRuns.length && (
                           <div className={`flex items-center ${SIDEBAR_PROJECT_CHILD_ROW_CLASS}`}>
                             <Text as="span" size="xs" tone="muted">
                               No chats
@@ -340,18 +357,20 @@ export function SidebarChatList({
           {hasNoProjects && <EmptyListNote>No projects yet</EmptyListNote>}
         </div>
       )}
-      {standaloneRuns.length > 0 && (
+      {(draftInRecents || standaloneRuns.length > 0) && (
         <SidebarGroupSection
           groupKey="recents"
+          revealKey={draftInRecents ? location.key : undefined}
           label="Recents"
           labelWeight="medium"
           labelTint="text-primary-500"
           // What the section actually lists: the tail past RECENTS_LIMIT is not
           // reachable from here, so counting it would promise rows that never
           // arrive.
-          count={Math.min(standaloneRuns.length, RECENTS_LIMIT)}
+          count={Math.min(standaloneRuns.length, RECENTS_LIMIT) + Number(draftInRecents)}
         >
           <div className="flex flex-col space-y-0.5">
+            {draftInRecents && <DraftChatItem providerId={activeSpace?.providerId} onSelect={focusDraft} />}
             {standaloneRuns
               .slice(0, RECENTS_LIMIT)
               .map((run) => renderChat(run))}

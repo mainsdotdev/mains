@@ -1,15 +1,37 @@
 import { ComponentType, SVGProps } from "react";
 import * as Icons from "@/components/ui/icons/space";
 import {
-  Antigravity, CanvasAlignCenter, CanvasAlignLeft, CanvasArrange, CanvasDistribute, CanvasFit, CanvasGroup, CanvasUngroup,
-  CheckCircle, ClockPlay, Codex, Condition, Cursor, DocumentSparkle, Handoff, MainsStroke,
-  OpenCode, Palm, Playbooks, Reload, Slash, Sparkles, StickyNote, Text, TextCursor, TimerReset,
+  Antigravity,
+  CanvasAlignCenter,
+  CanvasAlignLeft,
+  CanvasArrange,
+  CanvasDistribute,
+  CanvasFit,
+  CanvasGroup,
+  CanvasUngroup,
+  CheckCircle,
+  ClockPlay,
+  Codex,
+  Condition,
+  Cursor,
+  DocumentSparkle,
+  Handoff,
+  MainsStroke,
+  OpenCode,
+  Palm,
+  Playbooks,
+  Reload,
+  Slash,
+  Sparkles,
+  StickyNote,
+  Text,
+  TextCursor,
+  TimerReset,
 } from "@/components/ui/icons";
 
 export type IconComponent = ComponentType<SVGProps<SVGSVGElement>>;
 
 export const iconRegistry: Record<string, IconComponent> = {
-
   basketball: Icons.Basketball,
   bolt: Icons.Bolt,
   broadcast: Icons.Broadcast,
@@ -95,9 +117,7 @@ export const iconRegistry: Record<string, IconComponent> = {
   "sticky-note": StickyNote,
   "timer-reset": TimerReset,
   palm: Palm,
-  mains:MainsStroke,
-
-
+  mains: MainsStroke,
 
   claude: Icons.Claude,
   copilot: Icons.Copilot,
@@ -114,14 +134,45 @@ export const iconRegistry: Record<string, IconComponent> = {
  * offered as manual choices — a provider mark on a project or space would read
  * as a runtime badge rather than a user-picked icon.
  */
-const providerIconNames = new Set(["claude", "copilot", "codex", "cursor", "opencode", "antigravity", "gemini"]);
+const providerIconNames = new Set([
+  "claude",
+  "copilot",
+  "codex",
+  "cursor",
+  "opencode",
+  "antigravity",
+  "gemini",
+]);
 
 /** Retired from the picker; kept in `iconRegistry` so saved values still resolve. */
-const retiredIconNames = new Set(["slash", "sparkles"]);
+const retiredIconNames = new Set([
+  "slash",
+  "sparkles",
+  "sticky-note",
+  "timer-reset",
+  "text-cursor",
+  "text",
+  "check-circle",
+  "clock-play",
+  "condition",
+  "canvas-align-center",
+  "canvas-align-left",
+  "canvas-arrange",
+  "canvas-distribute",
+  "canvas-fit",
+  "canvas-group",
+  "canvas-ungroup",
+  "reload",
+  "playbooks",
+  "document-sparkle",
+  "handoff",
+]);
 
 /** Icons offered in the icon picker grid. */
 export const availableIcons = Object.entries(iconRegistry)
-  .filter(([name]) => !providerIconNames.has(name) && !retiredIconNames.has(name))
+  .filter(
+    ([name]) => !providerIconNames.has(name) && !retiredIconNames.has(name),
+  )
   .map(([name, component]) => ({
     name,
     component,
@@ -219,7 +270,7 @@ export const ICON_COLORS: IconColorOption[] = [
     swatch: "bg-olive-400",
     className: "text-olive-600 dark:text-olive-400",
     backgroundClassName: "bg-olive-600 dark:bg-olive-400",
-  }
+  },
 ];
 
 export const DEFAULT_ICON_COLOR = "default";
@@ -233,9 +284,10 @@ export function iconColorClass(color: string | null | undefined): string {
 /** Badge fill and contrasting glyph color, with the same palette as the picker. */
 export function iconBadgeClass(color: string | null | undefined): string {
   const option = ICON_COLORS.find((c) => c.name === color) ?? ICON_COLORS[0];
-  const foreground = option.name === DEFAULT_ICON_COLOR
-    ? "text-primary-50 dark:text-primary-950"
-    : "text-primary";
+  const foreground =
+    option.name === DEFAULT_ICON_COLOR
+      ? "text-primary-50 dark:text-primary-950"
+      : "text-primary";
   return `${option.backgroundClassName} ${foreground}`;
 }
 
@@ -283,7 +335,9 @@ export function splitStoredIcon(stored: string | null | undefined): {
       color: DEFAULT_ICON_COLOR,
     };
   }
-  const token = stored.startsWith("icon:") ? stored.slice("icon:".length) : stored;
+  const token = stored.startsWith("icon:")
+    ? stored.slice("icon:".length)
+    : stored;
   const { name, color } = splitIconToken(token);
   // A bare value that names no registry icon is a legacy raw emoji.
   if (!stored.startsWith("icon:") && !iconRegistry[name]) {

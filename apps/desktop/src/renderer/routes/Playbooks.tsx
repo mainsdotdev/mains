@@ -1,4 +1,4 @@
-import { useContext } from "react";
+import { useCallback, useContext, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button, Muted, Text } from "@/components/ui";
 import { useAppSelector } from "@/lib/redux/hooks";
@@ -8,9 +8,9 @@ import { useSetMainHeader } from "@/hooks/use-main-header";
 import { useAssistantUpdates } from "@/features/assistants/hooks/use-assistant-updates";
 import { PlaybookLibrary } from "@/features/playbooks/components/playbook-library";
 import { PlaybookEditor } from "@/features/playbooks/components/playbook-editor";
-import { PlaybookRunControls } from "@/features/playbooks/components/playbook-run-controls";
 import { PlaybookSessionContext, PlaybookSessionProvider } from "@/features/playbooks/components/playbook-session";
 import { Playbooks } from "@/components/ui/icons";
+import { ClosePaneButton } from "@/components/layout/split/close-pane-button";
 import { PaneChromeContext } from "@/components/layout/split/context";
 import { EditorToolbarHost, useEditorToolbarHost } from "@/components/layout/split/editor-toolbar-host";
 import { usePlaybookTabs } from "@/features/playbooks/hooks/use-playbook-tabs";
@@ -63,23 +63,21 @@ function PlaybookSession({ accountId }: { accountId: string }) {
   const { current, book, editor, playbookId, updateTab, close } = usePlaybookTabs(ownerKey, tabs, companions);
   const title = current?.title || book.currentData?.title || "Untitled playbook";
   const { host, header } = useEditorToolbarHost(title);
-  useSetMainHeader(playbookId ? header : pane && libraryHeader);
-  const closeEditor = () => void close();
+  const closeEditor = useCallback(() => void close(), [close]);
+  const closeAction = useMemo(() => playbookId
+    ? <ClosePaneButton title={title} onClose={closeEditor} /> : null, [playbookId, title, closeEditor]);
+  useSetMainHeader(playbookId ? header : pane && libraryHeader, false, closeAction);
 
   if (!playbookId) return <PlaybookLibrary tabEdits={edits} />;
-  if (!book.currentData) return <div className="flex h-full min-h-0 flex-col">
-    <PlaybookRunControls title={title} onClose={closeEditor} />
-    <div className="min-h-0 flex-1">
-      {book.isError ? <LoadError onRetry={() => void book.refetch()} /> :
-        book.currentData === null ? <div className="flex h-full flex-col items-center justify-center gap-3">
-          <Muted>Playbook not found</Muted>
-          <Button variant="secondary" onClick={closeEditor}>All playbooks</Button>
-        </div> : <Loading />}
-    </div>
+  if (book.isError && !book.currentData) return <LoadError onRetry={() => void book.refetch()} />;
+  if (book.currentData === null) return <div className="flex h-full flex-col items-center justify-center gap-3">
+    <Muted>Playbook not found</Muted>
+    <Button variant="secondary" onClick={closeEditor}>All playbooks</Button>
   </div>;
+  if (!book.currentData) return <Loading />;
   return <EditorToolbarHost.Provider value={host}>
     <PlaybookEditor key={playbookId} ref={editor} book={book.currentData} accountId={accountId} tabEdits={edits}
       clipboard={clipboard} onCopy={setClipboard}
-      tab={current} onTabChange={updateTab} onClose={closeEditor} onRemoved={() => void close(true)} />
+      tab={current} onTabChange={updateTab} onRemoved={() => void close(true)} />
   </EditorToolbarHost.Provider>;
 }

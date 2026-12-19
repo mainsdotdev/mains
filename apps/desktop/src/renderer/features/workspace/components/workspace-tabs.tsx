@@ -145,7 +145,6 @@ export function WorkspaceTabs({
           <EditorTab
             key="editor"
             isActive={activeTab === "editor"}
-            isFirst
             onClick={onSelectEditorTab}
             hasFile={hasSelectedFile}
             fileName={fileName}
@@ -153,42 +152,39 @@ export function WorkspaceTabs({
           />
         ),
 
-        ...issueTabs.map((issue, i) => {
+        ...issueTabs.map((issue) => {
           const tabId = `issue:${issue.issue.entityId}`;
           return (
             <IssueTab
               key={tabId}
               issue={issue}
               isActive={activeTab === tabId}
-              isFirst={!hasSelectedFile && i === 0}
               onClick={() => onSelectIssueTab(issue.issue.entityId)}
               onClose={(e) => onCloseIssueTab(issue.issue.entityId, e)}
             />
           );
         }),
 
-        ...signalTabs.map((signal, i) => {
+        ...signalTabs.map((signal) => {
           const tabId = `signal:${signal.signal.entityId}`;
           return (
             <SignalTab
               key={tabId}
               signal={signal}
               isActive={activeTab === tabId}
-              isFirst={!hasSelectedFile && issueTabs.length === 0 && i === 0}
               onClick={() => onSelectSignalTab?.(signal.signal.entityId)}
               onClose={(e) => onCloseSignalTab?.(signal.signal.entityId, e)}
             />
           );
         }),
 
-        ...noteTabs.map((note, i) => {
+        ...noteTabs.map((note) => {
           const tabId = `note:${note.id}`;
           return (
             <NoteTab
               key={tabId}
               review={note}
               isActive={activeTab === tabId}
-              isFirst={!hasSelectedFile && issueTabs.length === 0 && signalTabs.length === 0 && i === 0}
               onClick={() => onSelectNoteTab?.(note.id)}
               onClose={(e) => onCloseNoteTab?.(note.id, e)}
             />
@@ -196,7 +192,6 @@ export function WorkspaceTabs({
         }),
 
         reviewTabOpen && <BaseTab key="review" isActive={activeTab === "review"}
-          isFirst={!hasSelectedFile && !issueTabs.length && !signalTabs.length && !noteTabs.length}
           role="tab" ariaLabel="Review" label="Review" icon={<Review className="size-4" />}
           onClick={() => onSelectReviewTab?.()} onClose={onCloseReviewTab} closeLabel="Close Review tab" />,
       ]}

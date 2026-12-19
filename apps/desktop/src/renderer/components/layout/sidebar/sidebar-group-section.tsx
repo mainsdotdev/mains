@@ -1,4 +1,4 @@
-import { useId, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useState, type MouseEvent, type ReactNode } from "react";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { setWorkspaceGroupExpanded } from "@/lib/redux/slices/appSettingsSlice";
 import { Button, Text, type SortableHandle } from "@/components/ui";
@@ -20,6 +20,7 @@ const SECTION_HIGHLIGHT =
  */
 export function SidebarGroupSection({
   groupKey,
+  revealKey,
   label,
   labelTint,
   labelWeight = "normal",
@@ -31,6 +32,8 @@ export function SidebarGroupSection({
   children,
 }: {
   groupKey?: string;
+  /** Opens this saved group when a new draft becomes current inside it. */
+  revealKey?: string;
   label: string;
   /**
    * Optional text colour class for a quieter section heading.
@@ -80,6 +83,9 @@ export function SidebarGroupSection({
     (state) => groupKey === undefined ? undefined : state.appSettings.workspaceGroupExpanded[groupKey],
   );
   const expanded = groupKey === undefined ? localExpanded : savedExpanded ?? true;
+  useEffect(() => {
+    if (groupKey && revealKey) dispatch(setWorkspaceGroupExpanded({ groupKey, expanded: true }));
+  }, [dispatch, groupKey, revealKey]);
   const toggleExpanded = () => {
     if (groupKey === undefined) setLocalExpanded(current => !current);
     else dispatch(setWorkspaceGroupExpanded({ groupKey, expanded: !expanded }));

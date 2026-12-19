@@ -39,7 +39,6 @@ export interface DocumentViewerDoc {
 }
 
 export type ThemePreference = "light" | "dark" | "system";
-export type TabStyle = "rounded" | "rectangular";
 
 /** Which origins a sidebar list shows. At least one stays on. */
 export type WorkspaceListSources = { local: boolean; bridge: boolean };
@@ -121,7 +120,6 @@ export interface AppSettingsState {
   appTheme: AppThemeSettings;
   /** App-wide surface highlights and backdrop blur. */
   glassEffects: boolean;
-  tabStyle: TabStyle;
   /** Desktop navigation rail slides in from the left window edge on demand. */
   navRailAutoHide: boolean;
   /** Root font size in pixels. Rescales every rem-based dimension. */
@@ -174,7 +172,6 @@ const initialState: AppSettingsState = {
   theme: "system",
   appTheme: DEFAULT_APP_THEME_SETTINGS,
   glassEffects: false,
-  tabStyle: "rectangular",
   navRailAutoHide: false,
   interfaceFontSize: DEFAULT_INTERFACE_FONT_SIZE,
   codeFontSize: DEFAULT_CODE_FONT_SIZE,
@@ -359,9 +356,6 @@ const appSettingsSlice = createSlice({
     setGlassEffects: (state, action: PayloadAction<boolean>) => {
       state.glassEffects = action.payload;
     },
-    setTabStyle: (state, action: PayloadAction<TabStyle>) => {
-      state.tabStyle = action.payload;
-    },
     setNavRailAutoHide: (state, action: PayloadAction<boolean>) => {
       state.navRailAutoHide = action.payload;
     },
@@ -493,7 +487,6 @@ export const {
   setTheme,
   setThemeChoice,
   setGlassEffects,
-  setTabStyle,
   setNavRailAutoHide,
   setInterfaceFontSize,
   setCodeFontSize,

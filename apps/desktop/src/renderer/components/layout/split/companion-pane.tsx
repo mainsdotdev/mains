@@ -8,7 +8,6 @@ import { CompanionContext } from "@/hooks/pane-context";
 import { EditorToolbarHost, useEditorToolbarHost } from "@/components/layout/split/editor-toolbar-host";
 import type { AtlasPageEditorHandle } from "@/features/atlas/components/atlas-page-editor";
 import type { PlaybookEditorHandle } from "@/features/playbooks/components/playbook-editor";
-import { PlaybookRunControls } from "@/features/playbooks/components/playbook-run-controls";
 import type { CanvasCopy } from "@/features/playbooks/lib/canvas-copy";
 import { useTabEdits } from "@/features/playbooks/hooks/use-playbook-tabs";
 import { useGetPlaybookQuery } from "@/lib/redux/api/playbooksApi";
@@ -49,9 +48,9 @@ interface Props {
   setLayout(update: (current: Layout) => Layout): void;
 }
 
-function BookPane({ id, title, accountId, onTitle, onClose, onRemoved, editor }: {
+function BookPane({ id, title, accountId, onTitle, onRemoved, editor }: {
   id: string; title: string; accountId: string;
-  onTitle(title: string): void; onClose(): void; onRemoved(): void; editor: Ref<PlaybookEditorHandle>;
+  onTitle(title: string): void; onRemoved(): void; editor: Ref<PlaybookEditorHandle>;
 }) {
   const { currentData: book, isLoading } = useGetPlaybookQuery(id, { refetchOnMountOrArgChange: true });
   const dispatch = useAppDispatch();
@@ -80,13 +79,10 @@ function BookPane({ id, title, accountId, onTitle, onClose, onRemoved, editor }:
       return next;
     });
   }, [dispatch, id, onTitle, ownerKey]);
-  if (!book) return <>
-    <PlaybookRunControls title={title} onClose={onClose} />
-    <Muted>{isLoading ? "Opening playbook…" : "Playbook unavailable"}</Muted>
-  </>;
+  if (!book) return <Muted>{isLoading ? "Opening playbook…" : "Playbook unavailable"}</Muted>;
   return <PlaybookEditor ref={editor} accountId={accountId} book={book} tab={saved ?? tab} tabEdits={session?.edits ?? edits}
     clipboard={session ? session.clipboard : clipboard} onCopy={session?.setClipboard ?? setClipboard} onTabChange={update}
-    onClose={onClose} onRemoved={onRemoved}
+    onRemoved={onRemoved}
     onPaneHistory={runId => {
       if (ownerKey) dispatch(openPlaybookTab({ ownerKey, id, title, runId }));
       else setTab(current => ({ ...current, runId }));
@@ -160,7 +156,7 @@ export function CompanionPane({ pane, setLayout, owner, groupId, accountId, succ
     <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden rounded-2xl bg-primary dark:bg-primary-950">
       <ShellHeader divider actions={<>
         {chrome?.minimize}
-        {pane.kind !== "playbook" && <ClosePaneButton title={pane.title} onClose={closeEditor} />}
+        <ClosePaneButton title={pane.title} onClose={closeEditor} />
       </>}>
         {chrome?.grip}
         {pane.kind === "editor" || pane.kind === "review"
@@ -174,14 +170,11 @@ export function CompanionPane({ pane, setLayout, owner, groupId, accountId, succ
       </ShellHeader>
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         <ErrorBoundary level="route">
-          <Suspense fallback={<>
-            {pane.kind === "playbook" && <PlaybookRunControls title={pane.title} onClose={closeEditor} />}
-            <Muted>Opening…</Muted>
-          </>}>
+          <Suspense fallback={<Muted>Opening…</Muted>}>
             <EditorToolbarHost.Provider value={toolbar.host}>
               {pane.kind === "page" ? <PagePane id={pane.id} owner={owner} accountId={accountId} onTitle={rename} editor={page} />
               : pane.kind === "playbook" ? <BookPane id={pane.id} title={pane.title} accountId={accountId}
-                onTitle={rename} onClose={closeEditor} onRemoved={remove} editor={book} />
+                onTitle={rename} onRemoved={remove} editor={book} />
               : pane.kind === "editor" ? <EditorContent saveRef={fileSave} />
               : pane.kind === "review" ? <ReviewPane id={pane.id} />
               : <AssistantCompanion assistantId={pane.id} accountId={accountId} runId={pane.runId ?? null}

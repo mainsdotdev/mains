@@ -3,17 +3,19 @@
 import { configureStore } from "@reduxjs/toolkit";
 import { Provider } from "react-redux";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BridgeAuthStatus } from "@mains/contracts/bridge-auth";
 import type { ChatSection } from "@mains/contracts/chat-sections";
 import { setTransport, resetTransport } from "@/lib/transport";
 import type { Project, RecentRun, Workspace } from "@/lib/redux/api";
 import { baseApi } from "@/lib/redux/api/baseApi";
-import workspaceReducer from "@/lib/redux/slices/workspaceSlice";
-import appSettingsReducer from "@/lib/redux/slices/appSettingsSlice";
+import workspaceReducer, { setActiveTab } from "@/lib/redux/slices/workspaceSlice";
+import appSettingsReducer, { setWorkspaceListSourceVisible } from "@/lib/redux/slices/appSettingsSlice";
 
 const state = vi.hoisted(() => ({
   projects: [] as Project[], chats: [] as RecentRun[], sections: [] as ChatSection[], sectionChats: [] as RecentRun[],
+  bridgeAuth: undefined as Pick<BridgeAuthStatus, "state" | "logoutPending"> | undefined,
   jump: vi.fn(), refetch: vi.fn(), createWorkspace: vi.fn(), toggleChatPin: vi.fn(),
   createSection: vi.fn(), renameSection: vi.fn(), deleteSection: vi.fn(), setChatSection: vi.fn(), fetchNextPage: vi.fn(),
 }));
@@ -37,6 +39,7 @@ vi.mock("@/features/workspace/hooks/use-chat-actions", () => ({ useChatActions: 
   renameChat: vi.fn(), toggleChatPin: state.toggleChatPin, archiveChat: vi.fn(), deleteChat: vi.fn(),
 }) }));
 vi.mock("@/features/bridge/hooks/use-bridge", () => ({ useBridgeStatus: () => ({}) }));
+vi.mock("@/lib/redux/api/bridgeApi", () => ({ useGetBridgeAuthStatusQuery: () => ({ currentData: state.bridgeAuth }) }));
 import { SidebarContent } from "./sidebar-content";
 
 const local = { id: "local", projectId: "mains", name: "Local", rootPath: "/repo", metadata: null } as Workspace;
@@ -54,6 +57,7 @@ beforeEach(() => {
   state.chats = [makeChat("review", "Review changes", "local"), makeChat("fix", "Fix login", "tree")];
   state.sections = [];
   state.sectionChats = [];
+  state.bridgeAuth = { state: "signed-out" };
   state.fetchNextPage.mockReset();
   for (const mutation of [state.createSection, state.renameSection, state.deleteSection, state.setChatSection]) {
     mutation.mockReset().mockReturnValue({ unwrap: async () => undefined });
@@ -93,6 +97,7 @@ function setup(searchQuery = "") {
 
 describe("developer project chat sidebar", () => {
   it("offers Add project before the chat filter", () => {
+    state.bridgeAuth = { state: "ready" };
     const { onAddProject } = setup();
     const addProject = screen.getByRole("button", { name: "Add project" });
     const filterButton = screen.getByRole("button", { name: "Filter chats" });
@@ -215,12 +220,27 @@ describe("developer project chat sidebar", () => {
     expect(screen.getByRole("button", { name: /^Fix login/ })).toBeTruthy();
   });
 
-  it("starts a new conversation in the project's existing checkout", () => {
-    const { store } = setup();
+  it("shows the draft first in its checkout's project and removes it when the chat starts", () => {
+    const { store, updateWorkspaces } = setup();
+    const project = screen.getByRole("button", { name: "mains" });
+    const contents = within(document.getElementById(project.getAttribute("aria-controls")!)!);
+    expect(contents.queryByRole("button", { name: "New chat draft" })).toBeNull();
+    fireEvent.click(project);
+    expect(project.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(screen.getByRole("button", { name: "New chat in mains" }));
     expect(store.getState().workspace.activeWorkspaceId).toBe("local");
     expect(store.getState().workspace.activeTab).toBe("new-run");
     expect(screen.getByRole("status", { name: "Location" }).textContent).toBe("/code/local");
+    expect(project.getAttribute("aria-expanded")).toBe("true");
+    const draft = contents.getByRole("button", { name: "New chat draft" });
+    expect(draft.getAttribute("aria-current")).toBe("page");
+    expect(contents.getAllByRole("button")[0]).toBe(draft);
+
+    state.chats = [makeChat("submitted", "First message", "local"), ...state.chats];
+    act(() => store.dispatch(setActiveTab("submitted")));
+    updateWorkspaces([local, worktree]);
+    expect(contents.queryByRole("button", { name: "New chat draft" })).toBeNull();
+    expect(contents.getByRole("button", { name: /^First message/ })).toBeTruthy();
   });
 
   it("leaves provider handoff to the composer when opening chat options", () => {
@@ -259,6 +279,7 @@ describe("developer project chat sidebar", () => {
   });
 
   it("keeps local project options available when there is no local checkout for a new chat", () => {
+    state.bridgeAuth = { state: "ready" };
     const { updateWorkspaces } = setup();
     updateWorkspaces([{ ...local, isReplica: true }]);
     expect(screen.queryByRole("button", { name: "New chat in mains" })).toBeNull();
@@ -267,6 +288,7 @@ describe("developer project chat sidebar", () => {
   });
 
   it("always groups Code chats by project and offers only source filtering", () => {
+    state.bridgeAuth = { state: "ready" };
     const { store } = setup();
     expect(screen.getByText("Projects")).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Fix login/ })).toBeTruthy();
@@ -278,6 +300,24 @@ describe("developer project chat sidebar", () => {
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Bridge" }));
     expect(store.getState().appSettings.workspaceListSources).toEqual({ local: true, bridge: false });
     expect(screen.getByRole("menuitemcheckbox", { name: "Local" }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("shows local Code chats when Bridge is unavailable and restores the saved filters when ready", () => {
+    const { store, updateWorkspaces } = setup();
+    const workspaces = [local, worktree];
+    act(() => store.dispatch(setWorkspaceListSourceVisible({ source: "local", visible: false })));
+    for (const auth of [undefined, { state: "signed-out" }, { state: "needs-approval" }, { state: "ready", logoutPending: true }] as const) {
+      state.bridgeAuth = auth;
+      updateWorkspaces(workspaces);
+      expect(screen.queryByRole("button", { name: "Filter chats" })).toBeNull();
+      expect(screen.getByRole("button", { name: /^Review changes/ })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Add project" })).toBeTruthy();
+    }
+    state.bridgeAuth = { state: "ready" };
+    updateWorkspaces(workspaces);
+    expect(screen.getByRole("button", { name: "Filter chats" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Review changes/ })).toBeNull();
+    expect(store.getState().appSettings.workspaceListSources).toEqual({ local: false, bridge: true });
   });
 
   it("filters by chat title while preserving the correct project heading", () => {

@@ -1,18 +1,11 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback } from "react";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
-import { FileExplorer } from "@/features/workspace/components/file-explorer";
-import type { FileNode } from "@/features/workspace/types/file-explorer";
 import {
   useGetWorkspaceQuery,
   useGetLatestWorkspaceDiffSummaryQuery,
 } from "@/lib/redux/api";
 import {
-  addContextItem,
-  toggleExplorerPath,
-  expandExplorerPaths,
-  collapseAllExplorerPaths,
   setWorkspaceSidebarTab,
-  type EditorRevealTarget,
   type WorkspaceSidebarTab,
 } from "@/lib/redux/slices/workspaceSlice";
 import { setRightPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
@@ -22,8 +15,8 @@ import { FolderIcon } from "@/components/ui/icons/file-icons";
 import { DiffSection } from "@/features/workspace/components/diff-section";
 import { useModeConfig } from "@/hooks/use-mode-config";
 import { useOpenDiffInEditor } from "@/features/workspace/hooks/use-open-diff-in-editor";
-import { useOpenWorkspaceEditor } from "@/features/workspace/hooks/use-open-workspace-editor";
 import { Button, Text } from "@/components/ui";
+import { WorkspaceFileExplorer } from "./workspace-file-explorer";
 import { ActivitySection } from "./activity-section";
 
 export function WorkspaceSidebar() {
@@ -45,7 +38,6 @@ export function WorkspaceSidebar() {
   const sidebarTab: WorkspaceSidebarTab =
     !showChangesTab && selectedTab === "changes" ? "files" : selectedTab;
   const openDiffInEditor = useOpenDiffInEditor();
-  const openEditor = useOpenWorkspaceEditor();
 
   // Get workspace data from the selected workspace ID
   const { currentData: workspace } = useGetWorkspaceQuery(workspaceId || "", {
@@ -63,66 +55,16 @@ export function WorkspaceSidebar() {
   const changedFilesCount = diff?.files?.length ?? 0;
   const rootPath = workspace?.rootPath;
 
-  // Explorer selection + expansion live in Redux so the tree keeps its shape
-  // across tab switches and panel toggles (both unmount FileExplorer).
-  const selectedFile = useAppSelector((state) => state.workspace.selectedFile);
-  const explorerExpandedPaths = useAppSelector(
-    (state) => state.workspace.explorerExpandedPaths,
-  );
-  const expandedPathSet = useMemo(
-    () => new Set(explorerExpandedPaths),
-    [explorerExpandedPaths],
-  );
-  const handleToggleExpand = useCallback(
-    (path: string) => {
-      dispatch(toggleExplorerPath(path));
-    },
-    [dispatch],
-  );
-  const handleCollapseAll = useCallback(() => {
-    dispatch(collapseAllExplorerPaths());
-  }, [dispatch]);
-
-  // Reveal the selected file: expand its ancestor folders no matter how it
-  // was opened (tree click, file search, "@" menu, diff link).
-  useEffect(() => {
-    const fullPath = selectedFile?.fullPath;
-    if (!fullPath || !rootPath) return;
-    const root = rootPath.replace(/\/$/, "");
-    if (!fullPath.startsWith(`${root}/`)) return;
-    const parts = fullPath.slice(root.length + 1).split("/").slice(0, -1);
-    if (parts.length === 0) return;
-    const ancestors: string[] = [];
-    let acc = root;
-    for (const part of parts) {
-      acc = `${acc}/${part}`;
-      ancestors.push(acc);
-    }
-    dispatch(expandExplorerPaths(ancestors));
-  }, [selectedFile?.fullPath, rootPath, dispatch]);
-
-  const handleFileSelect = useCallback(
-    (node: FileNode, reveal?: EditorRevealTarget) => {
-      openEditor(node, { reveal });
-      if (isMobile) dispatch(setRightPanelOpen(false));
-    },
-    [dispatch, isMobile, openEditor],
-  );
-
-  const handleAddToContext = useCallback(
-    (node: FileNode) => {
-      // Add file to context for the input
-      dispatch(addContextItem({ kind: "file", ...node }));
-    },
-    [dispatch],
-  );
+  const closeOnMobile = useCallback(() => {
+    if (isMobile) dispatch(setRightPanelOpen(false));
+  }, [dispatch, isMobile]);
 
   const handleSelectDiffFile = useCallback(
     (filePath: string, diffContent: string) => {
       openDiffInEditor(filePath, diffContent);
-      if (isMobile) dispatch(setRightPanelOpen(false));
+      closeOnMobile();
     },
-    [openDiffInEditor, dispatch, isMobile],
+    [openDiffInEditor, closeOnMobile],
   );
 
   // If no workspace ID or rootPath provided, show empty state
@@ -200,23 +142,13 @@ export function WorkspaceSidebar() {
 
       {/* Tab content */}
       {sidebarTab === "files" ? (
-        <>
-          {/* File Explorer */}
-          <div className="flex-1 px-3 flex flex-col min-h-0">
-            <FileExplorer
-              key={workspaceId || rootPath}
-              rootPath={rootPath}
-              onFileSelect={handleFileSelect}
-              onAddToContext={handleAddToContext}
-              selectedPath={selectedFile?.fullPath ?? null}
-              expandedPaths={expandedPathSet}
-              onToggleExpand={handleToggleExpand}
-              onCollapseAll={handleCollapseAll}
-              initialDepth={2}
-              className="flex-1 min-h-0"
-            />
-          </div>
-        </>
+        <div className="flex-1 px-3 flex flex-col min-h-0">
+          <WorkspaceFileExplorer
+            key={workspaceId}
+            rootPath={rootPath}
+            onFileOpen={closeOnMobile}
+          />
+        </div>
       ) : sidebarTab === "changes" ? (
         /* Changes (diff) view */
         <div className="flex-1 px-3 flex flex-col min-h-0">

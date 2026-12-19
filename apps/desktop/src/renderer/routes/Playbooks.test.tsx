@@ -396,7 +396,11 @@ it("keeps the second editor's changes and undo stack when closing the first, the
     const controls = within(pane).getByRole("group", { name: "Run controls" });
     expect(controls.closest("[data-shell-header]")).toBeNull();
     expect(within(controls).getByRole("button", { name: "Run" })).toBeTruthy();
-    expect(within(controls).getByRole("button", { name: "Close " + title })).toBeTruthy();
+    const minimize = within(pane).getByRole("button", { name: "Minimize pane" });
+    const close = within(pane).getByRole("button", { name: "Close " + title });
+    const headerActions = close.closest<HTMLElement>("[data-shell-header-actions]")!;
+    expect(within(headerActions).getAllByRole("button")).toEqual([minimize, close]);
+    expect(controls.contains(close)).toBe(false);
   }
   fireEvent.change(screen.getByDisplayValue("Second"), { target: { value: "Revised" } });
   expect(button("Close Revised")).toBeTruthy();
@@ -499,6 +503,7 @@ it("does not call Playbook channels on older backends", async () => {
 it("returns from a deleted playbook to the library", async () => {
   open(PLAYBOOKS_PATH + "/missing");
   expect(await screen.findByText("Playbook not found")).toBeTruthy();
+  expect(button("Close Untitled playbook").closest("[data-shell-header-actions]")).toBeTruthy();
   fireEvent.click(button("All playbooks"));
   expect(await screen.findByText("Start with a template")).toBeTruthy();
 });
@@ -2293,7 +2298,7 @@ it("switches between select and pan without intercepting text edits", async () =
   expect(save).not.toHaveBeenCalled();
 });
 
-it("keeps the title in the header and the run and close controls inside the playbook", async () => {
+it("keeps the title and close button in the header with run controls inside the playbook", async () => {
   const draft = newPlaybook(playbookTemplates()[0]);
   const latest = { id: "last", playbookId: "weekly", revision: 1, source: "manual" as const,
     status: "completed" as const, startedAt: 1, finishedAt: 2 };
@@ -2303,10 +2308,11 @@ it("keeps the title in the header and the run and close controls inside the play
   const name = await screen.findByLabelText("Playbook name");
   const header = name.closest<HTMLElement>("[data-shell-header]")!;
   expect(header.contains(button("Playbook actions"))).toBe(true);
+  expect(header.contains(button("Close " + draft.title))).toBe(true);
   const controls = screen.getByRole("group", { name: "Run controls" });
   expect(controls.closest("[data-main-content-surface]")).toBeTruthy();
   expect(header.contains(controls)).toBe(false);
-  for (const action of ["Enable schedule", "History", "Run", "Close " + draft.title]) {
+  for (const action of ["Enable schedule", "History", "Run"]) {
     expect(controls.contains(button(action))).toBe(true);
   }
   expect(screen.queryByRole("tablist")).toBeNull();
@@ -2317,6 +2323,7 @@ it("keeps the title in the header and the run and close controls inside the play
   fireEvent.click(button("History"));
   await screen.findByRole("region", { name: "Run history" });
   expect(within(header).getByRole("heading", { name: draft.title })).toBeTruthy();
+  expect(header.contains(button("Close " + draft.title))).toBe(true);
   expect(controls.contains(button("Edit playbook"))).toBe(true);
   expect(screen.queryByRole("button", { name: "Run" })).toBeNull();
   expect(screen.queryByLabelText("Playbook name")).toBeNull();

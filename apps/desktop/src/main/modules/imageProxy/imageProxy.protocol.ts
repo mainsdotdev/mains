@@ -204,7 +204,7 @@ function serveLocalPng(baseDir: string, rawName: string): Response {
  * Register the protocol handler for mains-img:// URLs.
  * Must be called AFTER app.ready (inside initializeApp).
  */
-export function registerImageProxyHandler() {
+export function registerImageProxyHandler(getRendererOrigin: () => string | undefined) {
   // Serve browser capture PNGs from userData/browser-captures with path safety.
   protocol.handle("mains-capture", async (request) => {
     try {
@@ -286,8 +286,10 @@ export function registerImageProxyHandler() {
         return new Response("Only HTTP(S) URLs are supported", { status: 400 });
       }
 
-      // GitHub: authenticated fetch (SSRF-guarded, auth dropped on redirect)
-      if (imageProxyService.matchUrlToGithub(originalUrl)) {
+      // Only public tab favicons can be drawn into native menu icons.
+      // Keep them separate from the authenticated image cache.
+      const favicon = requestUrl.hostname === "favicon";
+      if (!favicon && imageProxyService.matchUrlToGithub(originalUrl)) {
         const headers = await imageProxyService.buildGithubAuthHeaders();
         if (headers) {
           const response = await withRemoteFetchSlot(() =>
@@ -319,7 +321,7 @@ export function registerImageProxyHandler() {
       const tooLarge = checkContentLength(response);
       if (tooLarge) return tooLarge;
 
-      return new Response(enforceMaxBytes(response.body, MAX_IMAGE_SIZE), {
+      const result = new Response(enforceMaxBytes(response.body, MAX_IMAGE_SIZE), {
         status: response.status,
         headers: {
           "Content-Type":
@@ -327,6 +329,14 @@ export function registerImageProxyHandler() {
           "Cache-Control": "private, max-age=3600",
         },
       });
+      if (favicon) {
+        const origin = request.headers.get("Origin");
+        if (origin && origin !== "null" && origin === getRendererOrigin()) {
+          result.headers.set("Access-Control-Allow-Origin", origin);
+        }
+        result.headers.set("Vary", "Origin");
+      }
+      return result;
     } catch (error) {
       if (error instanceof SsrfBlockedError) {
         // Target resolved to a private/loopback/link-local address (or wasn't

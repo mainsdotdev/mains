@@ -938,7 +938,7 @@ async function initializeAppResources(scope: ResourceScope) {
     registerFileExplorerDialogIpc();
     registerGitFlowIpc();
     registerTerminalIpc();
-    registerImageProxyHandler();
+    registerImageProxyHandler(() => getMainWindow()?.webContents.mainFrame.origin);
     registerBrowserPreviewHandler();
     registerImageProxyIpc();
     registerMcpAppsProtocolHandler();

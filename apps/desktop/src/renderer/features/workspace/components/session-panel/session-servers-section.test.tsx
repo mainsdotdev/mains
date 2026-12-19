@@ -75,17 +75,18 @@ function PanelHarness({ allowSessionDetails, workspaceId, runId, splitActive }: 
   splitActive: boolean;
 }) {
   const mode = useModeConfig();
-  const serverSessions = useRunningServerSessions(true, workspaceId);
-  const project = useSessionProject(allowSessionDetails && mode.showGitActions && workspaceId
+  const serverSessions = useRunningServerSessions(mode.showSessionPanel, workspaceId);
+  const showSessionPanel = mode.showSessionPanel && (allowSessionDetails || serverSessions.length > 0);
+  const project = useSessionProject(showSessionPanel && allowSessionDetails && mode.showGitActions && workspaceId
     ? { id: workspaceId, projectId: "project", rootPath: "/repos/feature" } : undefined);
   const sessionPanelOpen = useAppSelector(state => state.appSettings.sessionPanelOpen);
   const { contentInsetRight } = getChatPanelLayout({
-    isMobile: false, splitActive, rightEdgeOccupied: false, sessionPanelOpen,
+    isMobile: false, splitActive, rightEdgeOccupied: false, sessionPanelOpen: showSessionPanel && sessionPanelOpen,
     hasSubagents: false, subagentPanelCollapsed: false,
   });
   return <MainContent
     contentInsetRight={contentInsetRight}
-    contentOverlay={<SessionPanel allowSessionDetails={allowSessionDetails} runId={runId} serverSessions={serverSessions} project={project} />}
+    contentOverlay={showSessionPanel && <SessionPanel allowSessionDetails={allowSessionDetails} runId={runId} serverSessions={serverSessions} project={project} />}
   >
     <Location />
   </MainContent>;
@@ -318,35 +319,27 @@ describe("session panel running servers", () => {
     expect(invoke.mock.calls.some(([channel]) => channel === CHANNELS.terminal.destroy)).toBe(false);
   });
 
-  it("shows live ports alongside a workspace-less Work session and opens the workspace without switching providers", async () => {
-    spaces.unshift({ id: "work", mode: "work" });
-    activeSpaceId = "work";
+  it.each(["work", "chat"])("hides the session overlay and releases its inset when entering %s", async (mode) => {
+    spaces.push({ id: mode, mode });
     sessions = [session("api", "b", [8080])];
-    testStore.dispatch(setSessionPanelOpen(false));
     render(panel({ workspaceId: null, path: "/code/runs/run-1" }));
-    const trigger = screen.getByRole("button", { name: "Open session details" });
-    await waitFor(() => expect(trigger.querySelector("svg")?.classList.contains("text-success")).toBe(true));
-    fireEvent.click(trigger);
-    expect(screen.getByRole("heading", { name: "Sources" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Stop terminal/ })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /^node :8080/ }));
-    await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/code/b"));
-    expect(activeSpaceId).toBe("work");
-    expect(spaces[0].mode).toBe("work");
-    expect(testStore.getState().terminal.selectedByWorkspace[terminalWorkspaceKey("local", "b")]).toBe("api");
-    expect(testStore.getState().appSettings.bottomTerminalOpen).toBe(true);
-    expect(invoke.mock.calls.some(([channel]) => channel === CHANNELS.terminal.create)).toBe(false);
+    expect(await screen.findByRole("region", { name: "Running servers" })).toBeTruthy();
+    const transcript = screen.getByTestId("location").parentElement!;
+    expect(transcript.style.getPropertyValue("--content-inset-right")).toContain("var(--session-panel-width)");
+
+    activeSpaceId = mode;
+    act(() => testStore.dispatch(baseApi.util.invalidateTags(["AppSettings"])));
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull());
+    expect(screen.queryByRole("button", { name: /session details|running servers/ })).toBeNull();
+    expect(transcript.style.getPropertyValue("--content-inset-right")).toBe("0px");
+    expect(testStore.getState().appSettings.sessionPanelOpen).toBe(true);
+    expect(invoke.mock.calls.some(([channel]) => channel === CHANNELS.terminal.destroy)).toBe(false);
   });
 
-  it.each([
-    { mode: "chat", allowSessionDetails: true, path: "/code/runs/run-1" },
-    { mode: "developer", allowSessionDetails: false, path: "/assistants?assistant=a&run=run-1" },
-  ])("offers a servers-only panel from $path", async ({ mode, allowSessionDetails, path }) => {
-    spaces = [{ id: "current", mode }];
-    activeSpaceId = "current";
+  it("offers a servers-only panel from Mates in Code mode", async () => {
     sessions = [session("api", "b", [8080])];
     testStore.dispatch(setSessionPanelOpen(false));
-    render(panel({ allowSessionDetails, workspaceId: null, path }));
+    render(panel({ allowSessionDetails: false, workspaceId: null, path: "/assistants?assistant=a&run=run-1" }));
 
     const trigger = await screen.findByRole("button", { name: "Open running servers" });
     expect(trigger.querySelector("svg")?.classList.contains("text-success")).toBe(true);
@@ -354,7 +347,7 @@ describe("session panel running servers", () => {
     expect(screen.getAllByRole("heading").map((heading) => heading.textContent)).toEqual(["Running servers"]);
     fireEvent.click(screen.getByRole("button", { name: /^node :8080/ }));
     await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/code/b"));
-    expect(spaces[0].mode).toBe(mode);
+    expect(activeSpaceId).toBe("code");
     expect(testStore.getState().terminal.selectedByWorkspace[terminalWorkspaceKey("local", "b")]).toBe("api");
   });
 });
