@@ -64,10 +64,10 @@ import {
 import { keyboardShortcutLabel } from "../../../../shared/keyboard-shortcuts";
 
 interface SidebarProps {
-  collapsed?: boolean;
+  visible: boolean;
 }
 
-export default function Sidebar({ collapsed }: SidebarProps) {
+export default function Sidebar({ visible }: SidebarProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const dispatch = useAppDispatch();
@@ -215,12 +215,8 @@ export default function Sidebar({ collapsed }: SidebarProps) {
     ],
   );
 
-  // The resize handle lives inside the <aside>, so it slides out with it. Drop
-  // it only once the sidebar is fully off-screen — pulling it on the `collapsed`
-  // flag alone would strip it (and its tab stop) on the first animation frame.
-  const panelHidden =
-    (collapsed && (isMobile || !settingsRoute)) ||
-    (!isMobile && !sidebarPanelRoute);
+  // Keep the resize handle mounted until the sidebar has finished sliding out.
+  const panelHidden = !visible;
   const [isAnimating, setIsAnimating] = useState(false);
   const isFirstRender = useRef(true);
   useEffect(() => {
@@ -258,6 +254,7 @@ export default function Sidebar({ collapsed }: SidebarProps) {
     <>
       {!isMobile && (
         <NavigationRail
+          sidebarVisible={visible}
           showTasks={modeConfig.showTasksNav}
           pluginsDisabledReason={pluginsDisabledReason}
           onHomeClick={handleHomeClick}

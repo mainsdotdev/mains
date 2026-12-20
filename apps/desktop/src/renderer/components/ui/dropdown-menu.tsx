@@ -40,6 +40,8 @@ type MenuSideAnchor = Pick<DOMRect, "top" | "right" | "left">;
 type MenuPoint = {
   x: number;
   y: number;
+  /** Anchor the menu's right edge at x. */
+  alignRight?: boolean;
   /** Top edge of the trigger, used when the menu needs to open upward. */
   anchorTop?: number;
 };
@@ -86,10 +88,11 @@ function placeDropdown(
   const opensUpward = openUpward || (size.placementHeight > spaceBelow && spaceAbove > spaceBelow);
   const desiredTop = opensUpward ? upwardAnchor - size.height : position.y;
   const verticalOrigin = opensUpward ? "bottom" : "top";
-  const horizontalOrigin = origin === "right" || position.x > viewport.width / 2 ? "right" : "left";
+  const horizontalOrigin = position.alignRight || origin === "right" || position.x > viewport.width / 2 ? "right" : "left";
+  const desiredLeft = position.alignRight ? position.x - size.width : position.x;
 
   return {
-    left: clampToViewport(position.x, size.width, viewport.width),
+    left: clampToViewport(desiredLeft, size.width, viewport.width),
     top: clampToViewport(desiredTop, size.height, viewport.height),
     transformOrigin: origin === "auto" || origin === "right"
       ? `${verticalOrigin} ${horizontalOrigin}`

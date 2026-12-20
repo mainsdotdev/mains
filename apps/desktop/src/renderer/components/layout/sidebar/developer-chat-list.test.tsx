@@ -7,6 +7,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BridgeAuthStatus } from "@mains/contracts/bridge-auth";
 import type { ChatSection } from "@mains/contracts/chat-sections";
+import * as platform from "@/lib/platform";
 import { setTransport, resetTransport } from "@/lib/transport";
 import type { Project, RecentRun, Workspace } from "@/lib/redux/api";
 import { baseApi } from "@/lib/redux/api/baseApi";
@@ -73,6 +74,7 @@ afterEach(() => {
   cleanup();
   resetTransport();
   Element.prototype.scrollIntoView = scrollIntoView;
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -96,6 +98,35 @@ function setup(searchQuery = "") {
 }
 
 describe("developer project chat sidebar", () => {
+  it("uses macOS menus for project actions, sections and checked sources", async () => {
+    vi.spyOn(platform, "useCapabilities").mockReturnValue({ ...platform.capabilities, macWindowChrome: true });
+    const showDropdown = vi.fn()
+      .mockResolvedValueOnce({ success: true, data: null })
+      .mockResolvedValueOnce({ success: true, data: 1 })
+      .mockResolvedValueOnce({ success: true, data: 0 });
+    vi.stubGlobal("api", { app: { showDropdown } });
+    state.sections = [{ id: "features", name: "Features" }];
+    state.bridgeAuth = { state: "ready" };
+    const { store } = setup();
+
+    const click = async (name: string) => {
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name })); });
+      expect(screen.queryByRole("menu")).toBeNull();
+      return showDropdown.mock.calls.at(-1)![0].items;
+    };
+    expect(await click("Options for Features")).toMatchObject([
+      { label: "Rename section", symbol: "pencil" }, { label: "Delete section", symbol: "trash" },
+    ]);
+    expect(await click("Filter chats")).toMatchObject([{ label: "Sources", submenu: [
+      { label: "Local", selected: true }, { label: "Bridge", selected: true },
+    ] }]);
+    expect(store.getState().appSettings.workspaceListSources).toEqual({ local: true, bridge: false });
+    expect(await click("Project options")).toMatchObject([
+      { label: "Project settings", symbol: "gearshape" }, { label: "New worktree", symbol: "plus" },
+    ]);
+    expect(screen.getByRole("status", { name: "Location" }).textContent).toBe("/settings?section=projects&kind=code&id=mains");
+  });
+
   it("offers Add project before the chat filter", () => {
     state.bridgeAuth = { state: "ready" };
     const { onAddProject } = setup();

@@ -6,11 +6,10 @@ import {
   type PrMergeMethod, type PrRefInput, type PullRequestSummary,
 } from "@/lib/redux/api/pullRequestsApi";
 import {
-  Body, Button, DropdownWrapper, getSegmentedTabId, Heading3,
+  ActionDropdown, Body, Button, getSegmentedTabId, Heading3,
   SegmentedTabs, SendButton, Text, Textarea, toast,
 } from "@/components/ui";
 import { Bell, Branch, ArrowUp, Check, External, Link, PullRequest, Refresh } from "@/components/ui/icons";
-import { useClickOutside } from "@/hooks/use-click-outside";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { formatDate } from "@/lib/format-date";
 import { extractErrorMessage } from "@/lib/extract-error-message";
@@ -84,14 +83,13 @@ function PullRequestContent({ prRef, initialPr, url: suppliedUrl, active = true,
   const [tab, setTab] = useState<"summary" | "changes">("summary");
   const [selectedReview, setSelectedReview] = useState<{ id: string; version: number }>();
   const [mergeMethod, setMergeMethod] = useState<PrMergeMethod>("merge");
-  const [mergeMenuOpen, setMergeMenuOpen] = useState(false);
-  const mergeMenuRef = useRef<HTMLDivElement>(null);
+  const [mergeMenu, setMergeMenu] = useState<{ x: number; y: number; anchorTop: number; alignRight: true }>();
+  const mergeTrigger = useRef<HTMLButtonElement>(null);
   const comment = usePrDraft();
   const commentText = comment.text;
   const { copy, isCopied } = useCopyToClipboard({
     onError: () => toast.error("Unable to copy the pull request link"),
   });
-  useClickOutside(mergeMenuRef, () => setMergeMenuOpen(false));
   useEffect(() => { if (active) void warmDiffHighlighter(); }, [active]);
 
   const actions = usePullRequestActions({ prRef: ref, detail, active, isError, isFetching });
@@ -130,6 +128,7 @@ function PullRequestContent({ prRef, initialPr, url: suppliedUrl, active = true,
     : current?.state === "closed" ? "text-danger" : "text-accent";
   const hasConflicts = detail?.mergeable === "CONFLICTING";
   const canMerge = actions.can({ kind: "merge", method: mergeMethod });
+  if (mergeMenu && !canMerge) setMergeMenu(undefined);
 
   return (
     <PullRequestActionsContext.Provider value={actions}>
@@ -200,30 +199,31 @@ function PullRequestContent({ prRef, initialPr, url: suppliedUrl, active = true,
                 Ready for review
               </Button>
             ) : (
-              <div className="relative ml-2" ref={mergeMenuRef}>
+              <div className="relative ml-2">
                 <div className="inline-flex overflow-hidden rounded-full bg-action text-white">
                   <Button disabled={!canMerge} isLoading={isMerging} onClick={handleMerge}
                     aria-label={isMerging ? "Merging…" : undefined}
                     className="px-3 py-1.5 text-xs font-medium enabled:hover:bg-white/12 enabled:active:bg-white/20 focus-visible:ring-white/85">
                     {MERGE_METHODS.find((method) => method.value === mergeMethod)?.label}
                   </Button>
-                  <Button disabled={!canMerge || isMerging} onClick={() => setMergeMenuOpen((open) => !open)}
-                    aria-label="Choose merge method" aria-haspopup="menu" aria-expanded={mergeMenuOpen}
+                  <Button ref={mergeTrigger} disabled={!canMerge || isMerging} onClick={(event) => {
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    setMergeMenu(mergeMenu ? undefined : {
+                      x: rect.right, y: Math.min(window.innerHeight, rect.bottom + 4), anchorTop: rect.top - 4, alignRight: true,
+                    });
+                  }}
+                    aria-label="Choose merge method" aria-haspopup="menu" aria-expanded={!!mergeMenu}
                     className="border-l border-white/20 px-2 enabled:hover:bg-white/12 enabled:active:bg-white/20 focus-visible:ring-white/85">
                     <ArrowUp className="size-3 rotate-180" />
                   </Button>
                 </div>
-                <DropdownWrapper isOpen={mergeMenuOpen} aria-label="Merge method" minWidth="min-w-48" position="right">
-                  <div className="py-1.5">
-                    {MERGE_METHODS.map((method) => (
-                      <Button key={method.value} role="menuitemradio" aria-checked={mergeMethod === method.value}
-                        onClick={() => { setMergeMethod(method.value); setMergeMenuOpen(false); }}
-                        className="flex w-full items-center gap-3 px-3 py-2 text-left text-xs text-primary-900 dark:text-primary-100 hover:bg-primary-200/30 dark:hover:bg-primary-800">
-                        {method.label}{mergeMethod === method.value && <Check className="ml-auto size-3" />}
-                      </Button>
-                    ))}
-                  </div>
-                </DropdownWrapper>
+                {canMerge && mergeMenu && <ActionDropdown label="Merge method" position={mergeMenu}
+                  aboveBrowser triggerRef={mergeTrigger} minWidth={192} initialFocus="selected"
+                  onClose={() => setMergeMenu(undefined)}
+                  items={MERGE_METHODS.map((method) => ({
+                    label: method.label, selected: mergeMethod === method.value,
+                    onSelect: () => setMergeMethod(method.value),
+                  }))} />}
               </div>
             ))}
           </div>

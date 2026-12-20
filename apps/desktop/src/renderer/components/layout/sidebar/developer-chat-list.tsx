@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useLocation, useMatch, useNavigate } from "react-router-dom";
 import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
 import type { ChatSection } from "@mains/contracts/chat-sections";
-import { Button, DropdownMenu, DropdownMenuItem, Text, toast } from "@/components/ui";
+import { ActionDropdown, Button, Text, toast } from "@/components/ui";
 import { Option, Plus, Settings } from "@/components/ui/icons";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import {
@@ -249,24 +249,13 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
     </>}
     {chats && chats.length >= limit && <Button disabled={isFetching} onClick={() => setLimit((value) => value + PAGE_SIZE)}
       className="px-2 py-1 text-left text-xs text-primary-500">{isFetching ? "Loading…" : "Load older chats"}</Button>}
-    <DropdownMenu isOpen={!!menuProject} aria-label="Project actions" position={menuPosition}
-      origin="top-left" onClose={() => setMenuProject(null)}>
-      <DropdownMenuItem onClick={() => {
-        if (!menuProject) return;
-        const projectId = menuProject.id;
-        setMenuProject(null);
-        navigate(`/settings?section=projects&kind=code&id=${projectId}`);
-      }}>
-        <Settings className="size-3.5" /><span>Project settings</span>
-      </DropdownMenuItem>
-      <DropdownMenuItem disabled={creatingWorktree} onClick={() => {
-        const project = menuProject;
-        setMenuProject(null);
-        if (project) void createWorktree(project);
-      }}>
-        <Plus className="size-3.5" /><span>New worktree</span>
-      </DropdownMenuItem>
-    </DropdownMenu>
+    {menuProject && <ActionDropdown key={menuProject.id} label="Project actions" position={menuPosition}
+      origin="top-left" aboveBrowser onClose={() => setMenuProject(null)} items={[
+        { label: "Project settings", symbol: "gearshape", icon: <Settings className="size-3.5" />,
+          onSelect: () => navigate(`/settings?section=projects&kind=code&id=${menuProject.id}`) },
+        { label: "New worktree", symbol: "plus", icon: <Plus className="size-3.5" />,
+          disabled: creatingWorktree, onSelect: () => void createWorktree(menuProject) },
+      ]} />}
     {sectionAction?.kind === "create" && <ChatSectionNameDialog key={sectionAction.runId}
       onClose={closeSectionAction} onSave={(name) => createSection({ accountId, runId: sectionAction.runId, name }).unwrap()} />}
     {sectionAction?.kind === "rename" && <ChatSectionNameDialog key={sectionAction.section.id}

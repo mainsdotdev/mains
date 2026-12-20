@@ -59,6 +59,43 @@ describe("native action dropdown", () => {
     expect(window.listenerCount("close")).toBe(0);
   });
 
+  it.each([[512, 611], [8, 0]])("places the last native row above the scaled upward anchor at y=%i", async (y, top) => {
+    const [, invoke] = mock.handle.mock.calls[0];
+    const pending = invoke(sender, { ...request, x: 16, y, openUpward: true, items: [
+      { label: "Profile", disabled: true, choice: 0 },
+      { separator: true },
+      { label: "Settings", symbol: "gearshape", choice: 1 },
+    ] });
+    expect(popup.mock.calls[0][0]).toMatchObject({ x: 20, y: top, positioningItem: 2 });
+    popup.mock.calls[0][0].callback!();
+    await expect(pending).resolves.toEqual({ success: true, data: null });
+  });
+
+  it.each([[400, 385], [60, 0]])("fits the menu to the right edge at x=%i after page zoom", async (x, left) => {
+    const [, invoke] = mock.handle.mock.calls[0];
+    const pending = invoke(sender, { ...request, x, rightAlignedWidth: 115 });
+    expect(popup.mock.calls[0][0]).toMatchObject({ x: left, y: 60 });
+    popup.mock.calls[0][0].callback!();
+    await expect(pending).resolves.toEqual({ success: true, data: null });
+  });
+
+  it("keeps disabled actions inert and accepts only display metadata on submenus", async () => {
+    const [, invoke] = mock.handle.mock.calls[0];
+    const image = { isEmpty: () => false };
+    mock.fromBuffer.mockReturnValueOnce(image);
+    const result = invoke(sender, { ...request, openUpward: true, items: [{
+      label: "Timer", iconPng: "iVBORw0KGgoAAAANSUhEUgAAACAAAAAg", sublabel: "Work\napp",
+      submenu: [{ label: "Pin", choice: 0, disabled: true, role: "quit" }, { label: "Open", choice: 1 }],
+    }] });
+    expect(popup.mock.calls[0][0].positioningItem).toBe(0);
+    const [row] = mock.menu.mock.calls[0][0] as MenuItemConstructorOptions[];
+    expect(row).toMatchObject({ label: "Timer", icon: image, sublabel: "Work app" });
+    const submenu = row.submenu as MenuItemConstructorOptions[];
+    expect(submenu[0]).toEqual({ label: "Pin", enabled: false });
+    submenu[1].click!({} as never, undefined, {} as never);
+    await expect(result).resolves.toEqual({ success: true, data: 1 });
+  });
+
   it("uses a Retina pane icon and falls back per row for invalid or unreadable images", async () => {
     const [, invoke] = mock.handle.mock.calls[0];
     const image = { isEmpty: () => false };

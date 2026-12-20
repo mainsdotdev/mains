@@ -7,7 +7,7 @@ import { Globe } from "@/components/ui/icons/space";
 import { AtlasLibrary } from "@/features/atlas/components/atlas-library";
 import { EditorToolbarHost, useEditorToolbarHost } from "@/components/layout/split/editor-toolbar-host";
 import { ClosePaneButton } from "@/components/layout/split/close-pane-button";
-import { atlasLibraryHref } from "@/features/atlas/lib/atlas-navigation";
+import { atlasImageCreatorHref, atlasLibraryHref } from "@/features/atlas/lib/atlas-navigation";
 import { OpenSplitContext, PaneChromeContext } from "@/components/layout/split/context";
 import type { AtlasPageEditorHandle } from "@/features/atlas/components/atlas-page-editor";
 import { useAtlasTabs } from "@/features/atlas/hooks/use-atlas-tabs";
@@ -147,8 +147,14 @@ function AtlasSurface({ accountId, imageCreation }: { accountId: string; imageCr
   }, [dispatch, itemId, navigate, ownerKey, prepareNextEditor, runAction]);
   const closeAction = useMemo(() => itemId && !imageCreation
     ? <ClosePaneButton title={title} onClose={closePage} /> : null, [closePage, imageCreation, itemId, title]);
+  const imageHeader = useMemo(() => runId
+    ? <Button variant="ghost" className="ml-1.5 px-1.5" onClick={() => navigate(atlasImageCreatorHref(collectionId ?? ""))}>
+      New image
+    </Button>
+    : <Text as="span" size="s" weight="medium" className="pl-3">New image</Text>,
+  [collectionId, navigate, runId]);
   const mainHeader = itemId ? header : pane && libraryHeader;
-  useSetMainHeader(imageCreation ? null : mainHeader, false, closeAction);
+  useSetMainHeader(imageCreation ? imageHeader : mainHeader, false, closeAction);
 
   if (imageCreation) return <Suspense fallback={<PageShell><Muted>Opening image creator…</Muted></PageShell>}>
     <AtlasImageCreator accountId={accountId} collectionId={collectionId} runId={runId} />

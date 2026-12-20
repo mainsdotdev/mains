@@ -8,6 +8,7 @@ vi.mock("@/lib/platform", () => ({ useCapabilities: () => ({ macWindowChrome: tr
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -100,4 +101,48 @@ it("falls back to the accessible dropdown if the native menu cannot open", async
   fireEvent.click(screen.getByRole("menuitemradio", { name: "Notes", checked: true }));
   expect(select).toHaveBeenCalledOnce();
   expect(close).toHaveBeenCalledOnce();
+});
+
+it("passes the trigger's right edge and measures the native labels for right alignment", async () => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    measureText: (label: string) => ({ width: label.length * 7 }),
+  } as CanvasRenderingContext2D);
+  const showDropdown = vi.fn().mockResolvedValue({ success: true, data: null });
+  vi.stubGlobal("api", { app: { showDropdown } });
+  render(<ActionDropdown label="File options" position={{ x: 280, y: 55, alignRight: true }} minWidth={288}
+    onClose={vi.fn()} items={[
+      { label: "Open", symbol: "doc.text", onSelect: vi.fn() },
+      { label: "Open with Preview", symbol: "app", onSelect: vi.fn() },
+    ]} />);
+  await waitFor(() => expect(showDropdown).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    x: 280, y: 55, rightAlignedWidth: 177,
+  })));
+});
+
+it("waits for data, then freezes a submenu with disabled rows and an icon", async () => {
+  const showDropdown = vi.fn().mockResolvedValue({ success: true, data: 0 });
+  vi.stubGlobal("api", { app: { showDropdown } });
+  const onSelect = vi.fn(), onClose = vi.fn();
+  const renderMenu = (loading: boolean) => <ActionDropdown loading={loading} label="Apps" position={{ x: 5, y: 10 }}
+    onClose={onClose} items={loading ? [] : [{ label: "App", nativeIcon: async () => "icon", submenu: [
+      { label: "Pin", disabled: true, onSelect },
+    ] }]} />;
+  const view = render(renderMenu(true));
+  await act(async () => {});
+  expect(showDropdown).not.toHaveBeenCalled();
+  view.rerender(renderMenu(false));
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(showDropdown.mock.calls[0][0].items).toEqual([
+    { label: "App", iconPng: "icon", submenu: [{ label: "Pin", choice: 0, disabled: true }] },
+  ]);
+  expect(onSelect).not.toHaveBeenCalled();
+});
+
+it("lets Escape cancel a native dropdown before the list is ready", () => {
+  const showDropdown = vi.fn(), onClose = vi.fn();
+  vi.stubGlobal("api", { app: { showDropdown } });
+  render(<ActionDropdown loading label="Chats" position={{ x: 5, y: 10 }} onClose={onClose} items={[]} />);
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(showDropdown).not.toHaveBeenCalled();
 });

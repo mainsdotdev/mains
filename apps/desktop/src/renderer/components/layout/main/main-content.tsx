@@ -12,6 +12,8 @@ interface MainContentProps {
   marginLeft?: string;
   marginRight?: string;
   transparentSurface?: boolean;
+  /** Space for the pinned rail below the full-width titlebar. */
+  contentInsetLeft?: string;
   /**
    * Shared space for the session and subagent panels inside the content surface.
    * Only regions using `content-inset` move. The surface keeps its full width.
@@ -36,6 +38,7 @@ export function MainContent({
   marginLeft,
   marginRight,
   transparentSurface,
+  contentInsetLeft,
   contentInsetRight,
   sidebarCollapsed,
   contentOverlay,
@@ -55,7 +58,7 @@ export function MainContent({
       className={cn(
         "relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl mx-1.25 my-1.25 transition-[margin-left,margin-right] ease-out motion-reduce:transition-none",
         framed && "m-0 transition-none",
-        !transparentSurface && "bg-primary dark:bg-primary-950",
+        (!transparentSurface || contentInsetLeft) && "bg-primary dark:bg-primary-950",
       )}
       style={{
         marginLeft: framed ? 0 : marginLeft,
@@ -67,7 +70,8 @@ export function MainContent({
       } as CSSProperties}
     >
       {(pane || header || browserTabsInHeader) && (
-        <ShellHeader divider hidden={headerHidden} pending={pending} paddingLeft={headerPaddingLeft}
+        <ShellHeader divider hidden={headerHidden} pending={pending}
+          paddingLeft={headerPaddingLeft && contentInsetLeft ? `calc(${headerPaddingLeft} + ${contentInsetLeft})` : headerPaddingLeft}
           reserveWindowControls={!pane && reserveWindowControls} actions={<>{pane?.minimize}{trailingAction}</>}
           className={transparentSurface ? "bg-primary dark:bg-primary-950" : undefined}>
           {pane?.grip}
@@ -88,7 +92,8 @@ export function MainContent({
       )}
       <div
         data-main-content-surface=""
-        className="relative min-h-0 flex-1 overflow-hidden"
+        className="relative min-h-0 flex-1 overflow-hidden transition-[padding-left] duration-150 ease-out motion-reduce:transition-none"
+        style={{ paddingLeft: contentInsetLeft }}
       >
         <div
           className="h-full overflow-auto overscroll-none"

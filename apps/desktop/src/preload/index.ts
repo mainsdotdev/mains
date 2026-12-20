@@ -1080,6 +1080,9 @@ const api = {
         sourcePath,
         suggestedName,
       ),
+    /** Show the linked archive's source and let the user choose a destination. */
+    saveExternalArchiveAs: (sourcePath: string): Promise<ServiceResponse<string | null>> =>
+      ipcRenderer.invoke(CHANNELS.fileExplorer.saveExternalArchiveAs, sourcePath),
     /**
      * List directory contents for lazy loading.
      * Returns immediate children with hasChildren flag for directories.

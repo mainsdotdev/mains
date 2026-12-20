@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import type { IssueStatus } from "@mains/contracts/issue-status";
-import { Button, DropdownMenu, DropdownMenuItem, DropdownMenuSub, Input, Text } from "@/components/ui";
-import { Box, Close, Connect, Project, Search, SidebarFilter } from "@/components/ui/icons";
+import { ActionDropdown, Button, DropdownMenuItem, DropdownMenuSub, Text, type DropdownAction } from "@/components/ui";
+import { Box, Close, Connect, Project, SidebarFilter } from "@/components/ui/icons";
 import type { IssueWithEntity } from "@/lib/redux/api";
 import { labelColor } from "@/lib/label-colors";
 import { proxiedImageSrc } from "@/lib/proxied-image-src";
@@ -31,6 +31,16 @@ const MENU_WIDTH = 240;
 const PRIORITY_ORDER = ["1", "2", "3", "4", "0"];
 
 const STATUS_GLYPH: IssueStatus = { id: "backlog", name: "Status", category: "open", sortOrder: 0 };
+
+const facetSymbols: Record<IssueFacet, string> = {
+  status: "circle.dashed",
+  priority: "flag",
+  assignee: "person",
+  labels: "tag",
+  project: "folder",
+  provider: "link",
+  repo: "shippingbox",
+};
 
 function Swatch({ color }: { color: string | null }) {
   return color ? <span className="size-2 rounded-full" style={{ backgroundColor: color }} /> : null;
@@ -188,13 +198,10 @@ function OptionItem({
   option,
   selected,
   onToggle,
-  hint,
 }: {
   option: FacetOption;
   selected: boolean;
   onToggle: () => void;
-  /** In search results: which group the value is from, in place of its count. */
-  hint?: string;
 }) {
   return (
     <DropdownMenuItem
@@ -208,25 +215,15 @@ function OptionItem({
         {option.icon}
       </span>
       <span className="min-w-0 flex-1 truncate text-left">{option.label}</span>
-      {hint ? (
-        <Text as="span" size="xxs" tone="subtle" className="shrink-0">
-          {hint}
+      {option.count > 0 && (
+        <Text as="span" size="xxs" tone="subtle" className="shrink-0 tabular-nums">
+          {option.count} {option.count === 1 ? "issue" : "issues"}
         </Text>
-      ) : (
-        option.count > 0 && (
-          <Text as="span" size="xxs" tone="subtle" className="shrink-0 tabular-nums">
-            {option.count} {option.count === 1 ? "issue" : "issues"}
-          </Text>
-        )
       )}
     </DropdownMenuItem>
   );
 }
 
-/**
- * Linear-style "Add filter" menu: a search over every value, then one
- * submenu per group with each value's count. Picking keeps the menu open.
- */
 export function IssueFilterButton({
   groups,
   filters,
@@ -236,38 +233,34 @@ export function IssueFilterButton({
   filters: IssueFilters;
   onToggle: (facet: IssueFacet, value: string) => void;
 }) {
-  const [position, setPosition] = useState<{ x: number; y: number; anchorTop: number } | null>(null);
-  const [query, setQuery] = useState("");
+  const [position, setPosition] = useState<{ x: number; y: number; anchorTop: number; alignRight: true } | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
 
   const open = () => {
     const rect = buttonRef.current?.getBoundingClientRect();
     if (!rect) return;
-    setQuery("");
-    // The button sits at the right edge, so the menu hangs left from it.
-    setPosition({ x: rect.right - MENU_WIDTH, y: rect.bottom + 6, anchorTop: rect.top - 6 });
+    setPosition({
+      x: rect.right, y: Math.min(window.innerHeight, rect.bottom + 4), anchorTop: rect.top - 4, alignRight: true,
+    });
   };
 
-  const needle = query.trim().toLowerCase();
-  const matches = needle
-    ? groups.flatMap((group) =>
-        group.options
-          .filter((option) => option.label.toLowerCase().includes(needle))
-          .map((option) => ({ group, option })),
-      )
-    : [];
   const active = groups.some((group) => filters[group.facet].length > 0);
+  const items: DropdownAction[] = groups.length
+    ? groups.map((group) => ({
+      label: group.title, symbol: facetSymbols[group.facet],
+      submenu: group.options.map((option) => ({
+        label: option.count ? `${option.label} (${option.count})` : option.label,
+        selected: filters[group.facet].includes(option.value),
+        onSelect: () => onToggle(group.facet, option.value),
+      })),
+    }))
+    : [{ label: "No filters available", disabled: true }];
 
   return (
     <>
       <Button
         variant="filter"
         ref={buttonRef}
-        // The menu closes on outside mousedown; without this the click that
-        // follows would open it again.
-        onMouseDown={(event) => event.stopPropagation()}
         onClick={() => (position ? setPosition(null) : open())}
         tooltip="Filter issues"
         aria-label="Filter issues"
@@ -281,51 +274,18 @@ export function IssueFilterButton({
       >
         <SidebarFilter aria-hidden className="size-3.5" />
       </Button>
-      <DropdownMenu
-        isOpen={position !== null}
-        position={position ?? { x: 0, y: 0 }}
+      {position && <ActionDropdown
+        position={position}
         onClose={() => setPosition(null)}
-        aria-label="Issue filters"
-        initialFocusRef={searchRef}
-        origin="top-right"
+        label="Issue filters"
+        items={items}
+        triggerRef={buttonRef}
+        aboveBrowser
         minWidth={MENU_WIDTH}
         className="w-60 max-w-[calc(100vw-1rem)]"
       >
-        <div className="mx-1 mb-1 flex items-center gap-2 rounded-lg bg-primary-100 px-2 py-1 dark:bg-primary-950">
-          <Search aria-hidden className="size-4 shrink-0 text-primary-500" />
-          <Input
-            ref={searchRef}
-            variant="bare"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            aria-label="Find a filter"
-            placeholder="Filter…"
-            className="w-full py-1 text-s"
-            onKeyDown={(event) => {
-              if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-              event.preventDefault();
-              listRef.current?.querySelector<HTMLButtonElement>('[role="menuitemcheckbox"]')?.click();
-            }}
-          />
-        </div>
-        <div ref={listRef} className="max-h-80 space-y-0.5 overflow-y-auto noscrollbar">
-          {needle ? (
-            matches.length > 0 ? (
-              matches.map(({ group, option }) => (
-                <OptionItem
-                  key={`${group.facet}:${option.value}`}
-                  option={option}
-                  hint={group.title}
-                  selected={filters[group.facet].includes(option.value)}
-                  onToggle={() => onToggle(group.facet, option.value)}
-                />
-              ))
-            ) : (
-              <Text as="div" size="xs" tone="subtle" className="px-2 py-2">
-                No matching filters
-              </Text>
-            )
-          ) : groups.length > 0 ? (
+        <div className="max-h-80 space-y-0.5 overflow-y-auto noscrollbar">
+          {groups.length > 0 ? (
             groups.map((group) => (
               <DropdownMenuSub
                 key={group.facet}
@@ -354,7 +314,7 @@ export function IssueFilterButton({
             </Text>
           )}
         </div>
-      </DropdownMenu>
+      </ActionDropdown>}
     </>
   );
 }

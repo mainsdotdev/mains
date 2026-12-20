@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
 import { useAppSelector } from "@/lib/redux/hooks";
-import { useIsMobile } from "@/lib/platform";
 import {
   NAV_RAIL_WIDTH_VAR,
   SIDEBAR_WIDTH_VAR,
@@ -39,13 +38,11 @@ export function useMeasuredLayoutWidth(varName: string) {
  * handle writes the var directly (see `setLayoutWidthVar`); the commit on
  * release flows back through here as a no-op repaint.
  */
-export function useLayoutWidthVars() {
+export function useLayoutWidthVars(railOverlaysContent: boolean) {
   const sidebarWidth = useAppSelector((s) => s.appSettings.sidebarWidth);
   const rightPanelWidth = useAppSelector((s) => s.appSettings.rightPanelWidth);
   const browserPanelWidth = useAppSelector((s) => s.appSettings.browserPanelWidth);
   const documentViewerWidth = useAppSelector((s) => s.appSettings.documentViewerWidth);
-  const navRailAutoHide = useAppSelector((s) => s.appSettings.navRailAutoHide === true);
-  const isMobile = useIsMobile();
 
   useLayoutEffect(() => {
     setLayoutWidthVar(SIDEBAR_WIDTH_VAR, sidebarWidth);
@@ -63,10 +60,9 @@ export function useLayoutWidthVars() {
     setLayoutWidthVar(DOC_VIEWER_PANEL_WIDTH_VAR, documentViewerWidth);
   }, [documentViewerWidth]);
 
-  // Mobile has no rail, so only the desktop layout gives its column back.
   useLayoutEffect(() => {
     const root = document.documentElement.style;
-    if (navRailAutoHide && !isMobile) root.setProperty(NAV_RAIL_WIDTH_VAR, "0px");
+    if (railOverlaysContent) root.setProperty(NAV_RAIL_WIDTH_VAR, "0px");
     else root.removeProperty(NAV_RAIL_WIDTH_VAR);
-  }, [navRailAutoHide, isMobile]);
+  }, [railOverlaysContent]);
 }

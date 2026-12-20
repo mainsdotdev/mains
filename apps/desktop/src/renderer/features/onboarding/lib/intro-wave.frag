@@ -4,6 +4,7 @@ precision highp float;
 in vec2 screenUV;
 uniform float time;
 uniform bool dark;
+uniform vec3 surface;
 out vec4 color;
 
 float bell(float x) { return exp(-x*x); }
@@ -17,7 +18,7 @@ float crest(float x, float t, float swell, float spread) {
   float a = x-.024*sin(t*3.37-3.6)-.041*(t-1.14);
   float middle = .139+.245*smoothstep(.453,.606,a)+.054*bell((a-.238)/.104);
   float first = mix(.461+.183*smoothstep(-.021,.278,a),middle,smoothstep(.289,.355,a))
-              + .286*smoothstep(.697,1.041,a);
+              + .286*smoothstep(.697,1.041,a) - .004*bell((a-.731)/.096);
   float b = x-.044*sin(t*3.02-5.)+.028*(1.7-t);
   float second = .1+.235*smoothstep(.058,.264,b)-.115*smoothstep(.264,.423,b)
                + .312*smoothstep(.423,.706,b)-.361*smoothstep(.759,.850,b)
@@ -79,8 +80,14 @@ void main() {
   float depth = (body-.236)*.615+.032*sin(9.*v.x+3.8*v.y-2.1*t);
   depth += .18*(1.-spread)*pool(v,vec2(.456,.226),vec2(.105,.234))
          + .206*spread*pool(v,vec2(.943,.245),vec2(.103,.27))
+         - .055*spread*pool(v,vec2(.68,.82),vec2(.079,.26))
+         + .045*(1.-spread)*pool(v,vec2(0.,.93),vec2(.168,.228))
          + .114*pool(v,vec2(.226,.991),vec2(.264,.191))
+         + .031*pool(v,vec2(.299,.647),vec2(.216,.197))
+         - .046*pool(v,vec2(.349,.361),vec2(.061,.388))
          - .157*(1.-spread)*pool(v,vec2(.922,.711),vec2(.092,.222))
+         + .075*pool(v,vec2(-.039,.706),vec2(.076,.278))
+         + .069*spread*pool(v,vec2(.43,.66),vec2(.1,.39))
          + .125*spread*pool(v,vec2(.984,.868),vec2(.16,.756))
          + cool*smoothstep(.34,.733,skin)-.053*valley;
   depth *= smoothstep(.486,.729,skin);
@@ -91,5 +98,8 @@ void main() {
   float tail = uv.y+.1*sin(6.39*uv.x-3.3*t)+.08*cos(13.1*uv.x+2.8*t);
   float drain = smoothstep(1.66,2.46,t);
   float dissolve = .47*smoothstep(1.84,2.405,t)+.53*smoothstep(-.82,.62,tail+2.945*drain-2.049);
-  color = vec4(pigment(depth),opacity*(1.-dissolve));
+  // Leave room for grain in the highlights and shadows. Dissolving the
+  // whole field restores the exact theme surface underneath the logo.
+  vec3 paper = max(surface-(dark ? vec3(.024,.024,.019) : vec3(.024,.027,.030)),0.);
+  color = vec4(mix(paper,pigment(depth),opacity),1.-dissolve);
 }

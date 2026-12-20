@@ -8,9 +8,8 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useActiveSpace } from "@/hooks/use-active-space";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import {
+  ActionDropdown,
   Button,
-  DropdownMenu,
-  DropdownMenuItem,
   SortableItem,
   SortableList,
   Text,
@@ -381,33 +380,13 @@ export function SidebarChatList({
       )}
       {hasNoMatches && <EmptyListNote>No matching chats</EmptyListNote>}
 
-      <DropdownMenu
-        isOpen={!!menuCollection}
-        aria-label="Project actions"
-        position={menuPosition}
-        origin="top-left"
-        onClose={() => setMenuCollection(null)}
-      >
-        <DropdownMenuItem
-          onClick={() => {
-            setSettingsCollection(menuCollection);
-            setMenuCollection(null);
-          }}
-        >
-          <Settings className="size-3.5" />
-          <span>Project settings</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          variant="danger"
-          onClick={() => {
-            setDeleteTarget(menuCollection);
-            setMenuCollection(null);
-          }}
-        >
-          <Trash className="size-3.5" />
-          <span>Delete</span>
-        </DropdownMenuItem>
-      </DropdownMenu>
+      {menuCollection && <ActionDropdown key={menuCollection.id} label="Project actions" position={menuPosition}
+        origin="top-left" aboveBrowser onClose={() => setMenuCollection(null)} items={[
+          { label: "Project settings", symbol: "gearshape", icon: <Settings className="size-3.5" />,
+            onSelect: () => setSettingsCollection(menuCollection) },
+          { label: "Delete", symbol: "trash", icon: <Trash className="size-3.5" />,
+            danger: true, onSelect: () => setDeleteTarget(menuCollection) },
+        ]} />}
       {settingsCollection && account && (
         <CollectionSettingsModal
           key={settingsCollection.id}

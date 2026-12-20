@@ -407,17 +407,6 @@ function ImageComposer({
       <div className="flex h-full min-h-0 flex-col">
         {runId ? (
           <>
-            <div className="flex shrink-0 items-center justify-between gap-3 px-5 py-3">
-              <Button
-                variant="ghost"
-                onClick={() =>
-                  navigate(atlasImageCreatorHref(collectionId ?? ""))
-                }
-              >
-                New image
-              </Button>
-              <Muted>{historyOnly ? "Cursor" : "Codex"}</Muted>
-            </div>
             <div className="min-h-0 flex-1 overflow-hidden">
               <WorkspaceEvents
                 runs={ws.runs}

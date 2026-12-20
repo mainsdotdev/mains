@@ -1,16 +1,17 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { configureStore } from "@reduxjs/toolkit";
 import { Provider } from "react-redux";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AtlasItem } from "@mains/contracts/atlas";
+import type { AtlasListItem } from "@mains/contracts/atlas";
 import atlasReducer, { openAtlasPageTab } from "@/lib/redux/slices/atlasSlice";
 import appSettingsReducer from "@/lib/redux/slices/appSettingsSlice";
 import { subscribeAtlasPageRequests, type AtlasPageRequest } from "../lib/page-actions";
+import * as platform from "@/lib/platform";
 import { AtlasSidebar } from "./atlas-sidebar";
 
-const mocks = vi.hoisted(() => ({ items: [] as AtlasItem[], collections: [{ id: "project", name: "Launch" }],
+const mocks = vi.hoisted(() => ({ items: [] as AtlasListItem[], collections: [{ id: "project", name: "Launch" }],
   update: vi.fn(), remove: vi.fn(), openDocument: vi.fn(), error: vi.fn() }));
 vi.mock("@/lib/redux/api", () => ({
   useGetAccountQuery: () => ({ data: { id: "account" } }),
@@ -68,7 +69,7 @@ describe("Atlas image creator navigation", () => {
 });
 
 describe("Atlas Trash dropdown", () => {
-  function addTrash(patch: Partial<AtlasItem> = {}) {
+  function addTrash(patch: Partial<AtlasListItem> = {}) {
     const item = { ...mocks.items[0], id: "deleted", title: "Deleted notes", collectionId: "project", trashedAt: "2026-10-06", ...patch };
     mocks.items.push(item);
     return item;
@@ -78,6 +79,27 @@ describe("Atlas Trash dropdown", () => {
     fireEvent.click(trigger);
     return trigger;
   }
+
+  it("offers native Trash actions and a searchable dialog for the full list", async () => {
+    vi.spyOn(platform, "useCapabilities").mockReturnValue({ ...platform.capabilities, macWindowChrome: true });
+    const showDropdown = vi.fn().mockResolvedValue({ success: true, data: 0 });
+    vi.stubGlobal("api", { app: { showDropdown } });
+    addTrash({ sourceOnly: true });
+    addTrash({ id: "foreign", title: "Other account", accountId: "other" });
+    setup();
+    await act(async () => { openTrash(); });
+    expect(showDropdown.mock.calls[0][0].items).toMatchObject([
+      { label: "Search Trash…" }, { separator: true },
+      { label: "Deleted notes", sublabel: "Launch", submenu: [{ label: "Restore" }, { label: "Remove from Trash…" }] },
+    ]);
+    expect(screen.queryByRole("menu")).toBeNull();
+    const dialog = await screen.findByRole("dialog", { name: "Search Trash" });
+    const input = within(dialog).getByRole("textbox");
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    fireEvent.change(input, { target: { value: "no match" } });
+    expect(within(dialog).getByText("No matching items")).toBeTruthy();
+    expect(mocks.remove).not.toHaveBeenCalled();
+  });
 
   it("opens a searchable menu without navigating and only shows this account's Trash", () => {
     addTrash();
@@ -176,7 +198,7 @@ describe("Atlas Trash dropdown", () => {
     expect(screen.getByTestId("route").textContent).toBe("/atlas/current");
   });
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("Atlas Recents accordion", () => {
   it("starts open and restores its saved preference in a new sidebar", () => {

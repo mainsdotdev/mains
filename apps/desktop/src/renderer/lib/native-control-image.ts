@@ -67,3 +67,20 @@ export async function nativeControlPng(frame: HTMLElement, width: number, height
   canvas.getContext("2d")!.drawImage(image, 0, 0, canvas.width, canvas.height);
   return canvas.toDataURL("image/png").split(",")[1];
 }
+
+/** Fit an app icon into the 16-point image slot used by native menus. */
+export async function nativeAppIconPng(src: string) {
+  const image = new Image();
+  if (src.startsWith("mains-appicon:")) image.crossOrigin = "anonymous";
+  image.src = src;
+  await image.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 32;
+  const context = canvas.getContext("2d");
+  if (!context) return;
+  const scale = 32 / Math.max(image.naturalWidth, image.naturalHeight);
+  const width = image.naturalWidth * scale;
+  const height = image.naturalHeight * scale;
+  context.drawImage(image, (32 - width) / 2, (32 - height) / 2, width, height);
+  return canvas.toDataURL("image/png").split(",")[1];
+}

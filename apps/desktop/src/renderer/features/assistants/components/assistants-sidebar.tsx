@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } f
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import type { Assistant } from "@mains/contracts/assistants";
 import { Button, Text, toast } from "@/components/ui";
-import { AgentTeams, AssistantSteps, Pin, PinFilled, Warning } from "@/components/ui/icons";
+import { AgentTeams, AssistantSteps, Option, Pin, PinFilled, Warning } from "@/components/ui/icons";
 import NewButton from "@/components/layout/sidebar/new-button";
 import SearchBar from "@/components/layout/sidebar/search-bar";
 import { SidebarGroupSection, SIDEBAR_ACTION_ICON } from "@/components/layout/sidebar/sidebar-group-section";
@@ -13,7 +13,7 @@ import { useGetAccountQuery } from "@/lib/redux/api";
 import { useAssistantOverviewQuery, useSetAssistantPinnedMutation } from "@/lib/redux/api/assistantsApi";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { setSidebarCollapsed } from "@/lib/redux/slices/appSettingsSlice";
-import { useIsMobile } from "@/lib/platform";
+import { useCapabilities, useIsMobile } from "@/lib/platform";
 import { plainActivityText } from "@/features/workspace/lib/run-activity";
 import { assistantChatHref, assistantHref, assistantTeamGroupKey, assistantTeamWorkHref } from "../lib/assistant-navigation";
 import { AssistantMonogram } from "./assistant-monogram";
@@ -189,6 +189,9 @@ function AssistantItem({ assistant, needsSetup, lastReply, avatarState, active, 
   onTogglePin?: () => void; changingPin: boolean;
 }) {
   const rowRef = useRef<HTMLDivElement>(null);
+  // AppKit takes pointer focus until dismissal. Present it on an explicit
+  // click or ArrowRight so hovering never blocks the row or pin button.
+  const nativeChats = useCapabilities().macWindowChrome && !!window.api?.app?.showDropdown;
   const pinned = assistant.pinnedAt != null;
   const replyPreview = !pinned && !needsSetup && lastReply ? plainActivityText(lastReply).replace(/\s+/g, " ") : "";
   const pinLabel = pinned ? "Unpin mate" : "Pin mate";
@@ -206,14 +209,16 @@ function AssistantItem({ assistant, needsSetup, lastReply, avatarState, active, 
       onOpenChats(rowRef.current.getBoundingClientRect(), true);
     },
   } as const;
-  const pinVisibility = chatsMenuId ? "" : "pointer-events-none opacity-0 group-hover/assistant:pointer-events-auto group-hover/assistant:opacity-100 group-has-focus-visible/assistant:pointer-events-auto group-has-focus-visible/assistant:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100";
-  const pinPadding = onTogglePin
-    ? `group-hover/assistant:pr-7 group-has-focus-visible/assistant:pr-7 pointer-coarse:pr-7 ${chatsMenuId ? "pr-7" : ""}`
-    : "";
+  const actionVisibility = chatsMenuId ? "" : "pointer-events-none opacity-0 group-hover/assistant:pointer-events-auto group-hover/assistant:opacity-100 group-has-focus-visible/assistant:pointer-events-auto group-has-focus-visible/assistant:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100";
+  const pinPadding = nativeChats && onTogglePin
+    ? `group-hover/assistant:pr-12 group-has-focus-visible/assistant:pr-12 pointer-coarse:pr-12 ${chatsMenuId ? "pr-12" : ""}`
+    : onTogglePin || nativeChats
+      ? `group-hover/assistant:pr-7 group-has-focus-visible/assistant:pr-7 pointer-coarse:pr-7 ${chatsMenuId ? "pr-7" : ""}`
+      : "";
   return (
     <div ref={rowRef}
-      onPointerEnter={event => { if (event.pointerType === "mouse") onOpenChats(event.currentTarget.getBoundingClientRect(), false); }}
-      onPointerLeave={event => { if (event.pointerType === "mouse") onLeaveChats(); }}
+      onPointerEnter={event => { if (!nativeChats && event.pointerType === "mouse") onOpenChats(event.currentTarget.getBoundingClientRect(), false); }}
+      onPointerLeave={event => { if (!nativeChats && event.pointerType === "mouse") onLeaveChats(); }}
       className={`group/assistant relative min-w-0 rounded-2xl transition-colors ${pinned ? "" : "flex items-center gap-2 px-2.5 py-2.5"} ${active || chatsMenuId ? "glass-outline-soft glass-outline bg-shell-selection" : "hover:bg-primary/50 dark:hover:bg-primary/5"}`}>
       {pinned ?
         <Button variant="bare" title={assistant.name} aria-description={avatarDescription[avatarState]} aria-label={`Open ${assistant.name}${needsSetup ? ", finish setup" : ""}`}
@@ -240,11 +245,18 @@ function AssistantItem({ assistant, needsSetup, lastReply, avatarState, active, 
           </span>
         </Button>
       </>}
-      {onTogglePin && <span className={`absolute inline-flex ${pinned ? "top-1 right-1" : "top-1/2 right-2.5 -translate-y-1/2"} ${pinVisibility}`}>
-        <Button variant="icon" iconSize="xs" aria-label={`${pinLabel} ${assistant.name}`} aria-pressed={pinned}
+      {(onTogglePin || nativeChats) && <span className={pinned ? "contents" : "absolute top-1/2 right-2.5 inline-flex -translate-y-1/2"}>
+        {onTogglePin && <Button variant="icon" iconSize="xs" aria-label={`${pinLabel} ${assistant.name}`} aria-pressed={pinned}
+          className={`${pinned ? "absolute top-1 left-1" : ""} ${actionVisibility}`}
           tooltip={pinLabel} onClick={onTogglePin} disabled={changingPin}>
           <PinIcon aria-hidden="true" className="size-3.5" />
-        </Button>
+        </Button>}
+        {nativeChats && <Button variant="icon" iconSize="xs" aria-label={`Chats for ${assistant.name}`}
+          className={`${pinned ? "absolute top-1 right-1" : ""} ${actionVisibility}`}
+          tooltip="Chats" {...chatShortcut}
+          onClick={event => onOpenChats(event.currentTarget.getBoundingClientRect(), true)}>
+          <Option aria-hidden className="size-3.5" />
+        </Button>}
       </span>}
     </div>
   );

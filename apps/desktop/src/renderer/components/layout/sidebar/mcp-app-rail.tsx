@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import type { McpAppEntrypoint } from "@mains/contracts/mcp-apps";
-import { Button, DropdownMenu, DropdownMenuItem } from "@/components/ui";
+import { ActionDropdown, Button, DropdownMenuItem } from "@/components/ui";
 import { Ellipsis, Pin, PinFilled } from "@/components/ui/icons";
 import { useIsDarkMode } from "@/hooks/use-is-dark-mode";
 import { useMcpAppExtensions } from "@/hooks/use-mcp-app-extensions";
@@ -43,6 +43,11 @@ function McpAppButtons({ entries, buttonClass }: {
     return app ? [app] : [];
   }).slice(0, MAX_PINNED_MCP_APPS);
   const atLimit = pinnedApps.length >= MAX_PINNED_MCP_APPS;
+  const isPinned = (app: McpAppEntrypoint) => pinnedApps.some(entry => mcpAppPinKey(entry) === mcpAppPinKey(app));
+  const togglePin = (app: McpAppEntrypoint) => dispatch(setMcpAppPinned({
+    providerId, pinKey: mcpAppPinKey(app), pinned: !isPinned(app),
+    availablePinKeys: [...new Set(entries.map(mcpAppPinKey))],
+  }));
   const [menu, setMenu] = useState<{
     providerId: string; locationKey: string; position: { x: number; y: number; anchorTop: number };
   } | null>(null);
@@ -70,15 +75,26 @@ function McpAppButtons({ entries, buttonClass }: {
       }}>
       <Ellipsis className="size-5.25" aria-hidden />
     </Button>
-    <DropdownMenu isOpen={isMenuOpen} aria-labelledby={triggerId} surface="solid"
-      position={menu?.position ?? { x: 0, y: 0 }} onClose={() => setMenu(null)} minWidth={255}
+    {isMenuOpen && <ActionDropdown label="App options" surface="solid" aboveBrowser
+      position={menu.position} onClose={() => setMenu(null)} minWidth={255}
+      items={[
+        { label: `Apps · ${pinnedApps.length}/${MAX_PINNED_MCP_APPS} pinned`, disabled: true },
+        ...entries.map(app => ({
+          label: app.name, symbol: isPinned(app) ? "pin" : "app", submenu: [
+            { label: "Open", symbol: "arrow.up.right.square", onSelect: () => navigate(mcpAppPath(app)) },
+            { label: isPinned(app) ? "Unpin" : "Pin", symbol: isPinned(app) ? "pin.slash" : "pin",
+              disabled: !isPinned(app) && atLimit, onSelect: () => togglePin(app) },
+          ],
+        })),
+        ...(atLimit ? [{ label: "Unpin an app to pin another.", disabled: true as const }] : []),
+      ]}
       className={`max-w-[calc(100vw-1rem)] ring-1 ring-primary-300/50 dark:ring-primary-800 ${panel?.isOpen ? "z-(--z-modal-critical)" : ""}`}>
       <div className="flex items-center justify-between gap-4 px-2 py-1.5 text-xs text-primary-500">
         <span>Apps</span><span>{pinnedApps.length}/{MAX_PINNED_MCP_APPS} pinned</span>
       </div>
       <div className="max-h-[min(60vh,24rem)] overflow-y-auto overscroll-contain">
         {entries.map((app) => {
-          const pinned = pinnedApps.some((entry) => mcpAppPinKey(entry) === mcpAppPinKey(app));
+          const pinned = isPinned(app);
           const PinIcon = pinned ? PinFilled : Pin;
           const pinLabel = `${pinned ? "Unpin" : "Pin"} ${app.name}`;
           return <div key={app.id} role="none" className="flex items-center gap-1">
@@ -94,14 +110,13 @@ function McpAppButtons({ entries, buttonClass }: {
               tooltip={!pinned && atLimit ? `You can pin up to ${MAX_PINNED_MCP_APPS} apps` : pinLabel}
               tooltipPosition="right"
               className="flex size-7 shrink-0 items-center justify-center rounded-[10px] text-primary-700 transition-colors enabled:hover:bg-primary-200/40 enabled:hover:text-primary-900 dark:text-primary-300 dark:enabled:hover:bg-primary/5 dark:enabled:hover:text-primary-100"
-              onClick={() => dispatch(setMcpAppPinned({ providerId, pinKey: mcpAppPinKey(app), pinned: !pinned,
-                availablePinKeys: [...new Set(entries.map(mcpAppPinKey))] }))}>
+              onClick={() => togglePin(app)}>
               <PinIcon className="size-3.5" aria-hidden />
             </Button>
           </div>;
         })}
       </div>
       {atLimit && <p className="px-2 py-1.5 text-xs text-primary-500">Unpin an app to pin another.</p>}
-    </DropdownMenu>
+    </ActionDropdown>}
   </>;
 }

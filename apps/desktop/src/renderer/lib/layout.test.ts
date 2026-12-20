@@ -1,5 +1,79 @@
 import { describe, expect, it } from "vitest";
-import { getChatPanelLayout, hasSidebarPanel, shouldHideRightPanel, shouldHideWorkspacePanels } from "./layout";
+import { getChatPanelLayout, getSidebarLayout, hasSidebarPanel, shouldHideRightPanel, shouldHideWorkspacePanels } from "./layout";
+
+describe("getSidebarLayout", () => {
+  const collapsed = {
+    isMobile: false, pathname: "/code/workspace", sidebarCollapsed: true, navRailAutoHide: false,
+    splitActive: false,
+  };
+
+  it("extends the collapsed surface under the window controls and keeps the pinned rail beside the body", () => {
+    const pinned = getSidebarLayout(collapsed);
+    const hidden = getSidebarLayout({ ...collapsed, navRailAutoHide: true });
+    expect(pinned.surfaceLeft).toBe("var(--shell-edge-inset)");
+    expect(pinned.surfaceLeft).toBe(hidden.surfaceLeft);
+    expect(pinned.contentLeft).toBe("calc(var(--nav-rail-width) + 0.5rem)");
+    expect(pinned.contentInsetLeft).toContain("var(--nav-rail-width)");
+    expect(hidden.contentInsetLeft).toBeUndefined();
+  });
+
+  it("restores the sidebar width on desktop and keeps mobile drawers over the page", () => {
+    const open = { ...collapsed, sidebarCollapsed: false };
+    const desktop = getSidebarLayout(open);
+    expect(desktop.surfaceLeft).toBe("calc(var(--nav-rail-width) + var(--sidebar-width))");
+    expect(desktop.contentLeft).toBe(desktop.surfaceLeft);
+    const mobile = getSidebarLayout({ ...open, isMobile: true });
+    expect(mobile.surfaceLeft).toBe("var(--shell-edge-inset)");
+    expect(mobile.contentInsetLeft).toBeUndefined();
+  });
+
+  it.each(["/bridge", "/pulse", "/plugins", "/playbooks", "/playbooks/"])(
+    "extends %s under the window controls regardless of the saved sidebar state", pathname => {
+      for (const sidebarCollapsed of [false, true]) {
+        const layout = getSidebarLayout({ ...collapsed, pathname, sidebarCollapsed });
+        expect(layout.sidebarVisible).toBe(false);
+        expect(layout.canToggleSidebar).toBe(false);
+        expect(layout.railOverlaysContent).toBe(false);
+        expect(layout.surfaceLeft).toBe("var(--shell-edge-inset)");
+        expect(layout.contentLeft).toBe("calc(var(--nav-rail-width) + 0.5rem)");
+        expect(layout.contentInsetLeft).toContain("var(--nav-rail-width)");
+      }
+    }
+  );
+
+  it.each(["/playbooks/weekly", "/playbooks/weekly/"])(
+    "gives %s the same full canvas and profile clearance with a pinned or auto-hidden rail", pathname => {
+      for (const sidebarCollapsed of [true, false]) {
+        const editor = { ...collapsed, pathname, sidebarCollapsed };
+        const pinned = getSidebarLayout(editor);
+        expect(pinned).toEqual(getSidebarLayout({ ...editor, navRailAutoHide: true }));
+        expect(pinned).toMatchObject({
+          sidebarVisible: false,
+          canToggleSidebar: false,
+          railOverlaysContent: true,
+          surfaceLeft: "var(--shell-edge-inset)",
+          contentLeft: "var(--shell-edge-inset)",
+          contentInsetLeft: undefined,
+        });
+        expect(getSidebarLayout({ ...editor, isMobile: true }).railOverlaysContent).toBe(false);
+      }
+    }
+  );
+
+  it("keeps the desktop settings sidebar visible when the conversation sidebar is closed", () => {
+    const layout = getSidebarLayout({ ...collapsed, pathname: "/settings/appearance" });
+    expect(layout.sidebarVisible).toBe(true);
+    expect(layout.canToggleSidebar).toBe(false);
+    expect(layout.surfaceLeft).toContain("var(--sidebar-width)");
+  });
+
+  it.each(["/code/workspace", "/playbooks/weekly"])("keeps split panes on %s clear of the pinned rail", pathname => {
+    const layout = getSidebarLayout({ ...collapsed, pathname, splitActive: true });
+    expect(layout.railOverlaysContent).toBe(false);
+    expect(layout.surfaceLeft).toBe("calc(var(--nav-rail-width) + 0.5rem)");
+    expect(layout.contentInsetLeft).toBeUndefined();
+  });
+});
 
 describe("getChatPanelLayout", () => {
   const chat = {

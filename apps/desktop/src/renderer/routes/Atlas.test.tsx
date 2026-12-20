@@ -129,8 +129,19 @@ describe("Atlas page panels", () => {
   it.each(["/atlas/images/new", "/atlas/images/runs/image-run"])("opens %s without creating a Page tab", async (path) => {
     setup(path);
     expect(await screen.findByText("Image creator")).toBeTruthy();
+    expect(screen.getByTestId("main-header").textContent).toBe("New image");
     expect(screen.queryByTestId("editor")).toBeNull();
     expect(screen.queryAllByRole("tab")).toHaveLength(0);
+  });
+  it("starts another image in the current project from the shell header", async () => {
+    setup("/atlas/images/runs/image-run?project=project");
+    const newImage = await screen.findByRole("button", { name: "New image" });
+    const header = screen.getByTestId("main-header");
+    expect(header.contains(newImage)).toBe(true);
+    fireEvent.click(newImage);
+    expect(screen.getByTestId("route").textContent).toBe("/atlas/images/new?project=project");
+    expect(screen.getByText("New image")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "New image" })).toBeNull();
   });
   it.each(["chat", "developer"] as const)("uses Work throughout Atlas and restores %s when returning Home", async (mode) => {
     mocks.spaceMode = mode;

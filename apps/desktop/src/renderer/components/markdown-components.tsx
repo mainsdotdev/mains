@@ -34,7 +34,7 @@ function isFileHref(href: string): boolean {
 }
 
 /**
- * File references render as an icon chip and open in the editor tab;
+ * File references render as an icon chip. Archives can be saved on desktop.
  * `#fragment` links stay inside the document. Chat surfaces may opt web URLs
  * into the in-app browser while other markdown keeps its existing behaviour.
  */
@@ -50,7 +50,7 @@ export function MarkdownLink({
   openWebLinksInApp?: boolean;
 }) {
   const replica = useReplicaView();
-  const openFileInEditor = useOpenFileInEditor();
+  const openFileInEditor = useOpenFileInEditor({ downloadArchives: true });
   const openLink = useOpenLink();
   const { openHtmlFile } = useBrowserPanel();
   const isPageLink = !!href && !!atlasPageIdFromHref(href, window.location.href);
@@ -104,11 +104,9 @@ export function MarkdownLink({
         title={href}
         className="inline-flex align-middle items-center gap-1 mb-0.5 h-6 mx-0.5 rounded-lg text-s font-medium leading-none select-none  cursor-pointer text-accent hover:decoration-dotted hover:underline transition-colors"
       >
-        <FileIconComponent
-          extension={extension}
-          fileName={basename}
-          className="size-3.5 shrink-0"
-        />
+        <span aria-hidden="true" className="shrink-0">
+          <FileIconComponent extension={extension} fileName={basename} className="size-3.5" />
+        </span>
         <span className="leading-none truncate max-w-60">{children}</span>
       </Button>
     );

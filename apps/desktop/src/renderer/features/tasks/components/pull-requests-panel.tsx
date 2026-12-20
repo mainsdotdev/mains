@@ -9,17 +9,11 @@ import {
   type PrSearchPage,
   type PullRequestSummary,
 } from "@/lib/redux/api";
-import { Button, DropdownWrapper, Input, SegmentedTabs, toast } from "@/components/ui";
+import { ActionDropdown, Button, Input, SegmentedTabs, toast, type DropdownAction } from "@/components/ui";
 import { Close, Search, SidebarFilter, Trash } from "@/components/ui/icons";
 import GitHubModal from "@/features/settings/components/connections/github/github-modal";
-import { useClickOutside } from "@/hooks/use-click-outside";
 import { useIsMobile } from "@/lib/platform";
 import type { TasksScope } from "../lib/scope";
-import {
-  FilterChoiceSection,
-  FilterSection,
-  sortedEntries,
-} from "./filter-section";
 import { PrListItem } from "./pr-list-item";
 import { TasksLoadError, TasksState } from "./tasks-state";
 
@@ -97,12 +91,8 @@ function PullRequestsList({
     pages: [],
   });
   const [repoFilters, setRepoFilters] = useState<string[]>([]);
-  const [repoFilterOpen, setRepoFilterOpen] = useState(false);
-  const repoDropdownRef = useRef<HTMLDivElement>(null);
-
-  useClickOutside(repoDropdownRef, () => {
-    if (repoFilterOpen) setRepoFilterOpen(false);
-  });
+  const [filterMenu, setFilterMenu] = useState<{ x: number; y: number; anchorTop: number; alignRight: true }>();
+  const filterTrigger = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedText(text.trim()), 300);
@@ -199,7 +189,7 @@ function PullRequestsList({
     for (const slug of repoFilters) {
       if (!counts.has(slug)) counts.set(slug, 0);
     }
-    return sortedEntries(counts);
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]);
   }, [selectedResources, items, repoFilters]);
 
   const toggleRepoFilter = (slug: string) =>
@@ -215,6 +205,23 @@ function PullRequestsList({
   const clearFilters = () => {
     setRepoFilters([]);
     setLifecycle("all");
+  };
+
+  const filterActions = (): DropdownAction[] => {
+    const items: DropdownAction[] = [
+      { label: "State", disabled: true },
+      ...LIFECYCLE_FILTERS.map(({ value, label }) => ({
+        label, selected: value === lifecycle, onSelect: () => setLifecycle(value),
+      })),
+    ];
+    if (showScopeFacets && repoOptions.length) items.push({ separator: true }, {
+      label: "Repository", submenu: repoOptions.map(([slug, count]) => ({
+        label: `${slug} (${count})`, selected: repoFilters.includes(slug), multiple: true,
+        onSelect: () => toggleRepoFilter(slug),
+      })),
+    });
+    if (activeFilterCount > 0) items.push({ separator: true }, { label: "Clear filters", onSelect: clearFilters });
+    return items;
   };
 
   // Keep the split view pointed at a visible row. The compact view opens
@@ -336,66 +343,27 @@ function PullRequestsList({
                 {activeFilterCount === 1 ? "" : "s"}
               </Button>
             )}
-            {/* State + repository facet menu, anchored under the button. */}
-            <div className="relative" ref={repoDropdownRef}>
-              <Button
-                variant="filter"
-                onClick={() => setRepoFilterOpen((open) => !open)}
-                tooltip="Filter pull requests"
-                aria-label="Filter pull requests"
-                aria-haspopup="dialog"
-                aria-expanded={repoFilterOpen}
-                className={
-                  repoFilterOpen || activeFilterCount > 0
-                    ? "button-neutral border-0 text-primary-900 dark:text-primary-100"
-                    : undefined
-                }
-              >
-                <SidebarFilter aria-hidden className="size-3.5" />
-              </Button>
-              <DropdownWrapper
-                isOpen={repoFilterOpen}
-                role="dialog"
-                aria-label="Pull request filters"
-                minWidth="min-w-80"
-                position="right"
-              >
-                <div className="max-h-80 overflow-y-auto noscrollbar pb-1.5">
-                  <FilterChoiceSection
-                    title="State"
-                    options={LIFECYCLE_FILTERS}
-                    value={lifecycle}
-                    onSelect={setLifecycle}
-                  />
-                  {showScopeFacets && (
-                    <>
-                      <div
-                        role="separator"
-                        aria-orientation="horizontal"
-                        className="mx-3.5 h-px bg-primary-200/70 dark:bg-primary-700/40"
-                      />
-                      <FilterSection
-                        title="Repository"
-                        entries={repoOptions}
-                        selected={repoFilters}
-                        onToggle={toggleRepoFilter}
-                      />
-                    </>
-                  )}
-                  {activeFilterCount > 0 && (
-                    <div className="px-3 pt-2">
-                      <Button
-                        variant="subtle"
-                        onClick={clearFilters}
-                        className="w-full text-center text-xs text-primary-600 dark:text-primary-400 hover:text-primary-800 dark:hover:text-primary-200 cursor-pointer py-1"
-                      >
-                        Clear filters
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              </DropdownWrapper>
-            </div>
+            <Button
+              variant="filter"
+              ref={filterTrigger}
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect();
+                setFilterMenu(filterMenu ? undefined : {
+                  x: rect.right, y: Math.min(window.innerHeight, rect.bottom + 4), anchorTop: rect.top - 4, alignRight: true,
+                });
+              }}
+              tooltip="Filter pull requests"
+              aria-label="Filter pull requests"
+              aria-haspopup="menu"
+              aria-expanded={!!filterMenu}
+              className={filterMenu || activeFilterCount > 0
+                ? "button-neutral border-0 text-primary-900 dark:text-primary-100" : undefined}
+            >
+              <SidebarFilter aria-hidden className="size-3.5" />
+            </Button>
+            {filterMenu && <ActionDropdown label="Pull request filters" position={filterMenu}
+              triggerRef={filterTrigger} aboveBrowser minWidth={192} scrollable maxHeight={320}
+              initialFocus="selected" items={filterActions()} onClose={() => setFilterMenu(undefined)} />}
           </div>
         </div>
       </div>

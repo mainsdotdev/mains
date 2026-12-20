@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { AssistantAssignment, AssistantConversation } from "@mains/contracts/assistants";
-import { AsciiSpinner, Button, DropdownMenu, DropdownMenuItem, Input, Modal, ModalHeader, Text, toast } from "@/components/ui";
+import { ActionDropdown, AsciiSpinner, Button, Input, Modal, ModalHeader, Text, toast } from "@/components/ui";
 import { Archive, Edit, Option, Trash } from "@/components/ui/icons";
 import DeleteConfirmationModal from "@/components/layout/sidebar/delete-confirmation-modal";
 import { useArchiveRunMutation, useDeleteRunMutation, useUpdateRunMutation } from "@/lib/redux/api";
@@ -97,12 +97,11 @@ export function AssistantChatsPanel({ chats, selectedRunId, error, disabled, wel
           {canManage(chat) && <Button variant="icon" iconSize="sm" className="mr-2"
             aria-label={`Chat options for ${assistantChatTitle(chat)}`} aria-haspopup="menu"
             aria-expanded={menuChat?.id === chat.id} disabled={pending}
-            onMouseDown={event => { if (menu?.runId === chat.id) event.stopPropagation(); }}
             onClick={event => {
               if (menu?.runId === chat.id) { setMenu(null); return; }
               trigger.current = event.currentTarget;
               const rect = event.currentTarget.getBoundingClientRect();
-              setMenu({ runId: chat.id, x: rect.right - MENU_WIDTH, y: rect.bottom + 4, anchorTop: rect.top - 4 });
+              setMenu({ runId: chat.id, x: Math.max(0, rect.right - MENU_WIDTH), y: rect.bottom + 4, anchorTop: rect.top - 4 });
             }}>
             <Option className="size-4" aria-hidden="true" />
           </Button>}
@@ -111,23 +110,19 @@ export function AssistantChatsPanel({ chats, selectedRunId, error, disabled, wel
     </ul>}
     {chats && chats.length >= 100 && <p className="text-xs text-primary-500">Showing the 100 most recently active chats.</p>}
   </AssistantPanelSection>
-  {menu && menuChat && canManage(menuChat) && <DropdownMenu isOpen position={menu} minWidth={MENU_WIDTH}
-    aria-label="Chat actions" onClose={() => setMenu(null)}>
-    <DropdownMenuItem onClick={() => {
-      setMenu(null);
-      setDraftTitle(assistantChatTitle(menuChat));
-      setDialog({ kind: "rename", chat: menuChat });
-    }}><Edit aria-hidden="true" className="size-3.5" />Rename</DropdownMenuItem>
-    <DropdownMenuItem disabled={!!menuBlock} onClick={() => {
-      setMenu(null);
-      void changeChat(menuChat, "archive");
-    }}><Archive aria-hidden="true" className="size-3.5" />Archive</DropdownMenuItem>
-    <DropdownMenuItem variant="danger" disabled={!!menuBlock} onClick={() => {
-      setMenu(null);
-      setDialog({ kind: "delete", chat: menuChat });
-    }}><Trash aria-hidden="true" className="size-3.5" />Delete</DropdownMenuItem>
-    {menuBlock && <Text size="xs" tone="muted" className="max-w-44 px-2 py-1">{menuBlock}</Text>}
-  </DropdownMenu>}
+  {menu && menuChat && canManage(menuChat) && <ActionDropdown key={`${menuChat.id}:${menuBlock ?? ""}`}
+    label="Chat actions" position={menu} minWidth={MENU_WIDTH} triggerRef={trigger} aboveBrowser
+    onClose={() => setMenu(null)} items={[
+      { label: "Rename", symbol: "pencil", icon: <Edit aria-hidden className="size-3.5" />, onSelect: () => {
+        setDraftTitle(assistantChatTitle(menuChat));
+        setDialog({ kind: "rename", chat: menuChat });
+      } },
+      { label: "Archive", symbol: "archivebox", icon: <Archive aria-hidden className="size-3.5" />,
+        disabled: !!menuBlock, onSelect: () => void changeChat(menuChat, "archive") },
+      { label: "Delete", symbol: "trash", icon: <Trash aria-hidden className="size-3.5" />,
+        disabled: !!menuBlock, danger: true, onSelect: () => setDialog({ kind: "delete", chat: menuChat }) },
+      ...(menuBlock ? [{ label: menuBlock, disabled: true as const }] : []),
+    ]} />}
   {dialog?.kind === "rename" && <Modal isOpen onClose={closeDialog} closeOnEscape={!pending} closeOnBackdrop={!pending}
     initialFocusRef={titleInput} returnFocusRef={trigger} aria-label="Rename chat" className="w-full max-w-sm">
     <ModalHeader onClose={closeDialog}><Text as="h2" weight="semibold">Rename chat</Text></ModalHeader>

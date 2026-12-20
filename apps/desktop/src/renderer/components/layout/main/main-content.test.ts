@@ -78,6 +78,22 @@ describe("MainContent during sidebar navigation", () => {
     expect(surface.previousElementSibling).toBeNull();
   });
 
+  it("reserves the pinned navigation rail below the titlebar only", () => {
+    const content = (contentInsetLeft?: string) => createElement(
+      MainContent, { sidebarCollapsed: true, transparentSurface: true, contentInsetLeft } as MainContentProps,
+      createElement("div", null, "Conversation"),
+    );
+    const view = render(content("51px"));
+    const surface = screen.getByText("Conversation").closest<HTMLElement>("[data-main-content-surface]")!;
+    expect(surface.style.paddingLeft).toBe("51px");
+    const main = screen.getByRole("main");
+    expect(main.classList.contains("bg-primary")).toBe(true);
+    expect(main.style.paddingLeft).toBe("");
+    view.rerender(content());
+    expect(surface.style.paddingLeft).toBe("");
+    expect(main.classList.contains("bg-primary")).toBe(false);
+  });
+
   it("keeps header padding in sync with the content margin during a sidebar toggle", () => {
     const content = (collapsed: boolean) =>
       createElement(MainHeaderProvider, null, createElement(RunContent, { expanded: false, collapsed }));

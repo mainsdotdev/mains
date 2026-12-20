@@ -1,10 +1,5 @@
 import { useRef, useState, type MouseEvent } from "react";
-import {
-  Button,
-  DropdownMenu,
-  DropdownMenuItem,
-  DropdownMenuSub,
-} from "@/components/ui";
+import { ActionDropdown, Button } from "@/components/ui";
 import { Bridge, DeviceLaptop, SidebarFilter } from "@/components/ui/icons";
 import type { WorkspaceListSources } from "@/lib/redux/slices/appSettingsSlice";
 
@@ -14,29 +9,6 @@ interface SourceFilterProps {
     source: keyof WorkspaceListSources,
     visible: boolean,
   ) => void;
-}
-
-function SourceChoices({ sources, onSourceVisibleChange }: SourceFilterProps) {
-  return (
-    <>
-      <DropdownMenuItem
-        selection="multiple"
-        selected={sources.local}
-        onClick={() => onSourceVisibleChange("local", !sources.local)}
-      >
-        <DeviceLaptop className="size-3.5 shrink-0" />
-        Local
-      </DropdownMenuItem>
-      <DropdownMenuItem
-        selection="multiple"
-        selected={sources.bridge}
-        onClick={() => onSourceVisibleChange("bridge", !sources.bridge)}
-      >
-        <Bridge className="size-3.75 shrink-0" />
-        Bridge
-      </DropdownMenuItem>
-    </>
-  );
 }
 
 export function SourceFilterButton({
@@ -80,17 +52,15 @@ export function SourceFilterButton({
       >
         <SidebarFilter className="w-3.5 h-3.5 transition-colors" />
       </Button>
-      <DropdownMenu
-        isOpen={isOpen}
-        aria-label="Chat filters"
-        position={position}
-        onClose={() => setIsOpen(false)}
-        minWidth={160}
-      >
-        <DropdownMenuSub label="Sources">
-          <SourceChoices sources={sources} onSourceVisibleChange={onSourceVisibleChange} />
-        </DropdownMenuSub>
-      </DropdownMenu>
+      {isOpen && <ActionDropdown label="Chat filters" position={position} triggerRef={buttonRef}
+        onClose={() => setIsOpen(false)} aboveBrowser minWidth={160} items={[
+          { label: "Sources", symbol: "line.3.horizontal.decrease.circle", submenu: [
+            { label: "Local", symbol: "laptopcomputer", icon: <DeviceLaptop className="size-3.5 shrink-0" />,
+              multiple: true, selected: sources.local, onSelect: () => onSourceVisibleChange("local", !sources.local) },
+            { label: "Bridge", symbol: "network", icon: <Bridge className="size-3.75 shrink-0" />,
+              multiple: true, selected: sources.bridge, onSelect: () => onSourceVisibleChange("bridge", !sources.bridge) },
+          ] },
+        ]} />}
     </>
   );
 }

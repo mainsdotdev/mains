@@ -7,6 +7,35 @@ import { usePlaybookViewport, type CanvasAddition } from "./use-playbook-viewpor
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("fits wide flows clear of a pinned rail without adding a second gutter in a split pane", () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const board = document.createElement("div");
+  Object.defineProperties(board, { clientWidth: { value: 800 }, clientHeight: { value: 600 } });
+  const rail = document.createElement("nav");
+  rail.dataset.pinnedNavRail = "";
+  vi.spyOn(rail, "getBoundingClientRect").mockReturnValue(new DOMRect(5, 100, 48, 400));
+  const position = vi.spyOn(board, "getBoundingClientRect").mockReturnValue(new DOMRect(5, 50, 800, 600));
+  const instance = {
+    getNodes: () => [{ id: "entry" }],
+    getNodesBounds: () => ({ x: 0, y: 0, width: 1000, height: 100 }),
+    getViewport: () => ({ x: 0, y: 0, zoom: 1 }),
+    setViewport: vi.fn(),
+  };
+  const hook = renderHook(() => usePlaybookViewport("entry"));
+  document.body.append(rail);
+  try {
+    hook.result.current.board.current = board;
+    hook.result.current.onInit(instance as unknown as ReactFlowInstance);
+    expect(instance.setViewport).toHaveBeenLastCalledWith(expect.objectContaining({ x: 68 }));
+    position.mockReturnValue(new DOMRect(56, 50, 800, 600));
+    hook.result.current.fit();
+    expect(instance.setViewport).toHaveBeenLastCalledWith(expect.objectContaining({ x: 20 }));
+  } finally {
+    rail.remove();
+    hook.unmount();
+  }
+});
+
 it("centers a toolbar addition once, keeping the current zoom unless the new group needs more room", () => {
   let frame!: FrameRequestCallback;
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });

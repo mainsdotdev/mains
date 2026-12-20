@@ -12,6 +12,9 @@ function insets(board: HTMLElement) {
   const panel = board.querySelector<HTMLElement>(".playbook-history-panel");
   const controls = board.querySelector<HTMLElement>(".playbook-top-controls");
   const space = { top: 20, right: 20, bottom: 20, left: 20 };
+  // Fit cards past the pinned rail only where it overlaps this canvas.
+  const rail = board.ownerDocument.querySelector("[data-pinned-nav-rail]");
+  if (rail) space.left += Math.max(0, rail.getBoundingClientRect().right - board.getBoundingClientRect().left);
   if (dock) space.bottom = board.clientHeight - dock.offsetTop + 14;
   if (panel) {
     if (panel.offsetLeft > 20) space.right = board.clientWidth - panel.offsetLeft + 16;

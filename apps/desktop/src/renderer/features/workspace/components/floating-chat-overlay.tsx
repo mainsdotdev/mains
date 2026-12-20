@@ -234,9 +234,10 @@ export function FloatingChatOverlay({
     const stage = surfaceRef.current?.parentElement;
     if (!stage) return;
     const measure = () => {
-      const rect = stage.getBoundingClientRect();
-      const width = rect.width || stage.clientWidth || window.innerWidth;
-      const height = rect.height || stage.clientHeight || window.innerHeight;
+      // Split panes scale during entrance and drag. Measure their layout box
+      // so a transient transform cannot shrink the chat after motion ends.
+      const width = stage.clientWidth || window.innerWidth;
+      const height = stage.clientHeight || window.innerHeight;
       setStageSize((current) =>
         current?.width === width && current.height === height
           ? current
@@ -260,10 +261,7 @@ export function FloatingChatOverlay({
     const node = composerRef.current;
     if (!node) return;
     const measure = () => {
-      const height = Math.max(
-        CHAT_BAR_SIZE,
-        Math.ceil(node.getBoundingClientRect().height || node.offsetHeight),
-      );
+      const height = Math.max(CHAT_BAR_SIZE, node.offsetHeight);
       setComposerHeight((current) => current === height ? current : height);
     };
     measure();

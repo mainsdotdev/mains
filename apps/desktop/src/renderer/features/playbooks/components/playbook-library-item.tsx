@@ -1,7 +1,7 @@
-import { useId, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { playbookInProgress, type PlaybookSummary } from "@mains/contracts/playbooks";
-import { Button, DropdownMenu, DropdownMenuItem } from "@/components/ui";
+import { ActionDropdown, Button } from "@/components/ui";
 import { Clock, Duplicate, Edit, Ellipsis, Playbooks, Trash } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 import { needsPlaybookReview, playbookHref } from "../lib/navigation";
@@ -11,6 +11,8 @@ import { PlaybookStatusBadge } from "./playbook-status-badge";
 
 export type LibraryAction = "rename" | "duplicate" | "delete";
 
+const MENU_WIDTH = 180;
+
 export function PlaybookLibraryItem({ book, grid, busy, onAction }: {
   book: PlaybookSummary;
   grid: boolean;
@@ -19,16 +21,17 @@ export function PlaybookLibraryItem({ book, grid, busy, onAction }: {
 }) {
   const navigate = useNavigate();
   const trigger = useRef<HTMLButtonElement>(null);
-  const triggerId = useId();
-  const [menu, setMenu] = useState<{ x: number; y: number; anchorTop?: number }>();
+  const [menu, setMenu] = useState<{ x: number; y: number; anchorTop?: number; alignRight?: boolean }>();
   const { latest, nextRunAt } = book;
   const attention = latest && (needsPlaybookReview(book) || latest.status === "failed");
   const active = !!latest && playbookInProgress(latest.status);
-  const choose = (action: LibraryAction) => {
-    setMenu(undefined);
-    onAction(action);
-  };
-  const openMenu = (rect: DOMRect) => setMenu({ x: rect.right - 180, y: rect.bottom + 6, anchorTop: rect.top - 6 });
+  const actionLabel = `Actions for ${book.title}`;
+  const openMenu = (rect: DOMRect) => setMenu({
+    x: rect.right,
+    y: Math.min(window.innerHeight, rect.bottom + 6),
+    anchorTop: rect.top - 6,
+    alignRight: true,
+  });
 
   return <li className={cn("group/row relative min-w-0", grid
     ? "glass-surface overflow-hidden rounded-xl"
@@ -56,7 +59,7 @@ export function PlaybookLibraryItem({ book, grid, busy, onAction }: {
           : <span className="text-xs text-primary-500">{nextRunAt != null ? "Scheduled" : book.scheduledRevision != null ? "Webhook enabled" : "Draft"}</span>}
       </span>
     </Button>
-    <Button ref={trigger} id={triggerId} variant="icon" aria-label={`Actions for ${book.title}`} aria-haspopup="menu"
+    <Button ref={trigger} variant="icon" aria-label={actionLabel} aria-haspopup="menu"
       aria-expanded={!!menu} disabled={busy}
       className={cn("absolute right-2 rounded-full aria-expanded:bg-primary-200 dark:aria-expanded:bg-primary-800",
         "opacity-0 disabled:opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:opacity-100",
@@ -69,14 +72,14 @@ export function PlaybookLibraryItem({ book, grid, busy, onAction }: {
       }}>
       <Ellipsis aria-hidden className="size-4" />
     </Button>
-    {menu && <DropdownMenu isOpen position={menu} triggerRef={trigger} aria-labelledby={triggerId}
-      minWidth={180} origin={menu.anchorTop == null ? "auto" : "right"} onClose={() => setMenu(undefined)}>
-      <DropdownMenuItem onClick={() => choose("rename")}><Edit aria-hidden className="size-4" />Rename</DropdownMenuItem>
-      <DropdownMenuItem onClick={() => choose("duplicate")}><Duplicate aria-hidden className="size-4" />Duplicate</DropdownMenuItem>
-      <div role="separator" className="mx-2 my-1.5 border-t border-primary-200/70 dark:border-primary/10" />
-      <DropdownMenuItem variant="danger" disabled={active} onClick={() => choose("delete")}>
-        <Trash aria-hidden className="size-4" />Delete
-      </DropdownMenuItem>
-    </DropdownMenu>}
+    {/* Refresh the native menu if a run changes whether Delete is available. */}
+    {menu && <ActionDropdown key={String(active)} position={menu} triggerRef={trigger} label={actionLabel}
+      minWidth={MENU_WIDTH} onClose={() => setMenu(undefined)}
+      items={[
+        { label: "Rename", symbol: "pencil", icon: <Edit aria-hidden className="size-4" />, onSelect: () => onAction("rename") },
+        { label: "Duplicate", symbol: "plus.square.on.square", icon: <Duplicate aria-hidden className="size-4" />, onSelect: () => onAction("duplicate") },
+        { separator: true },
+        { label: "Delete", symbol: "trash", icon: <Trash aria-hidden className="size-4" />, danger: true, disabled: active, onSelect: () => onAction("delete") },
+      ]} />}
   </li>;
 }

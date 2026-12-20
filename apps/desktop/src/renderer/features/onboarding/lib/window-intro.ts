@@ -61,6 +61,8 @@ async function prepareIntro({ frame, mark, dark, display, surface, ink }: Onboar
   if (!field || !texture) return false;
   gl.useProgram(wave);
   const waveTime = gl.getUniformLocation(wave, "time");
+  const background = hexToRgb(surface);
+  gl.uniform3f(gl.getUniformLocation(wave, "surface"), ...background);
   gl.uniform1i(gl.getUniformLocation(wave, "dark"), Number(dark));
   gl.activeTexture(gl.TEXTURE1);
   gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -78,11 +80,13 @@ async function prepareIntro({ frame, mark, dark, display, surface, ink }: Onboar
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
   gl.generateMipmap(gl.TEXTURE_2D);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   const uniform = (name: string) => gl.getUniformLocation(program, name);
   const time = uniform("time");
   gl.uniform2f(uniform("resolution"), canvas.width, canvas.height);
   gl.uniform1i(uniform("wave"), 1);
-  gl.uniform3f(uniform("surface"), ...hexToRgb(surface));
+  gl.uniform3f(uniform("surface"), ...background);
   gl.uniform3f(uniform("ink"), ...hexToRgb(ink));
   // The two windows may have a different zoom. Normalize by native bounds.
   const { width, height } = display;
@@ -95,13 +99,15 @@ async function prepareIntro({ frame, mark, dark, display, surface, ink }: Onboar
   let waveDone = false;
   const draw = (seconds: number) => {
     if (!waveDone) {
+      // Let the crest linger behind the mark while its reflection comes into focus.
+      const waveSeconds = seconds * 0.953;
       gl.bindFramebuffer(gl.FRAMEBUFFER, field);
       gl.viewport(0, 0, waveWidth, waveHeight);
       gl.useProgram(wave);
-      gl.uniform1f(waveTime, seconds);
+      gl.uniform1f(waveTime, waveSeconds);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       // Draw the fully dissolved surface once, even after a dropped frame.
-      waveDone = seconds >= 2.42;
+      waveDone = waveSeconds >= 2.42;
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, canvas.width, canvas.height);
@@ -121,7 +127,7 @@ async function prepareIntro({ frame, mark, dark, display, surface, ink }: Onboar
       const start = performance.now();
       const tick = (now: number) => {
         const seconds = Math.max(0, (now - start) / 1000);
-        if (seconds >= 3.45) return resolve();
+        if (seconds >= 3.65) return resolve();
         draw(seconds);
         requestAnimationFrame(tick);
       };

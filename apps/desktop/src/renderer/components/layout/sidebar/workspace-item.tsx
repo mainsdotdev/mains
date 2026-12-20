@@ -10,9 +10,8 @@ import {
   Muted,
   Text,
   Button,
-  DropdownMenu,
-  DropdownMenuItem,
-  DropdownMenuSub,
+  ActionDropdown,
+  type DropdownAction,
   Input,
   SquareSpinner,
   type SortableHandle,
@@ -34,21 +33,10 @@ import {
 import { useGetInstalledAppsQuery } from "@/lib/redux/api";
 import { SIDEBAR_PROJECT_CHILD_ROW_CLASS } from "@/lib/sidebar-layout";
 import { useGetLatestWorkspaceDiffSummaryQuery } from "@/lib/redux/api/workspaceApi";
-import { useSuppressBrowserView } from "@/hooks/use-suppress-browser-view";
 import {
   SidebarItemHoverCard,
   type SidebarItemQuickAction,
 } from "./sidebar-item-hover-card";
-
-function WorkspaceMenuSeparator() {
-  return (
-    <div
-      role="separator"
-      aria-orientation="horizontal"
-      className="mx-1.5 my-1 h-px bg-primary-200/70 dark:bg-primary-700/40"
-    />
-  );
-}
 
 interface WorkspaceItemProps {
   id: string;
@@ -67,7 +55,7 @@ interface WorkspaceItemProps {
   sortHandle?: SortableHandle;
   onClick?: () => void;
   onTogglePin?: () => void;
-  onDelete?: (e: MouseEvent) => void;
+  onDelete?: () => void;
   onLinkIssues?: () => void;
   onArchive?: () => void;
   onSettings?: () => void;
@@ -99,7 +87,6 @@ export default function WorkspaceItem({
 }: WorkspaceItemProps) {
   const { data: latestDiff } = useGetLatestWorkspaceDiffSummaryQuery(id);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
-  useSuppressBrowserView(isDropdownOpen);
   // Detecting installed apps checks native installations in the main process, so
   // it isn't something to do for a menu that may never open. Start on hover
   // instead of on click — the options button only appears on hover anyway, so
@@ -137,16 +124,6 @@ export default function WorkspaceItem({
     setIsDropdownOpen(!isDropdownOpen);
   };
 
-  const handleDeleteClick = () => {
-    setIsDropdownOpen(false);
-    onDelete?.(undefined as unknown as MouseEvent);
-  };
-
-  const handleLinkIssuesClick = () => {
-    setIsDropdownOpen(false);
-    onLinkIssues?.();
-  };
-
   const handleArchiveClick = () => {
     setIsDropdownOpen(false);
     onArchive?.();
@@ -160,11 +137,6 @@ export default function WorkspaceItem({
   const handleSettingsClick = () => {
     setIsDropdownOpen(false);
     onSettings?.();
-  };
-
-  const handleCreateWorktreeClick = () => {
-    setIsDropdownOpen(false);
-    onCreateWorktree?.();
   };
 
   const handleRenameBranchClick = () => {
@@ -197,6 +169,42 @@ export default function WorkspaceItem({
       renameInputRef.current.select();
     }
   }, [isRenamingBranch]);
+
+  function menuItems(): DropdownAction[] {
+    const items: DropdownAction[] = [];
+    if (rootPath && hasOpenWithActions) {
+      const submenu: DropdownAction[] = installedApps.map(app => ({
+        label: app.name, symbol: "arrow.up.right.square",
+        icon: app.icon ? <img src={app.icon} alt="" draggable={false} className="size-4 shrink-0 rounded-sm" />
+          : <External className="size-4 shrink-0" />,
+        onSelect: () => {
+          if (app.id === "finder") void window.api.shell.openPath(rootPath);
+          else void window.api.shell.openInApp(app.id, rootPath);
+        },
+      }));
+      if (isLoadingApps) submenu.unshift({ label: "Detecting apps…", disabled: true, icon: <SquareSpinner className="size-3.5" /> });
+      items.push({ label: "Open with", symbol: "arrow.up.forward.app", icon: <OpenWith className="size-3.5" />, submenu }, { separator: true });
+    }
+    if (branch && onRenameBranch) items.push({
+      label: "Rename branch", symbol: "pencil", icon: <Edit className="size-3.5" />, onSelect: handleRenameBranchClick,
+    }, { separator: true });
+    if (projectId && onCreateWorktree) items.push({
+      label: "New worktree", symbol: "plus", icon: <Plus className="size-3.5" />, onSelect: onCreateWorktree,
+    });
+    items.push({ label: "Link resources", symbol: "link", icon: <Connect className="size-3.5" />, onSelect: () => onLinkIssues?.() });
+    if (projectId) items.push({
+      label: "Project settings", symbol: "gearshape", icon: <Settings className="size-3.5" />, onSelect: handleSettingsClick,
+    });
+    items.push({ separator: true });
+    if (onTogglePin) items.push({
+      label: isPinned ? "Unpin" : "Pin", symbol: isPinned ? "pin.slash" : "pin", icon: <Pin className="size-3.5" />, onSelect: handleTogglePinClick,
+    });
+    items.push(
+      { label: "Archive", symbol: "archivebox", icon: <Archive className="size-3.5" />, onSelect: handleArchiveClick },
+      { label: "Delete", symbol: "trash", icon: <Trash className="size-3.5" />, danger: true, onSelect: () => onDelete?.() },
+    );
+    return items;
+  }
 
   const quickActions: SidebarItemQuickAction[] = [];
   if (onTogglePin)
@@ -232,7 +240,7 @@ export default function WorkspaceItem({
     quickActions.push({
       label: "Delete workspace",
       icon: <Trash className="size-4" />,
-      onSelect: handleDeleteClick,
+      onSelect: onDelete,
       variant: "danger",
     });
 
@@ -366,100 +374,9 @@ export default function WorkspaceItem({
         <Option className="w-5 h-5" />
       </Button>
 
-      {/* Dropdown Menu */}
-      <DropdownMenu
-        isOpen={isDropdownOpen}
-        aria-label="Workspace actions"
-        position={dropdownPosition}
-        onClose={() => setIsDropdownOpen(false)}
-        minWidth={180}
-      >
-        {hasOpenWithActions && (
-          <>
-            <DropdownMenuSub
-              label={
-                <>
-                  <OpenWith className="size-3.5" />
-                  <span>Open with</span>
-                </>
-              }
-            >
-              {isLoadingApps && (
-                // Keep the row mounted while detecting so the menu doesn't reflow
-                // when the app list lands.
-                <DropdownMenuItem onClick={() => {}} disabled>
-                  <SquareSpinner className="size-3.5" />
-                  <span>Detecting apps…</span>
-                </DropdownMenuItem>
-              )}
-              {installedApps.map((detectedApp) => (
-                <DropdownMenuItem
-                  key={detectedApp.id}
-                  onClick={() => {
-                    setIsDropdownOpen(false);
-                    if (detectedApp.id === "finder") {
-                      window.api.shell.openPath(rootPath);
-                    } else {
-                      window.api.shell.openInApp(detectedApp.id, rootPath);
-                    }
-                  }}
-                >
-                  {detectedApp.icon ? (
-                    <img
-                      src={detectedApp.icon}
-                      alt=""
-                      draggable={false}
-                      className="size-4 shrink-0 rounded-sm"
-                    />
-                  ) : (
-                    <External className="size-4 shrink-0" />
-                  )}
-                  <span>{detectedApp.name}</span>
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuSub>
-            <WorkspaceMenuSeparator />
-          </>
-        )}
-        {branch && onRenameBranch && (
-          <DropdownMenuItem onClick={handleRenameBranchClick}>
-            <Edit className="size-3.5" />
-            <span>Rename branch</span>
-          </DropdownMenuItem>
-        )}
-        {branch && onRenameBranch && <WorkspaceMenuSeparator />}
-        {projectId && onCreateWorktree && (
-          <DropdownMenuItem onClick={handleCreateWorktreeClick}>
-            <Plus className="size-3.5" />
-            <span>New worktree</span>
-          </DropdownMenuItem>
-        )}
-        <DropdownMenuItem onClick={handleLinkIssuesClick}>
-          <Connect className="size-3.5" />
-          <span>Link resources</span>
-        </DropdownMenuItem>
-        {projectId && (
-          <DropdownMenuItem onClick={handleSettingsClick}>
-            <Settings className="size-3.5" />
-            <span>Project settings</span>
-          </DropdownMenuItem>
-        )}
-        <WorkspaceMenuSeparator />
-        {onTogglePin && (
-          <DropdownMenuItem onClick={handleTogglePinClick}>
-            <Pin className="size-3.5" />
-            <span>{isPinned ? "Unpin" : "Pin"}</span>
-          </DropdownMenuItem>
-        )}
-        <DropdownMenuItem onClick={handleArchiveClick}>
-          <Archive className="size-3.5" />
-          <span>Archive</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={handleDeleteClick} variant="danger">
-          <Trash className="size-3.5" />
-          <span>Delete</span>
-        </DropdownMenuItem>
-      </DropdownMenu>
+      {isDropdownOpen && <ActionDropdown label="Workspace actions" position={dropdownPosition}
+        loading={!!rootPath && isLoadingApps} aboveBrowser onClose={() => setIsDropdownOpen(false)}
+        minWidth={180} triggerRef={buttonRef} items={menuItems()} />}
     </SidebarItemHoverCard>
   );
 }

@@ -69,12 +69,14 @@ export const LAYOUT_PANEL_ANIM_MS = 150;
  */
 export const SIDEBAR_WIDTH_VAR = "--sidebar-width";
 /**
- * Room the layout reserves for the navigation rail. Auto-hide sets it to `0px`
- * so the content and sidebar take the rail's column, while the rail keeps its
- * own size (`--nav-rail-size`) and slides over them on demand.
+ * Room the layout reserves for the navigation rail. An overlay rail reserves
+ * `0px` while keeping its own size (`--nav-rail-size`).
  */
 export const NAV_RAIL_WIDTH_VAR = "--nav-rail-width";
 export const NAV_RAIL_WIDTH = `var(${NAV_RAIL_WIDTH_VAR})`;
+/** Content inset when no panel occupies that edge. */
+export const EDGE_GUTTER = "var(--shell-edge-inset)";
+
 /** Delay before a pointer resting on the left window edge reveals the rail. */
 export const NAV_RAIL_REVEAL_DELAY_MS = 120;
 /** Grace period after the pointer leaves the revealed rail before it slides away. */
@@ -105,6 +107,39 @@ export const MCP_APP_PANEL_WIDTH_VAR = "--mcp-app-panel-width";
 
 /** Inset for the session overlay and the bottom-right subagent panel. */
 export const SESSION_PANEL_GUTTER = "0.4375rem";
+
+/** Without a visible sidebar the surface spans the window controls. */
+export function getSidebarLayout(options: {
+  pathname: string;
+  isMobile: boolean;
+  sidebarCollapsed: boolean;
+  navRailAutoHide: boolean;
+  splitActive: boolean;
+}) {
+  const { pathname, isMobile, sidebarCollapsed, navRailAutoHide, splitActive } = options;
+  const hasPanel = hasSidebarPanel(pathname);
+  const settings = isSettingsRoute(pathname);
+  const sidebarVisible = isMobile ? !sidebarCollapsed : hasPanel && (settings || !sidebarCollapsed);
+  // The standalone Playbook canvas pans beneath the rail. Its dock uses the
+  // reserved rail width to keep zoom controls clear of the fixed profile button.
+  const standaloneCanvas = !splitActive && /^\/playbooks\/[^/]+\/?$/.test(pathname);
+  const railOverlaysContent = !isMobile && (navRailAutoHide || standaloneCanvas);
+  const contentLeft = isMobile || (!sidebarVisible && railOverlaysContent)
+    ? EDGE_GUTTER
+    : sidebarVisible
+      ? `calc(${NAV_RAIL_WIDTH} + var(${SIDEBAR_WIDTH_VAR}))`
+      : `calc(${NAV_RAIL_WIDTH} + 0.5rem)`;
+  // Split panes start below their shared titlebar and need the entire rail column.
+  const extendUnderRail = !isMobile && !sidebarVisible && !railOverlaysContent && !splitActive;
+  return {
+    sidebarVisible,
+    railOverlaysContent,
+    canToggleSidebar: isMobile || (hasPanel && !settings),
+    contentLeft,
+    surfaceLeft: extendUnderRail ? EDGE_GUTTER : contentLeft,
+    contentInsetLeft: extendUnderRail ? `calc(${contentLeft} - ${EDGE_GUTTER})` : undefined,
+  };
+}
 
 /** A standalone chat makes room once for both panels sharing its right edge. */
 export function getChatPanelLayout(options: {

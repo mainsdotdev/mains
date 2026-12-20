@@ -242,6 +242,7 @@ export const CHANNELS = {
     readFile: "fileExplorer:readFile",
     readFileText: "fileExplorer:readFileText",
     saveFileAs: "fileExplorer:saveFileAs",
+    saveExternalArchiveAs: "fileExplorer:saveExternalArchiveAs",
     searchFiles: "fileExplorer:searchFiles",
     searchText: "fileExplorer:searchText",
     writeFileText: "fileExplorer:writeFileText",

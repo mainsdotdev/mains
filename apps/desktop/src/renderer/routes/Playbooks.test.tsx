@@ -17,6 +17,7 @@ import { PLAYBOOKS_PATH } from "@/features/playbooks/lib/navigation";
 import { columnSpacing, stepHeight, stepWidth } from "@/features/playbooks/lib/steps";
 import { newPlaybook, playbookTemplates } from "@/features/playbooks/lib/templates";
 import { MainHeaderProvider } from "@/hooks/use-main-header";
+import * as platform from "@/lib/platform";
 import { baseApi } from "@/lib/redux/api/baseApi";
 import playbooksReducer from "@/lib/redux/slices/playbooksSlice";
 import previewReducer, { EMPTY_PREVIEW_GROUP } from "@/lib/redux/slices/previewSlice";
@@ -203,6 +204,28 @@ it("uses one preview directory for the grid and keeps the search and chosen layo
   showLibrary();
   await screen.findByText("Your playbooks");
   expect(button("List view").getAttribute("aria-pressed")).toBe("true");
+});
+
+it.each(["grid", "list"])("opens native actions for a saved playbook in %s view", async layout => {
+  localStorage.setItem("mains.playbooks.layout", layout);
+  vi.spyOn(platform, "useCapabilities").mockReturnValue({ ...platform.capabilities, macWindowChrome: true });
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  const showDropdown = vi.fn().mockResolvedValue(ok(0));
+  vi.stubGlobal("api", { app: { showDropdown } });
+  book = { ...book, title: "Morning brief", latest: { id: "live-run", status: "running", source: "manual",
+    playbookId: book.id, revision: 1, startedAt: 1, finishedAt: null } };
+  open();
+  const trigger = await screen.findByRole("button", { name: "Actions for Morning brief" });
+  vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(new DOMRect(700, 120, 28, 28));
+  fireEvent.click(trigger);
+  const name = await screen.findByRole<HTMLInputElement>("textbox", { name: "Playbook name" });
+  expect(name.value).toBe("Morning brief");
+  expect(showDropdown).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ x: 728, y: 154, items: [
+    expect.objectContaining({ label: "Rename", symbol: "pencil" }),
+    expect.objectContaining({ label: "Duplicate", symbol: "plus.square.on.square" }),
+    { separator: true },
+    expect.objectContaining({ label: "Delete", symbol: "trash", disabled: true }),
+  ] }));
 });
 
 it("renames a saved playbook without losing canvas data, its open tab or earlier undo history", async () => {

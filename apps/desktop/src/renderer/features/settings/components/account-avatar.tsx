@@ -9,13 +9,17 @@ interface AccountAvatarProps {
   avatarUrl?: string;
   displayName?: string;
   className?: string;
+  forNativeMenu?: boolean;
 }
 
-export function AccountAvatar({ avatarUrl, displayName, className }: AccountAvatarProps) {
+export function AccountAvatar({ avatarUrl, displayName, className, forNativeMenu }: AccountAvatarProps) {
   const [failedSrc, setFailedSrc] = useState<string>();
+  const [failedMenuSrc, setFailedMenuSrc] = useState<string>();
   const localAvatar = accountAvatarFileName(avatarUrl) ? avatarUrl : undefined;
   const signedAvatar = useLocalImageUrl(localAvatar);
-  const src = localAvatar ? signedAvatar : proxiedImageSrc(avatarUrl);
+  // A private image can still be displayed if the anonymous menu request fails.
+  const canCopy = forNativeMenu && (signedAvatar ?? avatarUrl) !== failedMenuSrc;
+  const src = localAvatar ? signedAvatar : proxiedImageSrc(avatarUrl, canCopy ? "avatar" : "proxy");
   const words = displayName?.trim().split(/\s+/) ?? [];
   const initials = words.length > 1
     ? words.slice(0, 2).map((word) => Array.from(word)[0]).join("")
@@ -27,7 +31,9 @@ export function AccountAvatar({ avatarUrl, displayName, className }: AccountAvat
       className,
     )}>
       {src && src !== failedSrc
-        ? <img src={src} alt="" className="size-full object-cover" onError={() => setFailedSrc(src)} />
+        ? <img key={canCopy ? "menu" : "display"} crossOrigin={canCopy ? "anonymous" : undefined} src={src}
+            alt="" className="size-full object-cover"
+            onError={() => canCopy ? setFailedMenuSrc(signedAvatar ?? avatarUrl) : setFailedSrc(src)} />
         : initials.toLocaleUpperCase() || <User className="size-1/2" />}
     </span>
   );

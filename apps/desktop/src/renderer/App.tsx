@@ -21,16 +21,15 @@ import {
   shouldHideRightPanel,
   shouldHideWorkspacePanels,
   getChatPanelLayout,
+  getSidebarLayout,
   CONTENT_LEFT_VAR,
   CONTENT_RIGHT_VAR,
-  hasSidebarPanel,
-  isSettingsRoute,
   isWorkspaceRoute,
   isAtlasRoute,
   isPlaybooksRoute,
   isAssistantsRoute,
   isTasksRoute,
-  NAV_RAIL_WIDTH,
+  EDGE_GUTTER,
 } from "./lib/layout";
 import { useBrowserPanel, BrowserPanelProvider } from "./hooks/use-browser-panel";
 import { McpAppPanelProvider, useMcpAppPanel } from "./hooks/use-mcp-app-panel";
@@ -92,11 +91,8 @@ const OnboardingScreen = lazy(() =>
 );
 
 /** Layout widths live in CSS (`--sidebar-width`, `--panel-width`, `--browser-panel-width`) — see index.css. */
-const SIDEBAR_WIDTH = "var(--sidebar-width)";
 const RIGHT_PANEL_WIDTH = "var(--panel-width)";
 const BROWSER_PANEL_WIDTH = "var(--browser-panel-width)";
-/** Content inset when no panel occupies that edge. */
-const EDGE_GUTTER = "var(--shell-edge-inset)";
 
 function useDropdownAnimationPrewarm() {
   useEffect(() => {
@@ -135,7 +131,6 @@ function StartupReady() {
 function AppContent() {
   useBridgeStatus();
   useDropdownAnimationPrewarm();
-  useLayoutWidthVars();
   useAppearanceFonts();
   useAppTheme();
   useAppshots();
@@ -147,8 +142,6 @@ function AppContent() {
   useWindowRequests();
   useAppSettingsEvents();
   const location = useLocation();
-  const sidebarPanelRoute = hasSidebarPanel(location.pathname);
-  const settingsRoute = isSettingsRoute(location.pathname);
   const workspaceRoute = isWorkspaceRoute(location.pathname);
   const assistantsRoute = isAssistantsRoute(location.pathname);
   const atlasRoute = isAtlasRoute(location.pathname);
@@ -200,7 +193,6 @@ function AppContent() {
     () => !onboardingCompleted && !isWeb && !("startViewTransition" in document),
   );
   const isMobile = useIsMobile();
-  const canToggleSidebar = isMobile || (sidebarPanelRoute && !settingsRoute);
   const browserTabsInHeader = false;
   const splitEnabled = !isMobile && !hideRightPanel && shellVisible && !replicaView;
   const terminalOwnerReady = useAppSelector(({ workspace, backends }) =>
@@ -259,17 +251,16 @@ function AppContent() {
     subagentPanelCollapsed,
   });
 
-  // The content column's live edges — the same values MainContent gets as
-  // margins (plus the shared chat panel inset on the right). Published on `:root`
+  // The content column's live edges include the space reserved for the rail and
+  // the shared chat panel inset on the right. Published on `:root`
   // so viewport-fixed overlays (the Toaster) can center over the content
   // instead of the window. Onboarding renders without the shell,
   // so the edges collapse to zero there.
-  const sidebarVisible = isMobile ? !sidebarCollapsed : sidebarPanelRoute && (settingsRoute || !sidebarCollapsed);
-  const contentLeft = isMobile || (!sidebarVisible && navRailAutoHide)
-    ? EDGE_GUTTER
-    : sidebarVisible
-      ? `calc(${NAV_RAIL_WIDTH} + ${SIDEBAR_WIDTH})`
-      : `calc(${NAV_RAIL_WIDTH} + 0.5rem)`;
+  const { sidebarVisible, canToggleSidebar, contentLeft, surfaceLeft, contentInsetLeft, railOverlaysContent } = getSidebarLayout({
+    pathname: location.pathname, isMobile, sidebarCollapsed, navRailAutoHide,
+    splitActive: split.active,
+  });
+  useLayoutWidthVars(railOverlaysContent);
   const contentRight = isMobile ? EDGE_GUTTER : rightLaneWidth;
   useKeyboardShortcut("app.toggleSidebar", () => {
     dispatch(setSidebarCollapsed(!sidebarCollapsed));
@@ -369,8 +360,8 @@ function AppContent() {
             onClick={() => dispatch(setSidebarCollapsed(!sidebarCollapsed))}
           />
         )}
-        <Sidebar collapsed={sidebarCollapsed} />
-        <SplitWorkspace controller={split} mainTitle={mainTitle} left={contentLeft} right={contentRight}
+        <Sidebar visible={sidebarVisible} />
+        <SplitWorkspace controller={split} mainTitle={mainTitle} left={surfaceLeft} right={contentRight}
           mainPaneIcon={chatProvider && <RunProviderIcons provider={chatProvider}
             previousProviderIds={modeConfig.showTabs ? undefined : selectedRun?.previousProviderIds} />}
           sidebarCollapsed={!sidebarVisible}
@@ -378,6 +369,7 @@ function AppContent() {
           <MainContent
             transparentSurface={workspaceRoute}
             reserveEmptyHeaderSpace={!isTasksRoute(location.pathname)}
+            contentInsetLeft={contentInsetLeft}
             contentInsetRight={contentInsetRight}
             contentOverlay={showSessionPanel && (
               <SessionPanel

@@ -3,24 +3,22 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { configureStore } from "@reduxjs/toolkit";
 import { Provider } from "react-redux";
-import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { McpAppEntrypoint } from "@mains/contracts/mcp-apps";
 
 const mocks = vi.hoisted(() => ({ openGlobal: vi.fn(), closePanel: vi.fn(), homeClick: vi.fn(), settingsClick: vi.fn(),
+  avatarUrl: "",
   supportsPlaybooks: true, playbooks: vi.fn(), showMcpApps: undefined as boolean | undefined,
   entries: [] as McpAppEntrypoint[], providerId: "codex", panelOpen: false, expanded: false }));
 const app: McpAppEntrypoint = {
   id: "magicpath/account-1", name: "MagicPath", server: "codex_apps", tool: "magicpath.open_canvas",
   resourceUri: "ui://magicpath/canvas", entrypoints: ["global"], preferredModelDisplayMode: "fullscreen",
 };
-vi.mock("@/hooks/use-app-theme", () => ({
-  useResolvedAppTheme: () => ({ light: { translucent: false }, dark: { translucent: false } }),
-}));
 vi.mock("@/features/workspace/components/realtime-voice-dock", () => ({ RealtimeVoiceDock: () => <span data-testid="voice-dock" /> }));
 vi.mock("@/providers/keyboard-shortcuts-provider", () => ({ useKeyboardShortcutBinding: () => null }));
 vi.mock("@/lib/redux/api/accountApi", () => ({
-  useGetAccountQuery: () => ({ currentData: { displayName: "Okan Bilal", avatarUrl: "https://avatars.githubusercontent.com/u/1" } }),
+  useGetAccountQuery: () => ({ currentData: { displayName: "Okan Bilal", avatarUrl: mocks.avatarUrl } }),
 }));
 vi.mock("@/lib/redux/api/playbooksApi", () => ({
   usePlaybookSupportQuery: () => ({ currentData: mocks.supportsPlaybooks }),
@@ -35,19 +33,27 @@ vi.mock("@/hooks/use-mcp-app-panel", () => ({
     isOpen: mocks.panelOpen, expanded: mocks.expanded, document: { app } }),
 }));
 vi.mock("./mcp-app-icon", () => ({ McpAppIcon: () => <span data-testid="app-logo" /> }));
+import * as platform from "@/lib/platform";
 import { NavigationRail } from "./navigation-rail";
-import { captureNavigationRailControls } from "./use-navigation-rail-glass";
+import * as railGlass from "./use-navigation-rail-glass";
 import { SidebarProfileMenu } from "./sidebar-profile-menu";
 import McpAppPage from "@/routes/McpApp";
 import { mcpAppPinKey } from "@/lib/mcp-app-extensions";
-import appSettingsReducer, { setMcpAppPinned, setNavRailAutoHide } from "@/lib/redux/slices/appSettingsSlice";
-import { NAV_RAIL_HIDE_DELAY_MS, NAV_RAIL_REVEAL_DELAY_MS } from "@/lib/layout";
+import appSettingsReducer, { setMcpAppPinned, setNavRailAutoHide, setSidebarCollapsed } from "@/lib/redux/slices/appSettingsSlice";
+import { getSidebarLayout, NAV_RAIL_HIDE_DELAY_MS, NAV_RAIL_REVEAL_DELAY_MS } from "@/lib/layout";
+import { useAppSelector } from "@/lib/redux/hooks";
 
 function railStore() { return configureStore({ reducer: { appSettings: appSettingsReducer } }); }
+function TestRail({ pluginsDisabledReason }: { pluginsDisabledReason?: string }) {
+  const { pathname } = useLocation();
+  const { sidebarCollapsed, navRailAutoHide } = useAppSelector(state => state.appSettings);
+  const { sidebarVisible } = getSidebarLayout({ pathname, sidebarCollapsed, navRailAutoHide, isMobile: false, splitActive: false });
+  return <NavigationRail sidebarVisible={sidebarVisible} showTasks showMcpApps={mocks.showMcpApps}
+    pluginsDisabledReason={pluginsDisabledReason} onHomeClick={mocks.homeClick} />;
+}
 function tree(state: ReturnType<typeof railStore>, pluginsDisabledReason?: string) {
   return <Provider store={state}><MemoryRouter initialEntries={["/code/ws-1"]}>
-    <NavigationRail showTasks showMcpApps={mocks.showMcpApps} pluginsDisabledReason={pluginsDisabledReason}
-      onHomeClick={mocks.homeClick} />
+    <TestRail pluginsDisabledReason={pluginsDisabledReason} />
     <SidebarProfileMenu settingsActive={false} onSettingsClick={mocks.settingsClick} />
     <Routes>
       <Route path="/code/:workspaceId" element={<div>Conversation</div>} />
@@ -58,6 +64,7 @@ function tree(state: ReturnType<typeof railStore>, pluginsDisabledReason?: strin
       <Route path="/plugins" element={<div>Plugins page</div>} />
       <Route path="/atlas" element={<div>Atlas page</div>} />
       <Route path="/pulse" element={<div>Pulse page</div>} />
+      <Route path="/bridge" element={<div>Bridge page</div>} />
       <Route path="/tasks" element={<div>Tasks page</div>} />
     </Routes>
   </MemoryRouter></Provider>;
@@ -69,6 +76,7 @@ function renderRail() {
 
 beforeEach(() => {
   vi.clearAllMocks(); mocks.entries = [app]; mocks.providerId = "codex";
+  mocks.avatarUrl = "https://avatars.githubusercontent.com/u/1";
   mocks.panelOpen = false; mocks.expanded = false;
   mocks.showMcpApps = undefined;
   mocks.supportsPlaybooks = true;
@@ -79,7 +87,7 @@ beforeEach(() => {
   vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
 });
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("rail app navigation", () => {
   it("keeps provider selection out of the navigation rail", () => {
@@ -104,7 +112,7 @@ describe("rail app navigation", () => {
       const menu = screen.getByRole("menu", { name: "Profile" });
       expect(menu.style.minWidth).toBe("248px");
       expect(Number.parseFloat(menu.style.left)).toBe(bounds.left);
-      expect(Number.parseFloat(menu.style.top) + Number.parseFloat(menu.style.height)).toBe(bounds.top - 4);
+      expect(Number.parseFloat(menu.style.top) + Number.parseFloat(menu.style.height)).toBe(bounds.top - 8);
       expect(menu.style.transformOrigin).toBe("bottom left");
     } finally {
       height.mockRestore();
@@ -241,8 +249,90 @@ describe("rail app navigation", () => {
   });
 });
 
+describe("native profile menu", () => {
+  function setup() {
+    vi.spyOn(platform, "useCapabilities").mockReturnValue({ ...platform.capabilities, macWindowChrome: true });
+    const showDropdown = vi.fn().mockResolvedValue({ success: true, data: null });
+    vi.stubGlobal("api", { app: { showDropdown } });
+    renderRail();
+    const trigger = screen.getByRole("button", { name: "Profile for Okan Bilal" });
+    async function open() {
+      await act(async () => { fireEvent.click(trigger); });
+      return showDropdown.mock.calls.at(-1)![0].items[0];
+    }
+    return { open, trigger, showDropdown };
+  }
+
+  it("anchors the native menu eight pixels above the profile photo", async () => {
+    const { open, trigger, showDropdown } = setup();
+    const bounds = new DOMRect(17, 610, 24, 24);
+    vi.spyOn(trigger.firstElementChild!, "getBoundingClientRect").mockReturnValue(bounds);
+    await open();
+    expect(showDropdown).toHaveBeenCalledWith(expect.objectContaining({
+      x: bounds.left, y: bounds.top - 8, openUpward: true,
+    }));
+  });
+
+  it("crops the loaded rail photo to a circular Retina icon for the disabled name row", async () => {
+    const { open, trigger } = setup();
+    const image = trigger.querySelector("img")!;
+    expect(image.crossOrigin).toBe("anonymous");
+    Object.defineProperties(image, { complete: { value: true }, naturalWidth: { value: 120 }, naturalHeight: { value: 80 } });
+    const context = { arc: vi.fn(), clip: vi.fn(), drawImage: vi.fn() };
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,photo");
+    expect(await open()).toMatchObject({ label: "Okan Bilal", disabled: true, iconPng: "photo", symbol: "person.crop.circle" });
+    expect(context.arc).toHaveBeenCalledWith(16, 16, 16, 0, 2 * Math.PI);
+    expect(context.clip).toHaveBeenCalledOnce();
+    expect(context.drawImage).toHaveBeenCalledWith(image, 20, 0, 80, 80, 0, 0, 32, 32);
+  });
+
+  it("keeps the default profile symbol without an avatar", async () => {
+    mocks.avatarUrl = "";
+    const { open, trigger } = setup();
+    expect(trigger.textContent).toBe("OB");
+    const row = await open();
+    expect(row).toMatchObject({ label: "Okan Bilal", disabled: true, symbol: "person.crop.circle" });
+    expect(row.iconPng).toBeUndefined();
+  });
+
+  it("opens immediately while loading and preserves the display-only avatar fallback", async () => {
+    const { open, trigger } = setup();
+    const image = trigger.querySelector("img")!;
+    expect((await open()).iconPng).toBeUndefined();
+    fireEvent.error(image);
+    const retry = trigger.querySelector("img")!;
+    expect(retry.crossOrigin).toBeNull();
+    expect((await open()).iconPng).toBeUndefined();
+    fireEvent.error(retry);
+    expect(trigger.textContent).toBe("OB");
+    expect((await open()).symbol).toBe("person.crop.circle");
+  });
+});
+
 describe("optional MCP app shortcuts", () => {
   beforeEach(() => { mocks.showMcpApps = true; });
+
+  it("presents native profile links and distinct open and pin actions", async () => {
+    vi.spyOn(platform, "useCapabilities").mockReturnValue({ ...platform.capabilities, macWindowChrome: true });
+    const openExternal = vi.fn();
+    const showDropdown = vi.fn()
+      .mockResolvedValueOnce({ success: true, data: 2 })
+      .mockImplementationOnce(({ items }) => Promise.resolve({
+        success: true, data: items.find((item: { label?: string }) => item.label === "Changelog").choice,
+      }));
+    vi.stubGlobal("api", { app: { showDropdown }, shell: { openExternal } });
+    const { state } = renderRail();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "App options" })); });
+    expect(showDropdown.mock.calls[0][0].items).toMatchObject([
+      { disabled: true }, { label: "MagicPath", submenu: [{ label: "Open" }, { label: "Pin" }] },
+    ]);
+    expect(state.getState().appSettings.pinnedMcpAppKeysByProvider.codex).toEqual([mcpAppPinKey(app)]);
+    expect(mocks.openGlobal).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Profile for Okan Bilal" })); });
+    expect(openExternal).toHaveBeenCalledExactlyOnceWith("https://mains.dev/changelog");
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
 
   it("also cancels an app opening before returning Home from its loading page", () => {
     renderRail();
@@ -407,6 +497,67 @@ describe("rail auto-hide", () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
+  it("uses the same glass surface when pinned and revealed, releasing native glass while hidden", () => {
+    const glass = vi.spyOn(railGlass, "useNavigationRailGlass");
+    const { state } = renderRail();
+    const pages = within(rail()).getByRole("navigation", { name: "Pages" });
+    const home = within(pages).getByRole("button", { name: "Home" });
+    const pinnedFill = home.className;
+    expect(pages.classList.contains("nav-rail-glass")).toBe(true);
+    expect(glass).toHaveBeenLastCalledWith(expect.objectContaining({ current: pages }), true);
+
+    act(() => state.dispatch(setNavRailAutoHide(true)));
+    expect(glass).toHaveBeenLastCalledWith(expect.anything(), false);
+    revealFromEdge();
+    expect(glass).toHaveBeenLastCalledWith(expect.objectContaining({ current: pages }), true);
+    expect(pages.classList.contains("nav-rail-glass")).toBe(true);
+    expect(home.className).toBe(pinnedFill);
+  });
+
+  it("opens a native Auto Hide checkbox at the end of the rail and toggles only on selection", async () => {
+    vi.spyOn(platform, "useCapabilities").mockReturnValue({ ...platform.capabilities, macWindowChrome: true });
+    const showDropdown = vi.fn()
+      .mockResolvedValueOnce({ success: true, data: null })
+      .mockResolvedValue({ success: true, data: 0 });
+    vi.stubGlobal("api", { app: { showDropdown } });
+    const { state } = renderRail();
+    act(() => state.dispatch(setSidebarCollapsed(true)));
+    const pages = within(rail()).getByRole("navigation", { name: "Pages" });
+    const options = within(pages).getByRole("button", { name: "Rail options" });
+    expect(within(pages).getAllByRole("button").at(-1)).toBe(options);
+    async function open(selected: boolean) {
+      await act(async () => { fireEvent.click(options); });
+      expect(showDropdown.mock.calls.at(-1)![0].items).toMatchObject([
+        { label: "Auto Hide", choice: 0, selected },
+      ]);
+      expect(options.getAttribute("aria-expanded")).toBe("false");
+    }
+
+    await open(false);
+    expect(state.getState().appSettings.navRailAutoHide).toBe(false);
+    await open(false);
+    expect(revealed()).toBe("false");
+    revealFromEdge();
+    await open(true);
+    expect(edge()).toBeNull();
+    expect(state.getState().appSettings).toMatchObject({ navRailAutoHide: false, sidebarCollapsed: true });
+    expect(within(pages).getByRole("button", { name: "Home" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("keeps the rail visible while using the Auto Hide checkbox in the fallback menu", () => {
+    const { state } = renderAutoHidden();
+    revealFromEdge();
+    fireEvent.click(screen.getByRole("button", { name: "Rail options" }));
+    const item = screen.getByRole("menuitemcheckbox", { name: "Auto Hide" });
+    expect(item.getAttribute("aria-checked")).toBe("true");
+    fireEvent.pointerLeave(rail());
+    act(() => vi.advanceTimersByTime(5000));
+    expect(revealed()).toBe("true");
+    fireEvent.click(item);
+    expect(screen.queryByRole("menu", { name: "Rail options" })).toBeNull();
+    expect(state.getState().appSettings.navRailAutoHide).toBe(false);
+  });
+
   it("captures the visible icons inside the rail's tooltip wrappers", async () => {
     renderAutoHidden();
     const nav = within(rail()).getByRole("navigation", { name: "Pages" });
@@ -428,18 +579,37 @@ describe("rail auto-hide", () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
     vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,test");
 
-    expect(await captureNavigationRailControls(viewport, bounds)).toBe("test");
+    expect(await railGlass.captureNavigationRailControls(viewport, bounds)).toBe("test");
     expect(Array.from(artwork.matchAll(/<button[^>]*aria-label="([^"]+)"/g), match => match[1])).toEqual(["Home", "Mates"]);
     expect(artwork.match(/<svg\b/g)).toHaveLength(3);
   });
 
-  it("keeps the rail in its column, with the voice dock, while the setting is off", () => {
-    renderRail();
+  it("hides only the logo when collapsing the sidebar with a pinned rail", () => {
+    const { state } = renderRail();
+    const logo = within(rail()).getByRole("img", { name: "Mains" });
+    act(() => state.dispatch(setSidebarCollapsed(true)));
     expect(edge()).toBeNull();
     expect(rail().getAttribute("data-auto-hide")).toBeNull();
     expect(rail().style.transform).toBe("");
-    expect(within(rail()).getByRole("img", { name: "Mains" })).toBeTruthy();
+    expect(logo.parentElement?.style.opacity).toBe("0");
+    expect(within(rail()).queryByRole("img", { name: "Mains" })).toBeNull();
+    expect(within(rail()).getByRole("button", { name: "Home" })).toBeTruthy();
     expect(screen.getByTestId("voice-dock")).toBeTruthy();
+    act(() => state.dispatch(setSidebarCollapsed(false)));
+    expect(within(rail()).getByRole("img", { name: "Mains" })).toBe(logo);
+    expect(logo.parentElement?.style.opacity).toBe("1");
+  });
+
+  it("hides the logo on standalone pages and restores it alongside the sidebar", () => {
+    renderRail();
+    for (const name of ["Bridge", "Pulse", "Plugins", "Playbooks"]) {
+      const destination = within(rail()).getByRole("button", { name });
+      fireEvent.click(destination);
+      expect(destination.getAttribute("aria-current")).toBe("page");
+      expect(within(rail()).queryByRole("img", { name: "Mains" })).toBeNull();
+    }
+    fireEvent.click(within(rail()).getByRole("button", { name: "Atlas" }));
+    expect(within(rail()).getByRole("img", { name: "Mains" })).toBeTruthy();
   });
 
   it("slides in after the pointer rests on the left edge and away after it leaves", () => {
@@ -526,19 +696,32 @@ describe("rail auto-hide", () => {
     expect(screen.queryByRole("menu", { name: "Profile" })).toBeNull();
   });
 
-  it("slides in for keyboard focus, but not for focus a click leaves behind", () => {
-    renderAutoHidden();
+  it("keeps keyboard focus visible when auto-hide is enabled and when tabbing back into the rail", () => {
+    const { state } = renderRail();
     let keyboard = false;
     const matches = Element.prototype.matches;
     // jsdom never matches :focus-visible; stand in for the browser's heuristic.
     vi.spyOn(Element.prototype, "matches").mockImplementation(function (this: Element, selector: string) {
       return selector === ":focus-visible" ? keyboard && this === document.activeElement : matches.call(this, selector);
     });
+    const options = screen.getByRole("button", { name: "Rail options" });
+    act(() => options.focus());
+    act(() => state.dispatch(setNavRailAutoHide(true)));
+    expect(revealed()).toBe("false");
+    act(() => options.blur());
     act(() => screen.getByRole("button", { name: "Home" }).focus());
     expect(revealed()).toBe("false");
     act(() => (document.activeElement as HTMLElement).blur());
 
     keyboard = true;
+    act(() => state.dispatch(setNavRailAutoHide(false)));
+    act(() => options.focus());
+    act(() => state.dispatch(setNavRailAutoHide(true)));
+    expect(revealed()).toBe("true");
+    act(() => options.blur());
+    act(() => vi.advanceTimersByTime(NAV_RAIL_HIDE_DELAY_MS));
+    expect(revealed()).toBe("false");
+
     act(() => screen.getByRole("button", { name: "Home" }).focus());
     expect(revealed()).toBe("true");
     act(() => screen.getByRole("button", { name: "Plugins" }).focus());

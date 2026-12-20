@@ -6,6 +6,7 @@ import { Provider } from "react-redux";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AtlasGeneratedFile, AtlasLibraryEntry, AtlasLibraryOptions, AtlasLibraryPage, AtlasListItem } from "@mains/contracts/atlas";
+import * as nativeImages from "@/lib/native-control-image";
 import type { FileHandlerApp } from "@/lib/redux/api/shellApi";
 import atlasReducer, { updateAtlasPageChat } from "@/lib/redux/slices/atlasSlice";
 import { useAppSelector } from "@/lib/redux/hooks";
@@ -28,7 +29,7 @@ const mocks = vi.hoisted(() => ({
   previewImages: {} as Record<string, string>,
   fetching: false,
   pendingPage: undefined as number | undefined,
-  fetchApps: vi.fn(), openWith: vi.fn(), openWithApp: true, appsLoading: false,
+  fetchApps: vi.fn(), openWith: vi.fn(), openWithApp: true, appsLoading: false, macWindowChrome: false,
   appsByPath: {} as Record<string, FileHandlerApp[]>,
   bridgeStatus: undefined as { backends: Array<{ backendId: string; label: string; online: boolean | null; lastSeen: string | null; platform: string | null }> } | undefined,
   resolveAttachmentPath: vi.fn(), resolveFilePath: vi.fn(), resolveAtlasFile: vi.fn(),
@@ -44,7 +45,9 @@ vi.mock("@/lib/redux/api", () => ({
     }];
   },
 }));
-vi.mock("@/lib/platform", () => ({ useCapabilities: () => ({ openWithApp: mocks.openWithApp }) }));
+vi.mock("@/lib/platform", () => ({
+  useCapabilities: () => ({ openWithApp: mocks.openWithApp, macWindowChrome: mocks.macWindowChrome }),
+}));
 vi.mock("@/lib/redux/api/atlasApi", () => ({
   useAtlasLibraryQuery: (options: AtlasLibraryOptions) => {
     mocks.list(options);
@@ -135,6 +138,7 @@ function setup(initialEntry = "/atlas?project=project") {
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   vi.stubGlobal("ResizeObserver", class {
     observe() {}
     unobserve() {}
@@ -150,6 +154,7 @@ beforeEach(() => {
   mocks.pendingPage = undefined;
   mocks.transport = "backend-a";
   mocks.openWithApp = true;
+  mocks.macWindowChrome = false;
   mocks.appsLoading = false;
   mocks.appsByPath = {};
   mocks.bridgeStatus = undefined;
@@ -170,6 +175,24 @@ describe("Atlas settings navigation", () => {
 });
 
 describe("Atlas bookmark tags", () => {
+  it("selects a tag from the native filter submenu and resets pagination", async () => {
+    mocks.macWindowChrome = true;
+    const showDropdown = vi.fn().mockResolvedValue({ success: true, data: 1 });
+    vi.stubGlobal("api", { app: { showDropdown } });
+    mocks.queryResult = (options) => libraryPage([], options.page);
+    setup("/atlas?page=2");
+    fireEvent.click(screen.getByRole("button", { name: "Filter Atlas" }));
+    await waitFor(() => expect(screen.getByTestId("url").textContent).toBe("/atlas?tag=react"));
+    expect(showDropdown.mock.calls[0][0].items).toMatchObject([
+      { label: "Tag", submenu: [
+        { label: "All tags", selected: true }, { label: "React (1)", selected: false }, { label: "TypeScript (1)" },
+      ] },
+      { label: "Project", submenu: [{ label: "All projects", selected: true }] },
+      { label: "Manage tags" },
+      { label: "Refresh" },
+    ]);
+  });
+
   it.each(["grid", "list"])("filters from tags in the %s layout without opening the bookmark", (layout) => {
     mocks.items = [{ id: "bookmark", accountId: "account", kind: "bookmark", title: "Normal Tools",
       url: "https://normaltools.com", metadata: null, collectionId: null, sourceRunId: null, sourceKey: null,
@@ -446,6 +469,31 @@ describe("Atlas Open with actions", () => {
     expect(screen.getByText("Loading applications…")).toBeTruthy();
   });
 
+  it("waits for the selected file's apps and includes their icons in the native menu", async () => {
+    mocks.generated = [generated];
+    mocks.macWindowChrome = true;
+    mocks.appsLoading = true;
+    const icon = vi.spyOn(nativeImages, "nativeAppIconPng").mockResolvedValue("viewer-png");
+    const showDropdown = vi.fn().mockResolvedValue({ success: true, data: 4 });
+    vi.stubGlobal("api", { shell: { openFileWithBundle: mocks.openWith }, app: { showDropdown } });
+    const { rerender } = setup("/atlas");
+    const trigger = screen.getByRole("button", { name: "Actions for generated.png" });
+    await act(async () => { fireEvent.click(trigger); });
+    expect(showDropdown).not.toHaveBeenCalled();
+    fireEvent.pointerDown(trigger);
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(trigger);
+    mocks.appsByPath[generated.path] = [app];
+    mocks.appsLoading = false;
+    rerender();
+    await waitFor(() => expect(mocks.openWith).toHaveBeenCalledWith(generated.path, app.bundleId));
+    expect(showDropdown.mock.calls[0][0].items).toContainEqual(expect.objectContaining({
+      label: "Open with Viewer", symbol: "app", iconPng: "viewer-png", choice: 4,
+    }));
+    expect(icon).toHaveBeenCalledWith(app.icon);
+  });
+
   it("keeps native app discovery out of unsupported platforms", () => {
     mocks.generated = [generated];
     mocks.openWithApp = false;
@@ -681,9 +729,25 @@ describe("Atlas Page grid previews", () => {
     expect(preview.textContent).toContain("Diagram");
   });
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("Atlas page starters", () => {
+  it("offers Atlas creation and all templates in the native New menu", async () => {
+    mocks.macWindowChrome = true;
+    const showDropdown = vi.fn().mockResolvedValue({ success: true, data: 3 });
+    vi.stubGlobal("api", { app: { showDropdown } });
+    setup();
+    const trigger = screen.getByRole("button", { name: "New Atlas item" });
+    vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(new DOMRect(700, 40, 80, 32));
+    fireEvent.click(trigger);
+    await screen.findByTestId("page-draft");
+    expect(showDropdown.mock.calls[0][0]).toMatchObject({ x: 780, y: 78, items: [
+      { label: "New bookmark" }, { label: "New image" }, { label: "Blank page" }, { label: "Project brief" },
+      { label: "Research notes" }, { label: "Decision log" }, { label: "Launch checklist" }, { label: "Brainstorm" },
+    ] });
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ title: "Project brief", collectionId: "project" }));
+  });
+
   it("offers templates and blank pages independently of the active provider", async () => {
     mocks.providerId = "cursor";
     const { store } = setup();

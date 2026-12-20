@@ -8,8 +8,6 @@ import { ATLAS_LIBRARY_PAGE_SIZE } from "@mains/contracts/atlas";
 import { PageShell } from "@/components/layout/page-shell";
 import {
   Button,
-  DropdownMenuItem,
-  DropdownMenuSub,
   HorizontalFadeScroller,
   Input,
   LibraryLayoutToggle,
@@ -17,6 +15,7 @@ import {
   SegmentedTabs,
   Text,
   toast,
+  type DropdownAction,
 } from "@/components/ui";
 import {
   Bridge,
@@ -51,6 +50,7 @@ import {
 import { useDocumentViewer } from "@/hooks/use-document-viewer";
 import { useLocalImageUrl } from "@/hooks/use-local-image-url";
 import { classifyDocType } from "@/lib/document-viewer";
+import { nativeAppIconPng } from "@/lib/native-control-image";
 import { appApi, getTransport } from "@/lib/transport";
 import { useCapabilities } from "@/lib/platform";
 import { useJumpToRun } from "@/features/workspace/hooks/use-jump-to-run";
@@ -80,11 +80,11 @@ import { AtlasTagEditor } from "./atlas-tag-editor";
 import { AtlasOrganization } from "./atlas-organization";
 
 const templateIcons = [
-  { Icon: Document, color: "text-blue-600 dark:text-blue-400" },
-  { Icon: Dna, color: "text-emerald-600 dark:text-emerald-400" },
-  { Icon: Plan, color: "text-violet-600 dark:text-violet-400" },
-  { Icon: Rocket, color: "text-orange-600 dark:text-orange-400" },
-  { Icon: Lightbulb, color: "text-red-600 dark:text-red-400" },
+  { Icon: Document, color: "text-blue-600 dark:text-blue-400", symbol: "doc.on.doc" },
+  { Icon: Dna, color: "text-emerald-600 dark:text-emerald-400", symbol: "text.magnifyingglass" },
+  { Icon: Plan, color: "text-violet-600 dark:text-violet-400", symbol: "list.bullet.rectangle" },
+  { Icon: Rocket, color: "text-orange-600 dark:text-orange-400", symbol: "paperplane" },
+  { Icon: Lightbulb, color: "text-red-600 dark:text-red-400", symbol: "lightbulb" },
 ];
 const templateCardClass =
   "glass-surface flex min-h-24 min-w-48 flex-1 flex-col items-start justify-center gap-3 rounded-3xl px-4 py-2 text-left focus-visible:ring-2 focus-visible:ring-accent/40";
@@ -322,129 +322,74 @@ export function AtlasLibrary({ accountId }: { accountId: string }) {
       toast.error(atlasError(error));
     }
   };
-  const itemMenu = (entry: Entry, image = false) => (
-    <AtlasMenu
+  const itemMenu = (entry: Entry, image = false) => {
+    const { saved, generated, path } = entry;
+    const appPath = openWithApp && (saved || !generated?.replica) ? path : null;
+    const loadingApps = !!appPath && (appsPath !== appPath || appsLoading);
+    const actions = () => {
+      const items: DropdownAction[] = [
+        { label: "Open", symbol: "doc.text", icon: <Page className="size-4" />, onSelect: () => show(entry) },
+      ];
+      if (saved && !saved.trashedAt) items.push({
+        label: saved.tags?.length ? "Edit tags" : "Add tags", symbol: "bookmark",
+        icon: <Bookmark className="size-4" />, onSelect: () => setTagEditor(saved),
+      });
+      if (entry.kind === "bookmark" && saved) items.push(
+        { label: "Edit bookmark", symbol: "pencil", icon: <Document className="size-4" />,
+          onSelect: () => setBookmarkEditor(saved) },
+        { label: "Copy link", symbol: "link", icon: <External className="size-4" />,
+          onSelect: () => void navigator.clipboard.writeText(saved.url ?? "").catch((error) => toast.error(atlasError(error))) },
+        { label: "Refresh details and tags", symbol: "arrow.clockwise", icon: <Refresh className="size-4" />,
+          onSelect: () => void enrichBookmark({ accountId, id: saved.id }).unwrap().catch((error) => toast.error(atlasError(error))) },
+      );
+      if (generated && !saved && !generated.replica && path) items.push({
+        label: "Save to Atlas", symbol: "globe", icon: <Globe className="size-4" />,
+        disabled: saving, onSelect: () => void save(generated.runId, path),
+      });
+      if (path || generated?.replica) items.push({
+        label: "Save a copy", symbol: "square.and.arrow.down", icon: <Download className="size-4" />,
+        onSelect: () => void saveCopy(entry),
+      });
+      if (generated?.runId || saved?.sourceRunId) items.push({
+        label: "Open chat", symbol: "bubble.left", icon: <Chat className="size-4" />,
+        onSelect: () => void source(entry),
+      });
+      if (loadingApps) items.push({ label: "Loading applications…", disabled: true });
+      else if (appPath) {
+        for (const app of handlerApps) {
+          const src = app.icon;
+          items.push({
+            label: `Open with ${app.name}`, symbol: "app",
+            nativeIcon: src ? () => nativeAppIconPng(src) : undefined,
+            icon: src ? <img src={src} alt="" draggable={false} className="size-4 shrink-0 rounded-sm" />
+              : <External className="size-4 shrink-0 opacity-70" />,
+            onSelect: () => void openWith(appPath, app.bundleId),
+          });
+        }
+      }
+      if (saved) items.push({
+        label: saved.isFavorite ? "Remove from favorites" : "Add to favorites",
+        symbol: saved.isFavorite ? "star.fill" : "star", icon: <Star filled={saved.isFavorite} className="size-4" />,
+        disabled: updating.isLoading, onSelect: () => void change(saved, { isFavorite: !saved.isFavorite }),
+      });
+      if (saved || generated) items.push({
+        label: "Remove from Atlas", symbol: "trash", icon: <Trash className="size-4" />,
+        disabled: updating.isLoading || changingSourceTrash.isLoading,
+        danger: true, onSelect: () => void removeFromLibrary(entry),
+      });
+      return items;
+    };
+    return <AtlasMenu
       label={`Actions for ${entry.title}`}
       className={`size-7 rounded-full ${image ? "bg-primary-950/75 text-primary-100 hover:bg-primary-950" : "text-primary-500 hover:bg-primary-200/60 dark:hover:bg-primary-800"}`}
       trigger={<Ellipsis className="size-4" />}
-      menuClassName={entry.path ? "w-72" : undefined}
-      scrollable={!!entry.path}
-      onOpen={() => {
-        if (entry.path && openWithApp) void fetchApps(entry.path, true);
-      }}
-    >
-      {(close) => (
-        <>
-          <DropdownMenuItem
-            onClick={() => {
-              close();
-              show(entry);
-            }}
-          >
-            <Page className="size-4" />
-            Open
-          </DropdownMenuItem>
-          {entry.saved && !entry.saved.trashedAt && (
-            <DropdownMenuItem onClick={() => { close(); setTagEditor(entry.saved!); }}>
-              <Bookmark className="size-4" />{entry.saved.tags?.length ? "Edit tags" : "Add tags"}
-            </DropdownMenuItem>
-          )}
-          {/* Another device's file is saved to Atlas from that device. */}
-          {entry.kind === "bookmark" && entry.saved && <>
-            <DropdownMenuItem onClick={() => { close(); setBookmarkEditor(entry.saved!); }}><Document className="size-4" />Edit bookmark</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => { close(); void navigator.clipboard.writeText(entry.saved!.url ?? "").catch((error) => toast.error(atlasError(error))); }}><External className="size-4" />Copy link</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => { close(); void enrichBookmark({ accountId, id: entry.saved!.id }).unwrap().catch((error) => toast.error(atlasError(error))); }}><Refresh className="size-4" />Refresh details and tags</DropdownMenuItem>
-          </>}
-          {entry.generated && !entry.saved && !entry.generated.replica && (
-            <DropdownMenuItem
-              disabled={saving}
-              onClick={() => {
-                close();
-                void save(entry.generated!.runId, entry.path!);
-              }}
-            >
-              <Globe className="size-4" />
-              Save to Atlas
-            </DropdownMenuItem>
-          )}
-          {(entry.path || entry.generated?.replica) && (
-            <DropdownMenuItem
-              onClick={() => {
-                close();
-                void saveCopy(entry);
-              }}
-            >
-              <Download className="size-4" />
-              Save a copy
-            </DropdownMenuItem>
-          )}
-          {(entry.generated?.runId || entry.saved?.sourceRunId) && (
-            <DropdownMenuItem
-              onClick={() => {
-                close();
-                void source(entry);
-              }}
-            >
-              <Chat className="size-4" />
-              Open chat
-            </DropdownMenuItem>
-          )}
-          {entry.path && openWithApp && appsPath === entry.path && (
-            appsLoading ? (
-              <Text as="div" size="xs" tone="subtle" className="px-3 py-2">
-                Loading applications…
-              </Text>
-            ) : handlerApps.map((app) => (
-              <DropdownMenuItem
-                key={app.bundleId}
-                onClick={() => {
-                  close();
-                  void openWith(entry.path!, app.bundleId);
-                }}
-              >
-                {app.icon ? (
-                  <img src={app.icon} alt="" draggable={false} className="size-4 shrink-0 rounded-sm" />
-                ) : (
-                  <External className="size-4 shrink-0 opacity-70" />
-                )}
-                <span className="min-w-0 flex-1 truncate text-left" title={`Open with ${app.name}`}>
-                  Open with {app.name}
-                </span>
-              </DropdownMenuItem>
-            ))
-          )}
-          {entry.saved && (
-            <>
-              <DropdownMenuItem
-                disabled={updating.isLoading}
-                onClick={() => {
-                  close();
-                  void change(entry.saved!, {
-                    isFavorite: !entry.saved!.isFavorite,
-                  });
-                }}
-              >
-                <Star filled={entry.saved.isFavorite} className="size-4" />
-                {entry.saved.isFavorite
-                  ? "Remove from favorites"
-                  : "Add to favorites"}
-              </DropdownMenuItem>
-            </>
-          )}
-          {(entry.saved || entry.generated) && (
-            <DropdownMenuItem
-              variant="danger"
-              disabled={updating.isLoading || changingSourceTrash.isLoading}
-              onClick={() => { close(); void removeFromLibrary(entry); }}
-            >
-              <Trash className="size-4" />
-              Remove from Atlas
-            </DropdownMenuItem>
-          )}
-        </>
-      )}
-    </AtlasMenu>
-  );
+      menuClassName={path ? "w-72" : undefined}
+      scrollable={!!path}
+      loading={loadingApps}
+      onOpen={appPath ? () => { void fetchApps(appPath, true); } : undefined}
+      actions={actions}
+    />;
+  };
   const imageCard = (entry: Entry) => (
     <article key={entry.key} className="group relative mb-4 min-w-0 break-inside-avoid overflow-hidden rounded-xl glass-surface">
       <div className="relative">
@@ -479,6 +424,8 @@ export function AtlasLibrary({ accountId }: { accountId: string }) {
       : []),
   ];
   const project = collections.find((item) => item.id === collectionId);
+  const tagId = params.get("tag");
+  const activeTag = tags.find((tag) => tag.id === tagId);
   const title = type === "all" && project
     ? project.name
     : ATLAS_TYPES.find((item) => item.value === type)!.label;
@@ -556,41 +503,22 @@ export function AtlasLibrary({ accountId }: { accountId: string }) {
                     <ArrowUp className="size-3 rotate-180" />
                   </>
                 }
-              >
-                {(close) => (
-                  <>
-                    <DropdownMenuItem onClick={() => { close(); openAtlasBookmark({ accountId, collectionId: collectionId || undefined }); }}><Bookmark className="size-4" />New bookmark</DropdownMenuItem>
-                    {type === "all" && <DropdownMenuItem
-                      onClick={() => { close(); navigate(atlasImageCreatorHref(collectionId)); }}>
-                      <Picture className="size-4" />New image
-                    </DropdownMenuItem>}
-                    <DropdownMenuItem
-                      onClick={() => {
-                        close();
-                        void newPage();
-                      }}
-                    >
-                      <Page className="size-4" />
-                      Blank page
-                    </DropdownMenuItem>
-                    {ATLAS_TEMPLATES.map((template, index) => {
-                      const { Icon, color } = templateIcons[index];
-                      return (
-                        <DropdownMenuItem
-                          key={template.title}
-                          onClick={() => {
-                            close();
-                            void newPage(template);
-                          }}
-                        >
-                          <Icon className={`size-4 ${color}`} />
-                          {template.title}
-                        </DropdownMenuItem>
-                      );
-                    })}
-                  </>
-                )}
-              </AtlasMenu>
+                actions={() => [
+                  { label: "New bookmark", symbol: "bookmark", icon: <Bookmark className="size-4" />,
+                    onSelect: () => openAtlasBookmark({ accountId, collectionId: collectionId || undefined }) },
+                  ...(type === "all" ? [{
+                    label: "New image", symbol: "photo", icon: <Picture className="size-4" />,
+                    onSelect: () => navigate(atlasImageCreatorHref(collectionId)),
+                  }] : []),
+                  { label: "Blank page", symbol: "doc.text", icon: <Page className="size-4" />,
+                    onSelect: () => void newPage() },
+                  ...ATLAS_TEMPLATES.map((template, index) => {
+                    const { Icon, color, symbol } = templateIcons[index];
+                    return { label: template.title, symbol, icon: <Icon className={`size-4 ${color}`} />,
+                      onSelect: () => void newPage(template) };
+                  }),
+                ]}
+              />
             )}
           </div>
         </div>
@@ -610,58 +538,32 @@ export function AtlasLibrary({ accountId }: { accountId: string }) {
           <AtlasMenu
             label="Filter Atlas"
             variant="filter"
-            className={(open) => `ml-auto ${open || project || params.get("tag") ? "button-neutral border-0 text-primary-900 dark:text-primary-100" : ""}`}
+            className={(open) => `ml-auto ${open || project || tagId ? "button-neutral border-0 text-primary-900 dark:text-primary-100" : ""}`}
             trigger={<SidebarFilter aria-hidden className="size-3.5" />}
-          >
-            {(close) => (
-              <>
-                <DropdownMenuSub label={<>Tag{params.get("tag") ? ` · ${tags.find((tag) => tag.id === params.get("tag"))?.name ?? "Selected"}` : ""}</>}>
-                  <DropdownMenuItem selected={!params.get("tag")} onClick={() => { close(); setFilter("tag", ""); }}>All tags</DropdownMenuItem>
-                  {tags.map((tag) => <DropdownMenuItem key={tag.id} selected={params.get("tag") === tag.id} onClick={() => { close(); setFilter("tag", tag.id); }}>{tag.name} <span className="ml-auto text-xs text-primary-500">{tag.count}</span></DropdownMenuItem>)}
-                </DropdownMenuSub>
-                <DropdownMenuSub
-                  label={<>Project{project ? ` · ${project.name}` : ""}</>}
-                >
-                  <DropdownMenuItem
-                    selected={!collectionId}
-                    onClick={() => {
-                      close();
-                      setFilter("project", "");
-                    }}
-                  >
-                    All projects
-                  </DropdownMenuItem>
-                  {collections.map((item) => (
-                    <DropdownMenuItem
-                      key={item.id}
-                      selected={collectionId === item.id}
-                      onClick={() => {
-                        close();
-                        setFilter("project", item.id);
-                      }}
-                    >
-                      {item.name}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuSub>
-                <DropdownMenuItem onClick={() => { close(); setManagingTags(true); }}><Bookmark className="size-4" />Manage tags</DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => {
-                    close();
-                    void library.refetch();
-                  }}
-                >
-                  <Refresh className="size-4" />
-                  Refresh
-                </DropdownMenuItem>
-              </>
-            )}
-          </AtlasMenu>
+            actions={() => [
+              { label: tagId ? `Tag · ${activeTag?.name ?? "Selected"}` : "Tag", symbol: "tag", submenu: [
+                { label: "All tags", selected: !tagId, onSelect: () => setFilter("tag", "") },
+                ...tags.map((tag) => ({
+                  label: `${tag.name} (${tag.count})`, selected: tag.id === tagId,
+                  onSelect: () => setFilter("tag", tag.id),
+                })),
+              ] },
+              { label: project ? `Project · ${project.name}` : "Project", symbol: "folder", submenu: [
+                { label: "All projects", selected: !collectionId, onSelect: () => setFilter("project", "") },
+                ...collections.map((item) => ({
+                  label: item.name, selected: item.id === collectionId,
+                  onSelect: () => setFilter("project", item.id),
+                })),
+              ] },
+              { label: "Manage tags", symbol: "bookmark", icon: <Bookmark className="size-4" />, onSelect: () => setManagingTags(true) },
+              { label: "Refresh", symbol: "arrow.clockwise", icon: <Refresh className="size-4" />, onSelect: () => void library.refetch() },
+            ]}
+          />
         </div>
       </div>
-      {params.get("tag") && <div className="shrink-0 px-6 pt-4 md:px-12 xl:px-16">
+      {tagId && <div className="shrink-0 px-6 pt-4 md:px-12 xl:px-16">
         <Button aria-label="Clear tag filter" className="inline-flex max-w-full items-center gap-2 rounded-full button-neutral px-3 py-1 text-xs text-primary-600 focus-visible:ring-2 focus-visible:ring-accent/40 dark:text-primary-300" onClick={() => setFilter("tag", "")}>
-          <span className="min-w-0 truncate">Tag: {tags.find((tag) => tag.id === params.get("tag"))?.name ?? "Selected"}</span>
+          <span className="min-w-0 truncate">Tag: {activeTag?.name ?? "Selected"}</span>
           <Close aria-hidden="true" className="size-3 shrink-0" />
         </Button>
       </div>}

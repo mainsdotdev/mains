@@ -388,7 +388,7 @@ describe("Atlas image creator", () => {
     expect(screen.getByTestId("url").textContent).toBe("/atlas/images/runs/image-run?project=project");
   });
 
-  it("keeps the Cursor transcript readable and starts the next image in the same project with Codex", async () => {
+  it("keeps the Cursor transcript readable without an inline provider label", () => {
     mocks.spaces.push({ id: "cursor-code", accountId: "account", name: "Cursor", providerId: "cursor", mode: "developer" });
     mocks.runProvider = "cursor";
     setup("/atlas/images/runs/image-run?project=project");
@@ -396,10 +396,7 @@ describe("Atlas image creator", () => {
     expect(screen.getByText("This image conversation is read-only.")).toBeTruthy();
     expect(screen.queryByRole("textbox", { name: "Image prompt" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Create image" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "New image" }));
-    await screen.findByRole("textbox", { name: "Image prompt" });
-    expect(screen.getByTestId("url").textContent).toBe("/atlas/images/new?project=project");
-    expect(mocks.provider).toHaveBeenLastCalledWith("codex");
+    expect(screen.queryByText("Cursor")).toBeNull();
     expect(mocks.continue).not.toHaveBeenCalled();
   });
 

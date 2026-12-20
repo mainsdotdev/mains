@@ -13,6 +13,7 @@ import {
 const linkHarness = vi.hoisted(() => ({
   openLink: vi.fn(),
   openFile: vi.fn(),
+  useOpenFileInEditor: vi.fn(),
   openHtmlFile: vi.fn(),
   signImage: vi.fn(),
 }));
@@ -26,7 +27,10 @@ const mermaid = vi.hoisted(() => ({
 vi.mock("mermaid", () => ({ default: mermaid }));
 
 vi.mock("@/features/workspace/hooks/use-open-file-in-editor", () => ({
-  useOpenFileInEditor: () => linkHarness.openFile,
+  useOpenFileInEditor: (options: unknown) => {
+    linkHarness.useOpenFileInEditor(options);
+    return linkHarness.openFile;
+  },
 }));
 vi.mock("@/hooks/use-open-link", () => ({
   useOpenLink: () => linkHarness.openLink,
@@ -282,6 +286,15 @@ describe("Markdown file line links", () => {
     expect(linkHarness.openFile).toHaveBeenCalledExactlyOnceWith("/repo/index.html", 12);
     expect(linkHarness.openHtmlFile).not.toHaveBeenCalled();
   });
+});
+
+it("routes a ZIP link in an assistant reply through archive download", () => {
+  renderMarkdown("[Tüm varyantları indir](output/Mains%20Logolar.zip)");
+
+  fireEvent.click(screen.getByRole("button", { name: "Tüm varyantları indir" }));
+
+  expect(linkHarness.useOpenFileInEditor).toHaveBeenCalledWith({ downloadArchives: true });
+  expect(linkHarness.openFile).toHaveBeenCalledExactlyOnceWith("output/Mains Logolar.zip");
 });
 
 describe("Windows markdown links", () => {

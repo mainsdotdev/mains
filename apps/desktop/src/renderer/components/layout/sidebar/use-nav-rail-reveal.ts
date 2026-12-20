@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FocusEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent } from "react";
 import { NAV_RAIL_HIDE_DELAY_MS, NAV_RAIL_REVEAL_DELAY_MS } from "@/lib/layout";
 
 /** Keyboard focus reveals the rail; a mouse click leaving focus on a button does not hold it. */
@@ -21,12 +21,6 @@ function hasVisibleFocus(element: Element): boolean {
 export function useNavRailReveal(enabled: boolean) {
   const railRef = useRef<HTMLElement>(null);
   const [revealed, setRevealed] = useState(false);
-  const [wasEnabled, setWasEnabled] = useState(enabled);
-  if (wasEnabled !== enabled) {
-    // Turning the setting off and on again starts hidden.
-    setWasEnabled(enabled);
-    setRevealed(false);
-  }
   const state = useRef({ edge: false, rail: false, focus: false, timer: 0 });
 
   const controller = useMemo(() => {
@@ -101,9 +95,12 @@ export function useNavRailReveal(enabled: boolean) {
     return () => observer.disconnect();
   }, [enabled, revealed, controller]);
 
-  useEffect(() => {
-    // The edge and rail handlers detach while disabled, so forget what they saw.
-    Object.assign(state.current, { edge: false, rail: false, focus: false });
+  useLayoutEffect(() => {
+    // The native menu can enable auto-hide without moving focus off its trigger.
+    const active = document.activeElement;
+    const focus = enabled && !!active && !!railRef.current?.contains(active) && hasVisibleFocus(active);
+    Object.assign(state.current, { edge: false, rail: false, focus });
+    setRevealed(focus);
     return controller.clearTimer;
   }, [enabled, controller]);
 

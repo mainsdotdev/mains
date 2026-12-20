@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { IssueWithEntity } from "@/lib/redux/api";
 
-const mocks = vi.hoisted(() => ({ issues: [] as unknown[], isError: false, refetch: vi.fn() }));
+const mocks = vi.hoisted(() => ({ issues: [] as unknown[], isError: false, refetch: vi.fn(), macWindowChrome: false }));
 
 vi.mock("@/lib/redux/api", () => ({
   useGetIssuesInboxQuery: () => ({
@@ -19,7 +19,10 @@ vi.mock("@/lib/redux/api", () => ({
     ],
   }),
 }));
-vi.mock("@/lib/platform", () => ({ useIsMobile: () => false }));
+vi.mock("@/lib/platform", () => ({
+  useIsMobile: () => false,
+  useCapabilities: () => ({ macWindowChrome: mocks.macWindowChrome }),
+}));
 
 import { IssuesPanel } from "./issues-panel";
 
@@ -53,11 +56,13 @@ function issue(
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 beforeEach(() => {
   mocks.isError = false;
+  mocks.macWindowChrome = false;
   mocks.refetch.mockClear();
   // The view tabs measure their sliding highlight.
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -114,6 +119,30 @@ describe("IssuesPanel query states", () => {
 });
 
 describe("IssuesPanel filters", () => {
+  it("opens directly to native filter groups and applies selections from their submenus", async () => {
+    mocks.macWindowChrome = true;
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    const showDropdown = vi.fn()
+      .mockResolvedValueOnce({ success: true, data: 2 })
+      .mockResolvedValueOnce({ success: true, data: 7 });
+    vi.stubGlobal("api", { app: { showDropdown } });
+    renderPanel();
+    const trigger = screen.getByRole("button", { name: "Filter issues" });
+    fireEvent.click(trigger);
+    await waitFor(() => expect(titles()).toEqual(["Issue l1", "Issue l2"]));
+    expect(showDropdown.mock.calls[0][0].items).toEqual([
+      expect.objectContaining({ label: "Status", submenu: expect.arrayContaining([
+        expect.objectContaining({ label: "In progress (2)", selected: false, choice: 2 }),
+      ]) }),
+      expect.objectContaining({ label: "Priority" }),
+      expect.objectContaining({ label: "Labels" }),
+    ]);
+
+    fireEvent.click(trigger);
+    await waitFor(() => expect(titles()).toEqual(["Issue l2"]));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("counts within the sidebar scope, not across every connection", () => {
     renderPanel("asana");
     openMenu();
@@ -146,15 +175,10 @@ describe("IssuesPanel filters", () => {
     expect(within(status).getByRole("menuitemcheckbox", { name: /Todo/ }).textContent).not.toContain("issue");
   });
 
-  it("searches every group's values from the menu's search field", () => {
+  it("offers filter values in the fallback submenus without an inline search field", () => {
     renderPanel();
-    openMenu();
-    const search = screen.getByRole("textbox", { name: "Find a filter" });
-    fireEvent.change(search, { target: { value: "feat" } });
-
-    const result = screen.getByRole("menuitemcheckbox", { name: /Feature/ });
-    expect(result.textContent).toContain("Labels");
-    fireEvent.keyDown(search, { key: "Enter" });
+    expect(within(openMenu()).queryByRole("textbox")).toBeNull();
+    fireEvent.click(within(openGroup("Labels")).getByRole("menuitemcheckbox", { name: /Feature/ }));
     expect(titles()).toEqual(["Issue l2"]);
   });
 

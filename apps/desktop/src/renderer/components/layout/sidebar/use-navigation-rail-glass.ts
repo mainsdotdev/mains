@@ -34,12 +34,12 @@ export async function captureNavigationRailControls(viewport: HTMLElement, bound
   return nativeControlPng(frame, bounds.width, bounds.height);
 }
 
-export function useNavigationRailGlass(ref: RefObject<HTMLElement | null>, revealed: boolean) {
+export function useNavigationRailGlass(ref: RefObject<HTMLElement | null>, visible: boolean) {
   useEffect(() => {
     const present = isMacDesktop && window.api?.app?.setNavigationRailGlass;
     const nav = ref.current;
     const viewport = nav?.firstElementChild;
-    if (!revealed || !present || !nav || !(viewport instanceof HTMLElement)) return;
+    if (!visible || !present || !nav || !(viewport instanceof HTMLElement)) return;
     let disposed = false;
     let measuring = false;
     let dirty = false;
@@ -97,6 +97,8 @@ export function useNavigationRailGlass(ref: RefObject<HTMLElement | null>, revea
     const changes = new MutationObserver(schedule);
     changes.observe(viewport, { subtree: true, childList: true, characterData: true, attributes: true });
     changes.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    // A dialog portaled over a pinned rail must cover the native panel too.
+    changes.observe(document.body, { childList: true });
     const events = new AbortController();
     const options = { capture: true, signal: events.signal };
     for (const event of ["scroll", "pointerover", "pointerout", "load"]) nav.addEventListener(event, schedule, options);
@@ -119,5 +121,5 @@ export function useNavigationRailGlass(ref: RefObject<HTMLElement | null>, revea
       changes.disconnect();
       hide();
     };
-  }, [ref, revealed]);
+  }, [ref, visible]);
 }

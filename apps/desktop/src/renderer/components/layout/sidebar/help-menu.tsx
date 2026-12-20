@@ -1,5 +1,5 @@
 import { BookOpen, Feed, External, Bug } from "@/components/ui/icons";
-import { DropdownMenu, DropdownMenuItem } from "@/components/ui";
+import { ActionDropdown, DropdownMenuItem } from "@/components/ui";
 
 interface HelpMenuProps {
   isOpen: boolean;
@@ -13,42 +13,26 @@ export default function HelpMenu({ isOpen, position, onClose }: HelpMenuProps) {
     y: Math.max(8, position.y - 115),
   };
 
-  return (
-    <DropdownMenu
-      origin="bottom-left"
-      isOpen={isOpen}
-      aria-label="Help"
-      position={adjustedPosition}
-      onClose={onClose}
-      minWidth={180}
-    >
+  return isOpen ? (
+    <ActionDropdown label="Help" origin="bottom-left" position={adjustedPosition}
+      onClose={onClose} minWidth={180} items={helpActions} aboveBrowser>
       <HelpMenuItems onClose={onClose} />
-    </DropdownMenu>
-  );
+    </ActionDropdown>
+  ) : null;
 }
 
+export const helpActions = [
+  { label: "Docs", Icon: BookOpen, symbol: "book", url: "https://docs.mains.dev" },
+  { label: "Changelog", Icon: Feed, symbol: "newspaper", url: "https://mains.dev/changelog" },
+  { label: "Report a Bug", Icon: Bug, symbol: "ladybug", url: "https://github.com/mainsdotdev/mains/issues" },
+].map(({ url, ...link }) => ({ ...link, onSelect: () => { void window.api.shell.openExternal(url); } }));
+
 export function HelpMenuItems({ onClose }: { onClose: () => void }) {
-  const handleOpenExternal = (url: string) => {
-    window.api.shell.openExternal(url);
-    onClose();
-  };
-  return (
-    <>
-      <DropdownMenuItem onClick={() => handleOpenExternal("https://docs.mains.dev")}>
-        <BookOpen className="size-4 shrink-0" aria-hidden />
-        <span className="flex-1 text-left">Docs</span>
-        <External className="size-3 text-primary-900 dark:text-primary-100" aria-hidden />
-      </DropdownMenuItem>
-      <DropdownMenuItem onClick={() => handleOpenExternal("https://mains.dev/changelog")}>
-        <Feed className="size-4 shrink-0" aria-hidden />
-        <span className="flex-1 text-left">Changelog</span>
-        <External className="size-3 text-primary-900 dark:text-primary-100" aria-hidden />
-      </DropdownMenuItem>
-      <DropdownMenuItem onClick={() => handleOpenExternal("https://github.com/mainsdotdev/mains/issues")}>
-        <Bug className="size-4 shrink-0" aria-hidden />
-        <span className="flex-1 text-left">Report a Bug</span>
-        <External className="size-3 text-primary-900 dark:text-primary-100" aria-hidden />
-      </DropdownMenuItem>
-    </>
-  );
+  return helpActions.map(({ Icon, label, onSelect }) => (
+    <DropdownMenuItem key={label} onClick={() => { onClose(); onSelect(); }}>
+      <Icon className="size-4 shrink-0" aria-hidden />
+      <span className="flex-1 text-left">{label}</span>
+      <External className="size-3 text-primary-900 dark:text-primary-100" aria-hidden />
+    </DropdownMenuItem>
+  ));
 }

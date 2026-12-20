@@ -144,7 +144,15 @@ vi.mock("@/features/assistants/components/assistant-chat", () => ({
 }));
 vi.mock("@/features/assistants/components/assistant-memory", () => ({ AssistantMemoryPanel: () => null }));
 vi.mock("@/hooks/use-suppress-browser-view", () => ({ useSuppressBrowserView: () => true }));
-vi.mock("@/lib/platform", () => ({ useIsMobile: () => false, useCapabilities: () => ({ windowChrome: false }) }));
+const platform = vi.hoisted(() => ({ windowChrome: false, macWindowChrome: false }));
+vi.mock("@/lib/platform", () => ({ useIsMobile: () => false, useCapabilities: () => platform }));
+
+function nativeMenus(choice: number | null) {
+  const showDropdown = vi.fn().mockResolvedValue({ success: true, data: choice });
+  vi.stubGlobal("api", { app: { showDropdown } });
+  platform.macWindowChrome = true;
+  return showDropdown;
+}
 
 function HeaderOutlet() {
   const { header, trailingAction } = useMainHeader();
@@ -235,7 +243,14 @@ beforeEach(() => {
   })));
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); if (originalScrollIntoView) HTMLElement.prototype.scrollIntoView = originalScrollIntoView; else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); });
+afterEach(() => {
+  cleanup();
+  platform.macWindowChrome = false;
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  if (originalScrollIntoView) HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+  else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+});
 
 describe("assistant profile and conversation", () => {
   it("keeps the Mates sidebar focused on Mates", () => {
@@ -798,6 +813,66 @@ describe("assistant profile and conversation", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Chat options for First release" }));
     expect(screen.getByRole<HTMLButtonElement>("menuitem", { name: "Archive" }).disabled).toBe(true);
     expect(screen.getByRole<HTMLButtonElement>("menuitem", { name: "Delete" }).disabled).toBe(true);
+  });
+
+  it("opens native actions in Mate details and confirms deletion of the targeted chat", async () => {
+    const showDropdown = nativeMenus(2);
+    setup("/assistants?assistant=release&run=first&tab=chats");
+    fireEvent.click(await screen.findByRole("button", { name: "Chat options for Second release" }));
+    await screen.findByRole("alertdialog", { name: "Delete Second release?" });
+    expect(showDropdown.mock.calls[0][0].items).toMatchObject([
+      { label: "Rename", symbol: "pencil" },
+      { label: "Archive", symbol: "archivebox", disabled: false },
+      { label: "Delete", symbol: "trash", disabled: false },
+    ]);
+    expect(screen.queryByRole("menu", { name: "Chat actions" })).toBeNull();
+    expect(deleteChat).not.toHaveBeenCalled();
+    expect(screen.getByTestId("conversation").textContent).toBe("first");
+  });
+
+  it("disables native Archive and Delete while the Mate is responding", async () => {
+    const showDropdown = nativeMenus(1);
+    mocks.chats[0].status = "running";
+    setup("/assistants?assistant=release&run=first&tab=chats");
+    fireEvent.click(await screen.findByRole("button", { name: "Chat options for First release" }));
+    await waitFor(() => expect(showDropdown).toHaveBeenCalledOnce());
+    expect(showDropdown.mock.calls[0][0].items).toMatchObject([
+      { label: "Rename" }, { label: "Archive", disabled: true }, { label: "Delete", disabled: true },
+      { label: "Stop the active response first.", disabled: true },
+    ]);
+    expect(archiveChat).not.toHaveBeenCalled();
+  });
+
+  it("aligns the native check and plus and puts the pinned Mate controls in opposite corners", async () => {
+    const showDropdown = nativeMenus(2);
+    mocks.assistants[0].pinnedAt = new Date();
+    setup();
+    const pinned = within(screen.getByRole("region", { name: "Pinned" }));
+    const pin = pinned.getByRole("button", { name: "Unpin mate Release" });
+    const trigger = pinned.getByRole("button", { name: "Chats for Release" });
+    expect([...pin.classList]).toEqual(expect.arrayContaining(["absolute", "top-1", "left-1"]));
+    expect([...trigger.classList]).toEqual(expect.arrayContaining(["absolute", "top-1", "right-1"]));
+    await act(async () => { fireEvent.click(trigger); });
+    const { items } = showDropdown.mock.calls[0][0];
+    expect(items).toMatchObject([
+      { label: "New chat", symbol: "plus" }, { separator: true },
+      { label: "First release", symbol: "checkmark" }, { label: "Second release", symbol: "bubble.left" },
+    ]);
+    expect(items[2].selected).toBeUndefined();
+    expect(items[3].selected).toBeUndefined();
+    expect(screen.getByTestId("conversation").textContent).toBe("second");
+  });
+
+  it("opens a native Mate menu on demand and routes to the selected conversation", async () => {
+    const showDropdown = nativeMenus(1);
+    setup();
+    const trigger = screen.getByRole("button", { name: "Chats for Website" });
+    await act(async () => { fireEvent.click(trigger); });
+    await waitFor(() => expect(showDropdown).toHaveBeenCalledOnce());
+    expect(showDropdown.mock.calls[0][0].items).toMatchObject([
+      { label: "New chat" }, { separator: true }, { label: "Website announcement", symbol: "bubble.left" },
+    ]);
+    expect(screen.getByTestId("conversation").textContent).toBe("website-first");
   });
 
   it("previews the hovered Mate's chats without changing focus and keeps the menu open across the gap", () => {

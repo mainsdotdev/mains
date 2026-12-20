@@ -17,7 +17,7 @@ let owner: { window: BrowserWindow; contents: WebContents } | undefined;
 function closeRailGlass(): void {
   if (!owner) return;
   owner.window.removeListener("closed", closeRailGlass);
-  owner.contents.removeListener("did-start-loading", closeRailGlass);
+  owner.contents.removeListener("did-navigate", closeRailGlass);
   owner.contents.removeListener("render-process-gone", closeRailGlass);
   owner = undefined;
   native?.closeRailGlass();
@@ -51,7 +51,9 @@ function present(window: BrowserWindow, frame: NavigationRailGlassFrame | null):
   else if (owner?.window !== window) {
     owner = { window, contents: window.webContents };
     window.once("closed", closeRailGlass);
-    window.webContents.once("did-start-loading", closeRailGlass);
+    // HashRouter changes and subframe loads also emit did-start-loading.
+    // Only a new main document replaces the renderer that owns this panel.
+    window.webContents.once("did-navigate", closeRailGlass);
     window.webContents.once("render-process-gone", closeRailGlass);
   }
   return shown;

@@ -1,12 +1,32 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { iconTintClass } from "@/lib/icon-registry";
+import * as platform from "@/lib/platform";
 import { AtlasPageToolbar } from "./atlas-page-toolbar";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("Atlas Page toolbar", () => {
+  it("opens native Page options in the editor and dispatches the selected export format", async () => {
+    vi.spyOn(platform, "useCapabilities").mockReturnValue({ ...platform.capabilities, macWindowChrome: true });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    const showDropdown = vi.fn().mockResolvedValue({ success: true, data: 2 });
+    vi.stubGlobal("api", { app: { showDropdown } });
+    const onAction = vi.fn();
+    render(<AtlasPageToolbar title="Notes" isFavorite={false} trashed={false}
+      collectionId={null} collections={[]} onFavorite={vi.fn()} onAction={onAction} />);
+    fireEvent.click(screen.getByRole("button", { name: "Page options" }));
+    await waitFor(() => expect(onAction).toHaveBeenCalledExactlyOnceWith({ type: "export", format: "json" }));
+    expect(showDropdown.mock.calls[0][0].items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ label: "Export", submenu: [
+        expect.objectContaining({ label: "Markdown" }), expect.objectContaining({ label: "JSON" }),
+      ] }),
+      expect.objectContaining({ label: "Move to", submenu: [expect.objectContaining({ label: "No project", selected: true })] }),
+      expect.objectContaining({ label: "Move to Trash", disabled: false }),
+    ]));
+  });
+
   it.each([
     [undefined, "default"],
     ["icon:globe|blue", "blue"],
