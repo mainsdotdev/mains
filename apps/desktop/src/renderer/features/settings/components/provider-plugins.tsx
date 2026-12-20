@@ -1164,7 +1164,9 @@ function ProviderPluginCatalog({
   const {
     data: pluginData,
     isLoading,
+    isFetching,
     error,
+    retry,
   } = usePluginCatalog(providerId);
   const mutations = usePluginMutations(providerId);
 
@@ -1304,9 +1306,13 @@ function ProviderPluginCatalog({
       list.push(p);
       groups.set(cat, list);
     }
-    return Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b))
+    const ordered = Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b))
       .flatMap(([, plugins]) => plugins);
-  }, [filteredPlugins, highlightIds, categoryFilter]);
+    // A broad query can span hundreds of cards. Surface installed matches
+    // before pagination while preserving category order within each set.
+    if (search) ordered.sort((a, b) => Number(b.installed) - Number(a.installed));
+    return ordered;
+  }, [filteredPlugins, highlightIds, categoryFilter, search]);
 
   const pageCount = Math.max(1, Math.ceil(catalogPlugins.length / PLUGIN_PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
@@ -1340,12 +1346,12 @@ function ProviderPluginCatalog({
   const handleToggleEnabled = (pluginId: string, enabled: boolean) => mutations.perform({ type: "setEnabled", pluginId, enabled });
   const handleUpdate = (pluginId: string) => mutations.perform({ type: "update", pluginId });
 
-  if (isLoading) {
+  if (isLoading || (isFetching && !allPlugins.length)) {
     return (
       <div className="mb-12">
         <InstalledPluginShelf
           plugins={installedPlugins}
-          isLoading={isLoading}
+          isLoading
           onSelect={onSelectPlugin}
           claudeMarketplaces={claudeMarketplaces}
         />
@@ -1354,19 +1360,14 @@ function ProviderPluginCatalog({
     );
   }
 
-  if (error) {
-    return (
-      <div className="mb-12">
-        <InstalledPluginShelf
-          plugins={installedPlugins}
-          isLoading={isLoading}
-          onSelect={onSelectPlugin}
-          claudeMarketplaces={claudeMarketplaces}
-        />
-        <Muted>Failed to load plugins: {extractErrorMessage(error, "Unknown error")}</Muted>
-      </div>
-    );
-  }
+  const catalogError = error || pluginData?.remoteSyncError;
+  const failure = catalogError ? (
+    <div role="alert" className="mb-6 flex items-center gap-3">
+      <Muted>{allPlugins.length ? "Failed to refresh plugins" : "Failed to load plugins"} — {extractErrorMessage(catalogError, "Unknown error")}</Muted>
+      <Button variant="secondary" disabled={isFetching} onClick={retry}>Retry</Button>
+    </div>
+  ) : null;
+  if (failure && !allPlugins.length) return failure;
 
   // Detail view
   if (selectedPlugin) {
@@ -1403,6 +1404,7 @@ function ProviderPluginCatalog({
         claudeMarketplaces={claudeMarketplaces}
       />
 
+      {failure}
       {/* Category filter + search */}
       <div className="flex flex-col gap-3 mb-6 md:flex-row md:items-center md:justify-between md:gap-4">
         <HorizontalFadeScroller

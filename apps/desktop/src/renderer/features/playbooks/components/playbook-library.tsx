@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { isPlaybookTask, type PlaybookSummary } from "@mains/contracts/playbooks";
 import { PageShell } from "@/components/layout/page-shell";
 import { Alert, Body, Button, Caption, Heading3, HorizontalFadeScroller, Input, LibraryLayoutToggle, Modal, ModalHeader, Muted } from "@/components/ui";
-import { Calendar, Chart, Chat, Clipboard, Condition, Document, DocumentSparkle, Fork, Github, Plan, Plus, Search, Sun, Webhook } from "@/components/ui/icons";
+import { Calendar, Chart, Chat, Clipboard, Condition, Document, DocumentSparkle, Fork, Plan, Plus, Search, Sun, Webhook } from "@/components/ui/icons";
 import { Rocket, Telescope, Vinyl } from "@/components/ui/icons/space";
 import { useGetPlaybooksQuery } from "@/lib/redux/api/playbooksApi";
 import { usePlaybookLibraryActions } from "../hooks/use-playbook-library-actions";
@@ -24,7 +24,6 @@ const templateIcons = {
   condition: { Icon: Condition, color: "text-violet-500" },
   webhook: { Icon: Webhook, color: "text-[var(--viz-cat-3)]" },
   chart: { Icon: Chart, color: "text-[var(--viz-cat-1)]" },
-  github: { Icon: Github, color: "text-primary-800 dark:text-primary-200" },
   calendar: { Icon: Calendar, color: "text-[var(--viz-cat-2)]" },
   clipboard: { Icon: Clipboard, color: "text-[var(--viz-cat-3)]" },
   vinyl: { Icon: Vinyl, color: "text-[var(--viz-cat-5)]" },

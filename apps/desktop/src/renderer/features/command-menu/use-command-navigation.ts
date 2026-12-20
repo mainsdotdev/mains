@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { useNavigate } from "react-router-dom";
-import type { GlobalSearchResult } from "@mains/contracts/search";
+import type { GlobalSearchRunResult } from "@mains/contracts/search";
 import type { ModeId } from "@mains/contracts/modes";
 import { toast } from "@/components/ui";
 import { useActiveSpace, useRememberMode } from "@/hooks/use-active-space";
@@ -33,7 +33,7 @@ export function useCommandNavigation() {
   );
 
   const openRun = useCallback(
-    async (result: GlobalSearchResult) => {
+    async (result: GlobalSearchRunResult) => {
       if (!result.runId || !result.providerId || !result.mode) {
         toast.error("This chat is missing its agent context");
         return false;

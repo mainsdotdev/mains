@@ -151,6 +151,31 @@ export const atlasRepo = {
     if (limit !== undefined || offset !== undefined) query.limit(limit ?? ATLAS_LIBRARY_PAGE_SIZE);
     return query.all();
   },
+  searchLibrary({ accountId, query, limit }: { accountId: string; query: string; limit: number }) {
+    const match = query.toLowerCase();
+    const titleMatch = sql`instr(lower(${atlasItems.title}), ${match})`;
+    const tagMatch = sql`EXISTS (
+      SELECT 1 FROM ${atlasItemTags} JOIN ${atlasTags} ON ${atlasTags.id} = ${atlasItemTags.tagId}
+      WHERE ${atlasItemTags.itemId} = ${atlasItems.id} AND ${atlasItemTags.isExcluded} = 0
+        AND ${atlasTags.accountId} = ${accountId} AND instr(${atlasTags.normalizedName}, ${match}) > 0
+    )`;
+    return getDb().select({
+      id: atlasItems.id,
+      atlasKind: atlasItems.kind,
+      title: sql<string>`substr(${atlasItems.title}, 1, 480)`,
+      subtitle: sql<string | null>`substr(${atlasItems.url}, 1, 200)`,
+      updatedAt: atlasItems.updatedAt,
+    }).from(atlasItems).where(and(
+      eq(atlasItems.accountId, accountId), isNull(atlasItems.trashedAt), libraryItem,
+      sql`(${titleMatch} > 0 OR instr(lower(${atlasItems.url}), ${match}) > 0
+        OR instr(lower(${atlasItems.description}), ${match}) > 0
+        OR instr(lower(${atlasItems.note}), ${match}) > 0 OR ${tagMatch})`,
+    )).orderBy(
+      sql`CASE WHEN lower(${atlasItems.title}) = ${match} THEN 0
+        WHEN ${titleMatch} = 1 THEN 1 WHEN ${titleMatch} > 1 THEN 2 ELSE 3 END`,
+      desc(atlasItems.updatedAt), atlasItems.id,
+    ).limit(limit).all();
+  },
   fileIdentities(accountId: string, kind?: "file" | "image", collectionId?: string) {
     const conditions = [eq(atlasItems.accountId, accountId), isNull(atlasItems.trashedAt), isNotNull(atlasItems.contentHash), libraryItem,
       kind ? eq(atlasItems.kind, kind) : inArray(atlasItems.kind, ["file", "image"])];

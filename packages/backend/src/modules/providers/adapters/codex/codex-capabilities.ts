@@ -708,6 +708,7 @@ export function createCodexCapabilities(
     },
   });
   const rawCatalog = createAsyncResourceLifecycle<Record<string, unknown>>({
+    inFlightOnly: true,
     async load(_key, context) {
       const server = await awaitResourceResult(options.ensureServer(), context.signal); context.assertCurrent();
       await pluginFeature.read("", { signal: context.signal }); context.assertCurrent();
@@ -717,14 +718,14 @@ export function createCodexCapabilities(
       return server.sendRequest("plugin/list", {}, 30000) as unknown as Promise<Record<string, unknown>>;
     },
   });
-  const pluginCatalog = createAsyncResourceLifecycle<{ response: PluginListResponse; raw: Record<string, unknown> }>({
+  const pluginCatalog = createAsyncResourceLifecycle<PluginListResponse>({
     ttlMs: PLUGIN_CATALOG_TTL_MS,
     async load(_key, context) {
       const { value: raw } = await rawCatalog.read("", { signal: context.signal }); context.assertCurrent();
       const response = await mapPluginCatalog(raw, context.signal); context.assertCurrent();
-      return { response, raw };
+      indexPluginReferences(raw);
+      return response;
     },
-    publish(_key, snapshot) { indexPluginReferences(snapshot.value.raw); },
   });
   const installedPlugins = createAsyncResourceLifecycle<PluginListResponse>({
     ttlMs: INSTALLED_PLUGINS_TTL_MS,
@@ -757,7 +758,7 @@ export function createCodexCapabilities(
   const sessionUninstalls = new Set<string>();
 
   function findCatalogPlugin(pluginId: string): PluginInfo | undefined {
-    for (const marketplace of pluginCatalog.peek()?.value.response.marketplaces ?? []) {
+    for (const marketplace of pluginCatalog.peek()?.value.marketplaces ?? []) {
       const plugin = marketplace.plugins.find(
         (candidate) => candidate.id === pluginId,
       );
@@ -778,7 +779,7 @@ export function createCodexCapabilities(
     marketplaceName: string;
     plugin: PluginInfo;
   } {
-    for (const marketplace of pluginCatalog.peek()?.value.response.marketplaces ?? []) {
+    for (const marketplace of pluginCatalog.peek()?.value.marketplaces ?? []) {
       const plugin = marketplace.plugins.find(
         (candidate) => candidate.id === pluginId,
       );
@@ -1185,8 +1186,8 @@ export function createCodexCapabilities(
   async function listPlugins(signal?: AbortSignal): Promise<PluginListResponse> {
     signal?.throwIfAborted();
     const revision = catalogRevision;
-    const stale = pluginCatalog.peek()?.value.response;
-    try { return (await readCurrentDiscovery(() => pluginCatalog.read("", { signal }), signal)).value.response; }
+    const stale = pluginCatalog.peek()?.value;
+    try { return (await readCurrentDiscovery(() => pluginCatalog.read("", { signal }), signal)).value; }
     catch (error) { signal?.throwIfAborted(); return pluginListFailure(error, "plugin/list", revision === catalogRevision ? stale : undefined); }
   }
 

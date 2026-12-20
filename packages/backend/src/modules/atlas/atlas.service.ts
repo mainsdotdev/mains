@@ -452,6 +452,9 @@ export const atlasService = {
         ...((item.kind === "file" || item.kind === "image") && item.contentHash ? { contentHash: item.contentHash } : {}),
         ...(includePreview && item.kind === "page" ? { preview: preview ?? "" } : {}) }));
   },
+  searchLibrary(input: { accountId: string; query: string; limit: number }) {
+    return atlasRepo.searchLibrary(input);
+  },
   async library(input: AtlasLibraryOptions): Promise<AtlasLibraryPage> {
     const accountId = required(input?.accountId, "Account");
     const requestedPage = input.page ?? 1;

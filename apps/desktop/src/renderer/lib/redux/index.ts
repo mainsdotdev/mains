@@ -13,6 +13,7 @@ import appSettingsReducer from "./slices/appSettingsSlice";
 import workspaceReducer from "./slices/workspaceSlice";
 import backendsReducer from "./slices/backendsSlice";
 import recentItemsReducer from "./slices/recentItemsSlice";
+import commandMenuPinsReducer from "./slices/commandMenuPinsSlice";
 import runQueueReducer from "./slices/runQueueSlice";
 import assistantsReducer from "./slices/assistantsSlice";
 import atlasReducer from "./slices/atlasSlice";
@@ -23,7 +24,7 @@ import previewReducer from "./slices/previewSlice";
 import { workspacePersistConfig } from "./workspace-persistence";
 import { onTransportChange } from "../transport";
 import { parseAppThemeSettings } from "../app-themes";
-import { migrateActiveMode, migrateAssistantInfoPanelWidth, migrateMcpAppPinSettings, removeSidebarViewSettings, removeTabStyleSetting } from "./app-settings-persistence";
+import { migrateActiveMode, migrateAssistantInfoPanelWidth, migrateMcpAppPinSettings, removeSidebarViewSettings, removeTabStyleSetting, removeWorkspacePanelSettings } from "./app-settings-persistence";
 
 // Renderer-persisted UI state lives in these slices and nowhere else: the
 // whitelists here and in workspace-persistence.ts list what survives a restart.
@@ -55,16 +56,16 @@ const appSettingsMigrations = {
   7: (state: PersistedState) => migrateAssistantInfoPanelWidth(state, 480),
   8: removeSidebarViewSettings,
   9: removeTabStyleSetting,
+  10: removeWorkspacePanelSettings,
 };
 
 const appSettingsPersistConfig = {
   key: "appSettings",
   storage,
-  version: 9,
+  version: 10,
   migrate: createMigrate(appSettingsMigrations),
   whitelist: [
     "sidebarCollapsed",
-    "rightPanelOpen",
     "browserPanelOpen",
     "activeRightPaneContextKey",
     "rightPaneByContext",
@@ -72,7 +73,6 @@ const appSettingsPersistConfig = {
     "githubProfilePromptCompleted",
     "showSuggestions",
     "sidebarWidth",
-    "rightPanelWidth",
     "assistantInfoPanelWidth",
     "browserPanelWidth",
     // Persist the panel width but NOT `documentViewerOpen`/`documentViewerDoc`:
@@ -147,6 +147,13 @@ const persistedRecentItemsReducer = persistReducer({
   whitelist: ["byOwner"],
 }, recentItemsReducer);
 
+const persistedCommandMenuPinsReducer = persistReducer({
+  key: "commandMenuPins",
+  version: 1,
+  storage,
+  whitelist: ["byOwner"],
+}, commandMenuPinsReducer);
+
 export const store = configureStore({
   reducer: {
     [baseApi.reducerPath]: baseApi.reducer,
@@ -161,6 +168,7 @@ export const store = configureStore({
     terminal: terminalReducer,
     preview: persistedPreviewReducer,
     recentItems: persistedRecentItemsReducer,
+    commandMenuPins: persistedCommandMenuPinsReducer,
   },
   middleware: (getDefaultMiddleware) =>
     getDefaultMiddleware({

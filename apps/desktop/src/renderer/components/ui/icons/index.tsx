@@ -25,8 +25,6 @@ export { default as Edit } from "./edit";
 export { default as Ellipsis } from "./ellipsis";
 export { default as Close } from "./close";
 export { default as Toggle } from "./toggle";
-export { default as RightPanelOpen } from "./right-panel-open";
-export { default as RightPanelClose } from "./right-panel-close";
 export { default as SidebarOpen } from "./sidebar-open";
 export { default as SidebarClose } from "./sidebar-close";
 export { default as Document } from "./document";

@@ -3,14 +3,15 @@
 import { useCallback, useState, type ComponentProps } from "react";
 import { configureStore } from "@reduxjs/toolkit";
 import { Provider } from "react-redux";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import workspaceReducer, { rememberRunSettings } from "@/lib/redux/slices/workspaceSlice";
+import workspaceReducer, { rememberRunSettings, setComposerContextKey } from "@/lib/redux/slices/workspaceSlice";
 import { KeyboardShortcutsProvider } from "@/providers/keyboard-shortcuts-provider";
 import { PaneFocusContext } from "@/hooks/pane-context";
 import { resolveKeyboardShortcut } from "../../../../shared/keyboard-shortcuts";
 import { buildRunContextPayload } from "../lib/run-context-payload";
+import { getCurrentChatDraft } from "../hooks/use-current-chat-draft";
 import { WorkspaceInput } from "./workspace-input";
 import type { Space } from "@/lib/redux/api/spaceApi";
 import type { FollowUpAnchor } from "./follow-up-suggestion";
@@ -384,6 +385,25 @@ it("keeps issue numbers as plain text in the Code composer", async () => {
 });
 
 describe("Atlas page mentions", () => {
+  it("adds a Search result to the existing draft and retires the handle when the chat changes", async () => {
+    const { store, user, editor } = renderComposer("work");
+    act(() => { store.dispatch(setComposerContextKey("chat-1")); });
+    await user.type(editor, "Review the roadmap");
+    const draft = getCurrentChatDraft()!;
+    expect(draft.liveAtlasPages).toBe(true);
+    const addition = { kind: "page", page: { pageId: page.id, title: page.title, icon: page.metadata.icon } } as const;
+    act(() => { draft.add(addition); draft.add(addition); });
+
+    expect(screen.getAllByRole("link", { name: page.title })).toHaveLength(1);
+    expect(editor.textContent).toContain("Review the roadmap");
+    expect(store.getState().workspace.contextItems).toEqual([{ kind: "atlas-page", ...addition.page }]);
+
+    act(() => { store.dispatch(setComposerContextKey("chat-2")); });
+    expect(getCurrentChatDraft()).not.toBe(draft);
+    act(() => { draft.add(addition); });
+    expect(store.getState().workspace.contextItems).toEqual([]);
+  });
+
   it("searches saved pages, inserts an icon chip and passes the page ID as context", async () => {
     const { store, user, editor } = renderComposer();
 

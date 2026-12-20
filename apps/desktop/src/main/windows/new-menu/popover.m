@@ -397,6 +397,7 @@ static napi_value Show(napi_env env, napi_callback_info info) {
 }
 
 void RegisterNavigationRailGlass(napi_env env, napi_value exports);
+void RegisterCommandMenu(napi_env env, napi_value exports);
 
 NAPI_MODULE_INIT() {
     napi_property_descriptor methods[] = {
@@ -405,5 +406,6 @@ NAPI_MODULE_INIT() {
     };
     napi_define_properties(env, exports, 2, methods);
     RegisterNavigationRailGlass(env, exports);
+    RegisterCommandMenu(env, exports);
     return exports;
 }

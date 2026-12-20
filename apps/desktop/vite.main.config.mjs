@@ -10,7 +10,7 @@ import { homedir } from 'node:os';
 
 const bootstrapPath = fileURLToPath(new URL('./src/main/bootstrap.cjs', import.meta.url));
 const menuDir = fileURLToPath(new URL('./src/main/windows/new-menu/', import.meta.url));
-const menuSources = ['popover.m', 'shortcut.m', 'rail-glass.m'].map(file => path.join(menuDir, file));
+const menuSources = ['popover.m', 'shortcut.m', 'rail-glass.m', 'command-menu.m'].map(file => path.join(menuDir, file));
 
 // Forge can cross-package Intel on Apple Silicon. The addon only uses stable
 // Node-API, so one universal binary serves both builds and needs no npm rebuild.

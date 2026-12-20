@@ -6,7 +6,6 @@ import reducer, {
   setDocumentViewerOpen,
   setRightPaneContextKey,
   transferRightPaneContext,
-  setRightPanelOpen,
   setSessionPanelOpen,
   setWorkspaceGroupExpanded,
   setWorkspaceListSourceVisible,
@@ -166,17 +165,15 @@ describe("appSettingsSlice — right pane per conversation", () => {
     expect(state.sessionPanelOpen).toBe(true);
   });
 
-  it("restores the browser or workspace panel when returning to a chat", () => {
+  it("restores the browser only in the chat where it was opened", () => {
     let state = reducer(undefined, context("chat-a"));
     state = reducer(state, setBrowserPanelOpen(true));
     state = reducer(state, context("chat-b"));
     expect(state.browserPanelOpen).toBe(false);
-    state = reducer(state, setRightPanelOpen(true));
     state = reducer(state, context("chat-a"));
     expect(state.browserPanelOpen).toBe(true);
-    expect(state.rightPanelOpen).toBe(false);
     state = reducer(state, context("chat-b"));
-    expect(state.rightPanelOpen).toBe(true);
+    expect(state.browserPanelOpen).toBe(false);
   });
 
   it("restores an open document when returning to its chat in the same session", () => {
@@ -197,7 +194,7 @@ describe("appSettingsSlice — right pane per conversation", () => {
     let state = reducer(undefined, context(deleted));
     state = reducer(state, setBrowserPanelOpen(true));
     state = reducer(state, context(kept));
-    state = reducer(state, setRightPanelOpen(true));
+    state = reducer(state, setBrowserPanelOpen(true));
     state = reducer(state, forgetRunRightPane({ backendId: "local", runId: "run-a" }));
     expect(state.rightPaneByContext[deleted]).toBeUndefined();
     state = reducer(state, context(deleted));
@@ -209,7 +206,7 @@ describe("appSettingsSlice — right pane per conversation", () => {
     const expansionKey = workspaceBrowserExpansionKey("local", "ws-a");
     const run = runOwnerKey("local", "run-a");
     let state = reducer(undefined, context(run));
-    state = reducer(state, setRightPanelOpen(true));
+    state = reducer(state, setBrowserPanelOpen(true));
     state = reducer(state, context(draft, expansionKey));
     state = reducer(state, setBrowserPanelOpen(true));
     state = reducer(state, setBrowserPanelExpanded(true));
@@ -217,7 +214,7 @@ describe("appSettingsSlice — right pane per conversation", () => {
     expect(state.activeRightPaneContextKey).toBe("default");
     expect(state.browserPanelOpen).toBe(false);
     expect(state.rightPaneByContext[draft]).toBeUndefined();
-    expect(state.rightPaneByContext[run]).toBe("workspace");
+    expect(state.rightPaneByContext[run]).toBe("browser");
     expect(state.browserExpandedByContext[expansionKey]).toBeUndefined();
   });
 });

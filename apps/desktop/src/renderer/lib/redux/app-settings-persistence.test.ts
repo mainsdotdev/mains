@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { ASSISTANT_INFO_PANEL_WIDTH_DEFAULT } from "../layout";
-import { migrateActiveMode, migrateAssistantInfoPanelWidth, migrateMcpAppPinSettings, removeSidebarViewSettings, removeTabStyleSetting } from "./app-settings-persistence";
+import { migrateActiveMode, migrateAssistantInfoPanelWidth, migrateMcpAppPinSettings, removeSidebarViewSettings, removeTabStyleSetting, removeWorkspacePanelSettings } from "./app-settings-persistence";
 
 it("preserves old pin order for live reconciliation and removes the retired persisted field", () => {
   const saved = { _persist: { version: 3, rehydrated: true }, sidebarCollapsed: true,
@@ -58,4 +58,13 @@ it.each(["rounded", "rectangular"])("removes the saved %s tab style and preserve
   const saved = { ...keep, tabStyle };
   expect(removeTabStyleSetting(saved)).toEqual(keep);
   expect(removeTabStyleSetting(undefined)).toBeUndefined();
+});
+
+it("removes the saved workspace panel while preserving browser and document selections", () => {
+  const keep = { _persist: { version: 9, rehydrated: true }, activeRightPaneContextKey: "run-a", browserPanelWidth: 620 };
+  const saved = { ...keep, rightPanelOpen: true, rightPanelWidth: 400,
+    rightPaneByContext: { "run-a": "workspace", "run-b": "browser", "run-c": "document" } };
+  expect(removeWorkspacePanelSettings(saved)).toEqual({
+    ...keep, rightPaneByContext: { "run-b": "browser", "run-c": "document" },
+  });
 });

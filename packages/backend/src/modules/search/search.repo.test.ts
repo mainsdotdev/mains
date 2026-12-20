@@ -1,20 +1,25 @@
 import type Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb } from "../../../test/setup-db";
+import type { DatabaseInstance } from "../../db/types";
+import { ATLAS_COVER_SOURCE_PREFIX } from "@mains/contracts/atlas-covers";
 
 let sqlite: Database.Database;
+let db: DatabaseInstance;
 let cleanup: (() => void) | undefined;
 
 vi.mock("../../db/client", () => ({
   getSqlite: () => sqlite,
+  getDb: () => db,
 }));
 
 import { buildFtsQuery, searchRepo } from "./search.repo";
+import { searchService } from "./search.service";
 
 describe("searchRepo full-text chat search", () => {
   beforeEach(() => {
     const testDb = createTestDb();
-    sqlite = testDb.sqlite;
+    ({ db, sqlite } = testDb);
     cleanup = testDb.cleanup;
 
     sqlite.exec(`
@@ -62,6 +67,38 @@ describe("searchRepo full-text chat search", () => {
       '"C"* AND "gyro"* AND "OR"* AND "precession"*',
     );
     expect(buildFtsQuery("🛰️")).toBeNull();
+  });
+
+  it("finds account-owned Atlas items, active Mates and Playbooks without exposing their contents", async () => {
+    sqlite.exec(`
+      INSERT INTO atlas_items(id, account_id, kind, title, source_key, url, trashed_at) VALUES
+        ('page', 'account-1', 'page', 'Launch', NULL, NULL, NULL),
+        ('file', 'account-1', 'file', 'Launch brief.pdf', NULL, NULL, NULL),
+        ('link', 'account-1', 'bookmark', 'Release notes', NULL, 'https://example.org/launch', NULL),
+        ('embedded', 'account-1', 'image', 'Launch chart', 'page:embedded', NULL, NULL),
+        ('trashed', 'account-1', 'page', 'Launch trash', NULL, NULL, 100),
+        ('private-page', 'account-2', 'page', 'Launch private', NULL, NULL, NULL);
+      INSERT INTO playbooks(id, account_id, title, steps) VALUES
+        ('book', 'account-1', 'Launch checklist', '[]'), ('private-book', 'account-2', 'Launch checklist', '[]');
+    `);
+    sqlite.prepare("INSERT INTO atlas_items(id, account_id, kind, title, source_key) VALUES ('cover', 'account-1', 'image', 'Launch cover', ?)")
+      .run(`${ATLAS_COVER_SOURCE_PREFIX}cover`);
+    const insertMate = sqlite.prepare(`
+      INSERT INTO assistants(id, account_id, name, description, instructions, space_id, provider_id, mode, model, effort, settings, space_snapshot, is_archived)
+      VALUES (?, ?, ?, 'Plans a launch', 'Private instructions', 'space', 'codex', 'work', 'model', 'medium', '{}', '{}', ?)
+    `);
+    insertMate.run("mate", "account-1", "Planner", 0);
+    insertMate.run("archive", "account-1", "Archived", 1);
+    insertMate.run("private-mate", "account-2", "Planner", 0);
+
+    const input = { accountId: "account-1", query: "launch" };
+    const results = await searchService.query(input);
+    expect(results.map(({ kind, id }) => [kind, id])).toEqual([
+      ["atlas", "page"], ["atlas", "file"], ["atlas", "link"], ["mate", "mate"], ["playbook", "book"],
+    ]);
+    expect(results[0]).toMatchObject({ atlasKind: "page", title: "Launch" });
+    expect(JSON.stringify(results)).not.toContain("Private instructions");
+    expect((await searchService.query({ ...input, limitPerKind: 1 })).map(({ id }) => id)).toEqual(["page", "mate", "book"]);
   });
 
   it("searches old titles and visible messages with stable pagination beyond the recent 100 runs", () => {

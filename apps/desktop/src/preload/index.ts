@@ -14,6 +14,7 @@ import type { DashboardQuery, ProviderFilter } from "@mains/contracts/stats";
 import type { LocalImagePreviewSize } from "@mains/contracts/image-preview";
 import type { WindowAppearance } from "@mains/contracts/window-appearance";
 import type { NewMenuRequest } from "../shared/new-menu";
+import type { NativeCommandMenuEvent, NativeCommandMenuRequest } from "../shared/native-command-menu";
 import type { NavigationRailGlassFrame } from "../shared/navigation-rail-glass";
 import type { NativeDropdownRequest } from "../shared/native-dropdown";
 import { contextBridge, ipcRenderer } from "electron";
@@ -1171,6 +1172,15 @@ const api = {
       ipcRenderer.invoke(CHANNELS.app.setWindowAppearance, appearance),
     showNewMenu: (request: NewMenuRequest | null): Promise<ServiceResponse<number | null>> =>
       ipcRenderer.invoke(CHANNELS.app.showNewMenu, request),
+    commandMenu: process.platform === "darwin" ? {
+      present: (request: NativeCommandMenuRequest): Promise<ServiceResponse<boolean>> =>
+        ipcRenderer.invoke(CHANNELS.app.commandMenu, request),
+      onEvent: (callback: (event: NativeCommandMenuEvent) => void) => {
+        const listener = (_: unknown, event: NativeCommandMenuEvent) => callback(event);
+        ipcRenderer.on(CHANNELS.app.commandMenuEvent, listener);
+        return () => ipcRenderer.removeListener(CHANNELS.app.commandMenuEvent, listener);
+      },
+    } : undefined,
     setNavigationRailGlass: process.platform === "darwin" && parseInt(process.getSystemVersion(), 10) >= 26
       ? (frame: NavigationRailGlassFrame | null): Promise<ServiceResponse<boolean>> =>
         ipcRenderer.invoke(CHANNELS.app.setNavigationRailGlass, frame)

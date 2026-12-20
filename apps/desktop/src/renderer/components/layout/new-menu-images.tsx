@@ -6,6 +6,7 @@ import { AssistantAvatar } from "@/features/assistants/components/assistant-avat
 import avatarCss from "@/features/assistants/components/assistant-avatar.css?inline";
 import { robotThumbnail } from "@/features/assistants/components/assistant-robot-avatar";
 import { iconTintClass, parseIcon } from "@/lib/icon-registry";
+import { renderMenuPng } from "@/lib/menu-png";
 import type { NewMenuKind, NewMenuRequest } from "../../../shared/new-menu";
 import type { NewMenuCatalog } from "./use-new-menu-actions";
 
@@ -19,21 +20,7 @@ const cache = new Map<string, Promise<string | undefined>>();
 function png(key: string, source: () => string, images = cache) {
   const cached = images.get(key);
   if (cached) return cached;
-  const render = async () => {
-    const image = new Image();
-    if (!image.decode) return;
-    image.src = source();
-    await image.decode();
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = size;
-    const context = canvas.getContext("2d");
-    if (!context) return;
-    const scale = size / Math.max(image.naturalWidth, image.naturalHeight);
-    const w = image.naturalWidth * scale, h = image.naturalHeight * scale;
-    context.drawImage(image, (size - w) / 2, (size - h) / 2, w, h);
-    return canvas.toDataURL("image/png").split(",")[1];
-  };
-  const result = render().catch(error => {
+  const result = Promise.resolve().then(() => renderMenuPng(source())).catch(error => {
     console.warn("Menu image unavailable", key, error);
     images.delete(key);
     return undefined;

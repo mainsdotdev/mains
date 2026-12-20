@@ -39,6 +39,8 @@ export const CHANNELS = {
     setThemeSource: "app:setThemeSource",
     setWindowAppearance: "app:setWindowAppearance",
     showNewMenu: "app:showNewMenu",
+    commandMenu: "app:commandMenu",
+    commandMenuEvent: "app:commandMenuEvent",
     setNavigationRailGlass: "app:setNavigationRailGlass",
     showDropdown: "app:showDropdown",
     capturePane: "app:capturePane",

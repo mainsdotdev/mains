@@ -114,11 +114,12 @@ export default function TasksPage() {
       <div className={showCompactDetail ? "hidden" : "flex-1 min-w-0 bg-primary dark:bg-primary-950"}>
         <div className="h-full max-w-240 mx-auto px-2 pt-16 flex flex-col min-h-0">
           <div className="px-6 shrink-0">
-            <header className="mb-6 flex flex-wrap items-start justify-between gap-3">
+            <header className="mb-6 flex h-8 items-center justify-between gap-3">
               <h1
                 ref={headingRef}
                 tabIndex={-1}
-                className="min-w-0 wrap-anywhere text-xl font-semibold tracking-tight text-primary-900 dark:text-primary-100"
+                title={title}
+                className="min-w-0 truncate text-xl font-semibold tracking-tight text-primary-900 dark:text-primary-100"
               >
                 {title}
               </h1>

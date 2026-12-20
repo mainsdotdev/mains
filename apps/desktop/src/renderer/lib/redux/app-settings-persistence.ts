@@ -60,3 +60,20 @@ export function removeTabStyleSetting(state: PersistedState): PersistedState {
   delete settings.tabStyle;
   return settings;
 }
+
+export function removeWorkspacePanelSettings(state: PersistedState): PersistedState {
+  if (!state) return state;
+  const settings: typeof state & {
+    rightPanelOpen?: boolean;
+    rightPanelWidth?: number;
+    rightPaneByContext?: Record<string, unknown>;
+  } = { ...state };
+  delete settings.rightPanelOpen;
+  delete settings.rightPanelWidth;
+  if (settings.rightPaneByContext) {
+    settings.rightPaneByContext = Object.fromEntries(
+      Object.entries(settings.rightPaneByContext).filter(([, pane]) => pane !== "workspace"),
+    );
+  }
+  return settings;
+}

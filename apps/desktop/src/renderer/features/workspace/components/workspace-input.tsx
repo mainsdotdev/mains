@@ -1,5 +1,6 @@
-import { PaneFocusContext } from "@/hooks/pane-context";
+import { ComposerOwnerContext, PaneFocusContext } from "@/hooks/pane-context";
 import { useGetAccountQuery } from "@/lib/redux/api";
+import { useAppSelector } from "@/lib/redux/hooks";
 import { useAssistantOverviewQuery } from "@/lib/redux/api/assistantsApi";
 import { useAtlasLibraryQuery } from "@/lib/redux/api/atlasApi";
 import { allowsAssistantMentions, type Assistant } from "@mains/contracts/assistants";
@@ -30,6 +31,7 @@ import type { Run } from "../types";
 import type { FileNode } from "@/features/workspace/types/file-explorer";
 import type { ContextCodeSelection } from "@/features/workspace/lib/composer-context";
 import { useComposerContext } from "../hooks/use-composer-context";
+import { useRegisterCurrentChatDraft } from "../hooks/use-current-chat-draft";
 import { useOpenFileInEditor } from "../hooks/use-open-file-in-editor";
 import { useOpenComposerMention } from "../hooks/use-open-composer-mention";
 import { composerSkillDestination } from "../lib/composer-mention";
@@ -446,8 +448,16 @@ export function WorkspaceInput({
     { visible: false, filter: "", trigger: "@" },
   );
 
-  const wantsAtlasPages = !!atlasAccount && !disabled && !suspended && !mentionRun?.isReplica &&
-    (mentionRun?.mode ?? effectiveMode) === "work" && activeDescriptor.supportsAtlas &&
+  const liveAtlasPages = (mentionRun?.mode ?? effectiveMode) === "work" && activeDescriptor.supportsAtlas;
+  const splitOwner = useContext(ComposerOwnerContext);
+  const composerOwner = useAppSelector(state => state.workspace.composerContextKey);
+  useRegisterCurrentChatDraft({
+    accountId: atlasAccount?.id, ownerKey: splitOwner ?? composerOwner, liveAtlasPages,
+    enabled: focusedPane && !disabled && !suspended && !mentionRun?.isReplica && attachmentMode === "all",
+    goal, files: uploadedFiles, addContext, onGoalChange, onFilesChange: onUploadedFilesChange,
+  });
+
+  const wantsAtlasPages = !!atlasAccount && !disabled && !suspended && !mentionRun?.isReplica && liveAtlasPages &&
     unifiedMenu.visible && unifiedMenu.trigger === "@";
   const atlasFilter = unifiedMenu.filter.trim();
   const [atlasQuery, setAtlasQuery] = useState("");

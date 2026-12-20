@@ -19,6 +19,7 @@ export { watchChildProcesses } from "./crash-recovery";
 
 export { registerWindowAppearanceIpc, unregisterWindowAppearanceIpc } from "./window-appearance";
 export { registerNewMenuIpc, unregisterNewMenuIpc } from "./new-menu";
+export { registerCommandMenuIpc, unregisterCommandMenuIpc } from "./command-menu";
 export { registerNavigationRailGlassIpc, unregisterNavigationRailGlassIpc } from "./navigation-rail-glass";
 export { registerNativeDropdownIpc, unregisterNativeDropdownIpc } from "./native-dropdown";
 export { registerPaneCaptureIpc, unregisterPaneCaptureIpc } from "./pane-capture";

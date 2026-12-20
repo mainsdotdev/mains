@@ -12,6 +12,7 @@ export const searchApi = baseApi.injectEndpoints({
         handler: CHANNELS.search.query,
         args: [input],
       }),
+      providesTags: ["Atlas", "Assistants", { type: "Playbooks", id: "directory" }],
       keepUnusedDataFor: 15,
     }),
   }),

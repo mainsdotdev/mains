@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CHANNELS } from "@mains/contracts/channels";
 import type { RunPullRequestCreatedEvent } from "@mains/contracts/runs";
 import { baseApi } from "@/lib/redux/api/baseApi";
-import appSettings, { setRightPanelOpen, setSessionPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
+import appSettings, { setSessionPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
 import workspace, { activateWorkspaceView, setActiveTab, setComposerContextKey } from "@/lib/redux/slices/workspaceSlice";
 import backends, { setActiveBackend } from "@/lib/redux/slices/backendsSlice";
 import preview, { closePreviewTab, openPreviewTab, setPreviewOpen } from "@/lib/redux/slices/previewSlice";
@@ -40,7 +40,7 @@ function harness(path = "/code/ws") {
   state.dispatch(activateWorkspaceView({ key: "view-ws", workspaceId: "ws", providerId: "codex" }));
   state.dispatch(setActiveTab("run-a"));
   state.dispatch(setComposerContextKey(runOwnerKey(null, "run-a")));
-  state.dispatch(setSessionPanelOpen(true)); state.dispatch(setRightPanelOpen(true));
+  state.dispatch(setSessionPanelOpen(true));
   const hook = renderHook(() => { useCreatedPullRequests(); return useNavigate(); }, {
     wrapper: ({ children }: { children: ReactNode }) => <Provider store={state}><MemoryRouter initialEntries={[path]}>{children}</MemoryRouter></Provider>,
   });
@@ -58,7 +58,6 @@ describe("automatic PR previews", () => {
     const state = h.state.getState();
     expect(state.preview.byOwner[owner]).toMatchObject({ open: true, activeTabId: "pull-request:github:acme/widget#176" });
     expect(state.workspace.activeTab).toBe("run-a");
-    expect(state.appSettings.rightPanelOpen).toBe(false);
     expect(state.appSettings.sessionPanelOpen).toBe(false);
   });
 
@@ -78,7 +77,6 @@ describe("automatic PR previews", () => {
     expect(state.preview.byOwner[owner]).toMatchObject({ open: false, activeTabId: "pull-request:github:acme/widget#176" });
     expect(state.workspace.activeTab).toBe("run-b");
     expect(state.appSettings.sessionPanelOpen).toBe(true);
-    expect(state.appSettings.rightPanelOpen).toBe(true);
   });
 
   it("adds a background workspace's PR without revealing its panel", () => {

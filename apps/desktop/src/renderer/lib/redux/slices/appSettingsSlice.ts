@@ -1,7 +1,6 @@
 import { createSlice, PayloadAction } from "@reduxjs/toolkit";
 import {
   SIDEBAR_WIDTH_DEFAULT,
-  PANEL_WIDTH_DEFAULT,
   ASSISTANT_INFO_PANEL_WIDTH_DEFAULT,
   BROWSER_PANEL_WIDTH_DEFAULT,
   DOC_VIEWER_PANEL_WIDTH_DEFAULT,
@@ -73,7 +72,6 @@ export const isThemePreference = (value: unknown): value is ThemePreference =>
 
 export interface AppSettingsState {
   sidebarCollapsed: boolean;
-  rightPanelOpen: boolean;
   browserPanelOpen: boolean;
   /** Temporary browser takeover of the workspace content. */
   browserPanelExpanded: boolean;
@@ -81,7 +79,7 @@ export interface AppSettingsState {
   browserExpandedByContext: Record<string, boolean>;
   activeBrowserExpansionContextKey: string;
   activeRightPaneContextKey: string;
-  rightPaneByContext: Record<string, "none" | "workspace" | "browser" | "document">;
+  rightPaneByContext: Record<string, "none" | "browser" | "document">;
   /** Loaded documents only live for this app session. */
   documentViewerDocByContext: Record<string, DocumentViewerDoc>;
   /**
@@ -100,8 +98,6 @@ export interface AppSettingsState {
   onboardingCompleted: boolean;
   githubProfilePromptCompleted: boolean;
   sidebarWidth: number;
-  /** Right panel width in pixels. Mirrored onto `--panel-width`. */
-  rightPanelWidth: number;
   /** Independent width of the assistant information panel. */
   assistantInfoPanelWidth: number;
   /** Embedded browser panel width in pixels. Mirrored onto `--browser-panel-width`. */
@@ -147,7 +143,6 @@ export interface AppSettingsState {
 
 const initialState: AppSettingsState = {
   sidebarCollapsed: false,
-  rightPanelOpen: false,
   browserPanelOpen: false,
   browserPanelExpanded: false,
   browserExpandedByContext: {},
@@ -160,7 +155,6 @@ const initialState: AppSettingsState = {
   onboardingCompleted: false,
   githubProfilePromptCompleted: false,
   sidebarWidth: SIDEBAR_WIDTH_DEFAULT,
-  rightPanelWidth: PANEL_WIDTH_DEFAULT,
   assistantInfoPanelWidth: ASSISTANT_INFO_PANEL_WIDTH_DEFAULT,
   browserPanelWidth: BROWSER_PANEL_WIDTH_DEFAULT,
   documentViewerOpen: false,
@@ -198,9 +192,7 @@ const appSettingsSlice = createSlice({
         ? "document"
         : state.browserPanelOpen
           ? "browser"
-          : state.rightPanelOpen
-            ? "workspace"
-            : "none";
+          : "none";
       state.rightPaneByContext[toKey] = pane;
       if (state.browserExpandedByContext[toKey] === undefined &&
           state.browserExpandedByContext[fromKey] !== undefined) {
@@ -222,9 +214,7 @@ const appSettingsSlice = createSlice({
       const previousPane = state.documentViewerOpen && state.documentViewerDoc
         ? "document"
         : state.browserPanelOpen
-        ? "browser"
-        : state.rightPanelOpen
-          ? "workspace"
+          ? "browser"
           : "none";
       state.rightPaneByContext[state.activeRightPaneContextKey] = previousPane;
       if (previousPane === "document" && state.documentViewerDoc) {
@@ -235,7 +225,6 @@ const appSettingsSlice = createSlice({
       state.activeRightPaneContextKey = next;
       state.activeBrowserExpansionContextKey = browserExpansionKey;
       const pane = state.rightPaneByContext[next] ?? "none";
-      state.rightPanelOpen = pane === "workspace";
       state.browserPanelOpen = pane === "browser";
       state.browserPanelExpanded = pane === "browser" && !!state.browserExpandedByContext[browserExpansionKey];
       state.documentViewerDoc = pane === "document"
@@ -252,7 +241,6 @@ const appSettingsSlice = createSlice({
       if (state.activeRightPaneContextKey === key) {
         state.activeRightPaneContextKey = "default";
         state.activeBrowserExpansionContextKey = "default";
-        state.rightPanelOpen = false;
         state.browserPanelOpen = false;
         state.browserPanelExpanded = false;
         state.documentViewerOpen = false;
@@ -281,7 +269,6 @@ const appSettingsSlice = createSlice({
       if (isWorkspaceDraftOwnerKey(state.activeRightPaneContextKey, backendId, workspaceId)) {
         state.activeRightPaneContextKey = "default";
         state.activeBrowserExpansionContextKey = "default";
-        state.rightPanelOpen = false;
         state.browserPanelOpen = false;
         state.browserPanelExpanded = false;
         state.documentViewerOpen = false;
@@ -302,9 +289,6 @@ const appSettingsSlice = createSlice({
       state.browserPanelExpanded = state.browserPanelOpen && action.payload;
       state.browserExpandedByContext[state.activeBrowserExpansionContextKey] = state.browserPanelExpanded;
     },
-    setRightPanelOpen: (state, action: PayloadAction<boolean>) => {
-      state.rightPanelOpen = action.payload;
-    },
     setSessionPanelOpen: (state, action: PayloadAction<boolean>) => {
       state.sessionPanelOpen = action.payload;
     },
@@ -319,9 +303,6 @@ const appSettingsSlice = createSlice({
     },
     setSidebarWidth: (state, action: PayloadAction<number>) => {
       state.sidebarWidth = action.payload;
-    },
-    setRightPanelWidth: (state, action: PayloadAction<number>) => {
-      state.rightPanelWidth = action.payload;
     },
     setAssistantInfoPanelWidth: (state, action: PayloadAction<number>) => {
       state.assistantInfoPanelWidth = action.payload;
@@ -465,13 +446,11 @@ export const {
   setSidebarCollapsed,
   setBrowserPanelOpen,
   setBrowserPanelExpanded,
-  setRightPanelOpen,
   setSessionPanelOpen,
   setSubagentPanelCollapsed,
   setOnboardingCompleted,
   completeGitHubProfilePrompt,
   setSidebarWidth,
-  setRightPanelWidth,
   setAssistantInfoPanelWidth,
   setBrowserPanelWidth,
   setDocumentViewerOpen,

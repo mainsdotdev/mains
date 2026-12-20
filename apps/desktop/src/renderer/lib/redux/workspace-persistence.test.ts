@@ -53,22 +53,29 @@ async function persistedWorkspace(storage: ReturnType<typeof memoryStorage>) {
   return { store, persistor };
 }
 
-it("restores saved Activity selections as Files and preserves Changes selections", async () => {
+it("reopens a workspace saved with Changes open and discards its transient diff", async () => {
   const storage = memoryStorage();
+  const file = { name: "readme.md", fullPath: "/other/readme.md", type: "file" };
   await storage.setItem("persist:workspace", JSON.stringify({
-    sidebarTab: JSON.stringify("reviews"),
+    sidebarTab: JSON.stringify("changes"),
+    selectedFile: JSON.stringify(diffFile),
     workspaceViews: JSON.stringify({
-      first: { sidebarTab: "reviews", activeTab: "run-first" },
-      second: { sidebarTab: "changes", activeTab: "run-second" },
+      first: { sidebarTab: "changes", activeTab: "run-first", selectedFile: diffFile, reviewTabOpen: true },
+      second: { sidebarTab: "files", activeTab: "run-second", selectedFile: file },
     }),
-    _persist: JSON.stringify({ version: 5, rehydrated: true }),
+    _persist: JSON.stringify({ version: 8, rehydrated: true }),
   }));
   const { store, persistor } = await persistedWorkspace(storage);
   try {
-    expect(store.getState().sidebarTab).toBe("files");
+    expect(store.getState()).not.toHaveProperty("sidebarTab");
+    expect(store.getState().selectedFile).toBeNull();
     expect(store.getState().workspaceViews).toEqual({
-      first: { sidebarTab: "files", activeTab: "run-first" },
-      second: { sidebarTab: "changes", activeTab: "run-second" },
+      first: { activeTab: "run-first", selectedFile: null, reviewTabOpen: true },
+      second: { activeTab: "run-second", selectedFile: file },
+    });
+    store.dispatch(activateWorkspaceView({ key: "first", workspaceId: "ws-first", providerId: "codex" }));
+    expect(store.getState()).toMatchObject({
+      activeWorkspaceId: "ws-first", activeTab: "run-first", selectedFile: null, reviewTabOpen: true,
     });
   } finally {
     persistor.pause();

@@ -27,13 +27,12 @@ describe("MODE_CONFIGS table invariants", () => {
     expect(dev.showSources).toBe(true);
     expect(dev.showDeliverables).toBe(false);
     expect(dev.showTerminal).toBe(true);
-    expect(dev.showChangesTab).toBe(true);
+    expect(dev.showWorkspaceReview).toBe(true);
     expect(dev.showPermissionControls).toBe(true);
     expect(dev.showPlanControls).toBe(true);
     expect(dev.showGoalControls).toBe(true);
     expect(dev.showTasksNav).toBe(true);
     expect(dev.showTabs).toBe(true);
-    expect(dev.showRightPanel).toBe(true);
     expect(dev.showTurnChanges).toBe(true);
   });
 
@@ -68,7 +67,7 @@ describe("MODE_CONFIGS table invariants", () => {
     for (const mode of ["work", "chat"] as const) {
       expect(MODE_CONFIGS[mode].showGitActions).toBe(false);
       expect(MODE_CONFIGS[mode].showTerminal).toBe(false);
-      expect(MODE_CONFIGS[mode].showChangesTab).toBe(false);
+      expect(MODE_CONFIGS[mode].showWorkspaceReview).toBe(false);
       expect(MODE_CONFIGS[mode].showPermissionControls).toBe(false);
     }
   });
@@ -77,7 +76,6 @@ describe("MODE_CONFIGS table invariants", () => {
     for (const mode of ["work", "chat"] as const) {
       expect(MODE_CONFIGS[mode].showTasksNav).toBe(false);
       expect(MODE_CONFIGS[mode].showTabs).toBe(false);
-      expect(MODE_CONFIGS[mode].showRightPanel).toBe(false);
       expect(MODE_CONFIGS[mode].sidebar.itemType).toBe("chat");
       expect(MODE_CONFIGS[mode].sidebar.actionPrefix).toBe("New");
       expect(MODE_CONFIGS[mode].sidebar.title).toBe("chat");

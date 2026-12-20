@@ -52,6 +52,17 @@ function removeSignalTabs<T extends LegacySignalTabs>(view: T): T {
   return next;
 }
 
+type LegacyWorkspacePanel = { sidebarTab?: unknown; selectedFile?: FileNode | null };
+
+function removeWorkspacePanel<T extends LegacyWorkspacePanel>(view: T): T {
+  const next = { ...view };
+  delete next.sidebarTab;
+  // Older snapshots could retain the virtual file opened from Changes. Its diff
+  // content lived only in the previous session, so it cannot be loaded on reopen.
+  if (next.selectedFile?.extension === "diff") next.selectedFile = null;
+  return next;
+}
+
 const workspaceMigrations = {
   // Older builds saved the selected subagent for each run. That selection is
   // now only component state, so remove existing entries during rehydration.
@@ -188,12 +199,24 @@ const workspaceMigrations = {
     }
     return next;
   },
+  9: (state: PersistedState): PersistedState => {
+    if (!state) return state;
+    const next = removeWorkspacePanel(state as NonNullable<PersistedState> & LegacyWorkspacePanel & {
+      workspaceViews?: Record<string, LegacyWorkspacePanel>;
+    });
+    if (next.workspaceViews) {
+      next.workspaceViews = Object.fromEntries(
+        Object.entries(next.workspaceViews).map(([key, view]) => [key, removeWorkspacePanel(view)]),
+      );
+    }
+    return next;
+  },
 };
 
 export const workspacePersistConfig = {
   key: "workspace",
   storage,
-  version: 8,
+  version: 9,
   migrate: createMigrate(workspaceMigrations),
   transforms: [selectedFileTransform, conversationSettingsTransform],
   whitelist: [
@@ -212,7 +235,6 @@ export const workspacePersistConfig = {
     "selectedFile",
     "editorMinimized",
     "explorerExpandedPaths",
-    "sidebarTab",
     "activeTab",
     "openRunIds",
     "previousNonEditorTab",

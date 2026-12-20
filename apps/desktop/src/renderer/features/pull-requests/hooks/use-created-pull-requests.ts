@@ -8,7 +8,7 @@ import { useAppSelector } from "@/lib/redux/hooks";
 import { getTransport, onTransportChange } from "@/lib/transport";
 import { pullRequestsApi, pullRequestDetailTag } from "@/lib/redux/api/pullRequestsApi";
 import { openPreviewTab } from "@/lib/redux/slices/previewSlice";
-import { setRightPanelOpen, setSessionPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
+import { setSessionPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
 import { getRouteRunId } from "@/lib/route-utils";
 import { runOwnerKey } from "../../../../shared/ui-state-keys";
 import { pullRequestPreviewTab } from "../lib/pull-request-preview-tab";
@@ -50,7 +50,6 @@ export function useCreatedPullRequests() {
         (event.mode !== "developer" || workspace.activeWorkspaceId === event.workspaceId);
       store.dispatch(pullRequestsApi.util.invalidateTags(["PullRequests", pullRequestDetailTag(tab.prRef)]));
       if (activate) {
-        store.dispatch(setRightPanelOpen(false));
         store.dispatch(setSessionPanelOpen(false));
       }
       store.dispatch(openPreviewTab({ ownerKey: conversationKey, tab, activate }));

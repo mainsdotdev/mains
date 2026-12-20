@@ -158,6 +158,25 @@ describe("Codex process / JSON-RPC lifecycle", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("receives a catalog above 128 Mi characters without interrupting other RPCs", async () => {
+    const server = createServer();
+    const child = await start(server);
+    const catalog = server.sendRequest("plugin/list", {});
+    const { id } = JSON.parse(child.stdin.read().toString());
+    const account = server.sendRequest("account/read", {});
+    const next = JSON.parse(child.stdin.read().toString());
+    child.stdout.emit("data", Buffer.from(`{"id":${id},"result":{"marketplaces":[{"plugins":[{"name":"video-tool","keywords":["`));
+    const chunk = Buffer.alloc(1024 * 1024, "x");
+    for (let i = 0; i < 129; i++) child.stdout.emit("data", chunk);
+    child.stdout.emit("data", Buffer.from(`"],"installed":true}]}]}}\n{"id":${next.id},"result":{"requiresOpenaiAuth":false}}`));
+    await expect(catalog).resolves.toMatchObject({
+      marketplaces: [{ plugins: [{ name: "video-tool", installed: true, keywords: [] }] }],
+    });
+    await expect(account).resolves.toMatchObject({ requiresOpenaiAuth: false });
+    expect(server.isRunning).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("settles a plugin catalog larger than 32 MiB and keeps later RPCs responsive", async () => {
     const server = createServer();
     const child = await start(server);

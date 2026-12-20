@@ -21,7 +21,6 @@ import {
   workspaceReviewKey,
 } from "../../../../shared/ui-state-keys";
 
-export type WorkspaceSidebarTab = "files" | "changes";
 
 /** The model actually submitted, independent of the chat currently on screen. */
 export interface SentMessageModel {
@@ -48,7 +47,6 @@ interface WorkspaceViewSnapshot {
   openRunIds?: string[];
   previousNonEditorTab: string | null;
   openIssueTabs: IssueWithEntity[];
-  sidebarTab: WorkspaceSidebarTab;
   reviewTabOpen?: boolean;
   reviewMinimized?: boolean;
   reviewRunId?: string | null;
@@ -104,7 +102,6 @@ export interface WorkspaceState {
    * unmount the explorer.
    */
   explorerExpandedPaths: string[];
-  sidebarTab: WorkspaceSidebarTab;
   activeTab: "editor" | string;
   /** Explicitly opened chats, independent of the workspace's conversation history. */
   openRunIds: string[];
@@ -181,7 +178,6 @@ const initialState: WorkspaceState = {
   fileContentError: null,
   editorRevealTarget: null,
   explorerExpandedPaths: [],
-  sidebarTab: "files",
   activeTab: "editor",
   openRunIds: [],
   previousNonEditorTab: null,
@@ -212,7 +208,6 @@ function snapshotWorkspaceView(state: WorkspaceState): WorkspaceViewSnapshot {
     openRunIds: state.openRunIds,
     previousNonEditorTab: state.previousNonEditorTab,
     openIssueTabs: state.openIssueTabs,
-    sidebarTab: state.sidebarTab,
     reviewTabOpen: state.reviewTabOpen,
     reviewMinimized: state.reviewMinimized || undefined,
     reviewRunId: state.reviewRunId,
@@ -227,7 +222,6 @@ function restoreWorkspaceView(state: WorkspaceState, view?: WorkspaceViewSnapsho
   state.isLoadingFileContent = false;
   state.editorRevealTarget = null;
   state.explorerExpandedPaths = view?.explorerExpandedPaths ?? [];
-  state.sidebarTab = view?.sidebarTab ?? "files";
   state.activeTab = view?.activeTab ?? "editor";
   state.openRunIds = view?.openRunIds ?? (view && isRunTab(view.activeTab) ? [view.activeTab] : []);
   state.previousNonEditorTab = view?.previousNonEditorTab ?? null;
@@ -387,9 +381,6 @@ const workspaceSlice = createSlice({
       for (const [providerId, selectedId] of Object.entries(state.activeWorkspaceIdByProvider)) {
         if (selectedId === workspaceId) delete state.activeWorkspaceIdByProvider[providerId];
       }
-    },
-    setWorkspaceSidebarTab: (state, action: PayloadAction<WorkspaceSidebarTab>) => {
-      state.sidebarTab = action.payload;
     },
     setWorkspaceModel: (state, action: PayloadAction<{ providerId: string; model: string }>) => {
       state.selectedModelByProvider[action.payload.providerId] = action.payload.model;
@@ -716,7 +707,6 @@ export const {
   forgetRunUiState,
   detachArchivedRun,
   forgetWorkspaceUiState,
-  setWorkspaceSidebarTab,
   setWorkspaceModel,
   rememberModelDisplayName,
   setConversationSettings,

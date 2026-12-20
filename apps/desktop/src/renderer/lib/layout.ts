@@ -1,4 +1,4 @@
-const ROUTES_WITHOUT_RIGHT_PANEL = ["/settings", "/plugins", "/pulse", "/bridge", "/relay", "/tasks", "/apps"];
+const ROUTES_WITHOUT_PREVIEWS = ["/settings", "/plugins", "/pulse", "/bridge", "/relay", "/tasks", "/apps"];
 
 export function isWorkspaceRoute(pathname: string): boolean {
   return pathname === "/" ||
@@ -36,21 +36,21 @@ export function hasSidebarPanel(pathname: string): boolean {
   );
 }
 
-export function shouldHideRightPanel(pathname: string): boolean {
-  return ROUTES_WITHOUT_RIGHT_PANEL.some(
+export function shouldHidePreviewPanels(pathname: string): boolean {
+  return ROUTES_WITHOUT_PREVIEWS.some(
     (route) => pathname === route || pathname.startsWith(`${route}/`)
   );
 }
 
 /** Libraries keep previews without displaying workspace tools. */
 export function shouldHideWorkspacePanels(pathname: string): boolean {
-  return isAtlasRoute(pathname) || isPlaybooksRoute(pathname) || isAssistantsRoute(pathname) || shouldHideRightPanel(pathname);
+  return isAtlasRoute(pathname) || isPlaybooksRoute(pathname) || isAssistantsRoute(pathname) || shouldHidePreviewPanels(pathname);
 }
 
 /**
- * How long the sidebar / right-panel slide takes, in ms. The panels animate via
+ * How long the sidebar / preview panel slide takes, in ms. The panels animate via
  * a Tailwind `duration-150` class, which can't read this constant — so any
- * change here must be mirrored in `sidebar.tsx`, `panel.tsx`, and the
+ * change here must be mirrored in the sidebar, preview panels, and the
  * `content-inset` utility in `index.css`. JS timers that unmount a panel derive
  * from this value so they never fire mid-transition.
  *
@@ -81,7 +81,6 @@ export const EDGE_GUTTER = "var(--shell-edge-inset)";
 export const NAV_RAIL_REVEAL_DELAY_MS = 120;
 /** Grace period after the pointer leaves the revealed rail before it slides away. */
 export const NAV_RAIL_HIDE_DELAY_MS = 300;
-export const PANEL_WIDTH_VAR = "--panel-width";
 /** Live widths of the fixed titlebar controls, reserved by the tab strips. */
 export const SIDEBAR_CONTROLS_WIDTH_VAR = "--sidebar-controls-width";
 export const LAYOUT_TOGGLE_WIDTH_VAR = "--layout-toggle-width";
@@ -89,10 +88,6 @@ export const LAYOUT_TOGGLE_WIDTH_VAR = "--layout-toggle-width";
 export const SIDEBAR_WIDTH_DEFAULT = 288; // 18rem
 export const SIDEBAR_WIDTH_MIN = 244;
 export const SIDEBAR_WIDTH_MAX = 420;
-
-export const PANEL_WIDTH_DEFAULT = 352; // 22rem
-export const PANEL_WIDTH_MIN = 300;
-export const PANEL_WIDTH_MAX = 500;
 
 export const ASSISTANT_INFO_PANEL_WIDTH_DEFAULT = 672; // 42rem
 export const ASSISTANT_INFO_PANEL_WIDTH_MIN = 320;

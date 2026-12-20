@@ -273,9 +273,10 @@ module.exports = {
       name: '@electron-forge/maker-dmg',
       platforms: ['darwin'],
       config: {
-        title: 'Install Mains',
+        // Finder can resolve the background alias against an older mounted installer.
+        title: `Install Mains ${version}`,
         format: 'UDZO',
-        background: 'src/renderer/public/dmg-background-v5.png',
+        background: 'src/renderer/public/dmg-background-v6.png',
         icon: 'src/renderer/public/icon.icns',
         iconSize: 112,
         contents: (opts) => [
@@ -284,7 +285,9 @@ module.exports = {
         ],
         additionalDMGOptions: {
           'background-color': '#294bbc',
-          window: { size: { width: 660, height: 400 } },
+          // Finder's title, path and status bars take 88 pt. ds-store already adds 22 pt.
+          // Keep 400 pt of content visible and extend the artwork for users who hide the bars.
+          window: { size: { width: 660, height: 466 } },
         },
       },
     },

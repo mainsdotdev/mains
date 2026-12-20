@@ -75,6 +75,22 @@ describe("plugin catalog page lifetime", () => {
     expect(remote.requests).toHaveLength(1);
   });
 
+  it("retries a native sync failure on demand or on the next visit instead of reusing it for 15 minutes", async () => {
+    const page = renderHook(() => usePluginCatalog("codex"), { wrapper: Wrapper });
+    const failed = { ...catalog("offline"), marketplaces: [], remoteSyncError: "Catalog unavailable" };
+    await act(async () => { remote.requests[0].finish({ success: true, data: failed }); });
+    await waitFor(() => expect(page.result.current.data?.remoteSyncError).toBe(failed.remoteSyncError));
+    expect(remote.requests).toHaveLength(1);
+    act(() => page.result.current.retry());
+    await waitFor(() => expect(remote.requests).toHaveLength(2));
+    await act(async () => { remote.requests[1].finish({ success: true, data: failed }); });
+    page.unmount();
+    const returning = renderHook(() => usePluginCatalog("codex"), { wrapper: Wrapper });
+    await waitFor(() => expect(remote.requests).toHaveLength(3));
+    await act(async () => { remote.requests[2].finish({ success: true, data: catalog("online") }); });
+    await waitFor(() => expect(returning.result.current.data?.marketplaces[0].name).toBe("online"));
+  });
+
   it("does not restart a cancelled query after the page has left", async () => {
     const page = renderHook(() => usePluginCatalog("codex"), { wrapper: Wrapper });
     await waitFor(() => expect(remote.requests).toHaveLength(1));

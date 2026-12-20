@@ -94,27 +94,6 @@ it("keeps the quote reference and both approval routes when copying a vendor com
   expect([page, notify, revise]).toMatchObject([{ destination: "atlas" }, { destination: "notification" }, { destination: "notification" }]);
 });
 
-it("retains the PR repository prompt when publishing and routes missing input, failures and findings separately", () => {
-  const draft = newPlaybook(playbookTemplates().find(t => t.title === "GitHub PR review")!);
-  const published = automaticSteps(configureTasks(draft.steps));
-  const [, number, review, missing, clean, failed, page, alert] = playbookPath(published);
-  if (number.kind !== "condition" || clean.kind !== "condition") throw new Error("Expected PR rules");
-  expect(taskPromptText(published, review.id)).toContain("OWNER/REPO");
-  const route = (rule: typeof number, input: string) => {
-    const exit = rule.exits[evaluateRule(rule, input) ? 0 : 1];
-    return rule.links.find(edge => edge.port === exit.id)?.to;
-  };
-  expect(route(number, '{"data":{"number":126}}')).toBe(review.id);
-  expect(route(number, '{"data":{}}')).toBe(missing.id);
-  expect(review).toMatchObject({ retries: 2, fallback: true, links: [...link(clean.id), ...link(failed.id, "fallback")] });
-  expect(route(clean, "[OK]\nReviewed the diff.")).toBe(page.id);
-  expect(route(clean, "[RISK]\nMissing test.")).toBe(alert.id);
-  expect(route(clean, "Review incomplete")).toBe(alert.id);
-  expect([missing, failed, page, alert]).toMatchObject([
-    { destination: "notification" }, { destination: "notification" }, { destination: "atlas" }, { destination: "notification" },
-  ]);
-});
-
 it("publishes two weekday handoffs with separate Mates and one shared decision", () => {
   const draft = newPlaybook(playbookTemplates().find(t => t.title === "Team handoff")!);
   const published = automaticSteps(configureTasks(draft.steps));

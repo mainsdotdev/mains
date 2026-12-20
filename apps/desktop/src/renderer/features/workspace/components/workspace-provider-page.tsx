@@ -178,7 +178,7 @@ function InteractiveWorkspaceProviderPage({
     }
   }, [browserChatOnly, providerData, providerId]);
   const openHtmlAppPreview = browserPanel.openHtmlAppPreview;
-  const reviewActive = !ws.splitReview && ws.activeTab === "review" && !!ws.currentWorkspace && modeConfig.showChangesTab;
+  const reviewActive = !ws.splitReview && ws.activeTab === "review" && !!ws.currentWorkspace && modeConfig.showWorkspaceReview;
   const reviewVisible = reviewActive && !browserPanel.isExpanded && !mcpPanel?.isExpanded;
   const [expandedReviewWorkspace, setExpandedReviewWorkspace] = useState<string | null>(null);
   const reviewExpanded = reviewVisible && expandedReviewWorkspace === ws.currentWorkspace?.id;

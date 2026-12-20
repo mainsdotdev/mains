@@ -3,7 +3,6 @@ import { useAppSelector } from "@/lib/redux/hooks";
 import {
   NAV_RAIL_WIDTH_VAR,
   SIDEBAR_WIDTH_VAR,
-  PANEL_WIDTH_VAR,
   BROWSER_PANEL_WIDTH_VAR,
   DOC_VIEWER_PANEL_WIDTH_VAR,
 } from "@/lib/layout";
@@ -32,7 +31,7 @@ export function useMeasuredLayoutWidth(varName: string) {
 }
 
 /**
- * Mirrors the persisted sidebar / right-panel widths from the `appSettings`
+ * Mirrors the persisted sidebar / preview panel widths from the `appSettings`
  * slice onto their CSS custom properties on `:root`. Runs before paint so the
  * stored widths are restored without a flash on load. During an active drag the
  * handle writes the var directly (see `setLayoutWidthVar`); the commit on
@@ -40,17 +39,12 @@ export function useMeasuredLayoutWidth(varName: string) {
  */
 export function useLayoutWidthVars(railOverlaysContent: boolean) {
   const sidebarWidth = useAppSelector((s) => s.appSettings.sidebarWidth);
-  const rightPanelWidth = useAppSelector((s) => s.appSettings.rightPanelWidth);
   const browserPanelWidth = useAppSelector((s) => s.appSettings.browserPanelWidth);
   const documentViewerWidth = useAppSelector((s) => s.appSettings.documentViewerWidth);
 
   useLayoutEffect(() => {
     setLayoutWidthVar(SIDEBAR_WIDTH_VAR, sidebarWidth);
   }, [sidebarWidth]);
-
-  useLayoutEffect(() => {
-    setLayoutWidthVar(PANEL_WIDTH_VAR, rightPanelWidth);
-  }, [rightPanelWidth]);
 
   useLayoutEffect(() => {
     setLayoutWidthVar(BROWSER_PANEL_WIDTH_VAR, browserPanelWidth);

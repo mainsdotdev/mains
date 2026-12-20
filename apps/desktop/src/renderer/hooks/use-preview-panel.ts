@@ -3,9 +3,9 @@ import { useLocation } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { mateChatKey } from "@/features/assistants/lib/assistant-navigation";
 import { useModeConfig } from "./use-mode-config";
-import { isAssistantsRoute, isAtlasRoute, isPlaybooksRoute, shouldHideRightPanel } from "@/lib/layout";
+import { isAssistantsRoute, isAtlasRoute, isPlaybooksRoute, shouldHidePreviewPanels } from "@/lib/layout";
 import { EMPTY_PREVIEW_GROUP, selectPreviewTab, setPreviewOpen, setPreviewExpanded } from "@/lib/redux/slices/previewSlice";
-import { setRightPanelOpen, setSessionPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
+import { setSessionPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
 
 export function usePreviewPanel() {
   const dispatch = useAppDispatch();
@@ -28,10 +28,9 @@ export function usePreviewPanel() {
     : mate && run ? mateChatKey(backendId, mate, run) : composerKey;
   const group = useAppSelector((state) => state.preview.byOwner[ownerKey] ?? EMPTY_PREVIEW_GROUP);
   const activeTab = group.tabs.find((tab) => tab.id === group.activeTabId) ?? null;
-  const canOpen = (!!library || ready) && !shouldHideRightPanel(pathname);
+  const canOpen = (!!library || ready) && !shouldHidePreviewPanels(pathname);
   const isOpen = group.open && !!activeTab && canOpen;
   const reveal = useCallback(() => {
-    dispatch(setRightPanelOpen(false));
     dispatch(setSessionPanelOpen(false));
   }, [dispatch]);
   const select = useCallback((id: string) => {

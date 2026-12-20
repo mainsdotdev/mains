@@ -139,7 +139,6 @@ html:not(.app-ready) *::after {
   --shell-header-top: var(--shell-edge-inset);
   --shell-tab-width: 11rem;
   --shell-tab-min-width: 8rem;
-  --panel-width: 22rem;
   --browser-panel-width: 38rem;
   --mcp-app-panel-width: 38rem;
   --session-panel-width: 21rem;

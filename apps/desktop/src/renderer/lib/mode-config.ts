@@ -2,7 +2,7 @@
 // Mode-config descriptor
 //
 // One table answering "what does the app look like in mode X?" — sidebar,
-// right panel, default route. The sibling of `provider-variants.ts`: that
+// workspace controls, default route. The sibling of `provider-variants.ts`: that
 // table shapes the UI per agent *engine*, this one per *experience*
 // (developer / work / chat, see `src/shared/modes.ts`).
 //
@@ -28,11 +28,6 @@ export interface ModeSidebarConfig {
   defaultRoute: string;
 }
 
-export interface ModeRightPanelConfig {
-  /** Key into `PANEL_COMPONENTS` (right-panel/panel-components.ts). */
-  component: string;
-}
-
 export interface ModeComposerPlaceholder {
   /** Empty composer, new chat. */
   initial: string;
@@ -52,7 +47,6 @@ export interface ModeConfigDescriptor {
    * agent edits them; work and chat leave them out.
    */
   composerPlaceholder: ModeComposerPlaceholder;
-  rightPanel: ModeRightPanelConfig;
   /** Contextual session overlay and its trigger, including running servers. */
   showSessionPanel: boolean;
   /** Git/environment section inside the session panel. */
@@ -63,8 +57,8 @@ export interface ModeConfigDescriptor {
   showDeliverables: boolean;
   /** Workspace terminal panes and the terminal shortcut. */
   showTerminal: boolean;
-  /** The right panel's Changes (git diff) tab. */
-  showChangesTab: boolean;
+  /** Workspace review of working tree changes. */
+  showWorkspaceReview: boolean;
   /** Permission/sandbox dropdown in the composer toolbar. */
   showPermissionControls: boolean;
   /** Plan-mode toggle in the composer toolbar. */
@@ -75,11 +69,6 @@ export interface ModeConfigDescriptor {
   showTasksNav: boolean;
   /** Tab strip above the content; false = tab-less single-chat view. */
   showTabs: boolean;
-  /**
-   * The right panel (Files/Changes) and its open/close toggle.
-   * The browser toggle is independent and survives without it.
-   */
-  showRightPanel: boolean;
   /**
    * The changes card under a turn (Edited N files, Undo, Review). Work keeps
    * it even without the git ceremony — its deliverables are files, and undoing
@@ -105,17 +94,15 @@ export const MODE_CONFIGS: Record<ModeId, ModeConfigDescriptor> = {
       followUp:
         "Ask a follow-up, use @ or / for commands, files, plugins, and skills",
     },
-    rightPanel: { component: "workspace" },
     showSessionPanel: true,
     showGitActions: true,
     showSources: true,
     showDeliverables: false,
     showTerminal: true,
-    showChangesTab: true,
+    showWorkspaceReview: true,
     ...MODE_COMPOSER_CONTROLS.developer,
     showTasksNav: true,
     showTabs: true,
-    showRightPanel: true,
     showTurnChanges: true,
   },
   // Work: same surfaces minus the developer ceremony — no git actions, no
@@ -137,21 +124,19 @@ export const MODE_CONFIGS: Record<ModeId, ModeConfigDescriptor> = {
       initial: "Ask for help with a task, use @ or / for commands, plugins, and skills",
       followUp: "Ask a follow-up, use @ or / for commands, plugins, and skills",
     },
-    rightPanel: { component: "workspace" },
     showSessionPanel: false,
     showGitActions: false,
     showSources: true,
     showDeliverables: true,
     showTerminal: false,
-    showChangesTab: false,
+    showWorkspaceReview: false,
     ...MODE_COMPOSER_CONTROLS.work,
     showTasksNav: false,
     showTabs: false,
-    showRightPanel: false,
     showTurnChanges: true,
   },
   // Chat: plain conversation — read-only harness, so every write-adjacent
-  // affordance goes. Files tab stays for viewing.
+  // affordance goes.
   chat: {
     mode: "chat",
     label: "Chat",
@@ -166,17 +151,15 @@ export const MODE_CONFIGS: Record<ModeId, ModeConfigDescriptor> = {
       initial: "Ask anything, use @ or / for commands, plugins, and skills",
       followUp: "Ask a follow-up, use @ or / for commands, plugins, and skills",
     },
-    rightPanel: { component: "workspace" },
     showSessionPanel: false,
     showGitActions: false,
     showSources: false,
     showDeliverables: false,
     showTerminal: false,
-    showChangesTab: false,
+    showWorkspaceReview: false,
     ...MODE_COMPOSER_CONTROLS.chat,
     showTasksNav: false,
     showTabs: false,
-    showRightPanel: false,
     showTurnChanges: false,
   },
 };

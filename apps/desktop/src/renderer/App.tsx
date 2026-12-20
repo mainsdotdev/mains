@@ -1,10 +1,9 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
 import { HashRouter as Router, useLocation } from "react-router-dom";
 import Sidebar from "./components/layout/sidebar";
-import RightPanel from "./components/layout/right-panel";
 import { SplitWorkspace } from "./components/layout/split/split-workspace";
 import { useSplitLayout } from "./components/layout/split/use-split-layout";
-import { OpenSplitContext, OpenWorkspaceEditorPaneContext, OpenWorkspaceReviewPaneContext } from "./components/layout/split/context";
+import { OpenSplitContext } from "./components/layout/split/context";
 import { chatLabel } from "./components/layout/sidebar/chat-item";
 import { WindowHeaderActions } from "./components/layout/window-header-actions";
 import { SessionPanel, useRunningServerSessions, useSessionProject } from "@/features/workspace/components/session-panel";
@@ -18,7 +17,7 @@ import {
   MainContent,
 } from "./components/layout/main";
 import {
-  shouldHideRightPanel,
+  shouldHidePreviewPanels,
   shouldHideWorkspacePanels,
   getChatPanelLayout,
   getSidebarLayout,
@@ -48,7 +47,6 @@ import { onAppReady, scheduleAppReady } from "./lib/app-ready";
 import { isWeb, useIsMobile } from "./lib/platform";
 import {
   setSidebarCollapsed,
-  setRightPanelOpen,
   setOnboardingCompleted,
 } from "./lib/redux/slices/appSettingsSlice";
 import { SidebarControls } from "./components/layout/sidebar/sidebar-controls";
@@ -90,8 +88,6 @@ const OnboardingScreen = lazy(() =>
   })),
 );
 
-/** Layout widths live in CSS (`--sidebar-width`, `--panel-width`, `--browser-panel-width`) — see index.css. */
-const RIGHT_PANEL_WIDTH = "var(--panel-width)";
 const BROWSER_PANEL_WIDTH = "var(--browser-panel-width)";
 
 function useDropdownAnimationPrewarm() {
@@ -147,7 +143,7 @@ function AppContent() {
   const atlasRoute = isAtlasRoute(location.pathname);
   const playbooksRoute = isPlaybooksRoute(location.pathname);
   useRealtimeVoiceLifecycle();
-  const hideRightPanel = shouldHideRightPanel(location.pathname);
+  const hidePreviewPanels = shouldHidePreviewPanels(location.pathname);
   const hideWorkspacePanels = shouldHideWorkspacePanels(location.pathname);
   const variant = useWorkspaceVariant();
   const activeProviderId =
@@ -162,9 +158,7 @@ function AppContent() {
   const sidebarCollapsed = useAppSelector(
     (state) => state.appSettings.sidebarCollapsed,
   );
-  const isRightPanelOpen = useAppSelector((state) => state.appSettings.rightPanelOpen);
   const navRailAutoHide = useAppSelector((state) => state.appSettings.navRailAutoHide === true);
-  const rightPaneReady = useAppSelector((state) => state.workspace.composerContextReady);
   const activeWorkspaceId = useAppSelector(
     (state) => state.workspace.activeWorkspaceId,
   );
@@ -194,7 +188,7 @@ function AppContent() {
   );
   const isMobile = useIsMobile();
   const browserTabsInHeader = false;
-  const splitEnabled = !isMobile && !hideRightPanel && shellVisible && !replicaView;
+  const splitEnabled = !isMobile && !hidePreviewPanels && shellVisible && !replicaView;
   const terminalOwnerReady = useAppSelector(({ workspace, backends }) =>
     isTerminalOwnerReady(workspace, backends.activeBackendId ?? "local"),
   );
@@ -219,13 +213,8 @@ function AppContent() {
   const chatProvider = split.mainIcon === "main" && variant !== "default"
     ? getProviderVariantById(selectedRun?.providerId ?? "") ?? getProviderVariant(variant) : undefined;
 
-  // Atlas and Chat/Work hide workspace tools without changing the persisted
-  // developer preference. Document and browser previews own a separate lane.
-  const rightPanelVisible =
-    operationalAccess && rightPaneReady && !hideWorkspacePanels && modeConfig.showRightPanel && isRightPanelOpen && !preview.isOpen;
-  const rightLaneWidth = preview.isOpen && !split.active
-    ? preview.isExpanded ? EDGE_GUTTER : BROWSER_PANEL_WIDTH
-    : rightPanelVisible ? RIGHT_PANEL_WIDTH : EDGE_GUTTER;
+  const rightLaneWidth = preview.isOpen && !preview.isExpanded && !split.active
+    ? BROWSER_PANEL_WIDTH : EDGE_GUTTER;
 
   // Environment and sources are contextual. In Code the server list can also
   // open terminals from elsewhere in the app shell.
@@ -245,7 +234,7 @@ function AppContent() {
   const { contentInsetRight, subagentPanelShown } = getChatPanelLayout({
     isMobile,
     splitActive: split.active,
-    rightEdgeOccupied: preview.isOpen || rightPanelVisible,
+    rightEdgeOccupied: preview.isOpen,
     sessionPanelOpen: showSessionPanel && workspaceRoute && chatSessionOpen && hasSessionContent,
     hasSubagents: allowSessionDetails && !!sessionRunId && hasSubagents,
     subagentPanelCollapsed,
@@ -266,7 +255,7 @@ function AppContent() {
     dispatch(setSidebarCollapsed(!sidebarCollapsed));
   }, { enabled: canToggleSidebar, allowInEditable: true });
   useKeyboardShortcut("app.toggleBrowser", browserPanel.toggle, {
-    enabled: showBrowserToggle && !hideRightPanel,
+    enabled: showBrowserToggle && !hidePreviewPanels,
     allowInEditable: true,
   });
   useLayoutEffect(() => {
@@ -313,7 +302,7 @@ function AppContent() {
     );
   }
 
-  const showLayoutControls = !hideRightPanel && !(isMobile && !sidebarCollapsed);
+  const showLayoutControls = !hidePreviewPanels && !(isMobile && !sidebarCollapsed);
   return (
     <TerminalActionsContext.Provider value={terminalActions}>
       <StartupReady />
@@ -330,8 +319,7 @@ function AppContent() {
         </div>
       )}
       <MainLayout className={animateWorkspaceEntry ? "onboarding-workspace-enter" : undefined}>
-        {/* Mobile drawer scrims — tap to dismiss. Each sits just below its panel
-            (sidebar z-30, right panel z-50) and above the full-width content. */}
+        {/* The mobile sidebar scrim sits above the content and below the drawer. */}
         {isMobile && !sidebarCollapsed && (
           <div
             className="fixed inset-0 bg-primary-950/40"
@@ -340,17 +328,9 @@ function AppContent() {
             aria-hidden
           />
         )}
-        {isMobile && rightPanelVisible && (
-          <div
-            className="fixed inset-0 bg-primary-950/40"
-            style={{ zIndex: 45 }}
-            onClick={() => dispatch(setRightPanelOpen(false))}
-            aria-hidden
-          />
-        )}
         {!(
           isMobile &&
-          (rightPanelVisible || browserPanel.isOpen || docViewer.isOpen || mcpAppPanel?.isOpen)
+          (browserPanel.isOpen || docViewer.isOpen || mcpAppPanel?.isOpen)
         ) && (
           <SidebarControls
             canToggle={canToggleSidebar}
@@ -390,13 +370,6 @@ function AppContent() {
             </ErrorBoundary>
           </MainContent>
         </SplitWorkspace>
-        {operationalAccess && !hideWorkspacePanels && modeConfig.showRightPanel && (
-          <OpenWorkspaceEditorPaneContext.Provider value={split.openFileEditor}>
-            <OpenWorkspaceReviewPaneContext.Provider value={split.openReview}>
-              <RightPanel isOpen={rightPanelVisible} width={RIGHT_PANEL_WIDTH} />
-            </OpenWorkspaceReviewPaneContext.Provider>
-          </OpenWorkspaceEditorPaneContext.Provider>
-        )}
         {operationalAccess && !hideWorkspacePanels && (
           <SubagentPanel shown={subagentPanelShown} laneOffset={rightLaneWidth} />
         )}

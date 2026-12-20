@@ -8,7 +8,7 @@ import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { store } from "@/lib/redux";
 import { appApi } from "@/lib/transport";
 import { BROWSER_PANEL_WIDTH_MIN, BROWSER_PANEL_WIDTH_MAX, clamp, isAssistantsRoute, isWorkspaceRoute } from "@/lib/layout";
-import { setBrowserPanelWidth, setRightPanelOpen, setSessionPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
+import { setBrowserPanelWidth, setSessionPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
 import { closePreviewTab, openPreviewTab, transferPreviewTab } from "@/lib/redux/slices/previewSlice";
 import { openNewRunTab, replaceMcpAppContext, setMcpAppRunId, setPendingRunId, setSelectedCollectionId } from "@/lib/redux/slices/workspaceSlice";
 import { useActiveSpace } from "./use-active-space";
@@ -167,7 +167,6 @@ export function McpAppPanelProvider({ children }: { children: ReactNode }) {
     navigate(mcpAppConversationPath(scope, runId), { replace });
   }, [dispatch, navigate, pathname]);
   const reveal = useCallback((panel: PanelState) => {
-    dispatch(setRightPanelOpen(false));
     dispatch(setSessionPanelOpen(false));
     dispatch(openPreviewTab({ ownerKey: panel.ownerKey, tab: { kind: "app", id: panel.document.id, title: panel.document.app.name } }));
   }, [dispatch]);

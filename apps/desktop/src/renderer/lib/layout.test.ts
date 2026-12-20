@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getChatPanelLayout, getSidebarLayout, hasSidebarPanel, shouldHideRightPanel, shouldHideWorkspacePanels } from "./layout";
+import { getChatPanelLayout, getSidebarLayout, hasSidebarPanel, shouldHidePreviewPanels, shouldHideWorkspacePanels } from "./layout";
 
 describe("getSidebarLayout", () => {
   const collapsed = {
@@ -114,13 +114,13 @@ describe("hasSidebarPanel", () => {
     }
     expect(hasSidebarPanel("/tasks-other")).toBe(false);
     expect(hasSidebarPanel("/assistants-other")).toBe(false);
-    expect(shouldHideRightPanel("/assistants")).toBe(false);
+    expect(shouldHidePreviewPanels("/assistants")).toBe(false);
     expect(shouldHideWorkspacePanels("/assistants")).toBe(true);
   });
 
   it("keeps workspace tools out of the Atlas library and editor", () => {
     for (const route of ["/atlas", "/atlas/page-id", "/atlas/images/new"]) {
-      expect(shouldHideRightPanel(route)).toBe(false);
+      expect(shouldHidePreviewPanels(route)).toBe(false);
       expect(shouldHideWorkspacePanels(route)).toBe(true);
     }
     expect(shouldHideWorkspacePanels("/code/run-1")).toBe(false);
@@ -138,7 +138,7 @@ describe("hasSidebarPanel", () => {
   it("allows previews in Playbooks without the sidebar or workspace tools", () => {
     for (const route of ["/playbooks", "/playbooks/weekly"]) {
       expect(hasSidebarPanel(route)).toBe(false);
-      expect(shouldHideRightPanel(route)).toBe(false);
+      expect(shouldHidePreviewPanels(route)).toBe(false);
       expect(shouldHideWorkspacePanels(route)).toBe(true);
     }
   });

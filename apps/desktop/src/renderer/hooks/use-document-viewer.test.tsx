@@ -6,7 +6,7 @@ import { Provider } from "react-redux";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("./use-mode-config", () => ({ useModeConfig: () => ({ mode: "developer" }) }));
-import appSettings, { setRightPanelOpen, setSessionPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
+import appSettings, { setSessionPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
 import workspace from "@/lib/redux/slices/workspaceSlice";
 import preview, { openPreviewTab } from "@/lib/redux/slices/previewSlice";
 import { DocumentViewerProvider, useDocumentViewer } from "./use-document-viewer";
@@ -28,7 +28,7 @@ describe("document preview tabs", () => {
   it.each(["pdf", "xlsx", "docx"] as const)("opens real %s files alongside other resources in Atlas", (docType) => {
     const state = configureStore({ reducer: { appSettings, workspace, preview, backends: () => ({ activeBackendId: null }) } });
     const key = JSON.stringify(["local", "atlas-preview"]);
-    state.dispatch(setRightPanelOpen(true)); state.dispatch(setSessionPanelOpen(true));
+    state.dispatch(setSessionPanelOpen(true));
     state.dispatch(openPreviewTab({ ownerKey: key, tab: { kind: "browser", id: "page", title: "Page", faviconUrl: null, isLoading: false, isCrashed: false } }));
     const h = renderHook(() => useDocumentViewer(), { wrapper: ({ children }: { children: ReactNode }) =>
       <Provider store={state}><MemoryRouter initialEntries={["/atlas"]}><DocumentViewerProvider>{children}</DocumentViewerProvider></MemoryRouter></Provider> });
@@ -40,7 +40,6 @@ describe("document preview tabs", () => {
     expect(h.result.current.currentDoc).toEqual(first);
     expect(state.getState().preview.byOwner[key].activeTabId).toBe(id);
     expect(state.getState().preview.byOwner[key].tabs).toHaveLength(3);
-    expect(state.getState().appSettings.rightPanelOpen).toBe(false);
     expect(state.getState().appSettings.sessionPanelOpen).toBe(false);
   });
 });

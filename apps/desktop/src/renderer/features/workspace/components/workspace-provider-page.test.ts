@@ -168,7 +168,7 @@ vi.mock("@/lib/redux/hooks", () => ({
 }));
 
 vi.mock("@/hooks/use-mode-config", () => ({
-  useModeConfig: () => ({ mode: page.mode, showTabs: page.mode === "developer", showChangesTab: page.mode === "developer", showTerminal: false }),
+  useModeConfig: () => ({ mode: page.mode, showTabs: page.mode === "developer", showWorkspaceReview: page.mode === "developer", showTerminal: false }),
 }));
 vi.mock("@/components/layout/sidebar/project-icon", () => ({
   ProjectIcon: () => null,
