@@ -15,10 +15,6 @@ vi.mock("@/lib/redux/api/shellApi", () => ({
   useGetMentionableAppsQuery: getMentionableApps,
 }));
 
-vi.mock("@/lib/redux/api", () => ({
-  useListProjectIssuesQuery: () => ({ data: [], isLoading: false }),
-}));
-
 const directory = {
   name: "components",
   fullPath: "/repo/src/components",
@@ -49,7 +45,6 @@ function renderDropdown(overrides: { filterText?: string; providerId?: string; w
       onSelectSkill,
       onSelectFile,
       onNavigateFile,
-      onSelectIssue: vi.fn(),
       onClose,
       dropdownRef: createRef<HTMLDivElement>(),
     }),

@@ -61,11 +61,6 @@ export type CodexActiveRunState = CodexEventRunState & {
 interface CodexRunCoordinatorOptions {
   /** Getter, not a value — the driver's config object is refreshed in place. */
   getDefaultModel?: () => string | undefined;
-  onReviewCompleted?: (
-    runId: string,
-    itemId: string,
-    reviewText: string,
-  ) => void;
   logger?: AdapterLogger;
 }
 
@@ -220,7 +215,6 @@ export function createCodexRunCoordinator(
 
   const eventMapper = createCodexEventMapper({
     getRunState: (runId) => activeRuns.get(runId),
-    onReviewCompleted: options.onReviewCompleted,
     onParentThreadStarted: (runId, threadId) => {
       sessionIdMap.set(runId, threadId);
     },

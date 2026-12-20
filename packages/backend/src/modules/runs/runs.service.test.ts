@@ -108,8 +108,7 @@ vi.mock("fs", async (importOriginal) => {
 
 // Mock only the fire-and-forget side of the workspace aggregate.
 // workspaceRepo runs against the real test DB so runs.service can find/update
-// workspaces created via createWorkspace(...). createDiff and logWorkspaceActivity
-// are stubbed so the diff/activity side effects don't try to do real work.
+// workspaces created via createWorkspace(...). The diff writer is stubbed.
 vi.mock("../workspace", async () => {
   const actual = await vi.importActual<typeof import("../workspace")>(
     "../workspace",
@@ -122,7 +121,6 @@ vi.mock("../workspace", async () => {
         .fn()
         .mockResolvedValue({ success: true, data: "diff-id" }),
     },
-    logWorkspaceActivity: vi.fn(),
   };
 });
 

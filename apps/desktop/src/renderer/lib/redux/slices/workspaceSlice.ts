@@ -3,7 +3,6 @@ import { acknowledgeProviderLogin, closeProviderLogin, openProviderLogin, type P
 export type { ProviderAuthTerminalState } from "@/features/workspace/lib/provider-auth-terminal";
 import type { FileNode, FileContentResponse } from "@/features/workspace/types/file-explorer";
 import type { IssueWithEntity } from "@/lib/redux/api/entitiesApi";
-import type { SignalWithEntity } from "@/lib/redux/api/signalsApi";
 import {
   contextItemKey,
   isSameContextItem,
@@ -22,13 +21,7 @@ import {
   workspaceReviewKey,
 } from "../../../../shared/ui-state-keys";
 
-export interface ReviewTab {
-  id: string;
-  title: string;
-  status: string;
-}
-
-export type WorkspaceSidebarTab = "files" | "changes" | "reviews";
+export type WorkspaceSidebarTab = "files" | "changes";
 
 /** The model actually submitted, independent of the chat currently on screen. */
 export interface SentMessageModel {
@@ -55,8 +48,6 @@ interface WorkspaceViewSnapshot {
   openRunIds?: string[];
   previousNonEditorTab: string | null;
   openIssueTabs: IssueWithEntity[];
-  openSignalTabs: SignalWithEntity[];
-  openNoteTabs: ReviewTab[];
   sidebarTab: WorkspaceSidebarTab;
   reviewTabOpen?: boolean;
   reviewMinimized?: boolean;
@@ -120,7 +111,7 @@ export interface WorkspaceState {
   /** Tab that was active before "editor" was opened — used to restore on editor close. */
   previousNonEditorTab: string | null;
   /**
-   * What the next message carries besides its text — files, issues, signals,
+   * What the next message carries besides its text — files, issues,
    * skills, and browser/code selections in one insertion-ordered list. See
    * `features/workspace/lib/composer-context.ts` for the union and its identity
    * rules; read it through `useComposerContext()`.
@@ -135,13 +126,9 @@ export interface WorkspaceState {
   /** The conversation opened from each plugin page, scoped to backend/space/app. */
   mcpAppRunIdByKey: Record<string, string>;
   openIssueTabs: IssueWithEntity[];
-  openSignalTabs: SignalWithEntity[];
-  openNoteTabs: ReviewTab[];
   reviewTabOpen: boolean;
   reviewMinimized: boolean;
   reviewRunId: string | null;
-  pendingGoal: string | null;
-  pendingAutoExecute: boolean;
   /**
    * Purpose-scoped provider login terminal. Unlike the general workspace
    * terminal this may be shown in every mode, but only after an explicit
@@ -206,13 +193,9 @@ const initialState: WorkspaceState = {
   runDirectoryDrafts: {},
   mcpAppRunIdByKey: {},
   openIssueTabs: [],
-  openSignalTabs: [],
-  openNoteTabs: [],
   reviewTabOpen: false,
   reviewMinimized: false,
   reviewRunId: null,
-  pendingGoal: null,
-  pendingAutoExecute: false,
   providerAuthTerminal: null,
   pendingReviewTarget: null,
   pendingRunId: null,
@@ -229,8 +212,6 @@ function snapshotWorkspaceView(state: WorkspaceState): WorkspaceViewSnapshot {
     openRunIds: state.openRunIds,
     previousNonEditorTab: state.previousNonEditorTab,
     openIssueTabs: state.openIssueTabs,
-    openSignalTabs: state.openSignalTabs,
-    openNoteTabs: state.openNoteTabs,
     sidebarTab: state.sidebarTab,
     reviewTabOpen: state.reviewTabOpen,
     reviewMinimized: state.reviewMinimized || undefined,
@@ -251,8 +232,6 @@ function restoreWorkspaceView(state: WorkspaceState, view?: WorkspaceViewSnapsho
   state.openRunIds = view?.openRunIds ?? (view && isRunTab(view.activeTab) ? [view.activeTab] : []);
   state.previousNonEditorTab = view?.previousNonEditorTab ?? null;
   state.openIssueTabs = view?.openIssueTabs ?? [];
-  state.openSignalTabs = view?.openSignalTabs ?? [];
-  state.openNoteTabs = view?.openNoteTabs ?? [];
   state.reviewTabOpen = view?.reviewTabOpen ?? false;
   state.reviewMinimized = view?.reviewMinimized ?? false;
   state.reviewRunId = view?.reviewRunId ?? null;
@@ -681,41 +660,6 @@ const workspaceSlice = createSlice({
     clearIssueTabs: (state) => {
       state.openIssueTabs = [];
     },
-    openSignalTab: (state, action: PayloadAction<SignalWithEntity>) => {
-      const entityId = action.payload.signal.entityId;
-      if (!state.openSignalTabs.some((t) => t.signal.entityId === entityId)) {
-        state.openSignalTabs.push(action.payload);
-      }
-      state.activeTab = `signal:${entityId}`;
-    },
-    closeSignalTab: (state, action: PayloadAction<string>) => {
-      const entityId = action.payload;
-      state.openSignalTabs = state.openSignalTabs.filter(
-        (t) => t.signal.entityId !== entityId,
-      );
-      if (state.activeTab === `signal:${entityId}`) {
-        state.activeTab = "editor";
-      }
-    },
-    clearSignalTabs: (state) => {
-      state.openSignalTabs = [];
-    },
-    openNoteTab: (state, action: PayloadAction<ReviewTab>) => {
-      if (!state.openNoteTabs.some((t) => t.id === action.payload.id)) {
-        state.openNoteTabs.push(action.payload);
-      }
-      state.activeTab = `note:${action.payload.id}`;
-    },
-    closeNoteTab: (state, action: PayloadAction<string>) => {
-      const noteId = action.payload;
-      state.openNoteTabs = state.openNoteTabs.filter((t) => t.id !== noteId);
-      if (state.activeTab === `note:${noteId}`) {
-        state.activeTab = "editor";
-      }
-    },
-    clearNoteTabs: (state) => {
-      state.openNoteTabs = [];
-    },
     openNewRunTab: (state) => {
       state.activeTab = "new-run";
     },
@@ -723,16 +667,6 @@ const workspaceSlice = createSlice({
       if (state.activeTab === "new-run") {
         state.activeTab = "editor";
       }
-    },
-    setPendingGoal: (state, action: PayloadAction<string>) => {
-      state.pendingGoal = action.payload;
-    },
-    setPendingAutoExecute: (state, action: PayloadAction<boolean>) => {
-      state.pendingAutoExecute = action.payload;
-    },
-    clearPendingGoal: (state) => {
-      state.pendingGoal = null;
-      state.pendingAutoExecute = false;
     },
     openProviderAuthTerminal: {
       prepare: (request: { providerId: string; command: string }) => ({ payload: { ...request, id: crypto.randomUUID() } }),
@@ -820,17 +754,8 @@ export const {
   openIssueTab,
   closeIssueTab,
   clearIssueTabs,
-  openSignalTab,
-  closeSignalTab,
-  clearSignalTabs,
-  openNoteTab,
-  closeNoteTab,
-  clearNoteTabs,
   openNewRunTab,
   closeNewRunTab,
-  setPendingGoal,
-  setPendingAutoExecute,
-  clearPendingGoal,
   openProviderAuthTerminal,
   markProviderAuthCommandSent,
   closeProviderAuthTerminal,

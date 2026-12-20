@@ -4,11 +4,11 @@ import { ArrowUp, Check, Close, Pin, PinFilled, Plus } from "@/components/ui/ico
 import { useClickOutside } from "@/hooks/use-click-outside";
 
 export interface MobileTab {
-  /** Matches `activeTab` (run id, "editor", "issue:<id>", "note:<id>", …). */
+  /** Matches `activeTab` (run id, "editor", "issue:<id>", …). */
   id: string;
   label: string;
   icon: ReactNode;
-  group: "Editor" | "Issues" | "Signals" | "Notes" | "Review" | "Runs";
+  group: "Editor" | "Issues" | "Notes" | "Review" | "Runs";
   onSelect: () => void;
   isPinned?: boolean;
   onTogglePin?: () => void;
@@ -18,7 +18,6 @@ export interface MobileTab {
 const GROUP_ORDER: MobileTab["group"][] = [
   "Editor",
   "Issues",
-  "Signals",
   "Notes",
   "Review",
   "Runs",

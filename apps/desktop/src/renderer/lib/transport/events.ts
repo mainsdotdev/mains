@@ -84,9 +84,6 @@ export const appEvents = {
     onScriptComplete: bind<typeof window.api.workspace.onScriptComplete>(
       CHANNELS.workspace.scriptComplete,
     ),
-    onFindingsChanged: bind<typeof window.api.workspace.onFindingsChanged>(
-      CHANNELS.workspace.findingsChanged,
-    ),
     onGitStateChanged: bind<typeof window.api.workspace.onGitStateChanged>(
       CHANNELS.workspace.gitStateChanged,
     ),

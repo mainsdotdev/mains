@@ -21,7 +21,6 @@ import {
   mapPersistedCodexSubAgents,
   mapSandboxMode,
   normalizeCodexResumeError,
-  parseCodexReviewFindings,
   relativizeGoalMentions,
 } from "./codex.driver";
 import { mapImageGenerationLifecycle } from "./codex-event-mapper";
@@ -652,88 +651,5 @@ describe("codex.driver / buildCodexReviewTarget", () => {
     expect(() =>
       buildCodexReviewTarget({ type: "custom" }),
     ).toThrow("Instructions are required");
-  });
-});
-
-describe("codex.driver / parseCodexReviewFindings", () => {
-  it("returns empty array for empty / non-string input", () => {
-    expect(parseCodexReviewFindings("")).toEqual([]);
-    expect(parseCodexReviewFindings(null as unknown as string)).toEqual([]);
-    expect(parseCodexReviewFindings(undefined as unknown as string)).toEqual([]);
-  });
-
-  it("returns empty array when no priority markers found", () => {
-    expect(parseCodexReviewFindings("This is just plain review text.")).toEqual([]);
-  });
-
-  it("parses a single P1 finding with line range", () => {
-    const text = `- [P1] Use of any type — src/foo.ts:42-45
-  This bypasses the type system. Replace with a concrete type.`;
-    expect(parseCodexReviewFindings(text)).toEqual([
-      {
-        severity: "critical",
-        title: "Use of any type",
-        file: "src/foo.ts",
-        lineStart: 42,
-        lineEnd: 45,
-        message: "Use of any type",
-        reason: "This bypasses the type system. Replace with a concrete type.",
-      },
-    ]);
-  });
-
-  it("maps P1/P2/P3 to critical/warning/info", () => {
-    const text = `- [P1] Critical issue — file.ts:1
-  Critical desc
-
-- [P2] Warning issue — file.ts:5
-  Warning desc
-
-- [P3] Info issue — file.ts:10
-  Info desc`;
-    const findings = parseCodexReviewFindings(text);
-    expect(findings).toHaveLength(3);
-    expect(findings[0].severity).toBe("critical");
-    expect(findings[1].severity).toBe("warning");
-    expect(findings[2].severity).toBe("info");
-  });
-
-  it("handles single-line ranges (lineEnd undefined)", () => {
-    const text = `- [P2] Single line — src/x.ts:7
-  Body`;
-    const findings = parseCodexReviewFindings(text);
-    expect(findings[0].lineStart).toBe(7);
-    expect(findings[0].lineEnd).toBeUndefined();
-  });
-
-  it("handles findings with no line numbers", () => {
-    const text = `- [P3] No location — src/x.ts
-  General feedback`;
-    const findings = parseCodexReviewFindings(text);
-    expect(findings).toHaveLength(1);
-    expect(findings[0].lineStart).toBeUndefined();
-    expect(findings[0].lineEnd).toBeUndefined();
-    expect(findings[0].file).toBe("src/x.ts");
-  });
-
-  it("falls back to title when body is empty", () => {
-    const text = `- [P2] Just a title — file.ts:1
-`;
-    const findings = parseCodexReviewFindings(text);
-    expect(findings[0].reason).toBe("Just a title");
-  });
-
-  it("skips malformed finding blocks but parses surrounding ones", () => {
-    const text = `- [P1] Good finding — file.ts:1
-  Good desc
-
-- [P2] Malformed (no separator)
-
-- [P3] Another good one — file.ts:5
-  Another desc`;
-    const findings = parseCodexReviewFindings(text);
-    // Malformed in the middle shouldn't crash parsing of the others
-    expect(findings.length).toBeGreaterThanOrEqual(1);
-    expect(findings[0].file).toBe("file.ts");
   });
 });

@@ -3,27 +3,22 @@ import { useOpenWorkspaceReview } from "../hooks/use-open-workspace-review";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useGetLatestWorkspaceDiffQuery,
-  useListReviewFindingsByWorkspaceQuery,
   useDiscardWorkspacePathsMutation,
   useResyncWorkspaceDiffMutation,
   type WorkspaceDiff,
-  type FindingSeverity,
 } from "@/lib/redux/api";
 import { FileIconComponent, Review } from "@/components/ui/icons";
 import {
   Diff,
-  CircleDot,
-
   Refresh,
   Undo,
 } from "@/components/ui/icons";
 import { Alert, Button, Caption, Text, toast } from "@/components/ui";
 import { extractErrorMessage } from "@/lib/extract-error-message";
-import { DIFF_ADDED_TEXT, DIFF_REMOVED_TEXT, SEVERITY_TEXT } from "../lib/severity";
+import { DIFF_ADDED_TEXT, DIFF_REMOVED_TEXT } from "../lib/severity";
 import { parseFileDiffSegment, parsePerFileStats } from "../lib/parse-diff";
 import { FileStatusLetter } from "./file-status-letter";
 import { preloadWorkspaceReview } from "./lazy-workspace-review";
-import { normalizePath, pathsMatch } from "../lib/path-utils";
 import { describeDiscard, type DiscardTarget } from "../lib/describe-discard";
 
 interface DiffSectionProps {
@@ -47,32 +42,6 @@ function DiffStats({ stats }: { stats: WorkspaceDiff["stats"] }) {
       )}
       {deletions && (
         <span className={DIFF_REMOVED_TEXT}>-{deletions}</span>
-      )}
-    </Text>
-  );
-}
-
-/** Finding severity indicator dots */
-function FindingBadges({ counts }: { counts: Record<FindingSeverity, number> }) {
-  return (
-    <Text as="div" size="t" tone="inherit" className="flex items-center gap-1 tabular-nums shrink-0">
-      {counts.critical > 0 && (
-        <span className="flex items-center gap-0.5">
-          <CircleDot className={`size-2 ${SEVERITY_TEXT.critical}`} />
-          <span className={SEVERITY_TEXT.critical}>{counts.critical}</span>
-        </span>
-      )}
-      {counts.warning > 0 && (
-        <span className="flex items-center gap-0.5">
-          <CircleDot className={`size-2 ${SEVERITY_TEXT.warning}`} />
-          <span className={SEVERITY_TEXT.warning}>{counts.warning}</span>
-        </span>
-      )}
-      {counts.info > 0 && (
-        <span className="flex items-center gap-0.5">
-          <CircleDot className={`size-2 ${SEVERITY_TEXT.info}`} />
-          <span className={SEVERITY_TEXT.info}>{counts.info}</span>
-        </span>
       )}
     </Text>
   );
@@ -107,34 +76,6 @@ export function DiffSection({
     () => (diffText ? parsePerFileStats(diffText, untrackedFiles) : {}),
     [diffText, untrackedFiles],
   );
-
-  const { data: allFindings } = useListReviewFindingsByWorkspaceQuery(
-    { workspaceId },
-    { skip: !workspaceId },
-  );
-
-  const diffFiles = diff?.files;
-  const findingsByFile = useMemo(() => {
-    const map: Record<string, Record<FindingSeverity, number>> = {};
-    if (!allFindings) return map;
-    for (const f of allFindings) {
-      if (f.isApproved) continue;
-      const fNorm = normalizePath(f.file);
-      // This list is the changed files and nothing else, so a finding on a file
-      // the diff doesn't touch has no row to attach to — it stays in the review
-      // panel rather than inventing an entry here.
-      const matchedFile = diffFiles?.find((dp: string) => pathsMatch(normalizePath(dp), fNorm));
-      if (!matchedFile) continue;
-      if (!map[matchedFile]) map[matchedFile] = { critical: 0, warning: 0, info: 0 };
-      const sev = (
-        ["critical", "warning", "info"].includes(f.severity)
-          ? f.severity
-          : "info"
-      ) as FindingSeverity;
-      map[matchedFile][sev]++;
-    }
-    return map;
-  }, [allFindings, diffFiles]);
 
   const [discardWorkspacePaths] = useDiscardWorkspacePathsMutation();
   /** Path being reverted — its row keeps the spinner until the call settles. */
@@ -270,9 +211,6 @@ export function DiffSection({
                     </Text>
                   )}
                 </div>
-                {findingsByFile[filePath] && (
-                  <FindingBadges counts={findingsByFile[filePath]} />
-                )}
               </Button>
               {/* Stacked rather than swapped: Undo sits over the status letter,
                   so revealing it can't shift the row under the cursor. */}

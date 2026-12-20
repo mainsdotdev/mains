@@ -89,8 +89,8 @@ Mains is an Electron 45 desktop app (React 19 renderer, SQLite + Drizzle ORM). C
 
 **Preload** (`src/preload/index.ts`)
 - Exposes `window.api` object with typed IPC methods
-- Namespaced by domain: `api.account`, `api.app`, `api.appSettings`, `api.automations`, `api.bridge`, `api.browser`, `api.connections`, `api.documents`, `api.entities`, `api.fileExplorer`, `api.gitFlow`, `api.imageProxy`, `api.issues`, `api.localBackend`, `api.platform`, `api.projects`, `api.providers`, `api.pullRequests`, `api.pulse`, `api.remoteBackends`, `api.runs`, `api.runArtifacts`, `api.runContext`, `api.runTurns`, `api.shell`, `api.signals`, `api.space`, `api.ssh`, `api.stats`, `api.sync`, `api.tasks`, `api.terminal`, `api.toolCalls`, `api.updates`, `api.workspace`
-- The `workspace` namespace is an aggregate — it covers workspace lifecycle plus reviews, review findings, diffs, and activity. Connection credentials/states are folded into `api.connections`; project resources and linked issues into `api.projects`.
+- Namespaced by domain: `api.account`, `api.app`, `api.appSettings`, `api.automations`, `api.bridge`, `api.browser`, `api.connections`, `api.documents`, `api.entities`, `api.fileExplorer`, `api.gitFlow`, `api.imageProxy`, `api.issues`, `api.localBackend`, `api.platform`, `api.projects`, `api.providers`, `api.pullRequests`, `api.pulse`, `api.remoteBackends`, `api.runs`, `api.runArtifacts`, `api.runContext`, `api.runTurns`, `api.shell`, `api.space`, `api.ssh`, `api.stats`, `api.sync`, `api.terminal`, `api.toolCalls`, `api.updates`, `api.workspace`
+- The `workspace` namespace is an aggregate — it covers workspace lifecycle and diffs. Connection credentials/states are folded into `api.connections`.
 - **There is no `api.git`.** The `git` module is main-process-internal (see **Git Module**); renderer git effects go through `api.workspace.*`, `api.gitFlow.*`, and `projects:listBranches`.
 - After modifying preload, restart dev server to pick up changes
 - Loaded backend/provider adapters also require a main-process restart (`rs` in the running Forge terminal); a renderer refresh does not replace them.
@@ -133,18 +133,17 @@ Each domain module follows a layered pattern (see `../../packages/backend/src/mo
 
 **Throw-style, not envelopes.** Services do *not* return `ServiceResponse`. They return plain values and throw; the `ok()`/`fail()` envelope is constructed once at the IPC seam by `handle()`. The **absence rule**: single-item *reads* return `T | null` (absence is a legitimate state); *mutations* whose target is missing throw (`"Workspace not found"`). Error messages travel to the renderer as-is — write messages users can read.
 
-**No controller layer.** Earlier versions had a `{name}.controller.ts` between `ipc.ts` and `service.ts`. It was a pure pass-through and has been removed. Argument unpacking (e.g. `{ projectId, resourceId }` → two args) lives at the `ipc.ts` call site.
+**No controller layer.** Earlier versions had a `{name}.controller.ts` between `ipc.ts` and `service.ts`. It was a pure pass-through and has been removed. Argument unpacking (e.g. `{ id, payload }` → two args) lives at the `ipc.ts` call site.
 
-**Cross-module access** goes through service methods or named barrel functions (`logWorkspaceActivity`, `recordWorkspaceDiff`, `getConnectionWithSecrets`, `getIssuesByResourceIds`) — never another module's repo.
+**Cross-module access** goes through service methods or named barrel functions (`recordWorkspaceDiff`, `getConnectionWithSecrets`) — never another module's repo.
 
 Shared backend domains: `account`, `appSettings`, `automations`, `backend`, `bridge`, `collections`, `connections`, `entities`, `fileExplorer`, `git`, `gitFlow`, `imageProxy`, `projects`, `providers`, `pullRequests`, `pulse`, `runs`, `search`, `space`, `stats`, `sync`, `tailscale`, `terminal`, `tools`, `workspace`. Desktop-only adapters and integrations remain under `src/main/modules/`: `appshots`, `browser`, `keyboardShortcuts`, `localBackend`, `mcpApps`, `remoteBackends`, `ssh`, and `updates`, plus the native halves of split domains.
 
 Not every domain has all six files. Domains that own no tables skip `repo`/`dto`, and `git` / `tailscale` have no `ipc.ts` at all. When adding a domain, match a sibling with similar responsibilities rather than blindly copying `account/`; keep native host adapters out of the backend package.
 
 **Aggregate modules** — one folder owns several tables (details in CONTEXT.md):
-- `workspace` → `workspaces`, `workspace_activity`, `workspace_diffs`, `reviews`, `review_findings`
+- `workspace` → `workspaces`, `workspace_diffs`
 - `connections` → `connections`, `connection_tokens`, `connection_states`
-- `projects` → `projects`, `project_resources`
 
 ### IPC Convention
 
@@ -156,7 +155,7 @@ Sites that reference the registry:
 2. `../../packages/backend/src/modules/{name}/{name}.ipc.ts` — `ipcMain.handle(CHANNELS.entities.getAll, ...)`
 3. `src/renderer/lib/redux/api/{name}Api.ts` — `{ handler: CHANNELS.entities.getAll }`
 
-Channel namespaces: `account`, `app`, `appSettings`, `automations`, `backend`, `bridge`, `browser`, `connections`, `documents`, `entities`, `fileExplorer`, `gitFlow`, `imageProxy`, `issues`, `localBackend`, `projects`, `providers`, `pullRequests`, `pulse`, `remoteBackends`, `runArtifacts`, `runContext`, `runToolCalls`, `runTurns`, `runs`, `search`, `shell`, `signals`, `space`, `ssh`, `stats`, `sync`, `tasks`, `terminal`, `toolCalls`, `updates`, `workspace`.
+Channel namespaces: `account`, `app`, `appSettings`, `automations`, `backend`, `bridge`, `browser`, `connections`, `documents`, `entities`, `fileExplorer`, `gitFlow`, `imageProxy`, `issues`, `localBackend`, `projects`, `providers`, `pullRequests`, `pulse`, `remoteBackends`, `runArtifacts`, `runContext`, `runToolCalls`, `runTurns`, `runs`, `search`, `shell`, `space`, `ssh`, `stats`, `sync`, `terminal`, `toolCalls`, `updates`, `workspace`.
 
 All IPC responses use the `ServiceResponse<T>` envelope: `{ success: true, data }` or `{ success: false, error }`, built by `ok()` / `fail()` from `@mains/contracts/service-response`. The renderer unwraps it exactly once, in `ipcBaseQuery` — never in `transformResponse`.
 
@@ -182,13 +181,11 @@ Core tables:
 - `appSettings` — App-level config (activeSpaceId, enableWorktrees, seedVersion)
 - `providers` — Agent runtimes keyed by the canonical IDs from `@mains/contracts/provider-ids`
 - `projects` — Groups workspaces by shared remote origin (rootPath, workspacesPath, defaultBranch, scripts)
-- `projectResources` — Pivot linking projects to `connectionResources` (owned by the `projects` aggregate)
 - `workspaces` — Local repos with status tracking (backlog → todo → in_progress → in_review → done → canceled → duplicate)
-- `entities` — Unified canonical content (tasks, issues, etc.)
-- `tasks` / `issues` — Domain-specific views on entities
+- `entities` — Unified canonical content,
+- `issues` — Domain-specific view on entities
 - `issueStatuses` — Mains' own issue statuses, each `open` or `closed`; `issues.state` keeps the provider's raw state name, `issues.statusId` the mapped status the inbox filters on (see CONTEXT.md "issue status")
 - `issueStatusMappings` / `syncCursors` — owned by `sync`: the user's provider-state → status overrides, and each incremental fetcher's last sync per resource
-- `signals` — Lightweight notification/event records surfaced in the UI
 - `connections` / `connectionTokens` / `connectionResources` / `connectionStates` — External service connections, encrypted token blobs, linked resources, integration state
 - `spaces` — User-defined UI/prompt configurations. `providerId` and `mode` drive `/code`. Claude Code and Codex support all three modes. Cursor, OpenCode and Antigravity support Code (`developer`). [Provider mode contract](../../packages/contracts/src/modes.ts)
 - `runs` / `runTurns` / `runContext` / `runArtifacts` — Agent run flow with session resumption via `sessionId` and turn tracking
@@ -196,9 +193,7 @@ Core tables:
 - `toolCalls` — Tool invocation tracking with nested calls (`parentToolCallId`). There is no `tools` table — the registry is in-code.
 - `automations` / `automationRuns` — Scheduled/triggered automation definitions and their execution records
 - `pulses` — Scheduled automation definitions backing the `/pulse` route; each carries a `mode` (fixed at creation) and targets a workspace (developer) or an optional collection (work/chat)
-- `workspaceActivity` — Workspace activity log (types: diff, review, finding, commit, pr)
 - `workspaceDiffs` — Git diffs captured per workspace/run (base ref, diff text, files, stats)
-- `reviews` / `reviewFindings` — Workspace-level review notes (open → in_review → approved/rejected) and their findings
 
 ### Key Subsystems
 
@@ -209,11 +204,11 @@ Core tables:
 - Issue fetchers are **incremental**: `sync_cursors` holds each resource's last sync, the next run asks only for changes (closed issues included) and pages up to 1000 items; they throw rather than return `[]` on failure (see CONTEXT.md "sync cursor"). Manual sync lives in the Tasks sidebar
 
 **Workspace System** (`../../packages/backend/src/modules/workspace/`)
-- Aggregate module: workspaces + activity + diffs + reviews + findings under one 6-file layout and one `workspace:*` channel namespace
+- Aggregate module: workspaces and diffs under one 6-file layout and one `workspace:*` channel namespace
 - **Workspace intake**: `workspace:createFromSource` turns a repo into a project + workspace pair. Four acquisitions (`folder`, `clone`, `init`, `worktree`) feed one shared intake tail (git import → `findOrCreateProject` → derive `workspacesPath` → assemble metadata → `createWorkspace`). Never re-inline this at call sites.
 - **Workspace git operations**: `workspace:createBranch`, `workspace:renameBranch`, `workspace:switchBranch`, `workspace:discardPaths`, `workspace:listGitStates` (+ the `workspace:gitStateChanged` watcher event). The current branch is read live from git; its only persisted form is `metadata.lastBranch`, a last-known hint that Bridge replicas show for other devices' checkouts and that this device never reads back.
 - **Branch model**: `projects.defaultBranch` = repository integration branch; `workspaces.baseBranch` = that workspace's PR target (repointed at the parent branch by `workspace:createBranch`); the checked-out branch lives only in git.
-- Cross-module writers use the named barrel functions `logWorkspaceActivity`, `recordWorkspaceDiff`, `clearWorkspaceDiff`.
+- Cross-module writers use the named barrel functions `recordWorkspaceDiff` and `clearWorkspaceDiff`.
 
 **Runs System** (`../../packages/backend/src/modules/runs/`)
 - Runs track agent sessions with turns, context, artifacts, and tool calls
@@ -242,9 +237,9 @@ Core tables:
 - A crashed main-window renderer reloads on its own (Cmd+R is disabled, so there is no other way back); 3 crashes within a minute stop that and ask Reload / Quit. A hung renderer (`unresponsive`) gets a Wait / Reload prompt that closes itself on `responsive`; Reload kills the renderer (`forcefullyCrashRenderer`) so the reload gets a fresh process. Quitting and clean exits are ignored. Other helper processes (GPU, utilities) are logged via `child-process-gone`
 
 **Projects System** (`../../packages/backend/src/modules/projects/`)
-- Groups workspaces by shared git remote origin; owns `project_resources`
+- Groups workspaces by shared git remote origin
 - Tracks rootPath, workspacesPath (worktree dir), branches, scripts (setup, run, archive)
-- `findByRemoteOrigin`, `findOrCreate`, archive, `listBranchNames`, and the cross-aggregate `projects:listIssues` (project → resources → entities, orchestrated at the service layer)
+- `findByRemoteOrigin`, `findOrCreate`, archive, and `listBranchNames`
 
 **Provider Adapters** (`../../packages/backend/src/modules/providers/adapters/`)
 - `WorkRunAdapter` gives provider SDKs and CLI drivers a common execution interface and typed events (`log`, `tool_call`, `command`, `artifact`, `status`, `plan_update`). Providers can implement `archiveSession` and `unarchiveSession` for persisted native sessions.
@@ -260,7 +255,7 @@ Core tables:
 - `fake.driver.ts` — in-memory driver used by tests
 - `work-run-core.ts` — shared run loop / event plumbing used by every driver
 - `adapter.shared.ts` — common helpers used by every driver
-- `mains-mcp-server.ts`, `mains-tools.core.ts`, `mains-tools.schemas.ts`, `mains-tools.registry.ts` — in-process MCP server and the **mains tools** (`RegisterDeliverable`, `SaveReview`, `SaveFinding`, `SaveFindings`). Handler logic lives once in core, the Zod schema once in schemas, assembly once in the registry with `providers` and `modes` allowlists (review tools are developer-only; `RegisterDeliverable` is available in Code and Work; a separate voice scope exposes Codex coordination tools in all modes). Git is not among them: commits and PRs are the user's job through the git-actions panel, or the agent's through the shell. Never hand-write a tool definition inside a driver.
+- `mains-mcp-server.ts`, `mains-tools.core.ts`, `mains-tools.schemas.ts`, `mains-tools.registry.ts` — in-process MCP server and the **mains tools** (including `RegisterDeliverable` and `RegisterApp`). Handler logic lives once in core, the Zod schema once in schemas, assembly once in the registry with `providers` and `modes` allowlists (`RegisterDeliverable` is available in Code and Work, and a separate voice scope exposes Codex coordination tools in all modes). Git is not among them: commits and PRs are the user's job through the git-actions panel, or the agent's through the shell. Never hand-write a tool definition inside a driver.
 - **Mode harness** (`src/shared/mode-harness.ts`) — per-mode prompt delta, tool policy, and per-provider config defaults/overrides, resolved once per run in `runs.service` (never inside a driver, never via the cached `AdapterConfig`). Drivers receive the resolved values on the per-run request (`extraInstructions`, `toolPolicy`, `configSnapshot`) and apply them natively: claude appends to the `claude_code` system-prompt preset + allow/disallow lists, codex sends `developerInstructions` + sandbox override (chat = `read-only`) + `personality` (work/chat = `friendly`) + `planMode`/`goalMode` pinned off (plan in work/chat, goal in chat — on create, resume, and fork), cursor prefixes the prompt + agent mode (chat = `ask`). Continue/fork re-derive the harness from the run row's `mode` snapshot.
 - Hook system for pre/post tool execution and subagent coordination; pre-approved tool list (Bash, Read, Glob, Grep, …) with interactive approval for others
 
@@ -378,7 +373,7 @@ Core tables:
 ### Frontend Conventions
 
 - **Redux**: RTK Query with custom `ipcBaseQuery`, `baseApi.injectEndpoints()` per domain
-- **Redux API files** (`src/renderer/lib/redux/api/`): `accountApi`, `appSettingsApi`, `automationsApi`, `connectionsApi`, `entitiesApi`, `gitFlowApi`, `projectsApi`, `providersApi`, `pullRequestsApi`, `pulseApi`, `runsApi`, `shellApi`, `signalsApi`, `spaceApi`, `statsApi`, `syncApi`, `toolsApi`, `updatesApi`, `workspaceApi` — all built on `baseApi.ts`. The barrel is `export * from "./xApi"` per file — adding an endpoint is one edit, in the file that owns it; only `baseApi` itself is re-exported explicitly, since its IPC base query is not public. Aggregate APIs use split RTK Query tag types (e.g. `workspaceApi`: `Workspace`, `WorkspaceActivity`, `WorkspaceDiff`, `WorkspaceReview`, `WorkspaceFinding`) so UI sections refresh independently.
+- **Redux API files** (`src/renderer/lib/redux/api/`): `accountApi`, `appSettingsApi`, `automationsApi`, `connectionsApi`, `entitiesApi`, `gitFlowApi`, `projectsApi`, `providersApi`, `pullRequestsApi`, `pulseApi`, `runsApi`, `shellApi`, `spaceApi`, `statsApi`, `syncApi`, `toolsApi`, `updatesApi`, `workspaceApi` — all built on `baseApi.ts`. The barrel is `export * from "./xApi"` per file — adding an endpoint is one edit, in the file that owns it; only `baseApi` itself is re-exported explicitly, since its IPC base query is not public. Aggregate APIs use split RTK Query tag types (e.g. `workspaceApi`: `Workspaces`, `WorkspaceDiffs`) so UI sections refresh independently.
 - **Redux slices** (`src/renderer/lib/redux/slices/`): `appSettingsSlice`, `backendsSlice`, `workspaceSlice`, `assistantsSlice`
 - **Hooks**: `use-kebab-case.ts` filenames, `useCamelCase` export names
 - **Components**: `kebab-case.tsx` filenames in feature dirs under `src/renderer/features/{name}/components/`
@@ -454,7 +449,7 @@ iconutil -c icns icon.iconset -o icon.icns
 
 ### Composer Context (renderer)
 
-Everything the composer attaches to the next message — files, issues, signals, skills, browser selections, Lens captures, code selections — is one tagged union, not parallel lists. See CONTEXT.md for the vocabulary.
+Everything the composer attaches to the next message — files, issues, skills, browser selections, Lens captures, code selections — is one tagged union, not parallel lists. See CONTEXT.md for the vocabulary.
 
 - `features/workspace/lib/composer-context.ts` — the `ContextItem` union plus its identity rules (`contextItemKey` for removal, `isSameContextItem` for dedupe) and `groupContextItems` for the per-kind views. The only home for these types.
 - `features/workspace/hooks/use-composer-context.ts` — the read path (`items`, the grouped views, `add` / `remove` / `update` / `clear` / route reset). Updates use the existing keyed context replacement. Route reset preserves global Lens captures and drops workspace-scoped context. Components read it directly; never pass context lists or `onRemoveContextX` down as props. A component that only attaches dispatches `addContextItem` instead of subscribing.

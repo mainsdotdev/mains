@@ -15,7 +15,6 @@ vi.mock("@/hooks/use-active-space", () => ({
   useActiveSpace: () => ({ activeSpaceId: "space", activeSpace: { mode: "developer" } }),
 }));
 vi.mock("./file-explorer", () => ({ FileExplorer: () => null }));
-vi.mock("./activity-section", () => ({ ActivitySection: () => null }));
 
 it("resyncs the active workspace each time Changes opens and updates its file list and count", async () => {
   const workingTrees = new Map([["one", "external.ts"], ["two", "other.ts"]]);
@@ -38,8 +37,6 @@ it("resyncs the active workspace each time Changes opens and updates its file li
         else recordedDiffs.delete(workspaceId);
         return { success: true, data: file ? { files: [file] } : null };
       }
-      case CHANNELS.workspace.listFindingsByWorkspace:
-        return { success: true, data: [] };
       default:
         throw new Error(`Unexpected channel ${channel}`);
     }
@@ -62,6 +59,7 @@ it("resyncs the active workspace each time Changes opens and updates its file li
     store.dispatch(setRightPanelOpen(true));
     render(<Provider store={store}><WorkspaceSidebar /></Provider>, { reactStrictMode: true });
     const changes = await screen.findByRole("button", { name: "Changes" });
+    expect(screen.queryByRole("button", { name: "Activity" })).toBeNull();
     expect(refreshedWorkspaces).toEqual([]);
 
     fireEvent.click(changes);
@@ -69,7 +67,7 @@ it("resyncs the active workspace each time Changes opens and updates its file li
     expect(await within(changes).findByText("(1)")).toBeTruthy();
     expect(refreshedWorkspaces).toEqual(["one"]);
 
-    fireEvent.click(screen.getByRole("button", { name: "Activity" }));
+    fireEvent.click(screen.getByRole("button", { name: "Files" }));
     expect(refreshedWorkspaces).toEqual(["one"]);
     workingTrees.delete("one");
     fireEvent.click(changes);

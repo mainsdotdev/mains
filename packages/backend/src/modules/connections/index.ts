@@ -17,7 +17,6 @@ export type {
   AsanaProject,
   GitlabProject,
   TrelloBoard,
-  SentryProject,
   ConnectionResource,
   ConnectionStateRecord,
   ConnectionStateResponse,

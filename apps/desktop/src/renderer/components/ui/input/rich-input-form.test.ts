@@ -267,7 +267,7 @@ describe("RichInputForm Markdown editing", () => {
     const editor = screen.getByRole("textbox");
     editor.focus();
     pastePlainText(editor, "- Message to @someone");
-    expect(onCaretContextChange.mock.lastCall?.[0].match(/(?:^|\s)([/@#$])(\S*)$/)).toBeNull();
+    expect(onCaretContextChange.mock.lastCall?.[0].match(/(?:^|\s)([/@$])(\S*)$/)).toBeNull();
   });
 
   it.each([
@@ -290,7 +290,7 @@ describe("RichInputForm Markdown editing", () => {
     window.getSelection()!.removeAllRanges();
     window.getSelection()!.addRange(range);
     act(() => document.dispatchEvent(new Event("selectionchange")));
-    expect(onCaretContextChange.mock.lastCall?.[0].match(/(?:^|\s)([/@#$])(\S*)$/)?.[2]).toBe("hero");
+    expect(onCaretContextChange.mock.lastCall?.[0].match(/(?:^|\s)([/@$])(\S*)$/)?.[2]).toBe("hero");
   });
 });
 

@@ -168,17 +168,6 @@ const api = {
       limitPerKind?: number;
     }) => ipcRenderer.invoke(CHANNELS.search.query, input),
   },
-  // Task operations (actionable domain)
-  tasks: {
-    getAll: (options?: { status?: string; limit?: number }) =>
-      ipcRenderer.invoke(CHANNELS.tasks.getAll, options),
-    getById: (entityId: string) =>
-      ipcRenderer.invoke(CHANNELS.tasks.getById, entityId),
-    create: (payload: unknown) => ipcRenderer.invoke(CHANNELS.tasks.create, payload),
-    update: (entityId: string, payload: unknown) =>
-      ipcRenderer.invoke(CHANNELS.tasks.update, entityId, payload),
-    delete: (entityId: string) => ipcRenderer.invoke(CHANNELS.tasks.delete, entityId),
-  },
   // Issue operations (actionable domain)
   issues: {
     getAll: (options?: { provider?: string; category?: "open" | "closed"; repo?: string; limit?: number }) =>
@@ -192,17 +181,6 @@ const api = {
     update: (entityId: string, payload: unknown) =>
       ipcRenderer.invoke(CHANNELS.issues.update, entityId, payload),
     delete: (entityId: string) => ipcRenderer.invoke(CHANNELS.issues.delete, entityId),
-  },
-  // Signal operations (error reports, crashes, alerts, feedback)
-  signals: {
-    getAll: (options?: { source?: string; level?: string; category?: string; state?: string; projectId?: string; limit?: number }) =>
-      ipcRenderer.invoke(CHANNELS.signals.getAll, options),
-    getById: (entityId: string) =>
-      ipcRenderer.invoke(CHANNELS.signals.getById, entityId),
-    create: (payload: unknown) => ipcRenderer.invoke(CHANNELS.signals.create, payload),
-    update: (entityId: string, payload: unknown) =>
-      ipcRenderer.invoke(CHANNELS.signals.update, entityId, payload),
-    delete: (entityId: string) => ipcRenderer.invoke(CHANNELS.signals.delete, entityId),
   },
   // Account operations
   account: {
@@ -254,8 +232,6 @@ const api = {
       ipcRenderer.invoke(CHANNELS.connections.getGitlabProjects, connectionId),
     getTrelloBoards: (connectionId: string) =>
       ipcRenderer.invoke(CHANNELS.connections.getTrelloBoards, connectionId),
-    getSentryProjects: (connectionId: string) =>
-      ipcRenderer.invoke(CHANNELS.connections.getSentryProjects, connectionId),
     saveResources: (payload: {
       provider: string;
       connectionId: string;
@@ -354,7 +330,7 @@ const api = {
         );
     },
   },
-  // Projects operations (incl. project_resources + linked-issue queries)
+  // Projects operations
   projects: {
     // ── lifecycle ──
     list: () => ipcRenderer.invoke(CHANNELS.projects.list),
@@ -376,18 +352,6 @@ const api = {
     archive: (id: string) => ipcRenderer.invoke(CHANNELS.projects.archive, id),
     listBranches: (id: string) =>
       ipcRenderer.invoke(CHANNELS.projects.listBranches, id),
-    // ── resources ──
-    listResources: (projectId: string) =>
-      ipcRenderer.invoke(CHANNELS.projects.listResources, projectId),
-    listAvailableResources: (projectId: string) =>
-      ipcRenderer.invoke(CHANNELS.projects.listAvailableResources, projectId),
-    addResource: (payload: { projectId: string; resourceId: string }) =>
-      ipcRenderer.invoke(CHANNELS.projects.addResource, payload),
-    removeResource: (payload: { projectId: string; resourceId: string }) =>
-      ipcRenderer.invoke(CHANNELS.projects.removeResource, payload),
-    // ── issues (via linked resources) ──
-    listIssues: (projectId: string) =>
-      ipcRenderer.invoke(CHANNELS.projects.listIssues, projectId),
   },
   // Non-developer Projects: organizational Collections for Work/Chat runs.
   atlas: {
@@ -627,7 +591,7 @@ const api = {
     fail: (id: number, error: string) =>
       ipcRenderer.invoke(CHANNELS.toolCalls.fail, id, error),
   },
-  // Workspace aggregate (workspaces + activity + diffs + reviews + findings)
+  // Workspace aggregate (workspaces and diffs)
   // See ADR-0001. Old per-table namespaces below are retained through Phase 3
   // of the consolidation and will be removed once renderer migration completes.
   workspace: {
@@ -687,17 +651,6 @@ const api = {
       return () =>
         ipcRenderer.removeListener(CHANNELS.workspace.scriptComplete, listener);
     },
-    onFindingsChanged: (
-      callback: (data: { workspaceId: string }) => void,
-    ) => {
-      const listener = (_: any, data: any) => callback(data);
-      ipcRenderer.on(CHANNELS.workspace.findingsChanged, listener);
-      return () =>
-        ipcRenderer.removeListener(
-          CHANNELS.workspace.findingsChanged,
-          listener,
-        );
-    },
     onGitStateChanged: (
       callback: (data: {
         workspaceId: string;
@@ -713,15 +666,6 @@ const api = {
           listener,
         );
     },
-    // ── activity ──
-    listActivity: (workspaceId: string, limit?: number) =>
-      ipcRenderer.invoke(CHANNELS.workspace.listActivity, workspaceId, limit),
-    createActivity: (payload: unknown) =>
-      ipcRenderer.invoke(CHANNELS.workspace.createActivity, payload),
-    createManyActivity: (payloads: unknown) =>
-      ipcRenderer.invoke(CHANNELS.workspace.createManyActivity, payloads),
-    deleteActivity: (id: string) =>
-      ipcRenderer.invoke(CHANNELS.workspace.deleteActivity, id),
     // ── diffs ──
     listDiffs: (workspaceId: string, limit?: number) =>
       ipcRenderer.invoke(CHANNELS.workspace.listDiffs, workspaceId, limit),
@@ -735,35 +679,6 @@ const api = {
       ipcRenderer.invoke(CHANNELS.workspace.deleteLatestDiff, workspaceId),
     resyncDiff: (workspaceId: string) =>
       ipcRenderer.invoke(CHANNELS.workspace.resyncDiff, workspaceId),
-    // ── reviews ──
-    listReviews: (workspaceId: string, limit?: number) =>
-      ipcRenderer.invoke(CHANNELS.workspace.listReviews, workspaceId, limit),
-    getReview: (id: string) =>
-      ipcRenderer.invoke(CHANNELS.workspace.getReview, id),
-    createReview: (payload: unknown) =>
-      ipcRenderer.invoke(CHANNELS.workspace.createReview, payload),
-    updateReview: (id: string, payload: unknown) =>
-      ipcRenderer.invoke(CHANNELS.workspace.updateReview, id, payload),
-    deleteReview: (id: string) =>
-      ipcRenderer.invoke(CHANNELS.workspace.deleteReview, id),
-    // ── findings ──
-    listFindings: (reviewId: string, limit?: number) =>
-      ipcRenderer.invoke(CHANNELS.workspace.listFindings, reviewId, limit),
-    listFindingsByWorkspace: (workspaceId: string) =>
-      ipcRenderer.invoke(
-        CHANNELS.workspace.listFindingsByWorkspace,
-        workspaceId,
-      ),
-    getFinding: (id: string) =>
-      ipcRenderer.invoke(CHANNELS.workspace.getFinding, id),
-    createFinding: (payload: unknown) =>
-      ipcRenderer.invoke(CHANNELS.workspace.createFinding, payload),
-    createManyFindings: (payloads: unknown) =>
-      ipcRenderer.invoke(CHANNELS.workspace.createManyFindings, payloads),
-    updateFinding: (id: string, payload: unknown) =>
-      ipcRenderer.invoke(CHANNELS.workspace.updateFinding, id, payload),
-    deleteFinding: (id: string) =>
-      ipcRenderer.invoke(CHANNELS.workspace.deleteFinding, id),
   },
   // Runs operations
   runs: {

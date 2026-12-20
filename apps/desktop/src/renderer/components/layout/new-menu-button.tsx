@@ -90,6 +90,7 @@ export function NewMenuButton({ browserEnabled, previewOpen }: { browserEnabled:
       <span aria-hidden="true" className="new-menu-trigger-icons grid size-4 shrink-0">
         <Plus className="size-4" />
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} className="size-4">
+          <path fill="currentColor" stroke="none" d="M2 9C2.12 6.53 2.4 5.19 3.17157 4.31802C4.34315 3 6.22876 3 10 3H14C17.7712 3 19.6569 3 20.8284 4.31802C22 5.63604 22 7.75736 22 12C22 16.2426 22 18.364 20.8284 19.682C19.89 20.74 18.5 20.95 16 21V15C16 12.1716 16 10.7574 15.1213 9.87868C14.2426 9 12.8284 9 10 9Z" />
           <path d="M2 12C2 7.75736 2 5.63604 3.17157 4.31802C4.34315 3 6.22876 3 10 3H14C17.7712 3 19.6569 3 20.8284 4.31802C22 5.63604 22 7.75736 22 12C22 16.2426 22 18.364 20.8284 19.682C19.6569 21 17.7712 21 14 21H10C6.22876 21 4.34315 21 3.17157 19.682C2 18.364 2 16.2426 2 12Z" />
           <path d="M2 9H10C12.8284 9 14.2426 9 15.1213 9.87868C16 10.7574 16 12.1716 16 15V21" />
           <path d="M10 21L10 9" />

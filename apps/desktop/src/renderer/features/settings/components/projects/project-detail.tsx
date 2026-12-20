@@ -9,9 +9,7 @@ import {
 } from "@/lib/redux/api";
 import { SettingsSection, SettingsRow } from "../settings-layout";
 import SpaceIconPicker from "@/components/layout/sidebar/space-icon-picker";
-import { LinkResourcesModal } from "@/features/workspace/components/link-resources-modal";
 import { formReducer, initialFormState } from "./project-form-reducer";
-import { ProjectLinkedResources } from "./project-linked-resources";
 import { ProjectScriptsSection } from "./project-scripts-section";
 import { ProjectInstructionsSection } from "./project-instructions-section";
 import { ProjectSaveBar } from "./project-save-bar";
@@ -28,7 +26,6 @@ export default function ProjectDetail({ id }: ProjectDetailProps) {
   const [updateProject, { isLoading: saving }] = useUpdateProjectMutation();
   const [removeProject, { isLoading: removing }] = useRemoveProjectMutation();
   const [showRemoveAlert, setShowRemoveAlert] = useState(false);
-  const [showLinkModal, setShowLinkModal] = useState(false);
 
   const [state, dispatch] = useReducer(formReducer, initialFormState);
   const { defaultBranch, setupScript, runScript, archiveScript, commitInstructions, prInstructions, icon, iconMode, iconColor, isIconPickerOpen, isDirty } = state;
@@ -213,11 +210,6 @@ export default function ProjectDetail({ id }: ProjectDetailProps) {
         </SettingsRow> */}
       </SettingsSection>
 
-      <ProjectLinkedResources
-        projectId={id}
-        onManageClick={() => setShowLinkModal(true)}
-      />
-
       <ProjectScriptsSection
         setupScript={setupScript}
         archiveScript={archiveScript}
@@ -269,13 +261,6 @@ export default function ProjectDetail({ id }: ProjectDetailProps) {
         onPrimary={handleRemove}
         onSecondary={() => setShowRemoveAlert(false)}
         isPrimaryLoading={removing}
-      />
-
-      <LinkResourcesModal
-        projectId={id}
-        workspaceName={project.name}
-        isOpen={showLinkModal}
-        onClose={() => setShowLinkModal(false)}
       />
     </div>
   );

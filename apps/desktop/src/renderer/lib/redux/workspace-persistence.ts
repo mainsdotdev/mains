@@ -3,7 +3,7 @@ import storage from "redux-persist/lib/storage";
 import type { FileNode } from "@/features/workspace/types/file-explorer";
 import type { ConversationSettings } from "@mains/contracts/run-settings";
 import type { ReviewFileState, SentMessageModel, WorkspaceState } from "./slices/workspaceSlice";
-import { isRunTab } from "@/features/workspace/lib/repo-utils";
+import { isNoteTab, isRunTab, isSignalTab } from "@/features/workspace/lib/repo-utils";
 
 // Conversation preferences are canonical backend data; drafts and the last-used
 // new-run defaults also survive renderer restarts locally.
@@ -24,6 +24,33 @@ const selectedFileTransform = createTransform<FileNode | null, FileNode | null>(
   (file) => file?.extension === "diff" ? null : file,
   { whitelist: ["selectedFile"] },
 );
+
+interface LegacyNoteTabs {
+  activeTab?: string;
+  previousNonEditorTab?: string | null;
+  openRunIds?: string[];
+  openNoteTabs?: unknown;
+}
+
+function removeReviewNoteTabs<T extends LegacyNoteTabs>(view: T): T {
+  const next = { ...view };
+  delete next.openNoteTabs;
+  if (next.activeTab && isNoteTab(next.activeTab)) next.activeTab = "editor";
+  if (next.previousNonEditorTab && isNoteTab(next.previousNonEditorTab)) next.previousNonEditorTab = null;
+  if (next.openRunIds) next.openRunIds = next.openRunIds.filter((tab) => !isNoteTab(tab));
+  return next;
+}
+
+type LegacySignalTabs = Omit<LegacyNoteTabs, "openNoteTabs"> & { openSignalTabs?: unknown };
+
+function removeSignalTabs<T extends LegacySignalTabs>(view: T): T {
+  const next = { ...view };
+  delete next.openSignalTabs;
+  if (next.activeTab && isSignalTab(next.activeTab)) next.activeTab = "editor";
+  if (next.previousNonEditorTab && isSignalTab(next.previousNonEditorTab)) next.previousNonEditorTab = null;
+  if (next.openRunIds) next.openRunIds = next.openRunIds.filter((tab) => !isSignalTab(tab));
+  return next;
+}
 
 const workspaceMigrations = {
   // Older builds saved the selected subagent for each run. That selection is
@@ -121,12 +148,52 @@ const workspaceMigrations = {
     delete next.lastSentModelByBackend;
     return next;
   },
+  6: (state: PersistedState): PersistedState => {
+    if (!state) return state;
+    const next = { ...state } as NonNullable<PersistedState> & {
+      sidebarTab?: string;
+      workspaceViews?: Record<string, { sidebarTab?: string }>;
+    };
+    if (next.sidebarTab === "reviews") next.sidebarTab = "files";
+    if (next.workspaceViews) {
+      next.workspaceViews = Object.fromEntries(
+        Object.entries(next.workspaceViews).map(([key, view]) => [
+          key, view.sidebarTab === "reviews" ? { ...view, sidebarTab: "files" } : view,
+        ]),
+      );
+    }
+    return next;
+  },
+  7: (state: PersistedState): PersistedState => {
+    if (!state) return state;
+    const next = removeReviewNoteTabs(state as NonNullable<PersistedState> & LegacyNoteTabs & {
+      workspaceViews?: Record<string, LegacyNoteTabs>;
+    });
+    if (next.workspaceViews) {
+      next.workspaceViews = Object.fromEntries(
+        Object.entries(next.workspaceViews).map(([key, view]) => [key, removeReviewNoteTabs(view)]),
+      );
+    }
+    return next;
+  },
+  8: (state: PersistedState): PersistedState => {
+    if (!state) return state;
+    const next = removeSignalTabs(state as NonNullable<PersistedState> & LegacySignalTabs & {
+      workspaceViews?: Record<string, LegacySignalTabs>;
+    });
+    if (next.workspaceViews) {
+      next.workspaceViews = Object.fromEntries(
+        Object.entries(next.workspaceViews).map(([key, view]) => [key, removeSignalTabs(view)]),
+      );
+    }
+    return next;
+  },
 };
 
 export const workspacePersistConfig = {
   key: "workspace",
   storage,
-  version: 5,
+  version: 8,
   migrate: createMigrate(workspaceMigrations),
   transforms: [selectedFileTransform, conversationSettingsTransform],
   whitelist: [
@@ -150,8 +217,6 @@ export const workspacePersistConfig = {
     "openRunIds",
     "previousNonEditorTab",
     "openIssueTabs",
-    "openSignalTabs",
-    "openNoteTabs",
     "reviewTabOpen",
     "reviewMinimized",
     "reviewRunId",

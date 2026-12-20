@@ -3,7 +3,7 @@
 }
 
 .new-menu-trigger-icons > svg:last-child {
-  opacity: 0;
+  clip-path: circle(0% at 100% 0%);
 }
 
 @media (hover: hover) {
@@ -12,7 +12,7 @@
   }
 
   .new-menu-trigger:enabled:hover .new-menu-trigger-icons > svg:last-child {
-    opacity: 1;
+    clip-path: circle(150% at 100% 0%);
   }
 }
 
@@ -24,20 +24,12 @@
 }
 
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .new-menu-trigger-icons > svg {
-    transition: opacity 120ms ease-out, transform 180ms cubic-bezier(0.2, 0.75, 0.3, 1.25);
+  .new-menu-trigger-icons > svg:first-child {
+    transition: opacity 100ms ease-out;
   }
 
   .new-menu-trigger-icons > svg:last-child {
-    transform: translateX(2px) scale(0.82);
-  }
-
-  .new-menu-trigger:enabled:hover .new-menu-trigger-icons > svg:first-child {
-    transform: translateX(-2px) scale(0.82);
-  }
-
-  .new-menu-trigger:enabled:hover .new-menu-trigger-icons > svg:last-child {
-    transform: none;
+    transition: clip-path 180ms ease-out;
   }
 }
 

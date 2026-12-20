@@ -133,7 +133,6 @@ export { default as AssistantSteps } from "./assistant-steps";
 export { default as AtlasTool, type AtlasToolAction } from "./atlas-tool";
 export { default as Test } from "./test";
 export { default as Bug } from "./bug";
-export { default as Sentry } from "./sentry";
 export { default as Selected } from "./selected";
 export { default as Tools } from "./tools";
 export { default as DontAsk } from "./dontask";

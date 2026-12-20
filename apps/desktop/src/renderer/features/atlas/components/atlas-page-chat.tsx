@@ -502,7 +502,6 @@ function AtlasWorkingChat({
             uploadedFiles={files}
             onUploadedFilesChange={setFiles}
             onStop={() => void stop()}
-            projectId={page.collectionId ?? undefined}
             layout="floating"
             floatingChatMode={state.mode}
             floatingAutoFocus={!runId && state.mode === "details"}

@@ -76,7 +76,7 @@ export interface ModeConfigDescriptor {
   /** Tab strip above the content; false = tab-less single-chat view. */
   showTabs: boolean;
   /**
-   * The right panel (Files/Changes/Activity) and its open/close toggle.
+   * The right panel (Files/Changes) and its open/close toggle.
    * The browser toggle is independent and survives without it.
    */
   showRightPanel: boolean;

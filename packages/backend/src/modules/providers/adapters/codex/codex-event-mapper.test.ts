@@ -49,18 +49,15 @@ function createRunState(
 
 function createHarness(state = createRunState()) {
   const runs = new Map([["run-1", state]]);
-  const onReviewCompleted = vi.fn();
   const onParentThreadStarted = vi.fn();
   const mapper = createCodexEventMapper({
     getRunState: (runId) => runs.get(runId),
-    onReviewCompleted,
     onParentThreadStarted,
     getDefaultModel: () => "gpt-fixture-codex",
   });
   return {
     mapper,
     onParentThreadStarted,
-    onReviewCompleted,
     state,
   };
 }
@@ -1404,8 +1401,8 @@ describe("Codex event mapper", () => {
     ]);
   });
 
-  it("keeps review persistence outside the projection implementation", () => {
-    const { mapper, onReviewCompleted } = createHarness();
+  it("emits the native review report for the transcript", () => {
+    const { mapper } = createHarness();
 
     const events = mapper.mapThreadItem(
       {
@@ -1424,11 +1421,6 @@ describe("Codex event mapper", () => {
         kind: "report",
         content: "Review complete.",
       }),
-    );
-    expect(onReviewCompleted).toHaveBeenCalledWith(
-      "run-1",
-      "review-1",
-      "Review complete.",
     );
   });
 

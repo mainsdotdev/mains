@@ -19,8 +19,6 @@ import { PlanDisplay } from "./tools/plan-display";
 import { demoteStaleRunningTools } from "./tools/_shared";
 import { EditorContent } from "./editor-content";
 import { IssueTabContent } from "./issue-tab-content";
-import { SignalTabContent } from "./signal-tab-content";
-import { NoteTabContent } from "./note-tab-content";
 import { TurnRail } from "./turn-rail";
 import type { TranscriptHistory } from "../hooks/use-run-history";
 import type { ProviderVariant } from "@/lib/provider-variants";
@@ -36,7 +34,6 @@ import { useModeConfig } from "@/hooks/use-mode-config";
 import type { Run, RunEvent, Workspace } from "../types";
 import type {
   IssueWithEntity,
-  SignalWithEntity,
   RunTurn,
   ModelUsageEntry,
 } from "@/lib/redux/api";
@@ -52,7 +49,7 @@ import {
 import type { ForkTarget } from "../lib/fork-conversation";
 
 const EMPTY_TURNS: RunTurn[] = [];
-import { isIssueTab, getIssueEntityId, isSignalTab, getSignalEntityId, isNoteTab, getNoteId, isNewRunTab } from "../lib/repo-utils";
+import { isIssueTab, getIssueEntityId, isNewRunTab } from "../lib/repo-utils";
 import { AsciiLoader } from "./ascii-loader";
 import { selectActiveTool } from "../lib/select-active-tool";
 import { selectActiveCompaction } from "../lib/select-active-compaction";
@@ -352,7 +349,6 @@ interface WorkspaceEventsProps {
   currentWorkspace: Workspace | null;
   eventsEndRef: RefObject<HTMLDivElement>;
   issueTabs: IssueWithEntity[];
-  signalTabs?: SignalWithEntity[];
   turns?: RunTurn[];
   variant?: ProviderVariant;
   onForkRun?: (sourceRunId: string, target?: ForkTarget) => Promise<string | null>;
@@ -379,7 +375,6 @@ export function WorkspaceEvents({
   isSubmitting = false,
   eventsEndRef,
   issueTabs,
-  signalTabs = [],
   turns = EMPTY_TURNS,
   variant = "claude",
   onForkRun,
@@ -396,18 +391,12 @@ export function WorkspaceEvents({
   const descriptor = getProviderVariant(variant);
   const isEditorActive = activeTab === "editor" && !isSubmitting;
   const isIssueActive = isIssueTab(activeTab);
-  const isSignalActive = isSignalTab(activeTab);
-  const isNoteActive = isNoteTab(activeTab);
   const isNewRunActive = isNewRunTab(activeTab);
   const activeIssue = isIssueActive
     ? issueTabs.find((t) => t.issue.entityId === getIssueEntityId(activeTab))
     : null;
-  const activeSignal = isSignalActive
-    ? signalTabs.find((t) => t.signal.entityId === getSignalEntityId(activeTab))
-    : null;
-  const activeNoteId = isNoteActive ? getNoteId(activeTab) : null;
   const isRunTabActive =
-    !isEditorActive && !isIssueActive && !isSignalActive && !isNoteActive && (!isNewRunActive || isSubmitting);
+    !isEditorActive && !isIssueActive && (!isNewRunActive || isSubmitting);
 
   // Check if current run is still running
   const activeRun = runs.find((r) => r.id === activeTab);
@@ -792,8 +781,6 @@ export function WorkspaceEvents({
         )}
         {isEditorActive && !openFilePane && <EditorContent className="h-full" />}
         {isIssueActive && activeIssue && <IssueTabContent issue={activeIssue} />}
-        {isSignalActive && activeSignal && <SignalTabContent signal={activeSignal} />}
-        {isNoteActive && activeNoteId && <NoteTabContent reviewId={activeNoteId} />}
         {hasRunContent && transcriptView && (
           <div
             ref={transcriptRef}

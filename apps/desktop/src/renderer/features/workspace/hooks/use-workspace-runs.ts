@@ -366,8 +366,7 @@ export function useWorkspaceRuns(
     if (!target) return;
     dispatch(clearPendingRunId());
     dispatch(setActiveTab(target.id));
-    // Same microtask hop as the pendingGoal sync — the consume must not set
-    // state synchronously inside the effect body.
+    // Update local state after the effect consumes the navigation request.
     queueMicrotask(() => {
       if (deletedRunIds.has(target.id)) return;
       setActiveRunId(target.id);

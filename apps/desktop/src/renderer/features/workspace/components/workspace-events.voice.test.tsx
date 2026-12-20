@@ -21,7 +21,6 @@ vi.mock("./tools/plan-display", () => ({ PlanDisplay: () => null }));
 vi.mock("./editor-content", () => ({ EditorContent: () => null }));
 vi.mock("./issue-tab-content", () => ({ IssueTabContent: () => null }));
 vi.mock("./signal-tab-content", () => ({ SignalTabContent: () => null }));
-vi.mock("./note-tab-content", () => ({ NoteTabContent: () => null }));
 vi.mock("./turn-rail", () => ({ TurnRail: () => null }));
 vi.mock("./realtime-voice-bar", () => ({ RealtimeVoiceBar: () => null }));
 vi.mock("./ascii-loader", () => ({ AsciiLoader: ({ activeTool }: { activeTool?: RunEvent }) => <p>{activeTool ? "Tool activity" : "Working…"}</p> }));

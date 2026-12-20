@@ -17,12 +17,10 @@ import { useModeConfig } from "@/hooks/use-mode-config";
 import { useOpenDiffInEditor } from "@/features/workspace/hooks/use-open-diff-in-editor";
 import { Button, Text } from "@/components/ui";
 import { WorkspaceFileExplorer } from "./workspace-file-explorer";
-import { ActivitySection } from "./activity-section";
 
 export function WorkspaceSidebar() {
   const dispatch = useAppDispatch();
-  // On mobile the panel is a full-screen overlay; opening a file/issue/signal
-  // closes it so the resulting tab (in the main area) is visible.
+  // On mobile, opening a file or diff closes the overlay so the editor is visible.
   const isMobile = useIsMobile();
   const workspaceId = useAppSelector(
     (state) => state.workspace.activeWorkspaceId,
@@ -33,10 +31,7 @@ export function WorkspaceSidebar() {
     dispatch(setWorkspaceSidebarTab(tab));
   }, [dispatch]);
   const { showChangesTab } = useModeConfig();
-  // Derived, not reset: if the mode hides Changes while it is selected,
-  // Files takes over without touching state.
-  const sidebarTab: WorkspaceSidebarTab =
-    !showChangesTab && selectedTab === "changes" ? "files" : selectedTab;
+  const sidebarTab = showChangesTab && selectedTab === "changes" ? "changes" : "files";
   const openDiffInEditor = useOpenDiffInEditor();
 
   // Get workspace data from the selected workspace ID
@@ -81,37 +76,29 @@ export function WorkspaceSidebar() {
     );
   }
 
-  const tabCount = showChangesTab ? 3 : 2;
-  const tabIndex =
-    sidebarTab === "files"
-      ? 0
-      : sidebarTab === "changes"
-        ? 1
-        : tabCount - 1;
-
   return (
     <div className="flex-1 flex flex-col h-[calc(100%-1rem)] mt-2 -pb-4 rounded-xl overflow-hidden">
       <div className="shrink-0 py-2 mt-8 px-3">
-        <div className="glass-outline relative flex items-center rounded-xl bg-primary-950/4 p-0.5 dark:bg-primary/4">
-          <div
-            className={`absolute top-0.5 bottom-0.5 rounded-[10px] glass-outline dark:bg-primary/10 bg-primary  transition-transform duration-200 ease-out`}
-            style={{
-              width: `calc((100% - ${tabCount * 0.25}rem) / ${tabCount})`,
-              left: "0.125rem",
-              transform: `translateX(calc(${tabIndex} * (100% + 0.25rem)))`,
-            }}
-          />
-          <Button
-            onClick={() => setSidebarTab("files")}
-            className={`relative z-(--z-base) flex-1 min-w-0 whitespace-nowrap truncate text-xs font-medium py-1 px-2 transition-colors ${
-              sidebarTab === "files"
-                ? "text-primary-900 dark:text-primary-100"
-                : "text-primary-800 dark:text-primary-200 hover:text-primary-800 dark:hover:text-primary-200"
-            }`}
-          >
-            Files
-          </Button>
-          {showChangesTab && (
+        {showChangesTab && (
+          <div className="glass-outline relative flex items-center rounded-xl bg-primary-950/4 p-0.5 dark:bg-primary/4">
+            <div
+              className="absolute top-0.5 bottom-0.5 rounded-[10px] glass-outline dark:bg-primary/10 bg-primary transition-transform duration-200 ease-out"
+              style={{
+                width: "calc((100% - 0.5rem) / 2)",
+                left: "0.125rem",
+                transform: sidebarTab === "changes" ? "translateX(calc(100% + 0.25rem))" : "translateX(0)",
+              }}
+            />
+            <Button
+              onClick={() => setSidebarTab("files")}
+              className={`relative z-(--z-base) flex-1 min-w-0 whitespace-nowrap truncate text-xs font-medium py-1 px-2 transition-colors ${
+                sidebarTab === "files"
+                  ? "text-primary-900 dark:text-primary-100"
+                  : "text-primary-800 dark:text-primary-200 hover:text-primary-800 dark:hover:text-primary-200"
+              }`}
+            >
+              Files
+            </Button>
             <Button
               onClick={() => setSidebarTab("changes")}
               className={`relative z-(--z-base) flex-1 min-w-0 flex items-center justify-center gap-1 whitespace-nowrap text-xs font-medium py-1 px-2  transition-colors ${
@@ -126,18 +113,8 @@ export function WorkspaceSidebar() {
                 <span className="shrink-0">({changedFilesCount})</span>
               )}
             </Button>
-          )}
-          <Button
-            onClick={() => setSidebarTab("reviews")}
-            className={`relative z-(--z-base) flex-1 min-w-0 whitespace-nowrap truncate text-xs font-medium py-1 px-2 rounded-lg transition-colors ${
-              sidebarTab === "reviews"
-                ? "text-primary-900 dark:text-primary-100"
-                : "text-primary-800 dark:text-primary-200 hover:text-primary-800 dark:hover:text-primary-200"
-            }`}
-          >
-            Activity
-          </Button>
-        </div>
+          </div>
+        )}
       </div>
 
       {/* Tab content */}
@@ -149,7 +126,7 @@ export function WorkspaceSidebar() {
             onFileOpen={closeOnMobile}
           />
         </div>
-      ) : sidebarTab === "changes" ? (
+      ) : (
         /* Changes (diff) view */
         <div className="flex-1 px-3 flex flex-col min-h-0">
           <DiffSection
@@ -158,8 +135,6 @@ export function WorkspaceSidebar() {
             onSelectDiffFile={handleSelectDiffFile}
           />
         </div>
-      ) : (
-        <ActivitySection key={workspaceId} workspaceId={workspaceId} />
       )}
     </div>
   );

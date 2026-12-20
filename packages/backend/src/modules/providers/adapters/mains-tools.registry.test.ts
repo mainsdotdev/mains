@@ -1,6 +1,5 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect } from "vitest";
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
-import { workspaceService } from "../../workspace";
 import type { MainsToolContext } from "./mains-tools.core";
 import {
   MAINS_TOOLS,
@@ -10,11 +9,7 @@ import {
   toJsonSchema,
   dispatchMainsTool,
 } from "./mains-tools.registry";
-import {
-  SaveFindingSchema,
-  SaveFindingsSchema,
-  SaveReviewSchema,
-} from "./mains-tools.schemas";
+import { RegisterDeliverableSchema } from "./mains-tools.schemas";
 
 const CTX: MainsToolContext = {
   workspaceId: "ws_1",
@@ -69,29 +64,21 @@ describe("mains tool registry — availability matrix", () => {
     });
   });
 
-  it("review-flow tools are not exposed to Codex", () => {
-    for (const name of ["SaveReview", "SaveFinding", "SaveFindings"]) {
-      const tool = MAINS_TOOLS.find((t) => t.name === name)!;
-      expect(tool.providers).not.toContain(PROVIDER_IDS.codex);
-    }
+  it.each(["SaveReview", "SaveFinding", "SaveFindings"])("retires %s", async (name) => {
+    expect(MAINS_TOOLS.some((tool) => tool.name === name)).toBe(false);
+    await expect(dispatchMainsTool(name, {}, CTX)).resolves.toMatchObject({
+      isError: true,
+      content: [{ text: `Unknown tool: ${name}` }],
+    });
   });
 });
 
 describe("mains tool registry — JSON Schema rendering", () => {
-  it("strips $schema and additionalProperties from the output", () => {
-    const schema = toJsonSchema(SaveReviewSchema);
+  it("preserves required fields and strips schema metadata", () => {
+    const schema = toJsonSchema(RegisterDeliverableSchema);
+    expect(schema).toMatchObject({ required: ["path"] });
     expect(schema.$schema).toBeUndefined();
     expect(schema.additionalProperties).toBeUndefined();
-    const findings = JSON.stringify(toJsonSchema(SaveFindingSchema));
-    expect(findings).not.toContain("$schema");
-    expect(findings).not.toContain("additionalProperties");
-  });
-
-  it("preserves SaveFinding's required fields", () => {
-    const schema = toJsonSchema(SaveFindingSchema) as any;
-    expect([...schema.required].sort()).toEqual(
-      ["file", "message", "reason", "reviewId", "severity"].sort(),
-    );
   });
 });
 
@@ -110,47 +97,8 @@ describe("mains tool registry — dispatch", () => {
 });
 
 describe("mains tool registry — argument validation", () => {
-  const FINDING = { severity: "warning", file: "src/a.ts", message: "Leaky", reason: "Never closed" };
-  afterEach(() => vi.restoreAllMocks());
-
-  it("rejects malformed args for every driver before the handler runs", async () => {
-    const createMany = vi.spyOn(workspaceService, "createManyFindings");
-    await expect(dispatchMainsTool("SaveFindings", { reviewId: "rev_1" }, CTX)).rejects.toThrow("Invalid arguments for SaveFindings");
-    await expect(dispatchMainsTool("SaveFindings", { reviewId: "rev_1", findings: [] }, CTX)).rejects.toThrow("Invalid arguments for SaveFindings");
-    await expect(dispatchMainsTool("SaveFindings", { reviewId: "rev_1", findings: [{ ...FINDING, severity: "fatal" }] }, CTX)).rejects.toThrow("severity");
-    expect(createMany).not.toHaveBeenCalled();
-  });
-
-  it("rejects line numbers that are not 1-based integers or are out of order", async () => {
-    const createFinding = vi.spyOn(workspaceService, "createFinding");
-    for (const lines of [{ lineStart: 0 }, { lineStart: 1.5 }, { lineStart: 10, lineEnd: 4 }]) {
-      await expect(dispatchMainsTool("SaveFinding", { reviewId: "rev_1", ...FINDING, ...lines }, CTX)).rejects.toThrow("Invalid arguments for SaveFinding");
-    }
-    await expect(dispatchMainsTool("SaveFindings", { reviewId: "rev_1", findings: [{ ...FINDING, lineStart: 10, lineEnd: 4 }] }, CTX)).rejects.toThrow("lineEnd");
-    expect(createFinding).not.toHaveBeenCalled();
-  });
-
-  it("rejects blank and oversized text", async () => {
-    await expect(dispatchMainsTool("SaveReview", { title: "   " }, CTX)).rejects.toThrow("Invalid arguments for SaveReview");
-    await expect(dispatchMainsTool("SaveFinding", { reviewId: "rev_1", ...FINDING, message: "x".repeat(4001) }, CTX)).rejects.toThrow("message");
-  });
-
-  it("hands the handler parsed data", async () => {
-    const createReview = vi.spyOn(workspaceService, "createReview").mockResolvedValue("rev_1");
-    const result = await dispatchMainsTool("SaveReview", { title: "  Auth review  ", extra: "dropped" }, { ...CTX, workspaceId: null });
-    expect(JSON.parse(result.content[0].text)).toEqual({ reviewId: "rev_1" });
-    expect(createReview).toHaveBeenCalledWith(expect.objectContaining({ title: "Auth review", status: "open" }));
-  });
-
   it("treats missing args as an empty object for zero-arg tools", async () => {
     await expect(dispatchMainsTool("ListVoiceTasks", undefined as never, CTX)).rejects.toThrow("outside the active voice");
-  });
-
-  it("keeps the line, batch and required-field rules in the agent-facing JSON Schema", () => {
-    const schema = toJsonSchema(SaveFindingsSchema) as any;
-    expect(schema.properties.findings.minItems).toBe(1);
-    expect(schema.properties.findings.items.properties.lineStart).toMatchObject({ type: "integer", minimum: 1 });
-    expect([...schema.required].sort()).toEqual(["findings", "reviewId"]);
   });
 });
 

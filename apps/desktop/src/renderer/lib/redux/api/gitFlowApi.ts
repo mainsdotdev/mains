@@ -115,7 +115,6 @@ export const gitFlowApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: (_result, _error, { workspaceId }) => [
         { type: "WorkspaceDiffs", id: workspaceId },
-        { type: "WorkspaceActivity", id: workspaceId },
       ],
     }),
 
@@ -124,16 +123,12 @@ export const gitFlowApi = baseApi.injectEndpoints({
         handler: CHANNELS.gitFlow.push,
         args: [workspaceId],
       }),
-      // Push now logs a workspace activity row — refresh that list too.
       invalidatesTags: (_result, _error, workspaceId) => [
         { type: "WorkspaceDiffs", id: workspaceId },
-        { type: "WorkspaceActivity", id: workspaceId },
       ],
     }),
 
-    // Fast-forward from the upstream. Invalidates the same pair as push, plus
-    // the diff: a pull that lands moves HEAD, and the recorded diff is
-    // re-anchored to it main-side.
+    // Fast-forward from upstream and refresh the diff after HEAD moves.
     pullGitFlow: builder.mutation<PullResult, string>({
       query: (workspaceId) => ({
         handler: CHANNELS.gitFlow.pull,
@@ -141,7 +136,6 @@ export const gitFlowApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: (_result, _error, workspaceId) => [
         { type: "WorkspaceDiffs", id: workspaceId },
-        { type: "WorkspaceActivity", id: workspaceId },
       ],
     }),
 
@@ -152,7 +146,6 @@ export const gitFlowApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: (_result, _error, { workspaceId }) => [
         { type: "WorkspaceDiffs", id: workspaceId },
-        { type: "WorkspaceActivity", id: workspaceId },
       ],
     }),
 

@@ -38,29 +38,14 @@ export function isSignalTab(tabId: string): boolean {
   return tabId.startsWith("signal:");
 }
 
-/** Extract the entityId from a signal tab ID. */
-export function getSignalEntityId(tabId: string): string {
-  return tabId.slice(7);
-}
-
 /** Check if an activeTab ID represents a run tab (not editor, issue, signal, note, review, or new-run). */
 export function isRunTab(tabId: string): boolean {
   return tabId !== "editor" && !isIssueTab(tabId) && !isSignalTab(tabId) && !isNoteTab(tabId) && !isNewRunTab(tabId) && !isReviewTab(tabId);
 }
 
-/** Check if an activeTab ID represents a note tab. */
+/** Recognize a retired review note in saved workspace state. */
 export function isNoteTab(tabId: string): boolean {
   return tabId.startsWith("note:");
-}
-
-/** Extract the noteId from a note tab ID. */
-export function getNoteId(tabId: string): string {
-  return tabId.slice(5);
-}
-
-/** Build a stable tab ID for a note. */
-export function makeNoteTabId(noteId: string): string {
-  return `note:${noteId}`;
 }
 
 export function isReviewTab(tabId: string): boolean {

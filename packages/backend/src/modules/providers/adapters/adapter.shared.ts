@@ -170,9 +170,6 @@ export const DEFAULT_ALLOWED_TOOLS = [
   "NotebookEdit",
   "Skill",
   "Agent",
-  "mcp__mains__SaveReview",
-  "mcp__mains__SaveFinding",
-  "mcp__mains__SaveFindings",
 ];
 
 export const ALLOWED_TOOLS_SET = new Set(DEFAULT_ALLOWED_TOOLS);

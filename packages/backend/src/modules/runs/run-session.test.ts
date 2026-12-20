@@ -2321,7 +2321,6 @@ describe("RunSession", () => {
         };
         const mapper = createCodexEventMapper({
           getRunState: () => state,
-          onReviewCompleted: vi.fn(),
           onParentThreadStarted: vi.fn(),
           getDefaultModel: () => "gpt-fixture",
         });

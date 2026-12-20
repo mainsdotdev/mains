@@ -266,7 +266,7 @@ function PulseStep({ pulse, accountId, onOpenChat }: { pulse?: Pulse | null; acc
         value={data.prompt}
         disabled={ctx.isSubmitting}
         onChange={(e) => setData({ prompt: e.target.value })}
-        placeholder="Add prompt e.g. look for crashes in $sentry"
+        placeholder="Add prompt e.g. summarize new issues"
         aria-label="Automation prompt"
         className={cn(
           "w-full resize-none bg-transparent py-4 text-sm placeholder-primary-400 dark:placeholder-primary-700 not-dark:rounded-xl not-dark:bg-primary-200/60 not-dark:px-3 not-dark:placeholder:text-primary-600",

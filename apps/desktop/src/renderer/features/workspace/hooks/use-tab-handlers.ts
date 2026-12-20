@@ -5,8 +5,6 @@ import {
   setActiveTab,
   clearSelectedFile,
   closeIssueTab,
-  closeSignalTab,
-  closeNoteTab,
   openReviewTab,
   closeReviewTab,
   openNewRunTab,
@@ -17,13 +15,9 @@ import { store } from "@/lib/redux";
 import {
   isIssueTab,
   isNewRunTab,
-  isNoteTab,
   isRunTab,
   isReviewTab,
-  isSignalTab,
   getIssueEntityId,
-  getSignalEntityId,
-  getNoteId,
 } from "@/features/workspace/lib/repo-utils";
 import type { ForkTarget } from "../lib/fork-conversation";
 
@@ -56,7 +50,7 @@ export function useTabHandlers({
 }: UseTabHandlersParams) {
   const dispatch = useAppDispatch();
   const [updateRun] = useUpdateRunMutation();
-  const { openIssueTabs, openSignalTabs, openNoteTabs, reviewTabOpen, selectedFile, previousNonEditorTab, workspaceViewKey } = useAppSelector(
+  const { openIssueTabs, reviewTabOpen, selectedFile, previousNonEditorTab, workspaceViewKey } = useAppSelector(
     (state) => state.workspace,
   );
 
@@ -70,19 +64,11 @@ export function useTabHandlers({
         const id = `issue:${t.issue.entityId}`;
         if (id !== closingTabId) return id;
       }
-      for (const t of openSignalTabs) {
-        const id = `signal:${t.signal.entityId}`;
-        if (id !== closingTabId) return id;
-      }
-      for (const t of openNoteTabs) {
-        const id = `note:${t.id}`;
-        if (id !== closingTabId) return id;
-      }
       if (!splitReview && reviewTabOpen && closingTabId !== "review") return "review";
       if (!splitEditor && selectedFile && closingTabId !== "editor") return "editor";
       return closeOnly ? "new-run" : "editor";
     },
-    [runs, openIssueTabs, openSignalTabs, openNoteTabs, reviewTabOpen, selectedFile, closeOnly, splitEditor, splitReview],
+    [runs, openIssueTabs, reviewTabOpen, selectedFile, closeOnly, splitEditor, splitReview],
   );
 
   const handleArchiveRun = useCallback(async (runId: string) => {
@@ -182,44 +168,6 @@ export function useTabHandlers({
     [dispatch, activeTab, getNextTab],
   );
 
-  const handleSelectSignalTab = useCallback(
-    (entityId: string) => {
-      dispatch(setActiveTab(`signal:${entityId}`));
-    },
-    [dispatch],
-  );
-
-  const handleCloseSignalTab = useCallback(
-    (entityId: string, e: React.MouseEvent) => {
-      e.stopPropagation();
-      const closingId = `signal:${entityId}`;
-      if (activeTab === closingId) {
-        dispatch(setActiveTab(getNextTab(closingId)));
-      }
-      dispatch(closeSignalTab(entityId));
-    },
-    [dispatch, activeTab, getNextTab],
-  );
-
-  const handleSelectNoteTab = useCallback(
-    (noteId: string) => {
-      dispatch(setActiveTab(`note:${noteId}`));
-    },
-    [dispatch],
-  );
-
-  const handleCloseNoteTab = useCallback(
-    (noteId: string, e: React.MouseEvent) => {
-      e.stopPropagation();
-      const closingId = `note:${noteId}`;
-      if (activeTab === closingId) {
-        dispatch(setActiveTab(getNextTab(closingId)));
-      }
-      dispatch(closeNoteTab(noteId));
-    },
-    [dispatch, activeTab, getNextTab],
-  );
-
   const isTabStillValid = useCallback(
     (tabId: string | null): tabId is string => {
       if (!tabId || tabId === "editor") return false;
@@ -229,17 +177,9 @@ export function useTabHandlers({
         const id = getIssueEntityId(tabId);
         return openIssueTabs.some((t) => t.issue.entityId === id);
       }
-      if (isSignalTab(tabId)) {
-        const id = getSignalEntityId(tabId);
-        return openSignalTabs.some((t) => t.signal.entityId === id);
-      }
-      if (isNoteTab(tabId)) {
-        const id = getNoteId(tabId);
-        return openNoteTabs.some((t) => t.id === id);
-      }
       return runs.some((r) => r.id === tabId);
     },
-    [openIssueTabs, openSignalTabs, openNoteTabs, reviewTabOpen, runs, splitReview],
+    [openIssueTabs, reviewTabOpen, runs, splitReview],
   );
 
   const handleCloseEditorTab = useCallback(
@@ -293,10 +233,6 @@ export function useTabHandlers({
     handleSelectRunTab,
     handleSelectIssueTab,
     handleCloseIssueTab,
-    handleSelectSignalTab,
-    handleCloseSignalTab,
-    handleSelectNoteTab,
-    handleCloseNoteTab,
     handleCloseEditorTab,
     handleForkRun,
   };

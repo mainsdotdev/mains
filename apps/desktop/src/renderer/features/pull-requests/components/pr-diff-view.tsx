@@ -341,9 +341,7 @@ function FileSection({
           additions={file.additions} deletions={file.deletions} expanded={expanded} onToggle={() => setExpanded(!expanded)}
           commentCount={threads.reduce((count, thread) => count + thread.comments.length, 0)} />
       </div>
-      {/* grid-rows 1fr↔0fr — the codebase's smooth-collapse pattern
-          (context-chips, activity-section). Content stays mounted so
-          re-expanding animates instead of re-rendering the diff. */}
+      {/* Keep the diff mounted while its container animates open and closed. */}
       <div
         className={`grid transition-[grid-template-rows] duration-300 ease-out  ${
           expanded ? "grid-rows-[1fr] pb-1" : "grid-rows-[0fr]"

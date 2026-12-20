@@ -29,7 +29,6 @@ vi.mock("@/lib/redux/api", () => ({
   useGetAppSettingsQuery: () => ({ data: { activeSpaceId: space.id } }),
   useGetSpacesQuery: () => ({ data: [space] }),
   useGetProviderAccountInfoQuery: () => ({}),
-  useListProjectIssuesQuery: () => ({}),
 }));
 vi.mock("@/lib/redux/api/assistantsApi", () => ({ useAssistantOverviewQuery: () => ({}) }));
 vi.mock("@/lib/redux/api/atlasApi", () => ({ useAtlasLibraryQuery: atlasQuery }));
@@ -372,6 +371,16 @@ describe("Work composer plugin suggestions", () => {
 
     expect(screen.queryByRole("menu", { name: "Context suggestions" })).toBeNull();
   });
+});
+
+it("keeps issue numbers as plain text in the Code composer", async () => {
+  const { store, user, editor } = renderComposer("developer");
+
+  await user.type(editor, "Look at #42");
+
+  expect(editor.textContent).toBe("Look at #42");
+  expect(screen.queryByRole("menu", { name: "Context suggestions" })).toBeNull();
+  expect(store.getState().workspace.contextItems).toEqual([]);
 });
 
 describe("Atlas page mentions", () => {

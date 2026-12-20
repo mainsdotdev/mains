@@ -32,7 +32,6 @@ export * from "./pulseApi";
 export * from "./runsApi";
 export * from "./searchApi";
 export * from "./shellApi";
-export * from "./signalsApi";
 export * from "./spaceApi";
 export * from "./statsApi";
 export * from "./terminalApi";

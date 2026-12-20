@@ -28,7 +28,6 @@ import type {
   AsanaProject,
   GitlabProject,
   TrelloBoard,
-  SentryProject,
   SaveResourcesPayload,
   SaveCredentialsPayload,
   SaveCredentialsResult,
@@ -43,7 +42,6 @@ import { getBackendRuntime } from "../../runtime/backend-runtime";
 const PROVIDER_METADATA_FIELDS: Record<string, string[]> = {
   jira: ["domain", "email"],
   gitlab: ["domain"],
-  sentry: ["organization"],
 };
 
 const PROVIDER_METADATA_DEFAULTS: Record<string, Record<string, string>> = {
@@ -52,7 +50,7 @@ const PROVIDER_METADATA_DEFAULTS: Record<string, Record<string, string>> = {
 
 // Keep retired providers out of the catalog even if an old database still has their rows.
 function isConnectionProviderAvailable(provider: string): boolean {
-  return provider !== "socketdev";
+  return provider !== "socketdev" && provider !== "sentry";
 }
 
 function assertConnectionProviderAvailable(provider: string): void {
@@ -207,12 +205,6 @@ const RESOURCE_MAPPERS: Record<string, ResourceMapper> = {
     url: board.shortUrl,
     metadata: { id: board.id, name: board.name, shortLink: board.shortLink, desc: board.desc, closed: board.closed, organizationName: board.organizationName },
   }),
-  sentry: (project: SentryProject) => ({
-    externalId: project.slug,
-    kind: "sentry_project",
-    name: project.name,
-    metadata: { id: project.id, slug: project.slug, name: project.name, platform: project.platform, dateCreated: project.dateCreated, status: project.status, organization: project.organization },
-  }),
 };
 
 const SELECTED_RESOURCE_CONFIGS: Record<string, {
@@ -249,11 +241,6 @@ const SELECTED_RESOURCE_CONFIGS: Record<string, {
     kind: "trello_board",
     responseKey: "boards",
     formatItem: (r) => ({ id: r.id, boardId: r.externalId, name: r.name || r.externalId, metadata: parseResourceMetadata(r.metadata) }),
-  },
-  sentry: {
-    kind: "sentry_project",
-    responseKey: "projects",
-    formatItem: (r) => ({ id: r.id, slug: r.externalId, name: r.name || r.externalId, metadata: parseResourceMetadata(r.metadata) }),
   },
 };
 
@@ -549,52 +536,6 @@ export const connectionsService = {
 
         result.lease.assertCurrent();
         return { boards: formattedBoards };
-      } catch (error) {
-        console.error(error);
-        throw error;
-      }
-    });
-  },
-
-  // Sentry
-  async getSentryProjects(connectionId: string): Promise<{ projects: SentryProject[] }> {
-    return readConnection(async () => {
-      try {
-        const result = await getConnectionAndSecrets(connectionId, "sentry");
-
-        const metadata = result.connection.metadata ? JSON.parse(result.connection.metadata) : {};
-        const organization = metadata.organization as string;
-
-        if (!organization) {
-          throw new Error("Sentry organization slug is required");
-        }
-
-        const response = await fetch(
-          `https://sentry.io/api/0/organizations/${encodeURIComponent(organization)}/projects/?per_page=100`,
-          { headers: { Authorization: `Bearer ${result.secrets.token}`, Accept: "application/json" } }
-        );
-
-        if (!response.ok) {
-          const errorText = await response.text();
-          console.error(`Sentry API error (${response.status}):`, errorText);
-          throw new Error(`Sentry API error: ${response.status}`);
-        }
-
-        const data: any = await response.json();
-        const formattedProjects: SentryProject[] = (data || []).map(
-          (project: Record<string, unknown>) => ({
-            id: String(project.id),
-            slug: project.slug as string,
-            name: project.name as string,
-            platform: (project.platform as string) || null,
-            dateCreated: (project.dateCreated as string) || "",
-            status: (project.status as string) || "active",
-            organization,
-          })
-        );
-
-        result.lease.assertCurrent();
-        return { projects: formattedProjects };
       } catch (error) {
         console.error(error);
         throw error;

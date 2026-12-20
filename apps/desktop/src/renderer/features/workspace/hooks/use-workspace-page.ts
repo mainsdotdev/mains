@@ -24,7 +24,6 @@ import {
   setRunDirectoryDraft,
   rememberSentModel,
   setContextItemsForKey,
-  clearPendingGoal,
   clearPendingReviewTarget,
   openNewRunTab,
   closeRunTab,
@@ -89,18 +88,6 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
   const { items: contextItems, clear: clearContext } = useComposerContext();
   const openIssueTabs = useAppSelector(
     (state) => state.workspace.openIssueTabs,
-  );
-  const openSignalTabs = useAppSelector(
-    (state) => state.workspace.openSignalTabs,
-  );
-  const openNoteTabs = useAppSelector(
-    (state) => state.workspace.openNoteTabs,
-  );
-  const pendingGoal = useAppSelector(
-    (state) => state.workspace.pendingGoal,
-  );
-  const pendingAutoExecute = useAppSelector(
-    (state) => state.workspace.pendingAutoExecute,
   );
   const pendingReviewTarget = useAppSelector(
     (state) => state.workspace.pendingReviewTarget,
@@ -471,19 +458,6 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
     };
   }, [activeViewKey, viewKey, ownerKey, dispatch, mirrorOnly]);
 
-  // Quick actions target the currently visible composer, even after it was
-  // unmounted while visiting Settings.
-  useEffect(() => {
-    if (activeViewKey !== viewKey || !pendingGoal) return;
-    const nextGoal = pendingGoal;
-    const runAuto = pendingAutoExecute;
-    dispatch(clearPendingGoal());
-    queueMicrotask(() => {
-      setGoal(nextGoal);
-      if (runAuto) setAutoExecute(true);
-    });
-  }, [activeViewKey, viewKey, pendingGoal, pendingAutoExecute, dispatch, setGoal]);
-
   // Handle pending review target (native code review) — developer-only UI,
   // gated defensively so a stale target can't hijack the tab-less view.
   useEffect(() => {
@@ -821,7 +795,7 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
     selectedModel, conversationSettings, newRunSettings, readyToSend, beginSettingsIntent, rememberSettings, saveDraftSettingsToRun, executeRun, continueRun, composeTargetRunId, composeTargetRun, selectTab, canResume,
     setUploadedFiles, dispatch, providerId, spaceId, backendId, selectedCollectionId, showSubmittedRun, ownerKey, contextParts, appContext, attachAppRun, viewKey, supportsTurnSteer, runQueue, beginPrompt, acceptPrompt, rejectPrompt, history]);
 
-  // Auto-execute when pendingAutoExecute was set (e.g. "Review Changes" button, suggestion chips)
+  // Auto-execute an instruction queued by the workspace UI.
   useEffect(() => {
     if (!autoExecute) { autoExecuteConsumed.current = false; return; }
     if (autoExecuteConsumed.current) return;
@@ -930,8 +904,6 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
     runs.length === 0 &&
     !selectedFile &&
     openIssueTabs.length === 0 &&
-    openSignalTabs.length === 0 &&
-    openNoteTabs.length === 0 &&
     !showNewRunTab && (splitReview || !reviewTabOpen);
   const showEmptyState = runsLoaded && isEmptyViewCandidate;
   const isEmptyStatePending = !runsLoaded && isEmptyViewCandidate;
@@ -963,8 +935,6 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
     splitEditor,
     splitReview,
     openIssueTabs,
-    openSignalTabs,
-    openNoteTabs,
     reviewTabOpen,
     runs,
     tabRuns,

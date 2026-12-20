@@ -361,7 +361,6 @@ function ImageComposer({
       attachmentMode="images"
       uploadInputRef={uploadInputRef}
       onStop={() => void stop()}
-      projectId={collectionId ?? undefined}
       layout="centered"
       placeholder="Describe the image you want to create…"
       inputLabel="Image prompt"

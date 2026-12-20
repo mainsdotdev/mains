@@ -7,16 +7,6 @@
 // not this file's.
 // ─────────────────────────────────────────────────────────────
 
-import {
-  workspaceService,
-  logWorkspaceActivity,
-  emitFindingsChanged,
-} from "../../workspace";
-import type {
-  SaveReviewArgs,
-  SaveFindingArgs,
-  SaveFindingsArgs,
-} from "./mains-tools.schemas";
 import type { VoiceTaskTools } from "../../../../shared/voice-task-tools";
 import {
   StartVoiceTaskSchema, ListVoiceTasksSchema, ReadVoiceTaskSchema, WaitVoiceTaskSchema,
@@ -46,12 +36,6 @@ export const TOOL_DESCRIPTIONS = {
   AtlasListCovers: "List the bundled Atlas Page covers as `id: description` lines. Call it before setting coverPreset on AtlasCreatePage or AtlasUpdatePage, then pick the cover whose mood fits the Page's topic.",
   RegisterDeliverable: "Before your final reply, register each completed document, presentation, spreadsheet or image you are delivering to the user. This makes the file visible even without a Markdown link. Register the actual saved path; do not register project source files merely read or edited. Use working or preview for intermediate files. Final reply links take precedence over registered fallback outputs. The conversation and turn are automatically scoped by Mains; never supply another conversation's files.",
   RegisterApp: "When the user asks for a small standalone app such as a timer, calculator or tracker, build one HTML file with inline CSS and JavaScript that works offline. Call this tool with the finished file and a short name before replying. Mains shows a card where the user can preview the app and choose to install it. For requested desktop notifications, use the browser Notification API in the installed app while its window is open. Check Notification.permission before sending and keep the app usable without permission. The user can enable notifications in the installed app's App settings.",
-  SaveReview:
-    "Create a new review record. Returns the generated review ID. Workspace and run are automatically set from the current session.",
-  SaveFinding:
-    "Save a single code review finding. Returns the generated finding ID.",
-  SaveFindings:
-    "Save multiple code review findings at once. Returns all generated finding IDs.",
   StartVoiceTask: "Delegate user-requested project work or a multi-step task to a separate visible working chat. Inherits this chat's account, workspace, model and permissions. Returns immediately; creation is not completion. Repeated taskKey returns the existing chat without resending the prompt. For follow-ups use SendVoiceTaskMessage. Independent work needs a new taskKey.",
   ListVoiceTasks: "List this voice conversation's linked working chats and their current status. Use before starting work that may already have a chat.",
   ReadVoiceTask: "Read verified progress, latest report, tool activity and pending user action from a linked working chat. Never infer completion from a spoken acknowledgment.",
@@ -88,118 +72,3 @@ export const handleWaitVoiceTask = (args: unknown, ctx: MainsToolContext) => voi
 export const handleSendVoiceTaskMessage = (args: unknown, ctx: MainsToolContext) => voiceResult(ctx, (t) => t.send(SendVoiceTaskMessageSchema.parse(args)));
 export const handleStopVoiceTask = (args: unknown, ctx: MainsToolContext) => voiceResult(ctx, (t) => t.cancel(StopVoiceTaskSchema.parse(args)));
 export const handleEndVoiceChat = (args: unknown, ctx: MainsToolContext) => voiceResult(ctx, (t) => { EndVoiceChatSchema.parse(args); return t.end(); });
-
-// ─────────────────────────────────────────────────────────────
-// Handler implementations
-// ─────────────────────────────────────────────────────────────
-
-export async function handleSaveReview(
-  args: SaveReviewArgs,
-  ctx: MainsToolContext,
-) {
-  const reviewId = await workspaceService.createReview({
-    workspaceId: ctx.workspaceId ?? undefined,
-    title: args.title,
-    summary: args.summary,
-    status: args.status ?? "open",
-    runId: ctx.runId ?? undefined,
-    metadata: args.metadata,
-  });
-
-  if (ctx.workspaceId) {
-    logWorkspaceActivity({
-      workspaceId: ctx.workspaceId,
-      type: "review",
-      title: args.title,
-      summary: args.summary,
-      refId: reviewId,
-    });
-  }
-
-  return {
-    content: [{ type: "text" as const, text: JSON.stringify({ reviewId }) }],
-  };
-}
-
-export async function handleSaveFinding(
-  args: SaveFindingArgs,
-  ctx: MainsToolContext,
-) {
-  const findingId = await workspaceService.createFinding({
-    reviewId: args.reviewId,
-    severity: args.severity,
-    file: args.file,
-    lineStart: args.lineStart,
-    lineEnd: args.lineEnd,
-    message: args.message,
-    reason: args.reason,
-    suggestion: args.suggestion,
-    metadata: args.metadata,
-  });
-
-  if (ctx.workspaceId) {
-    logWorkspaceActivity({
-      workspaceId: ctx.workspaceId,
-      type: "finding",
-      title: `Finding in ${args.file}`,
-      summary: args.message,
-      refId: findingId,
-      metadata: {
-        severity: args.severity,
-        file: args.file,
-        reason: args.reason,
-        lineStart: args.lineStart,
-        lineEnd: args.lineEnd,
-        hasSuggestion: !!args.suggestion,
-      },
-    });
-    emitFindingsChanged(ctx.workspaceId);
-  }
-
-  return {
-    content: [{ type: "text" as const, text: JSON.stringify({ findingId }) }],
-  };
-}
-
-export async function handleSaveFindings(
-  args: SaveFindingsArgs,
-  ctx: MainsToolContext,
-) {
-  const findingIds = await workspaceService.createManyFindings(
-    args.findings.map((f) => ({
-      reviewId: args.reviewId,
-      severity: f.severity,
-      file: f.file,
-      lineStart: f.lineStart,
-      lineEnd: f.lineEnd,
-      message: f.message,
-      reason: f.reason,
-      suggestion: f.suggestion,
-      metadata: f.metadata,
-    })),
-  );
-
-  if (ctx.workspaceId) {
-    logWorkspaceActivity({
-      workspaceId: ctx.workspaceId,
-      type: "finding",
-      title: `${args.findings.length} finding${args.findings.length === 1 ? "" : "s"} saved`,
-      refId: args.reviewId,
-      metadata: {
-        count: args.findings.length,
-        critical: args.findings.filter((f) => f.severity === "critical")
-          .length,
-        warning: args.findings.filter((f) => f.severity === "warning")
-          .length,
-        info: args.findings.filter((f) => f.severity === "info").length,
-      },
-    });
-    emitFindingsChanged(ctx.workspaceId);
-  }
-
-  return {
-    content: [
-      { type: "text" as const, text: JSON.stringify({ findingIds }) },
-    ],
-  };
-}

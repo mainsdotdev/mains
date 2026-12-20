@@ -1,31 +1,17 @@
 import { getLocalBackendId } from "../../db/backend-identity";
 import { ownedHere, ownershipOf } from "../bridge";
-import { eq, desc, and, sql, inArray, max } from "drizzle-orm";
+import { eq, desc, and, sql, max } from "drizzle-orm";
 import { getDb } from "../../db/client";
 import { safeJsonParse } from "../../db/utils";
-import {
-  workspaces,
-  workspaceActivity,
-  workspaceDiffs,
-  reviews,
-  reviewFindings,
-} from "../../db/schema";
+import { workspaces, workspaceDiffs } from "../../db/schema";
 import type {
   CreateWorkspacePayload,
   UpdateWorkspacePayload,
   WorkspaceResponse,
   WorkspaceStatus,
-  ActivityResponse,
-  CreateActivityPayload,
   WorkspaceDiffResponse,
   CreateDiffPayload,
   UpdateDiffPayload,
-  ReviewResponse,
-  CreateReviewPayload,
-  UpdateReviewPayload,
-  ReviewFindingResponse,
-  CreateReviewFindingPayload,
-  UpdateReviewFindingPayload,
 } from "./workspace.dto";
 
 // ─────────────────────────────────────────────────────────────
@@ -249,65 +235,6 @@ export const workspaceRepo = {
   },
 
   // ─────────────────────────────────────────────────────────────
-  // ── Activity ──
-  // ─────────────────────────────────────────────────────────────
-
-  async findActivityByWorkspace(
-    workspaceId: string,
-    limit = 50,
-    offset = 0,
-  ): Promise<ActivityResponse[]> {
-    const db = getDb();
-    const rows = await db
-      .select()
-      .from(workspaceActivity)
-      .where(eq(workspaceActivity.workspaceId, workspaceId))
-      .orderBy(desc(workspaceActivity.createdAt))
-      .limit(limit)
-      .offset(offset);
-    return rows.map(mapActivityRow);
-  },
-
-  async insertActivity(payload: CreateActivityPayload): Promise<string> {
-    const db = getDb();
-    const id = payload.id || generateId();
-    await db.insert(workspaceActivity).values({
-      id,
-      workspaceId: payload.workspaceId,
-      type: payload.type,
-      title: payload.title,
-      summary: payload.summary ?? null,
-      metadata: payload.metadata ? JSON.stringify(payload.metadata) : null,
-      refId: payload.refId ?? null,
-    });
-    return id;
-  },
-
-  async insertManyActivity(
-    payloads: CreateActivityPayload[],
-  ): Promise<string[]> {
-    const db = getDb();
-    const ids = payloads.map((p) => p.id || generateId());
-    await db.insert(workspaceActivity).values(
-      payloads.map((p, i) => ({
-        id: ids[i],
-        workspaceId: p.workspaceId,
-        type: p.type,
-        title: p.title,
-        summary: p.summary ?? null,
-        metadata: p.metadata ? JSON.stringify(p.metadata) : null,
-        refId: p.refId ?? null,
-      })),
-    );
-    return ids;
-  },
-
-  async deleteActivity(id: string): Promise<void> {
-    const db = getDb();
-    await db.delete(workspaceActivity).where(eq(workspaceActivity.id, id));
-  },
-
-  // ─────────────────────────────────────────────────────────────
   // ── Diffs ──
   // ─────────────────────────────────────────────────────────────
 
@@ -453,229 +380,7 @@ export const workspaceRepo = {
     }
   },
 
-  // ─────────────────────────────────────────────────────────────
-  // ── Reviews ──
-  // ─────────────────────────────────────────────────────────────
 
-  async findReviewsByWorkspace(
-    workspaceId: string,
-    limit = 50,
-  ): Promise<ReviewResponse[]> {
-    const db = getDb();
-    const rows = await db
-      .select()
-      .from(reviews)
-      .where(eq(reviews.workspaceId, workspaceId))
-      .orderBy(desc(reviews.updatedAt))
-      .limit(limit);
-    return rows.map(mapReviewRow);
-  },
-
-  async findReviewById(id: string): Promise<ReviewResponse | null> {
-    const db = getDb();
-    const rows = await db
-      .select()
-      .from(reviews)
-      .where(eq(reviews.id, id))
-      .limit(1);
-    return rows[0] ? mapReviewRow(rows[0]) : null;
-  },
-
-  async insertReview(payload: CreateReviewPayload): Promise<string> {
-    const db = getDb();
-    const id = payload.id || generateId();
-    await db.insert(reviews).values({
-      id,
-      workspaceId: payload.workspaceId,
-      title: payload.title,
-      summary: payload.summary,
-      status: payload.status ?? "open",
-      runId: payload.runId,
-      metadata: payload.metadata ? JSON.stringify(payload.metadata) : null,
-    });
-    return id;
-  },
-
-  async updateReview(
-    id: string,
-    payload: UpdateReviewPayload,
-  ): Promise<ReviewResponse | null> {
-    const db = getDb();
-    const updateData: Record<string, unknown> = {
-      updatedAt: sql`(unixepoch())`,
-    };
-
-    if (payload.title !== undefined) updateData.title = payload.title;
-    if (payload.summary !== undefined) updateData.summary = payload.summary;
-    if (payload.status !== undefined) updateData.status = payload.status;
-    if (payload.runId !== undefined) updateData.runId = payload.runId;
-    if (payload.metadata !== undefined)
-      updateData.metadata = JSON.stringify(payload.metadata);
-
-    await db.update(reviews).set(updateData).where(eq(reviews.id, id));
-    return this.findReviewById(id);
-  },
-
-  async deleteReview(id: string): Promise<void> {
-    const db = getDb();
-    await db.delete(reviews).where(eq(reviews.id, id));
-  },
-
-  async deleteReviewsByWorkspace(workspaceId: string): Promise<void> {
-    const db = getDb();
-    await db.delete(reviews).where(eq(reviews.workspaceId, workspaceId));
-  },
-
-  // ─────────────────────────────────────────────────────────────
-  // ── Findings ──
-  // ─────────────────────────────────────────────────────────────
-
-  async findFindingsByReview(
-    reviewId: string,
-    limit = 200,
-  ): Promise<ReviewFindingResponse[]> {
-    const db = getDb();
-    const rows = await db
-      .select()
-      .from(reviewFindings)
-      .where(eq(reviewFindings.reviewId, reviewId))
-      .orderBy(desc(reviewFindings.createdAt))
-      .limit(limit);
-    return rows.map(mapFindingRow);
-  },
-
-  async findFindingsByWorkspace(
-    workspaceId: string,
-    limit = 500,
-  ): Promise<(ReviewFindingResponse & { reviewCreatedAt: Date })[]> {
-    const db = getDb();
-    const rows = await db
-      .select({
-        finding: reviewFindings,
-        reviewCreatedAt: reviews.createdAt,
-      })
-      .from(reviewFindings)
-      .innerJoin(reviews, eq(reviewFindings.reviewId, reviews.id))
-      .where(eq(reviews.workspaceId, workspaceId))
-      .orderBy(desc(reviewFindings.createdAt))
-      .limit(limit);
-    return rows.map((r) => ({
-      ...mapFindingRow(r.finding),
-      reviewCreatedAt: r.reviewCreatedAt,
-    }));
-  },
-
-  async findFindingById(id: string): Promise<ReviewFindingResponse | null> {
-    const db = getDb();
-    const rows = await db
-      .select()
-      .from(reviewFindings)
-      .where(eq(reviewFindings.id, id))
-      .limit(1);
-    return rows[0] ? mapFindingRow(rows[0]) : null;
-  },
-
-  async insertFinding(payload: CreateReviewFindingPayload): Promise<string> {
-    const db = getDb();
-    const id = payload.id || generateId();
-    await db.insert(reviewFindings).values({
-      id,
-      reviewId: payload.reviewId,
-      severity: payload.severity,
-      file: payload.file,
-      lineStart: payload.lineStart,
-      lineEnd: payload.lineEnd,
-      message: payload.message,
-      reason: payload.reason,
-      suggestion: payload.suggestion,
-      validated: payload.validated ?? false,
-      metadata: payload.metadata ? JSON.stringify(payload.metadata) : null,
-    });
-    return id;
-  },
-
-  async insertManyFindings(
-    payloads: CreateReviewFindingPayload[],
-  ): Promise<string[]> {
-    const db = getDb();
-    const ids: string[] = [];
-    const values = payloads.map((payload) => {
-      const id = payload.id || generateId();
-      ids.push(id);
-      return {
-        id,
-        reviewId: payload.reviewId,
-        severity: payload.severity,
-        file: payload.file,
-        lineStart: payload.lineStart,
-        lineEnd: payload.lineEnd,
-        message: payload.message,
-        reason: payload.reason,
-        suggestion: payload.suggestion,
-        validated: payload.validated ?? false,
-        metadata: payload.metadata ? JSON.stringify(payload.metadata) : null,
-      };
-    });
-    await db.insert(reviewFindings).values(values);
-    return ids;
-  },
-
-  async updateFinding(
-    id: string,
-    payload: UpdateReviewFindingPayload,
-  ): Promise<ReviewFindingResponse | null> {
-    const db = getDb();
-    const updateData: Record<string, unknown> = {};
-
-    if (payload.severity !== undefined) updateData.severity = payload.severity;
-    if (payload.file !== undefined) updateData.file = payload.file;
-    if (payload.lineStart !== undefined)
-      updateData.lineStart = payload.lineStart;
-    if (payload.lineEnd !== undefined) updateData.lineEnd = payload.lineEnd;
-    if (payload.message !== undefined) updateData.message = payload.message;
-    if (payload.reason !== undefined) updateData.reason = payload.reason;
-    if (payload.suggestion !== undefined)
-      updateData.suggestion = payload.suggestion;
-    if (payload.validated !== undefined)
-      updateData.validated = payload.validated;
-    if (payload.isApproved !== undefined)
-      updateData.isApproved = payload.isApproved;
-    if (payload.metadata !== undefined)
-      updateData.metadata =
-        payload.metadata !== null ? JSON.stringify(payload.metadata) : null;
-
-    if (Object.keys(updateData).length > 0) {
-      await db
-        .update(reviewFindings)
-        .set(updateData)
-        .where(eq(reviewFindings.id, id));
-    }
-    return this.findFindingById(id);
-  },
-
-  async deleteFinding(id: string): Promise<void> {
-    const db = getDb();
-    await db.delete(reviewFindings).where(eq(reviewFindings.id, id));
-  },
-
-  async deleteFindingsByWorkspace(workspaceId: string): Promise<void> {
-    const db = getDb();
-    const rows = await db
-      .select({ id: reviewFindings.id })
-      .from(reviewFindings)
-      .innerJoin(reviews, eq(reviewFindings.reviewId, reviews.id))
-      .where(eq(reviews.workspaceId, workspaceId));
-    if (rows.length > 0) {
-      await db
-        .delete(reviewFindings)
-        .where(
-          inArray(
-            reviewFindings.id,
-            rows.map((r) => r.id),
-          ),
-        );
-    }
-  },
 };
 
 // ─────────────────────────────────────────────────────────────
@@ -704,21 +409,6 @@ function mapWorkspaceRow(
   };
 }
 
-function mapActivityRow(
-  row: typeof workspaceActivity.$inferSelect,
-): ActivityResponse {
-  return {
-    id: row.id,
-    workspaceId: row.workspaceId,
-    type: row.type,
-    title: row.title,
-    summary: row.summary,
-    metadata: safeJsonParse(row.metadata),
-    refId: row.refId,
-    createdAt: row.createdAt,
-  };
-}
-
 function mapDiffRow(
   row: typeof workspaceDiffs.$inferSelect,
 ): WorkspaceDiffResponse {
@@ -733,46 +423,4 @@ function mapDiffRow(
     untrackedFiles: safeJsonParse<string[]>(row.untrackedJson),
     createdAt: row.createdAt,
   };
-}
-
-function mapReviewRow(row: typeof reviews.$inferSelect): ReviewResponse {
-  return {
-    id: row.id,
-    workspaceId: row.workspaceId,
-    title: row.title,
-    summary: row.summary,
-    status: row.status,
-    runId: row.runId,
-    metadata: safeJsonParse(row.metadata),
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
-function mapFindingRow(
-  row: typeof reviewFindings.$inferSelect,
-): ReviewFindingResponse {
-  return {
-    id: row.id,
-    reviewId: row.reviewId,
-    severity: row.severity,
-    file: row.file,
-    lineStart: row.lineStart,
-    lineEnd: row.lineEnd,
-    message: row.message,
-    reason: row.reason,
-    suggestion: row.suggestion,
-    validated: row.validated,
-    isApproved: row.isApproved,
-    metadata: safeJsonParse(row.metadata),
-    createdAt: row.createdAt,
-  };
-}
-
-function generateId(): string {
-  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0;
-    const v = c === "x" ? r : (r & 0x3) | 0x8;
-    return v.toString(16);
-  });
 }

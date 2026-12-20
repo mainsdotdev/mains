@@ -55,7 +55,6 @@ import {
   UnifiedContextDropdown,
   type UnifiedContextTrigger,
 } from "@/features/workspace/components/unified-context-dropdown";
-import type { IssueWithEntity } from "@/lib/redux/api/entitiesApi";
 import { ContextChips } from "./context-chips";
 import { ComposerQueueCard } from "./composer-run-queue";
 import type { ComposerRunQueue } from "../hooks/use-composer-run-queue";
@@ -201,7 +200,6 @@ interface WorkspaceInputProps {
   sendTarget?: ComposerSendTarget | null;
   onSendTargetChange?: (runId: string | null) => void;
   workspacePath?: string;
-  projectId?: string;
   uploadedFiles?: UploadedFile[];
   onUploadedFilesChange?: (files: UploadedFile[]) => void;
   attachmentMode?: "all" | "images";
@@ -259,7 +257,6 @@ export function WorkspaceInput({
   sendTarget = null,
   onSendTargetChange,
   workspacePath,
-  projectId,
   uploadedFiles = EMPTY_UPLOADED_FILES,
   onUploadedFilesChange,
   attachmentMode = "all",
@@ -529,7 +526,7 @@ export function WorkspaceInput({
       return;
     }
     const match = before.match(
-      effectiveMode === "work" ? /(?:^|\s)([/@])(\S*)$/ : /(?:^|\s)([/@#$])(\S*)$/,
+      effectiveMode === "work" ? /(?:^|\s)([/@])(\S*)$/ : /(?:^|\s)([/@$])(\S*)$/,
     );
     if (match) {
       updateUnifiedMenu({
@@ -600,7 +597,6 @@ export function WorkspaceInput({
 
   const handleSkillSelect = useCallback(
     (skill: SkillInfo, trigger: UnifiedContextTrigger) => {
-      if (trigger === "#") return; // the issues-only menu never lists skills
       updateUnifiedMenu({ visible: false, filter: "" });
       addContext({
         kind: "skill",
@@ -781,7 +777,7 @@ export function WorkspaceInput({
   const handleUnifiedFileSelect = useCallback(
     (node: FileNode) => {
       const t = unifiedMenu.trigger;
-      if (t === "#" || t === "$") return; // only the combined @ / menu lists files
+      if (t === "$") return;
       // Attach first so fileChipMap has the entry by the time the sync effect rebuilds the chip
       // from a rewritten goal string in the dropdown-focus fallback path.
       addContext({ kind: "file", ...node });
@@ -802,28 +798,6 @@ export function WorkspaceInput({
         if (next !== null) onGoalChange(next);
       }
       updateUnifiedMenu({ visible: false, filter: "" });
-    },
-    [addContext, goal, onGoalChange, unifiedMenu.filter, unifiedMenu.trigger],
-  );
-
-  const handleUnifiedIssueSelect = useCallback(
-    (item: IssueWithEntity) => {
-      const t = unifiedMenu.trigger;
-      const ok = inputRef.current?.replaceTokenWithText(t, "") ?? false;
-      if (!ok) {
-        const next = replaceMentionInGoal(goal, t, unifiedMenu.filter, "");
-        if (next !== null) onGoalChange(next);
-      }
-      updateUnifiedMenu({ visible: false, filter: "" });
-      addContext({
-        kind: "issue",
-        entityId: item.issue.entityId,
-        title: item.entity.title,
-        body: item.entity.body,
-        provider: item.issue.provider,
-        number: item.issue.number,
-        labels: item.issue.labels,
-      });
     },
     [addContext, goal, onGoalChange, unifiedMenu.filter, unifiedMenu.trigger],
   );
@@ -1303,7 +1277,6 @@ export function WorkspaceInput({
               providerId={activeProviderId}
               filterText={unifiedMenu.filter}
               workspacePath={workspacePath}
-              projectId={projectId}
               commands={providerCommands}
               assistantOverview={canMentionMates ? assistantOverview : undefined}
               onSelectAssistant={canMentionMates ? selectAssistant : undefined}
@@ -1316,7 +1289,6 @@ export function WorkspaceInput({
               onSelectSkill={handleUnifiedSkillSelect}
               onSelectFile={handleUnifiedFileSelect}
               onNavigateFile={handleUnifiedFileNavigate}
-              onSelectIssue={handleUnifiedIssueSelect}
               onClose={() => updateUnifiedMenu({ visible: false, filter: "" })}
               dropdownRef={unifiedContextDropdownRef}
             />

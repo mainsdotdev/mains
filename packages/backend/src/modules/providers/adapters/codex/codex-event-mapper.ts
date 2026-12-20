@@ -507,11 +507,6 @@ interface CodexEventMapperOptions {
   getRunState: (
     runId: string,
   ) => CodexEventRunState | undefined;
-  onReviewCompleted?: (
-    runId: string,
-    itemId: string,
-    reviewText: string,
-  ) => void;
   onParentThreadStarted?: (
     runId: string,
     threadId: string,
@@ -673,7 +668,6 @@ export function createCodexEventMapper(
   options: CodexEventMapperOptions,
 ) {
   const getRunState = options.getRunState;
-  const onReviewCompleted = options.onReviewCompleted;
   const capturedFileNotifications = new WeakSet<object>();
 
   /** Capture review evidence before async persistence or an approval response
@@ -3342,10 +3336,6 @@ export function createCodexEventMapper(
             content: reviewText,
             metadata: { source: "codex_review_mode", itemId: item.id },
           });
-
-          if (runId) {
-            onReviewCompleted?.(runId, item.id, reviewText);
-          }
         }
         break;
       }

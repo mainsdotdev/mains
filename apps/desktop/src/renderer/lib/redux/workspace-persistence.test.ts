@@ -53,7 +53,77 @@ async function persistedWorkspace(storage: ReturnType<typeof memoryStorage>) {
   return { store, persistor };
 }
 
+it("restores saved Activity selections as Files and preserves Changes selections", async () => {
+  const storage = memoryStorage();
+  await storage.setItem("persist:workspace", JSON.stringify({
+    sidebarTab: JSON.stringify("reviews"),
+    workspaceViews: JSON.stringify({
+      first: { sidebarTab: "reviews", activeTab: "run-first" },
+      second: { sidebarTab: "changes", activeTab: "run-second" },
+    }),
+    _persist: JSON.stringify({ version: 5, rehydrated: true }),
+  }));
+  const { store, persistor } = await persistedWorkspace(storage);
+  try {
+    expect(store.getState().sidebarTab).toBe("files");
+    expect(store.getState().workspaceViews).toEqual({
+      first: { sidebarTab: "files", activeTab: "run-first" },
+      second: { sidebarTab: "changes", activeTab: "run-second" },
+    });
+  } finally {
+    persistor.pause();
+  }
+});
+
 describe("workspace persistence — open chats", () => {
+  it("removes saved Signal tabs while restoring other tabs and chats", async () => {
+    const storage = memoryStorage();
+    const view = {
+      activeTab: "issue:current", previousNonEditorTab: "signal:old",
+      openSignalTabs: [{ signal: { entityId: "old" } }], openRunIds: ["run-b", "signal:old"],
+    };
+    await storage.setItem("persist:workspace", JSON.stringify({
+      activeTab: JSON.stringify("signal:old"),
+      openSignalTabs: JSON.stringify(view.openSignalTabs),
+      openRunIds: JSON.stringify(["run-a", "signal:old"]),
+      workspaceViews: JSON.stringify({ view }),
+      _persist: JSON.stringify({ version: 7, rehydrated: true }),
+    }));
+
+    const { store, persistor } = await persistedWorkspace(storage);
+    try {
+      expect(store.getState()).toMatchObject({ activeTab: "editor", openRunIds: ["run-a"] });
+      expect(store.getState()).not.toHaveProperty("openSignalTabs");
+      expect(store.getState().workspaceViews.view).toEqual({
+        activeTab: "issue:current", previousNonEditorTab: null, openRunIds: ["run-b"],
+      });
+    } finally {
+      persistor.pause();
+    }
+  });
+
+  it("removes old review notes while restoring the Review mode selection", async () => {
+    const storage = memoryStorage();
+    const view = { activeTab: "review", previousNonEditorTab: "note:old", openNoteTabs: [{ id: "old" }], reviewTabOpen: true };
+    await storage.setItem("persist:workspace", JSON.stringify({
+      activeTab: JSON.stringify("note:old"),
+      previousNonEditorTab: JSON.stringify("note:old"),
+      openNoteTabs: JSON.stringify([{ id: "old" }]),
+      openRunIds: JSON.stringify(["run-a", "note:old"]),
+      workspaceViews: JSON.stringify({ view }),
+      _persist: JSON.stringify({ version: 6, rehydrated: true }),
+    }));
+
+    const { store, persistor } = await persistedWorkspace(storage);
+    try {
+      expect(store.getState()).toMatchObject({ activeTab: "editor", previousNonEditorTab: null, openRunIds: ["run-a"] });
+      expect(store.getState()).not.toHaveProperty("openNoteTabs");
+      expect(store.getState().workspaceViews.view).toEqual({ activeTab: "review", previousNonEditorTab: null, reviewTabOpen: true });
+    } finally {
+      persistor.pause();
+    }
+  });
+
   it("restores the Atlas new-image draft for the provider-independent composer", async () => {
     const storage = memoryStorage();
     const oldKey = JSON.stringify(["local", "atlas-image", "account", "codex-space", "new", "collection"]);

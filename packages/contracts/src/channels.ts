@@ -209,7 +209,6 @@ export const CHANNELS = {
     getJiraProjects: "connections:getJiraProjects",
     getLinearTeams: "connections:getLinearTeams",
     getSelectedResources: "connections:getSelectedResources",
-    getSentryProjects: "connections:getSentryProjects",
     getTrelloBoards: "connections:getTrelloBoards",
     githubDevicePoll: "connections:githubDevicePoll",
     githubDeviceStart: "connections:githubDeviceStart",
@@ -372,13 +371,6 @@ export const CHANNELS = {
     reorder: "projects:reorder",
     remove: "projects:remove",
     update: "projects:update",
-    // ── resources ──
-    addResource: "projects:addResource",
-    listAvailableResources: "projects:listAvailableResources",
-    listResources: "projects:listResources",
-    removeResource: "projects:removeResource",
-    // ── issues (via linked resources) ──
-    listIssues: "projects:listIssues",
   },
   providers: {
     create: "providers:create",
@@ -604,13 +596,6 @@ export const CHANNELS = {
     openPath: "shell:openPath",
     showItemInFolder: "shell:showItemInFolder",
   },
-  signals: {
-    create: "signals:create",
-    delete: "signals:delete",
-    getAll: "signals:getAll",
-    getById: "signals:getById",
-    update: "signals:update",
-  },
   space: {
     archive: "space:archive",
     changed: "space:changed",
@@ -629,13 +614,6 @@ export const CHANNELS = {
     listIssueStates: "sync:listIssueStates",
     runEntitySync: "sync:runEntitySync",
     setIssueStatusMapping: "sync:setIssueStatusMapping",
-  },
-  tasks: {
-    create: "tasks:create",
-    delete: "tasks:delete",
-    getAll: "tasks:getAll",
-    getById: "tasks:getById",
-    update: "tasks:update",
   },
   terminal: {
     attach: "terminal:attach",
@@ -691,11 +669,6 @@ export const CHANNELS = {
     renameBranch: "workspace:renameBranch",
     switchBranch: "workspace:switchBranch",
     discardPaths: "workspace:discardPaths",
-    // ── activity ──
-    createActivity: "workspace:createActivity",
-    createManyActivity: "workspace:createManyActivity",
-    deleteActivity: "workspace:deleteActivity",
-    listActivity: "workspace:listActivity",
     // ── diffs ──
     deleteLatestDiff: "workspace:deleteLatestDiff",
     getDiffByRun: "workspace:getDiffByRun",
@@ -703,20 +676,5 @@ export const CHANNELS = {
     getLatestDiffSummary: "workspace:getLatestDiffSummary",
     listDiffs: "workspace:listDiffs",
     resyncDiff: "workspace:resyncDiff",
-    // ── reviews ──
-    createReview: "workspace:createReview",
-    deleteReview: "workspace:deleteReview",
-    getReview: "workspace:getReview",
-    listReviews: "workspace:listReviews",
-    updateReview: "workspace:updateReview",
-    // ── findings ──
-    createFinding: "workspace:createFinding",
-    createManyFindings: "workspace:createManyFindings",
-    deleteFinding: "workspace:deleteFinding",
-    findingsChanged: "workspace:findingsChanged",
-    getFinding: "workspace:getFinding",
-    listFindings: "workspace:listFindings",
-    listFindingsByWorkspace: "workspace:listFindingsByWorkspace",
-    updateFinding: "workspace:updateFinding",
   },
 } as const;

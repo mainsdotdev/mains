@@ -9,7 +9,6 @@ import {
   type ContextFileItem,
   type ContextIssueItem,
   type ContextItem,
-  type ContextSignalItem,
   type ContextSkillItem,
 } from "./composer-context";
 
@@ -28,18 +27,6 @@ const issue = (entityId: string): ContextIssueItem => ({
   provider: "github",
   number: 1,
   labels: null,
-});
-
-const signal = (entityId: string): ContextSignalItem => ({
-  kind: "signal",
-  entityId,
-  title: "A signal",
-  body: null,
-  source: "sentry",
-  level: "error",
-  category: "exception",
-  stackTrace: null,
-  eventCount: 3,
 });
 
 const skill = (name: string): ContextSkillItem => ({ kind: "skill", name });
@@ -94,7 +81,6 @@ describe("contextItemKey", () => {
   it("uses the identity each kind actually arrives with", () => {
     expect(contextItemKey(file("/repo/a.ts"))).toBe("/repo/a.ts");
     expect(contextItemKey(issue("ent-1"))).toBe("ent-1");
-    expect(contextItemKey(signal("ent-2"))).toBe("ent-2");
     expect(contextItemKey(skill("commit-helper"))).toBe("commit-helper");
     expect(contextItemKey(browser("sel-1"))).toBe("sel-1");
     expect(contextItemKey(appshot("shot-1"))).toBe("shot-1");
@@ -104,7 +90,7 @@ describe("contextItemKey", () => {
 
 describe("isSameContextItem", () => {
   it("never matches across kinds, even on an equal key", () => {
-    expect(isSameContextItem(issue("ent-1"), signal("ent-1"))).toBe(false);
+    expect(isSameContextItem(issue("ent-1"), skill("ent-1"))).toBe(false);
   });
 
   it("matches same-kind items by their removal key", () => {
@@ -136,7 +122,6 @@ describe("groupContextItems", () => {
       browser("sel-1"),
       appshot("shot-1"),
       skill("s"),
-      signal("ent-2"),
       code(),
     ];
     const grouped = groupContextItems(items);
@@ -146,7 +131,6 @@ describe("groupContextItems", () => {
       "/repo/a.ts",
     ]);
     expect(grouped.issues).toHaveLength(1);
-    expect(grouped.signals).toHaveLength(1);
     expect(grouped.skills).toHaveLength(1);
     expect(grouped.browserSelections).toHaveLength(1);
     expect(grouped.appshots).toHaveLength(1);

@@ -23,9 +23,6 @@ import type { DynamicToolSpec } from "./codex/codex-app-server-protocol/generate
 import { DEFAULT_MODE_ID, providerSupportsMode, type ModeId } from "@mains/contracts/modes";
 import {
   TOOL_DESCRIPTIONS,
-  handleSaveReview,
-  handleSaveFinding,
-  handleSaveFindings,
   handleRegisterDeliverable,
   handleRegisterApp,
   handleStartVoiceTask, handleListVoiceTasks, handleReadVoiceTask, handleWaitVoiceTask,
@@ -36,9 +33,6 @@ import {
   AskAssistantQuestionSchema,
   AtlasReadPageSchema, AtlasCreatePageSchema, AtlasUpdatePageSchema, AtlasListCoversSchema,
   ListAssistantRoutinesSchema, ReadAssistantRoutineSchema, CreateAssistantRoutineSchema, UpdateAssistantRoutineSchema, DeleteAssistantRoutineSchema,
-  SaveReviewSchema,
-  SaveFindingSchema,
-  SaveFindingsSchema,
   RegisterDeliverableSchema,
   RegisterAppSchema,
   StartVoiceTaskSchema, ListVoiceTasksSchema, ReadVoiceTaskSchema, WaitVoiceTaskSchema,
@@ -105,19 +99,6 @@ const voiceTool = <S extends z.ZodObject<any>>(
   name, description: TOOL_DESCRIPTIONS[name], schema, handler,
   providers: [PROVIDER_IDS.codex], scope: "voice",
 });
-
-// Availability groups, named so the asymmetry is self-documenting.
-// The review-flow tools are not exposed to Codex (it is a code-writing flow).
-const REVIEW_FLOW: ProviderId[] = [
-  PROVIDER_IDS.claude,
-  PROVIDER_IDS.cursor,
-  PROVIDER_IDS.opencode,
-  PROVIDER_IDS.antigravity,
-];
-
-// Review tools belong to Developer. File delivery also belongs to Work.
-// Availability is declared per tool and checked against provider modes.
-const DEVELOPER_ONLY: ModeId[] = ["developer"];
 
 // Atlas serves Work and Chat, which only Claude and Codex offer (PROVIDER_MODES
 // in contracts/modes).
@@ -197,30 +178,6 @@ export const MAINS_TOOLS: MainsToolDef[] = [
   voiceTool("SendVoiceTaskMessage", SendVoiceTaskMessageSchema, handleSendVoiceTaskMessage),
   voiceTool("StopVoiceTask", StopVoiceTaskSchema, handleStopVoiceTask),
   voiceTool("EndVoiceChat", EndVoiceChatSchema, handleEndVoiceChat),
-  defineTool({
-    name: "SaveReview",
-    description: TOOL_DESCRIPTIONS.SaveReview,
-    schema: SaveReviewSchema,
-    handler: handleSaveReview,
-    providers: REVIEW_FLOW,
-    modes: DEVELOPER_ONLY,
-  }),
-  defineTool({
-    name: "SaveFinding",
-    description: TOOL_DESCRIPTIONS.SaveFinding,
-    schema: SaveFindingSchema,
-    handler: handleSaveFinding,
-    providers: REVIEW_FLOW,
-    modes: DEVELOPER_ONLY,
-  }),
-  defineTool({
-    name: "SaveFindings",
-    description: TOOL_DESCRIPTIONS.SaveFindings,
-    schema: SaveFindingsSchema,
-    handler: handleSaveFindings,
-    providers: REVIEW_FLOW,
-    modes: DEVELOPER_ONLY,
-  }),
 ];
 
 const BY_NAME = new Map(MAINS_TOOLS.map((t) => [t.name, t]));

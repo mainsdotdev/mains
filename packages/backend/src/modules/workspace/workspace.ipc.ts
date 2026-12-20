@@ -11,11 +11,6 @@ import type {
   DeleteWorkspaceOptions,
   WorkspaceIntakePayload,
   UpdateWorkspacePayload,
-  CreateActivityPayload,
-  CreateReviewPayload,
-  UpdateReviewPayload,
-  CreateReviewFindingPayload,
-  UpdateReviewFindingPayload,
 } from "./workspace.dto";
 
 // ─────────────────────────────────────────────────────────────
@@ -143,33 +138,6 @@ export function registerWorkspaceIpc(): void {
     ),
   );
 
-  // ── activity ──
-  ipcMain.handle(
-    CHANNELS.workspace.listActivity,
-    handle((workspaceId: string, limit?: number) =>
-      workspaceService.listActivity(workspaceId, limit),
-    ),
-  );
-
-  ipcMain.handle(
-    CHANNELS.workspace.createActivity,
-    handle((payload: CreateActivityPayload) =>
-      workspaceService.createActivity(payload),
-    ),
-  );
-
-  ipcMain.handle(
-    CHANNELS.workspace.createManyActivity,
-    handle((payloads: CreateActivityPayload[]) =>
-      workspaceService.createManyActivity(payloads),
-    ),
-  );
-
-  ipcMain.handle(
-    CHANNELS.workspace.deleteActivity,
-    handle((id: string) => workspaceService.deleteActivity(id)),
-  );
-
   // ── diffs ──
   ipcMain.handle(
     CHANNELS.workspace.listDiffs,
@@ -209,83 +177,7 @@ export function registerWorkspaceIpc(): void {
     handle((workspaceId: string) => workspaceService.resyncDiff(workspaceId)),
   );
 
-  // ── reviews ──
-  ipcMain.handle(
-    CHANNELS.workspace.listReviews,
-    handle((workspaceId: string, limit?: number) =>
-      workspaceService.listReviews(workspaceId, limit),
-    ),
-  );
 
-  ipcMain.handle(
-    CHANNELS.workspace.getReview,
-    handle((id: string) => workspaceService.getReview(id)),
-  );
-
-  ipcMain.handle(
-    CHANNELS.workspace.createReview,
-    handle((payload: CreateReviewPayload) =>
-      workspaceService.createReview(payload),
-    ),
-  );
-
-  ipcMain.handle(
-    CHANNELS.workspace.updateReview,
-    handle((id: string, payload: UpdateReviewPayload) =>
-      workspaceService.updateReview(id, payload),
-    ),
-  );
-
-  ipcMain.handle(
-    CHANNELS.workspace.deleteReview,
-    handle((id: string) => workspaceService.deleteReview(id)),
-  );
-
-  // ── findings ──
-  ipcMain.handle(
-    CHANNELS.workspace.listFindings,
-    handle((reviewId: string, limit?: number) =>
-      workspaceService.listFindings(reviewId, limit),
-    ),
-  );
-
-  ipcMain.handle(
-    CHANNELS.workspace.listFindingsByWorkspace,
-    handle((workspaceId: string) =>
-      workspaceService.listFindingsByWorkspace(workspaceId),
-    ),
-  );
-
-  ipcMain.handle(
-    CHANNELS.workspace.getFinding,
-    handle((id: string) => workspaceService.getFinding(id)),
-  );
-
-  ipcMain.handle(
-    CHANNELS.workspace.createFinding,
-    handle((payload: CreateReviewFindingPayload) =>
-      workspaceService.createFinding(payload),
-    ),
-  );
-
-  ipcMain.handle(
-    CHANNELS.workspace.createManyFindings,
-    handle((payloads: CreateReviewFindingPayload[]) =>
-      workspaceService.createManyFindings(payloads),
-    ),
-  );
-
-  ipcMain.handle(
-    CHANNELS.workspace.updateFinding,
-    handle((id: string, payload: UpdateReviewFindingPayload) =>
-      workspaceService.updateFinding(id, payload),
-    ),
-  );
-
-  ipcMain.handle(
-    CHANNELS.workspace.deleteFinding,
-    handle((id: string) => workspaceService.deleteFinding(id)),
-  );
 }
 
 export function unregisterWorkspaceIpc(): void {
@@ -311,11 +203,6 @@ export function unregisterWorkspaceIpc(): void {
     CHANNELS.workspace.renameBranch,
     CHANNELS.workspace.switchBranch,
     CHANNELS.workspace.discardPaths,
-    // activity
-    CHANNELS.workspace.listActivity,
-    CHANNELS.workspace.createActivity,
-    CHANNELS.workspace.createManyActivity,
-    CHANNELS.workspace.deleteActivity,
     // diffs
     CHANNELS.workspace.listDiffs,
     CHANNELS.workspace.getLatestDiff,
@@ -323,20 +210,6 @@ export function unregisterWorkspaceIpc(): void {
     CHANNELS.workspace.getDiffByRun,
     CHANNELS.workspace.deleteLatestDiff,
     CHANNELS.workspace.resyncDiff,
-    // reviews
-    CHANNELS.workspace.listReviews,
-    CHANNELS.workspace.getReview,
-    CHANNELS.workspace.createReview,
-    CHANNELS.workspace.updateReview,
-    CHANNELS.workspace.deleteReview,
-    // findings
-    CHANNELS.workspace.listFindings,
-    CHANNELS.workspace.listFindingsByWorkspace,
-    CHANNELS.workspace.getFinding,
-    CHANNELS.workspace.createFinding,
-    CHANNELS.workspace.createManyFindings,
-    CHANNELS.workspace.updateFinding,
-    CHANNELS.workspace.deleteFinding,
   ].forEach((channel) => ipcMain.removeHandler(channel));
   workspaceService.stopGitStateWatchers();
 }

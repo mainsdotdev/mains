@@ -32,10 +32,10 @@ export const syncApi = baseApi.injectEndpoints({
         handler: CHANNELS.sync.runEntitySync,
         args: provider ? [provider] : [],
       }),
-      // A sync writes `entities`, `issues`, and `signals` — every tag family
+      // A sync writes `entities` and `issues` — every tag family
       // reading those rows has to refresh, or a freshly connected provider's
       // issues only show up after a reload.
-      invalidatesTags: ["Entity", "Issue", "ProjectIssues", "ProjectSignals"],
+      invalidatesTags: ["Entity", "Issue"],
     }),
 
     /** A resource's provider workflow states and the status each maps to. */
@@ -54,7 +54,7 @@ export const syncApi = baseApi.injectEndpoints({
       }),
       // The mapping re-labels stored issues, so the inbox refetches. The state
       // list is patched in place instead: refetching it is a provider call.
-      invalidatesTags: ["Issue", "ProjectIssues"],
+      invalidatesTags: ["Issue"],
       async onQueryStarted({ resourceId, stateId, statusId }, { dispatch, queryFulfilled }) {
         const patch = dispatch(
           syncApi.util.updateQueryData("getIssueStates", resourceId, (draft) => {

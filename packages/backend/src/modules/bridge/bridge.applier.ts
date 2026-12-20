@@ -533,7 +533,9 @@ export function applyBridgeBatch(store: BridgeStore, stream: BridgeStream, recor
         // A re-checked record was never opened before, so its clock was skipped.
         if (entry.reason === RECHECK_REASON) advanceClock(store, envelope);
         let outcome: Outcome | Error;
-        if (header.op === "delete") {
+        if (isRetired(store, opened)) {
+          outcome = "ignored";
+        } else if (header.op === "delete") {
           if (!BRIDGE_TABLES[body.table] || isAtlas(body.table) && !store.atlasEnabled) continue;
           outcome = guarded(() => applyDelete(store, envelope, recovered, changes));
         } else outcome = guarded(() => attemptUpsert(store, { seq: entry.seq, envelope }, body as BridgeUpsertBody));

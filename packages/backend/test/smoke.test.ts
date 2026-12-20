@@ -120,7 +120,7 @@ describe("smoke", () => {
       const rows = db.query.connections.findMany().sync?.() ?? [];
 
       const providers = rows.map((r: { provider: string }) => r.provider).sort();
-      expect(providers).toEqual(["asana", "github", "gitlab", "jira", "linear", "sentry", "trello"]);
+      expect(providers).toEqual(["asana", "github", "gitlab", "jira", "linear", "trello"]);
 
       for (const row of rows) {
         expect((row as { status: string }).status).toBe("revoked");

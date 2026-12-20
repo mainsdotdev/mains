@@ -77,14 +77,14 @@ describe("ws-protocol", () => {
       encodeWsMessage({
         kind: "invoke",
         id: 3,
-        channel: "workspace:listActivity",
+        channel: "workspace:listDiffs",
         args: ["ws-1", undefined],
       }),
     ) as { args: unknown[] };
     expect(decoded.args[0]).toBe("ws-1");
     expect(decoded.args[1]).toBeUndefined();
     // Raw JSON.stringify would have coerced the undefined element to null,
-    // which skips the backend parameter default (e.g. `.limit(limit ?? 50)`).
+    // which skips default parameters that only apply to undefined.
     expect(decoded.args[1]).not.toBeNull();
   });
 

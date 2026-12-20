@@ -12,26 +12,12 @@ export function useScriptNotifications(): void {
   const dispatch = useAppDispatch();
 
   useEffect(() => {
-    const unsubscribeScript = appEvents.workspace.onScriptComplete((data) => {
+    return appEvents.workspace.onScriptComplete((data) => {
       dispatch(workspaceApi.util.invalidateTags(["Workspaces"]));
 
       if (!data.success) {
         toast.error(`${data.script === "setup" ? "Setup" : "Archive"} script failed${data.error ? `: ${data.error}` : ""}`);
       }
     });
-
-    const unsubscribeFindings = appEvents.workspace.onFindingsChanged(() => {
-      dispatch(
-        workspaceApi.util.invalidateTags([
-          "ReviewFindings",
-          "WorkspaceActivity",
-        ]),
-      );
-    });
-
-    return () => {
-      unsubscribeScript();
-      unsubscribeFindings();
-    };
   }, [dispatch]);
 }

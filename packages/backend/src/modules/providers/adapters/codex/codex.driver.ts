@@ -48,11 +48,6 @@ import {
   getCodexReserveModelSlugs,
 } from "../../../../../shared/codex-model-availability";
 import { runsRepo } from "../../../runs/runs.repo";
-import { logWorkspaceActivity } from "../../../workspace";
-// Direct repo import — a known driver egress-seam leak (see CONTEXT.md
-// "Repos are module-internal"); goes away when review persistence routes
-// through the SaveReview/SaveFinding tools.
-import { workspaceRepo } from "../../../workspace/workspace.repo";
 import { adoptConfig, createLogger, resolveCatalogDefaultId } from "../adapter.shared";
 import type { CodexAppServerParams } from "./codex-app-server-protocol/rpc";
 import { CodexAppServer } from "./codex-app-server.client";
@@ -123,154 +118,8 @@ function compareCodexVersions(left: string, right: string): number | null {
   return 0;
 }
 
-// ─────────────────────────────────────────────────────────────
-// Thread item types (mirroring SDK types for event mapping)
-// ─────────────────────────────────────────────────────────────
-
-// ─────────────────────────────────────────────────────────────
-// Codex review text parser
-// ─────────────────────────────────────────────────────────────
-
-interface ParsedReviewFinding {
-  severity: "critical" | "warning" | "info";
-  title: string;
-  file: string;
-  lineStart?: number;
-  lineEnd?: number;
-  message: string;
-  reason: string;
-}
-
-const PRIORITY_MAP: Record<string, "critical" | "warning" | "info"> = {
-  P1: "critical",
-  P2: "warning",
-  P3: "info",
-};
-
-/**
- * Parse Codex review/start output into structured findings.
- *
- * Format:
- *   - [P1] Title — /path/to/file.ts:50-51
- *     Description text spanning one or more lines...
- */
-export function parseCodexReviewFindings(reviewText: string): ParsedReviewFinding[] {
-  try {
-    if (!reviewText || typeof reviewText !== "string") return [];
-
-    const findings: ParsedReviewFinding[] = [];
-
-    // Split on finding headers: "- [P1]", "- [P2]", "- [P3]"
-    const blocks = reviewText.split(/\n(?=- \[P[123]\] )/);
-
-    for (const block of blocks) {
-      try {
-        // Match: - [P1] Title — file/path:lineStart-lineEnd
-        const headerMatch = block.match(
-          /^- \[(P[123])]\s+(.+?)\s+[—-]+\s+(.+?)(?::(\d+)(?:-(\d+))?)?\s*\n([\s\S]*)/,
-        );
-        if (!headerMatch) continue;
-
-        const [, priority, title, filePath, lineStartStr, lineEndStr, body] = headerMatch;
-        if (!title || !filePath) continue;
-
-        const severity = PRIORITY_MAP[priority] ?? "info";
-        const description = (body ?? "").replace(/^ {2}/gm, "").trim();
-
-        findings.push({
-          severity,
-          title: title.trim(),
-          file: filePath.trim(),
-          lineStart: lineStartStr ? parseInt(lineStartStr, 10) : undefined,
-          lineEnd: lineEndStr ? parseInt(lineEndStr, 10) : undefined,
-          message: title.trim(),
-          reason: description || title.trim(),
-        });
-      } catch {
-        // Skip malformed finding block
-      }
-    }
-
-    return findings;
-  } catch {
-    // If parsing fails entirely, return empty — review text still shows as report artifact
-    return [];
-  }
-}
-
-// Track saved review item IDs to prevent duplicate persistence
-const savedReviewItems = new Set<string>();
-
 const codexLogger = createLogger("[CodexDriver]");
 const { info: logInfo, error: logError, warn: logWarn } = codexLogger;
-
-function persistCodexReviewFindings(
-  runId: string,
-  itemId: string,
-  reviewText: string,
-): void {
-  if (savedReviewItems.has(itemId)) return;
-  savedReviewItems.add(itemId);
-  const findings = parseCodexReviewFindings(reviewText);
-  if (findings.length === 0) return;
-
-  void (async () => {
-    try {
-      const run = await runsRepo.findRunById(runId);
-      if (!run?.workspaceId) return;
-
-      const reviewId = await workspaceRepo.insertReview({
-        workspaceId: run.workspaceId,
-        title: "Code Review",
-        summary: reviewText,
-        runId,
-      });
-      await workspaceRepo.insertManyFindings(
-        findings.map((finding) => ({
-          reviewId,
-          severity: finding.severity as any,
-          file: finding.file,
-          lineStart: finding.lineStart,
-          lineEnd: finding.lineEnd,
-          message: finding.message,
-          reason: finding.reason,
-        })),
-      );
-
-      logWorkspaceActivity({
-        workspaceId: run.workspaceId,
-        type: "review",
-        title: "Code Review",
-        summary: reviewText,
-        refId: reviewId,
-      });
-      logWorkspaceActivity({
-        workspaceId: run.workspaceId,
-        type: "finding",
-        title: `${findings.length} finding(s) saved`,
-        refId: reviewId,
-        metadata: {
-          count: findings.length,
-          critical: findings.filter(
-            (finding) => finding.severity === "critical",
-          ).length,
-          warning: findings.filter(
-            (finding) => finding.severity === "warning",
-          ).length,
-          info: findings.filter(
-            (finding) => finding.severity === "info",
-          ).length,
-        },
-      });
-
-      logInfo(
-        `Saved review ${reviewId} with ${findings.length} finding(s) for run ${runId}`,
-      );
-    } catch (error) {
-      logError("Failed to persist review findings:", error);
-    }
-  })();
-}
 
 // ─────────────────────────────────────────────────────────────
 // Rate-limit live push
@@ -362,7 +211,6 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
   const titleGenerationModel = "gpt-6-luna";
   const runCoordinator = createCodexRunCoordinator({
     getDefaultModel: () => config.defaultModel,
-    onReviewCompleted: persistCodexReviewFindings,
     logger: codexLogger,
   });
   const goals = createCodexGoalLifecycle({

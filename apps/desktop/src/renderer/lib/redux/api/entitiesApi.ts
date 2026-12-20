@@ -50,17 +50,6 @@ export interface UpdateEntityPayload {
   metadata?: Record<string, any> | null;
 }
 
-export interface Task {
-  id: string;
-  entityId: string;
-  status: string;
-  priority: number;
-  dueAt: string | null;
-  completedAt: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
 export interface Issue {
   id: string;
   entityId: string;
@@ -273,35 +262,6 @@ export const entitiesApi = baseApi.injectEndpoints({
       }),
     }),
 
-    getTasks: builder.query<Task[], { status?: string; limit?: number }>({
-      query: (params) => ({
-        handler: CHANNELS.tasks.getAll,
-        args: [params],
-      }),
-      providesTags: ["Task"],
-    }),
-
-    getTaskByEntityId: builder.query<Task | null, string>({
-      query: (entityId) => ({
-        handler: CHANNELS.tasks.getById,
-        args: [entityId],
-      }),
-      providesTags: (_result, _error, entityId) => [
-        { type: "Task", id: entityId },
-      ],
-    }),
-
-    updateTaskStatus: builder.mutation<
-      Task,
-      { entityId: string; status: string }
-    >({
-      query: ({ entityId, status }) => ({
-        handler: CHANNELS.tasks.update,
-        args: [entityId, { status }],
-      }),
-      invalidatesTags: ["Task"],
-    }),
-
     getIssues: builder.query<Issue[], { state?: string; limit?: number }>({
       query: (params) => ({
         handler: CHANNELS.issues.getAll,
@@ -382,9 +342,6 @@ export const {
   useDeleteEntityMutation,
   useSearchEntitiesQuery,
   useLazySearchEntitiesQuery,
-  useGetTasksQuery,
-  useGetTaskByEntityIdQuery,
-  useUpdateTaskStatusMutation,
   useGetIssuesQuery,
   useGetIssueByEntityIdQuery,
   useGetIssueDetailQuery,

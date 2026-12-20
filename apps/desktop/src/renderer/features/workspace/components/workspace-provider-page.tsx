@@ -483,8 +483,6 @@ function InteractiveWorkspaceProviderPage({
           hasSelectedFile={!!ws.selectedFile && !ws.splitEditor}
           fileName={ws.selectedFile?.name}
           issueTabs={ws.openIssueTabs}
-          signalTabs={ws.openSignalTabs}
-          noteTabs={ws.openNoteTabs}
           reviewTabOpen={ws.reviewTabOpen && !ws.splitReview}
           onSelectReviewTab={ws.handleSelectReviewTab}
           onCloseReviewTab={ws.handleCloseReviewTab}
@@ -492,10 +490,6 @@ function InteractiveWorkspaceProviderPage({
           onSelectRunTab={ws.handleSelectRunTab}
           onSelectIssueTab={ws.handleSelectIssueTab}
           onCloseIssueTab={ws.handleCloseIssueTab}
-          onSelectSignalTab={ws.handleSelectSignalTab}
-          onCloseSignalTab={ws.handleCloseSignalTab}
-          onSelectNoteTab={ws.handleSelectNoteTab}
-          onCloseNoteTab={ws.handleCloseNoteTab}
           onCloseEditorTab={ws.handleCloseEditorTab}
           onSelectNewRunTab={ws.handleSelectNewRunTab}
         />
@@ -509,8 +503,6 @@ function InteractiveWorkspaceProviderPage({
       ws.selectedFile,
       ws.splitEditor,
       ws.openIssueTabs,
-      ws.openSignalTabs,
-      ws.openNoteTabs,
       ws.reviewTabOpen,
       ws.splitReview,
       ws.handleSelectReviewTab,
@@ -519,10 +511,6 @@ function InteractiveWorkspaceProviderPage({
       ws.handleSelectRunTab,
       ws.handleSelectIssueTab,
       ws.handleCloseIssueTab,
-      ws.handleSelectSignalTab,
-      ws.handleCloseSignalTab,
-      ws.handleSelectNoteTab,
-      ws.handleCloseNoteTab,
       ws.handleCloseEditorTab,
       ws.showNewRunTab,
       ws.handleSelectNewRunTab,
@@ -746,7 +734,6 @@ function InteractiveWorkspaceProviderPage({
       settingsReady={ws.conversationSettingsReady}
       onSettingsConfigChange={handleBrowserSettingsChange}
       workspacePath={ws.currentWorkspace?.rootPath}
-      projectId={ws.currentWorkspace?.projectId ?? undefined}
       uploadedFiles={ws.uploadedFiles}
       onUploadedFilesChange={handleBrowserUploadsChange}
       additionalDirectories={ws.additionalDirectories}
@@ -812,7 +799,6 @@ function InteractiveWorkspaceProviderPage({
                   eventsEndRef={ws.eventsEndRef as RefObject<HTMLDivElement>}
             history={ws.history}
                   issueTabs={ws.openIssueTabs}
-                  signalTabs={ws.openSignalTabs}
                   turns={ws.currentTurns}
                   variant={variant}
                   onForkRun={enableForkRun ? ws.handleForkRun : undefined}
@@ -946,7 +932,6 @@ function InteractiveWorkspaceProviderPage({
                 settingsReady={ws.conversationSettingsReady}
                 onSettingsConfigChange={ws.handleSettingsConfigChange}
                 workspacePath={ws.currentWorkspace?.rootPath}
-                projectId={ws.currentWorkspace?.projectId ?? undefined}
                 uploadedFiles={ws.uploadedFiles}
                 onUploadedFilesChange={ws.setUploadedFiles}
                 additionalDirectories={ws.additionalDirectories}
@@ -969,7 +954,6 @@ function InteractiveWorkspaceProviderPage({
             eventsEndRef={ws.eventsEndRef as RefObject<HTMLDivElement>}
             history={ws.history}
             issueTabs={ws.openIssueTabs}
-            signalTabs={ws.openSignalTabs}
             turns={ws.currentTurns}
             variant={variant}
             onForkRun={enableForkRun ? ws.handleForkRun : undefined}
@@ -1049,7 +1033,6 @@ function InteractiveWorkspaceProviderPage({
               sendTarget={ws.sendTarget}
               onSendTargetChange={ws.handleSendTargetChange}
               workspacePath={ws.currentWorkspace?.rootPath}
-              projectId={ws.currentWorkspace?.projectId ?? undefined}
               uploadedFiles={ws.uploadedFiles}
               onUploadedFilesChange={ws.setUploadedFiles}
               additionalDirectories={ws.additionalDirectories}

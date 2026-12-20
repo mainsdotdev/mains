@@ -9,19 +9,14 @@ import {
   workspaces,
   appSettings,
   connectionStates,
-  workspaceActivity,
   workspaceDiffs,
   spaces,
   providers,
   runs,
   connections,
-  reviews,
-  reviewFindings,
   toolCalls,
   connectionResources,
-  projectResources,
   entities,
-  tasks,
   issues,
   runContext,
   runArtifacts,
@@ -235,23 +230,6 @@ export function createConnection(
   return data;
 }
 
-export function createWorkspaceActivity(
-  db: DatabaseInstance,
-  overrides: Partial<typeof workspaceActivity.$inferInsert> = {},
-) {
-  const workspaceId = overrides.workspaceId ?? "ws-default";
-
-  const data = {
-    id: overrides.id ?? randomUUID(),
-    workspaceId,
-    type: overrides.type ?? ("commit" as const),
-    title: overrides.title ?? "Test Activity",
-    ...overrides,
-  };
-  db.insert(workspaceActivity).values(data).run();
-  return data;
-}
-
 export function createWorkspaceDiff(
   db: DatabaseInstance,
   overrides: Partial<typeof workspaceDiffs.$inferInsert> = {},
@@ -265,51 +243,6 @@ export function createWorkspaceDiff(
     ...overrides,
   };
   db.insert(workspaceDiffs).values(data).run();
-  return data;
-}
-
-export function createReview(
-  db: DatabaseInstance,
-  overrides: Partial<typeof reviews.$inferInsert> = {},
-) {
-  // Auto-create workspace if workspaceId is provided
-  if (overrides.workspaceId) {
-    createWorkspace(db, { id: overrides.workspaceId });
-  }
-  // Auto-create run if runId is provided
-  if (overrides.runId) {
-    createRun(db, { id: overrides.runId });
-  }
-
-  const data = {
-    id: overrides.id ?? randomUUID(),
-    title: overrides.title ?? "Test Review",
-    status: overrides.status ?? ("open" as const),
-    ...overrides,
-  };
-  db.insert(reviews).values(data).onConflictDoNothing().run();
-  return data;
-}
-
-export function createReviewFinding(
-  db: DatabaseInstance,
-  overrides: Partial<typeof reviewFindings.$inferInsert> = {},
-) {
-  // Auto-create review if reviewId is provided
-  if (overrides.reviewId) {
-    createReview(db, { id: overrides.reviewId });
-  }
-
-  const data = {
-    id: overrides.id ?? randomUUID(),
-    reviewId: overrides.reviewId ?? "review-default",
-    severity: overrides.severity ?? ("warning" as const),
-    file: overrides.file ?? "src/index.ts",
-    message: overrides.message ?? "Test finding message",
-    reason: overrides.reason ?? "Test reason",
-    ...overrides,
-  };
-  db.insert(reviewFindings).values(data).onConflictDoNothing().run();
   return data;
 }
 
@@ -355,20 +288,6 @@ export function createConnectionResource(
   return data;
 }
 
-export function createProjectResource(
-  db: DatabaseInstance,
-  overrides: Partial<typeof projectResources.$inferInsert> = {},
-) {
-  const data = {
-    id: overrides.id ?? randomUUID(),
-    projectId: overrides.projectId ?? "proj-default",
-    resourceId: overrides.resourceId ?? "res-default",
-    ...overrides,
-  };
-  db.insert(projectResources).values(data).onConflictDoNothing().run();
-  return data;
-}
-
 export function createEntity(
   db: DatabaseInstance,
   overrides: Partial<typeof entities.$inferInsert> = {},
@@ -379,32 +298,12 @@ export function createEntity(
   const data = {
     id: overrides.id ?? randomUUID(),
     accountId,
-    kind: overrides.kind ?? "task",
+    kind: overrides.kind ?? "document",
     title: overrides.title ?? "Test Entity",
     ...overrides,
   };
   db.insert(entities).values(data).onConflictDoNothing().run();
   return data;
-}
-
-export function createTask(
-  db: DatabaseInstance,
-  overrides: {
-    entity?: Partial<typeof entities.$inferInsert>;
-    task?: Partial<typeof tasks.$inferInsert>;
-  } = {},
-) {
-  const entityId = overrides.entity?.id ?? randomUUID();
-  const entity = createEntity(db, { id: entityId, kind: "task", ...overrides.entity });
-
-  const taskData = {
-    entityId,
-    status: overrides.task?.status ?? ("todo" as const),
-    priority: overrides.task?.priority ?? 0,
-    ...overrides.task,
-  };
-  db.insert(tasks).values(taskData).onConflictDoNothing().run();
-  return { entity, task: taskData };
 }
 
 export function createIssue(

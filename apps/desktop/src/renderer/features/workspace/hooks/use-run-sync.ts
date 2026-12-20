@@ -111,7 +111,7 @@ export function useRunSync({
       } else if (run.status === "canceled" && accepted()) toast.error("Run canceled");
       if (!accepted()) return;
       dispatch(runsApi.util.invalidateTags(["Runs", "WorkspaceDiffs"]));
-      dispatch(workspaceApi.util.invalidateTags(["Workspaces", "Reviews", "ReviewFindings"]));
+      dispatch(workspaceApi.util.invalidateTags(["Workspaces"]));
     } finally {
       effectOwner?.release();
       owner?.release();

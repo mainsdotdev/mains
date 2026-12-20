@@ -29,8 +29,6 @@ export function ownerSql(table: string, prefix: string): string {
   if (table === "run_attachments") return `(SELECT owner_backend_id FROM runs WHERE id=${runIdSql(table, prefix)})`;
   if (def.ownerRoot === "runs") return `(SELECT owner_backend_id FROM runs WHERE id=${prefix}.run_id)`;
   if (def.ownerRoot === "automations") return `(SELECT owner_backend_id FROM automations WHERE id=${prefix}.automation_id)`;
-  if (table === "reviews") return `coalesce((SELECT owner_backend_id FROM workspaces WHERE id=${prefix}.workspace_id), (SELECT owner_backend_id FROM runs WHERE id=${prefix}.run_id))`;
-  if (table === "review_findings") return `(SELECT coalesce(w.owner_backend_id,r.owner_backend_id) FROM reviews v LEFT JOIN workspaces w ON w.id=v.workspace_id LEFT JOIN runs r ON r.id=v.run_id WHERE v.id=${prefix}.review_id)`;
   return `(SELECT owner_backend_id FROM workspaces WHERE id=${prefix}.workspace_id)`;
 }
 /** Scope walks required parents, and selected target workspaces, without JS UDFs. */
@@ -55,7 +53,6 @@ export function projectIdSql(table: string, prefix: string): string {
   let direct = "NULL";
   if (table === "projects") direct = `${prefix}.id`;
   else if (table === "workspaces") direct = `${prefix}.project_id`;
-  else if (table === "review_findings") direct = `(SELECT w.project_id FROM reviews v JOIN workspaces w ON w.id=v.workspace_id WHERE v.id=${prefix}.review_id)`;
   else if (def.references.workspace_id) direct = `(SELECT project_id FROM workspaces WHERE id=${prefix}.workspace_id)`;
   else if (def.ownerRoot === "runs") direct = `(SELECT w.project_id FROM runs r JOIN workspaces w ON w.id=r.workspace_id WHERE r.id=${runIdSql(table, prefix)})`;
   return `coalesce(${direct},(SELECT project_id FROM bridge_row_clock WHERE table_name=${literal(table)} AND pk=${portablePkSql(table, prefix)} AND project_id IS NOT NULL LIMIT 1))`;

@@ -21,8 +21,6 @@ import { basename } from "node:path";
 import { promisify } from "node:util";
 import {
   workspaceService,
-  logWorkspaceActivity,
-  emitFindingsChanged,
 } from "../workspace";
 import { runSessionRegistry } from "../runs/run-session-registry";
 import { gitService, parsePerFileDiffStats, type DiffFileStatus } from "../git";
@@ -330,9 +328,7 @@ export const gitFlowService = {
   // ───────────────────────────────────────────────────────────
 
   /**
-   * Stage (per `stage`) + commit + recapture the post-commit diff so the
-   * Changes tab reflects a clean tree, clear accepted findings, and log the
-   * activity. Drives the git-actions panel's commit row.
+   * Stage and commit, then refresh the Changes tab.
    */
   async performCommit(params: {
     workspaceId: string | null;
@@ -358,25 +354,13 @@ export const gitFlowService = {
       if (runId && newHead) {
         runSessionRegistry.get(runId)?.updateBaseRef(newHead);
       }
-
-      // Committed code is accepted — drop its review findings.
-      if (workspaceId) {
-        await workspaceService.deleteFindingsByWorkspace(workspaceId);
-        emitFindingsChanged(workspaceId);
-        logWorkspaceActivity({
-          workspaceId,
-          type: "commit",
-          title: message.split("\n")[0],
-          refId: newHead ?? undefined,
-        });
-      }
     } catch (error) { console.error("[GitFlow] Commit accepted; workspace projection failed:", error); }
 
     return result;
   },
 
   /**
-   * Verify the remote, run `gh pr create`, and log the activity. Drives the
+   * Verify the remote and run `gh pr create`. Drives the
    * git-actions panel's PR row. Throws on failure (callers wrap).
    */
   async performCreatePR(params: {
@@ -438,21 +422,6 @@ export const gitFlowService = {
     const output = stdout.trim();
     const prUrl = createdPrUrl(output);
     if (!prUrl) throw new Error("GitHub CLI did not return the created pull request URL.");
-
-    if (workspaceId) {
-      try { logWorkspaceActivity({
-        workspaceId,
-        type: "pr",
-        title: params.title,
-        summary: params.body,
-        refId: prUrl ?? undefined,
-        metadata: {
-          base: params.base,
-          draft: params.draft,
-          labels: params.labels,
-        },
-      }); } catch (error) { console.error("[GitFlow] Post-PR activity failed:", error); }
-    }
 
     return { url: prUrl, stdout: output, stderr: stderr?.trim() || undefined, ...(warning ? { warning } : {}) };
   },
@@ -793,7 +762,6 @@ export const gitFlowService = {
           if (JSON.stringify(await gitService.getRemotes(rootPath)) !== JSON.stringify(pushRemotes)) throw new Error("The remote changed after this commit; inspect the push target before continuing");
           await this.assertRemoteMatches(params.workspaceId, rootPath);
           await gitService.push(rootPath, { branch });
-          logWorkspaceActivity({ workspaceId: params.workspaceId, type: "push", title: "You pushed changes", metadata: { branch } });
         }
         return { ...result, pushed: !!params.push };
       });
@@ -811,12 +779,6 @@ export const gitFlowService = {
       }
       await this.assertRemoteMatches(workspaceId, rootPath);
       await gitService.push(rootPath, { branch });
-      logWorkspaceActivity({
-        workspaceId,
-        type: "push",
-        title: "You pushed changes",
-        metadata: { branch },
-      });
       return { hash: "", summary: "Pushed", pushed: true };
     });
   },
@@ -851,13 +813,6 @@ export const gitFlowService = {
         // retried for free. A stale diff row is fixed by the next resync.
         console.error("[GitFlow] Post-pull diff resync failed:", err);
       }
-
-      logWorkspaceActivity({
-        workspaceId,
-        type: "pull",
-        title: `You pulled ${received} commit${received === 1 ? "" : "s"}`,
-        metadata: { branch, commits: received },
-      });
 
       return { branch, received };
     });

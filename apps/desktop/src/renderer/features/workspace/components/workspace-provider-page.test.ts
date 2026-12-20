@@ -36,7 +36,7 @@ function annotationChat(status = "succeeded") {
     runs: [], activeTab: "run-1", activeRunId: "run-1", activeRun: { id: "run-1", status },
     composerRun: { id: "run-1", status }, currentEvents: [], currentTurns: [],
     goal: "remove them", contextItems: [], uploadedFiles: [], currentWorkspace: null,
-    openIssueTabs: [], openSignalTabs: [], openNoteTabs: [], showEmptyState: false, showInput: true,
+    openIssueTabs: [], showEmptyState: false, showInput: true,
     setGoal: vi.fn(), setUploadedFiles: vi.fn(), handleSelectRunTab: vi.fn(),
   };
 }
@@ -248,7 +248,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     page.state = {
       runs: [run], activeTab: run.id, activeRunId: run.id, activeRun: run, composerRun: run,
       currentEvents: [], currentWorkspace: { id: "ws", rootPath: "/repo" },
-      openIssueTabs: [], openSignalTabs: [], openNoteTabs: [], reviewTabOpen: true,
+      openIssueTabs: [], reviewTabOpen: true,
       showInput: true, goal: "", uploadedFiles: [],
     };
     const view = renderPage();
@@ -327,7 +327,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     page.state = { runs: [{ id: "run-1", isReplica: false, ownerBackendId: "source" }], activeTab: "run-1",
       activeRunId: "run-1", activeRun: { id: "run-1", status: "succeeded" }, composerRun: { id: "run-1" },
       currentWorkspace: { id: "old-workspace", isReplica: true }, currentEvents: [], currentTurns: [],
-      openIssueTabs: [], openSignalTabs: [], openNoteTabs: [], showEmptyState: false, showInput: true, goal: "", uploadedFiles: [] };
+      openIssueTabs: [], showEmptyState: false, showInput: true, goal: "", uploadedFiles: [] };
     route();
     expect(screen.getByTestId("pinned-input")).toBeTruthy();
     expect(screen.queryByTestId("replica-view")).toBeNull();
@@ -355,8 +355,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     page.state = { runs: [run], activeTab: run.id, activeRunId: run.id, activeRun: run, composerRun: run,
       currentEvents: [{ id: "artifact-12", type: "artifact", content: "Which environment?", timestamp: new Date(),
         metadata: { kind: "report", source: "codex_async_questions", questions: [{ title: "Which environment?", options: ["Staging", "Production"] }] } }],
-      currentTurns: [], currentWorkspace: null, openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false, showInput: true, goal: "", uploadedFiles: [] };
+      currentTurns: [], currentWorkspace: null, openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false, showInput: true, goal: "", uploadedFiles: [] };
     renderPage();
     const pending = screen.getByRole("button", { name: "Answer pending questions" });
     const composer = screen.getByTestId("pinned-input");
@@ -445,8 +444,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       runs: [{ id: "chat-1", goal: "Chat", status: "succeeded" }], runsLoaded: true,
       activeTab: "chat-1", activeRunId: "chat-1", activeRun: { id: "chat-1", status: "succeeded" },
       composerRun: { id: "chat-1", status: "succeeded" },
-      openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
+      openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
       currentWorkspace: null, currentEvents: [], currentTurns: [], goal: "",
       uploadedFiles: [existing], setUploadedFiles,
     };
@@ -482,8 +480,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
   it("registers only its visible main transcript, never the editor's composer target or floating child", () => {
     const run = { id: "voice", goal: "Voice chat", status: "succeeded" };
     page.state = { runs: [run], runsLoaded: true, activeTab: run.id, activeRunId: run.id, activeRun: run,
-      composerRun: run, selectedFile: null, openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
+      composerRun: run, selectedFile: null, openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
       currentWorkspace: { id: "workspace-1", rootPath: "/tmp/workspace-1" },
       currentEvents: [], currentTurns: [], goal: "", uploadedFiles: [] };
     const content = () => createElement(MemoryRouter, null, createElement(MainHeaderProvider, null,
@@ -518,7 +515,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       runs: [], activeTab: "run-1", activeRunId: "run-1", composerRun: { id: "run-1", status: "running" },
       activeRun: { id: "run-1", status: "running" }, currentEvents: [], currentTurns: [],
       goal: "newer typing", contextItems: [], uploadedFiles: [], currentWorkspace: null,
-      openIssueTabs: [], openSignalTabs: [], openNoteTabs: [], showEmptyState: false, showInput: true,
+      openIssueTabs: [], showEmptyState: false, showInput: true,
       handleQueueSnapshot: submitSnapshot, setGoal: setDraft, runQueue: { onSteer: steer, onReorder: reorder },
     };
     browser.isExpanded = true; browser.nativeOverlay = true;
@@ -545,7 +542,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       runs: [], activeTab: "run-1", activeRunId: "run-1", composerRun: { id: "run-1", status: "succeeded" },
       activeRun: { id: "run-1", status: "succeeded" }, currentEvents: [], currentTurns: [],
       goal: "", contextItems: [], uploadedFiles: [], currentWorkspace: null,
-      openIssueTabs: [], openSignalTabs: [], openNoteTabs: [], showEmptyState: false, showInput: true,
+      openIssueTabs: [], showEmptyState: false, showInput: true,
       handleModelChange: changeModel, setConversationSettings: changeSettings,
     };
     browser.isExpanded = true; browser.nativeOverlay = true;
@@ -569,8 +566,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     const selectRun = vi.fn();
     page.state = {
       runs: [run], runsLoaded: true, activeTab: run.id, activeRunId: run.id, activeRun: run,
-      selectedFile: null, openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
+      selectedFile: null, openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
       currentWorkspace: { id: "workspace-1", rootPath: "/tmp/workspace-1" },
       currentEvents: [], currentTurns: [], goal: "", uploadedFiles: [],
       handleSelectRunTab: selectRun,
@@ -617,8 +613,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     const chat = { id: "pinnable-chat", title: "Pinnable chat", pinnedAt: null, providerId: "codex" };
     page.state = {
       runs: [chat], runsLoaded: true, activeTab: chat.id, activeRunId: chat.id, activeRun: chat,
-      selectedFile: { name: "readme.md" }, openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
+      selectedFile: { name: "readme.md" }, openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
       currentWorkspace: null, currentEvents: [], currentTurns: [], goal: "", uploadedFiles: [],
     };
     const view = renderPage();
@@ -639,8 +634,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     page.state = {
       runs: [first], runsLoaded: true, activeTab: first.id,
       activeRunId: first.id, activeRun: first, selectedFile: null,
-      openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
+      openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
       currentWorkspace: null, currentEvents: [], currentTurns: [], goal: "", uploadedFiles: [],
     };
     const content = () => createElement(MemoryRouter, null, createElement(MainHeaderProvider, null,
@@ -668,8 +662,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     page.realTabs = true;
     page.state = {
       runs: [], runsLoaded: true, activeTab: "new-run", activeRunId: null,
-      activeRun: null, selectedFile: null, openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: true, isEmptyStatePending: false, showNewRunTab: true,
+      activeRun: null, selectedFile: null, openIssueTabs: [],      showEmptyState: true, isEmptyStatePending: false, showNewRunTab: true,
       currentWorkspace: null, currentEvents: [], currentTurns: [], goal: "", uploadedFiles: [],
     };
     renderPage();
@@ -685,8 +678,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     const selectChat = vi.fn();
     page.state = {
       runs: [chat], runsLoaded: true, activeTab: "editor", activeRunId: null,
-      activeRun: null, selectedFile: { name: "readme.md" }, openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
+      activeRun: null, selectedFile: { name: "readme.md" }, openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
       currentWorkspace: null, currentEvents: [], currentTurns: [], goal: "", uploadedFiles: [],
       handleSelectRunTab: selectChat,
     };
@@ -708,8 +700,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     page.state = {
       runs: [firstRun], runsLoaded: true, activeTab: firstRun.id,
       activeRunId: firstRun.id, activeRun: firstRun, composerRun: firstRun,
-      selectedFile: null, openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
+      selectedFile: null, openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
       currentWorkspace: null, currentEvents: [], currentTurns: [], goal: "", uploadedFiles: [],
     };
     const content = () => createElement(MemoryRouter, null, createElement(MainHeaderProvider, null,
@@ -746,8 +737,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     page.state = {
       runs: [{ id: "run-1", goal: "Existing run" }], runsLoaded: true,
       activeTab: "run-1", activeRunId: "run-1", selectedFile: null,
-      openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
+      openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
       currentWorkspace: { id: "workspace-1", rootPath: "/tmp/workspace-1" },
       currentEvents: [], currentTurns: [], goal: "", uploadedFiles: [],
     };
@@ -775,8 +765,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     const changeContext = vi.fn();
     page.state = {
       runs: [], activeTab: "new-run", selectedFile: null,
-      openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: screenType === "empty", isEmptyStatePending: false,
+      openIssueTabs: [],      showEmptyState: screenType === "empty", isEmptyStatePending: false,
       showNewRunTab: screenType === "new-run",
       currentWorkspace: { id: "workspace-1", rootPath: "/tmp/workspace-1" },
       currentEvents: [], currentTurns: [], goal: "", uploadedFiles: [],
@@ -792,8 +781,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
 
   it.each([false, true])("opens a floating browser chat's app in the main panel (automatic=%s)", (automatic) => {
     page.state = { runs: [{ id: "run-1", goal: "Open a template", status: "succeeded" }], runsLoaded: true,
-      activeTab: "run-1", selectedFile: null, openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
+      activeTab: "run-1", selectedFile: null, openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
       currentWorkspace: { id: "workspace-1", rootPath: "/tmp/workspace-1" }, currentEvents: [], currentTurns: [],
       activeRunId: "run-1", activeRun: { id: "run-1", status: "succeeded" }, composerRun: { id: "run-1" }, goal: "", uploadedFiles: [] };
     browser.isExpanded = true;
@@ -818,8 +806,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
   it("uses the normal conversation in an expanded MCP panel and restores it when docked", () => {
     const send = vi.fn();
     page.state = { runs: [{ id: "app-run", goal: "Existing app chat", status: "succeeded" }], runsLoaded: true,
-      activeTab: "app-run", selectedFile: null, openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
+      activeTab: "app-run", selectedFile: null, openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
       currentWorkspace: { id: "workspace-1", rootPath: "/tmp/workspace-1" }, currentEvents: [], currentTurns: [],
       activeRunId: "app-run", activeRun: { id: "app-run", goal: "Existing app chat", status: "succeeded" },
       composerRun: { id: "app-run" }, goal: "Follow up", uploadedFiles: [], handleExecute: send };
@@ -849,8 +836,6 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       activeTab: "editor",
       selectedFile: null,
       openIssueTabs: [],
-      openSignalTabs: [],
-      openNoteTabs: [],
       showEmptyState: false,
       isEmptyStatePending: true,
       showNewRunTab: false,
@@ -900,8 +885,6 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       activeTab: "run-1",
       selectedFile: null,
       openIssueTabs: [],
-      openSignalTabs: [],
-      openNoteTabs: [],
       showEmptyState: false,
       isEmptyStatePending: false,
       showNewRunTab: false,
@@ -947,8 +930,6 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       activeTab: "run-1",
       selectedFile: null,
       openIssueTabs: [],
-      openSignalTabs: [],
-      openNoteTabs: [],
       showEmptyState: false,
       isEmptyStatePending: false,
       showNewRunTab: false,
@@ -1011,8 +992,6 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       activeTab: "new-run",
       selectedFile: null,
       openIssueTabs: [],
-      openSignalTabs: [],
-      openNoteTabs: [],
       showEmptyState: false,
       isEmptyStatePending: false,
       showNewRunTab: true,
@@ -1070,8 +1049,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
   it("reports the submitted run even when parent context echoes have changed the child's tab", async () => {
     page.state = {
       runs: [], activeTab: "new-run", selectedFile: null,
-      openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: true,
+      openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: true,
       currentWorkspace: null, currentEvents: [], currentTurns: [],
       activeRunId: null, activeRun: null, composerRun: null,
       goal: "new conversation", uploadedFiles: [], conversationSettings: { model: "astra", config: {} },

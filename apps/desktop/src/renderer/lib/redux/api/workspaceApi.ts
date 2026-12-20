@@ -1,10 +1,3 @@
-// Workspace aggregate API — see ADR-0001.
-// Consolidates: workspacesApi + workspaceActivityApi + workspaceDiffsApi
-// + reviewsApi + reviewFindingsApi.
-//
-// Tag types stay split (Workspaces, WorkspaceActivity, WorkspaceDiffs,
-// Reviews, ReviewFindings) so UI sections refresh independently.
-
 import { onTransportChange } from "@/lib/transport/registry";
 import { accountApi } from "./accountApi";
 import { appApi, getTransport } from "@/lib/transport";
@@ -107,39 +100,6 @@ export interface WorkspaceGitState {
 export type { WorkspaceIntakeSource, WorkspaceIntakePayload } from "@mains/contracts/workspace-intake";
 
 // ─────────────────────────────────────────────────────────────
-// ── Activity ──
-// ─────────────────────────────────────────────────────────────
-
-export type ActivityType =
-  | "diff"
-  | "review"
-  | "finding"
-  | "commit"
-  | "pr"
-  | "push"
-  | "pull";
-
-export interface WorkspaceActivity {
-  id: string;
-  workspaceId: string;
-  type: ActivityType;
-  title: string;
-  summary: string | null;
-  metadata: Record<string, unknown> | null;
-  refId: string | null;
-  createdAt: number;
-}
-
-export interface CreateWorkspaceActivityPayload {
-  workspaceId: string;
-  type: ActivityType;
-  title: string;
-  summary?: string;
-  metadata?: Record<string, unknown>;
-  refId?: string;
-}
-
-// ─────────────────────────────────────────────────────────────
 // ── Diffs ──
 // ─────────────────────────────────────────────────────────────
 
@@ -161,92 +121,6 @@ export interface WorkspaceDiff {
 }
 
 export type WorkspaceDiffSummary = Omit<WorkspaceDiff, "diffText">;
-
-// ─────────────────────────────────────────────────────────────
-// ── Reviews ──
-// ─────────────────────────────────────────────────────────────
-
-export type ReviewStatus = "open" | "in_review" | "approved" | "rejected";
-
-export interface Review {
-  id: string;
-  workspaceId: string | null;
-  title: string;
-  summary: string | null;
-  status: ReviewStatus;
-  runId: string | null;
-  metadata: Record<string, unknown> | null;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface CreateReviewPayload {
-  id?: string;
-  workspaceId?: string;
-  title: string;
-  summary?: string;
-  status?: ReviewStatus;
-  runId?: string;
-  metadata?: Record<string, unknown>;
-}
-
-export interface UpdateReviewPayload {
-  title?: string;
-  summary?: string;
-  status?: ReviewStatus;
-  runId?: string;
-  metadata?: Record<string, unknown>;
-}
-
-// ─────────────────────────────────────────────────────────────
-// ── Findings ──
-// ─────────────────────────────────────────────────────────────
-
-export type FindingSeverity = "critical" | "warning" | "info";
-
-export interface ReviewFinding {
-  id: string;
-  reviewId: string;
-  severity: FindingSeverity;
-  file: string;
-  lineStart: number | null;
-  lineEnd: number | null;
-  message: string;
-  reason: string;
-  suggestion: string | null;
-  validated: boolean;
-  isApproved: boolean;
-  metadata: Record<string, unknown> | null;
-  createdAt: number;
-}
-
-export interface CreateReviewFindingPayload {
-  id?: string;
-  reviewId: string;
-  severity: FindingSeverity;
-  file: string;
-  lineStart?: number;
-  lineEnd?: number;
-  message: string;
-  reason: string;
-  suggestion?: string;
-  validated?: boolean;
-  isApproved?: boolean;
-  metadata?: Record<string, unknown>;
-}
-
-export interface UpdateReviewFindingPayload {
-  severity?: FindingSeverity;
-  file?: string;
-  lineStart?: number | null;
-  lineEnd?: number | null;
-  message?: string;
-  reason?: string;
-  suggestion?: string | null;
-  validated?: boolean;
-  isApproved?: boolean;
-  metadata?: Record<string, unknown> | null;
-}
 
 // ─────────────────────────────────────────────────────────────
 // Endpoints
@@ -502,47 +376,6 @@ export const workspaceApi = baseApi.injectEndpoints({
       ],
     }),
 
-    // ── Activity ──
-    listWorkspaceActivity: builder.query<
-      WorkspaceActivity[],
-      { workspaceId: string; limit?: number }
-    >({
-      query: ({ workspaceId, limit }) => ({
-        handler: CHANNELS.workspace.listActivity,
-        args: [workspaceId, limit],
-      }),
-      keepUnusedDataFor: 30,
-      providesTags: (_result, _error, { workspaceId }) => [
-        { type: "WorkspaceActivity", id: workspaceId },
-      ],
-    }),
-
-    createWorkspaceActivity: builder.mutation<
-      string,
-      CreateWorkspaceActivityPayload
-    >({
-      query: (payload) => ({
-        handler: CHANNELS.workspace.createActivity,
-        args: [payload],
-      }),
-      invalidatesTags: (_result, _error, { workspaceId }) => [
-        { type: "WorkspaceActivity", id: workspaceId },
-      ],
-    }),
-
-    deleteWorkspaceActivity: builder.mutation<
-      void,
-      { id: string; workspaceId: string }
-    >({
-      query: ({ id }) => ({
-        handler: CHANNELS.workspace.deleteActivity,
-        args: [id],
-      }),
-      invalidatesTags: (_result, _error, { workspaceId }) => [
-        { type: "WorkspaceActivity", id: workspaceId },
-      ],
-    }),
-
     // ── Diffs ──
     // Note: getLatest* use queryFn rather than `query` so we can return
     // null on error (diffs are often legitimately absent — no error UI needed).
@@ -599,128 +432,6 @@ export const workspaceApi = baseApi.injectEndpoints({
         { type: "WorkspaceDiffs", id: workspaceId },
       ],
     }),
-
-    // ── Reviews ──
-    listReviewsByWorkspace: builder.query<
-      Review[],
-      { workspaceId: string; limit?: number }
-    >({
-      query: ({ workspaceId, limit }) => ({
-        handler: CHANNELS.workspace.listReviews,
-        args: [workspaceId, limit],
-      }),
-      providesTags: ["Reviews"],
-    }),
-
-    getReview: builder.query<Review | null, string>({
-      query: (id) => ({
-        handler: CHANNELS.workspace.getReview,
-        args: [id],
-      }),
-      providesTags: (_result, _err, id) => [{ type: "Reviews", id }],
-    }),
-
-    createReview: builder.mutation<string, CreateReviewPayload>({
-      query: (payload) => ({
-        handler: CHANNELS.workspace.createReview,
-        args: [payload],
-      }),
-      invalidatesTags: ["Reviews"],
-    }),
-
-    updateReview: builder.mutation<
-      Review,
-      { id: string; payload: UpdateReviewPayload }
-    >({
-      query: ({ id, payload }) => ({
-        handler: CHANNELS.workspace.updateReview,
-        args: [id, payload],
-      }),
-      invalidatesTags: (_result, _err, { id }) => [
-        "Reviews",
-        { type: "Reviews", id },
-      ],
-    }),
-
-    deleteReview: builder.mutation<void, string>({
-      query: (id) => ({
-        handler: CHANNELS.workspace.deleteReview,
-        args: [id],
-      }),
-      invalidatesTags: ["Reviews"],
-    }),
-
-    // ── Findings ──
-    listReviewFindingsByWorkspace: builder.query<
-      ReviewFinding[],
-      { workspaceId: string }
-    >({
-      query: ({ workspaceId }) => ({
-        handler: CHANNELS.workspace.listFindingsByWorkspace,
-        args: [workspaceId],
-      }),
-      providesTags: ["ReviewFindings"],
-    }),
-
-    listReviewFindingsByReview: builder.query<
-      ReviewFinding[],
-      { reviewId: string; limit?: number }
-    >({
-      query: ({ reviewId, limit }) => ({
-        handler: CHANNELS.workspace.listFindings,
-        args: [reviewId, limit],
-      }),
-      providesTags: ["ReviewFindings"],
-    }),
-
-    getReviewFinding: builder.query<ReviewFinding | null, string>({
-      query: (id) => ({
-        handler: CHANNELS.workspace.getFinding,
-        args: [id],
-      }),
-      providesTags: (_result, _err, id) => [{ type: "ReviewFindings", id }],
-    }),
-
-    createReviewFinding: builder.mutation<string, CreateReviewFindingPayload>({
-      query: (payload) => ({
-        handler: CHANNELS.workspace.createFinding,
-        args: [payload],
-      }),
-      invalidatesTags: ["ReviewFindings"],
-    }),
-
-    createReviewFindings: builder.mutation<
-      string[],
-      CreateReviewFindingPayload[]
-    >({
-      query: (payloads) => ({
-        handler: CHANNELS.workspace.createManyFindings,
-        args: [payloads],
-      }),
-      invalidatesTags: ["ReviewFindings"],
-    }),
-
-    updateReviewFinding: builder.mutation<
-      ReviewFinding,
-      { id: string; payload: UpdateReviewFindingPayload }
-    >({
-      query: ({ id, payload }) => ({
-        handler: CHANNELS.workspace.updateFinding,
-        args: [id, payload],
-      }),
-      invalidatesTags: (_result, _err, { id }) => [
-        "ReviewFindings",
-        { type: "ReviewFindings", id },
-      ],
-    }),
-
-    deleteReviewFinding: builder.mutation<void, string>({
-      query: (id) => ({
-        handler: CHANNELS.workspace.deleteFinding,
-        args: [id],
-      }),
-      invalidatesTags: ["ReviewFindings"],
-    }),
   }),
 });
 
@@ -750,10 +461,6 @@ export const {
   useRenameWorkspaceBranchMutation,
   useSwitchWorkspaceBranchMutation,
   useDiscardWorkspacePathsMutation,
-  // activity
-  useListWorkspaceActivityQuery,
-  useCreateWorkspaceActivityMutation,
-  useDeleteWorkspaceActivityMutation,
   // diffs
   useGetLatestWorkspaceDiffQuery,
   useLazyGetLatestWorkspaceDiffQuery,
@@ -762,18 +469,4 @@ export const {
   useListWorkspaceDiffsQuery,
   useLazyListWorkspaceDiffsQuery,
   useResyncWorkspaceDiffMutation,
-  // reviews
-  useListReviewsByWorkspaceQuery,
-  useGetReviewQuery,
-  useCreateReviewMutation,
-  useUpdateReviewMutation,
-  useDeleteReviewMutation,
-  // findings
-  useListReviewFindingsByWorkspaceQuery,
-  useListReviewFindingsByReviewQuery,
-  useGetReviewFindingQuery,
-  useCreateReviewFindingMutation,
-  useCreateReviewFindingsMutation,
-  useUpdateReviewFindingMutation,
-  useDeleteReviewFindingMutation,
 } = workspaceApi;

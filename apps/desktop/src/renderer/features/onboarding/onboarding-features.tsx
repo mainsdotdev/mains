@@ -21,7 +21,6 @@ import {
   Plugin,
   PullRequest,
   Relay,
-  Sentry,
   Skill,
   Slack,
   Workflow,
@@ -267,7 +266,6 @@ export const CORE_FEATURES: CoreFeature[] = [
           ],
           [
             { label: "Linear", Icon: Linear },
-            { label: "Sentry", Icon: Sentry },
             { label: "Figma", Icon: Figma },
           ],
           [
