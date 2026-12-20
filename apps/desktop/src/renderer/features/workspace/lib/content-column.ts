@@ -26,3 +26,5 @@
  */
 export const CONTENT_COLUMN_GUTTER = "px-12";
 export const CONTENT_COLUMN_WIDTH = "mx-auto max-w-210";
+
+export const CENTERED_COMPOSER_COLUMN = `flex min-h-0 flex-col items-center justify-center-safe gap-4 overflow-y-auto overscroll-none py-10 noscrollbar ${CONTENT_COLUMN_GUTTER}`;

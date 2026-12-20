@@ -9,6 +9,7 @@ export interface UiContextParts {
   assistantId?: string;
   workspaceId?: string;
   collectionId?: string | null;
+  draftId?: string;
 }
 
 export type NewConversationContext =
@@ -48,5 +49,6 @@ export function composerOwnerKey(
     parts.mode,
     parts.workspaceId ?? null,
     parts.collectionId ?? null,
+    ...(parts.draftId ? [parts.draftId] : []),
   ]);
 }

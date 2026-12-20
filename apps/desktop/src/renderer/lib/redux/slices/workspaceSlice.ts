@@ -12,8 +12,10 @@ import {
 import { isRunTab } from "@/features/workspace/lib/repo-utils";
 import { PROVIDER_IDS } from "../../../../shared/provider-ids";
 import { snapshotRunSettingConfig, type ConversationSettings } from "@mains/contracts/run-settings";
+import { transferRightPaneContext } from "../pane-actions";
 import {
   isWorkspaceDraftOwnerKey,
+  isWorkspaceChatDraftOwnerKey,
   isWorkspaceViewKey,
   runOwnerKey,
   providerSettingsKey,
@@ -63,6 +65,8 @@ export interface WorkspaceState {
   /** The currently loaded local UI snapshot, distinct from the domain workspace. */
   workspaceViewKey: string | null;
   workspaceViews: Record<string, WorkspaceViewSnapshot>;
+  /** A split draft keeps the same composer owner when it becomes the workspace's main chat. */
+  primaryChatDraftByView: Record<string, { id: string; spaceId: string }>;
   /** Review progress and accordion choices for each file's current patch. */
   reviewFileStatesByWorkspace: Record<string, Record<string, ReviewFileState>>;
   /** A new workspace may land on its newest run; restored views keep their tab. */
@@ -155,6 +159,7 @@ const initialState: WorkspaceState = {
   activeWorkspaceId: null,
   workspaceViewKey: null,
   workspaceViews: {},
+  primaryChatDraftByView: {},
   reviewFileStatesByWorkspace: {},
   workspaceViewNeedsDefaultRun: false,
   activeWorkspaceIdByProvider: {},
@@ -231,6 +236,25 @@ function restoreWorkspaceView(state: WorkspaceState, view?: WorkspaceViewSnapsho
   state.reviewRunId = view?.reviewRunId ?? null;
 }
 
+function activateComposerContext(state: WorkspaceState, key: string) {
+  state.composerContextReady = true;
+  if (state.composerContextKey === key) return;
+  // Appshots are captured outside a chat and follow the next message,
+  // even if the user navigates before sending it.
+  const appshots = state.contextItems.filter((item) => item.kind === "appshot");
+  state.contextItemsByKey[state.composerContextKey] = state.contextItems
+    .filter((item) => item.kind !== "appshot");
+  state.composerContextKey = key;
+  const owned = state.contextItemsByKey[key] ?? [];
+  state.contextItems = [...owned];
+  for (const appshot of appshots) {
+    if (!state.contextItems.some((item) => isSameContextItem(item, appshot))) {
+      state.contextItems.push(appshot);
+    }
+  }
+  state.contextItemsByKey[key] = state.contextItems;
+}
+
 function saveReviewFileState(state: WorkspaceState, key: string, path: string, file: ReviewFileState): void {
   if (file.reviewed || file.collapsed) {
     // A computed own property also supports files named __proto__.
@@ -301,23 +325,11 @@ const workspaceSlice = createSlice({
       }
     },
     setComposerContextKey: (state, action: PayloadAction<string>) => {
-      state.composerContextReady = true;
-      const next = action.payload;
-      if (state.composerContextKey === next) return;
-      // Appshots are captured outside a chat and follow the next message,
-      // even if the user navigates before sending it.
-      const appshots = state.contextItems.filter((item) => item.kind === "appshot");
-      state.contextItemsByKey[state.composerContextKey] = state.contextItems
-        .filter((item) => item.kind !== "appshot");
-      state.composerContextKey = next;
-      const owned = state.contextItemsByKey[next] ?? [];
-      state.contextItems = [...owned];
-      for (const appshot of appshots) {
-        if (!state.contextItems.some((item) => isSameContextItem(item, appshot))) {
-          state.contextItems.push(appshot);
-        }
-      }
-      state.contextItemsByKey[next] = state.contextItems;
+      activateComposerContext(state, action.payload);
+    },
+    setPrimaryChatDraft: (state, { payload }: PayloadAction<{ viewKey: string; id: string; spaceId: string }>) => {
+      const { viewKey, id, spaceId } = payload;
+      state.primaryChatDraftByView[viewKey] = { id, spaceId };
     },
     setDraftText: (state, action: PayloadAction<{ key: string; text: string }>) => {
       if (action.payload.text) state.draftTextByKey[action.payload.key] = action.payload.text;
@@ -351,12 +363,29 @@ const workspaceSlice = createSlice({
 
       detachRunFromViews(state, backendId, runId);
     },
+    forgetWorkspaceChatDraft: (state, { payload }: PayloadAction<{ backendId: string; workspaceId: string; draftId: string }>) => {
+      const { backendId, workspaceId, draftId } = payload;
+      for (const [key, draft] of Object.entries(state.primaryChatDraftByView)) {
+        if (draft.id === draftId && isWorkspaceViewKey(key, backendId, workspaceId)) delete state.primaryChatDraftByView[key];
+      }
+      for (const drafts of [state.draftTextByKey, state.contextItemsByKey, state.conversationSettingsByKey, state.runDirectoryDrafts]) {
+        for (const key of Object.keys(drafts)) {
+          if (isWorkspaceChatDraftOwnerKey(key, backendId, workspaceId, draftId)) delete drafts[key];
+        }
+      }
+    },
     forgetWorkspaceUiState: (state, action: PayloadAction<{ backendId: string; workspaceId: string }>) => {
       const { backendId, workspaceId } = action.payload;
       delete state.reviewFileStatesByWorkspace[workspaceReviewKey(backendId, workspaceId)];
       if (state.lastWorkspaceByBackend[backendId] === workspaceId) delete state.lastWorkspaceByBackend[backendId];
       for (const key of Object.keys(state.workspaceViews)) {
         if (isWorkspaceViewKey(key, backendId, workspaceId)) delete state.workspaceViews[key];
+      }
+      for (const key of Object.keys(state.primaryChatDraftByView)) {
+        if (isWorkspaceViewKey(key, backendId, workspaceId)) delete state.primaryChatDraftByView[key];
+      }
+      for (const key of Object.keys(state.runDirectoryDrafts)) {
+        if (isWorkspaceDraftOwnerKey(key, backendId, workspaceId)) delete state.runDirectoryDrafts[key];
       }
       for (const key of Object.keys(state.draftTextByKey)) {
         if (isWorkspaceDraftOwnerKey(key, backendId, workspaceId)) delete state.draftTextByKey[key];
@@ -693,6 +722,14 @@ const workspaceSlice = createSlice({
       state.selectedCollectionId = action.payload;
     },
   },
+  extraReducers: (builder) => {
+    builder.addCase(transferRightPaneContext, (state, { payload: { fromKey, toKey, workspaceViewKey } }) => {
+      // Advance the active composer in the same update that moves its split layout.
+      if (workspaceViewKey && state.workspaceViewKey === workspaceViewKey && state.composerContextKey === fromKey) {
+        activateComposerContext(state, toKey);
+      }
+    });
+  },
 });
 
 export const {
@@ -701,12 +738,14 @@ export const {
   setRunHandoffPending,
   setComposerContextKey,
   setDraftText,
+  setPrimaryChatDraft,
   setRunDirectoryDraft,
   setMcpAppRunId,
   replaceMcpAppContext,
   forgetRunUiState,
   detachArchivedRun,
   forgetWorkspaceUiState,
+  forgetWorkspaceChatDraft,
   setWorkspaceModel,
   rememberModelDisplayName,
   setConversationSettings,

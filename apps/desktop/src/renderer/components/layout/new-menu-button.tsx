@@ -1,21 +1,23 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
-import { Button, DropdownMenu, DropdownMenuItem, Input, toast } from "@/components/ui";
+import { Button, DropdownMenu, DropdownMenuItem, Input, moveMenuFocus, toast } from "@/components/ui";
 import { ChevronLeft, Plus } from "@/components/ui/icons";
 import { errorText } from "@/features/assistants/lib/assistant-ui";
 import { useSuppressBrowserView } from "@/hooks/use-suppress-browser-view";
 import { useCapabilities } from "@/lib/platform";
 import { getTransport } from "@/lib/transport";
 import type { NewMenuKind, NewMenuRequest } from "../../../shared/new-menu";
+import type { WorkspaceChatPane } from "./split/layout";
 import { useNewMenuActions } from "./use-new-menu-actions";
 import { menuIcons, newMenuImages } from "./new-menu-images";
 import "./new-menu.css";
 
-const menuWidth = (menu: NewMenuRequest) => menu.items.some(item => item.kind === "terminal") ? 428 : 376;
+const MENU_WIDTH = 376;
+const opensDirectly = (kind: NewMenuKind) => kind === "browser" || kind === "terminal";
 type FallbackMenu = NewMenuRequest & { select(index: number | null): void };
 
-export function NewMenuButton({ browserEnabled, previewOpen }: { browserEnabled: boolean; previewOpen: boolean }) {
-  const { scope, load, ready } = useNewMenuActions(browserEnabled);
+export function NewMenuButton({ browserEnabled, previewOpen, newChat }: { browserEnabled: boolean; previewOpen: boolean; newChat?: Pick<WorkspaceChatPane, "workspaceId" | "spaceId"> }) {
+  const { scope, load, ready } = useNewMenuActions(browserEnabled, newChat);
   const { macWindowChrome } = useCapabilities();
   const trigger = useRef<HTMLButtonElement>(null);
   const session = useRef<AbortController | null>(null);
@@ -46,7 +48,7 @@ export function NewMenuButton({ browserEnabled, previewOpen }: { browserEnabled:
     if (signal.aborted) return null;
     return new Promise<number | null>(resolve => {
       signal.addEventListener("abort", () => resolve(null), { once: true });
-      setFallback({ ...request, x: right - menuWidth(request), select: resolve });
+      setFallback({ ...request, x: right - MENU_WIDTH, select: resolve });
     });
   }
 
@@ -68,7 +70,7 @@ export function NewMenuButton({ browserEnabled, previewOpen }: { browserEnabled:
       if (!current() || !button) return;
       const rect = button.getBoundingClientRect();
       const index = await select({
-        x: rect.left + rect.width / 2, y: rect.bottom + 3, ...images, recents: catalog.recents,
+        x: rect.left + rect.width / 2, y: rect.bottom + 3, ...images, recents: catalog.recents, currentWorkspace: catalog.currentWorkspace,
       }, rect.right, controller.signal);
       if (session.current === controller) setFallback(undefined);
       if (current() && index !== null) await catalog.actions[index]?.run();
@@ -102,12 +104,14 @@ export function NewMenuButton({ browserEnabled, previewOpen }: { browserEnabled:
   </>;
 }
 
-const labels = { mate: "Mates", playbook: "Playbook", page: "Atlas page", browser: "Browser", terminal: "Terminal" };
-const headings = { mate: "Mates", playbook: "Playbooks", page: "Atlas pages", browser: "Browser", terminal: "Terminal" };
+const labels = { chat: "Chat", mate: "Mates", playbook: "Playbook", page: "Atlas page", browser: "Browser", terminal: "Terminal", workspace: "Workspace" };
+const headings = { chat: "Chats", mate: "Mates", playbook: "Playbooks", page: "Atlas pages", browser: "Browser", terminal: "Terminal", workspace: "Workspaces" };
 
 function NewDropdown({ menu, trigger }: { menu: FallbackMenu; trigger: React.RefObject<HTMLButtonElement | null> }) {
   const search = useRef<HTMLInputElement>(null);
+  const results = useRef<HTMLDivElement>(null);
   const [category, setCategory] = useState<NewMenuKind>();
+  const [workspaceIndex, setWorkspaceIndex] = useState<number>();
   const [query, setQuery] = useState("");
   const reducedMotion = useReducedMotion();
   const term = query.trim().toLocaleLowerCase();
@@ -117,22 +121,38 @@ function NewDropdown({ menu, trigger }: { menu: FallbackMenu; trigger: React.Ref
   const fullMenu = hasMates && hasPages;
   const shortcuts: NewMenuKind[] = fullMenu ? ["mate", "playbook", "page", "browser"]
     : hasMates ? ["mate", "browser"] : hasPages ? ["page", "browser"] : ["playbook", "browser"];
+  const hasChat = items.some(item => item.kind === "workspace");
+  if (hasChat) shortcuts.unshift("chat");
   const hasTerminal = items.some(item => item.kind === "terminal");
   if (hasTerminal) shortcuts.push("terminal");
-  const indices = !category && !term ? recents : items.flatMap((item, index) =>
-    (!category || item.kind === category) && item.title.toLocaleLowerCase().includes(term) ? [index] : []);
-  function choose(kind?: NewMenuKind) {
-    if (kind === "browser" || kind === "terminal") return select(items.findIndex(item => item.kind === kind && item.create));
-    setCategory(kind === category ? undefined : kind);
+  const wrapsShortcuts = shortcuts.length > 4;
+  const indices = !category && !term ? recents : items.flatMap((item, index) => {
+    if (category ? item.kind !== category : item.kind === "workspace") return [];
+    if (item.kind === "chat" && (category === "chat"
+      ? item.workspaceIndex !== workspaceIndex
+      : item.create || item.workspaceIndex !== menu.currentWorkspace)) return [];
+    return item.title.toLocaleLowerCase().includes(term) || item.branch?.toLocaleLowerCase().includes(term) ? [index] : [];
+  });
+  const heading = category === "workspace" ? "New chat in"
+    : category === "chat" && workspaceIndex !== undefined ? `Chats in ${items[workspaceIndex].title}`
+    : term ? indices.length ? "Search results" : "No matches" : category ? headings[category] : "Recents";
+  function create(kind: NewMenuKind) {
+    const index = items.findIndex(item => item.kind === kind && item.create);
+    if (index >= 0) select(index);
+  }
+  function choose(kind?: NewMenuKind, index?: number) {
+    setCategory(kind);
+    setWorkspaceIndex(index);
     setQuery("");
     search.current?.focus();
   }
   return <DropdownMenu isOpen aria-label="New" position={menu} initialFocusRef={search}
-    onClose={() => select(null)} triggerRef={trigger} origin="top-right" scrollable minWidth={menuWidth(menu)}
-    maxHeight={366} className={hasTerminal ? "w-[428px]" : "w-[376px]"}>
+    onClose={() => select(null)} triggerRef={trigger} origin="top-right" scrollable minWidth={MENU_WIDTH}
+    maxHeight={wrapsShortcuts ? 430 : 366}>
     <div className="p-1">
       <Input variant="bare" ref={search} aria-label="Search" type="text" value={query} onChange={event => setQuery(event.target.value)}
         placeholder={category ? "Search " + headings[category].toLowerCase()
+          : hasChat ? "Search chats and other items"
           : hasTerminal ? "Search mates, playbooks, pages, sites and terminals"
           : fullMenu ? "Search mates, playbooks, pages and sites"
           : hasMates ? "Search mates and sites"
@@ -140,22 +160,28 @@ function NewDropdown({ menu, trigger }: { menu: FallbackMenu; trigger: React.Ref
         className="h-9 w-full rounded-full bg-primary-950/5 px-3.5 text-left text-s outline-none dark:bg-primary/10"
         onKeyDown={event => {
           if (event.key === "Enter" && indices.length) select(indices[0]);
+          if ((category === "workspace" || category === "chat") && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+            moveMenuFocus(event, results.current);
+          }
           if (event.key === "Escape" && (category || query)) {
             event.stopPropagation();
-            choose();
+            choose(category === "chat" ? "workspace" : undefined);
           }
         }} />
-      <div className={`mt-2 grid grid-flow-col justify-center gap-1 ${hasTerminal ? "auto-cols-fr" : "auto-cols-[calc(25%-3px)]"}`}>
+      <div className={`mt-2 grid gap-1 ${wrapsShortcuts ? "grid-cols-4" : "grid-flow-col auto-cols-[calc(25%-3px)] justify-center"}`}>
         {shortcuts.map(kind => {
           const Icon = menuIcons[kind];
-          return <DropdownMenuItem key={kind} indicator="none" disabled={!items.some(item => item.kind === kind)}
-            selected={kind === "browser" || kind === "terminal" ? undefined : category === kind}
-            className="new-shortcut flex-col gap-1.5 px-0 py-2 text-xs font-medium disabled:opacity-40" onClick={() => choose(kind)}>
+          const target = kind === "chat" ? "workspace" : kind;
+          const selected = category === target || (kind === "chat" && category === "chat");
+          return <DropdownMenuItem key={kind} indicator="none" disabled={!items.some(item => item.kind === target)}
+            selected={opensDirectly(kind) ? undefined : selected}
+            className="new-shortcut flex-col gap-1.5 px-0 py-2 text-xs font-medium disabled:opacity-40"
+            onClick={() => opensDirectly(kind) ? create(kind) : choose(category === target ? undefined : target)}>
             <span aria-hidden className="new-shortcut-icon" data-kind={kind}>
               <Icon className="size-7" />
               {(kind === "mate" || kind === "browser") && <Icon className="hidden size-7" />}
             </span>
-            {labels[kind]}
+            {kind === "chat" ? "New chat" : labels[kind]}
           </DropdownMenuItem>;
         })}
       </div>
@@ -163,18 +189,22 @@ function NewDropdown({ menu, trigger }: { menu: FallbackMenu; trigger: React.Ref
     <div className="relative min-h-[196px] overflow-hidden border-t border-primary-500/25">
       <AnimatePresence initial={false} custom={category ? 1 : -1}>
         <NewResults key={category ?? "recents"} menu={menu} category={category} indices={indices}
-          term={term} back={() => choose()} duration={reducedMotion ? 0 : 0.18} />
+          term={term} heading={heading} results={results} back={() => choose(category === "chat" ? "workspace" : undefined)}
+          showChats={index => choose("chat", index)} duration={reducedMotion ? 0 : 0.18} />
       </AnimatePresence>
     </div>
   </DropdownMenu>;
 }
 
-function NewResults({ menu, category, term, indices, back, duration }: {
+function NewResults({ menu, category, term, heading, indices, results, back, showChats, duration }: {
   menu: FallbackMenu;
   category?: NewMenuKind;
   term: string;
+  heading: string;
   indices: number[];
+  results: React.RefObject<HTMLDivElement | null>;
   back: () => void;
+  showChats: (index: number) => void;
   duration: number;
 }) {
   const present = useIsPresent();
@@ -185,24 +215,40 @@ function NewResults({ menu, category, term, indices, back, duration }: {
     transition={{ duration, ease: [0.22, 0.72, 0.25, 1] }}>
     <div className="flex h-9 items-center gap-1 px-2 text-xs font-semibold text-primary-500">
       {category && <Button aria-label="Back" variant="icon" onClick={back}><ChevronLeft className="size-4" /></Button>}
-      {term ? indices.length ? "Search results" : "No matches" : category ? headings[category] : "Recents"}
+      <span className="truncate">{heading}</span>
     </div>
-    {!term && !indices.length && <p className="px-2 py-3 text-s text-primary-500">No recent items</p>}
-    {indices.map(index => {
-      const item = items[index];
-      const Icon = item.create ? Plus : menuIcons[item.kind];
-      return <DropdownMenuItem key={index} indicator="none" disabled={!present}
-        onClick={() => select(index)} className="h-10 gap-1 disabled:opacity-100">
-        <span className="grid size-7 shrink-0 place-items-center">
-          {item.icon ? <img alt="" className="size-5" src={"data:image/png;base64," + item.icon} />
-            : item.avatar ? <img alt="" className="size-6" src={"data:image/png;base64," + item.avatar} />
-            : <Icon aria-hidden className="size-5" />}
-        </span>
-        <span className="truncate">{item.title}</span>
-        {!item.create && !category && <span className="ml-auto shrink-0 text-xs text-primary-500">
-          {item.kind === "mate" ? "Mate" : labels[item.kind]}
-        </span>}
-      </DropdownMenuItem>;
-    })}
+    {!indices.length && (category === "workspace" || category === "chat" || !term) &&
+      <p className="px-4 py-3 text-s text-primary-500">{category === "workspace" ? "No matching workspaces"
+        : category === "chat" ? "No matching chats" : "No recent items"}</p>}
+    <div ref={present ? results : undefined}
+      onKeyDown={category === "workspace" || category === "chat" ? event => { moveMenuFocus(event, results.current); } : undefined}>
+      {indices.map(index => {
+        const item = items[index];
+        const Icon = item.create ? Plus : menuIcons[item.kind];
+        const row = <DropdownMenuItem indicator="none" disabled={!present}
+          onClick={() => select(index)} className={`h-10 gap-1 disabled:opacity-100 ${item.kind === "workspace" ? "pr-16" : ""}`}>
+          <span className="grid size-7 shrink-0 place-items-center">
+            {item.icon ? <img alt="" className="size-5" src={"data:image/png;base64," + item.icon} />
+              : item.avatar ? <img alt="" className="size-6" src={"data:image/png;base64," + item.avatar} />
+              : <Icon aria-hidden className="size-5" />}
+          </span>
+          {item.kind === "workspace" ? <span className="flex min-w-0 flex-col text-left">
+            <span className="truncate">{item.title}</span>{" "}
+            {item.branch && <span className="truncate text-xs text-primary-500" title={item.branch}>{item.branch}</span>}
+          </span> : <span className="truncate">{item.title}</span>}
+          {!item.create && !category && <span className="ml-auto shrink-0 text-xs text-primary-500">
+            {item.kind === "mate" ? "Mate" : labels[item.kind]}
+          </span>}
+        </DropdownMenuItem>;
+        return item.kind === "workspace" ? <div key={index} className="new-workspace-row relative">
+          {row}
+          <Button variant="bare" role="menuitem" tabIndex={-1} disabled={!present}
+            aria-label={`Chats in ${item.title}${item.branch ? ` (${item.branch})` : ""}`} onClick={() => showChats(index)}
+            className="new-workspace-chats absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs text-primary-600 hover:bg-primary-500/10 dark:text-primary-300">
+            Chats
+          </Button>
+        </div> : <div key={index}>{row}</div>;
+      })}
+    </div>
   </motion.div>;
 }

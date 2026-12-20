@@ -6,10 +6,15 @@ import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { Provider, useDispatch, useSelector } from "react-redux";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createElement, type ComponentProps, type ReactNode } from "react";
+import { createContext, createElement, useContext, type ComponentProps, type ReactNode } from "react";
 import workspaceReducer, {
   activateWorkspaceView,
   setActiveTab,
+  setPrimaryChatDraft,
+  setSelectedCollectionId,
+  setDraftText,
+  setConversationSettings,
+  setRunDirectoryDraft,
   rememberSentModel,
   setSelectedFile,
   openNewRunTab,
@@ -22,9 +27,9 @@ import workspaceReducer, {
   type WorkspaceState,
 } from "@/lib/redux/slices/workspaceSlice";
 import { composerOwnerKey, workspaceViewKey } from "../lib/ui-context";
-import type { ContextBrowserItem, ContextMcpAppItem, ContextReviewItem } from "../lib/composer-context";
+import type { ContextBrowserItem, ContextFileItem, ContextMcpAppItem, ContextReviewItem } from "../lib/composer-context";
 import type { UploadedFile } from "@/components/ui";
-import previewReducer from "@/lib/redux/slices/previewSlice";
+import previewReducer, { saveSplitLayout } from "@/lib/redux/slices/previewSlice";
 import appSettingsReducer from "@/lib/redux/slices/appSettingsSlice";
 import { DocumentViewerProvider, useDocumentViewer } from "@/hooks/use-document-viewer";
 import { AppNavigationProvider, useAppNavigation } from "@/hooks/use-app-navigation";
@@ -68,6 +73,7 @@ vi.mock("@/lib/redux/hooks", () => ({
 vi.mock("@/lib/redux", () => ({ store: { getState: () => mocks.getState() } }));
 vi.mock("@/hooks/use-mcp-app-panel", () => ({ useMcpAppPanel: () => mocks.panel
   ? { appContext: mocks.appContext, attachRun: mocks.attachAppRun } : null }));
+const testPaneSpace = createContext<string | null>(null);
 const transport = { invoke: mocks.writeSettings };
 vi.mock("@/lib/transport", () => ({
   getTransport: () => transport,
@@ -107,7 +113,8 @@ vi.mock("@/hooks/use-active-space", () => ({
       { id: "opencode-space", providerId: "opencode" },
     ].map((space) => ({ ...space, isArchived: space.id === mocks.archivedSpaceId }));
     const spaces = allSpaces.filter((space) => !space.isArchived);
-    const profileId = useSelector((state: { activeSpaceId?: string }) => state.activeSpaceId);
+    const savedProfileId = useSelector((state: { activeSpaceId?: string }) => state.activeSpaceId);
+    const profileId = useContext(testPaneSpace) ?? savedProfileId;
     const draftSpace = spaces.find(({ id }) => id === profileId);
     return { spaces, allSpaces, activeSpaceId: draftSpace?.id ?? "claude-space", draftSpace };
   },
@@ -116,9 +123,9 @@ vi.mock("@/hooks/use-mode-config", () => ({
   useModeConfig: () => ({ mode: mocks.mode, showTabs: mocks.mode === "developer" }),
 }));
 vi.mock("./use-workspace-data", () => ({
-  useWorkspaceData: () => ({
-    workspaceId: mocks.workspaceId,
-    selectedWorkspace: mocks.workspaceId ?? "",
+  useWorkspaceData: (_provider?: string, _mode?: string, paneWorkspaceId?: string) => ({
+    workspaceId: paneWorkspaceId ?? mocks.workspaceId,
+    selectedWorkspace: paneWorkspaceId ?? mocks.workspaceId ?? "",
     currentWorkspace: null,
     workspaces: [],
     providers: ["claude_code", "codex", "cursor", "opencode"]
@@ -126,7 +133,12 @@ vi.mock("./use-workspace-data", () => ({
   }),
 }));
 vi.mock("./use-composer-context", () => ({
-  useComposerContext: () => ({ items: useSelector((state: { workspace: { contextItems: unknown[] } }) => state.workspace.contextItems), clear: vi.fn() }),
+  useComposerContext: (ownerKey?: string) => ({
+    items: useSelector(({ workspace }: { workspace: WorkspaceState }) => ownerKey
+      ? workspace.contextItemsByKey[ownerKey] ?? []
+      : workspace.contextItems),
+    clear: vi.fn(),
+  }),
 }));
 vi.mock("./use-transient-uploads", () => ({
   useTransientUploads: () => [mocks.files, mocks.setFiles],
@@ -253,13 +265,154 @@ function workspacePage(
         ? createElement(Routes, null, createElement(Route, { path: "/code/runs/:runId", element: children }))
         : children)),
   );
-  return { store, ...renderHook(() => ({
+  return { store, wrapper, ...renderHook(() => ({
     ...useWorkspacePage(providerId, !!mirroredSpaceIds, mirroredSpaceIds),
     navigation: useAppNavigation(),
     jump: useJumpToRun(),
     pathname: useLocation().pathname,
   }), { wrapper }) };
 }
+
+it.each(["codex", "claude_code"])("keeps both companion chats in the active layout when %s sends", async (providerId) => {
+  mocks.mode = "developer";
+  mocks.workspaceId = "ws-1";
+  mocks.getByWorkspace.mockResolvedValue({ success: true, data: [] });
+  const page = workspacePage(providerId);
+  await waitFor(() => expect(page.result.current.showNewRunTab).toBe(true));
+  const { contextParts, ownerKey } = page.result.current;
+  const created = { ...run, id: "first-chat", mode: "developer", workspaceId: "ws-1", providerId, spaceId: contextParts.spaceId };
+  const runOwner = composerOwnerKey(contextParts, created.id);
+  const layout = {
+    panes: [
+      { kind: "main" as const, key: "main" },
+      { kind: "chat" as const, key: "chat:left", id: "left", workspaceId: "ws-1", spaceId: "codex-space", title: "Left" },
+      { kind: "chat" as const, key: "chat:right", id: "right", workspaceId: "ws-1", spaceId: "claude-space", title: "Right" },
+    ],
+    recent: ["chat:left", "chat:right", "main"],
+  };
+  act(() => page.store.dispatch(saveSplitLayout({ ownerKey, split: { id: "split", owner: "account-1", layout } })));
+  let finishBrowserMove!: () => void;
+  const browserMove = new Promise<{ success: true }>((resolve) => {
+    finishBrowserMove = () => resolve({ success: true });
+  });
+  const reassignTabs = vi.fn(() => browserMove);
+  vi.stubGlobal("api", { browser: { reassignTabs } });
+  mocks.executeRun.mockResolvedValue(created.id);
+  mocks.getById.mockResolvedValue({ success: true, data: created });
+  mocks.checkCanResume.mockResolvedValue(true);
+  const readSplit = () => {
+    const state = page.store.getState();
+    return state.preview.byOwner[state.workspace.composerContextKey]?.split;
+  };
+  const gaps: string[] = [];
+  const unsubscribe = page.store.subscribe(() => {
+    if (readSplit()?.id !== "split") gaps.push(page.store.getState().workspace.composerContextKey);
+  });
+  try {
+    act(() => page.result.current.setGoal("First message"));
+    let submission!: ReturnType<typeof page.result.current.handleExecute>;
+    await act(async () => { submission = page.result.current.handleExecute(); });
+    expect(reassignTabs).toHaveBeenCalledExactlyOnceWith(ownerKey, runOwner);
+    const pendingSplit = readSplit();
+    await act(async () => {
+      finishBrowserMove();
+      expect(await submission).toBe(created.id);
+    });
+    await waitFor(() => expect(page.result.current.canResume).toBe(true));
+    act(() => page.result.current.setGoal("Follow-up"));
+    await act(async () => { expect(await page.result.current.handleExecute()).toBe(created.id); });
+    expect(mocks.continueRun).toHaveBeenCalledOnce();
+    expect(pendingSplit?.layout).toEqual(layout);
+    expect(readSplit()?.layout).toEqual(layout);
+    expect(page.store.getState().workspace.composerContextKey).toBe(runOwner);
+    expect(gaps).toEqual([]);
+  } finally {
+    finishBrowserMove();
+    unsubscribe();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(["ws-1", "ws-2"])("keeps companion drafts separate and sends the first message to %s", async (workspace) => {
+  mocks.mode = "developer";
+  mocks.workspaceId = "ws-1";
+  mocks.getByWorkspace.mockResolvedValue({ success: true, data: [] });
+  const main = workspacePage();
+  const pane = { kind: "chat" as const, title: "New chat", spaceId: "claude-space" };
+  const createPane = (id: string, workspaceId: string) => {
+    const selectRun = vi.fn();
+    const selectSpace = vi.fn();
+    const hook = renderHook<ReturnType<typeof useWorkspacePage>, { spaceId: string; runId?: string }>(({ spaceId, runId }) =>
+      useWorkspacePage("claude_code", false, undefined, {
+        pane: { ...pane, id, workspaceId, spaceId, runId }, selectRun, selectSpace, isCurrent: () => true,
+      }), {
+      initialProps: { spaceId: pane.spaceId },
+      wrapper: ({ children }) => createElement(main.wrapper, null,
+        createElement(testPaneSpace.Provider, { value: selectSpace.mock.lastCall?.[0] ?? pane.spaceId }, children)),
+    });
+    return { ...hook, selectRun, selectSpace };
+  };
+  const left = createPane("left", "ws-1");
+  const right = createPane("right", workspace);
+  const file: ContextFileItem = { kind: "file", fullPath: "/workspace/right.ts", name: "right.ts", type: "file" };
+  await act(async () => {
+    main.result.current.setGoal("Main draft");
+    left.result.current.setGoal("Left draft");
+    right.result.current.setGoal("Right draft");
+    main.store.dispatch(setContextItemsForKey({ key: right.result.current.ownerKey, items: [file] }));
+  });
+  expect(new Set([main.result.current.ownerKey, left.result.current.ownerKey, right.result.current.ownerKey]).size).toBe(3);
+  expect(left.result.current.contextItems).toEqual([]);
+  await act(async () => right.result.current.handleDraftSpaceChange("codex-space"));
+  expect(right.selectSpace).toHaveBeenCalledWith("codex-space");
+  right.rerender({ spaceId: "codex-space" });
+  expect(right.result.current.goal).toBe("Right draft");
+  expect(right.result.current.contextItems).toEqual([file]);
+  expect(left.result.current.contextParts.providerId).toBe("claude_code");
+  expect(main.store.getState().activeSpaceId).toBe("claude-space");
+
+  const created = { ...run, id: "right-run", mode: "developer", workspaceId: workspace, spaceId: "codex-space", providerId: "codex" };
+  mocks.getById.mockResolvedValue({ success: true, data: created });
+  mocks.executeRun.mockResolvedValue(created.id);
+  await act(async () => { await right.result.current.handleExecute(); });
+  expect(mocks.executeRun.mock.calls[0].slice(0, 6)).toEqual([
+    "Right draft", workspace, "codex", "codex-default", undefined, [file],
+  ]);
+  expect(right.selectRun).toHaveBeenCalledWith(created.id);
+  expect(left.selectRun).not.toHaveBeenCalled();
+  expect(main.result.current.goal).toBe("Main draft");
+  expect(left.result.current.goal).toBe("Left draft");
+  expect(main.store.getState().workspace.activeTab).toBe("new-run");
+  expect(main.store.getState().workspace.activeWorkspaceId).toBe("ws-1");
+  right.rerender({ spaceId: "codex-space", runId: created.id });
+  await waitFor(() => expect(right.result.current.activeRun?.id).toBe(created.id));
+  expect(right.result.current.goal).toBe("");
+});
+
+it("keeps the promoted split draft's text, model and directories in the primary composer", async () => {
+  mocks.mode = "developer";
+  mocks.workspaceId = "ws-1";
+  mocks.getByWorkspace.mockResolvedValue({ success: true, data: [] });
+  const view = workspacePage("codex");
+  const viewKey = workspaceViewKey({ backendId: null, mode: "developer", workspaceId: "ws-1" });
+  const key = composerOwnerKey({
+    backendId: null, mode: "developer", workspaceId: "ws-1",
+    providerId: "codex", spaceId: "codex-space", draftId: "side",
+  }, null);
+  await act(async () => {
+    view.store.dispatch(rememberSentModel({ backendId: null, providerId: "codex", spaceId: "codex-space",
+      settings: { model: "last-used", config: { modelReasoningEffort: "low" } }, order: 1 }));
+    view.store.dispatch(setDraftText({ key, text: "Continue from this draft" }));
+    view.store.dispatch(setConversationSettings({ key, settings: { model: "draft-choice", config: { modelReasoningEffort: "high" } } }));
+    view.store.dispatch(setRunDirectoryDraft({ key, directories: ["/extra"] }));
+    view.store.dispatch(setSelectedCollectionId("last-work-project"));
+    view.store.dispatch(setPrimaryChatDraft({ viewKey, id: "side", spaceId: "codex-space" }));
+    view.store.dispatch(setActiveTab("new-run"));
+  });
+  expect(view.result.current).toMatchObject({
+    ownerKey: key, goal: "Continue from this draft", selectedModel: "draft-choice", additionalDirectories: ["/extra"],
+  });
+});
 
 describe("project chat sidebar", () => {
   function conversations() {

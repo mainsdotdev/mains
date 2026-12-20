@@ -1,8 +1,9 @@
 import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
-import { hidePane, initialLayout, lastPreviewId, layoutForPreview, openPane, previewKey, promotePane, type Layout } from "@/components/layout/split/layout";
+import { focusPane, hidePane, initialLayout, lastPreviewId, layoutForPreview, openPane, previewKey, promotePane, type Layout } from "@/components/layout/split/layout";
 import type { DocumentViewerDoc } from "./appSettingsSlice";
 import type { PrRefInput } from "../api/pullRequestsApi";
-import { transferRightPaneContext, forgetRunRightPane, forgetWorkspaceRightPanes } from "./appSettingsSlice";
+import { forgetRunRightPane, forgetWorkspaceRightPanes } from "./appSettingsSlice";
+import { transferRightPaneContext } from "../pane-actions";
 import { isWorkspaceDraftOwnerKey, runOwnerKey, workspaceBrowserExpansionKey } from "../../../../shared/ui-state-keys";
 
 export type PreviewTab =
@@ -109,6 +110,30 @@ const previewSlice = createSlice({
         tabs, activeTabId: selected ?? tabs[0]?.id ?? null, open: !!selected, expanded: false, split,
       }, toKey);
     },
+    promoteWorkspaceChatPane(state, { payload: { fromKey, toKey, nextKey, previousRunId } }:
+      PayloadAction<{ fromKey: string; toKey: string; nextKey: string; previousRunId: string | null }>) {
+      const source = state.byOwner[fromKey];
+      const split = source?.split;
+      const next = split?.layout.panes.find(pane => pane.key === nextKey);
+      if (!split || next?.kind !== "chat" || fromKey === toKey) return;
+      const target = groupFor(state, toKey);
+      const promoted = promotePane(split.layout, nextKey);
+      // Preview resources follow their conversation. Keep destination companions parked
+      // behind the visible panes, except chats already represented in this group.
+      const panes = [...promoted.panes];
+      if (target.split && target.split.owner === split.owner) {
+        const chatIds = new Set([previousRunId, next.runId,
+          ...panes.flatMap(pane => pane.kind === "chat" ? [pane.runId] : [])].filter(Boolean));
+        for (const pane of target.split.layout.panes) {
+          if (panes.some(item => item.key === pane.key) || (pane.kind === "chat" && pane.runId && chatIds.has(pane.runId))) continue;
+          panes.push(pane);
+        }
+      }
+      delete source.split;
+      const layout = focusPane(layoutForPreview({ ...promoted, panes }, target.tabs, target.activeTabId, target.open), "main");
+      if (layout.panes.length > 1) target.split = { ...split, layout };
+      else delete target.split;
+    },
     saveSplitLayout(state, { payload }: PayloadAction<{ ownerKey: string; split: NonNullable<PreviewGroup["split"]> }>) {
       const group = groupFor(state, payload.ownerKey);
       if (payload.split.layout.panes.length === 1) delete group.split;
@@ -200,5 +225,5 @@ const previewSlice = createSlice({
   },
 });
 
-export const { moveMatePanes, saveSplitLayout, openPreviewTab, selectPreviewTab, closePreviewTab, setPreviewOpen, setPreviewExpanded, transferPreviewTab, syncBrowserPreviewTabs } = previewSlice.actions;
+export const { moveMatePanes, promoteWorkspaceChatPane, saveSplitLayout, openPreviewTab, selectPreviewTab, closePreviewTab, setPreviewOpen, setPreviewExpanded, transferPreviewTab, syncBrowserPreviewTabs } = previewSlice.actions;
 export default previewSlice.reducer;

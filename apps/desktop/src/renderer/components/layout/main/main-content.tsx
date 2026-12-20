@@ -72,7 +72,7 @@ export function MainContent({
       {(pane || header || browserTabsInHeader) && (
         <ShellHeader divider hidden={headerHidden} pending={pending}
           paddingLeft={headerPaddingLeft && contentInsetLeft ? `calc(${headerPaddingLeft} + ${contentInsetLeft})` : headerPaddingLeft}
-          reserveWindowControls={!pane && reserveWindowControls} actions={<>{pane?.minimize}{trailingAction}</>}
+          reserveWindowControls={!pane && reserveWindowControls} actions={<>{pane?.minimize}{pane?.closeChat}{trailingAction}</>}
           className={transparentSurface ? "bg-primary dark:bg-primary-950" : undefined}>
           {pane?.grip}
           {browserTabsInHeader ? (

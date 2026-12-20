@@ -21,6 +21,7 @@ import {
   type ThemeChoiceChange,
 } from "@/lib/app-themes";
 import { isNewRunTab } from "@/features/workspace/lib/repo-utils";
+import { transferRightPaneContext } from "../pane-actions";
 import { openNewRunTab, setActiveTab } from "./workspaceSlice";
 import { isWorkspaceDraftOwnerKey, runOwnerKey, workspaceBrowserExpansionKey } from "../../../../shared/ui-state-keys";
 import type { McpAppEntrypoint } from "@mains/contracts/mcp-apps";
@@ -184,23 +185,6 @@ const appSettingsSlice = createSlice({
   reducers: {
     setActiveMode: (state, { payload }: PayloadAction<{ backendId: string | null; mode: ModeId }>) => {
       state.activeModeByBackend[payload.backendId ?? "local"] = payload.mode;
-    },
-    transferRightPaneContext: (state, action: PayloadAction<{ fromKey: string; toKey: string }>) => {
-      const { fromKey, toKey } = action.payload;
-      if (state.activeRightPaneContextKey !== fromKey || fromKey === toKey) return;
-      const pane = state.documentViewerOpen && state.documentViewerDoc
-        ? "document"
-        : state.browserPanelOpen
-          ? "browser"
-          : "none";
-      state.rightPaneByContext[toKey] = pane;
-      if (state.browserExpandedByContext[toKey] === undefined &&
-          state.browserExpandedByContext[fromKey] !== undefined) {
-        state.browserExpandedByContext[toKey] = state.browserExpandedByContext[fromKey];
-      }
-      if (pane === "document" && state.documentViewerDoc) {
-        state.documentViewerDocByContext[toKey] = state.documentViewerDoc;
-      }
     },
     setRightPaneContextKey: (state, action: PayloadAction<{ ownerKey: string; browserExpansionKey: string }>) => {
       const { ownerKey: next, browserExpansionKey } = action.payload;
@@ -421,13 +405,25 @@ const appSettingsSlice = createSlice({
       state.installedAppsHintSeen = action.payload;
     },
   },
-  // A new-run tab has no session yet: no run, no subagents, and whatever the
-  // panel was showing belonged to the tab the user just left. Closing it here
-  // rather than at the call sites covers every way in (the "+" button, picking
-  // the tab, restoring it after a close) with one rule. Reopening it by hand on
-  // a new-run tab still works — this reacts to the switch, not to the tab.
   extraReducers: (builder) => {
     builder
+      .addCase(transferRightPaneContext, (state, { payload: { fromKey, toKey } }) => {
+        if (state.activeRightPaneContextKey !== fromKey || fromKey === toKey) return;
+        const pane = state.documentViewerOpen && state.documentViewerDoc
+          ? "document"
+          : state.browserPanelOpen
+            ? "browser"
+            : "none";
+        state.rightPaneByContext[toKey] = pane;
+        if (state.browserExpandedByContext[toKey] === undefined &&
+            state.browserExpandedByContext[fromKey] !== undefined) {
+          state.browserExpandedByContext[toKey] = state.browserExpandedByContext[fromKey];
+        }
+        if (pane === "document" && state.documentViewerDoc) {
+          state.documentViewerDocByContext[toKey] = state.documentViewerDoc;
+        }
+      })
+      // Opening a draft closes the session panel that belonged to the previous tab.
       .addCase(openNewRunTab, (state) => {
         state.sessionPanelOpen = false;
       })
@@ -437,10 +433,11 @@ const appSettingsSlice = createSlice({
   },
 });
 
+export { transferRightPaneContext };
+
 export const {
   setActiveMode,
   setRightPaneContextKey,
-  transferRightPaneContext,
   forgetRunRightPane,
   forgetWorkspaceRightPanes,
   setSidebarCollapsed,

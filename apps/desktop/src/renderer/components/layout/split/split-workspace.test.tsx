@@ -9,9 +9,15 @@ import { MemoryRouter, useNavigate } from "react-router-dom";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import preview, { EMPTY_PREVIEW_GROUP, selectPreviewTab, setPreviewOpen, type PreviewGroup } from "@/lib/redux/slices/previewSlice";
+import workspaceReducer, { activateWorkspaceView, setActiveTab, setComposerContextKey, setDraftText } from "@/lib/redux/slices/workspaceSlice";
+import appSettings, { transferRightPaneContext } from "@/lib/redux/slices/appSettingsSlice";
+import { composerOwnerKey, workspaceViewKey } from "@/features/workspace/lib/ui-context";
+import { runOwnerKey } from "../../../../shared/ui-state-keys";
+import type { Space } from "@/lib/redux/api/spaceApi";
 import { animateGenie } from "./genie";
 import { PaneChromeContext, PreviewLayoutContext } from "./context";
 import { SplitWorkspace } from "./split-workspace";
+import type { Companion } from "./layout";
 import { useSplitLayout } from "./use-split-layout";
 
 vi.mock("@/lib/redux/api/accountApi", () => ({ useGetAccountQuery: () => ({ currentData: { id: "account" } }) }));
@@ -23,12 +29,18 @@ vi.mock("@/lib/platform", async importOriginal => ({
 }));
 vi.mock("./genie", () => ({ animateGenie: vi.fn() }));
 vi.mock("./companion-pane", () => ({
-  CompanionPane: () => <>{useContext(PaneChromeContext)?.grip}<Input aria-label="Editor" /></>,
+  CompanionPane: ({ pane, closeWorkspaceChatPane }: { pane: Companion & { key: string }; closeWorkspaceChatPane(key: string): void }) => {
+    const chrome = useContext(PaneChromeContext);
+    return <>{chrome?.grip}<Input aria-label={pane.kind === "chat" ? pane.title : "Editor"} />
+      {pane.kind === "chat" && chrome?.canCloseChat &&
+        <button onClick={() => closeWorkspaceChatPane(pane.key)}>Close {pane.title}</button>}
+    </>;
+  },
 }));
 
 function Primary() {
   const pane = useContext(PaneChromeContext);
-  return <>{pane?.grip}<Input aria-label="Draft" />{pane?.minimize}</>;
+  return <>{pane?.grip}<Input aria-label="Draft" />{pane?.minimize}{pane?.closeChat}</>;
 }
 
 function PreviewHost() {
@@ -47,12 +59,16 @@ const browser: PreviewGroup = {
 };
 
 function Shell({ group = EMPTY_PREVIEW_GROUP, owner = "workspace" }: { group?: PreviewGroup; owner?: string }) {
-  const [store] = useState(() => configureStore({ reducer: { preview },
+  const [store] = useState(() => configureStore({ reducer: { preview, workspace: () => ({ activeWorkspaceId: "ws-1" }), backends: () => ({ activeBackendId: null }) },
     preloadedState: { preview: { byOwner: { [owner]: group } } } }));
   return <Provider store={store}><ShellContent owner={owner} /></Provider>;
 }
 
-function ShellContent({ owner }: { owner: string }) {
+const claude: Space = { id: "claude-space", accountId: "account", providerId: "claude_code", mode: "developer",
+  name: "Claude", slug: "claude", description: null, systemPrompt: null, model: null, icon: null, themeConfig: null,
+  sortOrder: 0, isArchived: false, createdAt: 0, updatedAt: 0 };
+
+function ShellContent({ owner, spaces }: { owner: string; spaces?: readonly Space[] }) {
   const dispatch = useAppDispatch();
   const group = useAppSelector(state => state.preview.byOwner[owner] ?? EMPTY_PREVIEW_GROUP);
   const controller = useSplitLayout(true, {
@@ -61,8 +77,12 @@ function ShellContent({ owner }: { owner: string }) {
     reveal: vi.fn(), toggleExpanded: vi.fn(),
     hide: () => { dispatch(setPreviewOpen({ ownerKey: owner, open: false })); },
     select: id => { select(id); dispatch(selectPreviewTab({ ownerKey: owner, id })); },
-  });
+  }, undefined, spaces);
   return <>
+    <button onClick={() => controller.open?.({ kind: "chat", title: "New chat", id: crypto.randomUUID(),
+      workspaceId: "ws-1", spaceId: "codex-space" })}>Add chat</button>
+    <button onClick={() => controller.open?.({ kind: "chat", title: "Prior chat", id: "prior", runId: "prior",
+      workspaceId: "ws-1", spaceId: "codex-space" })}>Open prior chat</button>
     <button onClick={() => controller.open?.({ kind: "page", title: "Notes", id: "notes" })}>Page</button>
     <button onClick={() => controller.open?.({ kind: "playbook", title: "Review", id: "review" })}>Book</button>
     <SplitWorkspace left="0px" right="0px" sidebarCollapsed={false} mainTitle="Project" mainPaneIcon={<Codex />} controller={controller}
@@ -78,6 +98,115 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1100, 600));
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+it("keeps the primary chat and two fresh drafts in separate visible workspace panes", () => {
+  render(<MemoryRouter initialEntries={["/code/ws-1"]}><Shell /></MemoryRouter>);
+  const primary = screen.getByRole("textbox", { name: "Draft" });
+  fireEvent.change(primary, { target: { value: "Main draft" } });
+  const add = screen.getByRole("button", { name: "Add chat" });
+  fireEvent.click(add);
+  fireEvent.change(screen.getByRole("textbox", { name: "New chat" }), { target: { value: "Second draft" } });
+  fireEvent.click(add);
+  const chats = screen.getAllByRole("textbox", { name: "New chat" });
+  expect(chats).toHaveLength(2);
+  expect(chats.map(chat => (chat as HTMLInputElement).value)).toEqual(expect.arrayContaining(["Second draft", ""]));
+  expect(screen.getByRole("textbox", { name: "Draft" })).toBe(primary);
+  expect(primary).toHaveProperty("value", "Main draft");
+});
+
+it("keeps the companion chat inputs mounted when the primary draft becomes a run", () => {
+  const fromKey = composerOwnerKey({ backendId: null, mode: "developer", workspaceId: "ws-1",
+    spaceId: claude.id, providerId: claude.providerId }, null);
+  const toKey = runOwnerKey(null, "first-run");
+  const viewKey = workspaceViewKey({ backendId: null, mode: "developer", workspaceId: "ws-1" });
+  const store = configureStore({ reducer: { preview, workspace: workspaceReducer, appSettings,
+    backends: () => ({ activeBackendId: null }) } });
+  store.dispatch(activateWorkspaceView({ key: viewKey, workspaceId: "ws-1", providerId: claude.providerId }));
+  store.dispatch(setComposerContextKey(fromKey));
+  function ActiveShell() {
+    const key = useAppSelector(state => state.workspace.composerContextKey);
+    return <ShellContent owner={key} />;
+  }
+  render(<Provider store={store}><MemoryRouter initialEntries={["/code/ws-1"]}><ActiveShell /></MemoryRouter></Provider>);
+  const add = screen.getByRole("button", { name: "Add chat" });
+  fireEvent.click(add);
+  fireEvent.click(add);
+  const chats = screen.getAllByRole("textbox", { name: "New chat" });
+  expect(chats).toHaveLength(2);
+  fireEvent.change(chats[0], { target: { value: "Still drafting" } });
+  act(() => {
+    store.dispatch(transferRightPaneContext({ fromKey, toKey, workspaceViewKey: viewKey }));
+    store.dispatch(setActiveTab("first-run"));
+  });
+  const remaining = screen.getAllByRole("textbox", { name: "New chat" });
+  expect(remaining).toHaveLength(2);
+  expect(remaining[0]).toBe(chats[0]);
+  expect(remaining[1]).toBe(chats[1]);
+  expect(remaining[0]).toHaveProperty("value", "Still drafting");
+});
+
+it("restores the existing pane when the same conversation was started from a split draft", () => {
+  const group: PreviewGroup = { ...EMPTY_PREVIEW_GROUP, split: { owner: "account", id: "split", layout: {
+    panes: [{ kind: "main", key: "main" }, { kind: "chat", key: "chat:draft", id: "draft",
+      title: "Prior chat", runId: "prior", workspaceId: "ws-1", spaceId: "codex-space" }],
+    recent: ["main"],
+  } } };
+  render(<MemoryRouter initialEntries={["/code/ws-1"]}><Shell group={group} /></MemoryRouter>);
+  expect(screen.getByRole("button", { name: "Restore Prior chat" })).toBeTruthy();
+  const open = screen.getByRole("button", { name: "Open prior chat" });
+  fireEvent.click(open);
+  const chat = screen.getByRole("textbox", { name: "Prior chat" });
+  expect(chat.closest("[data-split-pane]")?.getAttribute("data-split-pane")).toBe("chat:draft");
+  expect(screen.queryByRole("button", { name: "Restore Prior chat" })).toBeNull();
+  fireEvent.click(open);
+  expect(screen.getAllByRole("textbox", { name: "Prior chat" })).toEqual([chat]);
+});
+
+it.each([
+  ["primary", "ws-1", "ws-1"],
+  ["companion", "ws-1", "ws-1"],
+  ["primary", "ws-2", "ws-3"],
+])("closes the %s chat and promotes conversations from %s and %s", (firstClose, secondWorkspace, thirdWorkspace) => {
+  const primary = runOwnerKey(null, "primary");
+  const second = runOwnerKey(null, "second");
+  const owner = composerOwnerKey({ backendId: null, mode: "developer", workspaceId: thirdWorkspace,
+    spaceId: claude.id, providerId: claude.providerId, draftId: "third" }, null);
+  const viewKey = workspaceViewKey({ backendId: null, mode: "developer", workspaceId: "ws-1" });
+  const store = configureStore({ reducer: { preview, workspace: workspaceReducer, appSettings,
+    backends: () => ({ activeBackendId: null }) }, preloadedState: { preview: { byOwner: {
+      [primary]: { ...EMPTY_PREVIEW_GROUP, split: { id: "group", owner: "account", layout: {
+        panes: [{ kind: "main", key: "main" },
+          { kind: "chat", key: "chat:second", id: "second", title: "Second", runId: "second", workspaceId: secondWorkspace, spaceId: claude.id },
+          { kind: "chat", key: "chat:third", id: "third", title: "Third", workspaceId: thirdWorkspace, spaceId: claude.id }],
+        recent: ["main", "chat:third", "chat:second"],
+      } } } satisfies PreviewGroup,
+    } } } });
+  store.dispatch(activateWorkspaceView({ key: viewKey, workspaceId: "ws-1", providerId: "codex" }));
+  store.dispatch(setActiveTab("primary"));
+  store.dispatch(setComposerContextKey(primary));
+  store.dispatch(setDraftText({ key: owner, text: "The third draft" }));
+  function ActiveShell() {
+    const key = useAppSelector(state => state.workspace.composerContextKey);
+    return <ShellContent owner={key} spaces={[claude]} />;
+  }
+  render(<Provider store={store}><MemoryRouter initialEntries={["/code/ws-1"]}><ActiveShell /></MemoryRouter></Provider>);
+  expect(screen.getByRole("button", { name: "Close Second" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Close Third" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: firstClose === "primary" ? "Close Project" : "Close Second" }));
+  const middleOwner = firstClose === "primary" ? second : primary;
+  expect(store.getState().workspace.activeTab).toBe(firstClose === "primary" ? "second" : "primary");
+  expect(store.getState().workspace.activeWorkspaceId).toBe(firstClose === "primary" ? secondWorkspace : "ws-1");
+  expect(store.getState().preview.byOwner[middleOwner].split?.layout.panes.map(item => item.key)).toEqual(["main", "chat:third"]);
+  fireEvent.click(screen.getByRole("button", { name: "Close Project" }));
+  const result = store.getState();
+  expect(result.workspace).toMatchObject({ activeTab: "new-run", composerContextKey: owner,
+    activeWorkspaceId: thirdWorkspace,
+    primaryChatDraftByView: { [workspaceViewKey({ backendId: null, mode: "developer", workspaceId: thirdWorkspace })]: { id: "third", spaceId: claude.id } },
+    draftTextByKey: { [owner]: "The third draft" } });
+  expect(result.preview.byOwner[owner].split).toBeUndefined();
+  expect(result.preview.byOwner[primary].split).toBeUndefined();
+  expect(screen.queryByRole("button", { name: "Close Project" })).toBeNull();
+});
 
 it("preserves the same route and editor through split, reorder, minimize and restore", () => {
   render(<MemoryRouter><Shell /></MemoryRouter>);

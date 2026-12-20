@@ -231,6 +231,7 @@ export const workspacePersistConfig = {
     "lastWorkspaceByBackend",
     "workspaceViewKey",
     "workspaceViews",
+    "primaryChatDraftByView",
     "reviewFileStatesByWorkspace",
     "selectedFile",
     "editorMinimized",

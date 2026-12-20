@@ -6,10 +6,20 @@ export interface FileEditorPane {
 
 export type WorkspacePane = FileEditorPane | { kind: "review"; id: string; title: string };
 
+export interface WorkspaceChatPane {
+  kind: "chat";
+  id: string;
+  title: string;
+  workspaceId: string;
+  spaceId: string;
+  runId?: string;
+}
+
 export type Companion = { id: string; title: string } & (
   | { kind: "mate"; runId?: string }
   | { kind: "playbook" }
   | { kind: "page" }
+  | WorkspaceChatPane
   | WorkspacePane
 );
 export interface TerminalPane {
@@ -95,7 +105,7 @@ export function focusPane(layout: Layout, key: string): Layout {
   return { ...layout, recent: [...layout.recent.filter(id => id !== key), key] };
 }
 
-export type EditorKind = Exclude<Companion["kind"], WorkspacePane["kind"]>;
+export type EditorKind = Exclude<Companion["kind"], WorkspacePane["kind"] | "chat">;
 
 // Prefer a visible editor of the same kind, then a minimized one before the library.
 export function nextEditorKey(layout: Layout, kind: EditorKind) {
@@ -128,7 +138,9 @@ export function openPane(layout: Layout, pane: Exclude<Pane, { kind: "main" }>):
     let suffix = 1;
     while (layout.panes.some(item => item.key === key)) key = base + ":" + suffix++;
   }
-  if (layout.panes.some(entry => entry.key === key)) return focusPane(layout, key);
+  const existing = layout.panes.find(entry => entry.key === key ||
+    (pane.kind === "chat" && pane.runId && entry.kind === "chat" && entry.runId === pane.runId));
+  if (existing) return focusPane(layout, existing.key);
   return { ...layout, panes: [...layout.panes, { ...pane, key }], recent: [...layout.recent, key] };
 }
 

@@ -10,6 +10,9 @@ export const PaneChromeContext = createContext<{
   minimize: ReactNode;
   position: number;
   closeMate?: () => void;
+  closeChat?: ReactNode;
+  canCloseChat?: boolean;
+  multipleWorkspaceChats?: boolean;
   /** A remaining editor must save before it takes over the primary route. */
   prepareNextEditor?: () => Promise<string | null | false>;
 } | null>(null);

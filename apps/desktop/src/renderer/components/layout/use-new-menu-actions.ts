@@ -1,10 +1,15 @@
 import { useContext } from "react";
+import { useStore } from "react-redux";
 import { TerminalActionsContext } from "./split/terminal-actions";
+import type { WorkspaceChatPane } from "./split/layout";
 import { OpenSplitContext } from "./split/context";
 import { matchPath, useLocation, useNavigate } from "react-router-dom";
 import type { AssistantAvatar } from "@mains/contracts/assistants";
 import type { BrowserHistoryEntryViewModel } from "@/features/workspace/components/browser-history-panel";
-import { RECENT_LIMIT } from "@/lib/redux/slices/recentItemsSlice";
+import { RECENT_LIMIT, RECENT_WORKSPACE_LIMIT } from "@/lib/redux/slices/recentItemsSlice";
+import { isProviderId } from "@mains/contracts/provider-ids";
+import { runIdFromOwnerKey } from "../../../shared/ui-state-keys";
+import { chatLabel } from "./sidebar/chat-item";
 import type { NewMenuItem } from "../../../shared/new-menu";
 import { assistantChatHref, assistantHref } from "@/features/assistants/lib/assistant-navigation";
 import { assistantsReadyForWork } from "@/features/assistants/lib/assistant-ui";
@@ -18,6 +23,9 @@ import { useGetAccountQuery } from "@/lib/redux/api/accountApi";
 import { assistantsApi } from "@/lib/redux/api/assistantsApi";
 import { atlasApi, useCreateAtlasPageMutation } from "@/lib/redux/api/atlasApi";
 import { playbooksApi, useCreatePlaybookMutation, usePlaybookSupportQuery } from "@/lib/redux/api/playbooksApi";
+import { runsApi } from "@/lib/redux/api/runsApi";
+import { workspaceApi, type Workspace } from "@/lib/redux/api/workspaceApi";
+import type { RootState } from "@/lib/redux";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 
 export interface NewMenuAction {
@@ -30,6 +38,7 @@ export interface NewMenuAction {
 export interface NewMenuCatalog {
   actions: NewMenuAction[];
   recents: number[];
+  currentWorkspace?: number;
 }
 
 async function browserVisits(): Promise<BrowserHistoryEntryViewModel[]> {
@@ -42,12 +51,13 @@ async function browserVisits(): Promise<BrowserHistoryEntryViewModel[]> {
   return [];
 }
 
-export function useNewMenuActions(browserEnabled: boolean) {
+export function useNewMenuActions(browserEnabled: boolean, newChat?: Pick<WorkspaceChatPane, "workspaceId" | "spaceId">) {
   const location = useLocation();
   const split = useContext(OpenSplitContext);
   const terminal = useContext(TerminalActionsContext);
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
+  const store = useStore<RootState>();
   const { currentData: account } = useGetAccountQuery();
   const atlas = isAtlasRoute(location.pathname);
   const playbooks = isPlaybooksRoute(location.pathname);
@@ -60,10 +70,12 @@ export function useNewMenuActions(browserEnabled: boolean) {
   const [createPage] = useCreateAtlasPageMutation();
   const [createPlaybook] = useCreatePlaybookMutation();
   const ownerKey = useAtlasOwnerKey(account?.id ?? "");
+  const backendId = useAppSelector(state => state.backends.activeBackendId ?? "local");
   const visits = useAppSelector(state => state.recentItems?.byOwner[ownerKey]);
+  const workspaceVisits = useAppSelector(state => state.recentItems?.workspacesByOwner?.[ownerKey]);
   const browser = useBrowserPanel();
   const { embeddedBrowser } = useCapabilities();
-  const scope = JSON.stringify([location.key, ownerKey, browser.tabOwnerKey, browserEnabled, terminal?.scope]);
+  const scope = JSON.stringify([location.key, ownerKey, browser.tabOwnerKey, browserEnabled, terminal?.scope, newChat?.workspaceId, newChat?.spaceId]);
 
   // Load only when invoked. The native surface receives display data and
   // returns an index into this exact snapshot, even if a query updates later.
@@ -72,13 +84,57 @@ export function useNewMenuActions(browserEnabled: boolean) {
     const accountId = account.id;
     const options = { subscribe: false };
     const canBrowse = browserEnabled && embeddedBrowser;
-    const [team, books, pages, history] = await Promise.all([
+    const [team, books, pages, history, chats, workspaces, gitStates] = await Promise.all([
       !showMates ? undefined : dispatch(assistantsApi.endpoints.assistantOverview.initiate(accountId, options)),
       showBooks && supportsPlaybooks ? dispatch(playbooksApi.endpoints.getPlaybooks.initiate(undefined, options)) : undefined,
       !showPages ? undefined : dispatch(atlasApi.endpoints.listAtlas.initiate({ accountId, kind: "page", trashed: false }, options)),
       canBrowse ? browserVisits() : [],
+      // One catalog lets workspace Chats lists open immediately in the native popover.
+      split && newChat ? dispatch(runsApi.endpoints.listRecentRuns.initiate(
+        { accountId, mode: "developer", limit: -1 },
+        { ...options, forceRefetch: true },
+      )) : undefined,
+      split && newChat ? dispatch(workspaceApi.endpoints.listWorkspaces.initiate(undefined, options)) : undefined,
+      split && newChat ? dispatch(workspaceApi.endpoints.listWorkspaceGitStates.initiate(undefined, options)) : undefined,
     ]);
     const actions: NewMenuAction[] = [];
+    let currentWorkspace: number | undefined;
+    if (split && newChat) {
+      const available = (workspace: Workspace) =>
+        workspace.accountId === accountId && !workspace.isArchived && !workspace.isReplica;
+      const isAvailable = (workspaceId: string) => workspaceApi.endpoints.listWorkspaces.select()(store.getState()).data
+        ?.some(item => item.id === workspaceId && available(item));
+      const branches = new Map(gitStates?.data?.map(state => [state.workspaceId, state.branch]));
+      const recentIds = (workspaceVisits ?? []).filter(id => id !== newChat.workspaceId).slice(0, RECENT_WORKSPACE_LIMIT);
+      const ranks = new Map([newChat.workspaceId, ...recentIds].map((id, index) => [id, index]));
+      const projects = (workspaces?.data ?? []).filter(available)
+        .sort((a, b) => (ranks.get(a.id) ?? ranks.size) - (ranks.get(b.id) ?? ranks.size) || a.name.localeCompare(b.name));
+      const indexByWorkspace = new Map<string, number>();
+      for (const workspace of projects) {
+        const spawnChat = () => {
+          if (isAvailable(workspace.id)) split({ workspaceId: workspace.id, spaceId: newChat.spaceId,
+            kind: "chat", id: crypto.randomUUID(), title: "New chat" });
+        };
+        const branch = branches.has(workspace.id) ? branches.get(workspace.id) : workspace.metadata?.lastBranch;
+        const workspaceIndex = actions.push({ item: { kind: "workspace", title: workspace.name, branch: branch ?? undefined },
+          run: spawnChat }) - 1;
+        indexByWorkspace.set(workspace.id, workspaceIndex);
+        actions.push({ item: { kind: "chat", title: "New chat", create: true, workspaceIndex }, run: spawnChat });
+      }
+      currentWorkspace = indexByWorkspace.get(newChat.workspaceId);
+      const mainChatId = runIdFromOwnerKey(browser.tabOwnerKey, backendId);
+      for (const run of chats?.data ?? []) {
+        const workspaceId = run.workspaceId;
+        const workspaceIndex = workspaceId ? indexByWorkspace.get(workspaceId) : undefined;
+        if (!workspaceId || workspaceIndex === undefined || run.id === mainChatId || run.accountId !== accountId ||
+            run.mode !== "developer" || run.isArchived || run.isReplica || run.assistantId || !isProviderId(run.providerId)) continue;
+        const title = chatLabel(run);
+        actions.push({ item: { kind: "chat", title, workspaceIndex }, run: () => {
+          if (isAvailable(workspaceId)) split({ kind: "chat", id: run.id, runId: run.id, title, workspaceId,
+            spaceId: run.spaceId ?? newChat.spaceId });
+        } });
+      }
+    }
     function openBook(book: {id: string; title: string}) {
       if (split && !matchPath(PLAYBOOKS_PATH, location.pathname)) split({ kind: "playbook", id: book.id, title: book.title || "Untitled playbook" });
       else navigate(playbookHref(book.id));
@@ -155,7 +211,7 @@ export function useNewMenuActions(browserEnabled: boolean) {
       recent.push({ index, openedAt: Date.parse(visitedAt) });
     }
     const recents = recent.sort((a, b) => b.openedAt - a.openedAt).slice(0, RECENT_LIMIT).map(item => item.index);
-    return { actions, recents };
+    return { actions, recents, currentWorkspace };
   }
   return { scope, load, ready: !!account && (!playbooks || !checkingSupport) };
 }

@@ -33,15 +33,59 @@ static NSTextField *Label(NSString *text, CGFloat size, NSFontWeight weight, NSC
     return label;
 }
 
+@interface MainsNewWorkspaceCell : NSTableCellView
+@property(nonatomic) NSButton *chatsButton;
+@property(nonatomic) BOOL keyboardSelected;
+@end
+
+@implementation MainsNewWorkspaceCell {
+    NSTrackingArea *_tracking;
+    BOOL _hovered;
+}
+
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (_tracking) [self removeTrackingArea:_tracking];
+    _tracking = [[NSTrackingArea alloc] initWithRect:NSZeroRect
+        options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp | NSTrackingInVisibleRect
+        owner:self userInfo:nil];
+    [self addTrackingArea:_tracking];
+    NSWindow *window = self.window;
+    _hovered = window && NSPointInRect([self convertPoint:window.mouseLocationOutsideOfEventStream fromView:nil], self.visibleRect);
+    [self updateChatsVisibility];
+}
+
+- (void)setKeyboardSelected:(BOOL)selected {
+    _keyboardSelected = selected;
+    [self updateChatsVisibility];
+}
+
+- (void)mouseEntered:(NSEvent *)event {
+    _hovered = YES;
+    [self updateChatsVisibility];
+}
+
+- (void)mouseExited:(NSEvent *)event {
+    _hovered = NO;
+    [self updateChatsVisibility];
+}
+
+- (void)updateChatsVisibility { _chatsButton.hidden = !_hovered && !_keyboardSelected; }
+
+@end
+
 @interface MainsNewMenu : NSViewController <NSPopoverDelegate, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate>
 @property(nonatomic) NSPopover *popover;
 @property(nonatomic) NSArray<NSDictionary *> *items;
 @property(nonatomic) NSArray<NSNumber *> *indices;
 @property(nonatomic) NSArray<NSNumber *> *recents;
+@property(nonatomic) NSNumber *currentWorkspace;
+@property(nonatomic) NSNumber *chatWorkspace;
 @property(nonatomic) NSDictionary<NSString *, NSString *> *icons;
 @property(nonatomic) NSTextField *empty;
 @property(nonatomic) NSTextField *search;
 @property(nonatomic) NSTableView *table;
+@property(nonatomic, weak) MainsNewWorkspaceCell *selectedWorkspaceCell;
 @property(nonatomic) NSTextField *heading;
 @property(nonatomic) NSButton *back;
 @property(nonatomic) NSView *list;
@@ -59,9 +103,23 @@ static MainsNewMenu *currentMenu;
 - (void)loadView {
     NSSet *available = [NSSet setWithArray:[_items valueForKey:@"kind"]];
     BOOL hasTerminal = [available containsObject:@"terminal"];
-    CGFloat shortcutStride = hasTerminal ? 88 : 96;
-    CGFloat width = 24 + (hasTerminal ? 5 : 4) * shortcutStride;
-    CGFloat height = 340;
+    BOOL hasChat = [available containsObject:@"workspace"];
+    NSArray *titles = @[@"Mates", @"Playbook", @"Atlas page", @"Browser", @"Terminal", @"New chat"];
+    NSArray *symbols = @[@"person.2", @"play.rectangle", @"globe", @"safari", @"terminal", @"bubble.left"];
+    NSArray *kinds = @[@"mate", @"playbook", @"page", @"browser", @"terminal", @"chat"];
+    BOOL hasMates = [available containsObject:@"mate"];
+    NSArray *visible = hasTerminal ? [kinds subarrayWithRange:NSMakeRange(0, 5)] :
+        hasMates && [available containsObject:@"page"] ? [kinds subarrayWithRange:NSMakeRange(0, 4)] :
+        hasMates ? @[@"mate", @"browser"] :
+        ([available containsObject:@"page"] ? @[@"page", @"browser"] : @[@"playbook", @"browser"]);
+    if (hasChat) visible = [@[@"chat"] arrayByAddingObjectsFromArray:visible];
+
+    const NSUInteger columns = 4;
+    const CGFloat shortcutStride = 96;
+    const CGFloat rowStride = 72;
+    NSUInteger additionalRows = (visible.count - 1) / columns;
+    CGFloat width = 24 + columns * shortcutStride;
+    CGFloat height = 340 + additionalRows * rowStride;
     NSView *body = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
     self.view = body;
     NSView *input = [[NSView alloc] initWithFrame:NSMakeRect(10, height - 46, width - 20, 36)];
@@ -92,19 +150,13 @@ static MainsNewMenu *currentMenu;
         [body addSubview:input];
     }
 
-    NSArray *titles = @[@"Mates", @"Playbook", @"Atlas page", @"Browser", @"Terminal"];
-    NSArray *symbols = @[@"person.2", @"play.rectangle", @"globe", @"safari", @"terminal"];
-    NSArray *kinds = @[@"mate", @"playbook", @"page", @"browser", @"terminal"];
     NSMutableArray *shortcuts = [NSMutableArray array];
-    BOOL hasMates = [available containsObject:@"mate"];
-    NSArray *visible = hasTerminal ? kinds :
-        hasMates && [available containsObject:@"page"] ? [kinds subarrayWithRange:NSMakeRange(0, 4)] :
-        hasMates ? @[@"mate", @"browser"] :
-        ([available containsObject:@"page"] ? @[@"page", @"browser"] : @[@"playbook", @"browser"]);
-    CGFloat start = (width - visible.count * shortcutStride) / 2 + 2;
+    CGFloat start = (width - MIN(visible.count, columns) * shortcutStride) / 2 + 2;
     for (NSString *kind in visible) {
         NSUInteger i = [kinds indexOfObject:kind];
-        NSRect frame = NSMakeRect(start + shortcutStride * shortcuts.count, height - 123, shortcutStride - 4, 68);
+        NSUInteger column = shortcuts.count % columns;
+        NSUInteger row = shortcuts.count / columns;
+        NSRect frame = NSMakeRect(start + shortcutStride * column, height - 123 - rowStride * row, shortcutStride - 4, 68);
         MainsNewShortcut *button = [[MainsNewShortcut alloc] initWithFrame:frame];
         button.title = titles[i];
         button.target = self;
@@ -124,7 +176,8 @@ static MainsNewMenu *currentMenu;
     }
     _shortcuts = shortcuts;
 
-    NSBox *rule = [[NSBox alloc] initWithFrame:NSMakeRect(0, height - 133, width, 1)];
+    CGFloat resultsTop = height - 133 - additionalRows * rowStride;
+    NSBox *rule = [[NSBox alloc] initWithFrame:NSMakeRect(0, resultsTop, width, 1)];
     rule.boxType = NSBoxSeparator;
     [body addSubview:rule];
     NSView *viewport = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width, NSMinY(rule.frame))];
@@ -139,7 +192,7 @@ static MainsNewMenu *currentMenu;
     _back.bordered = NO;
     _back.bezelStyle = NSBezelStyleRegularSquare;
     // The SF chevron has an extra point of trailing space in a borderless button.
-    _back.frame = NSMakeRect(ListInset + NSMinX(RowIconFrame) + 1, height - 166, NSWidth(RowIconFrame), 26);
+    _back.frame = NSMakeRect(ListInset + NSMinX(RowIconFrame) + 1, resultsTop - 33, NSWidth(RowIconFrame), 26);
     [_list addSubview:_back];
     _heading = Label(@"", 13, NSFontWeightSemibold, NSColor.secondaryLabelColor);
     [_list addSubview:_heading];
@@ -179,6 +232,8 @@ static MainsNewMenu *currentMenu;
 - (void)filter {
     NSString *query = [_search.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     BOOL recent = !_category && !query.length;
+    BOOL workspaces = [_category isEqual:@"workspace"];
+    BOOL chats = [_category isEqual:@"chat"];
     if (recent) {
         _indices = _recents;
     } else {
@@ -186,15 +241,23 @@ static MainsNewMenu *currentMenu;
         for (NSUInteger i = 0; i < _items.count; i++) {
             NSDictionary *item = _items[i];
             if (_category && ![item[@"kind"] isEqual:_category]) continue;
-            if (query.length && ![item[@"title"] localizedStandardContainsString:query]) continue;
+            if (!_category && [item[@"kind"] isEqual:@"workspace"]) continue;
+            if ([item[@"kind"] isEqual:@"chat"] &&
+                (chats ? ![item[@"workspaceIndex"] isEqual:_chatWorkspace]
+                       : [item[@"create"] boolValue] || ![item[@"workspaceIndex"] isEqual:_currentWorkspace])) continue;
+            if (query.length && ![item[@"title"] localizedStandardContainsString:query] &&
+                ![item[@"branch"] localizedStandardContainsString:query]) continue;
             [indices addObject:@(i)];
         }
         _indices = indices;
     }
-    _empty.hidden = !recent || _indices.count;
+    _empty.hidden = _indices.count || !(recent || workspaces || chats);
+    _empty.stringValue = workspaces ? @"No matching workspaces" : chats ? @"No matching chats" : @"No recent items";
     _back.hidden = !_category;
     NSDictionary *headings = @{@"mate": @"Mates", @"page": @"Atlas pages", @"playbook": @"Playbooks"};
-    _heading.stringValue = recent ? @"Recents" : !_indices.count ? @"No matches"
+    if (workspaces) _heading.stringValue = @"New chat in";
+    else if (chats) _heading.stringValue = [@"Chats in " stringByAppendingString:_items[_chatWorkspace.unsignedIntegerValue][@"title"]];
+    else _heading.stringValue = recent ? @"Recents" : !_indices.count ? @"No matches"
         : query.length ? @"Search results" : headings[_category];
     CGFloat x = _category ? ListInset + RowTitleX : 20;
     CGFloat height = _heading.intrinsicContentSize.height;
@@ -207,12 +270,16 @@ static MainsNewMenu *currentMenu;
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)table { return _indices.count; }
 
 - (NSView *)tableView:(NSTableView *)table viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
-    NSDictionary *item = _items[_indices[row].integerValue];
+    NSInteger index = _indices[row].integerValue;
+    NSDictionary *item = _items[index];
     NSString *kind = item[@"kind"];
-    NSDictionary *symbols = @{@"mate": @"person.2", @"playbook": @"play.rectangle", @"page": @"globe", @"browser": @"safari", @"terminal": @"terminal"};
-    NSDictionary *labels = @{@"mate": @"Mate", @"playbook": @"Playbook", @"page": @"Atlas page", @"browser": @"Browser", @"terminal": @"Terminal"};
+    NSDictionary *symbols = @{@"mate": @"person.2", @"playbook": @"play.rectangle", @"page": @"globe", @"browser": @"safari", @"terminal": @"terminal", @"chat": @"bubble.left", @"workspace": @"folder"};
+    NSDictionary *labels = @{@"mate": @"Mate", @"playbook": @"Playbook", @"page": @"Atlas page", @"browser": @"Browser", @"terminal": @"Terminal", @"chat": @"Chat"};
     BOOL create = [item[@"create"] boolValue];
-    NSTableCellView *cell = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, column.width, RowHeight)];
+    BOOL workspace = [kind isEqual:@"workspace"];
+    NSRect frame = NSMakeRect(0, 0, column.width, table.rowHeight);
+    NSTableCellView *cell = workspace ? [[MainsNewWorkspaceCell alloc] initWithFrame:frame]
+        : [[NSTableCellView alloc] initWithFrame:frame];
     NSImage *customIcon = [kind isEqual:@"page"] ? MenuImage(item[@"icon"], 19, NO) : MenuImage(item[@"avatar"], 26, NO);
     NSImage *image = create ? Symbol(@"plus", 16) : customIcon ?: MenuImage(_icons[kind], 19, YES) ?: Symbol(symbols[kind], 16);
     NSImageView *icon = [NSImageView imageViewWithImage:image];
@@ -222,10 +289,30 @@ static MainsNewMenu *currentMenu;
     cell.imageView = icon;
     NSTextField *title = Label(item[@"title"], 14, NSFontWeightMedium, NSColor.labelColor);
     BOOL showKind = !create && !_category;
-    title.frame = NSMakeRect(RowTitleX, 10, column.width - RowTitleX - (showKind ? 92 : 12), 20);
+    NSString *branch = item[@"branch"];
+    CGFloat reserved = workspace ? 66 : showKind ? 92 : 12;
+    CGFloat titleY = branch.length ? 18 : 10;
+    title.frame = NSMakeRect(RowTitleX, titleY, column.width - RowTitleX - reserved, 20);
     [cell addSubview:title];
     cell.textField = title;
-    if (showKind) {
+    if (workspace) {
+        if (branch.length) {
+            NSTextField *detail = Label(branch, 11, NSFontWeightRegular, NSColor.secondaryLabelColor);
+            detail.frame = NSMakeRect(RowTitleX, 4, column.width - RowTitleX - reserved, 14);
+            cell.toolTip = branch;
+            [cell addSubview:detail];
+        }
+        NSButton *chats = [NSButton buttonWithTitle:@"Chats" target:self action:@selector(showWorkspaceChats:)];
+        chats.tag = index;
+        chats.accessibilityLabel = [@"Chats in " stringByAppendingString:item[@"title"]];
+        chats.bezelStyle = NSBezelStyleRoundRect;
+        chats.frame = NSMakeRect(column.width - 62, (table.rowHeight - 24) / 2, 54, 24);
+        MainsNewWorkspaceCell *workspaceCell = (MainsNewWorkspaceCell *)cell;
+        workspaceCell.chatsButton = chats;
+        workspaceCell.keyboardSelected = row == table.selectedRow;
+        if (workspaceCell.keyboardSelected) _selectedWorkspaceCell = workspaceCell;
+        [cell addSubview:chats];
+    } else if (showKind) {
         NSTextField *detail = Label(labels[kind], 12, NSFontWeightRegular, NSColor.secondaryLabelColor);
         detail.alignment = NSTextAlignmentRight;
         detail.frame = NSMakeRect(column.width - 91, 10, 80, 19);
@@ -234,8 +321,17 @@ static MainsNewMenu *currentMenu;
     return cell;
 }
 
+- (void)tableViewSelectionDidChange:(NSNotification *)notification {
+    _selectedWorkspaceCell.keyboardSelected = NO;
+    _selectedWorkspaceCell = nil;
+    if ([_category isEqual:@"workspace"] && _table.selectedRow >= 0) {
+        _selectedWorkspaceCell = [_table viewAtColumn:0 row:_table.selectedRow makeIfNecessary:NO];
+        _selectedWorkspaceCell.keyboardSelected = YES;
+    }
+}
+
 - (void)chooseKind:(NSButton *)sender {
-    NSString *kind = sender.identifier;
+    NSString *kind = [sender.identifier isEqual:@"chat"] ? @"workspace" : sender.identifier;
     if ([kind isEqual:_category]) { [self reset:nil]; return; }
     if ([kind isEqual:@"browser"] || [kind isEqual:@"terminal"]) {
         _choice = [_items indexOfObjectPassingTest:^BOOL(NSDictionary *item, NSUInteger index, BOOL *stop) {
@@ -247,6 +343,13 @@ static MainsNewMenu *currentMenu;
     [self showCategory:kind];
 }
 
+- (void)showWorkspaceChats:(NSButton *)sender { [self openWorkspaceChats:sender.tag]; }
+
+- (void)openWorkspaceChats:(NSInteger)index {
+    _chatWorkspace = @(index);
+    [self showCategory:@"chat"];
+}
+
 - (void)showCategory:(NSString *)kind {
     // Freeze only the outgoing rows. The live table can receive a new search,
     // another category click or a keyboard selection immediately.
@@ -256,10 +359,15 @@ static MainsNewMenu *currentMenu;
     if (previous) [_list cacheDisplayInRect:_list.bounds toBitmapImageRep:previous];
 
     _category = kind;
-    for (MainsNewShortcut *button in _shortcuts) [button setChosen:[button.identifier isEqual:kind]];
-    NSDictionary *prompts = @{@"mate": @"Search mates", @"playbook": @"Search playbooks", @"page": @"Search Atlas pages"};
+    for (MainsNewShortcut *button in _shortcuts) {
+        BOOL chosen = [button.identifier isEqual:kind] || ([kind isEqual:@"workspace"] && [button.identifier isEqual:@"chat"]);
+        [button setChosen:chosen];
+    }
+    NSDictionary *prompts = @{@"chat": @"Search chats", @"mate": @"Search mates", @"playbook": @"Search playbooks", @"page": @"Search Atlas pages", @"workspace": @"Search workspaces"};
+    NSArray *shortcuts = [_shortcuts valueForKey:@"identifier"];
     _search.placeholderString = kind ? prompts[kind] :
-        (_shortcuts.count == 5 ? @"Search mates, playbooks, pages, sites and terminals" :
+        ([shortcuts containsObject:@"chat"] ? @"Search chats and other items" :
+         [shortcuts containsObject:@"terminal"] ? @"Search mates, playbooks, pages, sites and terminals" :
          _shortcuts.count > 2 ? @"Search mates, playbooks, pages and sites" :
          [_shortcuts.firstObject.identifier isEqual:@"mate"] ? @"Search mates and sites" :
          [_shortcuts.firstObject.identifier isEqual:@"page"] ? @"Search Atlas pages and sites" : @"Search playbooks and sites");
@@ -302,7 +410,7 @@ static MainsNewMenu *currentMenu;
 }
 
 - (void)reset:(id)sender {
-    [self showCategory:nil];
+    [self showCategory:[_category isEqual:@"chat"] ? @"workspace" : nil];
 }
 
 - (void)controlTextDidChange:(NSNotification *)notification { [self filter]; }
@@ -315,6 +423,8 @@ static MainsNewMenu *currentMenu;
     } else if (command == @selector(insertNewline:)) {
         if (row == -1 && _indices.count) [_table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
         [self chooseRow:nil];
+    } else if (command == @selector(moveRight:) && [_category isEqual:@"workspace"] && row >= 0 && row < (NSInteger)_indices.count) {
+        [self openWorkspaceChats:_indices[row].integerValue];
     } else if (command == @selector(moveDown:) || command == @selector(moveUp:)) {
         if (!_indices.count) return YES;
         row = MAX(0, MIN((NSInteger)_indices.count - 1, row + (command == @selector(moveDown:) ? 1 : -1)));
@@ -374,6 +484,7 @@ static napi_value Show(napi_env env, napi_callback_info info) {
     MainsNewMenu *menu = [MainsNewMenu new];
     menu.items = request[@"items"];
     menu.recents = request[@"recents"];
+    menu.currentWorkspace = request[@"currentWorkspace"];
     menu.icons = request[@"icons"];
     menu.choice = -1;
     napi_create_string_utf8(env, "Mains New menu", NAPI_AUTO_LENGTH, &name);

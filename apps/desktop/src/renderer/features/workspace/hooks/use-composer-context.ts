@@ -65,8 +65,9 @@ function syncBrowserChatContext() {
 const emptyItems: ContextItem[] = [];
 
 /** The normal composer mutations, without subscribing to attached context. */
-export function useComposerContextActions() {
-  const owner = useContext(ComposerOwnerContext);
+export function useComposerContextActions(ownerKey?: string) {
+  const inheritedOwner = useContext(ComposerOwnerContext);
+  const owner = ownerKey ?? inheritedOwner;
   const dispatch = useAppDispatch();
 
   const add = useCallback(
@@ -139,12 +140,13 @@ export function useComposerReviewComments(workspaceId: string, filePath?: string
 }
 
 /** The full context read path, grouped views, mutations and route-scoped reset. */
-export function useComposerContext() {
+export function useComposerContext(ownerKey?: string) {
   const dispatch = useAppDispatch();
-  const owner = useContext(ComposerOwnerContext);
+  const inheritedOwner = useContext(ComposerOwnerContext);
+  const owner = ownerKey ?? inheritedOwner;
   const items = useAppSelector(({ workspace }) => owner ? workspace.contextItemsByKey[owner] ?? emptyItems : workspace.contextItems);
   const grouped = useMemo(() => groupContextItems(items), [items]);
-  const actions = useComposerContextActions();
+  const actions = useComposerContextActions(owner);
   const itemsRef = useRef(items);
 
   useEffect(() => {

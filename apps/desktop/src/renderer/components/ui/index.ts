@@ -117,7 +117,7 @@ export { useDialogFocus } from "./dialog-focus";
 
 // Dropdown Menu
 export { ActionDropdown, type DropdownAction } from "./action-dropdown";
-export { DropdownMenu, DropdownMenuSub, DropdownMenuItem } from "./dropdown-menu";
+export { DropdownMenu, DropdownMenuSub, DropdownMenuItem, moveMenuFocus } from "./dropdown-menu";
 export type {
   DropdownMenuItemProps,
   DropdownMenuProps,

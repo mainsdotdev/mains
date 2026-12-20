@@ -23,6 +23,7 @@ interface SessionPanelProps {
   runId: string | null;
   serverSessions: TerminalSession[];
   project: SessionProject | null;
+  inCompanionPane?: boolean;
 }
 
 /**
@@ -35,9 +36,16 @@ export function SessionPanel({
   runId,
   serverSessions,
   project,
+  inCompanionPane = false,
 }: SessionPanelProps) {
   const dispatch = useAppDispatch();
-  const isOpen = useAppSelector((state) => state.appSettings.sessionPanelOpen);
+  const mainOpen = useAppSelector((state) => !inCompanionPane && state.appSettings.sessionPanelOpen);
+  const [paneOpen, setPaneOpen] = useState(false);
+  const isOpen = inCompanionPane ? paneOpen : mainOpen;
+  const setOpen = useCallback((open: boolean) => {
+    if (inCompanionPane) setPaneOpen(open);
+    else dispatch(setSessionPanelOpen(open));
+  }, [inCompanionPane, dispatch]);
   const [prEditorOpen, setPrEditorOpen] = useState(false);
   const [prTransitioning, setPrTransitioning] = useState(false);
   const isMobile = useIsMobile();
@@ -58,9 +66,9 @@ export function SessionPanel({
     () => {
       setPrEditorOpen(false);
       setPrTransitioning(false);
-      dispatch(setSessionPanelOpen(false));
+      setOpen(false);
     },
-    [dispatch],
+    [setOpen],
   );
 
   // React capture follows the panel into portaled selects, previews and
@@ -88,9 +96,9 @@ export function SessionPanel({
     (open: boolean, transitioning: boolean) => {
       setPrEditorOpen(open);
       setPrTransitioning(transitioning);
-      dispatch(setSessionPanelOpen(!open));
+      setOpen(!open);
     },
-    [dispatch],
+    [setOpen],
   );
   const onPrEditorTransitionEnd = useCallback(() => setPrTransitioning(false), []);
 
@@ -123,6 +131,7 @@ export function SessionPanel({
       >
         <SessionPanelTrigger
           open={expanded}
+          onOpenChange={setOpen}
           project={showEnvironment ? project : null}
           hasRunningServers={showServers}
           showSessionDetails={showEnvironment || showRunResources}

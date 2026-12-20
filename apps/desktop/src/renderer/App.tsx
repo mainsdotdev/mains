@@ -39,7 +39,7 @@ import { isTerminalOwnerReady, TerminalActionsContext, useTerminalActions, useTe
 import { useDocumentViewer, DocumentViewerProvider } from "./hooks/use-document-viewer";
 import { useWorkspaceVariant } from "./hooks/use-workspace-variant";
 import { useModeConfig } from "./hooks/use-mode-config";
-import { SpaceModeProvider } from "./hooks/use-active-space";
+import { SpaceModeProvider, useActiveSpace } from "./hooks/use-active-space";
 import { ReduxProvider } from "./providers/redux-provider";
 import { ErrorBoundary, Toaster } from "@/components/ui";
 import { useAppSelector, useAppDispatch } from "./lib/redux/hooks";
@@ -153,6 +153,7 @@ function AppContent() {
   const preview = usePreviewPanel();
   const docViewer = useDocumentViewer();
   const modeConfig = useModeConfig();
+  const { draftSpace, allSpaces } = useActiveSpace();
   const showBrowserToggle = assistantsRoute || atlasRoute || playbooksRoute || variant !== "default";
   const dispatch = useAppDispatch();
   const sidebarCollapsed = useAppSelector(
@@ -192,15 +193,18 @@ function AppContent() {
   const terminalOwnerReady = useAppSelector(({ workspace, backends }) =>
     isTerminalOwnerReady(workspace, backends.activeBackendId ?? "local"),
   );
-  const terminalWorkspace = splitEnabled && workspaceRoute && operationalAccess && modeConfig.showTerminal &&
-    variant !== "default" && preview.workspaceScoped && preview.canOpen && terminalOwnerReady ? workspaceAccess : undefined;
+  const splitWorkspace = splitEnabled && workspaceRoute && operationalAccess && variant !== "default" &&
+    preview.workspaceScoped && preview.canOpen && terminalOwnerReady ? workspaceAccess : undefined;
+  const terminalWorkspace = modeConfig.showTerminal ? splitWorkspace : undefined;
+  const newChat = splitWorkspace && !splitWorkspace.isArchived && draftSpace ? { workspaceId: splitWorkspace.id, spaceId: draftSpace.id } : undefined;
   const terminals = useTerminalPanes(terminalWorkspace?.id);
-  const split = useSplitLayout(splitEnabled, preview, terminals.panes);
+  const split = useSplitLayout(splitEnabled, preview, terminals.panes, allSpaces);
   const terminalActions = useTerminalActions(terminalWorkspace, terminals, split);
   useKeyboardShortcut("app.toggleTerminal", () => terminalActions?.toggle(), {
     enabled: !!terminalActions,
     allowInEditable: true,
   });
+  const primaryIsDraft = useAppSelector(state => isNewRunTab(state.workspace.activeTab));
   const atlasId = split.mainPageId;
   const atlasTitle = useAppSelector(state => atlasId
     ? state.atlas.byOwner[split.owner]?.tabs.find(tab => tab.id === atlasId)?.title : undefined);
@@ -209,7 +213,7 @@ function AppContent() {
   const { currentData: mateOverview } = useAssistantOverviewQuery(split.accountId, { skip: !split.mainMateId || !split.accountId });
   const mateTitle = mateOverview?.assistants.find(mate => mate.id === split.mainMateId)?.name;
   const mainTitle = playbooksRoute ? bookTitle ?? "Playbooks" : atlasRoute ? atlasTitle ?? "Atlas" : assistantsRoute ? mateTitle ?? "Mates"
-    : selectedRun ? chatLabel(selectedRun) : workspaceAccess?.name ?? "New chat";
+    : selectedRun ? chatLabel(selectedRun) : workspaceRoute && primaryIsDraft ? "New chat" : workspaceAccess?.name ?? "New chat";
   const chatProvider = split.mainIcon === "main" && variant !== "default"
     ? getProviderVariantById(selectedRun?.providerId ?? "") ?? getProviderVariant(variant) : undefined;
 
@@ -375,7 +379,7 @@ function AppContent() {
         )}
         {showLayoutControls && <OpenSplitContext.Provider value={split.open}>
           <WindowHeaderActions showChatActions={operationalAccess && isMobile && !atlasRoute && !playbooksRoute && !assistantsRoute}
-            browserEnabled={operationalAccess && preview.canOpen} previewOpen={preview.isOpen} />
+            browserEnabled={operationalAccess && preview.canOpen} previewOpen={preview.isOpen} newChat={newChat} />
         </OpenSplitContext.Provider>}
       </MainLayout>
     </TerminalActionsContext.Provider>

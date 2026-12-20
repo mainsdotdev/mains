@@ -7,12 +7,15 @@ import { resolveRunSpaceTarget } from "@/features/workspace/lib/background-runs"
 import type { Space } from "@/lib/redux/api/spaceApi";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { setActiveMode } from "@/lib/redux/slices/appSettingsSlice";
+import { workspaceViewKey } from "@/features/workspace/lib/ui-context";
+import { isNewRunTab } from "@/features/workspace/lib/repo-utils";
 import { getRouteType, getRouteRunId, WORKSPACE_BASE_PATH } from "@/lib/route-utils";
 
 const ActiveSpaceOverrideContext = createContext<Space | null>(null);
 const SpaceModeContext = createContext<{
   mode: ModeId;
   onWorkspace: boolean;
+  primaryDraftSpaceId?: string;
   conversation?: { providerId: string; spaceId?: string | null; mode: string } | null;
 } | null>(null);
 
@@ -26,10 +29,16 @@ export function SpaceModeProvider({ children }: { children: ReactNode }) {
   const routeMode = run?.mode ?? (matchPath(`${WORKSPACE_BASE_PATH}/:workspaceId`, pathname) ? "developer" : undefined);
   const onWorkspace = getRouteType(pathname) === "code";
   const mode = routeMode ?? preferredMode ?? DEFAULT_MODE_ID;
+  const routeWorkspaceId = matchPath(`${WORKSPACE_BASE_PATH}/:workspaceId`, pathname)?.params.workspaceId;
+  const primaryDraftSpaceId = useAppSelector(({ workspace }) => {
+    if (!onWorkspace || mode !== "developer" || runId || !workspace || !isNewRunTab(workspace.activeTab)) return undefined;
+    const view = workspaceViewKey({ backendId, mode, workspaceId: routeWorkspaceId ?? workspace.activeWorkspaceId ?? undefined });
+    return workspace.workspaceViewKey === view ? workspace.primaryChatDraftByView?.[view]?.spaceId : undefined;
+  });
   const selected = useAppSelector((state) => state.workspace?.composerRunSpace);
   const conversation = runId ? run : selected?.backendId === backendId ? selected : null;
-  const value = useMemo(() => ({ mode, onWorkspace, conversation }),
-    [mode, onWorkspace, conversation]);
+  const value = useMemo(() => ({ mode, onWorkspace, conversation, primaryDraftSpaceId }),
+    [mode, onWorkspace, conversation, primaryDraftSpaceId]);
   return createElement(SpaceModeContext.Provider, { value }, children);
 }
 
@@ -57,7 +66,7 @@ export function ActiveSpaceOverrideProvider({
 
 export function useActiveSpace() {
   const override = useContext(ActiveSpaceOverrideContext);
-  const { mode, onWorkspace, conversation } = useContext(SpaceModeContext) ?? {};
+  const { mode, onWorkspace, conversation, primaryDraftSpaceId } = useContext(SpaceModeContext) ?? {};
   // selectFromResult keeps subscribers from re-rendering on isFetching flips —
   // this hook feeds provider resolution app-wide (AppContent included), so a
   // default subscription would fan every spaces refetch out to the whole tree.
@@ -80,6 +89,8 @@ export function useActiveSpace() {
   // Mode belongs to the window. A Code-only provider cannot take over Work or Chat.
   const draftSpace = useMemo(() => {
     if (override) return override;
+    const primaryDraft = primaryDraftSpaceId && allSpaces.find((space) => space.id === primaryDraftSpaceId);
+    if (primaryDraft) return primaryDraft.mode === "developer" ? primaryDraft : { ...primaryDraft, mode: "developer" as const };
     const home = spaces.find((item) => item.id === savedSpaceId);
     if (!mode) return home;
     const compatible = (space: Space) => isProviderId(space.providerId) && providerSupportsMode(space.providerId, mode);
@@ -88,7 +99,7 @@ export function useActiveSpace() {
     const space = home && compatible(home) ? home : spaces.find(compatible) ?? allSpaces.find(compatible);
     if (!space) return spaces.find((item) => isProviderId(item.providerId)) ?? home;
     return space.mode === mode ? space : { ...space, mode };
-  }, [override, spaces, allSpaces, savedSpaceId, mode]);
+  }, [override, spaces, allSpaces, savedSpaceId, mode, primaryDraftSpaceId]);
 
   // The run's exact Space wins, even when several profiles use the same agent.
   // This projection is local to the conversation, including the shell and MCP apps.

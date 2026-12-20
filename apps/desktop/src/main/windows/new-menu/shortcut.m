@@ -46,8 +46,65 @@ static void Animate(CALayer *layer, NSString *key, NSArray *values, NSArray *tim
     [layer addAnimation:animation forKey:key];
 }
 
+// The SVG's 24pt coordinates keep the tail in place while the upper contour swells.
+static CGPoint ChatBubblePoint(CGPoint point, CGFloat width, CGFloat height, CGFloat flare) {
+    const CGPoint tail = {3.2, 21.2};
+    CGFloat upperWidth = width + flare * (tail.y - point.y) / 20;
+    return CGPointMake((tail.x + (point.x - tail.x) * upperWidth) * Scale,
+                       (tail.y + (point.y - tail.y) * height) * Scale);
+}
+
+static CGPathRef NewChatBubblePath(CGFloat width, CGFloat height, CGFloat flare) {
+    const CGPoint curves[][3] = {
+        {{17.523, 22}, {22, 17.523}, {22, 12}},
+        {{22, 6.477}, {17.523, 2}, {12, 2}},
+        {{6.477, 2}, {2, 6.477}, {2, 12}},
+        {{2, 13.6}, {2.376, 15.112}, {3.043, 16.453}},
+        {{3.221, 16.809}, {3.28, 17.216}, {3.177, 17.601}},
+        {{2.979, 18.343}, {2.780, 19.085}, {2.582, 19.827}},
+        {{2.324, 20.794}, {3.206, 21.676}, {4.173, 21.418}},
+        {{4.915, 21.220}, {5.657, 21.021}, {6.399, 20.823}},
+        {{6.784, 20.72}, {7.192, 20.778}, {7.548, 20.956}},
+        {{8.929, 21.649}, {10.441, 22}, {12, 22}},
+    };
+    CGMutablePathRef path = CGPathCreateMutable();
+    CGPoint start = ChatBubblePoint(CGPointMake(12, 22), width, height, flare);
+    CGPathMoveToPoint(path, NULL, start.x, start.y);
+    for (NSUInteger i = 0; i < sizeof(curves) / sizeof(curves[0]); i++) {
+        CGPoint a = ChatBubblePoint(curves[i][0], width, height, flare);
+        CGPoint b = ChatBubblePoint(curves[i][1], width, height, flare);
+        CGPoint end = ChatBubblePoint(curves[i][2], width, height, flare);
+        CGPathAddCurveToPoint(path, NULL, a.x, a.y, b.x, b.y, end.x, end.y);
+    }
+    CGPathCloseSubpath(path);
+    return path;
+}
+
+static void InflateChatBubble(CAShapeLayer *bubble) {
+    // Match the outline keyframes in new-menu.css. The stroke keeps its weight.
+    const CGFloat shapes[][3] = {
+        {.14, .20, .07}, {.29, .59, .18}, {.69, .88, .13}, {1.09, 1.08, .05}, {1.015, .98, -.02},
+    };
+    NSMutableArray *values = [NSMutableArray arrayWithObject:(__bridge id)bubble.path];
+    for (NSUInteger i = 0; i < sizeof(shapes) / sizeof(shapes[0]); i++) {
+        CGPathRef path = NewChatBubblePath(shapes[i][0], shapes[i][1], shapes[i][2]);
+        [values addObject:(__bridge id)path];
+        CGPathRelease(path);
+    }
+    [values addObject:(__bridge id)bubble.path];
+    CAMediaTimingFunction *linear = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+    CAMediaTimingFunction *easeOut = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    CAKeyframeAnimation *animation = [CAKeyframeAnimation animationWithKeyPath:@"path"];
+    animation.values = values;
+    animation.keyTimes = @[@0, @.12, @.33, @.55, @.77, @.90, @1];
+    animation.timingFunctions = @[easeOut, linear, linear, easeOut, easeOut, easeOut];
+    animation.duration = .56;
+    [bubble addAnimation:animation forKey:@"inflate"];
+}
+
 @implementation MainsNewShortcut {
     CALayer *_icon, *_outline, *_detail, *_lid, *_cursor;
+    CAShapeLayer *_chatBubble;
 }
 
 - (void)installIcon:(NSImage *)image fallback:(NSImage *)fallback {
@@ -55,8 +112,9 @@ static void Animate(CALayer *layer, NSString *key, NSArray *values, NSArray *tim
     self.layer.cornerRadius = 10;
     self.layer.cornerCurve = kCACornerCurveContinuous;
 
+    BOOL isChat = [self.identifier isEqual:@"chat"];
     CGImageRef bitmap = [image CGImageForProposedRect:NULL context:nil hints:nil];
-    if (!bitmap) {
+    if (!bitmap && !isChat) {
         self.image = fallback;
         [self updateTint];
         return;
@@ -78,7 +136,16 @@ static void Animate(CALayer *layer, NSString *key, NSArray *values, NSArray *tim
     } else if ([self.identifier isEqual:@"browser"]) {
         radius = 7;
     }
-    if ([self.identifier isEqual:@"terminal"]) {
+    if (isChat) {
+        _chatBubble = [CAShapeLayer layer];
+        _chatBubble.frame = _icon.bounds;
+        _chatBubble.fillColor = nil;
+        _chatBubble.lineWidth = 1.5 * Scale;
+        CGPathRef path = NewChatBubblePath(1, 1, 0);
+        _chatBubble.path = path;
+        CGPathRelease(path);
+        [_icon addSublayer:_chatBubble];
+    } else if ([self.identifier isEqual:@"terminal"]) {
         // Split the 32pt Bash icon between > and _ at pixel 27 of the 2x bitmap.
         CGRect prompt = CGRectMake(7, 7, 6.5, 10);
         CGRect cursor = CGRectMake(13.5, 7, 8, 10);
@@ -102,8 +169,8 @@ static void Animate(CALayer *layer, NSString *key, NSArray *values, NSArray *tim
         _detail.position = CGPointMake(18 * Scale, 6 * Scale);
         _detail.opacity = 0;
     }
-    [_icon addSublayer:_outline];
-    [_icon addSublayer:_detail];
+    if (_outline) [_icon addSublayer:_outline];
+    if (_detail) [_icon addSublayer:_detail];
     if ([self.identifier isEqual:@"mate"]) {
         _lid = [CALayer layer];
         _lid.frame = CGRectMake(9, center.y * Scale - 1, 14, 2);
@@ -123,6 +190,7 @@ static void Animate(CALayer *layer, NSString *key, NSArray *values, NSArray *tim
     [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
         CGColorRef tint = NSColor.labelColor.CGColor;
         _outline.backgroundColor = tint;
+        _chatBubble.strokeColor = tint;
         _detail.backgroundColor = tint;
         _lid.backgroundColor = tint;
         _cursor.backgroundColor = tint;
@@ -146,6 +214,10 @@ static void Animate(CALayer *layer, NSString *key, NSArray *values, NSArray *tim
 
 - (void)setHovered:(BOOL)hovered {
     if (!_icon || !self.enabled || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
+    if (_chatBubble) {
+        if (hovered) InflateChatBubble(_chatBubble);
+        return;
+    }
     if (_cursor) {
         if (hovered) {
             Animate(_detail, @"transform.translation.x", @[@0, @2, @0, @0], @[@0, @.45, @.85, @1], .36);

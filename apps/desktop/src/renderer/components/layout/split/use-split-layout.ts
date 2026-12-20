@@ -1,19 +1,28 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { toast } from "@/components/ui";
 import { useStore } from "react-redux";
 import { useLocation, useNavigate, matchPath } from "react-router-dom";
 import { assistantChatHref, mateChatKey } from "@/features/assistants/lib/assistant-navigation";
 import { PLAYBOOKS_PATH } from "@/features/playbooks/lib/navigation";
+import { getRouteRunId, WORKSPACE_BASE_PATH } from "@/lib/route-utils";
+import { useAppNavigation } from "@/hooks/use-app-navigation";
+import { composerOwnerKey, workspaceViewKey } from "@/features/workspace/lib/ui-context";
+import { clearWorkspaceTransientUploads } from "@/features/workspace/hooks/use-transient-uploads";
 import { useAtlasOwnerKey } from "@/features/atlas/hooks/use-atlas-tabs";
 import type { usePreviewPanel } from "@/hooks/use-preview-panel";
 import { isAssistantsRoute, isAtlasRoute, isPlaybooksRoute, isWorkspaceRoute } from "@/lib/layout";
 import type { RootState } from "@/lib/redux";
+import type { Space } from "@/lib/redux/api/spaceApi";
 import { useGetAccountQuery } from "@/lib/redux/api/accountApi";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
-import { openReviewTab, setEditorMinimized, setReviewMinimized, type WorkspaceState } from "@/lib/redux/slices/workspaceSlice";
+import { activateWorkspaceView, clearPendingRunId, forgetWorkspaceChatDraft, openReviewTab, setActiveTab, setComposerContextKey, setEditorMinimized,
+  setPrimaryChatDraft, setReviewMinimized, type WorkspaceState } from "@/lib/redux/slices/workspaceSlice";
 import { selectTerminal, terminalWorkspaceKey } from "@/lib/redux/slices/terminalSlice";
 import { recordVisit } from "@/lib/redux/slices/recentItemsSlice";
-import { moveMatePanes, saveSplitLayout, type PreviewGroup } from "@/lib/redux/slices/previewSlice";
-import { focusPane, initialLayout, layoutForPreview, layoutWithWorkspacePane, layoutWithTerminals, nextEditorKey, openPane, promoteEditor, promotePane, type Companion, type EditorKind, type FileEditorPane, type Layout, type TerminalPane } from "./layout";
+import { setSessionPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
+import { moveMatePanes, promoteWorkspaceChatPane, saveSplitLayout, type PreviewGroup } from "@/lib/redux/slices/previewSlice";
+import { isRunOwnerKey, isWorkspaceChatDraftOwnerKey, runIdFromOwnerKey } from "../../../../shared/ui-state-keys";
+import { focusPane, hidePane, initialLayout, layoutForPreview, layoutWithWorkspacePane, layoutWithTerminals, nextEditorKey, openPane, promoteEditor, promotePane, type Companion, type EditorKind, type FileEditorPane, type Layout, type TerminalPane } from "./layout";
 
 function chatLayout(group: PreviewGroup | undefined, owner: string) {
   const saved = group?.split && (!group.split.owner || group.split.owner === owner) ? group.split.layout : initialLayout;
@@ -30,7 +39,7 @@ function reviewPane(workspaceId: string) {
 
 // Observe navigation independently of the New button. Opening from the rail
 // or restoring a pane counts as a visit, but renaming or resizing it does not.
-function useVisit(ownerKey: string | undefined, kind?: EditorKind, id?: string | null) {
+function useVisit(ownerKey: string | undefined, kind?: EditorKind | "workspace", id?: string | null) {
   const dispatch = useAppDispatch();
   useEffect(() => {
     if (ownerKey && kind && id) dispatch(recordVisit({ ownerKey, kind, id, openedAt: Date.now() }));
@@ -38,15 +47,23 @@ function useVisit(ownerKey: string | undefined, kind?: EditorKind, id?: string |
 }
 
 const NO_TERMINALS: TerminalPane[] = [];
+const NO_SPACES: readonly Space[] = [];
 
 export function useSplitLayout(
   enabled: boolean,
   preview: ReturnType<typeof usePreviewPanel>,
   terminals: TerminalPane[] = NO_TERMINALS,
+  allSpaces: readonly Space[] = NO_SPACES,
 ) {
   const [capacity, setCapacity] = useState(1);
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
+  const { remember } = useAppNavigation();
+  const sendingDrafts = useRef(new Set<string>());
+  const setChatBusy = useCallback((id: string, busy: boolean) => {
+    if (busy) sendingDrafts.current.add(id);
+    else sendingDrafts.current.delete(id);
+  }, []);
   const store = useStore<RootState>();
   const { currentData: account } = useGetAccountQuery();
   const owner = useAtlasOwnerKey(account?.id ?? "");
@@ -73,8 +90,12 @@ export function useSplitLayout(
     ? layoutWithWorkspacePane(layoutWithWorkspacePane(chatLayout(group, owner), "editor", editor, editorMinimized), "review", review, reviewMinimized)
     : initialLayout;
   const withTerminals = layoutWithTerminals(savedLayout, workspacePanes ? terminals : NO_TERMINALS);
-  const layout = promoteEditor(withTerminals, editorKind, editorId);
-  const promoted = layout !== withTerminals;
+  const eligible = withTerminals.panes.filter(pane => pane.kind !== "chat" || workspacePanes);
+  const recent = withTerminals.recent.filter(key => eligible.some(pane => pane.key === key));
+  const scoped = eligible.length === withTerminals.panes.length ? withTerminals
+    : { ...withTerminals, panes: eligible, recent: recent.length ? recent : ["main"] };
+  const layout = promoteEditor(scoped, editorKind, editorId);
+  const promoted = layout !== scoped;
   const setLayout = useCallback((update: (current: Layout) => Layout) => {
     // Read at event time: a preview activation and a pane focus can occur
     // in the same event, before the subscribed component has rendered.
@@ -147,13 +168,77 @@ export function useSplitLayout(
     }
     setLayout(current => {
       if (pane.kind === editorKind && pane.id === editorId) return focusPane(current, "main");
-      return pane.kind === "preview" ? current : openPane(current, pane);
+      if (pane.kind === "preview") return current;
+      if (pane.kind !== "chat") return openPane(current, pane);
+      if (!workspacePanes) return current;
+      const backendId = store.getState().backends.activeBackendId ?? "local";
+      if (pane.runId && isRunOwnerKey(ownerKey, backendId, pane.runId)) return focusPane(current, "main");
+      const lastChat = [...current.recent].reverse().find(key => current.panes.some(item =>
+        item.key === key && (item.kind === "main" || item.kind === "chat")));
+      return openPane(focusPane(current, lastChat ?? "main"), pane);
     });
   }
   function openReview(id: string) {
     if (store.getState().workspace.activeWorkspaceId !== id) return;
     store.dispatch(openReviewTab({ inPane: true }));
     open(reviewPane(id));
+  }
+
+  function closeWorkspaceChat(visibleKeys: readonly string[]) {
+    const { workspace, backends, preview: currentPreview } = store.getState();
+    const backendId = backends.activeBackendId;
+    const viewKey = workspace.workspaceViewKey;
+    if (!workspacePanes || !workspaceId || !viewKey || workspace.activeWorkspaceId !== workspaceId ||
+        workspace.composerContextKey !== ownerKey) return;
+    const current = chatLayout(currentPreview.byOwner[ownerKey], owner);
+    const candidates = current.panes.filter(pane => pane.kind === "chat");
+    const ordered = [...current.recent].reverse().flatMap(key => candidates.filter(pane => pane.key === key));
+    const ready = [...ordered, ...candidates.filter(pane => !current.recent.includes(pane.key))]
+      .filter(pane => !sendingDrafts.current.has(pane.id));
+    const next = ready.find(pane => visibleKeys.includes(pane.key)) ?? ready[0];
+    if (!next) {
+      if (candidates.length) toast.error("Wait for the other chat to finish starting.");
+      return;
+    }
+
+    const profile = allSpaces.find(space => space.id === next.spaceId);
+    if (!next.runId && !profile) {
+      toast.error("Choose an available provider in the other chat first.");
+      return;
+    }
+    const nextWorkspace = next.workspaceId;
+    const nextView = workspaceViewKey({ backendId, mode: "developer", workspaceId: nextWorkspace });
+    const nextOwner = composerOwnerKey({ backendId, mode: "developer", workspaceId: nextWorkspace,
+      spaceId: next.spaceId, providerId: profile?.providerId ?? "", draftId: next.id }, next.runId ?? null);
+    const previousDraft = workspace.primaryChatDraftByView?.[viewKey];
+    if (previousDraft && isWorkspaceChatDraftOwnerKey(ownerKey, backendId ?? "local", workspaceId, previousDraft.id)) {
+      store.dispatch(forgetWorkspaceChatDraft({ backendId: backendId ?? "local", workspaceId, draftId: previousDraft.id }));
+      clearWorkspaceTransientUploads(backendId ?? "local", workspaceId, previousDraft.id);
+    }
+    store.dispatch(promoteWorkspaceChatPane({ fromKey: ownerKey, toKey: nextOwner, nextKey: next.key,
+      previousRunId: runIdFromOwnerKey(ownerKey, backendId ?? "local") }));
+    if (nextWorkspace !== workspaceId) store.dispatch(activateWorkspaceView({
+      key: nextView, workspaceId: nextWorkspace, backendId, providerId: profile?.providerId ?? workspace.selectedProviderId,
+    }));
+    if (!next.runId) store.dispatch(setPrimaryChatDraft({ viewKey: nextView, id: next.id, spaceId: next.spaceId }));
+    const tab = next.runId ?? "new-run";
+    store.dispatch(clearPendingRunId());
+    store.dispatch(setActiveTab(tab));
+    store.dispatch(setSessionPanelOpen(false));
+    store.dispatch(setComposerContextKey(nextOwner));
+    if (nextWorkspace !== workspaceId || getRouteRunId(pathname)) {
+      navigate(`${WORKSPACE_BASE_PATH}/${encodeURIComponent(nextWorkspace)}`, { replace: true });
+    }
+    else remember?.({ workspaceId, tab }, { submitted: true });
+  }
+
+  function closeWorkspaceChatPane(key: string) {
+    setLayout(current => {
+      const next = hidePane(current, key, true);
+      const visibleKeys = next.recent.slice(-capacity);
+      return next.panes.some(pane => (pane.kind === "main" || pane.kind === "chat") && visibleKeys.includes(pane.key))
+        ? next : focusPane(next, "main");
+    });
   }
 
   function closeMate() {
@@ -183,12 +268,15 @@ export function useSplitLayout(
   useVisit(visitOwner, "playbook", book);
   useVisit(visitOwner, "mate", mainMateId);
   useVisit(visitOwner, companion?.kind, companion?.id);
+  useVisit(visitOwner, "workspace", workspacePanes ? workspaceId : undefined);
+  useVisit(visitOwner, "workspace", focused?.kind === "chat" ? focused.workspaceId : undefined);
 
   const mainIcon: EditorKind | "atlas" | "main" = mates ? "mate" : playbooks ? "playbook" : page ? "page" : isAtlasRoute(pathname) ? "atlas" : "main";
   return {
     capacity, setCapacity, select, owner, groupId: groupId ?? ownerKey, accountId: account?.id ?? "", active, layout, setLayout, preview,
     mainPageId: page, mainBookId: book, mainMateId, mainIcon,
     closeMate: active && mainMateId && layout.panes.some(pane => pane.kind === "mate") ? closeMate : undefined,
+    workspaceChats: workspacePanes, closeWorkspaceChat, closeWorkspaceChatPane, setChatBusy,
     openFileEditor: workspacePanes ? open : null,
     openReview: workspacePanes ? openReview : null,
     open: available && account ? open : null,

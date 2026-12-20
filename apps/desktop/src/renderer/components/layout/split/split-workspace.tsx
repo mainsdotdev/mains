@@ -17,6 +17,7 @@ import { MinimizedPanes, PaneGroup } from "./pane-group";
 import { usePaneGenie } from "./use-pane-genie";
 import { usePaneDrag } from "./use-pane-drag";
 import type { SplitController } from "./use-split-layout";
+import { ClosePaneButton } from "./close-pane-button";
 import "./split-workspace.css";
 
 interface Props {
@@ -52,6 +53,9 @@ export function SplitWorkspace({ controller, mainTitle, mainPaneIcon, children, 
   const [animating, setAnimating] = useState(false);
   const [resizing, setResizing] = useState(false);
   const visible = visiblePanes(layout, width);
+  const isWorkspaceChat = (pane: Entry) => pane.kind === "chat" || (pane.kind === "main" && controller.workspaceChats);
+  const visibleChats = visible.filter(isWorkspaceChat);
+  const multipleWorkspaceChats = controller.workspaceChats && layout.panes.some(pane => pane.kind === "chat");
   const tracks = paneTracks(width, visible.length, resizePreview ?? layout.ratios);
   const widths = tracks.map(track => track.size);
   const { minimize, snapshots, canvas, motion } = usePaneGenie(row, controller);
@@ -152,9 +156,14 @@ export function SplitWorkspace({ controller, mainTitle, mainPaneIcon, children, 
     const position = (dragging ? visible : order).findIndex(item => item.key === key);
     const show = active ? position >= 0 : pane.kind === "main" || pane.kind === "preview";
     const entrance = position <= 0 ? "fade" : visible.length === 2 ? "corner" : "right";
+    const canCloseChat = isWorkspaceChat(pane) && multipleWorkspaceChats;
     const chrome = active && show ? {
       position, grip: grip(key, position),
       closeMate: pane.kind === "main" ? controller.closeMate : undefined,
+      closeChat: pane.kind === "main" && canCloseChat && <ClosePaneButton title={mainTitle}
+        onClose={() => controller.closeWorkspaceChat(visibleChats.map(chat => chat.key))} />,
+      canCloseChat,
+      multipleWorkspaceChats,
       prepareNextEditor: pane.kind === "main" && (controller.mainPageId || controller.mainBookId) ? prepareNextEditor : undefined,
       minimize: visible.length > 1 && <Button variant="icon" aria-label="Minimize pane" tooltip="Minimize" tooltipPosition="bottom-left"
         onClick={event => minimize(key, event.currentTarget)}><Minus className="size-3.5" /></Button>,
@@ -182,7 +191,7 @@ export function SplitWorkspace({ controller, mainTitle, mainPaneIcon, children, 
             pane.kind === "terminal" ? show && <WorkspaceTerminal key={pane.instanceId} pane={pane} focused={focused === key && !restoring} /> :
             <OpenSplitContext.Provider value={controller.open}>
               {pane.kind === "main" ? children : <CompanionPane pane={pane} owner={owner} groupId={groupId}
-                successorRef={key === nextKey ? successor : undefined} accountId={accountId} setLayout={setLayout} />}
+                successorRef={key === nextKey ? successor : undefined} accountId={accountId} setLayout={setLayout} onChatBusy={controller.setChatBusy} closeWorkspaceChatPane={controller.closeWorkspaceChatPane} />}
             </OpenSplitContext.Provider>}
         </PaneFocusContext.Provider>
       </PaneChromeContext.Provider>

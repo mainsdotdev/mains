@@ -144,7 +144,7 @@ const persistedRecentItemsReducer = persistReducer({
   key: "recentItems",
   version: 1,
   storage,
-  whitelist: ["byOwner"],
+  whitelist: ["byOwner", "workspacesByOwner"],
 }, recentItemsReducer);
 
 const persistedCommandMenuPinsReducer = persistReducer({

@@ -14,18 +14,22 @@ import { useGetPlaybookQuery } from "@/lib/redux/api/playbooksApi";
 import { useGetWorkspaceQuery } from "@/lib/redux/api/workspaceApi";
 import { LazyWorkspaceReview } from "@/features/workspace/components/lazy-workspace-review";
 import { PlaybookSessionContext } from "@/features/playbooks/components/playbook-session";
+import { getTransport } from "@/lib/transport";
 import { cn } from "@/lib/cn";
 import { useAppDispatch } from "@/lib/redux/hooks";
 import type { RootState } from "@/lib/redux";
-import { clearSelectedFile, closeReviewTab } from "@/lib/redux/slices/workspaceSlice";
+import { clearSelectedFile, closeReviewTab, forgetWorkspaceChatDraft } from "@/lib/redux/slices/workspaceSlice";
 import { closePlaybookTab, openPlaybookTab, updatePlaybookTab, type PlaybookTab, type PlaybookTabPatch } from "@/lib/redux/slices/playbooksSlice";
 import { ShellHeader } from "../shell-header";
 import { PaneChromeContext } from "./context";
 import { hidePane, type Layout, type Companion } from "./layout";
 
+import { clearWorkspaceTransientUploads } from "@/features/workspace/hooks/use-transient-uploads";
+
 const AtlasPageEditor = lazy(() => import("@/features/atlas/components/atlas-page-editor"));
 const PlaybookEditor = lazy(() => import("@/features/playbooks/components/playbook-editor").then(m => ({ default: m.PlaybookEditor })));
 const AssistantCompanion = lazy(() => import("@/features/assistants/components/assistant-companion").then(m => ({ default: m.AssistantCompanion })));
+const WorkspaceChatCompanion = lazy(() => import("@/features/workspace/components/workspace-chat-companion").then(m => ({ default: m.WorkspaceChatCompanion })));
 const EditorContent = lazy(() => import("@/features/workspace/components/editor-content").then(m => ({ default: m.EditorContent })));
 
 export interface EditorSuccessor {
@@ -46,6 +50,8 @@ interface Props {
   owner: string;
   groupId: string;
   setLayout(update: (current: Layout) => Layout): void;
+  onChatBusy(id: string, busy: boolean): void;
+  closeWorkspaceChatPane(key: string): void;
 }
 
 function BookPane({ id, title, accountId, onTitle, onRemoved, editor }: {
@@ -101,7 +107,7 @@ function PagePane({ id, accountId, owner, onTitle, editor }: {
   </ActiveSpaceOverrideProvider>;
 }
 
-export function CompanionPane({ pane, setLayout, owner, groupId, accountId, successorRef }: Props) {
+export function CompanionPane({ pane, setLayout, owner, groupId, accountId, successorRef, onChatBusy, closeWorkspaceChatPane }: Props) {
   const chrome = useContext(PaneChromeContext);
   const session = useContext(PlaybookSessionContext);
   const dispatch = useAppDispatch();
@@ -116,6 +122,7 @@ export function CompanionPane({ pane, setLayout, owner, groupId, accountId, succ
   }), [pane.id]);
   const toolbar = useEditorToolbarHost(pane.title);
   const key = pane.key;
+  const onDraftBusy = useCallback((busy: boolean) => onChatBusy(pane.id, busy), [onChatBusy, pane.id]);
   const rename = useCallback((title: string) => {
     setLayout(current => {
       const target = current.panes.find(item => item.key === key);
@@ -127,9 +134,29 @@ export function CompanionPane({ pane, setLayout, owner, groupId, accountId, succ
     setLayout(current => ({ ...current, panes: current.panes.map(item =>
       item.key === key && item.kind === "mate" ? { ...item, runId: id ?? undefined } : item) }));
   }, [key, setLayout]);
+  const selectChatRun = useCallback((runId: string) => {
+    setLayout(current => ({ ...current, panes: current.panes.map(item =>
+      item.key === key && item.kind === "chat" ? { ...item, runId } : item) }));
+  }, [key, setLayout]);
+  const selectChatSpace = useCallback((spaceId: string) => {
+    setLayout(current => ({ ...current, panes: current.panes.map(item =>
+      item.key === key && item.kind === "chat" && !item.runId ? { ...item, spaceId } : item) }));
+  }, [key, setLayout]);
+  const transport = getTransport();
+  const isChatCurrent = useCallback((id?: string) => {
+    if (getTransport() !== transport || (id && id !== accountId)) return false;
+    return Object.values(store.getState().preview.byOwner).some(group => group.split?.owner === owner &&
+      group.split.id === groupId && group.split.layout.panes.some(item => item.key === key));
+  }, [transport, accountId, store, owner, groupId, key]);
   const remove = () => {
     if (pane.kind === "playbook" && session) dispatch(closePlaybookTab({ ownerKey: session.ownerKey, id: pane.id }));
-    setLayout(current => hidePane(current, key, true));
+    if (pane.kind === "chat") closeWorkspaceChatPane(key);
+    else setLayout(current => hidePane(current, key, true));
+    if (pane.kind === "chat" && !pane.runId) {
+      const backendId = store.getState().backends.activeBackendId ?? "local";
+      dispatch(forgetWorkspaceChatDraft({ backendId, workspaceId: pane.workspaceId, draftId: pane.id }));
+      clearWorkspaceTransientUploads(backendId, pane.workspaceId, pane.id);
+    }
   };
   const close = async () => {
     if (closing.current) return;
@@ -156,7 +183,7 @@ export function CompanionPane({ pane, setLayout, owner, groupId, accountId, succ
     <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden rounded-2xl bg-primary dark:bg-primary-950">
       <ShellHeader divider actions={<>
         {chrome?.minimize}
-        <ClosePaneButton title={pane.title} onClose={closeEditor} />
+        {(pane.kind !== "chat" || chrome?.canCloseChat) && <ClosePaneButton title={pane.title} onClose={closeEditor} />}
       </>}>
         {chrome?.grip}
         {pane.kind === "editor" || pane.kind === "review"
@@ -177,6 +204,8 @@ export function CompanionPane({ pane, setLayout, owner, groupId, accountId, succ
                 onTitle={rename} onRemoved={remove} editor={book} />
               : pane.kind === "editor" ? <EditorContent saveRef={fileSave} />
               : pane.kind === "review" ? <ReviewPane id={pane.id} />
+              : pane.kind === "chat" ? <WorkspaceChatCompanion pane={pane} accountId={accountId} visible={!!chrome}
+                onTitle={rename} selectRun={selectChatRun} selectSpace={selectChatSpace} isCurrent={isChatCurrent} onDraftBusy={onDraftBusy} />
               : <AssistantCompanion assistantId={pane.id} accountId={accountId} runId={pane.runId ?? null}
                 ownerKey={JSON.stringify([owner, "split-mate", groupId, pane.id, pane.runId ?? null])}
                 onSelectRun={setRunId} onTitle={rename} onClose={remove} />}

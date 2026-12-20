@@ -89,10 +89,8 @@ export const MODE_CONFIGS: Record<ModeId, ModeConfigDescriptor> = {
       defaultRoute: "/code",
     },
     composerPlaceholder: {
-      initial:
-        "Ask to edit, use @ or / for commands, files, plugins, and skills",
-      followUp:
-        "Ask a follow-up, use @ or / for commands, files, plugins, and skills",
+      initial: "Ask to edit, @ to mention, / for commands",
+      followUp: "Ask a follow-up, @ to mention, / for commands",
     },
     showSessionPanel: true,
     showGitActions: true,
@@ -121,8 +119,8 @@ export const MODE_CONFIGS: Record<ModeId, ModeConfigDescriptor> = {
       defaultRoute: "/code",
     },
     composerPlaceholder: {
-      initial: "Ask for help with a task, use @ or / for commands, plugins, and skills",
-      followUp: "Ask a follow-up, use @ or / for commands, plugins, and skills",
+      initial: "Describe a task, @ to mention, / for commands",
+      followUp: "Ask a follow-up, @ to mention, / for commands",
     },
     showSessionPanel: false,
     showGitActions: false,
@@ -148,8 +146,8 @@ export const MODE_CONFIGS: Record<ModeId, ModeConfigDescriptor> = {
       defaultRoute: "/code",
     },
     composerPlaceholder: {
-      initial: "Ask anything, use @ or / for commands, plugins, and skills",
-      followUp: "Ask a follow-up, use @ or / for commands, plugins, and skills",
+      initial: "Ask anything, @ to mention, / for commands",
+      followUp: "Ask a follow-up, @ to mention, / for commands",
     },
     showSessionPanel: false,
     showGitActions: false,

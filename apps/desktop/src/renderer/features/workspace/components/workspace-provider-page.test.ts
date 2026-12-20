@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MainHeaderProvider, useMainHeader } from "@/hooks/use-main-header";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { PaneChromeContext } from "@/components/layout/split/context";
 import { WorkspaceProviderPage } from "./workspace-provider-page";
 import { WorkspaceTabs } from "./workspace-tabs";
 import appSettingsReducer, {
@@ -777,6 +778,19 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     expect(selector.compareDocumentPosition(screen.getByTestId("centered-input")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(selector);
     expect(changeContext).toHaveBeenCalledExactlyOnceWith({ workspaceId: "workspace-2" });
+  });
+
+  it("hides the workspace picker while multiple chats are open", () => {
+    page.state = { runs: [], activeTab: "new-run", showNewRunTab: true, selectedFile: null,
+      openIssueTabs: [], currentWorkspace: { id: "workspace-1" }, currentEvents: [], uploadedFiles: [] };
+    const view = (multipleWorkspaceChats: boolean) => createElement(PaneChromeContext.Provider, {
+      value: { multipleWorkspaceChats, position: 0, grip: null, minimize: null },
+    }, pageElement());
+    const { rerender } = render(view(true));
+    expect(screen.getByTestId("centered-input")).toBeTruthy();
+    expect(screen.queryByTestId("conversation-context")).toBeNull();
+    rerender(view(false));
+    expect(screen.getByTestId("conversation-context")).toBeTruthy();
   });
 
   it.each([false, true])("opens a floating browser chat's app in the main panel (automatic=%s)", (automatic) => {

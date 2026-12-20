@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { UploadedFile } from "@/components/ui";
-import { isWorkspaceDraftOwnerKey } from "../../../../shared/ui-state-keys";
+import { isWorkspaceChatDraftOwnerKey, isWorkspaceDraftOwnerKey } from "../../../../shared/ui-state-keys";
 import { transientDocumentFiles } from "../lib/document-lifecycle";
 
 // File and blob: URLs cannot be JSON persisted. This store survives route
@@ -23,9 +23,11 @@ export function clearTransientUploads(owner: string): void {
   transientDocumentFiles.replace(owner, []);
 }
 
-export function clearWorkspaceTransientUploads(backendId: string, workspaceId: string): void {
+export function clearWorkspaceTransientUploads(backendId: string, workspaceId: string, draftId?: string): void {
   for (const owner of transientDocumentFiles.owners()) {
-    if (isWorkspaceDraftOwnerKey(owner, backendId, workspaceId)) clearTransientUploads(owner);
+    const belongs = draftId ? isWorkspaceChatDraftOwnerKey(owner, backendId, workspaceId, draftId)
+      : isWorkspaceDraftOwnerKey(owner, backendId, workspaceId);
+    if (belongs) clearTransientUploads(owner);
   }
 }
 

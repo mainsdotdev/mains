@@ -19,8 +19,8 @@ vi.mock("@/lib/redux/api/workspaceApi", () => ({
 }));
 vi.mock("@/lib/redux/api/providersApi", () => ({ useGetProvidersByKindQuery: () => ({}) }));
 
-function open(path: string) {
-  return renderHook(() => useWorkspaceData("codex", "developer"), {
+function open(path: string, paneWorkspaceId?: string) {
+  return renderHook(() => useWorkspaceData("codex", "developer", paneWorkspaceId), {
     wrapper: ({ children }) => <MemoryRouter initialEntries={[path]}>
       <Routes><Route path="/code/:workspaceId?" element={children} /></Routes>
     </MemoryRouter>,
@@ -30,6 +30,13 @@ function open(path: string) {
 afterEach(() => cleanup());
 
 describe("Code workspace selection", () => {
+  it("resolves each companion from its workspace while the route keeps its own", () => {
+    fixture.workspaces = [{ id: "a", isReplica: false }, { id: "b", isReplica: false }, { id: "c", isReplica: false }];
+    expect(open("/code/a").result.current.currentWorkspace?.id).toBe("a");
+    expect(open("/code/a", "b").result.current.currentWorkspace?.id).toBe("b");
+    expect(open("/code/a", "c").result.current.currentWorkspace?.id).toBe("c");
+  });
+
   it("restores the original workspace when going back to a bare Code home route", () => {
     fixture.workspaces = [{ id: "a", isReplica: false }, { id: "b", isReplica: false }];
     const view = renderHook(() => ({

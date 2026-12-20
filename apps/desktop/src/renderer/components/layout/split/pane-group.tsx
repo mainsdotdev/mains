@@ -14,8 +14,8 @@ import type { PreviewTab } from "@/lib/redux/slices/previewSlice";
 import type { Entry } from "./layout";
 import type { SplitController } from "./use-split-layout";
 
-const symbols = { terminal: "terminal", atlas: "globe", main: "bubble.left", page: "doc.text", playbook: "play.rectangle", mate: "person.crop.circle", preview: "globe", review: "doc.text.magnifyingglass" };
-const icons = { terminal: Bash, atlas: Globe, main: Chat, page: Page, playbook: Playbooks, mate: AssistantSteps, preview: Web, review: Review };
+const symbols = { chat: "bubble.left", terminal: "terminal", atlas: "globe", main: "bubble.left", page: "doc.text", playbook: "play.rectangle", mate: "person.crop.circle", preview: "globe", review: "doc.text.magnifyingglass" };
+const icons = { chat: Chat, terminal: Bash, atlas: Globe, main: Chat, page: Page, playbook: Playbooks, mate: AssistantSteps, preview: Web, review: Review };
 
 interface GroupItem {
   pane: Entry;

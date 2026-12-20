@@ -1,7 +1,6 @@
 import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
-import { getTransport } from "@/lib/transport";
 import { useBrowserChatPublisher } from "@/hooks/use-browser-chat-publisher";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "@/components/ui";
 import { Document, Picture } from "@/components/ui/icons";
@@ -31,7 +30,7 @@ import {
   useProviderAuthTerminal,
   PluginLogoProvider,
 } from "@/features/workspace/hooks";
-import { CONTENT_COLUMN_GUTTER } from "@/features/workspace/lib/content-column";
+import { CENTERED_COMPOSER_COLUMN, CONTENT_COLUMN_GUTTER } from "@/features/workspace/lib/content-column";
 import { projectForNewChat } from "@/features/workspace/lib/run-collection-context";
 import {
   useAbortRunMutation,
@@ -47,6 +46,7 @@ import { messageSubmissionOrder } from "../lib/composer-message";
 import { withoutSubmittedContext } from "../lib/composer-context";
 import { transferRightPaneContext } from "@/lib/redux/slices/appSettingsSlice";
 import type { ContextItem } from "@/features/workspace/lib/composer-context";
+import { PaneChromeContext } from "@/components/layout/split/context";
 import { useSetMainHeader } from "@/hooks/use-main-header";
 import { useBrowserPanel } from "@/hooks/use-browser-panel";
 import { useMcpAppPanel } from "@/hooks/use-mcp-app-panel";
@@ -55,10 +55,7 @@ import { useVoiceChatPresence } from "../hooks/use-voice-chat-presence";
 import { useActiveSpace } from "@/hooks/use-active-space";
 import { useModeConfig } from "@/hooks/use-mode-config";
 import { WORKSPACE_BASE_PATH } from "@/lib/route-utils";
-import {
-  isExitPlanApproval,
-  submitPlanDecision,
-} from "@/features/workspace/lib/plan-approval";
+import { usePlanApproval } from "../hooks/use-plan-approval";
 import { LazyWorkspaceReview } from "./lazy-workspace-review";
 import { useSuppressBrowserView } from "@/hooks/use-suppress-browser-view";
 import type { FloatingChatMode } from "../../../../shared/floating-chat";
@@ -414,16 +411,15 @@ function InteractiveWorkspaceProviderPage({
     ws.runs,
   );
 
+  const multipleWorkspaceChats = useContext(PaneChromeContext)?.multipleWorkspaceChats;
   const useCenteredPromptLayout =
     (ws.showEmptyState && onboardingCompleted) || ws.showNewRunTab;
 
   const currentApproval = ws.activeRunId
     ? pendingApprovals.find((approval) => approval.runId === ws.activeRunId)
     : undefined;
-  const currentPlanApproval = isExitPlanApproval(currentApproval)
-    ? currentApproval
-    : undefined;
-  const blockingApproval = currentPlanApproval ? undefined : currentApproval;
+  const { blockingApproval, planApproval: currentPlanApproval, apply: handleApplyPlan, dismiss: handleDismissPlan } =
+    usePlanApproval({ ws, approval: currentApproval, accountId: account?.id, planExit: planExitConfig });
   const currentStructuralPlan = useMemo(() => {
     const activeTurn = ws.currentTurns.find(
       (turn) => turn.status === "active",
@@ -453,23 +449,6 @@ function InteractiveWorkspaceProviderPage({
     },
     [ws],
   );
-
-  const planTransport = getTransport();
-  const planAccountId = account?.id;
-  const decideCurrentPlan = useCallback(async (toolCallId: number, decision: "apply" | "dismiss") => {
-    const runId = ws.activeRunId ?? ws.composerRun?.id;
-    if (!runId || !planAccountId) throw new Error("Open the plan's conversation before deciding it.");
-    return submitPlanDecision({ runId, accountId: planAccountId, toolCallId, decision,
-      approvalRequestId: currentPlanApproval?.requestId, approvalToken: currentPlanApproval?.approvalToken }, async () => {
-      if (decision !== "apply" || !planExitConfig) return;
-      const current = ws.conversationSettings.config as Record<string, unknown>;
-      if (current[planExitConfig.key] === planExitConfig.planValue && !await ws.handleSettingsConfigChange({ [planExitConfig.key]: planExitConfig.nextValue })) {
-        throw new Error("Could not save the plan execution settings. Retry.");
-      }
-    }, planTransport);
-  }, [ws, planAccountId, currentPlanApproval, planExitConfig, planTransport]);
-  const handleApplyPlan = useCallback((toolCallId: number) => decideCurrentPlan(toolCallId, "apply"), [decideCurrentPlan]);
-  const handleDismissPlan = useCallback((toolCallId: number) => decideCurrentPlan(toolCallId, "dismiss"), [decideCurrentPlan]);
 
   const tabBar = useMemo(
     () =>
@@ -900,19 +879,17 @@ function InteractiveWorkspaceProviderPage({
             chatVisible={reviewChatVisible} onToggleChat={() => setReviewChatVisible(!reviewChatVisible)}
             setChatHost={setReviewChatHost} onCommentAdded={showReviewChat} />
         ) : floatingPanel.isExpanded ? null : useCenteredPromptLayout ? (
-          <div
-            className={`flex h-full min-h-0 flex-col items-center justify-center-safe gap-4 overflow-y-auto overscroll-none py-10 noscrollbar ${CONTENT_COLUMN_GUTTER}`}
-          >
+          <div className={`h-full ${CENTERED_COMPOSER_COLUMN}`}>
             <WorkspaceEmptyState />
             <div className="w-full flex flex-col items-center gap-2">
-              <div className="mx-auto w-full max-w-210 ">
+              {!multipleWorkspaceChats && <div className="mx-auto w-full max-w-210">
                 <NewConversationContextSelect
                   workspace={ws.currentWorkspace}
                   project={newChatProject}
                   onChange={ws.handleNewConversationContextChange}
                   disabled={ws.isLoading}
                 />
-              </div>
+              </div>}
               <WorkspaceInput
                 providerInactive={ws.providerInactive}
                 handoffTargets={handoffTargets}

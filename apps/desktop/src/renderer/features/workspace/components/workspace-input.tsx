@@ -959,16 +959,12 @@ export function WorkspaceInput({
     }
 
     if (imageCount > 0 && documentCount > 0) {
-      return "Ask about your attachments — drop more images or documents here";
+      return "Ask about your attachments";
     }
     if (imageCount > 0) {
-      return imageCount === 1
-        ? "Ask about this image — drop more files here anytime"
-        : "Ask about these images — drop more files here anytime";
+      return imageCount === 1 ? "Ask about this image" : "Ask about these images";
     }
-    return documentCount === 1
-      ? "Ask about this document — drop more files here anytime"
-      : "Ask about these documents — drop more files here anytime";
+    return documentCount === 1 ? "Ask about this document" : "Ask about these documents";
   }, [
     isFileDragOver,
     uploadedFiles,

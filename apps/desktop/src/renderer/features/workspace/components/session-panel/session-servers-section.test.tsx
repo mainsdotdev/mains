@@ -68,6 +68,7 @@ function makeStore() {
   return result;
 }
 function Location() { return <span data-testid="location">{useLocation().pathname}</span>; }
+const branchName = "feature/session-panel-with-a-long-branch-name";
 function PanelHarness({ allowSessionDetails, workspaceId, runId, splitActive }: {
   allowSessionDetails: boolean;
   workspaceId: string | null;
@@ -111,6 +112,10 @@ beforeEach(() => {
   invoke.mockReset().mockImplementation(async (channel: string, args: unknown[] = []) => {
     if (channel === CHANNELS.workspace.getLatestDiffSummary) return { success: true, data: args[0] === "a"
       ? { stats: { shortstat: "2 files changed, 7100 insertions(+), 3294 deletions(-)" } } : null };
+    if (channel === CHANNELS.workspace.listGitStates) return { success: true, data: [
+      { workspaceId: "a", branch: branchName, pathExists: true },
+      { workspaceId: "b", branch: "release", pathExists: true },
+    ] };
     if (channel === CHANNELS.terminal.list) return { success: true, data: structuredClone(sessions) };
     if (channel === CHANNELS.space.getAll) return { success: true, data: structuredClone(spaces) };
     if (channel === CHANNELS.appSettings.get) return { success: true, data: { activeSpaceId } };
@@ -142,12 +147,15 @@ afterEach(async () => {
 });
 
 describe("session panel in the chat pane", () => {
-  it("shows workspace counts on the collapsed project button without adding a header action", async () => {
+  it("shows the workspace branch and counts on the collapsed project button", async () => {
     testStore.dispatch(setSessionPanelOpen(false));
     const view = render(panel());
     const trigger = screen.getByRole("button", { name: "Open session details" });
     expect(within(trigger).getByText("🌴")).toBeTruthy();
-    expect(within(trigger).getByText("mains")).toBeTruthy();
+    const branch = await within(trigger).findByText(`/${branchName}`);
+    expect(branch.parentElement?.textContent).toBe(`mains/${branchName}`);
+    expect(branch.classList.contains("truncate")).toBe(true);
+    expect(branch.getAttribute("aria-hidden")).toBe("false");
     const counts = (await within(trigger).findByText("+7,100")).parentElement!;
     expect(within(counts).getByText("-3,294")).toBeTruthy();
     expect(counts.getAttribute("aria-hidden")).toBe("false");
@@ -162,6 +170,8 @@ describe("session panel in the chat pane", () => {
     expect(within(overlay).getByRole("region", { name: "mains" })).toBeTruthy();
     expect(transcript.style.getPropertyValue("--content-inset-right")).toContain("var(--session-panel-width)");
     expect(invoke).toHaveBeenCalledWith(CHANNELS.workspace.resyncDiff, ["a"]);
+    expect(branch.classList.contains("invisible")).toBe(true);
+    expect(branch.getAttribute("aria-hidden")).toBe("true");
     expect(counts.getAttribute("aria-hidden")).toBe("true");
     await waitFor(() => expect(overlay.style.flexGrow).toBe("1"));
     fireEvent.click(trigger);
@@ -170,8 +180,11 @@ describe("session panel in the chat pane", () => {
     expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull();
     expect(screen.getByRole("button", { name: "Open session details" })).toBe(trigger);
 
+    expect(branch.classList.contains("invisible")).toBe(false);
     expect(counts.getAttribute("aria-hidden")).toBe("false");
     view.rerender(panel({ workspaceId: "b" }));
+    expect(within(trigger).queryByText(`/${branchName}`)).toBeNull();
+    expect(within(trigger).getByText("/release")).toBeTruthy();
     expect(within(trigger).queryByText("+7,100")).toBeNull();
     for (const count of ["+0", "-0"]) {
       expect(within(trigger).getByText(count).classList.contains("opacity-40")).toBe(true);
@@ -256,6 +269,26 @@ describe("session panel running servers", () => {
     expect(screen.getAllByRole("heading").map((heading) => heading.textContent))
       .toEqual(["Running servers", "Sources"]);
     expect(screen.getByRole("complementary", { name: "Session panel" }).contains(section)).toBe(true);
+  });
+
+  it("opens the Session panel for a companion without opening the primary panel", async () => {
+    testStore.dispatch(setSessionPanelOpen(false));
+    render(<Provider store={testStore}><MemoryRouter>
+      <section aria-label="Primary chat">
+        <SessionPanel allowSessionDetails runId="run-1" serverSessions={[]} project={null} />
+      </section>
+      <section aria-label="Side chat">
+        <SessionPanel inCompanionPane allowSessionDetails runId="run-2" serverSessions={[]} project={null} />
+      </section>
+    </MemoryRouter></Provider>);
+    const main = within(screen.getByRole("region", { name: "Primary chat" }));
+    const side = within(screen.getByRole("region", { name: "Side chat" }));
+    fireEvent.click(side.getByRole("button", { name: "Open session details" }));
+    expect(side.getByRole("complementary", { name: "Session panel" })).toBeTruthy();
+    expect(main.queryByRole("complementary", { name: "Session panel" })).toBeNull();
+    expect(testStore.getState().appSettings.sessionPanelOpen).toBe(false);
+    fireEvent.keyDown(side.getByRole("button", { name: "Close session details" }), { key: "Escape" });
+    expect(side.getByRole("button", { name: "Open session details" })).toBeTruthy();
   });
 
   it("opens the owning workspace and selects that server's existing terminal", async () => {

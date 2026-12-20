@@ -72,26 +72,31 @@ describe("native New menu", () => {
     expect(mock.show).not.toHaveBeenCalled();
     const image = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABA";
     const result = handle(sender, { ...request, icons: { mate: image, browser: "file:///tmp/page" },
-      items: [
+      currentWorkspace: 4, items: [
         { ...request.items[0], avatar: image },
         { kind: "page", title: "Guide", icon: image },
         { kind: "page", title: "Other page", icon: "file:///tmp/page" },
         { kind: "page", title: "New Atlas page", create: true, icon: image },
+        { kind: "workspace", title: "Website", branch: "feature/work", path: "/private/website" },
+        { kind: "chat", title: "New chat", workspaceIndex: 4, create: true },
       ] });
     const [, bytes, choose] = mock.show.mock.calls[0];
     choose(-1);
     await result;
     const payload = JSON.parse(bytes.toString());
     expect(payload).toMatchObject({
-      icons: { mate: image }, recents: [0], items: [
+      icons: { mate: image }, recents: [0], currentWorkspace: 4, items: [
         { kind: "mate", title: "Mika", avatar: image },
         { kind: "page", title: "Guide", icon: image },
         { kind: "page", title: "Other page" },
         { kind: "page", title: "New Atlas page" },
+        { kind: "workspace", title: "Website", branch: "feature/work", create: false },
+        { kind: "chat", title: "New chat", workspaceIndex: 4, create: true },
       ],
     });
     expect(payload.items[2]).not.toHaveProperty("icon");
     expect(payload.items[3]).not.toHaveProperty("icon");
+    expect(payload.items[4]).not.toHaveProperty("path");
     expect(bytes.toString()).not.toContain("file:");
   });
 

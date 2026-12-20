@@ -5,8 +5,6 @@ import { Close, Menu } from "@/components/ui/icons";
 import { DIFF_ADDED_TEXT, DIFF_REMOVED_TEXT } from "@/features/workspace/lib/severity";
 import { cn } from "@/lib/cn";
 import { useGetLatestWorkspaceDiffSummaryQuery, useResyncWorkspaceDiffMutation } from "@/lib/redux/api";
-import { useAppDispatch } from "@/lib/redux/hooks";
-import { setSessionPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
 import type { SessionProject } from "./use-session-project";
 
 function WorkspaceDiffCounts({ workspaceId, open }: { workspaceId: string; open: boolean }) {
@@ -37,38 +35,40 @@ function WorkspaceDiffCounts({ workspaceId, open }: { workspaceId: string; open:
 /** The same button becomes the panel's title row, keeping focus through the resize. */
 export function SessionPanelTrigger({
   open,
+  onOpenChange,
   showSessionDetails,
   hasRunningServers,
   project,
 }: {
   open: boolean;
+  onOpenChange(open: boolean): void;
   showSessionDetails: boolean;
   hasRunningServers: boolean;
   project: SessionProject | null;
 }) {
   const description = useId();
-  const dispatch = useAppDispatch();
   const [resyncWorkspaceDiff] = useResyncWorkspaceDiffMutation();
   const label = `${open ? "Close" : "Open"} ${showSessionDetails ? "session details" : "running servers"}`;
+  const projectLabel = project && (project.branch && !open ? `${project.name}/${project.branch}` : project.name);
   const showServers = !open && hasRunningServers;
 
   return (
     <Button
       variant="bare"
       onClick={() => {
-        dispatch(setSessionPanelOpen(!open));
+        onOpenChange(!open);
         if (!open && project) resyncWorkspaceDiff(project.workspaceId);
       }}
       onKeyDown={(event) => {
         if (open && event.key === "Escape") {
           event.stopPropagation();
-          dispatch(setSessionPanelOpen(false));
+          onOpenChange(false);
         }
       }}
       aria-expanded={open}
       aria-label={label}
       aria-describedby={project ? description : undefined}
-      tooltip={project ? `${project.name} · ${label}` : label}
+      tooltip={projectLabel ? `${projectLabel} · ${label}` : label}
       tooltipPosition="bottom-left"
       className={cn(
         "relative flex h-8 shrink-0 items-center gap-1.5 rounded-2xl text-primary-700 hover:bg-primary-950/5 dark:text-primary-200 dark:hover:bg-primary/5",
@@ -82,9 +82,17 @@ export function SessionPanelTrigger({
             {showServers && <span aria-label="Running servers" role="img" className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-success" />}
           </span>
           <span className="flex min-w-0 items-baseline gap-1.5">
-            <Text as="span" size="s" weight="medium" tone="inherit" className="max-w-36 truncate">
-              {project.name}
-            </Text>
+            <span className="flex min-w-0 items-baseline">
+              <Text as="span" size="s" weight="medium" tone="inherit" className="max-w-36 truncate">
+                {project.name}
+              </Text>
+              {project.branch && (
+                <Text as="span" size="s" tone="faint" aria-hidden={open}
+                  className={cn("min-w-0 max-w-32 truncate", open && "invisible")}>
+                  /{project.branch}
+                </Text>
+              )}
+            </span>
             <WorkspaceDiffCounts workspaceId={project.workspaceId} open={open} />
           </span>
         </span>
