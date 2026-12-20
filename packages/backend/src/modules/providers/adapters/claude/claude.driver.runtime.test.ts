@@ -1669,6 +1669,49 @@ if (command === "plugin") {
     expect(sdk.query.mock.calls.at(-1)?.[0].options).not.toHaveProperty("sessionStore");
   });
 
+  it("answers an open question card in the chat when a message is steered in", async () => {
+    vi.spyOn(appSettingsService, "getSettings").mockResolvedValue({ notifyOnToolApproval: false } as any);
+    const questions = [{ question: "Which database?", header: "Database", options: [], multiSelect: false }];
+    let ready!: () => void; const initialized = new Promise<void>((resolve) => { ready = resolve; });
+    let decision: Promise<unknown> | undefined;
+    sdk.query.mockImplementation(({ prompt, options }) => ({ close: sdk.close,
+      async *[Symbol.asyncIterator]() {
+        const input = prompt[Symbol.asyncIterator]();
+        const first = (await input.next()).value;
+        const base = { session_id: options.sessionId, parent_tool_use_id: null };
+        yield { ...base, type: "command_lifecycle", command_uuid: first.uuid, state: "started" };
+        yield { ...base, type: "system", subtype: "init", model: "sonnet",
+          capabilities: ["msg_lifecycle_v1", "ask_user_question_unanswered_v1"] };
+        decision = options.canUseTool("AskUserQuestion", { questions },
+          { signal: new AbortController().signal, toolUseID: "ask-tool", requestId: "ask-chat" });
+        ready();
+        // Claude waits on the card, so the message is still queued here.
+        const steer = (await input.next()).value;
+        expect(steer).toMatchObject({ uuid: "chat-reply", priority: "now" });
+        await expect(decision).resolves.toEqual({ behavior: "allow", toolUseID: "ask-tool", updatedInput: {
+          questions,
+          answers: { "Which database?": "The user replied in the chat instead of answering this question. Go by their next message." },
+          annotations: { "Which database?": { unanswered: "replied_in_chat" } },
+        } });
+        yield { ...base, type: "command_lifecycle", command_uuid: steer.uuid, state: "started" };
+        yield { ...base, type: "result", subtype: "success", total_cost_usd: 0, num_turns: 1, duration_ms: 1,
+          stop_reason: "end_turn", user_message_uuids: [first.uuid, steer.uuid], result: "Postgres", modelUsage: {} };
+      },
+    }));
+    const driver = createClaudeDriver({ settingSources: [] });
+    try {
+      const acquired = await driver.createSession({ runId: "chat-reply-run", accountId: "account-1", goal: "Start",
+        execution: { workspaceId: null, cwd: fixture } });
+      const execution = driver.executePrompt(acquired.session, acquired.prompt, () => {}, new AbortController().signal);
+      await initialized;
+      expect(listPendingApprovals("chat-reply-run")).toMatchObject([{ requestId: "ask-chat", toolName: "AskUserQuestion" }]);
+      await expect(driver.steerRun!({ runId: "chat-reply-run", clientUserMessageId: "chat-reply", message: "Use Postgres" }))
+        .resolves.toEqual({ turnId: expect.any(String) });
+      expect(listPendingApprovals("chat-reply-run")).toEqual([]);
+      await expect(execution).resolves.toMatchObject({ status: "succeeded" });
+    } finally { clearAllPendingRequests(); await driver.shutdown?.(); }
+  });
+
   it("acknowledges a queued continuation by its client uuid before its assistant reply", async () => {
     const driver = createClaudeDriver({ settingSources: [] });
     const request = { runId: "continued", accountId: "account-1", execution: { workspaceId: null, cwd: fixture } };

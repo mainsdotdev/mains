@@ -853,6 +853,25 @@ describe("claude.driver / permission bridge", () => {
       });
     });
 
+    it("marks the open and later questions as replied in the chat", async () => {
+      const requestApproval = vi.fn()
+        .mockResolvedValueOnce({ requestId: "ask-1", approved: true, answer: "Postgres" })
+        .mockResolvedValueOnce({ requestId: "ask-1-q1", approved: false, answer: "replied_in_chat" });
+
+      await expect(ask(requestApproval, { acceptsUnansweredQuestions: () => true })).resolves.toEqual({
+        behavior: "allow",
+        updatedInput: {
+          questions,
+          answers: {
+            "Which database?": "Postgres",
+            "Add tests?": "The user replied in the chat instead of answering this question. Go by their next message.",
+          },
+          annotations: { "Add tests?": { unanswered: "replied_in_chat" } },
+        },
+        toolUseID: "tool-ask",
+      });
+    });
+
     it("stays a denial for a CLI that does not advertise the capability", async () => {
       // An older CLI on a strict host refuses an answer carrying the annotation.
       for (const accepts of [undefined, () => false]) {
@@ -1985,6 +2004,67 @@ describe("claude.driver / top-level messages that used to be raw JSON", () => {
     expect(event.message.length).toBeLessThan(600);
     expect(event.message).toContain("[event] something_new");
     expect(event.message.endsWith("…")).toBe(true);
+  });
+});
+
+describe("claude.driver / context compaction", () => {
+  const status = (uuid: string, fields: Record<string, unknown>) =>
+    ({ type: "system", subtype: "status", uuid, session_id: "s1", status: null, ...fields }) as any;
+  const boundary = (uuid: string) => ({
+    type: "system", subtype: "compact_boundary", uuid, session_id: "s1",
+    compact_metadata: { trigger: "auto", pre_tokens: 150000, post_tokens: 9000 },
+  }) as any;
+  const userText = (text: string) =>
+    ({ type: "user", uuid: "u1", session_id: "s1", parent_tool_use_id: null, message: { role: "user", content: text } }) as any;
+  const summary = "This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.";
+
+  it("shows a compaction as one row that the boundary completes, without the summary", () => {
+    const cs = makeClaudeSession();
+    expect(mapSDKMessage(status("st-1", { status: "compacting" }), cs)).toEqual([expect.objectContaining({
+      type: "log", message: "Compacting context…",
+      metadata: { source: "context_compaction", itemId: "st-1", phase: "start" },
+    })]);
+    expect(mapSDKMessage(status("st-2", { status: "compacting" }), cs)).toEqual([]);
+
+    expect(mapSDKMessage(boundary("cb-1"), cs)).toEqual([expect.objectContaining({
+      type: "log", message: "Context compacted",
+      metadata: expect.objectContaining({ source: "context_compaction", itemId: "st-1", phase: "complete", pre_tokens: 150000 }),
+    })]);
+    expect(mapSDKMessage(status("st-3", { compact_result: "success" }), cs)).toEqual([]);
+    expect(mapSDKMessage(userText(summary), cs)).toEqual([]);
+    expect(mapSDKMessage({ ...userText(summary), message: { role: "user", content: [{ type: "text", text: summary }] } }, cs))
+      .toEqual([]);
+  });
+
+  it("completes a compaction that never reported its start", () => {
+    expect(mapSDKMessage(boundary("cb-manual"), makeClaudeSession())).toEqual([expect.objectContaining({
+      metadata: expect.objectContaining({ source: "context_compaction", itemId: "cb-manual", phase: "complete" }),
+    })]);
+  });
+
+  it("warns about a failed compaction and starts the next one afresh", () => {
+    const cs = makeClaudeSession();
+    mapSDKMessage(status("st-1", { status: "compacting" }), cs);
+    expect(mapSDKMessage(status("st-2", { compact_result: "failed", compact_error: "Conversation too long" }), cs))
+      .toEqual([expect.objectContaining({ level: "warn", message: "[context] Compaction failed: Conversation too long" })]);
+    expect(mapSDKMessage(status("st-3", { status: "compacting" }), cs)).toEqual([
+      expect.objectContaining({ metadata: expect.objectContaining({ itemId: "st-3", phase: "start" }) }),
+    ]);
+  });
+
+  it("leaves an unfinished compaction behind when the turn ends", () => {
+    const cs = makeClaudeSession();
+    mapSDKMessage(status("st-1", { status: "compacting" }), cs);
+    mapSDKMessage({ type: "result", subtype: "error_during_execution", is_error: true, stop_reason: null } as any, cs);
+    expect(mapSDKMessage(status("st-2", { status: "compacting" }), cs)).toEqual([
+      expect.objectContaining({ metadata: expect.objectContaining({ itemId: "st-2", phase: "start" }) }),
+    ]);
+  });
+
+  it("keeps a user message that only quotes the summary's opening", () => {
+    expect(mapSDKMessage(userText(`Why does it say "${summary}"?`), makeClaudeSession())).toEqual([
+      expect.objectContaining({ type: "log", level: "sdk-user" }),
+    ]);
   });
 });
 

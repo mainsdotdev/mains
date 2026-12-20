@@ -151,7 +151,12 @@ export function createClaudeTurnInput(options: {
     }
   }
 
-  function send(message: ClaudeInputMessage, project: (receipt: Acceptance) => Promise<void>): Promise<Acceptance> {
+  /** `onQueued` runs once the message is on the stream, before Claude accepts it. */
+  function send(
+    message: ClaudeInputMessage,
+    project: (receipt: Acceptance) => Promise<void>,
+    onQueued?: () => void,
+  ): Promise<Acceptance> {
     if (phase !== "open") {
       return Promise.reject(new Error("There is no active Claude turn to steer. The message stays queued."));
     }
@@ -162,7 +167,7 @@ export function createClaudeTurnInput(options: {
       return Promise.reject(new Error("This Claude runtime does not support tracked steering. Update the Claude runtime."));
     }
     if (inputs.has(message.uuid)) return Promise.reject(new Error("This message is already being sent."));
-    return new Promise((resolve, reject) => {
+    const sent = new Promise<Acceptance>((resolve, reject) => {
       const input: Input = { receipt: createInputReceipt(project), resolve, reject };
       input.timer = setTimeout(() => {
         reject(new Error("Timed out waiting for Claude to accept this message. Delivery is unknown."));
@@ -173,6 +178,8 @@ export function createClaudeTurnInput(options: {
       wake?.();
       wake = undefined;
     });
+    onQueued?.();
+    return sent;
   }
 
   function stop() {

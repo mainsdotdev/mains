@@ -86,6 +86,8 @@ import {
 } from "@mains/contracts/claude-permission-modes";
 import {
   cancelPendingRequest,
+  handleToolApprovalResponse,
+  listPendingApprovals,
   requestToolApproval,
 } from "../../../runs/user-input-broker";
 import type { ToolApprovalRequest, ToolApprovalResponse } from "../../../runs/runs.dto";
@@ -742,8 +744,11 @@ export interface SDKSystemMessage {
   max_retries?: number;
   retry_delay_ms?: number;
   error_status?: number | null;
-  // subtype: "plugin_install"
-  status?: "started" | "installed" | "failed" | "completed" | "stopped";
+  // subtypes: "plugin_install" | "status"
+  status?: "started" | "installed" | "failed" | "completed" | "stopped" | "compacting" | "requesting" | null;
+  // subtype: "status" — set when a compaction ends
+  compact_result?: "success" | "failed";
+  compact_error?: string;
   name?: string;
   /**
    * Two shapes behind one field name: free-form prose on "plugin_install", and
@@ -1031,6 +1036,8 @@ interface ClaudeSession {
     sawRateLimitNotice?: boolean;
     /** `system/init`'s protocol capabilities, for features checked mid-turn. */
     capabilities?: string[];
+    /** Transcript row id of the compaction in progress, from its start to its boundary. */
+    compactionId?: string;
   };
   /** Per-run tool-call correlation index (toolCallId → toolName/input). */
   toolCallIndex: Map<string, ClaudeToolCall>;
@@ -1216,8 +1223,23 @@ interface ClaudePermissionBridgeOptions {
 /** Advertised in `system/init` by a CLI that takes `annotations[question].unanswered`. */
 const ASK_USER_UNANSWERED_CAPABILITY = "ask_user_question_unanswered_v1";
 
-/** What the model reads for a question the user closed without answering. */
-const DISMISSED_QUESTION_ANSWER = "The user dismissed this question without answering.";
+/**
+ * The broker answer, with `approved: false`, that closes an AskUserQuestion
+ * card because the user sent a chat message while it was open.
+ */
+const QUESTION_REPLIED_IN_CHAT = "replied_in_chat";
+
+type UnansweredQuestion = "dismissed" | "replied_in_chat";
+
+/**
+ * What the model reads for a question left unanswered. With `replied_in_chat`
+ * a current CLI also tells Claude to go by the user's next message; an older
+ * one only shows this text.
+ */
+const UNANSWERED_QUESTION_ANSWERS: Record<UnansweredQuestion, string> = {
+  dismissed: "The user dismissed this question without answering.",
+  replied_in_chat: "The user replied in the chat instead of answering this question. Go by their next message.",
+};
 
 interface AskedQuestion {
   question?: string;
@@ -1227,24 +1249,43 @@ interface AskedQuestion {
 }
 
 /**
- * AskUserQuestion's answer when the user closes the card. Questions answered
- * before it keep their answers. The model only reads `answers`;
- * `annotations[question].unanswered` records how the rest ended for the
- * transcript.
+ * AskUserQuestion's answer when the user closes the card or replies in the
+ * chat instead. Questions answered before it keep their answers.
+ * `annotations[question].unanswered` tells the CLI how the rest ended.
  */
-function dismissedQuestionsInput(
+function unansweredQuestionsInput(
   toolInput: Record<string, unknown>,
   answered: Record<string, string>,
+  how: UnansweredQuestion,
 ): Record<string, unknown> {
   const questions = (toolInput.questions ?? []) as AskedQuestion[];
   const answers = { ...answered };
-  const annotations: Record<string, { unanswered: "dismissed" }> = {};
+  const annotations: Record<string, { unanswered: UnansweredQuestion }> = {};
   for (const { question } of questions) {
     if (!question || Object.prototype.hasOwnProperty.call(answered, question)) continue;
-    answers[question] = DISMISSED_QUESTION_ANSWER;
-    annotations[question] = { unanswered: "dismissed" };
+    answers[question] = UNANSWERED_QUESTION_ANSWERS[how];
+    annotations[question] = { unanswered: how };
   }
   return { ...toolInput, answers, annotations };
+}
+
+/**
+ * Close the run's open AskUserQuestion cards because the user sent a chat
+ * message. Claude does not take that message while it waits on a card, so
+ * this runs as soon as the message is queued.
+ */
+function replyToQuestionsInChat(runId: string): void {
+  for (const request of listPendingApprovals(runId)) {
+    if (request.kind !== "ask_user" || request.toolName !== "AskUserQuestion") continue;
+    try {
+      handleToolApprovalResponse({
+        requestId: request.requestId, approvalToken: request.approvalToken,
+        approved: false, answer: QUESTION_REPLIED_IN_CHAT,
+      });
+    } catch (error) {
+      logWarn("Could not close a question answered in the chat:", error instanceof Error ? error.message : String(error));
+    }
+  }
 }
 
 interface PermissionDecision {
@@ -1410,7 +1451,8 @@ export function createClaudePermissionBridge({
         // Dismissing a question is not a refusal. A CLI that takes it gets the
         // rest back unanswered, instead of a tool failing as denied.
         if (acceptsUnansweredQuestions()) {
-          return { allowed: true, updatedInput: dismissedQuestionsInput(toolInput, answers) };
+          const how = response.answer === QUESTION_REPLIED_IN_CHAT ? "replied_in_chat" : "dismissed";
+          return { allowed: true, updatedInput: unansweredQuestionsInput(toolInput, answers, how) };
         }
         return { allowed: false, reason: "User denied permission" };
       }
@@ -2320,6 +2362,25 @@ function askUserQuestionResult(value: unknown): Record<string, unknown> | undefi
 // subagent event sequence testable.
 // ─────────────────────────────────────────────────────────────
 
+/** The CLI hands the model its compaction summary as a user message. */
+const CLAUDE_COMPACT_SUMMARY = /^\s*This session is being continued from a previous conversation/;
+
+/** A compaction row shaped like Codex's: a start the boundary later completes. */
+function contextCompactionEvent(
+  itemId: string,
+  phase: "start" | "complete",
+  ts: number,
+  details?: Record<string, unknown>,
+): WorkRunEvent {
+  return {
+    type: "log",
+    message: phase === "start" ? "Compacting context…" : "Context compacted",
+    level: "info",
+    ts,
+    metadata: { source: "context_compaction", itemId, phase, ...details },
+  };
+}
+
 export function mapSDKMessage(
   msg: SDKMessage,
   cs: ClaudeSession,
@@ -2547,24 +2608,16 @@ export function mapSDKMessage(
         userContent = content.map((c) => c.text || "").filter(Boolean).join("\n");
       }
 
-      if (userContent && userContent.trim().length > 0) {
-        const isContinuationSummary = userContent.includes("continued from a previous conversation");
-        if (isContinuationSummary) {
-          events.push({
-            type: "artifact",
-            kind: "report",
-            content: userContent,
-            metadata: { source: "continuation-summary", ...origin },
-          });
-        } else {
-          events.push({
-            type: "log",
-            message: userContent,
-            level: "sdk-user",
-            ts,
-            ...(origin.isFromSubagent ? { metadata: origin } : {}),
-          });
-        }
+      // The compaction row stands in for the summary. It is the model's input,
+      // not a reply, so it stays out of the transcript.
+      if (userContent && userContent.trim().length > 0 && !CLAUDE_COMPACT_SUMMARY.test(userContent)) {
+        events.push({
+          type: "log",
+          message: userContent,
+          level: "sdk-user",
+          ts,
+          ...(origin.isFromSubagent ? { metadata: origin } : {}),
+        });
       }
       break;
     }
@@ -2608,22 +2661,36 @@ export function mapSDKMessage(
           cs.state.lastFastModeState = systemMsg.fast_mode_state;
           events.push(fastModeEvent);
         }
+      } else if (systemMsg.subtype === "status") {
+        // The boundary, not this status, completes a successful compaction:
+        // the order between the two is not part of the SDK contract.
+        if (systemMsg.status === "compacting") {
+          if (!cs.state.compactionId) {
+            cs.state.compactionId = systemMsg.uuid || randomUUID();
+            events.push(contextCompactionEvent(cs.state.compactionId, "start", ts));
+          }
+        } else if (systemMsg.compact_result === "failed") {
+          // A start without a completion reads as interrupted once the turn ends.
+          delete cs.state.compactionId;
+          events.push({
+            type: "log",
+            message: `[context] Compaction failed${systemMsg.compact_error ? `: ${systemMsg.compact_error}` : ""}`,
+            level: "warn",
+            ts,
+            metadata: { source: "compact_failed", error: systemMsg.compact_error },
+          });
+        }
       } else if (systemMsg.subtype === "compact_boundary") {
+        // A manual /compact, or an older CLI, may never report `compacting`.
+        const itemId = cs.state.compactionId ?? (systemMsg.uuid || randomUUID());
+        delete cs.state.compactionId;
         const meta = systemMsg.compact_metadata;
-        const trigger = meta?.trigger ?? "auto";
-        const pre = meta?.pre_tokens;
-        const post = meta?.post_tokens;
-        const tokenPart =
-          typeof pre === "number"
-            ? ` (${pre.toLocaleString()}${typeof post === "number" ? ` → ${post.toLocaleString()}` : ""} tokens)`
-            : "";
-        events.push({
-          type: "log",
-          message: `[context] Conversation compacted${tokenPart} — ${trigger} trigger`,
-          level: "info",
-          ts,
-          metadata: { source: "compact_boundary", ...meta },
-        });
+        events.push(contextCompactionEvent(itemId, "complete", ts, {
+          trigger: meta?.trigger,
+          pre_tokens: meta?.pre_tokens,
+          post_tokens: meta?.post_tokens,
+          duration_ms: meta?.duration_ms,
+        }));
       } else if (systemMsg.subtype === "api_retry") {
         const attempt = systemMsg.attempt;
         const maxRetries = systemMsg.max_retries;
@@ -2823,6 +2890,8 @@ export function mapSDKMessage(
         fallback: describeAssistantError(cs.state.lastAssistantError)?.text,
       });
       cs.state.legacyUncheckedTools?.clear();
+      // A compaction never spans turns; an unfinished one stays interrupted.
+      delete cs.state.compactionId;
       const apiError = failure?.metadata?.source === "api_error";
       const isFinal = resultMsg.subtype === "success" && !failure &&
         (resultMsg.stop_reason == null || resultMsg.stop_reason === "end_turn" || resultMsg.stop_reason === "stop_sequence");
@@ -4672,6 +4741,9 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
         throw new Error("There is no active Claude turn to steer. The message stays queued.");
       }
       const onEvent = cs.onEvent;
+      // A CLI that takes unanswered questions reads an open card as answered
+      // by this message, and has Claude wait for it.
+      const answersQuestions = cs.state.capabilities?.includes(ASK_USER_UNANSWERED_CAPABILITY) ?? false;
       const receipt = await input.send({
         type: "user", uuid: request.clientUserMessageId,
         session_id: cs.state.sessionId!, parent_tool_use_id: null,
@@ -4687,7 +4759,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
           ...request, contextSkills: request.skills, providerTurnId: turnId,
           delivery,
         });
-      });
+      }, answersQuestions ? () => replyToQuestionsInChat(request.runId) : undefined);
       return { turnId: receipt.turnId };
     },
 
