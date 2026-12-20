@@ -130,7 +130,7 @@ describe("backend host acquisition and shutdown", () => {
       expect(created).toMatchObject({ success: true, data: { title: draft.title } });
       const { id, revision } = created.data;
       expect(await socketInvoke(owner, 5, playbooks.runNow, [{ id, revision, entryId: "a", requestId: "prompt" }]))
-        .toMatchObject({ success: false, error: expect.stringContaining("Entry, Mate, or Parallel card at the start of the flow") });
+        .toMatchObject({ success: false, error: expect.stringContaining("Entry, Run, Mate, or Parallel card at the start of the flow") });
       const run = await socketInvoke(owner, 2, playbooks.runNow, [{ id, revision, requestId: "preview",
         test: { stepId: "b", input: "Review this draft" } }]) as { data: { id: string } };
       expect(run).toMatchObject({ success: true });
