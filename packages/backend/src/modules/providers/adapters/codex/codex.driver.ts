@@ -27,6 +27,7 @@ import { findCodexBinaryPath } from "../../providers.utils";
 import { CHANNELS } from "@mains/contracts/channels";
 import { emit } from "../../../../ipc-kit";
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import type { CodexConnectionResult, CodexConnectionStep } from "@mains/contracts/codex-connection";
 import type { ProviderConnectorsUpdatedEvent } from "@mains/contracts/provider-connectors";
 import type { McpServerOauthLoginCompletedNotification } from "./codex-app-server-protocol/generated/v2/McpServerOauthLoginCompletedNotification";
 import { getBackendRuntime } from "../../../../runtime/backend-runtime";
@@ -99,6 +100,21 @@ const CODEX_ACCOUNT_VOICE_SETTINGS_VERSION = "0.174.0";
 const CODEX_VOICE_PREVIEW_LANGUAGE_VERSION = "0.176.0";
 const CODEX_STEER_METADATA_VERSION = "0.177.0";
 const CODEX_HISTORY_IMAGE_DEFERRAL_VERSION = "0.178.0";
+const CONNECTION_CHECK_RPC_TIMEOUT_MS = 10_000;
+
+function parseCodexCliVersion(output: string): string | null {
+  return output.match(/\b\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?/)?.[0] ?? null;
+}
+
+function describeConnectionError(error: unknown, apiKey?: string): string {
+  let message = error instanceof Error ? error.message : "Codex returned an unexpected error.";
+  for (const secret of [apiKey, process.env.OPENAI_API_KEY, process.env.CODEX_API_KEY]) {
+    if (secret) message = message.split(secret).join("[redacted]");
+  }
+  return message.replace(/\b(?:Bearer\s+[^\s"',;]+|sk-[\w-]+)\b/gi, "[redacted]")
+    .replace(/([?&](?:access_token|refresh_token|api_key|client_secret|code)=)[^\s&"']+/gi, "$1[redacted]")
+    .replace(/\s+/g, " ").trim().slice(0, 500) || "Codex returned an unexpected error.";
+}
 
 function compareCodexVersions(left: string, right: string): number | null {
   const parse = (value: string): [number, number, number] | null => {
@@ -392,8 +408,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     const pending = (codexVersionPromise ??= (async () => {
       try {
         const { stdout } = await runCodexCli(["--version"], 8000);
-        const match = stdout.trim().match(/(\d+\.\d+\.\d+[^\s]*)/);
-        return match ? match[1] : stdout.trim() || null;
+        return (parseCodexCliVersion(stdout) ?? stdout.trim()) || null;
       } catch {
         return null;
       }
@@ -474,8 +489,8 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
   // Ensure app-server is running
   // ─────────────────────────────────────────────────────────────
 
-  async function startServer(scope: ResourceScope, cwd?: string): Promise<CodexAppServer> {
-    await ensureCompatibleCodexVersion();
+  async function startServer(scope: ResourceScope, cwd?: string, verifiedVersion?: string): Promise<CodexAppServer> {
+    if (!verifiedVersion) await ensureCompatibleCodexVersion();
     scope.assertActive();
     const binaryPath = findCodexBinary();
     const spawnCwd = cwd ?? os.homedir();
@@ -512,7 +527,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     appServer = server;
 
     // Handshake: initialize → initialized (required before any other RPC)
-    const cliVersion = await getCodexVersion();
+    const cliVersion = verifiedVersion ?? await getCodexVersion();
     scope.assertActive();
     const initializeResponse = await server.sendRequest("initialize", {
       clientInfo: {
@@ -644,8 +659,58 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     return serverLifecycle.ready && appServer?.isRunning ? appServer : null;
   }
 
-  function ensureServer(cwd?: string): Promise<CodexAppServer> {
-    return serverLifecycle.start((scope) => startServer(scope, cwd));
+  function ensureServer(cwd?: string, verifiedVersion?: string): Promise<CodexAppServer> {
+    return serverLifecycle.start((scope) => startServer(scope, cwd, verifiedVersion));
+  }
+
+  async function testCodexConnection(): Promise<CodexConnectionResult> {
+    const steps: CodexConnectionResult["steps"] = [];
+    const apiKey = config.apiKey;
+    let step: CodexConnectionStep = "cli";
+    try {
+      const { stdout, stderr, code } = await runCodexCli(["--version"], 8_000);
+      if (code === null && /\bENOENT\b/.test(stderr)) {
+        throw new Error("The configured Codex executable was not found. Check its path or install the Codex CLI.");
+      }
+      if (code === null && /\b(?:EACCES|EPERM)\b/.test(stderr)) {
+        throw new Error("The configured Codex executable could not be launched. Check its file permissions.");
+      }
+      const version = code === 0 ? parseCodexCliVersion(stdout) : null;
+      if (!version) throw new Error("Could not read the Codex CLI version. Check that the configured executable runs.");
+      if ((compareCodexVersions(version, CODEX_MIN_CLI_VERSION) ?? -1) < 0) {
+        throw new Error("Codex CLI " + version + " is unsupported. Update to " + CODEX_MIN_CLI_VERSION + " or newer.");
+      }
+      steps.push({ step, status: "passed", detail: version });
+
+      step = "appServer";
+      const server = await ensureServer(undefined, version);
+      if (!server.isRunning) throw new Error("The Codex App Server closed before it was ready.");
+      steps.push({ step, status: "passed", detail: "App Server initialized." });
+
+      step = "account";
+      const account = await server.sendRequest("account/read", { refreshToken: false }, CONNECTION_CHECK_RPC_TIMEOUT_MS);
+      if (typeof account?.requiresOpenaiAuth !== "boolean" ||
+          (account.account !== null && typeof account.account?.type !== "string")) {
+        throw new Error("The Codex App Server returned an invalid account response.");
+      }
+      if (!account.account && account.requiresOpenaiAuth) {
+        throw new Error("Sign in to Codex, then test the connection again.");
+      }
+      steps.push({ step, status: "passed", detail: account.account
+        ? "Account detected."
+        : "The configured provider does not require OpenAI sign-in." });
+
+      step = "models";
+      const models = await server.sendRequest("model/list", { limit: 1 }, CONNECTION_CHECK_RPC_TIMEOUT_MS);
+      if (!Array.isArray(models?.data)) throw new Error("The Codex App Server returned an invalid model catalog.");
+      if (!models.data.some((model) => typeof model?.id === "string" && model.id.trim() && !model.hidden)) {
+        throw new Error("Codex returned no selectable models.");
+      }
+      steps.push({ step, status: "passed", detail: "Model catalog available." });
+    } catch (error) {
+      steps.push({ step, status: "failed", detail: describeConnectionError(error, apiKey) });
+    }
+    return { steps };
   }
 
   async function findThreadIdForRun(runId: string): Promise<string | null> {
@@ -917,6 +982,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     selectRealtimeVoice: capabilities.selectRealtimeVoice,
 
     getAccountInfo: capabilities.getAccountInfo,
+    testCodexConnection,
 
     async updateCli(): Promise<CliUpdateResult> {
       const { stdout, stderr, code } = await runCodexCli(["update"], 120000);

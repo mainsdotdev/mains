@@ -628,6 +628,29 @@ describe("matchTurnsToGroups", () => {
     expect(sessions.get(final)?.responseContent).not.toContain("pdf olarak da hazırla");
   });
 
+  it.each([true, false])("gives a turn that only compacts no footer, as Codex never shows one (backend turn: %s)", (withTurn) => {
+    const compaction = (id: string, phase: string, at: number, turnId: number) => ev({
+      id, type: "log", timestamp: new Date(at), content: "Context compacted",
+      metadata: { source: "context_compaction", itemId: `compaction-${turnId}`, phase },
+    });
+    const groups = groupEvents([
+      ev({ id: "p1", timestamp: new Date(1000), content: "/compact", metadata: { kind: "user-prompt", turnId: 1 } }),
+      compaction("c1-start", "start", 2000, 1),
+      compaction("c1-done", "complete", 9000, 1),
+      ev({ id: "p2", timestamp: new Date(10000), content: "go on", metadata: { kind: "user-prompt", turnId: 2 } }),
+      compaction("c2-start", "start", 11000, 2),
+      compaction("c2-done", "complete", 12000, 2),
+      ev({ id: "a2", timestamp: new Date(13000), content: "done", metadata: { kind: "report", source: "agent_message", turnId: 2 } }),
+    ]);
+    expect(groups.map((group) => group.type)).toEqual(["info", "context_compaction", "info", "context_compaction", "response"]);
+    const turns = withTurn ? [
+      { ...turn(0, "claude"), endedAt: 9, elapsedMs: 8000 },
+      { ...turn(1, "claude"), endedAt: 13, elapsedMs: 3000 },
+    ] : [];
+    const sessions = matchTurnsToGroups(groups, turns, new Date(1000), true);
+    expect([...sessions.keys()].map((index) => groups[index].events[0].id)).toEqual(["a2"]);
+  });
+
   it.each([true, false])("puts the footer after the visible final answer when a later image breaks out (backend turn: %s)", (withTurn) => {
     const groups = groupEvents([
       ev({ id: "prompt", timestamp: new Date(1000), metadata: { kind: "user-prompt" } }),

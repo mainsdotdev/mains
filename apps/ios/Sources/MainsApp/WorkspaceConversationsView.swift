@@ -47,17 +47,11 @@ struct TargetConversationsView: View {
         return isWorkspace ? "Workspace" : "Project"
     }
     private var runs: [Conversation] {
-        guard let targetSpace else { return [] }
+        guard case .project(let id) = target, let targetSpace else { return [] }
         return session.conversations.filter {
-            $0.assistantId == nil && belongsToTarget($0) && $0.mode == targetSpace.mode
+            $0.assistantId == nil && $0.collectionId == id && $0.mode == targetSpace.mode
         }.sorted {
             ($0.pinnedAt ?? .distantPast, $0.updatedAt) > ($1.pinnedAt ?? .distantPast, $1.updatedAt)
-        }
-    }
-    private func belongsToTarget(_ run: Conversation) -> Bool {
-        switch target {
-        case .workspace(let id): run.workspaceId == id
-        case .project(let id): run.collectionId == id
         }
     }
     private var targetSpace: Space? {
@@ -77,7 +71,7 @@ struct TargetConversationsView: View {
     }
     var body: some View {
         let space = composerSpace
-        listScreen
+        targetScreen
         #if MAINS_GPT_LIVE
         .opacity(preparingVoice ? 0 : 1)
         .allowsHitTesting(!preparingVoice)
@@ -121,17 +115,20 @@ struct TargetConversationsView: View {
         .modifier(ConversationActionPrompts(session: session, request: $chatAction))
     }
 
-    private var listScreen: some View {
+    private var targetScreen: some View {
         ZStack {
-            if !composerFocused {
+            if isWorkspace {
+                targetHeader.padding(.horizontal, 16).padding(.top, 8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else if !composerFocused {
                 conversationReader
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -8)))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.easeInOut(duration: 0.2), value: composerFocused)
-        .allowsHitTesting(!composerFocused)
-        .accessibilityHidden(composerFocused)
+        .allowsHitTesting(isWorkspace || !composerFocused)
+        .accessibilityHidden(!isWorkspace && composerFocused)
         .overlay {
             if composerFocused { KeyboardDismissBackground() }
         }
@@ -144,13 +141,12 @@ struct TargetConversationsView: View {
 
     private var conversationReader: some View {
         let runs = self.runs
-        let emptyMessage: LocalizedStringKey = isWorkspace ? "No runs in this workspace yet." : "No chats in this project yet."
         return Group {
             if runs.isEmpty {
                 EmptyStateLayout {
                     targetHeader.padding(.horizontal, 16).padding(.top, 8)
                 } content: {
-                    EmptyStateView(artwork: isWorkspace ? .spaces : .chats, description: Text(emptyMessage))
+                    EmptyStateView(artwork: .chats, description: Text("No chats in this project yet."))
                 }
             } else {
                 conversationList(runs)

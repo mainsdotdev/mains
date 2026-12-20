@@ -434,7 +434,7 @@ underlying tooling.
   expired requests cannot return from stale responses. Offline/error views label
   last-known work, hide decisions and disable Stop. The inbox never changes the
   selected transcript or persists decision evidence. Demo uses the same reader.
-  Activity, the sidebar, and workspace and project chat lists show each provider's
+  Activity, the sidebar, and project chat lists show each provider's
   logo once, in last-use order, with the current provider in front. VoiceOver
   reads the provider names in that order.
 - The unpaired home keeps its sidebar and shows a centered QR scanning control.
@@ -530,18 +530,18 @@ underlying tooling.
   as their rows appear. The complete text stays out of the cache and main transcript.
   **Try subagents** replays working/completed Security
   and Tests agents; **Explore Mains** includes their prepared completed reports.
-- The sidebar lists Code workspaces and branches or Work/Chat projects and
-  recent conversations. The header shows the available modes beside the Mains
-  logo. The fixed footer holds **New**, Search and Settings.
-- In Code, open **Sidebar view** beside **Workspaces** or **Projects** to switch
-  between **Workspaces** (the default) and **Chats by project**. The phone remembers
-  the view and collapsed groups for each pairing. Pinned chats appear first,
+- The sidebar lists projects and conversations for Code, Work and Chat. The
+  header shows the available modes beside the Mains logo. The fixed footer holds
+  **New**, Search and Settings.
+- In Code, chats are grouped by project. The phone remembers collapsed groups
+  for each pairing. Pinned chats appear first,
   followed by the computer's custom sections and projects. Long-press a chat to
   pin or unpin it. Unpinning restores its original section or project. Manage
   custom sections on the computer.
   Each project combines its checkouts, worktrees and matching Bridge replicas,
-  with five rows initially. Tap **Show more** for older chats. Tap the compose
-  icon to open a local workspace, or long-press the project to choose a checkout.
+  with five rows initially. Tap **Show more** for older chats. The compose
+  icon opens a new draft with the local workspace and branch shown. Long-press
+  the project to choose a checkout or access its workspace actions.
   Computers with `mobileCodeSidebar` provide section names and independent pages
   of chat metadata. Older versions group available chats by project.
 - **New** recalls the provider, model and effort of the last accepted send
@@ -918,7 +918,7 @@ test follows pairing → conversation → send → live reply → durable reply 
 The chat interaction test also checks refusal recovery, a draft written during a
 reply, stopping without losing the reading position, Latest, draft navigation and
 a real socket interruption/recovery against the fixture. The home UI test opens
-both sidebar layouts, changes all three modes, selects a workspace/model/effort/
+the project sidebar, changes all three modes, selects a workspace/model/effort/
 permission, starts a conversation, checks its actual wire payload and relaunches
 to verify saved preferences.
 The home recovery test interrupts the socket, checks Reconnecting → Syncing → Live,

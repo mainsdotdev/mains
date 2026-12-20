@@ -381,6 +381,7 @@ export const CHANNELS = {
     disable: "providers:disable",
     enable: "providers:enable",
     getAccountInfo: "providers:getAccountInfo",
+    testCodexConnection: "providers:testCodexConnection",
     getAll: "providers:getAll",
     getById: "providers:getById",
     getByKind: "providers:getByKind",

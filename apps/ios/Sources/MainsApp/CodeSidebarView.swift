@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct CodeSidebarGroup: View {
+struct CodeSidebarGroup<WorkspaceActions: View>: View {
     #if DEBUG && targetEnvironment(simulator)
     @ObserveHotReload private var hotReload
     #endif
@@ -10,6 +10,7 @@ struct CodeSidebarGroup: View {
     @Binding var chatAction: ConversationActionRequest?
     let openConversation: (String) -> Void
     let openWorkspace: (String) -> Void
+    let workspaceActions: (Workspace) -> WorkspaceActions
     @State private var extra = 0
     @State private var retry = 0
     @State private var loading = false
@@ -110,7 +111,15 @@ struct CodeSidebarGroup: View {
         .contextMenu {
             ForEach(group.workspaces) { workspace in
                 Button { openWorkspace(workspace.id) } label: {
-                    Label(workspace.name, systemImage: workspace.isReplica == true ? "lock" : "folder")
+                    Label(workspace.name, systemImage: workspace.isReplica == true ? "lock" : workspace.pinnedAt != nil ? "pin" : "folder")
+                }
+                .accessibilityIdentifier("openWorkspace-\(workspace.id)")
+            }
+            if session.supportsWorkspaceManagement {
+                Section {
+                    ForEach(group.workspaces.filter { $0.isReplica != true }) { workspace in
+                        Menu("Manage \(workspace.name)", systemImage: "gearshape") { workspaceActions(workspace) }
+                    }
                 }
             }
         }

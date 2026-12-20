@@ -29,6 +29,7 @@ import { StructuredOutputsModal } from "./structured-outputs-modal";
 import { HomeCardSettings } from "./home-card-settings";
 import { CodexVoiceSettings } from "./codex-voice-settings";
 import { CodexHooksSettings } from "./codex-hooks-settings";
+import { CodexConnectionSettings } from "./codex-connection-settings";
 import type { CodexAdapterConfig } from "../../../../shared/adapter.types";
 import type { CodexMemorySetting } from "../../../../shared/adapter.types";
 
@@ -637,6 +638,8 @@ export default function CodexSettings() {
           </div>
         </SettingsRow>
       </SettingsSection>
+
+      <CodexConnectionSettings providerEnabled={provider?.isEnabled === true} />
 
       <StructuredOutputsModal
         isOpen={isStructuredOutputsModalOpen}

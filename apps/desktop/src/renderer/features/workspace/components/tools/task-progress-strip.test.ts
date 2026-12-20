@@ -65,6 +65,16 @@ describe("selectTaskPresentation", () => {
     expect(selectTaskPresentation({ ...AGENT_TASK, ambient: true })).toBeNull();
   });
 
+  it("leaves a foreground command to its own row until it moves to the background", () => {
+    const foreground: TaskMetadata = { ...BASH_TASK, status: "completed", isBackgrounded: false };
+    expect(selectTaskPresentation(foreground)).toBeNull();
+    expect(selectTaskPresentation({ ...foreground, status: "running", phase: "started" })).toBeNull();
+    expect(selectTaskPresentation({ ...foreground, isBackgrounded: true })).toMatchObject({ label: "Finished in background" });
+    // Without the flag the strip cannot tell, so it stays.
+    expect(selectTaskPresentation({ ...foreground, isBackgrounded: undefined })).toMatchObject({ label: "Finished in background" });
+    expect(selectTaskPresentation({ ...AGENT_TASK, isBackgrounded: false })).toMatchObject({ label: "Subagent finished" });
+  });
+
   it("renders nothing without metadata", () => {
     expect(selectTaskPresentation(undefined, undefined)).toBeNull();
   });

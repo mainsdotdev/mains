@@ -303,7 +303,6 @@ import Testing
         session.setActive(true)
         try session.startDemo()
         try await eventually { session.isConnected }
-        session.setChatsByProject(true)
         #expect(!session.supportsCodeSidebar)
         #expect(session.codeSidebar.sections.isEmpty)
         let project = try #require(session.codeSidebar.projects.first { $0.chats.contains { $0.chatSectionId != nil } })
@@ -315,8 +314,6 @@ import Testing
     @Test @MainActor func codeSidebarReadsOlderMembersWithoutSelectingThemAndRejectsStalePages() async throws {
         let (session, backend, probe, selected) = try await setup("developer")
         defer { session.exitDemo(); backend.shutdown() }
-        #expect(!session.codeSidebarPreferences.byProject)
-        session.setChatsByProject(true)
         let release = try #require(session.codeSidebar.sections.first { $0.title == "Release" })
         let scope = try #require(release.scope)
         let older = try #require(release.chats.first?.id)
@@ -343,7 +340,8 @@ import Testing
         session.toggleCodeGroup(release)
         #expect(session.codeSidebarPreferences.collapsed.contains(release.id))
         #expect(session.codeChatPages[scope] == nil)
-        session.setChatsByProject(false)
+        try await session.loadCodeChats(release, showing: 10)
+        #expect(session.codeChatPages[scope] == nil)
         #expect(session.viewingRunID == selected)
     }
 

@@ -3,6 +3,7 @@ import { appEvents } from "@/lib/transport/events";
 import type { RootState } from "../index";
 import { providerAccountCacheKey, providerCatalogConfigKey } from "@mains/backend/shared/provider-catalog";
 import type { CodexPermissionCatalog } from "@mains/contracts/codex-permissions";
+import { CODEX_CONNECTION_CHECK_TIMEOUT_MS, type CodexConnectionResult } from "@mains/contracts/codex-connection";
 import type { CodexHookCatalog, SetCodexHookEnabledInput } from "@mains/contracts/codex-hooks";
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import type { EffortLevel } from "@mains/contracts/effort-levels";
@@ -499,6 +500,13 @@ export const providersApi = baseApi.injectEndpoints({
       keepUnusedDataFor: 300,
     }),
 
+    testCodexConnection: builder.mutation<CodexConnectionResult, void>({
+      query: () => ({
+        handler: CHANNELS.providers.testCodexConnection,
+        timeoutMs: CODEX_CONNECTION_CHECK_TIMEOUT_MS,
+      }),
+    }),
+
     updateProviderCli: builder.mutation<CliUpdateResult, string>({
       query: (id) => ({
         handler: CHANNELS.providers.updateCli,
@@ -713,6 +721,7 @@ export const {
   useGetProviderSkillsQuery,
   useLazyGetProviderSkillsQuery,
   useGetProviderAccountInfoQuery,
+  useTestCodexConnectionMutation,
   useUpdateProviderCliMutation,
   useGetProviderPluginsQuery,
   useLazyGetProviderPluginsQuery,

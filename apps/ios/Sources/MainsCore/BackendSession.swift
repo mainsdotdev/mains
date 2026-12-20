@@ -2329,12 +2329,6 @@ public final class BackendSession {
                     sections: codeSections, accountID: accountID)
     }
 
-    func setChatsByProject(_ enabled: Bool) {
-        codeSidebarPreferences.byProject = enabled
-        if !enabled { invalidateCodeChatPages() }
-        saveCache()
-    }
-
     func toggleCodeGroup(_ group: CodeChatGroup) {
         if !codeSidebarPreferences.collapsed.insert(group.id).inserted {
             codeSidebarPreferences.collapsed.remove(group.id)
@@ -2359,7 +2353,7 @@ public final class BackendSession {
     /// Only the expanded group owns these rows. Never grow the global snapshot or
     /// load a transcript to fill the sidebar.
     func loadCodeChats(_ group: CodeChatGroup, showing count: Int) async throws {
-        guard let scope = group.scope, codeSidebarPreferences.byProject, !codeSectionsUnavailable,
+        guard let scope = group.scope, !codeSectionsUnavailable,
               !codeSidebarPreferences.collapsed.contains(group.id), supportsCodeSidebar, isConnected,
               let transport, let accountID else { return }
         let current = generation, revision = codeSidebarRevision

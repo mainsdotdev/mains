@@ -6,7 +6,6 @@ struct CodeChatSection: Codable, Equatable, Identifiable, Sendable {
 }
 
 struct CodeSidebarPreferences: Codable, Equatable, Sendable {
-    var byProject = false
     var collapsed: Set<String> = []
 }
 

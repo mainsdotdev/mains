@@ -277,6 +277,8 @@ export function createWorkRunAdapter(driver: ProviderDriver): WorkRunAdapter {
   if (driver.clearGoal) adapter.clearGoal = driver.clearGoal.bind(driver);
   if (driver.getAccountInfo)
     adapter.getAccountInfo = driver.getAccountInfo.bind(driver);
+  if (driver.testCodexConnection)
+    adapter.testCodexConnection = driver.testCodexConnection.bind(driver);
   if (driver.updateCli) adapter.updateCli = driver.updateCli.bind(driver);
   if (driver.listPlugins) adapter.listPlugins = driver.listPlugins.bind(driver);
   if (driver.listInstalledPlugins)

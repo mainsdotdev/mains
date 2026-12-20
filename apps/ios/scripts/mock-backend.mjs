@@ -242,7 +242,7 @@ function reset(longHistory = false, home = false, design = false, workspaceList 
 }
 reset();
 const workspaces = [{ id: 'fixture-workspace', name: 'mains', projectId: 'fixture-project', rootPath: '/fixture/mains', status: 'in_progress', updatedAt: new Date(), isArchived: false, isReplica: false },
-  { id: 'fixture-docs', name: 'docs', projectId: 'fixture-project', rootPath: '/fixture/docs', status: 'todo', updatedAt: new Date(), isArchived: false, isReplica: false }];
+  { id: 'fixture-docs', name: 'docs', projectId: 'fixture-project', rootPath: '/fixture/docs', status: 'todo', updatedAt: new Date(Date.now() - 60000), isArchived: false, isReplica: false }];
 const collections = [{ id: 'fixture-kitchen', name: 'Kitchen Notes', icon: 'icon:heart|amber', isArchived: false },
   { id: 'fixture-life', name: 'Life', icon: 'icon:heart|red', isArchived: false },
   { id: 'fixture-trips', name: 'Trips & Things', icon: 'icon:globe|green', isArchived: false }];

@@ -181,6 +181,7 @@ export function registerProvidersIpc(): void {
     CHANNELS.providers.getAccountInfo,
     handle((id: string) => providersService.getAccountInfo(id)),
   );
+  ipcMain.handle(CHANNELS.providers.testCodexConnection, handle(() => providersService.testCodexConnection()));
 
   ipcMain.handle(
     CHANNELS.providers.updateCli,
@@ -306,6 +307,7 @@ export function unregisterProvidersIpc(): void {
     CHANNELS.providers.changeMobileGoal,
     CHANNELS.providers.clearGoal,
     CHANNELS.providers.getAccountInfo,
+    CHANNELS.providers.testCodexConnection,
     CHANNELS.providers.updateCli,
     CHANNELS.providers.getPlugins,
     CHANNELS.providers.cancelPluginCatalog,

@@ -4,6 +4,7 @@
 // ─────────────────────────────────────────────────────────────
 
 import type { CodexPermissionCatalog } from "@mains/contracts/codex-permissions";
+import type { CodexConnectionResult } from "@mains/contracts/codex-connection";
 import type { CodexHookCatalog, SetCodexHookEnabledInput } from "@mains/contracts/codex-hooks";
 import type { ClaudePermissionMode } from "@mains/contracts/claude-permission-modes";
 import type { EffortLevel } from "@mains/contracts/effort-levels";
@@ -845,6 +846,7 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
    * Read account info from the provider.
    */
   getAccountInfo?(): Promise<AccountInfo>;
+  testCodexConnection?(): Promise<CodexConnectionResult>;
 
   /**
    * Update the provider's CLI to the latest version (e.g. `agent update`).
@@ -1085,6 +1087,7 @@ export interface ProviderDriver extends RealtimeAdapterControls {
   setCodexMemorySetting?(setting: CodexMemorySetting, enabled: boolean): Promise<void>;
   resetCodexMemories?(): Promise<void>;
   getAccountInfo?(): Promise<AccountInfo>;
+  testCodexConnection?(): Promise<CodexConnectionResult>;
   updateCli?(): Promise<CliUpdateResult>;
   listPlugins?(signal?: AbortSignal): Promise<PluginListResponse>;
   listInstalledPlugins?(workspacePath?: string): Promise<PluginListResponse>;

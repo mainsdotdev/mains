@@ -36,7 +36,6 @@ struct SidebarView: View {
     static let openingDuration: TimeInterval = 0.28
     private static let bottomBarHeight: CGFloat = 48
     private static let utilityControlWidth: CGFloat = 48
-    private let menuInset: CGFloat = 12
     private let menuIconWidth: CGFloat = 22
     private let menuIconSize: CGFloat = 20
     private let menuIconSpacing: CGFloat = 10
@@ -126,7 +125,7 @@ struct SidebarView: View {
                 if session.pairing != nil {
                     shortcuts.padding(.bottom, 34)
                 }
-                if space?.mode == "developer", session.codeSidebarPreferences.byProject {
+                if space?.mode == "developer" {
                     let list = session.codeSidebar
                     if let pinned = list.pinned { codeGroup(pinned) }
                     ForEach(list.sections) { codeGroup($0) }
@@ -134,31 +133,10 @@ struct SidebarView: View {
                         Button("Retry loading sections") { Task { await session.refresh() } }
                             .font(.subheadline).frame(minHeight: 44)
                     }
-                    codeHeading("Projects")
+                    sectionTitle("Projects").padding(.top, 6)
                     ForEach(list.projects) { codeGroup($0) }
                     if let recents = list.recents { codeGroup(recents) }
                     if list.projects.isEmpty && list.recents == nil { empty("No projects yet.") }
-                } else if space?.mode == "developer" {
-                    let codePins = pinnedChats
-                    if !codePins.isEmpty {
-                        sectionTitle("Pinned chats")
-                        ForEach(codePins) { conversationRow($0) }
-                    }
-                    let pinned = session.workspaces.filter { $0.pinnedAt != nil }
-                    let regular = session.workspaces.filter { $0.pinnedAt == nil }
-                    if !pinned.isEmpty {
-                        if regular.isEmpty {
-                            codeHeading("Pinned workspaces")
-                        } else {
-                            sectionTitle(codePins.isEmpty ? "Pinned" : "Pinned workspaces").padding(.top, codePins.isEmpty ? 0 : 22)
-                        }
-                        ForEach(pinned) { workspaceRow($0) }
-                    }
-                    if !regular.isEmpty || pinned.isEmpty {
-                        codeHeading("Workspaces").padding(.top, pinned.isEmpty && codePins.isEmpty ? 0 : 16)
-                        if regular.isEmpty { empty("No workspaces yet.") }
-                        ForEach(regular) { workspaceRow($0) }
-                    }
                 } else {
                     let pinned = pinnedChats
                     if !pinned.isEmpty {
@@ -179,7 +157,7 @@ struct SidebarView: View {
                     }
                 }
             }
-            .padding(.leading, leadingInset + menuInset)
+            .padding(.leading, leadingInset)
             .padding(.trailing, Self.controlInset)
             .padding(.bottom, 24)
             .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
@@ -195,7 +173,7 @@ struct SidebarView: View {
         .pullToRefresh { await session.refresh() }
         .scrollIndicators(.hidden)
         .modifier(SidebarScrollFade())
-        .id("\(session.ownership):\(space?.id ?? ""):\(space?.mode ?? ""):\(session.codeSidebarPreferences.byProject)")
+        .id("\(session.ownership):\(space?.id ?? ""):\(space?.mode ?? "")")
     }
     private var shortcuts: some View {
         VStack(spacing: 0) {
@@ -341,31 +319,9 @@ struct SidebarView: View {
             .padding(.bottom, 6).accessibilityAddTraits(.isHeader)
     }
 
-    private func codeHeading(_ title: String) -> some View {
-        HStack(spacing: 4) {
-            sectionTitle(title).padding(.top, 6)
-            Spacer(minLength: 0)
-            Menu {
-                Picker("Sidebar view", selection: Binding(get: { session.codeSidebarPreferences.byProject },
-                                                          set: { session.setChatsByProject($0) })) {
-                    Label("Workspaces", systemImage: "folder").tag(false)
-                    Label("Chats by project", systemImage: "bubble.left.and.bubble.right").tag(true)
-                }.pickerStyle(.inline)
-            } label: {
-                RegistryIcon(token: "sidebar-filter", fallback: "line.3.horizontal.decrease", size: 19, tint: .primary)
-                    .frame(width: 32, height: 32)
-                    .background(session.codeSidebarPreferences.byProject ? Color.primary.opacity(0.10) : .clear, in: .circle)
-                    .frame(width: 44, height: 44).contentShape(.rect)
-            }
-            .accessibilityLabel("Sidebar view")
-            .accessibilityValue(session.codeSidebarPreferences.byProject ? "Chats by project" : "Workspaces")
-            .accessibilityIdentifier("codeSidebarView")
-        }
-    }
-
     private func codeGroup(_ group: CodeChatGroup) -> some View {
         CodeSidebarGroup(session: session, group: group, isVisible: isVisible, chatAction: $chatAction,
-                         openConversation: openConversation, openWorkspace: openWorkspace)
+                         openConversation: openConversation, openWorkspace: openWorkspace, workspaceActions: workspaceMenu)
     }
     private func empty(_ title: String) -> some View { Text(title).font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 8) }
     private func collectionSection(_ collection: ProjectCollection) -> some View {
@@ -415,28 +371,6 @@ struct SidebarView: View {
         }.buttonStyle(.plain).accessibilityIdentifier("conversation-\(run.id)")
             .accessibilityValue(run.isReplica == true ? "Read-only, synced through Bridge" : run.pinnedAt != nil ? "Pinned" : "")
             .contextMenu { ConversationMenuActions(session: session, run: run, request: $chatAction) }
-    }
-
-    private func workspaceRow(_ workspace: Workspace) -> some View {
-        Button { openWorkspace(workspace.id) } label: {
-            HStack(spacing: 8) {
-                WorkspaceLabel(session: session, workspace: workspace,
-                               iconColumnWidth: menuIconWidth, iconSpacing: menuIconSpacing,
-                               iconSize: menuIconSize, fallbackIconAsset: folderAsset,
-                               nameFont: .body.width(.expanded))
-                if session.pendingWorkspaceAction?.workspaceID == workspace.id, session.pendingWorkspaceAction?.status == .sending {
-                    ProgressView().controlSize(.small).accessibilityLabel("Updating workspace")
-                }
-            }.padding(.vertical, 10).frame(minHeight: 44).contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("workspace-\(workspace.id)")
-        .accessibilityValue(workspace.pinnedAt != nil ? "Pinned" : "")
-        .contextMenu {
-            if workspace.isReplica != true && session.supportsWorkspaceManagement {
-                workspaceMenu(workspace)
-            }
-        }
     }
 
     @ViewBuilder private func workspaceMenu(_ workspace: Workspace) -> some View {

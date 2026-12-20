@@ -3,6 +3,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import type { RealtimeVoiceCatalog } from "@mains/contracts/realtime";
+import type { CodexConnectionResult } from "@mains/contracts/codex-connection";
 import { toast } from "@/components/ui";
 import type { AccountInfo, RateLimitInfo } from "@/lib/redux/api/providersApi";
 import type { CodexAdapterConfig } from "../../../../shared/adapter.types";
@@ -17,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   consumeCredit: vi.fn(),
   dispatch: vi.fn(),
   selectVoice: vi.fn(),
+  testConnection: vi.fn(),
+  connection: { isLoading: false } as { isLoading: boolean; data?: CodexConnectionResult; error?: unknown },
   webSearchMode: undefined as CodexAdapterConfig["webSearchMode"],
   accountInfo: undefined as AccountInfo | undefined,
   voiceCatalog: vi.fn(() => ({ data: undefined as RealtimeVoiceCatalog | undefined })),
@@ -37,6 +40,7 @@ vi.mock("@/lib/redux/api", () => ({
   useGetProviderRateLimitsQuery: mocks.usage,
   useGetCodexResetCreditDetailsQuery: mocks.creditDetails,
   useGetProviderAccountInfoQuery: () => ({ data: mocks.accountInfo, isLoading: false }),
+  useTestCodexConnectionMutation: () => [mocks.testConnection, mocks.connection],
   useGetProviderRealtimeVoicesQuery: mocks.voiceCatalog,
   useSelectProviderRealtimeVoiceMutation: () => [mocks.selectVoice, { isLoading: false }],
   useConsumeProviderRateLimitResetCreditMutation: () => [mocks.consumeCredit, { isLoading: false }],
@@ -80,6 +84,8 @@ beforeEach(() => {
   mocks.webSearchMode = undefined;
   mocks.permissionCatalog = { profilesSupported: true, profiles: [], allowedSandboxModes: null, allowedApprovalPolicies: null, requiresNamedProfile: false };
   mocks.accountInfo = undefined;
+  mocks.testConnection.mockReset();
+  mocks.connection = { isLoading: false };
   mocks.voiceCatalog.mockReset().mockReturnValue({ data: undefined });
   mocks.voiceSettings.mockClear();
   mocks.setMemorySetting.mockReset().mockReturnValue({ unwrap: async () => undefined });
@@ -92,6 +98,49 @@ beforeEach(() => {
 });
 
 describe("Codex account settings", () => {
+  it("keeps a fast connection test visibly loading and shows the result badges at the bottom", async () => {
+    vi.useFakeTimers();
+    try {
+      const data: CodexConnectionResult = { steps: [
+        { step: "cli", status: "passed", detail: "0.179.0" },
+        { step: "appServer", status: "passed", detail: "App Server initialized." },
+        { step: "account", status: "failed", detail: "Sign in to Codex, then test the connection again." },
+      ] };
+      mocks.testConnection.mockResolvedValue({ data });
+      const view = render(<CodexSettings />);
+      const button = screen.getByRole("button", { name: "Test connection" }) as HTMLButtonElement;
+      expect(screen.getByText("Structured Output").compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING)
+        .toBeTruthy();
+      expect(mocks.testConnection).not.toHaveBeenCalled();
+
+      fireEvent.click(button);
+      expect(mocks.testConnection).toHaveBeenCalledOnce();
+      mocks.connection = { isLoading: false, data };
+      view.rerender(<CodexSettings />);
+      await act(async () => vi.advanceTimersByTimeAsync(500));
+      expect(button.disabled).toBe(true);
+      expect(screen.getByText("Testing Codex connection…").getAttribute("data-status-tone")).toBe("progress");
+      expect(screen.queryByText("Connection test stopped at Sign-in.")).toBeNull();
+
+      await act(async () => vi.advanceTimersByTimeAsync(350));
+      expect(button.disabled).toBe(false);
+      expect(screen.getByText("Connection test stopped at Sign-in.")).toBeTruthy();
+      const cli = screen.getByText("Codex CLI", { exact: true }).closest("li")!;
+      expect(within(cli).getByText("Passed").getAttribute("data-status-tone")).toBe("success");
+      const account = screen.getByText("Sign-in").closest("li")!;
+      expect(within(account).getByText("Failed").getAttribute("data-status-tone")).toBe("danger");
+      expect(within(account).getByText("Sign in to Codex, then test the connection again.")).toBeTruthy();
+      const catalog = screen.getByText("Model catalog", { exact: true }).closest("li")!;
+      expect(within(catalog).getByText("Not run").getAttribute("data-status-tone")).toBe("neutral");
+
+      fireEvent.click(button);
+      expect(mocks.testConnection).toHaveBeenCalledTimes(2);
+      await act(async () => vi.advanceTimersByTimeAsync(650));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("offers allowed profiles and persists their native id rather than a sandbox value", async () => {
     mocks.permissionCatalog.requiresNamedProfile = true;
     mocks.permissionCatalog.profiles = [

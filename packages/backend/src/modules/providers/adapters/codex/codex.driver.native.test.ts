@@ -126,6 +126,23 @@ async function localCodex({ goals = false } = {}) {
   };
 }
 
+it.skipIf(!binary)("checks a real Codex connection without sending a prompt", async () => {
+  const { config, inputs } = await localCodex();
+  const driver = createCodexDriver(config);
+  try {
+    const report = await driver.testCodexConnection?.();
+    expect(report?.steps, JSON.stringify(report)).toEqual([
+      { step: "cli", status: "passed", detail: expect.any(String) },
+      { step: "appServer", status: "passed", detail: expect.any(String) },
+      { step: "account", status: "passed", detail: expect.any(String) },
+      { step: "models", status: "passed", detail: expect.any(String) },
+    ]);
+    expect(inputs).toHaveLength(0);
+  } finally {
+    await driver.shutdown?.();
+  }
+}, 35_000);
+
 it.skipIf(!binary)("keeps a real Codex Goal run open until its automatic follow-up finishes", async () => {
   const { config, cwd, requests, holdNextResponse } = await localCodex({ goals: true });
   const driver = createCodexDriver({ ...config, goalMode: true });

@@ -886,6 +886,10 @@ input.on("line", (line) => {
       break;
 
     case "account/read":
+      if (["signed-out", "no-openai-auth"].includes(process.env.MAINS_CODEX_FIXTURE_ACCOUNT)) {
+        respond(id, { account: null, requiresOpenaiAuth: process.env.MAINS_CODEX_FIXTURE_ACCOUNT === "signed-out" });
+        break;
+      }
       respond(id, {
         account: process.env.MAINS_CODEX_FIXTURE_ACCOUNT === "bedrock"
           ? {

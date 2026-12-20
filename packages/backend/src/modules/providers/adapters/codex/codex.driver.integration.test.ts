@@ -1878,6 +1878,83 @@ describe("codex.driver / app-server protocol", () => {
     });
   });
 
+  it("tests the initialized App Server, account and catalog without starting a conversation", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-connection-"));
+    tempDirs.push(dir);
+    const logPath = path.join(dir, "rpc.log");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_ACCOUNT", "no-openai-auth");
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+
+    const report = await driver.testCodexConnection!();
+    expect(report.steps.map(({ step, status }) => [step, status])).toEqual([
+      ["cli", "passed"], ["appServer", "passed"], ["account", "passed"], ["models", "passed"],
+    ]);
+    expect(report.steps[2].detail).toContain("does not require OpenAI sign-in");
+    const requests = readProtocolLog(logPath);
+    expect(requests.map(({ method }) => method)).toEqual(["initialize", "initialized", "account/read", "model/list"]);
+    expect(requests[2].params).toEqual({ refreshToken: false });
+    expect(requests[3].params).toEqual({ limit: 1 });
+  });
+
+  it("stops at the CLI when Codex is missing or too old", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-connection-"));
+    tempDirs.push(dir);
+    const absent = createCodexDriver({ binary: path.join(dir, "missing") });
+    drivers.push(absent);
+    expect((await absent.testCodexConnection!()).steps).toEqual([
+      { step: "cli", status: "failed", detail: expect.stringContaining("executable was not found") },
+    ]);
+
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.152.9");
+    const old = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(old);
+    expect((await old.testCodexConnection!()).steps).toEqual([
+      { step: "cli", status: "failed", detail: expect.stringContaining("0.153.0 or newer") },
+    ]);
+  });
+
+  it.each([
+    { method: "initialize", step: "appServer", preceding: ["cli"] },
+    { method: "account/read", step: "account", preceding: ["cli", "appServer"] },
+    { method: "model/list", step: "models", preceding: ["cli", "appServer", "account"] },
+  ])("reports a $method failure against its step and redacts credentials", async ({ method, step, preceding }) => {
+    const apiKey = "fixture-configured-key";
+    vi.stubEnv("MAINS_CODEX_FIXTURE_RPC_ERROR", JSON.stringify({
+      method, code: -32603, message: `Fixture failure for ${apiKey}`, data: "unrelated details",
+    }));
+    const driver = createCodexDriver({ binary: fixtureBinary, apiKey });
+    drivers.push(driver);
+
+    const { steps } = await driver.testCodexConnection!();
+    expect(steps.slice(0, -1).map(({ step, status }) => [step, status])).toEqual(preceding.map((id) => [id, "passed"]));
+    expect(steps.at(-1)).toEqual({
+      step, status: "failed", detail: expect.stringContaining("Fixture failure for [redacted]"),
+    });
+    expect(JSON.stringify(steps)).not.toContain(apiKey);
+  });
+
+  it("asks for sign-in before reading the models when the configured account requires it", async () => {
+    vi.stubEnv("MAINS_CODEX_FIXTURE_ACCOUNT", "signed-out");
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+    expect((await driver.testCodexConnection!()).steps).toEqual([
+      { step: "cli", status: "passed", detail: expect.any(String) },
+      { step: "appServer", status: "passed", detail: expect.any(String) },
+      { step: "account", status: "failed", detail: "Sign in to Codex, then test the connection again." },
+    ]);
+  });
+
+  it("reports a catalog with no selectable models as a model step failure", async () => {
+    vi.stubEnv("MAINS_CODEX_FIXTURE_EMPTY_MODELS", "1");
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+    expect((await driver.testCodexConnection!()).steps.at(-1)).toEqual({
+      step: "models", status: "failed", detail: "Codex returned no selectable models.",
+    });
+  });
+
   it.each(["0.153.0", "0.173.0", "0.176.0", CODEX_APP_SERVER_PROTOCOL_VERSION])("reports Codex %s as supported", async (version) => {
     vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", version);
 

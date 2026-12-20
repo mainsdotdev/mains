@@ -29,6 +29,7 @@ import {
   listCommandsForProvider,
   listSkillsForProvider,
   getAccountInfoForProvider,
+  createWorkAdapter,
   updateCliForProvider,
   listPluginsForProvider,
   listInstalledPluginsForProvider,
@@ -435,6 +436,13 @@ export const providersService = {
   async getAccountInfo(id: string): Promise<AccountInfo> {
     const provider = await requireEnabledProvider(id);
     return getAccountInfoForProvider(provider);
+  },
+
+  async testCodexConnection() {
+    const provider = await requireEnabledProvider(PROVIDER_IDS.codex);
+    const adapter = createWorkAdapter(provider);
+    if (!adapter.testCodexConnection) throw new Error("Codex connection testing is unavailable.");
+    return adapter.testCodexConnection();
   },
 
   async getMobileSettings(id: unknown): Promise<MobileProviderSettings> {

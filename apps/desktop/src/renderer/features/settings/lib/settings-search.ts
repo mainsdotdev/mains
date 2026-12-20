@@ -72,6 +72,7 @@ export const SETTINGS_SEARCH = {
     slashCommands: setting("slash-commands", "Slash Commands", "", () => capabilities.revealInFolder),
   },
   codex: {
+    connection: setting("connection", "Codex connection", "test CLI App Server account models diagnostics"),
     voice: setting("voice", "Voice", "realtime preview audio"),
     followUpSuggestions: setting("follow-up-suggestions", "Follow-up suggestions", "next prompt draft"),
     orbStyle: setting("orb-style", "Orb style", "voice animation"),

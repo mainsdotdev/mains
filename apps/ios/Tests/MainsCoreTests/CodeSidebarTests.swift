@@ -54,4 +54,10 @@ import Testing
         #expect(sidebar.projects.last?.destination(preferred: "tree")?.id == "tree")
         #expect(sidebar.recents?.chats.map(\.id) == ["loose"])
     }
+
+    @Test func restoresCollapsedGroupsFromThePreviousWorkspaceViewPreference() throws {
+        let saved = Data(#"{"byProject":false,"collapsed":["project-mains"]}"#.utf8)
+        let preferences = try JSONDecoder().decode(CodeSidebarPreferences.self, from: saved)
+        #expect(preferences.collapsed == ["project-mains"])
+    }
 }

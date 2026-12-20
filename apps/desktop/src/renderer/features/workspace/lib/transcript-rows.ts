@@ -223,6 +223,13 @@ export function matchTurnsToGroups(
     // time. Nothing to attach it to, so it gets no bar and claims no groups.
     if (bestIdx < lastGroupIdx) continue;
 
+    // Codex compacts only mid-turn, so its footer always follows a reply. A
+    // turn that ends in a compaction (Claude's /compact) shows none either.
+    if (groups[bestIdx]?.type === "context_compaction") {
+      lastGroupIdx = bestIdx + 1;
+      continue;
+    }
+
     // Voice conversation can continue between work turns. Copying a text
     // response must not collect that speech or another turn's hidden work.
     const normalGroups = groups.slice(lastGroupIdx, bestIdx + 1).filter((group) =>
@@ -300,7 +307,7 @@ function computeSessionTimesFromEvents(
         prevGroup.type === "info" &&
         (prevGroup.events[0]?.metadata?.kind === "user-prompt" ||
           prevGroup.events[0]?.type === "status");
-      if (!prevIsPromptOrStatus) {
+      if (!prevIsPromptOrStatus && prevGroup.type !== "context_compaction") {
         const elapsed =
           new Date(prevGroup.endTime).getTime() - turnStartMs;
         if (elapsed > 0) {
@@ -326,7 +333,7 @@ function computeSessionTimesFromEvents(
       lastGroup.type === "info" &&
       (lastGroup.events[0]?.metadata?.kind === "user-prompt" ||
         lastGroup.events[0]?.type === "status");
-    if (!lastIsPromptOrStatus) {
+    if (!lastIsPromptOrStatus && lastGroup.type !== "context_compaction") {
       const elapsed = new Date(lastGroup.endTime).getTime() - turnStartMs;
       if (elapsed > 0) {
         result.set(lastIdx, {
