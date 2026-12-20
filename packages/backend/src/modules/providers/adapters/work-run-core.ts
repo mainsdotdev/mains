@@ -205,6 +205,12 @@ export function createWorkRunAdapter(driver: ProviderDriver): WorkRunAdapter {
     };
   }
 
+  if (driver.compactSession) {
+    const compact = driver.compactSession.bind(driver);
+    adapter.compactContext = (request, onEvent) =>
+      runLifecycle(request.runId, () => compact(request), null, onEvent);
+  }
+
   if (driver.forkSession) {
     const fork = driver.forkSession.bind(driver);
     adapter.forkRun = (request, onEvent) =>

@@ -66,7 +66,8 @@ export interface RunSessionContext {
   accountId: string;
   providerId: string;
   execution: RunExecutionContext;
-  initialPromptContent: string;
+  /** Omitted for maintenance operations that do not add a conversation turn. */
+  initialPromptContent?: string;
   initialModel?: string;
   initialProviderTurnId?: string;
   /** Frozen at delegation, independent of whether the voice call stays open. */
@@ -820,8 +821,10 @@ export function createRunSession(ctx: RunSessionContext): RunSession {
   // ─── Initialize ───
   // Publish only after the turn barrier exists: event sinks can project back
   // into this session synchronously while handling the running announcement.
-  void turns.initialize(toolProjection.ready, ctx.initialPromptContent)
-    .catch((error) => console.error(`[RunSession ${runId}] Initial projection failed:`, error));
+  if (ctx.initialPromptContent !== undefined) {
+    void turns.initialize(toolProjection.ready, ctx.initialPromptContent)
+      .catch((error) => console.error(`[RunSession ${runId}] Initial projection failed:`, error));
+  }
   const session: RunSession = { runId, get phase() { return lifecycle.phase; }, project, abort, finalize, updateBaseRef };
   runSessionRegistry.register(runId, session);
   // Announce the live session, not just its terminal status. Clients that did

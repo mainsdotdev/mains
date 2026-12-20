@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { createRef, type RefObject } from "react";
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Run, RunEvent } from "../types";
 import type { EventGroup } from "../lib/group-events";
 import { WorkspaceEvents } from "./workspace-events";
+import { ContextUsageRing } from "./context-usage-meter";
 
 vi.mock("./tools/tool-call-group", async () => ({
   ...await import("../lib/group-events"),
@@ -60,4 +61,64 @@ it("does not claim an interrupted compaction completed or show old progress in t
   }]} />);
   expect(view.queryByText("Compacting context…")).toBeNull();
   expect(view.getByText("Working…")).toBeTruthy();
+});
+
+it("starts compaction from the Context window and displays its ordinary transcript progress", async () => {
+  const usage = { totalTokens: 156_400, maxTokens: 475_000, percentage: 33, model: "gpt-6.2-sol", ts: 1000 };
+  const idleRun: Run = { ...run, status: "succeeded" };
+  const onSelect = vi.fn(async () => {
+    view.rerender(page(run, [start]));
+  });
+  const page = (currentRun: Run, currentEvents: RunEvent[]) => (
+    <>
+      <ContextUsageRing usage={usage} compactContext={{ disabled: currentRun.status === "running", onSelect }} />
+      <WorkspaceEvents {...props} runs={[currentRun]} currentEvents={currentEvents} />
+    </>
+  );
+  const view = render(page(idleRun, []));
+  const trigger = view.getByRole("button", { name: "Context window 33% used" });
+  fireEvent.mouseEnter(trigger);
+  expect(view.getByRole("button", { name: "Compact" })).toBeTruthy();
+  fireEvent.mouseLeave(trigger);
+  fireEvent.click(trigger);
+  expect(view.getByRole("dialog", { name: "Context window" })).toBeTruthy();
+  fireEvent.click(view.getByRole("button", { name: "Compact" }));
+  await waitFor(() => expect(view.getByRole("status", { name: "Compacting context…" })).toBeTruthy());
+  expect(onSelect).toHaveBeenCalledOnce();
+  expect(view.queryByText("Working…")).toBeNull();
+  fireEvent.click(trigger);
+  expect((view.getByRole("button", { name: "Compact" }) as HTMLButtonElement).disabled).toBe(true);
+  view.rerender(page(idleRun, [start, complete]));
+  expect(view.getAllByRole("separator", { name: "Context compacted" })).toHaveLength(1);
+  expect(view.queryByRole("status", { name: "Compacting context…" })).toBeNull();
+});
+
+it("keeps Compact reachable across the hover gap and truncates the model within its row", () => {
+  vi.useFakeTimers();
+  try {
+    const model = "provider/a-model-name-that-is-too-long-for-the-context-window";
+    const onSelect = vi.fn(async () => {});
+    const view = render(<ContextUsageRing
+      usage={{ model, totalTokens: 18_680, maxTokens: 475_000, percentage: 4, ts: 1000 }}
+      compactContext={{ disabled: false, onSelect }}
+    />);
+    const trigger = view.getByRole("button", { name: "Context window 4% used" });
+    fireEvent.mouseEnter(trigger);
+    fireEvent.mouseLeave(trigger);
+    act(() => vi.advanceTimersByTime(150));
+    const panel = view.getByRole("dialog", { name: "Context window" });
+    fireEvent.mouseEnter(panel);
+    act(() => vi.advanceTimersByTime(300));
+
+    const compact = view.getByRole("button", { name: "Compact" });
+    const modelName = view.getByTitle(model);
+    expect(compact.parentElement).toBe(modelName.parentElement?.parentElement);
+    expect(modelName.classList.contains("truncate")).toBe(true);
+    expect(compact.classList.contains("button-neutral")).toBe(true);
+    fireEvent.mouseLeave(panel);
+    act(() => vi.advanceTimersByTime(300));
+    expect(view.queryByRole("dialog", { name: "Context window" })).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });

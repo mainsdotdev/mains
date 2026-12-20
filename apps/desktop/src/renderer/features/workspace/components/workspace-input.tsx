@@ -1029,6 +1029,22 @@ export function WorkspaceInput({
     }
   };
   const isRunning = !isNewRunTabActive && (activeRun?.status === "running" || activeRun?.status === "queued");
+  const compactContext = !isNewRunTabActive && activeRun?.providerId === "codex" && activeRun.sessionId &&
+    !activeRun.isReplica && !activeRun.isArchived && atlasAccount ? {
+      disabled: isRunning || isLoading || disabled || suspended || providerInactive || voiceForThisRun,
+      async onSelect() {
+        try {
+          const result = await appApi.runs.compactContext({
+            runId: activeRun.id,
+            accountId: atlasAccount.id,
+            expectedTarget: { providerId: activeRun.providerId, spaceId: activeRun.spaceId ?? null },
+          });
+          if (!result.success) toast.error(result.error);
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : "Could not compact context.");
+        }
+      },
+    } : undefined;
   const canShowSampledFollowUp = activeDescriptor.supportsFollowUpSuggestions && activeRun?.status === "succeeded" &&
     followUpTurn?.runId === activeRun.id && followUpTurn.status === "completed" &&
     (!activeRun.endedAt || new Date(followUpTurn.endedAt ?? 0) >= new Date(activeRun.endedAt)) &&
@@ -1200,9 +1216,9 @@ export function WorkspaceInput({
         onDragOver={handleWrapperDragOver}
         onDrop={handleWrapperDrop}
       >
-        {layout !== "floating" && contextUsage && (
+        {layout !== "floating" && (contextUsage || compactContext) && (
           <div className="absolute left-full bottom-2.5 ml-3 z-10">
-            <ContextUsageRing usage={contextUsage} />
+            <ContextUsageRing key={activeRun?.id} usage={contextUsage} compactContext={compactContext} />
           </div>
         )}
         {sendTarget && (

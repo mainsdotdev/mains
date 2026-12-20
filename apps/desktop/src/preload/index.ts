@@ -18,7 +18,7 @@ import type { NativeCommandMenuEvent, NativeCommandMenuRequest } from "../shared
 import type { NavigationRailGlassFrame } from "../shared/navigation-rail-glass";
 import type { NativeDropdownRequest } from "../shared/native-dropdown";
 import { contextBridge, ipcRenderer } from "electron";
-import type { RunExperienceOptions, RunSteerPayload, RunInputStatusPayload, WorkspaceRunListOptions } from "@mains/contracts/runs";
+import type { RunCompactContextPayload, RunExperienceOptions, RunSteerPayload, RunInputStatusPayload, WorkspaceRunListOptions } from "@mains/contracts/runs";
 import type { AnswerAsyncQuestionsPayload, AnswerAsyncQuestionsResponse, DismissAsyncQuestionsPayload } from "@mains/contracts/async-questions";
 import type { CreateRealtimeConversationPayload, CreateRealtimeConversationResponse, RunRealtimeStartPayload, RunRealtimeStopPayload, RunRealtimeEvent } from "@mains/contracts/realtime";
 import type { RunPullRequestCreatedEvent } from "@mains/contracts/runs";
@@ -794,6 +794,7 @@ const api = {
       contextSkills?: Array<{ name: string; path?: string; mentionPath?: string; displayName?: string; description?: string; shortDescription?: string; iconSmall?: string; iconLarge?: string; brandColor?: string; scope?: string }>;
     }) => ipcRenderer.invoke(CHANNELS.runs.continue, payload),
     steer: (payload: RunSteerPayload) => ipcRenderer.invoke(CHANNELS.runs.steer, payload),
+    compactContext: (payload: RunCompactContextPayload): Promise<ServiceResponse<void>> => ipcRenderer.invoke(CHANNELS.runs.compactContext, payload),
     inputStatus: (payload: RunInputStatusPayload) => ipcRenderer.invoke(CHANNELS.runs.inputStatus, payload),
     decidePlan: (payload: PlanDecisionPayload): Promise<ServiceResponse<PlanDecisionResult>> => ipcRenderer.invoke(CHANNELS.runs.decidePlan, payload),
     answerAsyncQuestions: (payload: AnswerAsyncQuestionsPayload): Promise<ServiceResponse<AnswerAsyncQuestionsResponse>> => ipcRenderer.invoke(CHANNELS.runs.answerAsyncQuestions, payload),

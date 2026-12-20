@@ -675,6 +675,9 @@ export interface McpAppExtensionSession {
 /**
  * Interface that all work run adapters must implement
  */
+export type WorkRunCompactRequest = Pick<WorkRunRequest, "runId" | "execution" | "mode" | "model" |
+  "configSnapshot" | "mateApprovalMode" | "mateMcpServers" | "mateIntegrations"> & { sessionId: string };
+
 export interface WorkRunAdapter extends RealtimeAdapterControls {
   /**
    * Start a work run with the given request.
@@ -692,6 +695,7 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
    * @returns Promise resolving to the final result when the continuation completes
    */
   continueRun?(request: WorkRunContinueRequest, onEvent: WorkRunEventHandler): Promise<WorkRunResult>;
+  compactContext?(request: WorkRunCompactRequest, onEvent: WorkRunEventHandler): Promise<WorkRunResult>;
   steerRun?(request: WorkRunSteerRequest): Promise<{ turnId: string }>;
   getInputStatus?(runId: string, clientUserMessageId: string, sessionId?: string): Promise<{ accepted: boolean; turnId?: string; delivery?: "queue" | "steer" }>;
   suggestFollowUp?(threadId: string, turnId: string): Promise<string | null>;
@@ -1008,6 +1012,7 @@ export interface ProviderDriver extends RealtimeAdapterControls {
 
   /** Resume an existing session by id and build the follow-up prompt. */
   resumeSession?(request: WorkRunContinueRequest): Promise<AcquiredSession>;
+  compactSession?(request: WorkRunCompactRequest): Promise<AcquiredSession>;
   steerRun?(request: WorkRunSteerRequest): Promise<{ turnId: string }>;
   getInputStatus?(runId: string, clientUserMessageId: string, sessionId?: string): Promise<{ accepted: boolean; turnId?: string; delivery?: "queue" | "steer" }>;
   suggestFollowUp?(threadId: string, turnId: string): Promise<string | null>;

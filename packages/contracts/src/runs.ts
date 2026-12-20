@@ -132,6 +132,12 @@ export interface RunTarget {
   spaceId: string | null;
 }
 
+export interface RunCompactContextPayload {
+  runId: string;
+  accountId: string;
+  expectedTarget: RunTarget;
+}
+
 export interface RunSteerPayload {
   expectedTarget?: RunTarget;
   runId: string;

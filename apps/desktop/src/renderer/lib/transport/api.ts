@@ -89,6 +89,7 @@ export const appApi = {
     execute: method<typeof window.api.runs.execute>(CHANNELS.runs.execute),
     continue: method<typeof window.api.runs.continue>(CHANNELS.runs.continue),
     steer: method<typeof window.api.runs.steer>(CHANNELS.runs.steer),
+    compactContext: method<typeof window.api.runs.compactContext>(CHANNELS.runs.compactContext),
     inputStatus: method<typeof window.api.runs.inputStatus>(CHANNELS.runs.inputStatus),
     answerAsyncQuestions: method<typeof window.api.runs.answerAsyncQuestions>(CHANNELS.runs.answerAsyncQuestions),
     dismissAsyncQuestions: method<typeof window.api.runs.dismissAsyncQuestions>(CHANNELS.runs.dismissAsyncQuestions),

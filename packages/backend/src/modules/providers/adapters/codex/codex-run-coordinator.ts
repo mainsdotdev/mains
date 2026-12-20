@@ -40,6 +40,7 @@ type TrackedInput = ReturnType<typeof createInputReceipt<string>> & {
 
 export interface CodexRunSession {
   runId: string;
+  kind?: "compaction";
   startTurn: () => Promise<void>;
   model: string | undefined;
   timeout: number;
@@ -91,6 +92,7 @@ interface CodexRunSink {
   turnId?: string;
   /** Owned parent turn still open for steering or interruption. */
   activeTurnId?: string;
+  isCompaction: boolean;
   goal?: GoalContinuation;
   onEvent: WorkRunEventHandler;
   inputs: Map<string, TrackedInput>;
@@ -160,6 +162,9 @@ export function createCodexRunCoordinator(
   ): Promise<{ turnId: string }> {
     const state = activeRuns.get(request.runId);
     const sink = runSinks.get(request.runId);
+    if (sink?.isCompaction) {
+      throw new Error("Wait for context compaction to finish. The message stays queued.");
+    }
     // Capture parent ownership before preparing files; never retarget a late
     // request onto a subsequent turn or a subagent.
     if (!server?.isRunning || !state?.threadId || !sink?.activeTurnId || state.aborted || state.timeoutError) {
@@ -688,6 +693,8 @@ export function createCodexRunCoordinator(
     const sink = runSinks.get(runId);
     if (state.threadId && sink?.activeTurnId) {
       targets.push({ threadId: state.threadId, turnId: sink.activeTurnId });
+    } else if (state.threadId && sink?.isCompaction && !sink.turnId) {
+      targets.push({ threadId: state.threadId, turnId: "" });
     } else if (state.threadId && sink?.goal?.completedTurnId && sink.goal.status === "active") {
       // Between goal turns Codex supports a startup interrupt without a turn id.
       targets.push({ threadId: state.threadId, turnId: "" });
@@ -725,6 +732,7 @@ export function createCodexRunCoordinator(
     onEvent: WorkRunEventHandler,
     timeout: number,
     goalStatus?: string | null,
+    isCompaction = false,
   ): Promise<TurnCompletion> {
     const state = activeRuns.get(runId);
     if (state) state.requireCompletedAgentMessages = serversWithAnswerModeration.has(server);
@@ -960,6 +968,7 @@ export function createCodexRunCoordinator(
 
       const initialGoalStatus = state?.goalStatusBeforeExecution;
       const sink: CodexRunSink = {
+        isCompaction,
         goal: goalStatus === undefined ? undefined : {
           status: initialGoalStatus !== undefined ? initialGoalStatus : goalStatus,
         },
@@ -994,18 +1003,25 @@ export function createCodexRunCoordinator(
     }
 
     let ownedSink: CodexRunSink | undefined;
+    let startingTurn: Promise<void> | undefined;
+    const isCompaction = session.kind === "compaction";
     const onAbort = () => {
       const sink = ownedSink;
       if (!sink || runSinks.get(session.runId) !== sink) return;
       const state = activeRuns.get(session.runId);
       if (state) state.aborted = true;
-      const interruption = server
+      const interrupt = () => server && runSinks.get(session.runId) === sink
         ? interruptRunTurns(
             server,
             session.runId,
             "Failed to interrupt turn",
           )
         : Promise.resolve();
+      // The empty-id interrupt targets startup. Submit it after Codex has
+      // accepted the compact request so it cannot race ahead of the operation.
+      const interruption = isCompaction && startingTurn && !sink.activeTurnId
+        ? startingTurn.then(interrupt, () => {})
+        : interrupt();
       void interruption.finally(async () => {
         await sink.notificationQueue;
         if (runSinks.get(session.runId) === sink) sink.finalize({ status: "canceled" });
@@ -1030,10 +1046,12 @@ export function createCodexRunCoordinator(
         onEvent,
         session.timeout,
         session.goalStatus,
+        isCompaction,
       );
       ownedSink = runSinks.get(session.runId);
       try {
-        await session.startTurn();
+        startingTurn = session.startTurn();
+        await startingTurn;
       } catch (error) {
         const state = activeRuns.get(session.runId);
         try {

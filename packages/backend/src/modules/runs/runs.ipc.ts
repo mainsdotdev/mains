@@ -49,6 +49,7 @@ import type {
   ReadRunTextFilePayload,
   RunSteerPayload,
   RunInputStatusPayload,
+  RunCompactContextPayload,
 } from "@mains/contracts/runs";
 
 // ─────────────────────────────────────────────────────────────
@@ -276,6 +277,8 @@ export function registerRunsIpc(): void {
 
   ipcMain.handle(CHANNELS.runs.steer, (ctx: IpcInvokeContext, payload: RunSteerPayload) =>
     handle(() => runsService.steerRun(payload, ctx?.hiddenProviderId))(ctx));
+  ipcMain.handle(CHANNELS.runs.compactContext, (ctx: IpcInvokeContext, payload: RunCompactContextPayload) =>
+    handle(() => runsService.compactContext(payload, ctx?.hiddenProviderId))(ctx));
   ipcMain.handle(CHANNELS.runs.inputStatus, handle((payload: RunInputStatusPayload) => runsService.getInputStatus(payload)));
   ipcMain.handle(CHANNELS.runs.getFollowUpSuggestion, handle((runId: string, turnId: number) => runsService.getFollowUpSuggestion(runId, turnId)));
   ipcMain.handle(CHANNELS.runs.decidePlan, handle((payload: PlanDecisionPayload) => runsService.decidePlan(payload)));
@@ -394,6 +397,7 @@ export function unregisterRunsIpc(): void {
   ipcMain.removeHandler(CHANNELS.runs.publishQueue);
   ipcMain.removeHandler(CHANNELS.runs.getQueue);
   ipcMain.removeHandler(CHANNELS.runs.steer);
+  ipcMain.removeHandler(CHANNELS.runs.compactContext);
   ipcMain.removeHandler(CHANNELS.runs.inputStatus);
   ipcMain.removeHandler(CHANNELS.runs.getFollowUpSuggestion);
   ipcMain.removeHandler(CHANNELS.runs.decidePlan);

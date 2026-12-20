@@ -522,6 +522,7 @@ export const CHANNELS = {
     contextUsage: "runs:contextUsage",
     continue: "runs:continue",
     steer: "runs:steer",
+    compactContext: "runs:compactContext",
     inputStatus: "runs:inputStatus",
     getFollowUpSuggestion: "runs:getFollowUpSuggestion",
     publishQueue: "runs:publishQueue",

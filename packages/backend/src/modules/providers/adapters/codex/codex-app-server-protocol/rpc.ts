@@ -58,6 +58,8 @@ import type { SkillsListParams } from "./generated/v2/SkillsListParams";
 import type { SkillsListResponse } from "./generated/v2/SkillsListResponse";
 import type { ThreadArchiveParams } from "./generated/v2/ThreadArchiveParams";
 import type { ThreadArchiveResponse } from "./generated/v2/ThreadArchiveResponse";
+import type { ThreadCompactStartParams } from "./generated/v2/ThreadCompactStartParams";
+import type { ThreadCompactStartResponse } from "./generated/v2/ThreadCompactStartResponse";
 import type { ThreadDeleteParams } from "./generated/v2/ThreadDeleteParams";
 import type { ThreadDeleteResponse } from "./generated/v2/ThreadDeleteResponse";
 import type { ThreadForkParams } from "./generated/v2/ThreadForkParams";
@@ -179,6 +181,7 @@ export interface CodexAppServerRpc {
   >;
   "review/start": RpcMethod<ReviewStartParams, ReviewStartResponse>;
   "thread/archive": RpcMethod<ThreadArchiveParams, ThreadArchiveResponse>;
+  "thread/compact/start": RpcMethod<ThreadCompactStartParams, ThreadCompactStartResponse>;
   "thread/delete": RpcMethod<ThreadDeleteParams, ThreadDeleteResponse>;
   "thread/fork": RpcMethod<ThreadForkParams, ThreadForkResponse>;
   "thread/goal/clear": RpcMethod<

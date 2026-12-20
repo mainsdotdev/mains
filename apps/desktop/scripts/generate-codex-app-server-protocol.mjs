@@ -90,6 +90,8 @@ const roots = [
   "v2/ThreadForkResponse.ts",
   "v2/ThreadArchiveParams.ts",
   "v2/ThreadArchiveResponse.ts",
+  "v2/ThreadCompactStartParams.ts",
+  "v2/ThreadCompactStartResponse.ts",
   "v2/ThreadDeleteParams.ts",
   "v2/ThreadDeleteResponse.ts",
   "v2/ThreadGoalClearParams.ts",

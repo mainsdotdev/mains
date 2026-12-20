@@ -6,6 +6,7 @@ import type {
   CodexAdapterConfig,
   GoalInfo,
   RunExecutionContext,
+  WorkRunCompactRequest,
   WorkRunContinueRequest,
   WorkRunEvent,
   WorkRunForkRequest,
@@ -822,6 +823,35 @@ export function createCodexSessionAcquisition(
     };
   }
 
+  async function compactSession(request: WorkRunCompactRequest): Promise<AcquiredSession> {
+    const { runId, sessionId: threadId } = request;
+    const server = await ensureServer();
+    const settings = await threadSettingsFor(request.configSnapshot ?? {}, request.execution.cwd,
+      request.mode, request.mateApprovalMode, request.mateMcpServers, request.mateIntegrations);
+    let resumed;
+    try {
+      resumed = await resumeCodexThreadWithConfig(server, {
+        threadId, excludeTurns: true, cwd: request.execution.cwd, ...settings,
+        ...(request.model ? { model: request.model } : {}),
+      });
+    } catch (error) {
+      throw normalizeCodexResumeError(error);
+    }
+    try {
+      if (resumed.thread.id !== threadId || resumed.thread.status.type === "active") {
+        throw new Error("The Codex conversation is unavailable or already responding.");
+      }
+      await assertCodexMateMcpScope(server, threadId, settings.config);
+    } catch (error) {
+      await server.sendRequest("thread/unsubscribe", { threadId }, 5_000).catch(() => {});
+      throw error;
+    }
+    runCoordinator.registerRun({ runId, threadId, mode: request.mode, mainsCtx: mainsContext(runId, request.execution) });
+    const startTurn = async () => { await server.sendRequest("thread/compact/start", { threadId }); };
+    const session: CodexRunSession = { ...makeSession(runId, resumed.model, startTurn, {}), kind: "compaction" };
+    return { session, prompt: "" };
+  }
+
   async function prepareRealtimeSession(request: WorkRunRealtimeRequest) {
     let threadId = runCoordinator.getSessionThread(request.runId) ??
       await findPersistedSession(request.runId);
@@ -893,6 +923,7 @@ export function createCodexSessionAcquisition(
     forkSession,
     forkIdleSession,
     resumeSession,
+    compactSession,
     reviewSession,
   };
 }

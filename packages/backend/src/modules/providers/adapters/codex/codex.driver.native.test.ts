@@ -32,7 +32,8 @@ async function localCodex({ goals = false } = {}) {
   const requests = vi.spyOn(CodexAppServer.prototype, "sendRequest");
   let beforeNextResponse: (() => Promise<void>) | undefined;
   const api = createServer(async (request, response) => {
-    if (request.method !== "POST" || request.url !== "/v1/responses") {
+    const compact = request.url === "/v1/responses/compact";
+    if (request.method !== "POST" || (!compact && request.url !== "/v1/responses")) {
       response.writeHead(404).end();
       return;
     }
@@ -43,6 +44,15 @@ async function localCodex({ goals = false } = {}) {
       const beforeResponse = beforeNextResponse;
       beforeNextResponse = undefined;
       await beforeResponse?.();
+      if (compact) {
+        response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
+          id: "compact-native-test",
+          object: "response.compaction",
+          output: [{ type: "compaction", encrypted_content: "fixture-compaction" }],
+          usage: { input_tokens: 5, output_tokens: 5, total_tokens: 10 },
+        }));
+        return;
+      }
       const reply = {
         id: `msg_mains_${inputs.length}`, role: "assistant", type: "message", status: "completed",
         content: [{ type: "output_text", text: `answer-number-${inputs.length}`, annotations: [] }],
@@ -268,6 +278,69 @@ it.skipIf(!binary)("checks input history and Web Search on a real Codex thread, 
     expect(requests.mock.calls.map(([method]) => method)).toEqual(["initialize", "thread/turns/list"]);
   } finally {
     await driver.shutdown?.();
+  }
+}, 35_000);
+
+it.skipIf(!binary)("projects native manual compaction into the existing transcript without adding a prompt", async () => {
+  const { config, cwd, requests, holdNextResponse } = await localCodex();
+  const { db, cleanup } = createTestDb();
+  vi.spyOn(client, "getDb").mockReturnValue(db);
+  const adapter = createWorkRunAdapter(createCodexDriver(config));
+  adapter.generateTitle = undefined;
+  vi.spyOn(adapters, "createWorkAdapter").mockReturnValue(adapter);
+  const providerId = "codex";
+  createProvider(db, { id: providerId });
+  const workspace = createWorkspace(db, { rootPath: cwd });
+  const space = createSpace(db, { providerId, mode: "developer" });
+  let releaseCompaction!: () => void;
+  const waitForRelease = new Promise<void>((resolve) => { releaseCompaction = resolve; });
+  try {
+    const accountId = "default";
+    const { runId } = await runsService.executeRun({
+      accountId, providerId, workspaceId: workspace.id, spaceId: space.id,
+      goal: "Context to compact", model: config.defaultModel,
+    });
+    const settled = async () => {
+      const run = await runsRepo.findRunById(runId);
+      expect(run?.status, run?.lastError ?? undefined).toBe("succeeded");
+      expect(runSessionRegistry.get(runId)).toBeUndefined();
+    };
+    await vi.waitFor(settled, { timeout: 7000 });
+    const originalThread = (await runsRepo.findRunById(runId))?.sessionId;
+    expect(originalThread).toBeTruthy();
+    const conversationArtifacts = async () => (await runsRepo.findArtifactsByRun(runId))
+      .filter(({ kind }) => kind !== "log");
+    const originalArtifacts = await conversationArtifacts();
+    expect(originalArtifacts.map(({ content }) => content)).toContain("Context to compact");
+    const compactionPhases = async () => (await runsRepo.findArtifactsByRun(runId))
+      .filter((artifact) => artifact.metadata?.source === "context_compaction")
+      .map((artifact) => artifact.metadata?.phase);
+    holdNextResponse(() => waitForRelease);
+    requests.mockClear();
+    const payload = { runId, accountId, expectedTarget: { providerId, spaceId: space.id } };
+    await runsService.compactContext(payload);
+    await vi.waitFor(async () => expect(await compactionPhases()).toEqual(["start"]), { timeout: 7000 });
+    expect((await runsRepo.findRunById(runId))?.status).toBe("running");
+    await expect(runsService.compactContext(payload)).rejects.toThrow();
+    await expect(runsService.steerRun({
+      ...payload, message: "Keep this queued", clientUserMessageId: "during-compaction",
+    })).rejects.toThrow("Wait for context compaction to finish.");
+    expect(requests.mock.calls.filter(([method]) => method === "thread/compact/start")).toEqual([
+      ["thread/compact/start", { threadId: originalThread }],
+    ]);
+    expect(requests.mock.calls.map(([method]) => method)).not.toContain("turn/start");
+    expect(requests.mock.calls.map(([method]) => method)).not.toContain("turn/steer");
+    expect(requests.mock.calls.map(([method]) => method)).not.toContain("thread/start");
+    releaseCompaction();
+    await vi.waitFor(settled, { timeout: 7000 });
+    expect(await compactionPhases()).toEqual(["start", "complete"]);
+    expect(await runsRepo.findTurnsByRun(runId)).toHaveLength(1);
+    expect(await conversationArtifacts()).toEqual(originalArtifacts);
+    expect((await runsRepo.findRunById(runId))?.sessionId).toBe(originalThread);
+  } finally {
+    releaseCompaction();
+    await adapter.shutdown?.();
+    cleanup();
   }
 }, 35_000);
 

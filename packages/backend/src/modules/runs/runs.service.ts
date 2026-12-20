@@ -68,6 +68,7 @@ import type {
   RunOutputFile,
   RunTextFile,
   RunSteerPayload,
+  RunCompactContextPayload,
   RunTarget,
   RunSteerResponse,
   RunInputStatusPayload,
@@ -3181,6 +3182,52 @@ export const runsService = {
       }
     } finally {
       releaseResponse();
+    }
+  },
+
+  async compactContext(payload: RunCompactContextPayload, hiddenProviderId?: string): Promise<void> {
+    const { runId, accountId } = payload;
+    assertOwnedRecord("runs", runId);
+    assertRecordAvailable(recordKey("run", runId));
+    const release = claimRunResponse(runId);
+    try {
+      const run = await runsRepo.findRunById(runId);
+      if (!run || run.accountId !== accountId) throw new Error("Conversation not found.");
+      assertProviderVisible(run.providerId, hiddenProviderId);
+      assertRunTarget(run, payload.expectedTarget);
+      if (run.providerId !== PROVIDER_IDS.codex || !run.sessionId) {
+        throw new Error("Context compaction requires an existing Codex conversation.");
+      }
+      assertRunCanContinue(run, runSessionRegistry.get(runId)?.phase, realtimeConnections.has(runId));
+
+      const provider = await providersService.getById(run.providerId);
+      if (!provider?.isEnabled) throw new Error("Codex is disabled.");
+      const adapter = createWorkAdapter(provider);
+      if (!adapter.compactContext) throw new Error("This provider does not support context compaction.");
+      const workspace = run.workspaceId ? await workspaceService.get(run.workspaceId) : null;
+      if (run.workspaceId && !workspace) throw new Error("Run workspace no longer exists.");
+      if (workspace) {
+        assertOwnedRecord("workspaces", workspace.id);
+        assertRecordAvailable(recordKey("workspace", workspace.id));
+        assertWorkspaceCanExecute(workspace);
+      }
+      const execution = resolveRunExecution({ runId, mode: run.mode, workspace });
+      const assistant = run.assistantId ? assistantsService.require(run.assistantId, accountId) : null;
+      const conversationSettings = resolveConversationSettings(run.providerId, provider.config, run.configSnapshot, run.model, assistant?.conversationSettings);
+      const request = {
+        runId, execution, sessionId: run.sessionId, mode: run.mode,
+        model: conversationSettings.model || undefined,
+        configSnapshot: { ...run.configSnapshot, ...conversationSettings.config },
+        mateApprovalMode: assistant?.codexApprovalMode,
+        ...mateToolSelection(assistant),
+      };
+      assertRecordAvailable(recordKey("run", runId));
+
+      await runsRepo.updateRun(runId, { status: "running", startedAt: new Date(), endedAt: null, lastError: null });
+      const session = createRunSession({ runId, accountId, providerId: run.providerId, execution });
+      wireSessionCompletion(adapter.compactContext(request, (event) => session.project(event)), session);
+    } finally {
+      release();
     }
   },
 

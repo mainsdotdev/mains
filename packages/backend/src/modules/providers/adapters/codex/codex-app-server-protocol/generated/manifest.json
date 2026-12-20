@@ -1,5 +1,5 @@
 {
-  "cliVersion": "0.178.0",
+  "cliVersion": "0.179.0",
   "files": [
     {
       "path": "AbsolutePathBuf.ts",
@@ -475,7 +475,7 @@
     },
     {
       "path": "v2/CommandExecutionRequestApprovalParams.ts",
-      "sha256": "531eaecb38d8c93ed389ada2482f6e2d7d6fa5351adf423706bf6e6eeddf60dc"
+      "sha256": "e72ed802fd700790fb1900edda52fca53d55be0a8687ab8385a520976127332e"
     },
     {
       "path": "v2/CommandExecutionRequestApprovalResponse.ts",
@@ -527,7 +527,7 @@
     },
     {
       "path": "v2/ConfigRequirements.ts",
-      "sha256": "b2c75ae9813e1ba827ddd1cd0b08c7a2d7fee39a0b88097f273d6823453288cc"
+      "sha256": "ed778e32d37cff7212f7ae759983fd12a3cb50f3ed32f98175fb55bd17354771"
     },
     {
       "path": "v2/ConfigRequirementsReadResponse.ts",
@@ -1354,6 +1354,14 @@
       "sha256": "d6c8715393f98c0de93e31ee024687f3ac6f766941d656871d977e401eebaf18"
     },
     {
+      "path": "v2/ThreadCompactStartParams.ts",
+      "sha256": "cc4e0caf37ed09f92fc8882a5e1cc280ec928313d307431cb85fcaa530f93071"
+    },
+    {
+      "path": "v2/ThreadCompactStartResponse.ts",
+      "sha256": "bf1b80a2e9e4db9537b74245b3d9ff8a568f3292228ff8e69cd93610fec8d181"
+    },
+    {
       "path": "v2/ThreadDeleteParams.ts",
       "sha256": "fc1d14d1ce287d424a8a3e2408fd298852dc20b3b9932ad25a85a64d517acbdf"
     },
@@ -1643,11 +1651,11 @@
     },
     {
       "path": "v2/ThreadStartParams.ts",
-      "sha256": "24d862153917542cbf543902efa10797a59c44197a1eb42ecd9c01245ea012ba"
+      "sha256": "f1e2538af81fba3020ecbfa35e28a02f7095336c315cc402200c621d277d7e6f"
     },
     {
       "path": "v2/ThreadStartResponse.ts",
-      "sha256": "62762558532dab6b3113a8e9385e282b05a7a1e68b9a31bb508a5d9acff45f26"
+      "sha256": "cc052c4bf55ccc6ababf4e43dba006eb87119a93bda9d1838778e9b452dd0b1f"
     },
     {
       "path": "v2/ThreadStartSource.ts",
@@ -1832,6 +1840,10 @@
     {
       "path": "v2/WindowsSandboxImplementation.ts",
       "sha256": "e40b5d778bc10e30866d804dcc254f9852f2b48f90a621ff50649051f82c3ba2"
+    },
+    {
+      "path": "v2/WorkspaceAnnouncement.ts",
+      "sha256": "cc0999144e7b3fd9c31cb922baa397660fc14732ffc9698c9fe3fda8acc47e2a"
     },
     {
       "path": "v2/WorkspaceRouting.ts",
