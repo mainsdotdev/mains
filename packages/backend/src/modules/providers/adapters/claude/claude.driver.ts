@@ -5214,8 +5214,8 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
           if ((err as NodeJS.ErrnoException)?.code === "ENOTEMPTY") {
             throw Object.assign(new Error(`Claude session was only partly deleted. Some files remain on disk; clean them up before retrying. ${err instanceof Error ? err.message : String(err)}`), { cause: err });
           }
-          if ((err as NodeJS.ErrnoException)?.code !== "ENOENT" &&
-            !(err instanceof Error && err.message.includes(`Session ${sessionId} not found`))) throw err;
+          const code = (err as NodeJS.ErrnoException)?.code;
+          if (code !== "ENOENT" && code !== "SESSION_NOT_FOUND") throw err;
           // A missing session throws — that is the already-deleted case, and it
           // must not block clearing our own reference to it.
           logWarn(

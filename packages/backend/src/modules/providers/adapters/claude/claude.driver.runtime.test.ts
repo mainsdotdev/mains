@@ -929,7 +929,8 @@ esac
     const driver = createClaudeDriver({ settingSources: [] });
     const prepared = await finishEmptyTurn(driver, "missing-delete");
     const update = vi.spyOn(runsRepo, "updateRun").mockResolvedValue(null);
-    sdk.deleteSession.mockRejectedValueOnce(new Error(`Session ${prepared.sessionId} not found in any project directory`));
+    sdk.deleteSession.mockRejectedValueOnce(Object.assign(
+      new Error(`Session ${prepared.sessionId} not found in any project directory`), { code: "SESSION_NOT_FOUND" }));
     await expect(driver.deleteSession!("missing-delete")).resolves.toBeUndefined();
     expect(update).toHaveBeenCalledWith("missing-delete", { sessionId: null });
     await driver.shutdown?.();
