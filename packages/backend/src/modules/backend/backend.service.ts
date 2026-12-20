@@ -6,7 +6,7 @@ import { CHANNELS } from "@mains/contracts/channels";
 import { MOBILE_GOAL_CONTROLS_CAPABILITY, MOBILE_GOAL_SUMMARY_CAPABILITY } from "@mains/contracts/provider-goals";
 import { MATE_REALTIME_CONVERSATION_CAPABILITY, REALTIME_CONVERSATION_MODE_CAPABILITY } from "@mains/contracts/realtime";
 import { WORKSPACE_FILE_SEARCH_CAPABILITY } from "@mains/contracts/search";
-import { PULSE_SCHEDULE_CAPABILITY, ROUTINE_MONTHLY_CAPABILITY, ROUTINE_SCHEDULE_CAPABILITY } from "@mains/contracts/routine-schedule";
+import { MOBILE_ROUTINE_CALENDAR_EDITING_CAPABILITY, PULSE_SCHEDULE_CAPABILITY, ROUTINE_MONTHLY_CAPABILITY, ROUTINE_SCHEDULE_CAPABILITY } from "@mains/contracts/routine-schedule";
 import { MOBILE_PLAN_DECISION_CAPABILITY } from "@mains/contracts/plan-decision";
 import { CLAUDE_MESSAGE_FORK_CAPABILITY, IDLE_FORK_CAPABILITY } from "@mains/contracts/runs";
 import { MOBILE_PLUGIN_ICONS_CAPABILITY } from "@mains/contracts/plugin-icons";
@@ -342,7 +342,7 @@ export const backendService = {
     const mateInfoChannels = [CHANNELS.assistants.mobileMemory, CHANNELS.assistants.mobileAssignments,
       CHANNELS.assistants.mobileRoutines, CHANNELS.assistants.mobileManage];
     if (mateInfoChannels.every(channel => reachable.includes(channel))) {
-      namespaces.push(MOBILE_MATE_INFO_CAPABILITY, MOBILE_MATE_MODEL_EDITING_CAPABILITY, "mobileRoutineCalendar");
+      namespaces.push(MOBILE_MATE_INFO_CAPABILITY, MOBILE_MATE_MODEL_EDITING_CAPABILITY, "mobileRoutineCalendar", MOBILE_ROUTINE_CALENDAR_EDITING_CAPABILITY);
       if ([CHANNELS.assistants.mobileSkills, CHANNELS.assistants.mobileGenerateSkill, CHANNELS.assistants.mobileSaveSkill].every(channel => reachable.includes(channel))) {
         namespaces.push(MOBILE_MATE_RUNTIME_SETTINGS_CAPABILITY);
       }

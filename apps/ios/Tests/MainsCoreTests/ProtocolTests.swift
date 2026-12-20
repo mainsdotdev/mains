@@ -17,11 +17,27 @@ import Testing
     value["schedule"] = .object(["daysOfWeek": .array([.number(1), .number(5)]), "startDate": .string("2026-12-14"), "interval": .number(2)])
     let weekly = try JSONValue.object(value).decode(MateRoutine.self)
     #expect(weekly.calendar?.daysOfWeek == [1, 5] && weekly.calendar?.interval == 2 && !weekly.canEditSchedule)
+    #expect(weekly.canEditSchedule(calendarEditing: true))
+    #expect(!weekly.canEditSchedule(calendarEditing: false))
+    var schedule = weekly.schedule
+    let legacyWrite = try MateChange.updateRoutine(id: weekly.id, revision: weekly.revision, schedule: schedule).payload()
+    #expect(legacyWrite["schedule"].objectValue["recurrence"] == nil)
+    schedule.calendarChange = .set(try #require(weekly.calendar))
+    let edit = try MateChange.updateRoutine(id: weekly.id, revision: weekly.revision, schedule: schedule).payload()
+    #expect(edit["schedule"]["recurrence"] == value["schedule"])
+    schedule.calendarChange = .clear
+    let clear = try MateChange.updateRoutine(id: weekly.id, revision: weekly.revision, schedule: schedule).payload()
+    #expect(clear["schedule"].objectValue["recurrence"] == .null)
+    value["hasWebhook"] = .bool(true)
+    let hooked = try JSONValue.object(value).decode(MateRoutine.self)
+    #expect(!hooked.canEditSchedule(calendarEditing: true))
+    value["hasWebhook"] = .bool(false)
     value["frequency"] = .string("monthly")
     value["dayOfWeek"] = .null
     value["scheduleEnabled"] = .bool(false)
     let monthly = try JSONValue.object(value).decode(MateRoutine.self)
     #expect(monthly.schedule.frequency == .monthly && monthly.statusLabel == "Schedule off" && !monthly.canEditSchedule)
+    #expect(!monthly.canEditSchedule(calendarEditing: true))
     value["hasWebhook"] = .bool(true)
     #expect(try JSONValue.object(value).decode(MateRoutine.self).statusLabel == "Webhook only")
 }

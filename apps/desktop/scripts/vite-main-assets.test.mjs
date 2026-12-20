@@ -26,7 +26,7 @@ async function verifyRuntimeAssets(command) {
     write(path.join(migrations, '0000_initial.sql'), 'SELECT 1;');
     write(path.join(migrations, 'meta/_journal.json'), '{"entries":[]}');
     write(path.join(fixture, 'packages/backend/assets/atlas-covers/aurora.png'), 'png');
-    write(path.join(fixture, 'packages/backend/assets/home-card-style/editor.png'), 'png');
+    write(path.join(fixture, 'packages/backend/assets/home-card-style/mains.png'), 'png');
 
     // Small packages exercise the actual copy hooks without copying installed
     // SDK binaries or touching the development app's build or database.
@@ -56,7 +56,7 @@ async function verifyRuntimeAssets(command) {
       'db/migrations/0000_initial.sql',
       'db/migrations/meta/_journal.json',
       'atlas-covers/aurora.png',
-      'home-card-style/editor.png',
+      'home-card-style/mains.png',
       ...['better-sqlite3', 'node-pty', 'ws', '@blocknote/server-util', 'converter-dependency', 'electron-squirrel-startup',
         '@anthropic-ai/claude-agent-sdk-win32-x64',
         '@vscode/ripgrep-win32-x64']

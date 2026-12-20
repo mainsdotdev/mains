@@ -67,8 +67,8 @@ appear at once, and all three can come from the same plugin.
 The backend queries the chosen plugins through read-only MCP tools. Adding a
 plugin checks that source without rescanning the existing selection. For a
 generated card, Codex draws an original illustration from a short visual description
-and the bundled style references. Up to three missing images generate in
-parallel. The feed includes the installed plugin's logo thumbnail when the
+and the bundled nine-icon style reference, `mains.png`. Up to three missing images
+generate in parallel. The feed includes the installed plugin's logo thumbnail when the
 catalog has local artwork. The iPhone caches it with the cards and uses it until
 the generated illustration is ready. Each ready illustration is sent and saved independently.
 After a Done-triggered scan, cards that stay in the deck keep their artwork.

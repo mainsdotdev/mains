@@ -241,6 +241,9 @@ public final class BackendSession {
     }
     public var supportsMates: Bool { connectedDescriptor?.capabilities.contains("assistants") == true }
     public var supportsMateInfo: Bool { supportsMates && connectedDescriptor?.capabilities.contains("mateInfo") == true }
+    public var supportsMateRoutineCalendarEditing: Bool {
+        supportsMateInfo && connectedDescriptor?.capabilities.contains("mobileRoutineCalendarEditing") == true
+    }
     var supportsMateAssignments: Bool { supportsMateInfo || (isDemo && supportsMates) }
     public var supportsMateModelEditing: Bool { supportsMateInfo && connectedDescriptor?.capabilities.contains("mateModelEditing") == true }
     public var supportsMateRuntimeSettings: Bool { supportsMateInfo && connectedDescriptor?.capabilities.contains("mateRuntimeSettings") == true }
@@ -1471,6 +1474,11 @@ public final class BackendSession {
             throw MainsError.server("Update Mains on your computer to change skills and permissions.")
         case .setPinned where !supportsMatePinning:
             throw MainsError.server("Update Mains on your computer to pin Mates.")
+        case let .createRoutine(schedule, _), let .updateRoutine(_, _, schedule):
+            if schedule.calendarChange != nil && !supportsMateRoutineCalendarEditing {
+                throw MainsError.server("Update Mains on your computer to edit the routine calendar.")
+            }
+            recipientMateID = nil
         case .assign, .runRoutine:
             // Both commands target the Mate whose identity the backend validates.
             recipientMateID = id

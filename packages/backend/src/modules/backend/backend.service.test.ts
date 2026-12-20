@@ -4,7 +4,7 @@ import { createTestDb } from "../../../test/setup-db";
 import { appSettings } from "../../db/schema";
 import { clearHandlers, registerHandler } from "../../ipc-kit";
 import { CHANNELS } from "@mains/contracts/channels";
-import { ROUTINE_MONTHLY_CAPABILITY } from "@mains/contracts/routine-schedule";
+import { MOBILE_ROUTINE_CALENDAR_EDITING_CAPABILITY, ROUTINE_MONTHLY_CAPABILITY } from "@mains/contracts/routine-schedule";
 import { MANAGED_CLAUDE_HOME_CARDS_CAPABILITY } from "@mains/contracts/mobile-home-cards";
 import { WS_PROTOCOL_VERSION } from "@mains/contracts/ws-protocol";
 import { PENDING_COMMAND_RESULT } from "../../ipc-kit/command-delivery";
@@ -149,7 +149,7 @@ describe("backendService", () => {
         registerHandler(channel, async () => ok(null));
       }
       expect((await backendService.describe({ pairedDevice: true })).capabilities)
-        .toEqual(expect.arrayContaining(["mobileCodePins", "mobileRunTargets", "mobileRoutineCalendar"]));
+        .toEqual(expect.arrayContaining(["mobileCodePins", "mobileRunTargets", "mobileRoutineCalendar", MOBILE_ROUTINE_CALENDAR_EDITING_CAPABILITY]));
     });
 
     it("advertises monthly schedules to clients that can create and edit calendar routines", async () => {

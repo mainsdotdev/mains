@@ -322,9 +322,13 @@ import Testing
         try await eventually { !session.conversations.contains { $0.id == older } }
         probe.holdCodePage = true
         let stale = Task { try await session.loadCodeChats(release, showing: 10) }
+        defer { probe.releaseCodePage?.resume() }
         try await eventually { probe.releaseCodePage != nil }
+        let revision = session.codeSidebarRevision
         await session.refresh()
+        try await eventually { session.codeSidebarRevision > revision }
         probe.releaseCodePage?.resume()
+        probe.releaseCodePage = nil
         try await stale.value
         #expect(session.codeChatPages[scope] == nil)
         try await session.loadCodeChats(release, showing: 10)

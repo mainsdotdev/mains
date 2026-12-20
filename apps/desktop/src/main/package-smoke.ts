@@ -24,12 +24,10 @@ export async function runPackageSmoke(window: BrowserWindow): Promise<void> {
   for (const { file } of ATLAS_COVER_PRESETS) {
     assert(fs.readFileSync(path.join(vite, "build/atlas-covers", file)).length, file);
   }
-  // Codex receives real files copied out of ASAR into a temporary directory.
-  for (const file of ["package.png", "mains.png", "alarm-clock.png", "git-branch.png"]) {
-    const copy = path.join(app.getPath("userData"), file);
-    await fs.promises.copyFile(path.join(vite, "build/home-card-style", file), copy);
-    assert(fs.statSync(copy).size, file);
-  }
+  // Codex receives the style reference copied out of ASAR into a temporary directory.
+  const styleCopy = path.join(app.getPath("userData"), "mains.png");
+  await fs.promises.copyFile(path.join(vite, "build/home-card-style/mains.png"), styleCopy);
+  assert(fs.statSync(styleCopy).size, "Home Card style reference is empty");
   if (process.platform === "darwin") {
     for (const id of APP_ICON_IDS) {
       for (const appearance of ["light", "dark"] as const) {

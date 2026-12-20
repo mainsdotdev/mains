@@ -17,7 +17,7 @@ function processFixture() {
     return child;
 }
 describe("Codex isolated one-shot generation", () => {
-    it("attaches the bundled style references and collects only the new image thread's PNG", async () => {
+    it("attaches the single bundled style reference and collects only the new image thread's PNG", async () => {
         const child = processFixture();
         const home = fs.mkdtempSync(path.join(os.tmpdir(), "mains-card-native-test-"));
         const restore = configureBackendRuntime(createNodeBackendRuntime({ dataDir: home, appVersion: "test" }));
@@ -29,9 +29,7 @@ describe("Codex isolated one-shot generation", () => {
             const argv = args as string[];
             const cwd = String(options?.cwd);
             const inputs = argv.flatMap((value, index) => value === "--image" ? [argv[index + 1]] : []);
-            expect(inputs.map((file) => path.basename(file))).toEqual([
-                "package.png", "mains.png", "alarm-clock.png", "git-branch.png",
-            ]);
+            expect(inputs.map((file) => path.basename(file))).toEqual(["mains.png"]);
             expect(inputs.every((file) => path.dirname(file) === cwd && fs.existsSync(file))).toBe(true);
             expect(argv).toContain("read-only");
             expect(argv).not.toContainEqual(expect.stringMatching(/^include_apply_patch_tool=/));

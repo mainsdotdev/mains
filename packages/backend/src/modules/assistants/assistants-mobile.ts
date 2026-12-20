@@ -3,7 +3,7 @@ import {
     canAccessAssistantAssignment, type Assistant, type AssistantMemory, type AssistantWelcomeQuestion,
     type MobileMateAssignment, type MobileMateChange, type MobileMateChat, type MobileMateDirectory,
     type MobileMateIdentity, type MobileMateMemory, type MobileMateRoutine, type MobileMateRoutines,
-    type MobileMateSchedule, type MobileMateSkillPage, type MobileMateTask, type MobileMateTasks,
+    type MobileMateScheduleInput, type MobileMateSkillPage, type MobileMateTask, type MobileMateTasks,
 } from "@mains/contracts/assistants";
 import { accountService } from "../account";
 import { assertOwnedRecord } from "../bridge/bridge.ownership";
@@ -75,18 +75,21 @@ function offset(selection: unknown): number {
     return selection;
 }
 
-function schedule(input: unknown, existing?: Pulse): MobileMateSchedule {
+function schedule(input: unknown, existing?: Pulse): MobileMateScheduleInput {
     const value = object(input);
-    onlyKeys(value, ["title", "prompt", "frequency", "dayOfWeek", "hour", "minute", "timezone"]);
-    const { frequency, dayOfWeek, hour, minute } = value;
+    onlyKeys(value, ["title", "prompt", "frequency", "dayOfWeek", "hour", "minute", "timezone", "recurrence"]);
+    const { frequency, dayOfWeek, hour, minute, recurrence } = value;
     if (frequency !== "hourly" && frequency !== "daily" && frequency !== "weekdays" && frequency !== "weekly" &&
-        !(frequency === "monthly" && existing?.frequency === "monthly"))
+        !(frequency === "monthly" && (recurrence !== undefined || existing?.frequency === "monthly")))
         throw new Error("Choose a routine frequency");
     if (typeof hour !== "number" || typeof minute !== "number" || !Number.isInteger(hour) || !Number.isInteger(minute) ||
         (frequency === "weekly" ? typeof dayOfWeek !== "number" || !Number.isInteger(dayOfWeek) : dayOfWeek !== null))
         throw new Error("Choose a valid routine time");
+    if (recurrence != null) onlyKeys(object(recurrence), ["startDate", "interval", "daysOfWeek"]);
     return { title: text(value.title, "Routine name"), prompt: text(value.prompt, "Routine task", 24000),
-        frequency, dayOfWeek: typeof dayOfWeek === "number" ? dayOfWeek : null, hour, minute, timezone: text(value.timezone, "Timezone", 100) };
+        frequency, dayOfWeek: typeof dayOfWeek === "number" ? dayOfWeek : null, hour, minute, timezone: text(value.timezone, "Timezone", 100),
+        // Pulse validates the calendar fields against the selected frequency before saving.
+        ...(recurrence !== undefined && { recurrence: recurrence as MobileMateScheduleInput["recurrence"] }) };
 }
 
 function revision(value: unknown, allowNew = false) {
@@ -262,16 +265,21 @@ export const assistantsMobile = {
             case "createRoutine": {
                 onlyKeys(value, ["action", "schedule", "workspaceId"]);
                 const workspaceId = value.workspaceId === null ? null : text(value.workspaceId, "Workspace");
-                pulseService.createRoutine(accountId, mate.id, { ...schedule(value.schedule), workspaceId, mode: workspaceId ? "developer" : "work" }, `mobile:${key}`);
+                const { recurrence, ...settings } = schedule(value.schedule);
+                pulseService.createRoutine(accountId, mate.id, { ...settings, schedule: recurrence, workspaceId, mode: workspaceId ? "developer" : "work" }, `mobile:${key}`);
                 return;
             }
             case "updateRoutine": {
                 onlyKeys(value, ["action", "id", "schedule", "revision"]);
                 const routine = ownRoutine(mate, text(value.id, "Routine"));
                 if (routineRevision(routine) !== value.revision) throw new Error("This routine changed. Reopen it to review the latest schedule.");
-                const next = schedule(value.schedule, routine);
-                // A single-day mobile form must never replace a richer calendar.
-                if (!canEditSchedule(routine)) {
+                const { recurrence, ...next } = schedule(value.schedule, routine);
+                if (recurrence !== undefined) {
+                    if (!routine.scheduleEnabled || routine.hasWebhook)
+                        throw new Error("Edit this schedule on your computer to keep its triggers.");
+                    pulseService.update(routine.id, { ...next, schedule: recurrence });
+                } else if (!canEditSchedule(routine)) {
+                    // A single-day mobile form must never replace a richer calendar.
                     if (next.frequency !== routine.frequency || next.dayOfWeek !== routine.dayOfWeek ||
                         next.hour !== routine.hour || next.minute !== routine.minute || next.timezone !== routine.timezone)
                         throw new Error("Edit this schedule on your computer to keep the full calendar.");

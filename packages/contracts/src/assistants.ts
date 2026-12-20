@@ -474,6 +474,11 @@ export interface MobileMateSchedule {
     timezone: string;
 }
 
+export interface MobileMateScheduleInput extends MobileMateSchedule {
+    /** Omit for a legacy save, or send null to clear an existing calendar rule. */
+    recurrence?: RoutineSchedule | null;
+}
+
 /** List responses carry a prompt preview. A selected id returns the complete schedule. */
 export interface MobileMateRoutine extends MobileMateSchedule {
     /** Only requested by clients advertising support for the full calendar response. */
@@ -505,7 +510,7 @@ export type MobileMateChange =
     | { action: "assign"; title: string; prompt: string }
     | { action: "cancelTask" | "checkTask"; id: string }
     | { action: "followup"; id: string; message: string }
-    | { action: "createRoutine"; schedule: MobileMateSchedule; workspaceId: string | null }
-    | { action: "updateRoutine"; id: string; schedule: MobileMateSchedule; revision: string }
+    | { action: "createRoutine"; schedule: MobileMateScheduleInput; workspaceId: string | null }
+    | { action: "updateRoutine"; id: string; schedule: MobileMateScheduleInput; revision: string }
     | { action: "toggleRoutine"; id: string; isActive: boolean }
     | { action: "deleteRoutine" | "runRoutine"; id: string };

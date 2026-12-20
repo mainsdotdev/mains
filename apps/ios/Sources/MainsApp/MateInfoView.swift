@@ -558,7 +558,7 @@ struct MateInfoView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Button { sheet = .routine(routine.id) } label: {
                         MateInfoRow(title: routine.schedule.title,
-                                    subtitle: "\(routine.calendarDescription) · \(routine.schedule.timezone)",
+                                    subtitle: routine.calendarDescription,
                                     preview: routine.schedule.prompt, icon: "clock.arrow.circlepath")
                     }
                     .buttonStyle(.plain)

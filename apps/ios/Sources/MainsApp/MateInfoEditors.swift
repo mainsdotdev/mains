@@ -798,19 +798,73 @@ struct MateRoutineEditor: View {
     let routine: MateRoutine?
     @State private var schedule: MateRoutineSchedule
     @State private var workspaceID: String?
+    @State private var startDate: Date
+    @State private var usesStartDate: Bool
+    @State private var interval: Int
+    @State private var weeklyDays: [Int]
+
+    // The picker edits a calendar date. Only the definition of today uses the routine's timezone.
+    private static let dateFormat = Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day().dateSeparator(.dash)
+    private static let dateCalendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        return calendar
+    }()
+    private static let weekdays = [1, 2, 3, 4, 5, 6, 0]
 
     init(session: BackendSession, mate: Mate, routine: MateRoutine?) {
         self.session = session
         self.mate = mate
         self.routine = routine
-        _schedule = State(initialValue: routine?.schedule ?? MateRoutineSchedule())
+        let schedule = routine?.schedule ?? MateRoutineSchedule()
+        let rule = routine?.calendar
+        _schedule = State(initialValue: schedule)
         _workspaceID = State(initialValue: routine?.workspaceId)
+        _startDate = State(initialValue: rule.flatMap { try? Self.dateFormat.parse($0.startDate) } ?? Self.today(in: schedule.timezone))
+        _usesStartDate = State(initialValue: routine == nil || rule != nil)
+        _interval = State(initialValue: rule?.interval ?? 1)
+        let days = rule?.daysOfWeek ?? []
+        _weeklyDays = State(initialValue: days.isEmpty ? [schedule.dayOfWeek ?? 1] : days)
+    }
+
+    private static func today(in timezone: String) -> Date {
+        var localFormat = dateFormat
+        localFormat.timeZone = TimeZone(identifier: timezone) ?? .gmt
+        return (try? dateFormat.parse(localFormat.format(.now))) ?? .now
+    }
+
+    private var canEditCalendar: Bool { session.supportsMateRoutineCalendarEditing }
+    private var canEditSchedule: Bool { routine?.canEditSchedule(calendarEditing: canEditCalendar) ?? true }
+    private var selectedDays: [Int] { schedule.frequency == .weekly ? weeklyDays : [] }
+    private var requiresStartDate: Bool { schedule.frequency == .monthly || interval > 1 || selectedDays.count > 1 }
+    private var hasStartDate: Bool { canEditCalendar && (usesStartDate || requiresStartDate) }
+    private var savedStartDate: Date? { routine?.calendar.flatMap { try? Self.dateFormat.parse($0.startDate) } }
+    private var today: Date { Self.today(in: schedule.timezone) }
+    private var validStartDate: Bool {
+        let date = Self.dateCalendar.startOfDay(for: startDate)
+        return date >= today || date == savedStartDate
+    }
+
+    private var frequencies: [MateRoutineSchedule.Frequency] {
+        if !canEditCalendar { return [.hourly, .daily, .weekdays, .weekly] }
+        return MateRoutineSchedule.Frequency.allCases.filter { $0 != .weekdays || routine?.schedule.frequency == .weekdays }
     }
 
     private var change: MateChange? {
         guard validText(schedule.title, limit: 200), validText(schedule.prompt, limit: 24_000) else { return nil }
         var value = schedule
-        value.dayOfWeek = value.frequency == .weekly ? value.dayOfWeek ?? 1 : nil
+        if canEditSchedule && canEditCalendar {
+            guard value.frequency != .weekly || !selectedDays.isEmpty, !hasStartDate || validStartDate else { return nil }
+            let primaryDay = value.dayOfWeek ?? 1
+            value.dayOfWeek = selectedDays.contains(primaryDay) ? primaryDay : selectedDays.first
+            if hasStartDate {
+                value.calendarChange = .set(.init(startDate: Self.dateFormat.format(startDate), interval: interval, daysOfWeek: selectedDays))
+            } else if routine?.calendar != nil {
+                value.calendarChange = .clear
+            }
+        } else if canEditSchedule {
+            value.dayOfWeek = value.frequency == .weekly ? value.dayOfWeek ?? 1 : nil
+        }
         if let routine { return .updateRoutine(id: routine.id, revision: routine.revision, schedule: value) }
         return .createRoutine(value, workspaceID: workspaceID)
     }
@@ -833,11 +887,10 @@ struct MateRoutineEditor: View {
                 } header: {
                     MateSectionHeading("Task and completion criteria")
                 }
-                if let routine, !routine.canEditSchedule {
+                if let routine, !canEditSchedule {
                     Section {
                         LabeledContent("Schedule", value: routine.calendarDescription)
                         LabeledContent("Status", value: routine.statusLabel)
-                        LabeledContent("Time zone", value: schedule.timezone)
                         LabeledContent("Run in", value: executionLabel)
                     } footer: {
                         Text("Edit the schedule on your computer. You can still change the name and task here.")
@@ -849,12 +902,14 @@ struct MateRoutineEditor: View {
                 Section { MateInfoMarkdown(text: schedule.prompt) } header: { MateSectionHeading(schedule.title) }
                 Section {
                     LabeledContent("Repeats", value: routine?.calendarDescription ?? schedule.displayTime)
-                    LabeledContent("Time zone", value: schedule.timezone)
                     LabeledContent("Run in", value: executionLabel)
                 } header: {
                     MateSectionHeading("Schedule")
                 }
             }
+        }
+        .onChange(of: requiresStartDate) { _, required in
+            if required { usesStartDate = true }
         }
     }
 
@@ -866,23 +921,48 @@ struct MateRoutineEditor: View {
     private var scheduleFields: some View {
         Section {
             Picker("Repeats", selection: $schedule.frequency) {
-                ForEach(MateRoutineSchedule.Frequency.allCases.filter { $0 != .monthly }) { frequency in
+                ForEach(frequencies) { frequency in
                     Text(frequency.rawValue.capitalized).tag(frequency)
                 }
             }
-            if schedule.frequency == .weekly {
-                Picker("Day", selection: Binding(get: { schedule.dayOfWeek ?? 1 }, set: { schedule.dayOfWeek = $0 })) {
-                    ForEach(Array(Calendar.current.weekdaySymbols.enumerated()), id: \.offset) { index, day in Text(day).tag(index) }
+            if canEditCalendar {
+                Picker("Repeat interval", selection: $interval) {
+                    let intervals = Array(1...12)
+                    let savedInterval = routine?.calendar?.interval ?? 1
+                    ForEach(savedInterval > 12 ? intervals + [savedInterval] : intervals, id: \.self) { count in
+                        Text(repeatIntervalLabel(count)).tag(count)
+                    }
                 }
             }
-            if schedule.frequency == .hourly {
+            if schedule.frequency == .weekly {
+                if canEditCalendar {
+                    weekdayPicker
+                } else {
+                    Picker("Day", selection: Binding(get: { schedule.dayOfWeek ?? 1 }, set: { schedule.dayOfWeek = $0 })) {
+                        ForEach(Array(Calendar.current.weekdaySymbols.enumerated()), id: \.offset) { index, day in Text(day).tag(index) }
+                    }
+                }
+            }
+            if canEditCalendar {
+                if !requiresStartDate {
+                    Toggle("Set start date", isOn: $usesStartDate)
+                        .toggleStyle(.switch)
+                        .tint(AppBrand.accent)
+                }
+                if hasStartDate {
+                    DatePicker("Start date", selection: $startDate, in: min(today, savedStartDate ?? today)..., displayedComponents: .date)
+                        .environment(\.calendar, Self.dateCalendar)
+                        .environment(\.timeZone, .gmt)
+                }
+            }
+            if schedule.frequency == .hourly && !hasStartDate {
                 Picker("Minute", selection: $schedule.minute) {
                     ForEach(0..<60) { minute in Text(minute, format: .number).tag(minute) }
                 }
             } else {
-                DatePicker("Time", selection: time, displayedComponents: .hourAndMinute).environment(\.timeZone, .gmt)
+                DatePicker(schedule.frequency == .hourly ? "First run time" : "Time", selection: time, displayedComponents: .hourAndMinute)
+                    .environment(\.timeZone, .gmt)
             }
-            LabeledContent("Time zone", value: schedule.timezone)
             if routine == nil {
                 Picker("Run in", selection: $workspaceID) {
                     Text("Work").tag(nil as String?)
@@ -895,7 +975,42 @@ struct MateRoutineEditor: View {
             }
         } header: {
             MateSectionHeading("Schedule")
+        } footer: {
+            if hasStartDate && !validStartDate {
+                Text("Choose today or a later start date.")
+            } else if canEditCalendar && schedule.frequency == .weekly && selectedDays.isEmpty {
+                Text("Choose at least one day.")
+            } else if hasStartDate && schedule.frequency == .monthly {
+                Text("Uses the last day if a month is shorter than the start date’s day.")
+            }
         }
+    }
+
+    private var weekdayPicker: some View {
+        let calendar = Calendar.current
+        let selected = Self.weekdays.filter { weeklyDays.contains($0) }.map { calendar.shortWeekdaySymbols[$0] }
+        return Menu {
+            ForEach(Self.weekdays, id: \.self) { day in
+                Toggle(calendar.weekdaySymbols[day], isOn: Binding(get: { weeklyDays.contains(day) }, set: { enabled in
+                    if enabled { weeklyDays.append(day) }
+                    else { weeklyDays.removeAll { $0 == day } }
+                }))
+            }
+            .menuActionDismissBehavior(.disabled)
+        } label: {
+            LabeledContent("Days", value: selected.isEmpty ? "Choose days" : selected.joined(separator: ", "))
+        }
+    }
+
+    private func repeatIntervalLabel(_ count: Int) -> String {
+        let unit = switch schedule.frequency {
+        case .hourly: "hour"
+        case .daily: "day"
+        case .weekdays: "weekday"
+        case .weekly: "week"
+        case .monthly: "month"
+        }
+        return "\(count) \(unit)\(count == 1 ? "" : "s")"
     }
 }
 
@@ -915,6 +1030,7 @@ extension MateRoutine {
         case .weekdays: interval == 1 ? "Weekdays" : "Every \(interval) weekdays"
         case .hourly: interval == 1 ? "Hourly" : "Every \(interval) hours"
         }
+        if schedule.frequency == .hourly { return "\(cadence) · From \(calendar.startDate) at \(time)" }
         return [cadence, selected, time, "From \(calendar.startDate)"].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }

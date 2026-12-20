@@ -624,6 +624,49 @@ describe("scheduled assistant routines", () => {
         });
     });
 
+    it("creates and edits calendar rules through the scoped phone command", async () => {
+        const mate = await makeAssistant("Calendar");
+        const recurrence = { startDate: "2090-01-03", interval: 2, daysOfWeek: [1, 5] };
+        const schedule = {
+            title: "Release review", prompt: "Check the release.", frequency: "weekly",
+            dayOfWeek: 1, hour: 9, minute: 0, timezone: "Europe/Istanbul", recurrence,
+        };
+        const create = { action: "createRoutine", schedule, workspaceId: null };
+        await expect(assistantsMobile.manage("default", mate.id, {
+            ...create, schedule: { ...schedule, recurrence: { ...recurrence, interval: 0 } },
+        }, "bad-interval")).rejects.toThrow("positive whole number");
+        await assistantsMobile.manage("default", mate.id, create, "create-calendar");
+        await assistantsMobile.manage("default", mate.id, create, "create-calendar");
+        const list = await assistantsMobile.routines("default", mate.id, 0, true);
+        if (!("items" in list)) throw new Error("Expected list");
+        expect(list.items).toHaveLength(1);
+        const { id, revision } = list.items[0];
+        expect(list.items[0]).toMatchObject({ schedule: recurrence, nextRunAt: new Date("2090-01-06T06:00:00Z") });
+
+        const monthly = { ...recurrence, startDate: "2090-01-31", daysOfWeek: [] };
+        const update = {
+            action: "updateRoutine", id, revision,
+            schedule: { ...schedule, frequency: "monthly", dayOfWeek: null, recurrence: monthly },
+        };
+        await assistantsMobile.manage("default", mate.id, update, "monthly");
+        await expect(assistantsMobile.manage("default", mate.id, update, "stale")).rejects.toThrow("routine changed");
+        const saved = await assistantsMobile.routines("default", mate.id, id, true);
+        if (!("revision" in saved)) throw new Error("Expected detail");
+        expect(saved).toMatchObject({ frequency: "monthly", schedule: monthly, nextRunAt: new Date("2090-01-31T06:00:00Z") });
+        await assistantsMobile.manage("default", mate.id, {
+            ...update, revision: saved.revision, schedule: { ...schedule, frequency: "daily", dayOfWeek: null, recurrence: null },
+        }, "clear-calendar");
+        expect(pulseService.getById(id)).toMatchObject({ frequency: "daily", schedule: null, timezone: "Europe/Istanbul" });
+
+        pulseService.update(id, { scheduleEnabled: false });
+        const disabled = await assistantsMobile.routines("default", mate.id, id, true);
+        if (!("revision" in disabled)) throw new Error("Expected detail");
+        await expect(assistantsMobile.manage("default", mate.id, {
+            ...update, revision: disabled.revision,
+        }, "disabled-calendar")).rejects.toThrow("keep its triggers");
+        expect(pulseService.getById(id)).toMatchObject({ scheduleEnabled: false, schedule: null, nextRunAt: null });
+    });
+
     it("dispatches the last day of leap-year February and preserves the monthly anchor for March", async () => {
         const mate = await makeAssistant("Release");
         const daily = routine(mate, { scheduleEnabled: false });

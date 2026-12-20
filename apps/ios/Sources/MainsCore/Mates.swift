@@ -341,6 +341,11 @@ public struct MateRoutineSchedule: Codable, Equatable, Sendable {
         public var id: Self { self }
     }
 
+    public enum CalendarChange: Equatable, Sendable {
+        case set(MateRoutine.CalendarRule)
+        case clear
+    }
+
     public var title = ""
     public var prompt = ""
     public var frequency: Frequency = .daily
@@ -348,7 +353,10 @@ public struct MateRoutineSchedule: Codable, Equatable, Sendable {
     public var hour = 9
     public var minute = 0
     public var timezone = TimeZone.current.identifier
+    public var calendarChange: CalendarChange? = nil
     public init() {}
+
+    private enum CodingKeys: String, CodingKey { case title, prompt, frequency, dayOfWeek, hour, minute, timezone }
 }
 
 public struct MateRoutine: Decodable, Identifiable, Sendable {
@@ -361,15 +369,26 @@ public struct MateRoutine: Decodable, Identifiable, Sendable {
     public let lastError: String?
     public let revision: String
     public let schedule: MateRoutineSchedule
-    public struct CalendarRule: Decodable, Sendable {
+    public struct CalendarRule: Codable, Equatable, Sendable {
         public let startDate: String
         public let interval: Int
         public let daysOfWeek: [Int]
+
+        public init(startDate: String, interval: Int, daysOfWeek: [Int]) {
+            self.startDate = startDate
+            self.interval = interval
+            self.daysOfWeek = daysOfWeek
+        }
     }
     public let calendar: CalendarRule?
     public let scheduleEnabled: Bool?
     public let hasWebhook: Bool
     public let canEditSchedule: Bool
+
+    public func canEditSchedule(calendarEditing: Bool) -> Bool {
+        if calendarEditing { return scheduleEnabled == true && !hasWebhook }
+        return canEditSchedule
+    }
 
     public var statusLabel: String {
         if !isActive { return "Paused" }
@@ -472,6 +491,11 @@ private extension MateRoutineSchedule {
     func payload() throws -> JSONValue {
         var fields = try JSONValue.encode(self).objectValue
         fields["dayOfWeek"] = frequency == .weekly ? dayOfWeek.map { .number(Double($0)) } ?? .null : .null
+        switch calendarChange {
+        case .set(let rule): fields["recurrence"] = try .encode(rule)
+        case .clear: fields["recurrence"] = .null
+        case nil: break
+        }
         return .object(fields)
     }
 }
