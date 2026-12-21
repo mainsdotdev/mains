@@ -7,7 +7,7 @@ const mock = vi.hoisted(() => ({
   handle: vi.fn(),
   removeHandler: vi.fn(),
   getWindow: vi.fn(),
-  show: vi.fn(() => true),
+  show: vi.fn((_window: Buffer, _payload: Buffer, _reply: (event: string) => void) => true),
   update: vi.fn(() => true),
   close: vi.fn(),
 }));
@@ -57,6 +57,32 @@ describe("native search panel IPC", () => {
     expect(mock.handle.mock.calls[0][0]).toBe(CHANNELS.app.commandMenu);
     expect(await handler()({ ...sender, senderFrame: {} }, open(1))).toMatchObject({ success: false });
     expect(mock.show).not.toHaveBeenCalled();
+  });
+
+  it("passes validated artwork for rows and actions to the native panel", async () => {
+    const iconPng = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABA";
+    const rows = [
+      {
+        id: "settings:appearance", title: "Appearance", symbol: "sun.max", iconPng,
+        actions: [
+          { id: "copy-title", title: "Copy title", symbol: "clipboard", iconPng, dismiss: true },
+          { id: "open", title: "Open", symbol: "return", iconPng: "invalid-image" },
+        ],
+      },
+      { id: "settings:atlas", title: "Atlas", symbol: "gearshape", iconPng: "invalid-image" },
+    ];
+    await handler()(sender, { kind: "open", session: 1, snapshot: { ...snapshot, rows } });
+    const [, payload] = mock.show.mock.calls[0];
+    expect(JSON.parse(payload.toString()).snapshot.rows).toEqual([
+      {
+        ...rows[0],
+        actions: [
+          { id: "copy-title", title: "Copy title", symbol: "clipboard", iconPng, dismiss: true },
+          { id: "open", title: "Open", symbol: "return", dismiss: false },
+        ],
+      },
+      { id: "settings:atlas", title: "Atlas", symbol: "gearshape", actions: [] },
+    ]);
   });
 
   it("retires stale native callbacks and stale renderer requests when reopening", async () => {

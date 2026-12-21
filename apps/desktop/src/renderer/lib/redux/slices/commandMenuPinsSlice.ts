@@ -8,7 +8,6 @@ export type CommandMenuPin = {
 } & (
   | { kind: "command" }
   | { kind: "workspace"; targetId: string }
-  | { kind: "run"; targetId: string }
   | { kind: "document"; runId: string; artifactId: number }
   | { kind: "atlas"; atlasKind: AtlasKind; targetId: string }
   | { kind: "mate"; targetId: string }

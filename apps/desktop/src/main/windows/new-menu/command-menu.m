@@ -52,6 +52,15 @@ static NSImage *Symbol(NSString *name, CGFloat size) {
         imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:size weight:NSFontWeightMedium]];
 }
 
+static NSImage *MenuImage(NSString *encoded, CGFloat size, BOOL monochrome) {
+    if (![encoded isKindOfClass:NSString.class]) return nil;
+    NSData *png = [[NSData alloc] initWithBase64EncodedString:encoded options:0];
+    NSImage *image = png ? [[NSImage alloc] initWithData:png] : nil;
+    image.size = NSMakeSize(size, size);
+    image.template = monochrome;
+    return image;
+}
+
 static NSColor *SurfaceTint(BOOL dark, BOOL inset) {
     return dark ? [NSColor colorWithWhite:.08 alpha:inset ? .48 : .32]
                 : [NSColor colorWithWhite:1 alpha:inset ? .30 : .16];
@@ -365,12 +374,7 @@ static MainsCommandMenu *activeMenu;
     [body addSubview:ScrollEdge(NSMakeRect(0, height - HeaderHeight - EdgeFade, width, HeaderHeight + EdgeFade), scroll, YES)];
     [body addSubview:ScrollEdge(NSMakeRect(0, 0, width, FooterHeight + EdgeFade), scroll, NO)];
 
-    NSImage *logo = nil;
-    if ([request[@"logo"] isKindOfClass:NSString.class]) {
-        NSData *png = [[NSData alloc] initWithBase64EncodedString:request[@"logo"] options:0];
-        if (png) logo = [[NSImage alloc] initWithData:png];
-        logo.template = YES;
-    }
+    NSImage *logo = MenuImage(request[@"logo"], 24, YES);
     NSImageView *mark = [NSImageView imageViewWithImage:logo ?: Symbol(@"magnifyingglass", 21)];
     mark.frame = NSMakeRect(22, height - 43, 24, 24);
     mark.contentTintColor = NSColor.secondaryLabelColor;
@@ -660,14 +664,18 @@ static MainsCommandMenu *activeMenu;
     static NSDictionary<NSString *, NSColor *> *tones;
     if (!tones) tones = @{@"blue": NSColor.systemBlueColor, @"purple": NSColor.systemPinkColor, @"amber": NSColor.systemOrangeColor};
     NSColor *tone = tones[item[@"tone"] ?: @""] ?: NSColor.secondaryLabelColor;
-    NSImage *symbol = Symbol(item[@"symbol"] ?: @"circle", 13) ?: Symbol(@"circle", 13);
-    NSImageView *icon = [NSImageView imageViewWithImage:symbol];
-    icon.contentTintColor = tone;
+    NSImage *badgeImage = MenuImage(item[@"badgePng"], 24, NO);
+    NSImage *customIcon = MenuImage(item[@"iconPng"], 14, YES);
+    NSImage *image = badgeImage ?: customIcon ?: Symbol(item[@"symbol"] ?: @"circle", 13) ?: Symbol(@"circle", 13);
+    NSImageView *icon = [NSImageView imageViewWithImage:image];
+    if (!badgeImage) icon.contentTintColor = tone;
+    icon.accessibilityLabel = item[@"iconLabel"];
     NSView *badge = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 24, 24)];
     badge.wantsLayer = YES;
     badge.layer.cornerRadius = 7;
-    badge.layer.backgroundColor = [tone colorWithAlphaComponent:.13].CGColor;
-    icon.frame = badge.bounds;
+    if (!badgeImage) badge.layer.backgroundColor = [tone colorWithAlphaComponent:.13].CGColor;
+    badge.toolTip = item[@"iconLabel"];
+    icon.frame = customIcon && !badgeImage ? NSInsetRect(badge.bounds, 5, 5) : badge.bounds;
     [badge addSubview:icon];
 
     NSTableCellView *cell = [NSTableCellView new];

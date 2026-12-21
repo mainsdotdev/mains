@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { HashRouter as Router, useLocation } from "react-router-dom";
 import Sidebar from "./components/layout/sidebar";
 import { SplitWorkspace } from "./components/layout/split/split-workspace";
@@ -255,9 +255,10 @@ function AppContent() {
   });
   useLayoutWidthVars(railOverlaysContent);
   const contentRight = isMobile ? EDGE_GUTTER : rightLaneWidth;
-  useKeyboardShortcut("app.toggleSidebar", () => {
+  const toggleSidebar = useCallback(() => {
     dispatch(setSidebarCollapsed(!sidebarCollapsed));
-  }, { enabled: canToggleSidebar, allowInEditable: true });
+  }, [dispatch, sidebarCollapsed]);
+  useKeyboardShortcut("app.toggleSidebar", toggleSidebar, { enabled: canToggleSidebar, allowInEditable: true });
   useKeyboardShortcut("app.toggleBrowser", browserPanel.toggle, {
     enabled: showBrowserToggle && !hidePreviewPanels,
     allowInEditable: true,
@@ -311,7 +312,7 @@ function AppContent() {
     <TerminalActionsContext.Provider value={terminalActions}>
       <StartupReady />
       <Toaster />
-      <CommandMenu />
+      <CommandMenu onToggleSidebar={canToggleSidebar ? toggleSidebar : undefined} />
       <AtlasBookmarkModal />
       {!isWeb && isLocalBackend && <GitHubProfilePrompt />}
       {/* Without a visible rail (mobile, or auto-hidden), a live call floats instead. */}
@@ -341,7 +342,7 @@ function AppContent() {
             showHistory={!isMobile}
             isOpen={sidebarVisible}
             browserExpanded={preview.isExpanded}
-            onClick={() => dispatch(setSidebarCollapsed(!sidebarCollapsed))}
+            onClick={toggleSidebar}
           />
         )}
         <Sidebar visible={sidebarVisible} />

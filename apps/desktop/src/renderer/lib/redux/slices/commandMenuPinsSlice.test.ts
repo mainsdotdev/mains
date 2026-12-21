@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import reducer, { pinCommandMenuItem, unpinCommandMenuItem, type CommandMenuPin } from "./commandMenuPinsSlice";
 
 describe("Search Mains pins", () => {
-  const pin: CommandMenuPin = { id: "result:run:one", kind: "run", targetId: "one", title: "First chat" };
+  const pin: CommandMenuPin = { id: "result:workspace:one", kind: "workspace", targetId: "one", title: "First workspace" };
   const pinFor = (owner: string, item: CommandMenuPin = pin) => pinCommandMenuItem({ owner, pin: item });
 
   it("keeps insertion order, deduplicates the same result and scopes removal to its owner", () => {

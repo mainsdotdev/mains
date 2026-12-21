@@ -4,6 +4,7 @@ export interface NativeCommandMenuItemAction {
   id: string;
   title: string;
   symbol: string;
+  iconPng?: string;
   dismiss?: boolean;
 }
 
@@ -17,6 +18,9 @@ export type NativeCommandMenuRow =
       meta?: string;
       shortcut?: string;
       symbol: string;
+      iconPng?: string;
+      badgePng?: string;
+      iconLabel?: string;
       tone?: NativeCommandMenuTone;
       actions?: NativeCommandMenuItemAction[];
     };

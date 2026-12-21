@@ -109,12 +109,6 @@ html:not(.app-ready) *::after {
   --color-danger-button: color-mix(in srgb, var(--color-danger) 83%, black);
   --color-danger-button-hover: color-mix(in srgb, var(--color-danger-hover) 92%, black);
   --color-danger-button-pressed: color-mix(in srgb, var(--color-danger-hover) 85%, black);
-  --color-claude: #D97757;
-  --color-copilot: #8534F3;
-  --color-codex: #0169CC;
-  --color-cursor: #727272;
-  --color-opencode: #5B6CFF;
-  --color-gemini: #4285F4;
 
   /* Z-index layers */
   --z-base: 10;
@@ -193,6 +187,14 @@ html:not(.app-ready) *::after {
   --color-accent: #2563eb;
   /* Text on an accent fill. A theme with a light accent switches it to dark. */
   --color-accent-foreground: #ffffff;
+
+  /* Fixed provider colors, also read when rendering native menu artwork. */
+  --color-claude: #D97757;
+  --color-copilot: #8534F3;
+  --color-codex: #0169CC;
+  --color-cursor: #727272;
+  --color-opencode: #5B6CFF;
+  --color-gemini: #4285F4;
 
   /* Fixed Atlas artwork colors. */
   --color-atlas-ocean: #2196f3;

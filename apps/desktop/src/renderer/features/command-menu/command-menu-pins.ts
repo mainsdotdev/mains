@@ -20,9 +20,6 @@ export function searchRecordPin(id: string, result: GlobalSearchResult): RecordP
   if (result.kind === "workspace" && result.workspaceId) {
     return { ...label, kind: "workspace", targetId: result.workspaceId };
   }
-  if (result.kind === "run" && result.runId) {
-    return { ...label, kind: "run", targetId: result.runId };
-  }
   const document = /^document:(\d+)$/.exec(result.id);
   const artifactId = document ? Number(document[1]) : undefined;
   if (result.kind === "document" && result.runId && artifactId !== undefined && Number.isSafeInteger(artifactId)) {
@@ -61,16 +58,13 @@ export async function resolvePinnedRecord(
       providerId: null, mode: null, path: null,
     };
   }
-  const runId = pin.kind === "document" ? pin.runId : pin.targetId;
+  const { runId } = pin;
   const run = await dispatch(runsApi.endpoints.getRunById.initiate(runId, options)).unwrap();
   if (!isCurrent() || !run || run.isArchived || run.accountId !== accountId || !isStoredProviderId(run.providerId)) return null;
   const context = {
     runId, workspaceId: run.workspaceId, collectionId: run.collectionId, spaceId: run.spaceId,
     providerId: run.providerId, mode: run.mode,
   };
-  if (pin.kind === "run") {
-    return { ...label, ...context, kind: "run", title: run.title?.trim() || pin.title, updatedAt: run.updatedAt, path: null };
-  }
   const artifacts = await dispatch(runsApi.endpoints.getRunArtifacts.initiate(runId, options)).unwrap();
   const artifact = artifacts.find(item => item.id === pin.artifactId && item.kind === "document");
   return artifact ? { ...label, ...context, kind: "document", updatedAt: artifact.createdAt, path: artifact.path } : null;

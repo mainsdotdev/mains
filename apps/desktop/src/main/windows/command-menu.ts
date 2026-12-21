@@ -53,11 +53,15 @@ function encodeSnapshot(snapshot: NativeCommandMenuSnapshot) {
         meta: text(row.meta, 140),
         shortcut: text(row.shortcut, 20),
         symbol: text(row.symbol, 60),
+        iconPng: menuImage(row.iconPng),
+        badgePng: menuImage(row.badgePng),
+        iconLabel: text(row.iconLabel, 60),
         tone: text(row.tone, 12),
         actions: Array.isArray(row.actions) ? row.actions.slice(0, 10).map(action => ({
           id: text(action?.id, 30),
           title: text(action?.title, 100),
           symbol: text(action?.symbol, 60),
+          iconPng: menuImage(action?.iconPng),
           dismiss: action?.dismiss === true,
         })).filter(action => action.id && action.title) : [],
       };

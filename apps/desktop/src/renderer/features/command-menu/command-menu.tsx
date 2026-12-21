@@ -17,32 +17,32 @@ import { Command } from "cmdk";
 import fuzzysort from "fuzzysort";
 import type { GlobalSearchResult } from "@mains/contracts/search";
 import type { AtlasItem, AtlasKind } from "@mains/contracts/atlas";
-import { isStoredProviderId, LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
+import { LEGACY_COPILOT_PROVIDER_ID, SUPPORTED_PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { MODE_IDS, providerModes } from "@mains/contracts/modes";
 import {
   AssistantSteps,
   Attach,
+  Bash,
   Chat,
   Clipboard,
-  Clock,
+  Clone,
   Connect,
   Document,
   Enter,
   MainsStroke,
-  Minus,
   Page,
   Picture,
   Playbooks,
   Plus,
-  Project,
   ProjectFolder,
   Quit,
   Search,
   Settings,
+  SidebarClose,
   Sparkles,
   Sun,
-  Terminal,
 } from "@/components/ui/icons";
+import { Clock as PulseClock, Globe, Star } from "@/components/ui/icons/space";
 import { Button, Modal, toast } from "@/components/ui";
 import { iconBadgeClass, parseIcon, type IconComponent } from "@/lib/icon-registry";
 import { renderMenuPng } from "@/lib/menu-png";
@@ -51,17 +51,22 @@ import {
   useGetRunArtifactsQuery,
   useGetRunsQuery,
   useGlobalSearchQuery,
+  useListArchivedWorkspacesQuery,
   useListCollectionsQuery,
   useListProjectsQuery,
+  useListWorkspacesQuery,
 } from "@/lib/redux/api";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
+import { setSidebarCollapsed } from "@/lib/redux/slices/appSettingsSlice";
 import { pinCommandMenuItem, unpinCommandMenuItem, type CommandMenuPin } from "@/lib/redux/slices/commandMenuPinsSlice";
 import { getTransport } from "@/lib/transport";
+import { ClosedProjectFolder } from "@/components/layout/sidebar/project-icon";
 import { TerminalActionsContext } from "@/components/layout/split/terminal-actions";
 import { isElectron, useCapabilities } from "@/lib/platform";
 import { useActiveSpace } from "@/hooks/use-active-space";
 import { useDarkMode } from "@/hooks/use-dark-mode";
 import { useDocumentViewer } from "@/hooks/use-document-viewer";
+import { useMcpAppPanel } from "@/hooks/use-mcp-app-panel";
 import { useOpenLink } from "@/hooks/use-open-link";
 import { useOpenAtlasPage } from "@/features/atlas/hooks/use-open-atlas-page";
 import { assistantChatHref } from "@/features/assistants/lib/assistant-navigation";
@@ -71,6 +76,7 @@ import { selectSessionRunId } from "@/features/workspace/components/session-pane
 import { requestVisualizationFollowUp } from "@/features/workspace/lib/visualization-bridge";
 import { MODE_CONFIGS } from "@/lib/mode-config";
 import { classifyDocType } from "@/lib/document-viewer";
+import { getProviderVariantById, type ProviderVariantDescriptor } from "@/lib/provider-variants";
 import {
   SETTINGS_MAIN_NAV_ITEMS,
   SETTINGS_PROVIDER_NAV_ITEMS,
@@ -96,13 +102,14 @@ const COMMAND_SURFACE = "glass-card  ";
 type IconTone = NativeCommandMenuTone;
 
 const nativeSymbols = new Map<IconComponent, string>([
-  [Chat, "bubble.left"], [Clock, "clock"], [Connect, "link"], [Document, "doc.text"],
-  [Plus, "plus"], [Project, "folder.badge.plus"], [ProjectFolder, "folder"],
-  [Quit, "power"], [Sparkles, "sparkles"], [Sun, "sun.max"], [Terminal, "terminal"],
+  [Chat, "bubble.left"], [PulseClock, "clock"], [Connect, "link"], [Document, "doc.text"],
+  [Plus, "plus"], [ClosedProjectFolder, "folder"], [ProjectFolder, "folder"], [Clone, "tray.and.arrow.down"],
+  [Quit, "power"], [Sparkles, "sparkles"], [Sun, "sun.max"], [Bash, "terminal"],
   [MODE_ICONS.developer, "chevron.left.forwardslash.chevron.right"],
   [MODE_ICONS.work, "briefcase"], [MODE_ICONS.chat, "bubble.left.and.bubble.right"],
   [AssistantSteps, "person.crop.circle"], [Page, "doc.richtext"], [Picture, "photo"],
   [Playbooks, "point.3.connected.trianglepath.dotted"],
+  [Globe, "globe"], [SidebarClose, "sidebar.left"],
 ]);
 
 const RECORD_GROUPS = [
@@ -117,17 +124,127 @@ const AtlasImagePreview = lazy(() => import("@/features/atlas/components/atlas-i
   .then(({ AtlasImagePreview }) => ({ default: AtlasImagePreview })));
 
 const NO_PINS: CommandMenuPin[] = [];
+const RECENT_CHAT_LIMIT = 5;
 const FAVORITES_HEADING = "Favorites";
+const FilledStar: IconComponent = (props) => <Star {...props} filled />;
 const ACTION_KEY = getRuntimeOS() === "darwin" ? "Command+K" : "Control+K";
 const ACTION_MODIFIER = ACTION_KEY === "Command+K" ? "⌘" : "Ctrl";
 const DOCK_BUTTON = "flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-2 text-xs font-medium enabled:hover:bg-primary-950/6 dark:enabled:hover:bg-primary/8";
+const PROJECT_EMOJI_BADGE = "bg-primary-600 dark:bg-primary-700";
+
+const COMMAND_MENU_ICONS = {
+  "command:pulse": PulseClock,
+  "command:atlas": Globe,
+  "command:mates": AssistantSteps,
+  "command:toggle-sidebar": SidebarClose,
+  "command:terminal": Bash,
+  "command:mode:developer": MODE_ICONS.developer,
+  "command:mode:work": MODE_ICONS.work,
+  "command:mode:chat": MODE_ICONS.chat,
+  "quick:new-chat": Chat,
+  "quick:clone-project": Clone,
+  "quick:create-code-project": ClosedProjectFolder,
+  "quick:create-collection-project": ClosedProjectFolder,
+  "copy-title": Clipboard,
+};
+
+const SETTINGS_MENU_ITEMS = [
+  ...SETTINGS_MAIN_NAV_ITEMS.map((section) => ({ section, meta: "Settings" })),
+  ...SETTINGS_PROVIDER_NAV_ITEMS.map((section) => ({ section, meta: "Provider settings" })),
+].map(({ section, meta }) => ({
+  id: `settings:${section.id}`,
+  sectionId: section.id,
+  title: section.label,
+  keywords: `settings preferences ${section.id} ${section.label} ${meta} ayarlar`,
+  icon: section.icon ?? Settings,
+  meta,
+}));
+
+async function renderCommandMenuIcon(icon: ReactNode) {
+  try {
+    const svg = renderToStaticMarkup(icon);
+    return await renderMenuPng("data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg));
+  } catch {
+    return undefined;
+  }
+}
 
 let logo: Promise<string | undefined> | undefined;
 function getCommandMenuLogo() {
-  const source = "data:image/svg+xml;charset=utf-8,";
-  return logo ??= Promise.resolve().then(() =>
-    renderMenuPng(source + encodeURIComponent(renderToStaticMarkup(<MainsStroke />))),
-  ).catch(() => undefined);
+  return logo ??= renderCommandMenuIcon(<MainsStroke />);
+}
+
+interface NativeMenuImages {
+  providerBadges: ReadonlyMap<string, string | undefined>;
+  icons: ReadonlyMap<string, string | undefined>;
+}
+
+let nativeMenuImages: Promise<NativeMenuImages> | undefined;
+
+function ProviderBadge({ provider, color = `var(${provider.brandColorToken})`, size = 24 }: {
+  provider: ProviderVariantDescriptor;
+  color?: string;
+  size?: number;
+}) {
+  const Icon = provider.accentIcon ?? provider.icon;
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width={size} height={size}
+      className="shrink-0" role="img" aria-label={provider.label} style={{ color }}>
+      <title>{provider.label}</title>
+      <rect width={24} height={24} rx={7} fill="currentColor" fillOpacity={0.16} />
+      <Icon x={5} y={5} width={14} height={14} aria-hidden="true" />
+    </svg>
+  );
+}
+
+function getNativeMenuImages() {
+  if (nativeMenuImages) return nativeMenuImages;
+  const styles = getComputedStyle(document.documentElement);
+  const providers = [...SUPPORTED_PROVIDER_IDS, LEGACY_COPILOT_PROVIDER_ID];
+  const badges = Promise.all(providers.map(async (id) => {
+    const provider = getProviderVariantById(id);
+    const color = provider && styles.getPropertyValue(provider.brandColorToken).trim();
+    if (!provider || !color) return [id, undefined] as const;
+    return [id, await renderCommandMenuIcon(<ProviderBadge provider={provider} color={color} size={64} />)] as const;
+  }));
+  const menuIcons = [
+    ...SETTINGS_MENU_ITEMS.map(({ id, icon }) => [id, icon] as const),
+    ...Object.entries(COMMAND_MENU_ICONS),
+  ];
+  const glyphs = Promise.all(menuIcons.map(async ([id, Icon]) => (
+    [id, await renderCommandMenuIcon(<Icon width={64} height={64} />)] as const
+  )));
+  nativeMenuImages = Promise.all([badges, glyphs]).then(([providerBadges, icons]) => ({
+    providerBadges: new Map(providerBadges),
+    icons: new Map(icons),
+  }));
+  return nativeMenuImages;
+}
+
+function renderProjectBadges(icons: ReadonlySet<string>) {
+  // Resolve the same palette classes used by the web badge before rasterizing for AppKit.
+  const probe = document.createElement("span");
+  probe.hidden = true;
+  document.body.append(probe);
+  try {
+    return Promise.all(Array.from(icons, async (stored) => {
+      const parsed = parseIcon(stored);
+      probe.className = parsed.type === "icon" ? iconBadgeClass(parsed.color) : PROJECT_EMOJI_BADGE;
+      const { color, backgroundColor } = getComputedStyle(probe);
+      const png = await renderCommandMenuIcon(
+        <svg xmlns="http://www.w3.org/2000/svg" width={64} height={64} viewBox="0 0 24 24" style={{ color }}>
+          <rect width={24} height={24} rx={7} fill={backgroundColor} />
+          {parsed.type === "icon" ? <parsed.value x={5} y={5} width={14} height={14} /> : (
+            <text x={12} y={12} dominantBaseline="central" textAnchor="middle" fontSize={12} fill="currentColor"
+              fontFamily="Apple Color Emoji, Segoe UI Emoji, Noto Color Emoji, sans-serif">{parsed.value}</text>
+          )}
+        </svg>,
+      );
+      return [stored, png] as const;
+    })).then((badges) => new Map(badges));
+  } finally {
+    probe.remove();
+  }
 }
 
 interface MenuItemModel {
@@ -139,6 +256,7 @@ interface MenuItemModel {
   group?: GlobalSearchResult["kind"];
   icon: IconComponent;
   iconTone?: IconTone;
+  provider?: ProviderVariantDescriptor;
   projectIcon?: string;
   meta?: string;
   shortcut?: string;
@@ -216,6 +334,8 @@ function DockKeycap({ children }: { children: string }) {
 }
 
 function MenuIcon({ item }: { item: MenuItemModel }) {
+  if (item.provider) return <ProviderBadge provider={item.provider} />;
+
   if (item.projectIcon) {
     const parsed = parseIcon(item.projectIcon);
     if (parsed.type === "icon") {
@@ -230,7 +350,7 @@ function MenuIcon({ item }: { item: MenuItemModel }) {
     }
 
     return (
-      <span className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-primary-600 text-xs leading-none dark:bg-primary-700">
+      <span className={`flex size-6 shrink-0 items-center justify-center rounded-lg text-xs leading-none ${PROJECT_EMOJI_BADGE}`}>
         {parsed.value}
       </span>
     );
@@ -315,7 +435,7 @@ function MenuGroup({
   );
 }
 
-export function CommandMenu() {
+export function CommandMenu({ onToggleSidebar }: { onToggleSidebar?: () => void }) {
   const open = useSyncExternalStore(
     subscribeCommandMenuOpen,
     getCommandMenuOpen,
@@ -333,10 +453,20 @@ export function CommandMenu() {
   const location = useLocation();
   const dispatch = useAppDispatch();
   const documentViewer = useDocumentViewer();
+  const closeAppPanel = useMcpAppPanel()?.close;
   const openAtlasPage = useOpenAtlasPage();
   const openLink = useOpenLink();
   const chatDraft = useCurrentChatDraft();
   const { nativeDialogs, macWindowChrome } = useCapabilities();
+  const [nativeImages, setNativeImages] = useState<NativeMenuImages>();
+  useEffect(() => {
+    if (!open || !macWindowChrome || !window.api?.app?.commandMenu) return;
+    let active = true;
+    void getNativeMenuImages().then((images) => {
+      if (active) setNativeImages(images);
+    });
+    return () => { active = false; };
+  }, [macWindowChrome, open]);
   const { darkMode, toggleDarkMode } = useDarkMode();
   const { activeSpace, spaces } = useActiveSpace();
   const mode = activeSpace?.mode ?? "developer";
@@ -364,15 +494,18 @@ export function CommandMenu() {
     const transport = getTransport();
     return () => !!owner && scope.current === owner && getTransport() === transport;
   }, []);
-  const { data: recentRuns = [] } = useGetRunsQuery(10, { skip: !open });
-  const { data: projects = [] } = useListProjectsQuery(undefined, {
+  const { currentData: recentRuns = [] } = useGetRunsQuery(10, { skip: !open });
+  const { currentData: workspaces } = useListWorkspacesQuery(undefined, { skip: !open });
+  const { currentData: archivedWorkspaces } = useListArchivedWorkspacesQuery(undefined, {
+    skip: !open || !workspaces || !recentRuns.some((run) =>
+      run.workspaceId && !workspaces.some((workspace) => workspace.id === run.workspaceId)),
+  });
+  const { currentData: projects } = useListProjectsQuery(undefined, {
     skip: !open || mode !== "developer",
   });
-  const { data: collections = [] } = useListCollectionsQuery(
-    { accountId: account?.id ?? "" },
-    {
-      skip: !open || mode === "developer" || !account?.id,
-    },
+  const { currentData: collections } = useListCollectionsQuery(
+    { accountId: accountId ?? "", includeArchived: true },
+    { skip: !open || !accountId || (mode === "developer" && !recentRuns.some((run) => run.collectionId)) },
   );
   const { data: runArtifacts = [] } = useGetRunArtifactsQuery(
     sessionRunId ?? "",
@@ -451,8 +584,29 @@ export function CommandMenu() {
         title: "Open Pulse",
         subtitle: "Automations",
         keywords: "pulse automation schedule suggestion",
-        icon: Clock,
+        icon: COMMAND_MENU_ICONS["command:pulse"],
         onSelect: runAndClose(() => navigate("/pulse")),
+      },
+      {
+        id: "command:atlas",
+        title: "Open Atlas",
+        keywords: "atlas library pages files documents kütüphane",
+        icon: COMMAND_MENU_ICONS["command:atlas"],
+        onSelect: runAndClose(() => {
+          closeAppPanel?.();
+          dispatch(setSidebarCollapsed(false));
+          return navigate("/atlas");
+        }),
+      },
+      {
+        id: "command:mates",
+        title: "Open Mates",
+        keywords: "mates assistants agents asistan",
+        icon: COMMAND_MENU_ICONS["command:mates"],
+        onSelect: runAndClose(() => {
+          closeAppPanel?.();
+          return navigate("/assistants");
+        }),
       },
       {
         id: "command:theme",
@@ -465,12 +619,22 @@ export function CommandMenu() {
       },
     ];
 
+    if (onToggleSidebar) {
+      items.push({
+        id: "command:toggle-sidebar",
+        title: "Toggle Sidebar",
+        keywords: "sidebar toggle show hide kenar çubuğu",
+        icon: COMMAND_MENU_ICONS["command:toggle-sidebar"],
+        onSelect: runAndClose(onToggleSidebar),
+      });
+    }
+
     if (terminal) {
       items.push({
         id: "command:terminal",
         title: terminal.isOpen ? "Hide terminal" : "Open terminal",
         keywords: "terminal shell console toggle",
-        icon: Terminal,
+        icon: COMMAND_MENU_ICONS["command:terminal"],
         onSelect: runAndClose(terminal.toggle),
       });
     }
@@ -503,7 +667,7 @@ export function CommandMenu() {
       });
     }
     return items;
-  }, [activeSpace, spaces, terminal, darkMode, navigate, runAndClose, switchMode, toggleDarkMode]);
+  }, [activeSpace, spaces, terminal, darkMode, navigate, runAndClose, switchMode, toggleDarkMode, closeAppPanel, dispatch, onToggleSidebar]);
 
   const quickActions = useMemo<MenuItemModel[]>(() => {
     const items: MenuItemModel[] = [];
@@ -513,7 +677,7 @@ export function CommandMenu() {
         title: "New chat",
         subtitle: MODE_CONFIGS[mode].label,
         keywords: "new conversation chat run sohbet yeni",
-        icon: Chat,
+        icon: COMMAND_MENU_ICONS["quick:new-chat"],
         iconTone: "blue",
         onSelect: runAndClose(newChat),
       });
@@ -536,7 +700,7 @@ export function CommandMenu() {
           id: "quick:clone-project",
           title: "Clone from URL",
           keywords: "clone git url repository project remote",
-          icon: Connect,
+          icon: COMMAND_MENU_ICONS["quick:clone-project"],
           iconTone: "purple",
           onSelect: runAndClose(() =>
             requestCommandMenuQuickAction("clone-project-from-url"),
@@ -546,7 +710,7 @@ export function CommandMenu() {
           id: "quick:create-code-project",
           title: "Create new project",
           keywords: "create init repository project new yeni proje",
-          icon: Project,
+          icon: COMMAND_MENU_ICONS["quick:create-code-project"],
           iconTone: "blue",
           onSelect: runAndClose(() =>
             requestCommandMenuQuickAction("create-code-project"),
@@ -558,7 +722,7 @@ export function CommandMenu() {
         id: "quick:create-collection-project",
         title: "Create new project",
         keywords: "create collection project new yeni proje",
-        icon: Project,
+        icon: COMMAND_MENU_ICONS["quick:create-collection-project"],
         iconTone: "blue",
         onSelect: runAndClose(() =>
           requestCommandMenuQuickAction("create-collection-project"),
@@ -570,29 +734,16 @@ export function CommandMenu() {
   }, [activeSpace, mode, nativeDialogs, newChat, runAndClose]);
 
   const settingsItems = useMemo<MenuItemModel[]>(
-    () =>
-      [
-        ...SETTINGS_MAIN_NAV_ITEMS.map((section) => ({ section, meta: "Settings" })),
-        ...SETTINGS_PROVIDER_NAV_ITEMS.map((section) => ({
-          section,
-          meta: "Provider settings",
-        })),
-      ].map(({ section, meta }) => ({
-        id: `settings:${section.id}`,
-        title: section.label,
-        keywords: `settings preferences ${section.id} ${section.label} ${meta} ayarlar`,
-        icon: (section.icon ?? Settings) as IconComponent,
-        meta,
-        onSelect: runAndClose(() =>
-          navigate(`/settings?section=${section.id}`),
-        ),
-      })),
+    () => SETTINGS_MENU_ITEMS.map(({ sectionId, ...item }) => ({
+      ...item,
+      onSelect: runAndClose(() => navigate(`/settings?section=${sectionId}`)),
+    })),
     [navigate, runAndClose],
   );
 
   const projectSettingsItems = useMemo<MenuItemModel[]>(() => {
     if (mode === "developer") {
-      return projects.map((project) => ({
+      return projects?.map((project) => ({
         id: `settings:project:${project.id}`,
         title: project.name,
         keywords: `project workspace repository settings ${project.name} ${project.rootPath}`,
@@ -605,11 +756,11 @@ export function CommandMenu() {
             `/settings?section=projects&kind=code&id=${encodeURIComponent(project.id)}`,
           ),
         ),
-      }));
+      })) ?? [];
     }
 
     return collections
-      .filter((collection) => !collection.isArchived)
+      ?.filter((collection) => !collection.isArchived)
       .map((collection) => ({
         id: `settings:collection:${collection.id}`,
         title: collection.name,
@@ -623,8 +774,20 @@ export function CommandMenu() {
             `/settings?section=projects&kind=collection&id=${encodeURIComponent(collection.id)}`,
           ),
         ),
-      }));
+      })) ?? [];
   }, [collections, mode, navigate, projects, runAndClose]);
+
+  const [projectBadges, setProjectBadges] = useState<ReadonlyMap<string, string | undefined>>();
+  useEffect(() => {
+    if (!open || !macWindowChrome || !window.api?.app?.commandMenu) return;
+    const icons = new Set(projectSettingsItems.flatMap(({ projectIcon }) => projectIcon ? [projectIcon] : []));
+    if (icons.size === 0) return;
+    let active = true;
+    void renderProjectBadges(icons).then((badges) => {
+      if (active) setProjectBadges(badges);
+    });
+    return () => { active = false; };
+  }, [darkMode, macWindowChrome, open, projectSettingsItems]);
 
   const suggestions = useMemo<MenuItemModel[]>(() => {
     const seenPrompts = new Set<string>();
@@ -738,31 +901,38 @@ export function CommandMenu() {
     return RECORD_GROUPS.map(([kind, heading]): [string, MenuItemModel[]] => [heading, mapped.filter(item => item.group === kind)]);
   }, [searchItem, searchResults, shouldSearchRecords]);
 
+  const pinIndex = useMemo(() => new Set(pins.map(pin => pin.id)), [pins]);
   const recentItems = useMemo<MenuItemModel[]>(() => {
     return recentRuns
-      .filter((run) => isStoredProviderId(run.providerId))
-      .slice(0, 8)
-      .map<MenuItemModel>((run) => ({
-        ...searchItem({
-          id: run.id,
-          kind: "run",
-          title: run.title?.trim() || run.goal?.split("\n").find(line => line.trim())?.trim() || "Untitled chat",
-          subtitle: MODE_CONFIGS[run.mode].label,
-          snippet: null,
-          updatedAt: Number(run.updatedAt),
-          workspaceId: run.workspaceId,
-          runId: run.id,
-          collectionId: run.collectionId,
-          spaceId: run.spaceId,
-          providerId: isStoredProviderId(run.providerId) ? run.providerId : null,
-          mode: run.mode,
-          path: null,
-        }),
-        meta: "Recent",
-      }));
-  }, [recentRuns, searchItem]);
+      .flatMap<MenuItemModel>((run) => {
+        const provider = getProviderVariantById(run.providerId);
+        if (!provider) return [];
+        const workspace = workspaces?.find(({ id }) => id === run.workspaceId)
+          ?? archivedWorkspaces?.find(({ id }) => id === run.workspaceId);
+        const collection = collections?.find(({ id }) => id === run.collectionId);
+        return [{
+          ...searchItem({
+            id: run.id,
+            kind: "run",
+            title: run.title?.trim() || run.goal?.split("\n").find(line => line.trim())?.trim() || "Untitled chat",
+            subtitle: workspace?.name ?? collection?.name ?? null,
+            snippet: null,
+            updatedAt: Number(run.updatedAt),
+            workspaceId: run.workspaceId,
+            runId: run.id,
+            collectionId: run.collectionId,
+            spaceId: run.spaceId,
+            providerId: provider.providerId,
+            mode: run.mode,
+            path: null,
+          }),
+          provider,
+          meta: "Recent",
+        }];
+      })
+      .slice(0, RECENT_CHAT_LIMIT);
+  }, [archivedWorkspaces, collections, recentRuns, searchItem, workspaces]);
 
-  const pinIndex = useMemo(() => new Set(pins.map(pin => pin.id)), [pins]);
   const openPinned = useCallback(async (pin: Exclude<CommandMenuPin, { kind: "command" }>) => {
     if (!accountId) return;
     close();
@@ -857,15 +1027,15 @@ export function CommandMenu() {
       actions.push({
         id: pinned ? "unpin" : "pin",
         title: pinned ? "Remove from Favorites" : "Add to Favorites",
-        symbol: pinned ? "minus" : "plus",
-        icon: pinned ? Minus : Plus,
+        symbol: pinned ? "star.fill" : "star",
+        icon: pinned ? FilledStar : Star,
         run: () => dispatch(pinned
           ? unpinCommandMenuItem({ owner: pinOwner, id: pin.id })
           : pinCommandMenuItem({ owner: pinOwner, pin })),
       });
     }
     actions.push({
-      id: "copy-title", title: "Copy title", icon: Clipboard, symbol: "doc.on.doc", dismiss: true,
+      id: "copy-title", title: "Copy title", icon: COMMAND_MENU_ICONS["copy-title"], symbol: "clipboard", dismiss: true,
       run: () => copyText(item.title, "Title copied"),
     });
     const path = item.path;
@@ -883,11 +1053,16 @@ export function CommandMenu() {
       for (const [heading, items] of groups) {
         rows.push({ heading });
         for (const item of items) {
-          const { id, title, subtitle, detail, meta, shortcut, icon, iconTone, onSelect } = item;
+          const { id, title, subtitle, detail, meta, shortcut, icon, iconTone, provider, projectIcon, onSelect } = item;
           const choices = actionsFor(item);
           rows.push({
             id, title, subtitle, detail, meta, shortcut, symbol: nativeSymbols.get(icon) ?? "gearshape", tone: iconTone,
-            actions: choices.map(({ id, title, symbol, dismiss }) => ({ id, title, symbol, dismiss })),
+            iconPng: nativeImages?.icons.get(id),
+            badgePng: projectIcon ? projectBadges?.get(projectIcon) : provider && nativeImages?.providerBadges.get(provider.providerId),
+            iconLabel: provider?.label,
+            actions: choices.map(({ id, title, symbol, dismiss }) => ({
+              id, title, symbol, dismiss, iconPng: nativeImages?.icons.get(id),
+            })),
           });
           actions.set(id, onSelect);
           itemActions.set(id, new Map(choices.map(action => [action.id, action.run])));
@@ -896,7 +1071,7 @@ export function CommandMenu() {
     }
     const snapshot: NativeCommandMenuSnapshot = { rows, revision, busy: isFetching, searchError };
     return { snapshot, actions, itemActions };
-  }, [macWindowChrome, open, groups, revision, isFetching, searchError, actionsFor]);
+  }, [macWindowChrome, open, groups, revision, isFetching, searchError, actionsFor, nativeImages, projectBadges]);
   const showFallback = useNativeCommandMenu({
     enabled: macWindowChrome, open, ...nativeModel, onQuery: setQuery, close, getLogo: getCommandMenuLogo,
   });

@@ -13,7 +13,7 @@
 // sandboxMode, modelReasoningEffort, serviceTier; cursor: mode).
 // ─────────────────────────────────────────────────────────────
 
-import type { ComponentType } from "react";
+import type { IconComponent } from "@/lib/icon-registry";
 import { Antigravity, AntigravityColor, CopilotStatic, Codex, Cursor, OpenCode } from "@/components/ui/icons";
 import { Claude } from "@/components/ui/icons/space";
 import { DEFAULT_CLAUDE_PERMISSION_MODE } from "../../shared/claude-permission-modes";
@@ -41,11 +41,13 @@ export interface ProviderVariantDescriptor {
   /** Human-facing name ("Claude", "Codex", …) — the one source for tab/page/picker labels. */
   label: string;
   /** Tab/header icon for this variant. */
-  icon: ComponentType<{ className?: string }>;
+  icon: IconComponent;
   /** Brand artwork for surfaces that use provider colors. */
-  accentIcon?: ComponentType<{ className?: string }>;
+  accentIcon?: IconComponent;
   /** Tint for a monochrome icon on those surfaces, such as Claude's orange. */
   accentClassName?: string;
+  /** Brand color token for surfaces that need to resolve a color outside CSS. */
+  brandColorToken: `--color-${string}`;
   /** Sets the provider's brand tint for user messages. */
   userBubbleTintClassName: string;
 
@@ -124,6 +126,7 @@ export const PROVIDER_VARIANTS: Record<Exclude<ProviderVariant, "history">, Prov
     providerId: PROVIDER_IDS.claude,
     icon: Claude,
     accentClassName: "text-claude",
+    brandColorToken: "--color-claude",
     userBubbleTintClassName: "[--user-bubble-tint:var(--color-claude)]",
     permissionKey: "permissionMode",
     permissionDefault: DEFAULT_CLAUDE_PERMISSION_MODE,
@@ -155,6 +158,7 @@ export const PROVIDER_VARIANTS: Record<Exclude<ProviderVariant, "history">, Prov
     providerId: PROVIDER_IDS.codex,
     icon: Codex,
     accentClassName: "text-codex",
+    brandColorToken: "--color-codex",
     userBubbleTintClassName: "[--user-bubble-tint:var(--color-codex)]",
     permissionKey: "sandboxMode",
     permissionDefault: "workspace-write",
@@ -185,6 +189,7 @@ export const PROVIDER_VARIANTS: Record<Exclude<ProviderVariant, "history">, Prov
     label: "Cursor",
     providerId: PROVIDER_IDS.cursor,
     icon: Cursor,
+    brandColorToken: "--color-cursor",
     userBubbleTintClassName: "[--user-bubble-tint:var(--color-cursor)]",
     permissionKey: "mode",
     permissionDefault: "agent",
@@ -215,6 +220,7 @@ export const PROVIDER_VARIANTS: Record<Exclude<ProviderVariant, "history">, Prov
     providerId: PROVIDER_IDS.opencode,
     icon: OpenCode,
     accentClassName: "text-opencode dark:text-[color-mix(in_srgb,var(--color-opencode)_75%,var(--color-primary))]",
+    brandColorToken: "--color-opencode",
     userBubbleTintClassName: "[--user-bubble-tint:var(--color-opencode)]",
     permissionKey: "agent",
     permissionDefault: "build",
@@ -245,6 +251,7 @@ export const PROVIDER_VARIANTS: Record<Exclude<ProviderVariant, "history">, Prov
     providerId: PROVIDER_IDS.antigravity,
     icon: Antigravity,
     accentIcon: AntigravityColor,
+    brandColorToken: "--color-gemini",
     userBubbleTintClassName: "[--user-bubble-tint:var(--color-gemini)]",
     permissionKey: "mode",
     permissionDefault: DEFAULT_ANTIGRAVITY_PERMISSION_MODE,
@@ -278,6 +285,7 @@ const HISTORY_VARIANT: ProviderVariantDescriptor = {
   label: "Copilot",
   providerId: LEGACY_COPILOT_PROVIDER_ID,
   icon: CopilotStatic,
+  brandColorToken: "--color-copilot",
   userBubbleTintClassName: "[--user-bubble-tint:var(--color-copilot)]",
   authLoginCommand: "",
   installCommand: null,

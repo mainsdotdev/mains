@@ -1,4 +1,4 @@
-import { lazy, type ComponentType, type ElementType } from "react";
+import { lazy, type ComponentType } from "react";
 import {
   Archive,
   Bell,
@@ -16,6 +16,7 @@ import {
   View,
 } from "@/components/ui/icons";
 import { capabilities } from "@/lib/platform";
+import type { IconComponent } from "@/lib/icon-registry";
 import { getProviderVariant } from "@/lib/provider-variants";
 import { Claude, Globe } from "@/components/ui/icons/space";
 import GeneralSettings from "./components/general";
@@ -88,7 +89,7 @@ type SettingsNavGroup = keyof typeof SETTINGS_NAV_GROUP_LABELS;
 export type SettingsSection = {
   id: SettingsRouteId;
   label: string;
-  icon?: ElementType;
+  icon?: IconComponent;
   showInNav?: boolean;
   navGroup?: SettingsNavGroup;
   activeIds?: SettingsRouteId[];
@@ -98,7 +99,7 @@ export type SettingsSection = {
 export type SettingsNavItem = {
   id: SettingsRouteId;
   label: string;
-  icon: ElementType | null;
+  icon: IconComponent | null;
   activeIds?: SettingsRouteId[];
 };
 
