@@ -1,6 +1,6 @@
 {
   "name": "@mains/server",
-  "version": "1.1.0",
+  "version": "1.2.0-preview.20261221",
   "description": "Standalone Mains backend and web UI",
   "type": "commonjs",
   "license": "MIT",
