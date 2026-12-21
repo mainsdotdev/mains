@@ -694,7 +694,7 @@ final class MainsUITests: XCTestCase {
         attachScreenshot(app, name: "Sidebar alignment")
         XCTAssertEqual(logo.frame.midY, sidebarButton.midY, accuracy: 1)
         XCTAssertEqual(mode.frame.midY, sidebarButton.midY, accuracy: 1)
-        XCTAssertEqual(mode.frame.minX - logo.frame.maxX, 8, accuracy: 1)
+        XCTAssertEqual(mode.frame.minX - (logo.frame.midX + sidebarButton.width / 2), 8, accuracy: 1)
         if !isInline {
             XCTAssertEqual(logo.frame.midX, sidebarButton.midX, accuracy: 1)
             XCTAssertEqual(close.frame.midY, sidebarButton.midY, accuracy: 1)
@@ -1160,7 +1160,9 @@ final class MainsUITests: XCTestCase {
         continueAfterFailure = false
         let app = makeApplication()
         app.launchArguments += ["-appearancePreference", "dark"]
-        _ = pairFixture(app, code: "ios-test")
+        _ = pairFixture(app, code: "ios-test", sidebarMode: "chat")
+        let search = app.buttons["sidebarSearch"]
+        let restingFooterBottom = search.frame.maxY
         let close = app.buttons["closeSidebar"]
         close.tap()
 
@@ -1178,22 +1180,29 @@ final class MainsUITests: XCTestCase {
         assertComposerAboveKeyboard(app)
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-        let keyboardTop = keyboard.frame.minY
         XCTAssertFalse(welcome.exists)
         openSidebar(app)
+        let newChat = app.buttons["sidebarNewChat"]
         let settings = app.buttons["openSettings"]
-        let search = app.buttons["sidebarSearch"]
-        XCTAssertEqual(settings.frame.maxX, close.frame.maxX, accuracy: 1)
+        XCTAssertEqual(newChat.frame.minX - app.frame.minX, 34, accuracy: 1)
+        XCTAssertEqual(app.frame.maxX - settings.frame.maxX, 34, accuracy: 1)
+        XCTAssertEqual(newChat.frame.width, settings.frame.maxX - search.frame.minX, accuracy: 1)
+        XCTAssertEqual(newChat.frame.height, 48, accuracy: 1)
+        XCTAssertEqual(newChat.frame.height, search.frame.height, accuracy: 1)
+        XCTAssertEqual(search.frame.height, settings.frame.height, accuracy: 1)
+        XCTAssertEqual(newChat.frame.midY, search.frame.midY, accuracy: 1)
         XCTAssertEqual(search.frame.maxX, settings.frame.minX, accuracy: 1)
         XCTAssertEqual(search.frame.midY, settings.frame.midY, accuracy: 1)
-        XCTAssertGreaterThan(search.frame.minY, keyboardTop)
+        XCTAssertEqual(search.frame.maxY, restingFooterBottom, accuracy: 1)
         let project = app.buttons["collection-fixture-kitchen"]
-        XCTAssertEqual(project.label, "Kitchen Notes, expanded")
-        XCTAssertEqual(project.frame.midX, close.frame.midX, accuracy: 1)
+        let compose = app.buttons["newChat-collection-fixture-kitchen"]
+        XCTAssertEqual(project.value as? String, "Expanded")
+        XCTAssertEqual(app.buttons["openHome"].frame.minX - app.frame.minX, 28, accuracy: 1)
+        XCTAssertEqual(app.frame.maxX - compose.frame.maxX, 28, accuracy: 1)
         project.tap()
-        XCTAssertEqual(project.label, "Kitchen Notes, collapsed")
+        XCTAssertEqual(project.value as? String, "Collapsed")
         project.tap()
-        XCTAssertEqual(project.label, "Kitchen Notes, expanded")
+        XCTAssertEqual(project.value as? String, "Expanded")
         attachScreenshot(app, name: "Compact sidebar over Home")
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
         trailingMargin.tap()
@@ -5169,34 +5178,42 @@ final class MainsUITests: XCTestCase {
         forgetFixture(app)
     }
 
-    func testProjectListUsesHomeComposerAndStartsChatsInPlace() async throws {
+    func testWorkAndChatProjectsToggleInlineAndComposeFromSidebar() async throws {
         continueAfterFailure = false
         let app = makeApplication()
-        pairTestComputer(app, code: "ios-test")
+        pairTestComputer(app, code: "ios-test-home")
+        openSidebar(app)
+        let project = app.buttons["collection-fixture-kitchen"]
+        let close = app.buttons["closeSidebar"]
+        for mode in ["work", "chat"] {
+            await chooseSidebarMode(mode, in: app)
+            XCTAssertTrue(project.waitForExistence(timeout: 5))
+            XCTAssertEqual(project.label, "Kitchen Notes")
+            project.tap()
+            XCTAssertEqual(project.value as? String, "Collapsed")
+            XCTAssertTrue(close.exists)
+            project.tap()
+            XCTAssertEqual(project.value as? String, "Expanded")
+            XCTAssertTrue(close.exists)
+        }
+        close.tap()
         let input = app.textViews["homeMessageInput"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
-        let composer = app.descendants(matching: .any)["messageComposer"].firstMatch
-        XCTAssertTrue(composer.waitForExistence(timeout: 5))
-        let restingSize = composer.frame.size
         let homeTarget = app.buttons["chooseTarget"].label
         let homeDraft = "Keep this draft on Home"
         input.tap(); input.typeText(homeDraft)
 
         openSidebar(app)
-        let project = app.buttons["openProject-fixture-kitchen"]
-        XCTAssertTrue(project.waitForExistence(timeout: 5))
-        project.tap()
+        let compose = app.buttons["newChat-collection-fixture-kitchen"]
+        XCTAssertTrue(compose.waitForExistence(timeout: 5))
+        compose.tap()
         let title = app.staticTexts["pageTitle"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         XCTAssertEqual(title.label, "Kitchen Notes")
-        XCTAssertTrue(app.staticTexts["No chats in this project yet."].exists)
+        XCTAssertFalse(app.staticTexts["No chats in this project yet."].exists)
+        XCTAssertFalse(app.buttons["conversation-fixture-chat"].exists)
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         XCTAssertTrue((input.value as? String ?? "").isEmpty)
-        XCTAssertEqual(composer.frame.height, restingSize.height, accuracy: 0.5)
-        XCTAssertEqual(composer.frame.width, restingSize.width, accuracy: 0.5)
-        XCTAssertFalse(app.textFields["projectSearch"].exists)
-        XCTAssertFalse(app.buttons["newConversation"].exists)
-        attachScreenshot(app, name: "Project list with the home composer")
 
         let prompt = "Plan dinner from this project"
         input.tap()
@@ -5225,11 +5242,14 @@ final class MainsUITests: XCTestCase {
         XCTAssertEqual(app.buttons["chooseTarget"].label, homeTarget)
         XCTAssertEqual(input.value as? String, homeDraft)
         openSidebar(app)
+        let chat = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "conversation-", prompt)).firstMatch
+        XCTAssertTrue(chat.waitForExistence(timeout: 10))
         project.tap()
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "conversation-", prompt))
-            .firstMatch.waitForExistence(timeout: 10))
-        XCTAssertEqual(input.label, "Start a run in Kitchen Notes")
-        XCTAssertTrue((input.value as? String ?? "").isEmpty)
+        XCTAssertTrue(chat.waitForNonExistence(timeout: 5))
+        project.tap()
+        XCTAssertTrue(chat.waitForExistence(timeout: 5))
+        chat.tap()
+        XCTAssertTrue(app.staticTexts[prompt].waitForExistence(timeout: 10))
         forgetFixture(app)
     }
 
@@ -5788,7 +5808,7 @@ final class MainsUITests: XCTestCase {
         continueAfterFailure = false
         let app = makeApplication()
         app.launchArguments += ["-appearancePreference", "dark"]
-        let conversation = pairFixture(app, code: "ios-test-home")
+        let conversation = pairFixture(app, code: "ios-test-home", sidebarMode: "chat")
         let newChat = app.buttons["sidebarNewChat"]
         let search = app.buttons["sidebarSearch"]
         let settings = app.buttons["openSettings"]
@@ -5811,7 +5831,7 @@ final class MainsUITests: XCTestCase {
         chooseDraftProvider("claude_code", in: app)
         assertHomeWelcome(in: app)
         openSidebar(app)
-        XCTAssertTrue(newChat.isHittable && search.isHittable && settings.isHittable)
+        XCTAssertTrue(newChat.isHittable)
 
         search.tap()
         XCTAssertTrue(app.textFields["globalSearchInput"].waitForExistence(timeout: 5))
@@ -6213,9 +6233,15 @@ final class MainsUITests: XCTestCase {
         workspace.tap()
     }
 
-    private func pairFixture(_ app: XCUIApplication, code: String, search: Bool = false, port: Int = 18787) -> XCUIElement {
+    private func pairFixture(_ app: XCUIApplication, code: String, search: Bool = false, port: Int = 18787,
+                             sidebarMode: String? = nil) -> XCUIElement {
         pairTestComputer(app, code: code, port: port)
         openSidebar(app)
+        if let sidebarMode {
+            let mode = app.buttons["sidebarMode-" + sidebarMode]
+            XCTAssertTrue(mode.waitForExistence(timeout: 5))
+            if !mode.isSelected { mode.tap() }
+        }
         if search {
             app.buttons["Search"].tap()
             let field = app.textFields["globalSearchInput"]

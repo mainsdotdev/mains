@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct TargetConversationsView: View {
+struct TargetComposerView: View {
     #if DEBUG && targetEnvironment(simulator)
     @ObserveHotReload private var hotReload
     #endif
@@ -10,10 +10,8 @@ struct TargetConversationsView: View {
         case project(String)
     }
     let target: Target
-    let openConversation: (String) -> Void
     let onCreated: (String) -> Void
     let isCurrentTarget: () -> Bool
-    @State private var chatAction: ConversationActionRequest?
     @State private var composerFocused = false
     @State private var visible = false
     @State private var modelSheet = false
@@ -45,14 +43,6 @@ struct TargetConversationsView: View {
     private var title: LocalizedStringKey {
         if let name = workspace?.name ?? project?.name { return "\(name)" }
         return isWorkspace ? "Workspace" : "Project"
-    }
-    private var runs: [Conversation] {
-        guard case .project(let id) = target, let targetSpace else { return [] }
-        return session.conversations.filter {
-            $0.assistantId == nil && $0.collectionId == id && $0.mode == targetSpace.mode
-        }.sorted {
-            ($0.pinnedAt ?? .distantPast, $0.updatedAt) > ($1.pinnedAt ?? .distantPast, $1.updatedAt)
-        }
     }
     private var targetSpace: Space? {
         guard var space = session.selectedSpace else { return nil }
@@ -112,16 +102,13 @@ struct TargetConversationsView: View {
         #endif
         .onAppear { visible = true }
         .onDisappear { visible = false; composerFocused = false }
-        .modifier(ConversationActionPrompts(session: session, request: $chatAction))
     }
 
     private var targetScreen: some View {
         ZStack {
-            if isWorkspace {
+            if isWorkspace || !composerFocused {
                 targetHeader.padding(.horizontal, 16).padding(.top, 8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            } else if !composerFocused {
-                conversationReader
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -8)))
             }
         }
@@ -137,23 +124,6 @@ struct TargetConversationsView: View {
         .scrollDismissesKeyboard(.interactively)
         .scrollingNavigationTitle(title, hidden: composerFocused)
         .toolbar(.visible, for: .navigationBar)
-    }
-
-    private var conversationReader: some View {
-        let runs = self.runs
-        return Group {
-            if runs.isEmpty {
-                EmptyStateLayout {
-                    targetHeader.padding(.horizontal, 16).padding(.top, 8)
-                } content: {
-                    EmptyStateView(artwork: .chats, description: Text("No chats in this project yet."))
-                }
-            } else {
-                conversationList(runs)
-            }
-        }
-        .accessibilityIdentifier("targetConversationList")
-        .pullToRefresh { await session.refresh() }
     }
 
     private var targetHeader: some View {
@@ -173,26 +143,6 @@ struct TargetConversationsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func conversationList(_ runs: [Conversation]) -> some View {
-        ScrollView {
-            TimelineView(.periodic(from: .now, by: 60)) { clock in
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    targetHeader
-                    ForEach(runs) { run in
-                        let active = run.isActive && !run.isReadOnly
-                        let status = run.isReadOnly ? "Read only" :
-                            active ? (run.status == "queued" ? "Queued" : "Running") : compactRelativeAge(run.updatedAt, now: clock.date)
-                        Button { openConversation(run.id) } label: {
-                            ConversationListRow(title: run.displayTitle, detail: status,
-                                                detailColor: active ? AppBrand.accent : Color(.tertiaryLabel),
-                                                providerIDs: run.providerIDs, pinned: run.pinnedAt != nil)
-                        }.buttonStyle(ChatPressStyle()).accessibilityIdentifier("conversation-\(run.id)")
-                            .contextMenu { ConversationMenuActions(session: session, run: run, request: $chatAction) }
-                    }
-                }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24)
-            }
-        }
-    }
 }
 
 struct ConversationListRow: View {

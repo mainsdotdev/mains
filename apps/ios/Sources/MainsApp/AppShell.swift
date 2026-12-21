@@ -128,8 +128,7 @@ struct AppShell: View {
                                                          onNavigate: { path.append($0) })
                                             .id("\(session.ownership):\(runID)")
                                     } else {
-                                        TargetConversationsView(session: session, target: route == .workspace(id) ? .workspace(id) : .project(id),
-                                            openConversation: { path.append(.conversation($0)) },
+                                        TargetComposerView(session: session, target: route == .workspace(id) ? .workspace(id) : .project(id),
                                             onCreated: { runID in
                                                 drawerViewport.dismissKeyboard()
                                                 var transaction = Transaction(animation: nil)
@@ -216,7 +215,7 @@ struct AppShell: View {
                                     layoutWidth: sidebar.sidebarWidth, overlayProgress: supportsInline ? nil : progress,
                                     headerTopInset: headerTopInset, leadingInset: leadingInset, closeDrawer: closeDrawer,
                                     openConversation: { open(.conversation($0)) }, openWorkspace: { open(.workspace($0)) },
-                                    openProject: { open(.project($0)) },
+                                    composeInProject: { open(.project($0)) },
                                     startConversation: startSidebarConversation, search: showSearch, settings: showSettings,
                                     openHome: goHome, openWorkInbox: { open(.workInbox) }, openAtlas: { open(.atlas) }, openMates: { open(.mates) })
                             .background(sidebar.isInline ? Color(.systemBackground) : .clear)

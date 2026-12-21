@@ -15,7 +15,7 @@ struct SidebarView: View {
     let closeDrawer: () -> Void
     let openConversation: (String) -> Void
     let openWorkspace: (String) -> Void
-    let openProject: (String) -> Void
+    let composeInProject: (String) -> Void
     let startConversation: () -> Void
     let search: () -> Void
     let settings: () -> Void
@@ -35,12 +35,11 @@ struct SidebarView: View {
     static let headerDiscSize: CGFloat = 40
     static let openingDuration: TimeInterval = 0.28
     private static let bottomBarHeight: CGFloat = 48
-    private static let utilityControlWidth: CGFloat = 48
-    private let menuIconWidth: CGFloat = 22
-    private let menuIconSize: CGFloat = 20
+    private static let utilityControlWidth: CGFloat = 54
+    private static let bottomBarIconSize: CGFloat = 20
     private let menuIconSpacing: CGFloat = 10
     private let bottomBarTravel: CGFloat = 96
-    private let folderAsset = "registry-project-folder"
+    private var menuInset: CGFloat { overlayProgress == nil ? Self.controlInset : 28 }
     private var space: Space? { session.selectedSpace }
     private var modes: [String] {
         ["developer", "work", "chat"].filter { !session.draftSpaces(mode: $0).isEmpty }
@@ -70,8 +69,9 @@ struct SidebarView: View {
     var body: some View {
         let slides = overlayProgress != nil && !reduceMotion
         let hiddenFraction = slides ? 1 - (overlayProgress ?? 1) : 0
-        // Center the footer on Home's composer controls in the side-by-side layout.
-        let footerInset = HomeView.composerBottomInset + MessageComposer.standardVerticalInset
+        let footerHorizontalInset: CGFloat = overlayProgress == nil ? Self.controlInset : 34
+        // Center the inline footer on Home's composer and anchor the overlay footer to the safe area.
+        let inlineFooterInset = HomeView.composerBottomInset + MessageComposer.standardVerticalInset
             + (MessageComposer.controlHeight - Self.bottomBarHeight) / 2
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .topLeading) {
@@ -83,8 +83,8 @@ struct SidebarView: View {
             }
             .frame(maxHeight: .infinity, alignment: .topLeading)
             if showsContent {
-                bottomBar.padding(.leading, leadingInset).padding(.trailing, Self.controlInset)
-                    .padding(.top, 10).padding(.bottom, footerInset)
+                bottomBar.padding(.horizontal, footerHorizontalInset)
+                    .padding(.top, 10).padding(.bottom, overlayProgress == nil ? inlineFooterInset : 0)
                     .offset(y: bottomBarTravel * hiddenFraction)
                     .transition(slides ? .offset(y: bottomBarTravel) : .opacity)
             }
@@ -141,7 +141,7 @@ struct SidebarView: View {
                     let pinned = pinnedChats
                     if !pinned.isEmpty {
                         sectionTitle("Pinned")
-                        ForEach(pinned) { conversationRow($0) }
+                        conversationRows(pinned)
                     }
                     if !session.collections.isEmpty {
                         sectionTitle("Projects").padding(.top, pinned.isEmpty ? 0 : 22)
@@ -153,18 +153,17 @@ struct SidebarView: View {
                     if !recent.isEmpty || pinned.isEmpty {
                         sectionTitle("Recents").padding(.top, session.collections.isEmpty && pinned.isEmpty ? 0 : 22)
                         if recent.isEmpty { empty("No chats yet.") }
-                        ForEach(recent) { conversationRow($0) }
+                        else { conversationRows(recent) }
                     }
                 }
             }
-            .padding(.leading, leadingInset)
-            .padding(.trailing, Self.controlInset)
+            .padding(.horizontal, menuInset)
             .padding(.bottom, 24)
             .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
             .overlay(alignment: .trailing) {
                 if overlayProgress != nil {
                     // Keep the dismissal target inside the scroll view so drags still reach it.
-                    Color.clear.frame(width: Self.controlInset).contentShape(.rect)
+                    Color.clear.frame(width: menuInset).contentShape(.rect)
                         .onTapGesture(perform: closeDrawer)
                         .accessibilityHidden(true)
                 }
@@ -254,13 +253,17 @@ struct SidebarView: View {
     private var bottomBar: some View {
         HStack(spacing: 8) {
             Button(action: startConversation) {
-                HStack(spacing: 7) {
-                    Image(systemName: "square.and.pencil")
+                HStack(spacing: 8) {
+                    Image("SidebarNewChatIcon").resizable().scaledToFit()
+                        .frame(width: Self.bottomBarIconSize, height: Self.bottomBarIconSize)
+                        .accessibilityHidden(true)
                     Text("New").lineLimit(1).minimumScaleFactor(0.8)
                 }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Color(.systemBackground))
-                .padding(.horizontal, 16).frame(height: 44)
+                .padding(.horizontal, 16)
+                .frame(minWidth: 2 * Self.utilityControlWidth)
+                .frame(height: Self.bottomBarHeight)
                 .background(Color.primary, in: .capsule)
                 .contentShape(.capsule)
             }
@@ -273,16 +276,15 @@ struct SidebarView: View {
                 utilityButton("Settings", symbol: "gearshape", identifier: "openSettings", action: settings)
             }
             .background(alignment: .center) {
-                Color.clear.modifier(GlassSurface(radius: 22, interactive: false))
+                Color.clear.modifier(GlassSurface(radius: Self.bottomBarHeight / 2, interactive: false))
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
         }
-        .frame(height: Self.bottomBarHeight)
     }
     private func utilityButton(_ title: LocalizedStringKey, symbol: String, identifier: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 18))
-                .frame(width: Self.utilityControlWidth, height: 44)
+            Image(systemName: symbol).font(.system(size: Self.bottomBarIconSize))
+                .frame(width: Self.utilityControlWidth, height: Self.bottomBarHeight)
                 .contentShape(.rect)
         }
         .buttonStyle(ChatPressStyle())
@@ -325,52 +327,29 @@ struct SidebarView: View {
     }
     private func empty(_ title: String) -> some View { Text(title).font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 8) }
     private func collectionSection(_ collection: ProjectCollection) -> some View {
-        let open = !collapsed.contains(collection.id)
+        let expanded = !collapsed.contains(collection.id)
         let inside = unpinnedChats.filter { $0.collectionId == collection.id }
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
-                Button { openProject(collection.id) } label: {
-                    HStack(spacing: menuIconSpacing) {
-                        RegistryIcon(token: collection.icon, fallbackAsset: folderAsset, size: menuIconSize)
-                            .frame(width: menuIconWidth)
-                        Text(collection.name).fontWidth(.expanded).foregroundStyle(.primary).lineLimit(1)
-                    }
-                    .font(.body).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
-                }
-                .accessibilityIdentifier("openProject-\(collection.id)")
-                Button {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                        if open { collapsed.insert(collection.id) } else { collapsed.remove(collection.id) }
-                    }
+                SidebarGroupDisclosure(expanded: expanded, identifier: "collection-\(collection.id)") {
+                    if expanded { collapsed.insert(collection.id) } else { collapsed.remove(collection.id) }
                 } label: {
-                    RegistryIcon(token: "tool-arrow-up", size: 16)
-                        .rotationEffect(.degrees(open ? 180 : 90))
-                        .frame(width: 44, height: 44).contentShape(.rect)
+                    RegistryIcon(token: collection.icon, fallbackAsset: "registry-project-folder", size: 20)
+                    Text(collection.name).font(.body.weight(.medium)).foregroundStyle(.primary)
                 }
-                .accessibilityLabel("\(collection.name), \(open ? "expanded" : "collapsed")")
-                .accessibilityHint(open ? "Hide project chats" : "Show project chats")
-                .accessibilityIdentifier("collection-\(collection.id)")
-            }.buttonStyle(.plain)
-            if open {
-                if inside.isEmpty { empty("No chats yet.").padding(.leading, menuIconWidth + menuIconSpacing).padding(.bottom, 6) }
-                ForEach(inside) { run in conversationRow(run).padding(.leading, menuIconWidth + menuIconSpacing) }
+                SidebarProjectComposeButton(name: collection.name, identifier: "newChat-collection-\(collection.id)") {
+                    composeInProject(collection.id)
+                }
+            }
+            if expanded {
+                if inside.isEmpty { empty("No chats yet.") }
+                else { conversationRows(inside, isIndented: true) }
             }
         }
     }
-    private func conversationRow(_ run: Conversation) -> some View {
-        Button { openConversation(run.id) } label: {
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(run.displayTitle).foregroundStyle(.primary).lineLimit(1)
-                    ProviderMarks(ids: run.providerIDs, size: 16)
-                }
-                Spacer(minLength: 4)
-                if run.isActive { Circle().fill(Provider.accent(run.providerId)).frame(width: 6, height: 6) }
-                if run.isReplica == true { BridgeIcon() }
-            }.font(.body).frame(minHeight: 44).contentShape(.rect)
-        }.buttonStyle(.plain).accessibilityIdentifier("conversation-\(run.id)")
-            .accessibilityValue(run.isReplica == true ? "Read-only, synced through Bridge" : run.pinnedAt != nil ? "Pinned" : "")
-            .contextMenu { ConversationMenuActions(session: session, run: run, request: $chatAction) }
+    private func conversationRows(_ chats: [Conversation], isIndented: Bool = false) -> some View {
+        SidebarConversationRows(session: session, chats: chats, isIndented: isIndented,
+                                chatAction: $chatAction, openConversation: openConversation)
     }
 
     @ViewBuilder private func workspaceMenu(_ workspace: Workspace) -> some View {

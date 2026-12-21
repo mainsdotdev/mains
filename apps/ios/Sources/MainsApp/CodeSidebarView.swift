@@ -15,13 +15,9 @@ struct CodeSidebarGroup<WorkspaceActions: View>: View {
     @State private var retry = 0
     @State private var loading = false
     @State private var failed = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dynamicTypeSize) private var typeSize
-
     private var expanded: Bool { !session.codeSidebarPreferences.collapsed.contains(group.id) }
     private var step: Int { group.project == nil ? 10 : 5 }
     private var limit: Int { group.scope == nil ? group.chats.count : step + extra }
-    private var indent: CGFloat { group.project == nil ? 0 : 24 }
     private var page: CodeChatPage? { group.scope.flatMap { session.codeChatPages[$0] } }
     private var destination: Workspace? {
         let current = session.conversations.first { $0.id == session.viewingRunID }?.workspaceId
@@ -46,21 +42,20 @@ struct CodeSidebarGroup<WorkspaceActions: View>: View {
             heading
             if expanded {
                 let chats = page?.chats ?? group.chats
-                ForEach(chats.prefix(limit)) { chat in
-                    row(chat).padding(.leading, indent)
-                }
+                SidebarConversationRows(session: session, chats: chats.prefix(limit), isIndented: group.project != nil,
+                                        chatAction: $chatAction, openConversation: openConversation)
                 if failed && request != nil {
                     Button("Retry loading chats") { retry += 1 }
-                        .font(.subheadline).frame(minHeight: 44).padding(.leading, indent)
+                        .font(.subheadline).frame(minHeight: 44)
                 } else if loading && chats.count < limit {
-                    ProgressView().controlSize(.small).frame(height: 36).padding(.leading, indent)
+                    ProgressView().controlSize(.small).frame(height: 36)
                 } else if chats.count > limit || page?.nextCursor != nil {
                     Button("Show more") { extra += step }
                         .font(.subheadline).foregroundStyle(.secondary).frame(minHeight: 44)
-                        .padding(.leading, indent).accessibilityIdentifier("more-\(group.id)")
+                        .accessibilityIdentifier("more-\(group.id)")
                 } else if chats.isEmpty {
                     Text("No chats").font(.subheadline).foregroundStyle(.secondary)
-                        .frame(minHeight: 36).padding(.leading, indent)
+                        .frame(minHeight: 36)
                 }
             }
         }
@@ -77,37 +72,22 @@ struct CodeSidebarGroup<WorkspaceActions: View>: View {
 
     private var heading: some View {
         HStack(spacing: 0) {
-            Button {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { session.toggleCodeGroup(group) }
+            SidebarGroupDisclosure(expanded: expanded, identifier: "codeGroup-\(group.id)") {
+                session.toggleCodeGroup(group)
             } label: {
-                HStack(spacing: 8) {
-                    if let project = group.project {
-                        RegistryIcon(token: project.icon, fallbackAsset: "registry-project-folder", size: 20)
-                        Text(project.name).font(.body.weight(.medium)).foregroundStyle(.primary)
-                    } else {
-                        Text(group.title).font(.footnote.weight(.semibold).width(.expanded)).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.forward").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
-                        .frame(width: 44, height: 44).accessibilityHidden(true)
+                if let project = group.project {
+                    RegistryIcon(token: project.icon, fallbackAsset: "registry-project-folder", size: 20)
+                    Text(project.name).font(.body.weight(.medium)).foregroundStyle(.primary)
+                } else {
+                    Text(group.title).font(.footnote.weight(.semibold).width(.expanded)).foregroundStyle(.secondary)
                 }
-                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
             }
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-            .accessibilityIdentifier("codeGroup-\(group.id)")
             if group.project != nil, let target = destination {
-                Button { openWorkspace(target.id) } label: {
-                    Image(systemName: "square.and.pencil").font(.body).foregroundStyle(.secondary)
-                        .frame(width: 44, height: 44).contentShape(.rect)
+                SidebarProjectComposeButton(name: target.name, identifier: "newChat-\(group.id)") {
+                    openWorkspace(target.id)
                 }
-                .accessibilityLabel("New chat in \(target.name)")
-                .accessibilityIdentifier("newChat-\(group.id)")
             }
         }
-        .buttonStyle(.plain)
         .contextMenu {
             ForEach(group.workspaces) { workspace in
                 Button { openWorkspace(workspace.id) } label: {
@@ -121,6 +101,77 @@ struct CodeSidebarGroup<WorkspaceActions: View>: View {
                         Menu("Manage \(workspace.name)", systemImage: "gearshape") { workspaceActions(workspace) }
                     }
                 }
+            }
+        }
+    }
+}
+
+struct SidebarGroupDisclosure<Label: View>: View {
+    #if DEBUG && targetEnvironment(simulator)
+    @ObserveHotReload private var hotReload
+    #endif
+    let expanded: Bool
+    let identifier: String
+    let toggle: () -> Void
+    @ViewBuilder let label: () -> Label
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18), toggle)
+        } label: {
+            HStack(spacing: 8) {
+                label()
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.forward").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                    .frame(width: 44, height: 44).accessibilityHidden(true)
+            }
+            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+struct SidebarProjectComposeButton: View {
+    #if DEBUG && targetEnvironment(simulator)
+    @ObserveHotReload private var hotReload
+    #endif
+    let name: String
+    let identifier: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "square.and.pencil").font(.body).foregroundStyle(.secondary)
+                .frame(width: 44, height: 44).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("New chat in \(name)")
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+struct SidebarConversationRows<Chats: RandomAccessCollection>: View where Chats.Element == Conversation {
+    #if DEBUG && targetEnvironment(simulator)
+    @ObserveHotReload private var hotReload
+    #endif
+    let session: BackendSession
+    let chats: Chats
+    let isIndented: Bool
+    @Binding var chatAction: ConversationActionRequest?
+    let openConversation: (String) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 12) {
+            ForEach(chats) { chat in
+                row(chat)
             }
         }
     }
@@ -143,14 +194,17 @@ struct CodeSidebarGroup<WorkspaceActions: View>: View {
                 if chat.isReplica == true { BridgeIcon() }
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .padding(.horizontal, 6)
+            // Align child icons with the group title after its 20-point icon and 8-point spacing.
+            .padding(.leading, isIndented ? 28 : 0)
+            .padding(.trailing, 6)
             .background(selected ? Color.primary.opacity(0.09) : .clear, in: .rect(cornerRadius: 12))
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("conversation-\(chat.id)")
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityValue([branch, chat.isReplica == true ? "Read only" : nil, chat.isActive ? "Active" : nil]
+        .accessibilityValue([branch, chat.isReplica == true ? "Read only" : nil, chat.isActive ? "Active" : nil,
+                             chat.pinnedAt != nil ? "Pinned" : nil]
             .compactMap { $0 }.joined(separator: ", "))
         .contextMenu {
             if let branch { Label(branch, systemImage: "arrow.triangle.branch") }
