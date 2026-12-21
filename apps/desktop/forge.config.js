@@ -1,8 +1,16 @@
 require('dotenv').config({ path: '.env.local' });
+const { createHash } = require('node:crypto');
 const { version } = require('./package.json');
 const { FusesPlugin } = require('@electron-forge/plugin-fuses');
 const { FuseV1Options, FuseVersion } = require('@electron/fuses');
 const { AutoUnpackNativesPlugin } = require('@electron-forge/plugin-auto-unpack-natives');
+
+// Finder's background alias needs a distinct volume name of at most 27 characters.
+const dmgTitle = [
+  `Install Mains ${version}`,
+  `Mains ${version.replace('-preview.', '-p')}`,
+].find((title) => title.length <= 27)
+  ?? `Mains ${createHash('sha256').update(version).digest('hex').slice(0, 16)}`;
 
 // Make a standalone Icon Composer visible to actool. A fresh compiler worker
 // is needed because pooled workers can retain the previous tool search path.
@@ -273,8 +281,7 @@ module.exports = {
       name: '@electron-forge/maker-dmg',
       platforms: ['darwin'],
       config: {
-        // Finder can resolve the background alias against an older mounted installer.
-        title: `Install Mains ${version}`,
+        title: dmgTitle,
         format: 'UDZO',
         background: 'src/renderer/public/dmg-background-v6.png',
         icon: 'src/renderer/public/icon.icns',
