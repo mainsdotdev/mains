@@ -60,7 +60,12 @@ describe("session panel PR editor handoff", () => {
         allowSessionDetails: true,
         runId: null,
         serverSessions: [],
-        project: { workspaceId: "workspace-1", name: "mains", icon: null },
+        project: {
+          workspaceId: "workspace-1",
+          name: "mains",
+          icon: null,
+          branch: null,
+        },
       }),
     );
 

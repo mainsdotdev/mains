@@ -82,13 +82,13 @@ describe("MODE_CONFIGS table invariants", () => {
     }
   });
 
-  it("advertises files in the composer only where the agent edits them", () => {
+  it("shows mention and command hints in every composer placeholder", () => {
     for (const mode of MODE_IDS) {
-      const ph = MODE_CONFIGS[mode].composerPlaceholder;
-      expect(ph.initial.length).toBeGreaterThan(0);
-      expect(ph.followUp.length).toBeGreaterThan(0);
-      expect(/files/.test(ph.initial)).toBe(mode === "developer");
-      expect(/files/.test(ph.followUp)).toBe(mode === "developer");
+      const { initial, followUp } = MODE_CONFIGS[mode].composerPlaceholder;
+      for (const placeholder of [initial, followUp]) {
+        expect(placeholder).toContain("@ to mention");
+        expect(placeholder).toContain("/ for commands");
+      }
     }
   });
 

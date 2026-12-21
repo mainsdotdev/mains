@@ -42,10 +42,7 @@ export interface ModeConfigDescriptor {
   /** Supporting copy: the switcher's tooltip, and the command menu subtitle. */
   description: string;
   sidebar: ModeSidebarConfig;
-  /**
-   * Composer placeholder per mode: developer advertises files because the
-   * agent edits them; work and chat leave them out.
-   */
+  /** Mode-specific prompts with hints for mentions and commands. */
   composerPlaceholder: ModeComposerPlaceholder;
   /** Contextual session overlay and its trigger, including running servers. */
   showSessionPanel: boolean;
