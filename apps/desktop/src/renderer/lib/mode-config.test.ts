@@ -22,17 +22,17 @@ describe("MODE_CONFIGS table invariants", () => {
 
   it("locks developer to the full coding surface", () => {
     const dev = MODE_CONFIGS.developer;
+    expect(dev.showSessionPanel).toBe(true);
     expect(dev.showGitActions).toBe(true);
     expect(dev.showSources).toBe(true);
     expect(dev.showDeliverables).toBe(false);
     expect(dev.showTerminal).toBe(true);
-    expect(dev.showChangesTab).toBe(true);
+    expect(dev.showWorkspaceReview).toBe(true);
     expect(dev.showPermissionControls).toBe(true);
     expect(dev.showPlanControls).toBe(true);
     expect(dev.showGoalControls).toBe(true);
     expect(dev.showTasksNav).toBe(true);
     expect(dev.showTabs).toBe(true);
-    expect(dev.showRightPanel).toBe(true);
     expect(dev.showTurnChanges).toBe(true);
   });
 
@@ -41,7 +41,12 @@ describe("MODE_CONFIGS table invariants", () => {
     expect(MODE_CONFIGS.chat.showTurnChanges).toBe(false);
   });
 
-  it("shows session sources in code and work, with work deliverables separate", () => {
+  it("keeps Work and Chat session panels hidden", () => {
+    expect(MODE_CONFIGS.work.showSessionPanel).toBe(false);
+    expect(MODE_CONFIGS.chat.showSessionPanel).toBe(false);
+  });
+
+  it("configures sources and deliverables within the session panel", () => {
     expect(MODE_CONFIGS.developer.showSources).toBe(true);
     expect(MODE_CONFIGS.work.showSources).toBe(true);
     expect(MODE_CONFIGS.work.showDeliverables).toBe(true);
@@ -49,11 +54,11 @@ describe("MODE_CONFIGS table invariants", () => {
     expect(MODE_CONFIGS.chat.showDeliverables).toBe(false);
   });
 
-  it("locks developer's sidebar shape — the pixel-identity tripwire", () => {
+  it("offers New chat in Code while keeping the workspace context", () => {
     expect(MODE_CONFIGS.developer.sidebar).toEqual({
-      title: "Project",
+      title: "chat",
       itemType: "workspace",
-      actionPrefix: "Add",
+      actionPrefix: "New",
       defaultRoute: "/code",
     });
   });
@@ -62,7 +67,7 @@ describe("MODE_CONFIGS table invariants", () => {
     for (const mode of ["work", "chat"] as const) {
       expect(MODE_CONFIGS[mode].showGitActions).toBe(false);
       expect(MODE_CONFIGS[mode].showTerminal).toBe(false);
-      expect(MODE_CONFIGS[mode].showChangesTab).toBe(false);
+      expect(MODE_CONFIGS[mode].showWorkspaceReview).toBe(false);
       expect(MODE_CONFIGS[mode].showPermissionControls).toBe(false);
     }
   });
@@ -71,20 +76,19 @@ describe("MODE_CONFIGS table invariants", () => {
     for (const mode of ["work", "chat"] as const) {
       expect(MODE_CONFIGS[mode].showTasksNav).toBe(false);
       expect(MODE_CONFIGS[mode].showTabs).toBe(false);
-      expect(MODE_CONFIGS[mode].showRightPanel).toBe(false);
       expect(MODE_CONFIGS[mode].sidebar.itemType).toBe("chat");
       expect(MODE_CONFIGS[mode].sidebar.actionPrefix).toBe("New");
       expect(MODE_CONFIGS[mode].sidebar.title).toBe("chat");
     }
   });
 
-  it("advertises files in the composer only where the agent edits them", () => {
+  it("shows mention and command hints in every composer placeholder", () => {
     for (const mode of MODE_IDS) {
-      const ph = MODE_CONFIGS[mode].composerPlaceholder;
-      expect(ph.initial.length).toBeGreaterThan(0);
-      expect(ph.followUp.length).toBeGreaterThan(0);
-      expect(/files/.test(ph.initial)).toBe(mode === "developer");
-      expect(/files/.test(ph.followUp)).toBe(mode === "developer");
+      const { initial, followUp } = MODE_CONFIGS[mode].composerPlaceholder;
+      for (const placeholder of [initial, followUp]) {
+        expect(placeholder).toContain("@ to mention");
+        expect(placeholder).toContain("/ for commands");
+      }
     }
   });
 

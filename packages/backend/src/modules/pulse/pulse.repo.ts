@@ -1,17 +1,27 @@
 import { getLocalBackendId } from "../../db/backend-identity";
 import { ownedHere } from "../bridge";
-import { eq, sql, and, lte, asc, getTableColumns, isNotNull } from "drizzle-orm";
+import { eq, ne, sql, and, lte, asc, getTableColumns, isNotNull } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { getDb } from "../../db/client";
-import { pulses, assistantAssignments, runs, workspaces } from "../../db/schema";
+import { pulses, assistantAssignments, runs, workspaces, pulseWebhooks } from "../../db/schema";
 import type { CreatePulseInput, Pulse, UpdatePulseInput } from "./pulse.dto";
+
+const hasWebhook = sql<boolean>`exists (
+  select 1 from ${pulseWebhooks} where ${pulseWebhooks.pulseId} = ${pulses.id}
+)`.mapWith(Boolean);
 
 const pulseColumns = {
   ...getTableColumns(pulses),
   // Assignment workers reserve their identity before the run row exists.
   lastRunId: sql<string | null>`coalesce(${runs.id}, ${pulses.lastRunId})`,
   lastAssignmentStatus: assistantAssignments.status,
+  hasWebhook,
 };
+
+// Legacy clients cannot decode monthly schedules. Filter before paging and on detail reads.
+function visibleToLegacyMobile() {
+  return ne(pulses.frequency, "monthly");
+}
 
 export const pulseRepo = {
   routineWorkspace(id: string) {
@@ -31,19 +41,21 @@ export const pulseRepo = {
     return db.select().from(pulses).where(and(ownedHere(pulses.ownerBackendId), eq(pulses.isActive, true))).all();
   },
 
-  findById(id: string): Pulse | undefined {
+  findById(id: string, legacyMobile = false): Pulse | undefined {
     const db = getDb();
     return db.select(pulseColumns).from(pulses)
       .leftJoin(assistantAssignments, eq(assistantAssignments.id, pulses.lastAssignmentId))
       .leftJoin(runs, eq(runs.id, assistantAssignments.workerRunId))
-      .where(eq(pulses.id, id)).get();
+      .where(and(eq(pulses.id, id), legacyMobile ? visibleToLegacyMobile() : undefined)).get();
   },
 
-  findForAssistant(accountId: string, assistantId: string, offset = 0): Pulse[] {
-    return getDb().select(pulseColumns).from(pulses)
+  findForAssistant(accountId: string, assistantId: string, offset = 0, legacyMobile = false): Pulse[] {
+    const db = getDb();
+    const visibility = legacyMobile ? visibleToLegacyMobile() : undefined;
+    return db.select(pulseColumns).from(pulses)
       .leftJoin(assistantAssignments, eq(assistantAssignments.id, pulses.lastAssignmentId))
       .leftJoin(runs, eq(runs.id, assistantAssignments.workerRunId))
-      .where(and(eq(pulses.accountId, accountId), eq(pulses.assistantId, assistantId), ownedHere(pulses.ownerBackendId)))
+      .where(and(eq(pulses.accountId, accountId), eq(pulses.assistantId, assistantId), ownedHere(pulses.ownerBackendId), visibility))
       .orderBy(asc(pulses.createdAt), asc(pulses.id)).limit(101).offset(offset).all();
   },
 
@@ -89,6 +101,7 @@ export const pulseRepo = {
         hour: input.hour,
         minute: input.minute,
         timezone: input.timezone,
+        schedule: input.schedule ?? null,
         thinkingMode: input.thinkingMode ?? false,
         effortLevel: input.effortLevel ?? null,
         isActive: input.isActive ?? true,

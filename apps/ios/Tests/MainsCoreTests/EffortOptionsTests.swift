@@ -3,8 +3,8 @@ import Testing
 
 @Test func effortControlsFollowEachModelsCapabilities() {
     #expect(EffortControlKind.resolve(provider: "claude_code", levels: []) == .thinking)
-    #expect(EffortControlKind.resolve(provider: "copilot_cli", levels: []) == .hidden)
-    #expect(EffortControlKind.resolve(provider: "copilot_cli", levels: ["high"]) == .toggle("high"))
+    #expect(EffortControlKind.resolve(provider: "cursor", levels: []) == .hidden)
+    #expect(EffortControlKind.resolve(provider: "cursor", levels: ["high"]) == .toggle("high"))
     #expect(EffortControlKind.resolve(provider: "codex", levels: ["high"]) == .hidden)
     #expect(EffortControlKind.resolve(provider: "claude_code", levels: ["high", "low", "high", "ultracode"]) == .slider(["", "low", "high"]))
     #expect(EffortControlKind.resolve(provider: "codex", levels: ["high", "low"]) == .slider(["low", "high"]))

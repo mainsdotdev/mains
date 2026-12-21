@@ -5,6 +5,7 @@ export { DiffFileHeader } from "./diff-file-header";
 export type { DiffFileHeaderStatus } from "./diff-file-header";
 export { CopyButton } from "./copy-button";
 export { AgentGlyph } from "./agent-glyph";
+export { LibraryLayoutToggle } from "./library-layout-toggle";
 
 // Segmented tabs
 export { TabStrip } from "./tab-strip";
@@ -76,7 +77,7 @@ export { RichInputForm } from "./input/rich-input-form";
 export type { RichInputFormHandle, RichSkillChipData, RichFileChipData, RichCodeChipData } from "./input/rich-input-form";
 export { FileUploadDropdown, FILE_TYPES } from "./input/file-upload-dropdown";
 export type { UploadedFile } from "./input/file-upload-dropdown";
-export { ModelSelectDropdown } from "./input/model-select-dropdown";
+export { ModelSelectDropdown, ModelSelectField } from "./input/model-select-dropdown";
 export { FastModeButton } from "./input/fast-mode-button";
 export { ServiceTierSelect } from "./input/service-tier-select";
 export { GoalButton } from "./input/goal-button";
@@ -115,7 +116,8 @@ export type { ModalHeaderProps, ModalProps } from "./modal";
 export { useDialogFocus } from "./dialog-focus";
 
 // Dropdown Menu
-export { DropdownMenu, DropdownMenuSub, DropdownMenuItem } from "./dropdown-menu";
+export { ActionDropdown, type DropdownAction } from "./action-dropdown";
+export { DropdownMenu, DropdownMenuSub, DropdownMenuItem, moveMenuFocus } from "./dropdown-menu";
 export type {
   DropdownMenuItemProps,
   DropdownMenuProps,

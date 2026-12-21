@@ -7,9 +7,6 @@ interface BaseTabProps {
   ariaControls?: string;
   tabIndex?: number;
   isActive: boolean;
-  isFirst?: boolean;
-  /** Override the leading curve when a tab strip has its own panel edge. */
-  showLeadingCorner?: boolean;
   onClick: () => void;
   icon: React.ReactNode;
   label: React.ReactNode;
@@ -25,18 +22,11 @@ interface BaseTabProps {
   tooltip?: string;
 }
 
-const COLORS = {
-  light: "var(--color-primary, #ffffff)",
-  dark: "var(--color-primary-950)",
-};
-
 export function BaseTab({
   id,
   ariaControls,
   tabIndex = 0,
   isActive,
-  isFirst,
-  showLeadingCorner,
   onClick,
   icon,
   label,
@@ -79,17 +69,18 @@ export function BaseTab({
         }
       }}
       // A shared basis makes every tab shrink equally, including the active one.
-      className={`group relative flex shrink items-center gap-1 pl-2.5 ${trailingAction ? "pr-1.5" : "pr-6 rectangular-tabs:pr-7"} py-1.5 cursor-pointer basis-(--shell-tab-width) min-w-(--shell-tab-min-width) min-h-10`}
+      className={`group relative flex shrink items-center gap-1 pl-3 ${trailingAction ? "pr-1.5" : "pr-7"} py-1.5 cursor-pointer basis-(--shell-tab-width) min-w-(--shell-tab-min-width) min-h-(--shell-tab-height)`}
     >
-      <TabBackground
-        isActive={isActive}
-        leadingCornerOpacity={showLeadingCorner === undefined
-          ? isFirst ? "var(--tab-leading-corner-opacity, 0)" : 1
-          : showLeadingCorner ? 1 : 0}
+      <div
+        aria-hidden="true"
+        className={cn(
+          "pointer-events-none absolute inset-x-1 inset-y-0.5 rounded-[10px] transition-opacity duration-150 ease-out",
+          isActive ? "bg-shell-selection" : "bg-primary-200/20 opacity-0 group-hover:opacity-100 dark:bg-primary/6",
+        )}
       />
 
       {/* Content */}
-      <span className={`relative me-[3px] flex items-center justify-center size-4 shrink-0 transition-colors duration-150 ${
+      <span className={`relative me-[3px] flex items-center justify-center h-4 min-w-4 shrink-0 transition-colors duration-150 ${
         isActive ? "text-primary-900 dark:text-primary-100" : "text-primary-900 dark:text-primary-100 hover:text-primary-900 dark:hover:text-primary-100"
       }`}>
         {icon}
@@ -116,71 +107,18 @@ export function BaseTab({
         </div>
       )}
       {onClose && (
-        <CloseOverlay isActive={isActive} onClose={onClose} closeIcon={closeIcon} closeLabel={closeLabel} closeShortcut={closeShortcut} />
+        <CloseOverlay onClose={onClose} closeIcon={closeIcon} closeLabel={closeLabel} closeShortcut={closeShortcut} />
       )}
     </div>
   );
 }
 
-export function TabBackground({ isActive, leadingCornerOpacity }: {
-  isActive: boolean;
-  leadingCornerOpacity?: string | number;
-}) {
-  return (
-    <>
-      <div
-        aria-hidden="true"
-        className={cn(
-          "pointer-events-none absolute inset-0 rounded-t-2xl transition-opacity duration-150 ease-out",
-          "rectangular-tabs:inset-0.5 rectangular-tabs:rounded-[10px]",
-          isActive
-            ? [
-                "bg-primary opacity-100 dark:bg-primary-950",
-                "dark:shadow-[inset_0_1px_0_color-mix(in_srgb,var(--color-primary)_15%,transparent)]",
-                "rectangular-tabs:bg-primary-200/45 rectangular-tabs:dark:bg-primary-800 rectangular-tabs:dark:shadow-none",
-              ]
-            : "opacity-0 rectangular-tabs:bg-primary-200/20 rectangular-tabs:dark:bg-primary/6 rectangular-tabs:group-hover:opacity-100",
-        )}
-      />
-      <div aria-hidden="true" className="contents rectangular-tabs:hidden">
-        <InvertedCorner side="left" visible={isActive} opacity={leadingCornerOpacity} />
-        <InvertedCorner side="right" visible={isActive} />
-      </div>
-    </>
-  );
-}
-
-export function InvertedCorner({ side, visible, opacity }: { side: "left" | "right"; visible: boolean; opacity?: string | number }) {
-  const isLeft = side === "left";
-
-  return (
-    <>
-      <div
-        className={`absolute bottom-0 ${isLeft ? "-left-3" : "-right-3"} size-3 block dark:hidden transition-opacity duration-150 ease-out ${visible ? "opacity-100" : "opacity-0"}`}
-        style={{
-          opacity: visible ? opacity : 0,
-          background: `radial-gradient(circle at ${isLeft ? "top left" : "top right"}, transparent 12px, ${COLORS.light} 12px)`,
-        }}
-      />
-      <div
-        className={`absolute bottom-0 ${isLeft ? "-left-3" : "-right-3"} size-3 hidden dark:block transition-opacity duration-150 ease-out ${visible ? "opacity-100" : "opacity-0"}`}
-        style={{
-          opacity: visible ? opacity : 0,
-          background: `radial-gradient(circle at ${isLeft ? "top left" : "top right"}, transparent 12px, ${COLORS.dark} 12px)`,
-        }}
-      />
-    </>
-  );
-}
-
 function CloseOverlay({
-  isActive,
   onClose,
   closeIcon,
   closeLabel,
   closeShortcut,
 }: {
-  isActive: boolean;
   onClose: (e: React.MouseEvent) => void;
   closeIcon?: React.ReactNode;
   closeLabel?: string;
@@ -188,20 +126,8 @@ function CloseOverlay({
 }) {
   return (
     <div
-      className="absolute right-0 top-0.5 bottom-0 flex items-center pr-1.5 pl-6.5 opacity-0 group-hover:opacity-100 rectangular-tabs:group-focus-within:opacity-100 transition-opacity pointer-events-none"
+      className="absolute inset-y-0 right-0 flex items-center pr-1.5 pl-6.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity pointer-events-none"
     >
-      {isActive && (
-        <div aria-hidden="true" className="contents rectangular-tabs:hidden">
-          <div
-            className="absolute inset-0 block dark:hidden rounded-r-2xl"
-            style={{ background: `linear-gradient(to left, ${COLORS.light} 60%, transparent)` }}
-          />
-          <div
-            className="absolute inset-0 hidden dark:block rounded-r-2xl"
-            style={{ background: `linear-gradient(to left, ${COLORS.dark} 60%, transparent)` }}
-          />
-        </div>
-      )}
       <Button
         onClick={onClose}
         aria-label={closeLabel}

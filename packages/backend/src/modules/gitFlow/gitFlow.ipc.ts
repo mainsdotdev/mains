@@ -83,7 +83,7 @@ export function registerGitFlowIpc(): void {
 
   ipcMain.handle(
     CHANNELS.gitFlow.getGitHubCliStatus,
-    handle(() => gitFlowService.getGitHubCliStatus()),
+    handle((includeProfile?: unknown) => gitFlowService.getGitHubCliStatus(includeProfile === true)),
   );
 
   ipcMain.handle(

@@ -45,7 +45,7 @@ struct ForkConversationButton: View {
                 .frame(width: 32, height: 28, alignment: .leading).contentShape(.rect)
         }
         .disabled(!session.canForkConversation(runID))
-        .accessibilityLabel("Fork conversation").accessibilityIdentifier("forkFromLastResponse")
+        .accessibilityLabel("Fork from here").accessibilityIdentifier("forkFromHere")
         .buttonStyle(ChatPressStyle()).foregroundStyle(.secondary)
     }
 }

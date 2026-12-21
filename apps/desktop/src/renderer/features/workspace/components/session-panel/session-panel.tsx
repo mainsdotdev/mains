@@ -1,21 +1,20 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useReducedMotion } from "motion/react";
 import type { TerminalSession } from "@mains/contracts/terminal";
-import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
-import { useListProjectsQuery, useListWorkspacesQuery } from "@/lib/redux/api";
-import { setSessionPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
-import { usePanelAnimation } from "@/hooks/use-panel-animation";
-import { useIsMobile } from "@/lib/platform";
-import { LAYOUT_PANEL_ANIM_MS, SESSION_PANEL_GUTTER } from "@/lib/layout";
-import { Text } from "@/components/ui";
 import { useModeConfig } from "@/hooks/use-mode-config";
+import { useOverlayAnimation } from "@/hooks/use-overlay-lifecycle";
+import { SESSION_PANEL_GUTTER } from "@/lib/layout";
+import { useIsMobile } from "@/lib/platform";
+import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
+import { setSessionPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
+import type { SessionProject } from "./use-session-project";
+import { SessionPanelTrigger } from "./session-panel-trigger";
 import { GitActionsSection } from "./git-actions";
 import { SessionResourcesSection } from "./session-resources-section";
 import { SessionServersSection } from "./session-servers-section";
 
-/** Overshoots slightly past full size — the "pop" as the box inflates. */
-const POP_EASE = "cubic-bezier(0.34, 1.56, 0.64, 1)";
-/** No overshoot on the way out; it just deflates back into the corner. */
-const COLLAPSE_EASE = "cubic-bezier(0.4, 0, 1, 1)";
+const EXPAND_MS = 240;
+const RESIZE = `${EXPAND_MS}ms cubic-bezier(0.25, 0.85, 0.25, 1)`;
 
 interface SessionPanelProps {
   allowSessionDetails: boolean;
@@ -23,168 +22,162 @@ interface SessionPanelProps {
   /** The run whose sources and deliverables the panel describes. */
   runId: string | null;
   serverSessions: TerminalSession[];
-  /**
-   * Width of whatever else occupies the right lane (browser, document viewer,
-   * right panel), as a CSS length. The box aligns just inside it.
-   */
-  laneOffset: string;
-  /**
-   * True when another panel already owns the right edge: there is no room to
-   * share, so the box lies over the chat instead of pushing it aside. Purely
-   * derived — closing that panel drops the box back into the layout on its own.
-   */
-  floating: boolean;
+  project: SessionProject | null;
+  inCompanionPane?: boolean;
 }
 
 /**
- * The session box shows running servers and the mode-specific details of the
- * current workspace or run.
- *
- * A standalone box pinned to the top-right corner. It always sits *over* the
- * content surface rather than taking a column out of it — shrinking the content
- * would cut a hole in its opaque surface and expose the translucent window
- * behind it. Normally the app shell pads the content on the right to match, so
- * the centered chat column slides left to clear the box; when another panel has
- * already claimed the right edge there is nothing left to give, and the box
- * overlaps the chat instead (`floating`).
- *
- * The PR editor keeps this component mounted while the panel itself is hidden,
- * preserving its draft until the editor returns or the PR is created.
+ * This overlay belongs to the chat pane. Keep it mounted while the PR editor
+ * is open to preserve the draft until the editor returns or creates the PR.
  */
 export function SessionPanel({
   allowSessionDetails,
   providerId,
   runId,
   serverSessions,
-  laneOffset,
-  floating,
+  project,
+  inCompanionPane = false,
 }: SessionPanelProps) {
   const dispatch = useAppDispatch();
-  const isMobile = useIsMobile();
-  const activeWorkspaceId = useAppSelector(
-    (state) => state.workspace.activeWorkspaceId,
-  );
-  const isOpen = useAppSelector((state) => state.appSettings.sessionPanelOpen);
+  const mainOpen = useAppSelector((state) => !inCompanionPane && state.appSettings.sessionPanelOpen);
+  const [paneOpen, setPaneOpen] = useState(false);
+  const isOpen = inCompanionPane ? paneOpen : mainOpen;
+  const setOpen = useCallback((open: boolean) => {
+    if (inCompanionPane) setPaneOpen(open);
+    else dispatch(setSessionPanelOpen(open));
+  }, [inCompanionPane, dispatch]);
   const [prEditorOpen, setPrEditorOpen] = useState(false);
   const [prTransitioning, setPrTransitioning] = useState(false);
-  const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  const isMobile = useIsMobile();
+  const reducedMotion = useReducedMotion();
   const { showGitActions, showSources, showDeliverables, showTerminal } = useModeConfig();
-  const showEnvironment = allowSessionDetails && showGitActions && !!activeWorkspaceId;
-  const { data: workspaces = [] } = useListWorkspacesQuery(undefined, { skip: !showEnvironment });
-  const { data: projects = [] } = useListProjectsQuery(undefined, { skip: !showEnvironment });
+  const showEnvironment = allowSessionDetails && showGitActions && !!project;
   const showServers = serverSessions.length > 0;
-  const workspace = workspaces.find((item) => item.id === activeWorkspaceId);
-  const project = projects.find((item) => item.id === workspace?.projectId);
-  const repositoryName = project?.name ?? workspace?.rootPath.split("/").filter(Boolean).at(-1) ?? "Repository";
   const showRunResources = allowSessionDetails && showSources && !!runId;
   const hasContent = showEnvironment || showServers || showRunResources;
 
-  const { isVisible, isAnimatedIn } = usePanelAnimation(
-    (isOpen || prEditorOpen) && hasContent,
-  );
+  const expanded = isOpen || prEditorOpen;
+  const { isVisible, isAnimatedIn } = useOverlayAnimation(expanded && hasContent, {
+    exitMs: reducedMotion ? 0 : EXPAND_MS,
+    immediate: !!reducedMotion,
+  });
 
   const close = useCallback(
     () => {
       setPrEditorOpen(false);
       setPrTransitioning(false);
-      dispatch(setSessionPanelOpen(false));
+      setOpen(false);
     },
-    [dispatch],
+    [setOpen],
   );
+
+  // React capture follows the panel into portaled selects, previews and
+  // confirmation dialogs. A DOM containment check would dismiss their owner.
+  const insidePress = useRef<PointerEvent | null>(null);
+  useEffect(() => {
+    if (!isOpen || !hasContent || prEditorOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event !== insidePress.current) close();
+      insidePress.current = null;
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    // A live browser pane receives its clicks in another WebContentsView.
+    const unsubscribe = window.api?.browserChat?.onAction?.((action) => {
+      if (action.type === "pagePointerDown") close();
+    });
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      unsubscribe?.();
+      insidePress.current = null;
+    };
+  }, [isOpen, hasContent, prEditorOpen, close]);
 
   const onPrEditorOpenChange = useCallback(
     (open: boolean, transitioning: boolean) => {
       setPrEditorOpen(open);
       setPrTransitioning(transitioning);
-      dispatch(setSessionPanelOpen(!open));
+      setOpen(!open);
     },
-    [dispatch],
+    [setOpen],
   );
   const onPrEditorTransitionEnd = useCallback(() => setPrTransitioning(false), []);
 
-  if (!isVisible || !hasContent) return null;
+  if (!hasContent || (isMobile && !showServers && !isVisible)) return null;
 
+  // The button sets the intrinsic width. The surface grows into the available
+  // space to its left while the rows unfold below it at their final width.
   return (
     <div
-      className={`fixed z-(--z-panel-toggle) w-(--session-panel-width) max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-2xl glass-outline bg-primary-100 dark:bg-primary-900 will-change-transform ${
-        // Lying on top of the transcript, it needs the lift to read as a
-        // separate surface; sharing the layout, it doesn't overlap anything.
-        floating ? "shadow-sm" : ""
-      }`}
+      className="@container absolute z-(--z-panel-toggle) flex w-(--session-panel-width) justify-end"
       style={{
-        // Inset the panel from the content's top and right edges by the same gutter.
-        top: `calc(var(--shell-content-top) + ${SESSION_PANEL_GUTTER} + env(safe-area-inset-top))`,
-        right: isMobile
-          ? "0.8125rem"
-          : `calc(${laneOffset} + ${SESSION_PANEL_GUTTER})`,
-        // Grows out of the top-right corner — leftward and downward — with a
-        // small overshoot on the way open, so it reads as inflating from the
-        // button rather than sliding in from somewhere off-screen.
-        transformOrigin: "top right",
-        transform: reducedMotion
-          ? "scale(1)"
-          : prEditorOpen
-            ? "translateX(0.5rem) scale(0.98)"
-            : isAnimatedIn
-              ? "scale(1)"
-              : "scale(0.86)",
-        opacity: prEditorOpen ? 0 : isAnimatedIn ? 1 : 0,
-        pointerEvents: prEditorOpen ? "none" : undefined,
-        transition: prTransitioning
-          ? "none"
-          : reducedMotion
-            ? "opacity 120ms ease-out"
-            : [
-              `transform ${LAYOUT_PANEL_ANIM_MS}ms ${isAnimatedIn ? POP_EASE : COLLAPSE_EASE}`,
-              `opacity ${isAnimatedIn ? LAYOUT_PANEL_ANIM_MS : LAYOUT_PANEL_ANIM_MS * 0.6}ms ease-out`,
-              `right ${LAYOUT_PANEL_ANIM_MS}ms ease-out`,
-              ].join(", "),
+        top: SESSION_PANEL_GUTTER,
+        right: SESSION_PANEL_GUTTER,
+        maxWidth: `calc(100% - 2 * ${SESSION_PANEL_GUTTER})`,
+        maxHeight: `calc(100% - 2 * ${SESSION_PANEL_GUTTER})`,
       }}
-      role="complementary"
-      aria-label="Session panel"
-      aria-hidden={prEditorOpen || undefined}
-      inert={prEditorOpen}
     >
-      {/* Rows open their forms in place, so the box grows with its content —
-          capped short of the viewport so it never runs off the bottom. */}
-      <div className="max-h-[calc(100vh-5rem)] overflow-y-auto noscrollbar p-1.5">
-        {showEnvironment && (
-          <section aria-labelledby="session-environment-heading">
-            <Text
-              id="session-environment-heading"
-              as="h2"
-              size="xs"
-              tone="subtle"
-              weight="medium"
-              className="truncate px-2 pb-1 pt-2"
-              title={repositoryName}
-            >
-              {repositoryName}
-            </Text>
-            <GitActionsSection
-              providerId={providerId}
-              onClose={close}
-              onPrEditorOpenChange={onPrEditorOpenChange}
-              onPrEditorTransitionEnd={onPrEditorTransitionEnd}
-            />
-          </section>
-        )}
-        {showServers && (
-          <SessionServersSection
-            sessions={serverSessions}
-            separated={showEnvironment}
-            allowStop={allowSessionDetails && showTerminal}
-          />
-        )}
-        {showRunResources && runId && (
-          <SessionResourcesSection
-            key={runId}
-            runId={runId}
-            showDeliverables={showDeliverables}
-            hideWhenEmpty={showGitActions}
-            separated={showEnvironment || showServers}
-          />
-        )}
+      <div
+        onPointerDownCapture={event => { insidePress.current = event.nativeEvent; }}
+        className="pointer-events-auto flex min-w-0 flex-col overflow-hidden rounded-2xl glass-outline bg-primary-100 shadow-md dark:bg-primary-900"
+        style={{
+          flexGrow: isAnimatedIn ? 1 : 0,
+          opacity: prEditorOpen ? 0 : 1,
+          transition: reducedMotion || prTransitioning ? "none" : `flex-grow ${RESIZE}, opacity 120ms ease-out`,
+        }}
+        role={expanded ? "complementary" : undefined}
+        aria-label={expanded ? "Session panel" : undefined}
+        aria-hidden={prEditorOpen || undefined}
+        inert={prEditorOpen}
+      >
+        <SessionPanelTrigger
+          open={expanded}
+          onOpenChange={setOpen}
+          project={showEnvironment ? project : null}
+          hasRunningServers={showServers}
+          showSessionDetails={showEnvironment || showRunResources}
+        />
+        <div
+          className="grid min-h-0 overflow-hidden [contain:inline-size]"
+          style={{
+            gridTemplateRows: isAnimatedIn ? "1fr" : "0fr",
+            opacity: isAnimatedIn ? 1 : 0,
+            transition: reducedMotion ? "none" : `grid-template-rows ${RESIZE}, opacity 150ms ease-out`,
+          }}
+          inert={!isOpen}
+        >
+          {isVisible && (
+            <div className="min-h-0 w-[100cqi] overflow-y-auto overscroll-contain noscrollbar">
+              <div className="px-1.5 pb-1.5">
+                {showEnvironment && (
+                  <section aria-label={project.name}>
+                    <GitActionsSection
+                      providerId={providerId}
+                      onClose={close}
+                      onPrEditorOpenChange={onPrEditorOpenChange}
+                      onPrEditorTransitionEnd={onPrEditorTransitionEnd}
+                    />
+                  </section>
+                )}
+                {showServers && (
+                  <SessionServersSection
+                    sessions={serverSessions}
+                    separated={showEnvironment}
+                    allowStop={allowSessionDetails && showTerminal}
+                  />
+                )}
+                {showRunResources && runId && (
+                  <SessionResourcesSection
+                    key={runId}
+                    runId={runId}
+                    showDeliverables={showDeliverables}
+                    hideWhenEmpty={showGitActions}
+                    separated={showEnvironment || showServers}
+                  />
+                )}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

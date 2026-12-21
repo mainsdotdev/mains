@@ -52,8 +52,11 @@ describe("Codex app extension sessions", () => {
     });
   });
 
-  function host() {
-    return createCodexMcpApps({ ensureServer: async () => server, readInventory });
+  function host(list = discoverMcpAppEntrypoints) {
+    return createCodexMcpApps({ ensureServer: async () => server, async readCatalog() {
+      const statuses = await readInventory();
+      return { inventory: statuses, entries: list(statuses) };
+    } });
   }
 
   it("discovers only explicitly declared app entrypoints", () => {
@@ -77,6 +80,9 @@ describe("Codex app extension sessions", () => {
       pluginId: "plugin@marketplace", icons: [{ src: "https://example.com/plugin.svg" }],
     });
     expect(installedMcpAppEntrypoints(entries, [{ ...source, connectorIds: ["unrelated"] }])).toEqual([]);
+    const native = discoverMcpAppEntrypoints([{ ...inventory[0], name: "external" }]);
+    expect(installedMcpAppEntrypoints(native, [source])).toEqual([]);
+    expect(installedMcpAppEntrypoints(native, [{ ...source, mcpServers: ["external"] }])).toHaveLength(1);
     for (const flags of [{ installed: false }, { enabled: false }]) {
       expect(installedMcpAppEntrypoints(entries, [{ ...source, plugin: { ...source.plugin, ...flags } }])).toEqual([]);
     }
@@ -146,6 +152,23 @@ describe("Codex app extension sessions", () => {
     expect(sendRequest).not.toHaveBeenCalled();
   });
 
+  it("keeps an app with no account link separate from named accounts and ambiguous connector metadata", async () => {
+    const statuses = [{ ...inventory[0], tools: { ...inventory[0].tools,
+      home: tool("tldraw.tldraw_home", { ...inventory[0].tools.home!._meta as object,
+        connector_id: undefined, connectorId: "tldraw", link_id: undefined }),
+      shared: tool("tldraw.shared", { link_id: undefined }),
+      conflict: tool("tldraw.conflict", { link_id: undefined, connectorId: "other" }),
+    } }] as McpServerStatus[];
+    readInventory.mockResolvedValue(statuses);
+    const apps = host();
+    const [entry] = discoverMcpAppEntrypoints(statuses);
+    expect(entry.id).toBe(JSON.stringify(["codex_apps", "tldraw.tldraw_home", "tldraw", null]));
+    const session = await apps.open(entry.id);
+    await apps.callTool(session.id, "shared");
+    await expect(apps.callTool(session.id, "private")).rejects.toThrow("not available");
+    await expect(apps.callTool(session.id, "conflict")).rejects.toThrow("not available");
+  });
+
   it("opens a synthetic link without treating it as a real account or granting another account's tools", async () => {
     const linkId = "synthetic_link::tldraw";
     const statuses = [{ ...inventory[0], tools: { ...inventory[0].tools,
@@ -172,17 +195,15 @@ describe("Codex app extension sessions", () => {
   });
 
   it("validates installed ownership with the same inventory used to scope tools", async () => {
-    const listEntrypoints = vi.fn(async (statuses: McpServerStatus[]) => discoverMcpAppEntrypoints(statuses));
-    const apps = createCodexMcpApps({ ensureServer: async () => server, readInventory, listEntrypoints });
+    const listEntrypoints = vi.fn(discoverMcpAppEntrypoints);
+    const apps = host(listEntrypoints);
     await apps.open(discoverMcpAppEntrypoints(inventory)[0].id);
     expect(readInventory).toHaveBeenCalledTimes(1);
     expect(listEntrypoints).toHaveBeenCalledWith(inventory);
   });
 
   it("rechecks installed entrypoints before opening a retained runtime tool", async () => {
-    const apps = createCodexMcpApps({ ensureServer: async () => server, readInventory,
-      listEntrypoints: async () => [],
-    });
+    const apps = host(() => []);
     await expect(apps.open(discoverMcpAppEntrypoints(inventory)[0].id)).rejects.toThrow("no longer available");
     expect(sendRequest).not.toHaveBeenCalled();
   });

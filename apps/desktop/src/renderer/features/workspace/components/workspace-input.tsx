@@ -1,4 +1,6 @@
+import { ComposerOwnerContext, PaneFocusContext } from "@/hooks/pane-context";
 import { useGetAccountQuery } from "@/lib/redux/api";
+import { useAppSelector } from "@/lib/redux/hooks";
 import { useAssistantOverviewQuery } from "@/lib/redux/api/assistantsApi";
 import { useAtlasLibraryQuery } from "@/lib/redux/api/atlasApi";
 import { allowsAssistantMentions, type Assistant } from "@mains/contracts/assistants";
@@ -9,8 +11,10 @@ import { AssistantAvatar, assistantMentionTextColor } from "@/features/assistant
 import { cn } from "@/lib/cn";
 import { isAbsoluteFilePath } from "@/lib/file-path";
 import { createPortal } from "react-dom";
+import { Link } from "react-router-dom";
 
 import {
+  useContext,
   useReducer,
   useRef,
   useEffect,
@@ -19,6 +23,7 @@ import {
   useState,
   useMemo,
   type RefObject,
+  type ReactNode,
 } from "react";
 import type { CommandInfo, SkillInfo } from "@/lib/redux/api/providersApi";
 import type { RunTurn } from "@/lib/redux/api/runsApi";
@@ -26,6 +31,7 @@ import type { Run } from "../types";
 import type { FileNode } from "@/features/workspace/types/file-explorer";
 import type { ContextCodeSelection } from "@/features/workspace/lib/composer-context";
 import { useComposerContext } from "../hooks/use-composer-context";
+import { useRegisterCurrentChatDraft } from "../hooks/use-current-chat-draft";
 import { useOpenFileInEditor } from "../hooks/use-open-file-in-editor";
 import { useOpenComposerMention } from "../hooks/use-open-composer-mention";
 import { composerSkillDestination } from "../lib/composer-mention";
@@ -51,7 +57,6 @@ import {
   UnifiedContextDropdown,
   type UnifiedContextTrigger,
 } from "@/features/workspace/components/unified-context-dropdown";
-import type { IssueWithEntity } from "@/lib/redux/api/entitiesApi";
 import { ContextChips } from "./context-chips";
 import { ComposerQueueCard } from "./composer-run-queue";
 import type { ComposerRunQueue } from "../hooks/use-composer-run-queue";
@@ -60,6 +65,8 @@ import { composerControls, stopComposerActivity } from "../lib/composer-controls
 import { ComposerAttachments } from "./composer-attachments";
 import { FollowUpSuggestion, type FollowUpAnchor } from "./follow-up-suggestion";
 import { InputToolbar } from "./input-toolbar";
+import { useHandoffPicker, type HandoffTargets } from "./handoff-model-select";
+import type { ComposerHandoff } from "../lib/run-handoff";
 import { ContextUsageRing } from "./context-usage-meter";
 import {
   ProviderAuthNotice,
@@ -165,7 +172,8 @@ interface WorkspaceInputProps {
   runQueue?: ComposerRunQueue;
   goal: string;
   onGoalChange: (value: string) => void;
-  onSubmit: (message?: string) => void | Promise<unknown>;
+  onSubmit: (message?: string, options?: { handoff: ComposerHandoff }) => void | Promise<unknown>;
+  handoffTargets?: HandoffTargets;
   disabled?: boolean;
   /** A blocking approval card is covering this composer. Keep the draft, ignore focus. */
   suspended?: boolean;
@@ -182,6 +190,9 @@ interface WorkspaceInputProps {
   followUpAnchor?: FollowUpAnchor | null;
   canResume?: boolean;
   providerId?: string;
+  providerInactive?: boolean;
+  onOpenProviderSettings?: () => void;
+  renderProviders?: (close: () => void) => ReactNode;
   selectedModel?: string;
   onModelChange?: (model: string, source?: SettingsChangeSource) => void;
   settingsConfig?: RunSettingConfig;
@@ -191,7 +202,6 @@ interface WorkspaceInputProps {
   sendTarget?: ComposerSendTarget | null;
   onSendTargetChange?: (runId: string | null) => void;
   workspacePath?: string;
-  projectId?: string;
   uploadedFiles?: UploadedFile[];
   onUploadedFilesChange?: (files: UploadedFile[]) => void;
   attachmentMode?: "all" | "images";
@@ -201,6 +211,8 @@ interface WorkspaceInputProps {
   onStop?: () => void;
   /** When true (e.g. new-run draft tab active), focus the prompt after layout. */
   isNewRunTabActive?: boolean;
+  /** A new visit can reopen the same draft without remounting the editor. */
+  newChatFocusKey?: string;
   /** Empty-state stack: tighter outer margins so the bar sits vertically centered with the headline. */
   layout?: "default" | "centered" | "floating";
   providerNoticeClassName?: string;
@@ -235,15 +247,18 @@ export function WorkspaceInput({
   followUpAnchor,
   canResume = false,
   providerId,
+  providerInactive = false,
+  handoffTargets,
+  onOpenProviderSettings,
+  renderProviders,
   selectedModel: externalSelectedModel,
   onModelChange: externalOnModelChange,
   settingsConfig,
   onSettingsConfigChange,
-  settingsReady = true,
+  settingsReady: settingsLoaded = true,
   sendTarget = null,
   onSendTargetChange,
   workspacePath,
-  projectId,
   uploadedFiles = EMPTY_UPLOADED_FILES,
   onUploadedFilesChange,
   attachmentMode = "all",
@@ -252,6 +267,7 @@ export function WorkspaceInput({
   onAdditionalDirectoriesChange,
   onStop,
   isNewRunTabActive = false,
+  newChatFocusKey,
   layout = "default",
   providerNoticeClassName,
   floatingChatMode,
@@ -277,11 +293,12 @@ export function WorkspaceInput({
   const voice = useRealtimeVoice();
   const inputRef = useRef<RichInputFormHandle>(null);
   const sendingFollowUp = useRef(false);
+  const focusedPane = useContext(PaneFocusContext);
   useEffect(() => {
-    if (suspended || layout !== "floating" || !floatingAutoFocus) return;
+    if (suspended || !focusedPane || layout !== "floating" || !floatingAutoFocus) return;
     const frame = requestAnimationFrame(() => inputRef.current?.focus({ caret: "end" }));
     return () => cancelAnimationFrame(frame);
-  }, [suspended, layout, floatingAutoFocus]);
+  }, [focusedPane, suspended, layout, floatingAutoFocus]);
   const unifiedContextDropdownRef = useRef<HTMLDivElement>(null);
   const {
     files: contextFiles,
@@ -296,9 +313,17 @@ export function WorkspaceInput({
   } = useComposerContext();
 
   const spaceProvider = useSpaceProviderVariant();
-  const activeProviderId = providerId ?? spaceProvider.providerId;
+  const { composerPlaceholder, mode: effectiveMode } = useModeConfig(mode);
+  const handoffPicker = useHandoffPicker(effectiveMode, activeRun?.id, providerInactive ? handoffTargets : undefined);
+  const staged = handoffPicker?.choice;
+  const handoffChoice = handoffPicker?.disabled || !settingsLoaded ? undefined : staged;
+  // The run still belongs to its original provider until Send. The composer
+  // can already use the staged model's controls, without writing to that run.
+  const composerInactive = providerInactive && !staged;
+  const activeProviderId = staged?.providerId ?? providerId ?? spaceProvider.providerId;
   const activeDescriptor = getProviderVariantById(activeProviderId) ?? spaceProvider;
   const providerVariant = activeDescriptor.variant;
+  const settingsReady = settingsLoaded && !providerInactive;
   const openFile = useOpenFileInEditor();
   const openSkillMention = useOpenComposerMention(contextSkills, activeProviderId);
   const openAtlasPage = useOpenAtlasPage();
@@ -307,8 +332,6 @@ export function WorkspaceInput({
     if (page) return openAtlasPage(page.pageId);
     return openSkillMention(name);
   }, [contextAtlasPages, openAtlasPage, openSkillMention]);
-  // Empty-state backlight: the centered composer glows in the accent.
-  const { composerPlaceholder, mode: effectiveMode } = useModeConfig(mode);
   const mentionRun = isNewRunTabActive ? undefined : activeRun;
   const canMentionMates = !assistantComposer && !mentionRun?.isReplica &&
     allowsAssistantMentions(mentionRun?.mode ?? effectiveMode, mentionRun?.assistantId);
@@ -354,12 +377,13 @@ export function WorkspaceInput({
   } = useProviderModels(
     activeProviderId,
     providerVariant,
-    externalSelectedModel,
-    externalOnModelChange,
+    staged?.selection.model ?? externalSelectedModel,
+    staged ? undefined : externalOnModelChange,
     workspacePath,
-    settingsConfig,
-    onSettingsConfigChange,
+    staged ? staged.selection.config : settingsConfig,
+    staged ? handoffPicker.changeConfig : onSettingsConfigChange,
     settingsReady,
+    composerInactive,
   );
 
   const contextUsage = useContextUsage(layout === "floating" ? null : (activeRun?.id ?? null));
@@ -368,11 +392,11 @@ export function WorkspaceInput({
   // is even sent. Refresh-token failures can't be predicted from local state —
   // those surface post-run via the transcript auth notice instead.
   const {
-    data: accountInfo,
+    currentData: accountInfo,
     refetch: refetchAccountInfo,
     isFetching: isFetchingAccountInfo,
   } = useGetProviderAccountInfoQuery(activeProviderId, {
-    skip: !activeProviderId,
+    skip: !activeProviderId || composerInactive,
     refetchOnFocus: false,
   });
   const providerSignedOut = !!accountInfo && accountInfo.account === null;
@@ -383,24 +407,23 @@ export function WorkspaceInput({
   useKeyboardShortcut(
     "app.focusComposer",
     () => inputRef.current?.focus(),
-    { allowInEditable: true, enabled: !suspended },
+    { allowInEditable: true, enabled: !suspended && focusedPane },
   );
   const focusComposerShortcut = keyboardShortcutLabel(
     useKeyboardShortcutBinding("app.focusComposer"),
   );
 
   useEffect(() => {
-    if (suspended || !isNewRunTabActive) return;
-    const id = requestAnimationFrame(() => {
-      inputRef.current?.focus();
-    });
+    if (disabled || suspended || !focusedPane || !isNewRunTabActive) return;
+    const id = requestAnimationFrame(() => inputRef.current?.focus({ caret: "end" }));
     return () => cancelAnimationFrame(id);
-  }, [suspended, isNewRunTabActive]);
+  }, [disabled, suspended, isNewRunTabActive, focusedPane, newChatFocusKey]);
 
   // Interactive visualizations never submit autonomously. A drill-down action
   // places its proposed follow-up in the composer so the user can review,
   // edit, and explicitly send it.
   useEffect(() => {
+    if (!focusedPane) return;
     const handleVisualizationFollowUp = (event: Event) => {
       const detail = (event as CustomEvent<VisualizationFollowUpDetail>).detail;
       if (!detail?.prompt) return;
@@ -418,15 +441,23 @@ export function WorkspaceInput({
         handleVisualizationFollowUp,
       );
     };
-  }, [onGoalChange, suspended]);
+  }, [onGoalChange, suspended, focusedPane]);
 
   const [unifiedMenu, updateUnifiedMenu] = useReducer(
     (prev: UnifiedMenuState, next: Partial<UnifiedMenuState>) => ({ ...prev, ...next }),
     { visible: false, filter: "", trigger: "@" },
   );
 
-  const wantsAtlasPages = !!atlasAccount && !disabled && !suspended && !mentionRun?.isReplica &&
-    (mentionRun?.mode ?? effectiveMode) === "work" && activeDescriptor.supportsAtlas &&
+  const liveAtlasPages = (mentionRun?.mode ?? effectiveMode) === "work" && activeDescriptor.supportsAtlas;
+  const splitOwner = useContext(ComposerOwnerContext);
+  const composerOwner = useAppSelector(state => state.workspace.composerContextKey);
+  useRegisterCurrentChatDraft({
+    accountId: atlasAccount?.id, ownerKey: splitOwner ?? composerOwner, liveAtlasPages,
+    enabled: focusedPane && !disabled && !suspended && !mentionRun?.isReplica && attachmentMode === "all",
+    goal, files: uploadedFiles, addContext, onGoalChange, onFilesChange: onUploadedFilesChange,
+  });
+
+  const wantsAtlasPages = !!atlasAccount && !disabled && !suspended && !mentionRun?.isReplica && liveAtlasPages &&
     unifiedMenu.visible && unifiedMenu.trigger === "@";
   const atlasFilter = unifiedMenu.filter.trim();
   const [atlasQuery, setAtlasQuery] = useState("");
@@ -505,7 +536,7 @@ export function WorkspaceInput({
       return;
     }
     const match = before.match(
-      effectiveMode === "work" ? /(?:^|\s)([/@])(\S*)$/ : /(?:^|\s)([/@#$])(\S*)$/,
+      effectiveMode === "work" ? /(?:^|\s)([/@])(\S*)$/ : /(?:^|\s)([/@$])(\S*)$/,
     );
     if (match) {
       updateUnifiedMenu({
@@ -576,7 +607,6 @@ export function WorkspaceInput({
 
   const handleSkillSelect = useCallback(
     (skill: SkillInfo, trigger: UnifiedContextTrigger) => {
-      if (trigger === "#") return; // the issues-only menu never lists skills
       updateUnifiedMenu({ visible: false, filter: "" });
       addContext({
         kind: "skill",
@@ -757,7 +787,7 @@ export function WorkspaceInput({
   const handleUnifiedFileSelect = useCallback(
     (node: FileNode) => {
       const t = unifiedMenu.trigger;
-      if (t === "#" || t === "$") return; // only the combined @ / menu lists files
+      if (t === "$") return;
       // Attach first so fileChipMap has the entry by the time the sync effect rebuilds the chip
       // from a rewritten goal string in the dropdown-focus fallback path.
       addContext({ kind: "file", ...node });
@@ -778,28 +808,6 @@ export function WorkspaceInput({
         if (next !== null) onGoalChange(next);
       }
       updateUnifiedMenu({ visible: false, filter: "" });
-    },
-    [addContext, goal, onGoalChange, unifiedMenu.filter, unifiedMenu.trigger],
-  );
-
-  const handleUnifiedIssueSelect = useCallback(
-    (item: IssueWithEntity) => {
-      const t = unifiedMenu.trigger;
-      const ok = inputRef.current?.replaceTokenWithText(t, "") ?? false;
-      if (!ok) {
-        const next = replaceMentionInGoal(goal, t, unifiedMenu.filter, "");
-        if (next !== null) onGoalChange(next);
-      }
-      updateUnifiedMenu({ visible: false, filter: "" });
-      addContext({
-        kind: "issue",
-        entityId: item.issue.entityId,
-        title: item.entity.title,
-        body: item.entity.body,
-        provider: item.issue.provider,
-        number: item.issue.number,
-        labels: item.issue.labels,
-      });
     },
     [addContext, goal, onGoalChange, unifiedMenu.filter, unifiedMenu.trigger],
   );
@@ -825,6 +833,7 @@ export function WorkspaceInput({
   );
 
   const handleSubmit = useCallback(() => {
+    if (providerInactive && !handoffChoice) return;
     if (voice.state.runId === activeRun?.id &&
         (voice.state.phase === "connecting" || voice.state.phase === "connected" || voice.state.phase === "ending" || voice.state.phase === "stop_failed")) return;
     if (activeDescriptor.supportsAdditionalDirectories) {
@@ -841,8 +850,24 @@ export function WorkspaceInput({
       }
     }
     if (unifiedMenu.visible) return;
-    onSubmit();
-  }, [voice.state.runId, voice.state.phase, activeRun?.id, unifiedMenu.visible, activeDescriptor.supportsAdditionalDirectories, goal, addAdditionalDirectory, pickAdditionalDirectory, onGoalChange, onSubmit]);
+    if (handoffChoice) {
+      const { targetSpaceId, selection } = handoffChoice;
+      // Apply the speed shown for this model, even when the previous model
+      // offered tiers that this one doesn't.
+      const config = { ...selection.config };
+      if (activeDescriptor.fastMode.kind === "serviceTier") {
+        config.serviceTier = serviceTiers.length === 1 && selectedModelInfo?.supportsFastMode && fastMode
+          ? activeDescriptor.fastMode.on : serviceTier;
+      } else {
+        config.fastMode = !!selectedModelInfo?.supportsFastMode && fastMode;
+      }
+      onSubmit(undefined, { handoff: { targetSpaceId, selection: { ...selection, config } } });
+    } else {
+      onSubmit();
+    }
+  }, [providerInactive, handoffChoice, serviceTier, serviceTiers, fastMode, selectedModelInfo, activeDescriptor,
+    voice.state.runId, voice.state.phase, activeRun?.id, unifiedMenu.visible, goal, addAdditionalDirectory,
+    pickAdditionalDirectory, onGoalChange, onSubmit]);
 
   const [isFileDragOver, setIsFileDragOver] = useState(false);
 
@@ -934,16 +959,12 @@ export function WorkspaceInput({
     }
 
     if (imageCount > 0 && documentCount > 0) {
-      return "Ask about your attachments — drop more images or documents here";
+      return "Ask about your attachments";
     }
     if (imageCount > 0) {
-      return imageCount === 1
-        ? "Ask about this image — drop more files here anytime"
-        : "Ask about these images — drop more files here anytime";
+      return imageCount === 1 ? "Ask about this image" : "Ask about these images";
     }
-    return documentCount === 1
-      ? "Ask about this document — drop more files here anytime"
-      : "Ask about these documents — drop more files here anytime";
+    return documentCount === 1 ? "Ask about this document" : "Ask about these documents";
   }, [
     isFileDragOver,
     uploadedFiles,
@@ -957,7 +978,6 @@ export function WorkspaceInput({
     ? floatingStatusPlaceholder
     : null;
 
-  //Copilot related TODO:
   const authErrorMessage = (() => {
     if (!modelsError) return null;
     const msg =
@@ -977,7 +997,7 @@ export function WorkspaceInput({
   const hasMessage = hasComposerMessage(goal, uploadedFiles.length, contextItems);
   const voiceStartingRef = useRef(false);
   const [voiceStarting, setVoiceStarting] = useState(false);
-  const voiceEnabled = allowVoice && isElectron && activeDescriptor.supportsRealtime && layout !== "floating";
+  const voiceEnabled = !providerInactive && allowVoice && isElectron && activeDescriptor.supportsRealtime && layout !== "floating";
   const voiceBusy = voice.state.phase === "connecting" || voice.state.phase === "connected" || voice.state.phase === "ending" || voice.state.phase === "stop_failed";
   const voiceForThisRun = voiceBusy && voice.state.runId === activeRun?.id;
   const startVoice = async () => {
@@ -1005,6 +1025,22 @@ export function WorkspaceInput({
     }
   };
   const isRunning = !isNewRunTabActive && (activeRun?.status === "running" || activeRun?.status === "queued");
+  const compactContext = !isNewRunTabActive && activeRun?.providerId === "codex" && activeRun.sessionId &&
+    !activeRun.isReplica && !activeRun.isArchived && atlasAccount ? {
+      disabled: isRunning || isLoading || disabled || suspended || providerInactive || voiceForThisRun,
+      async onSelect() {
+        try {
+          const result = await appApi.runs.compactContext({
+            runId: activeRun.id,
+            accountId: atlasAccount.id,
+            expectedTarget: { providerId: activeRun.providerId, spaceId: activeRun.spaceId ?? null },
+          });
+          if (!result.success) toast.error(result.error);
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : "Could not compact context.");
+        }
+      },
+    } : undefined;
   const canShowSampledFollowUp = activeDescriptor.supportsFollowUpSuggestions && activeRun?.status === "succeeded" &&
     followUpTurn?.runId === activeRun.id && followUpTurn.status === "completed" &&
     (!activeRun.endedAt || new Date(followUpTurn.endedAt ?? 0) >= new Date(activeRun.endedAt)) &&
@@ -1013,15 +1049,16 @@ export function WorkspaceInput({
   const followUpSource = followUpAnchor?.suggestions && activeDescriptor.supportsStoredSuggestionActions
     ? { suggestions: followUpAnchor.suggestions }
     : canShowSampledFollowUp ? { runId: followUpTurn.runId, turnId: followUpTurn.id } : undefined;
-  const showFollowUp = isElectron && !!activeRun && !activeRun.isReplica && !isRunning &&
+  const showFollowUp = !providerInactive && isElectron && !!activeRun && !activeRun.isReplica && !isRunning &&
     !isLoading && !disabled && !suspended && (layout !== "floating" || floatingChatMode === "details") &&
     !voiceForThisRun && !voiceStarting &&
     !runQueue?.editing && !runQueue?.queue?.messages.length;
   const canSendDuringRun = activeDescriptor.supportsTurnSteer && !!runQueue;
   const steerPending = runQueue?.queue?.mode === "steer" && runQueue.queue.messages.some((message) => message.status === "sending");
   const sendBlocked = disabled || isLoading || voiceStarting || voiceForThisRun || !!steerPending ||
-    (isRunning && !canSendDuringRun) || externalSendDisabled || !settingsReady || !!authErrorMessage ||
-    (!isLoadingModels && modelDisplayNames.length === 0);
+    (isRunning && !canSendDuringRun) || externalSendDisabled || !!authErrorMessage || (providerInactive
+      ? !handoffChoice
+      : !settingsReady || (!isLoadingModels && modelDisplayNames.length === 0));
   const sendDisabled = sendBlocked || !hasMessage;
   const controls = composerControls({
     state: voice.state, runId: activeRun?.id, isNewRun: !activeRun || isNewRunTabActive,
@@ -1054,7 +1091,22 @@ export function WorkspaceInput({
       primaryAction={{ ...controls.primary, onClick: handlePrimaryAction }}
       voiceMute={controls.mute && { ...controls.mute, onToggle: voice.toggleMute }}
       floatingChatMode={floatingChatMode}
+      mode={effectiveMode}
       variant={providerVariant}
+      providerInactive={composerInactive}
+      handoffPicker={handoffPicker}
+      renderProviders={renderProviders ?? (providerInactive ? (close) => (
+        <Link to={`/settings?section=${providerVariant}`} onClick={(event) => {
+          close();
+          if (onOpenProviderSettings) {
+            event.preventDefault();
+            onOpenProviderSettings();
+          }
+        }}
+          className="block whitespace-nowrap px-4 py-3 text-s text-primary-950 dark:text-primary">
+          Enable a provider
+        </Link>
+      ) : undefined)}
       isLoading={isLoading}
       selectedModelDisplayName={selectedModelDisplayName}
       modelDisplayNames={modelDisplayNames}
@@ -1092,7 +1144,7 @@ export function WorkspaceInput({
 
   return (
     <>
-      {cliUnsupported ? (
+      {!composerInactive && (cliUnsupported ? (
         <ProviderCliUpdateNotice
           providerId={activeProviderId}
           message={`${activeDescriptor.label} CLI ${cliHealth?.version ?? ""} is not supported — Mains requires ${cliHealth?.minimumVersion ?? "a newer version"} or newer`}
@@ -1119,7 +1171,7 @@ export function WorkspaceInput({
             className={noticeClassName}
           />
         )
-      )}
+      ))}
 
       {layout !== "floating" && runQueue && <ComposerQueueCard controls={runQueue} isRunning={isRunning} />}
       {showFollowUp && followUpSource && followUpAnchor?.element.isConnected && followUpAnchor.runId === activeRun?.id && createPortal(
@@ -1160,9 +1212,9 @@ export function WorkspaceInput({
         onDragOver={handleWrapperDragOver}
         onDrop={handleWrapperDrop}
       >
-        {layout !== "floating" && contextUsage && (
+        {layout !== "floating" && (contextUsage || compactContext) && (
           <div className="absolute left-full bottom-2.5 ml-3 z-10">
-            <ContextUsageRing usage={contextUsage} />
+            <ContextUsageRing key={activeRun?.id} usage={contextUsage} compactContext={compactContext} />
           </div>
         )}
         {sendTarget && (
@@ -1230,6 +1282,7 @@ export function WorkspaceInput({
               fileChipMap={fileChipMap}
               codeChipMap={codeChipMap}
               placeholder={floatingRunStatus || inputPlaceholder}
+              placeholderTone={assistantComposer ? "subtle" : "faint"}
               placeholderIcon={floatingRunStatus
                 ? <AsciiSpinner
                     variant={providerVariant}
@@ -1246,7 +1299,6 @@ export function WorkspaceInput({
               providerId={activeProviderId}
               filterText={unifiedMenu.filter}
               workspacePath={workspacePath}
-              projectId={projectId}
               commands={providerCommands}
               assistantOverview={canMentionMates ? assistantOverview : undefined}
               onSelectAssistant={canMentionMates ? selectAssistant : undefined}
@@ -1259,7 +1311,6 @@ export function WorkspaceInput({
               onSelectSkill={handleUnifiedSkillSelect}
               onSelectFile={handleUnifiedFileSelect}
               onNavigateFile={handleUnifiedFileNavigate}
-              onSelectIssue={handleUnifiedIssueSelect}
               onClose={() => updateUnifiedMenu({ visible: false, filter: "" })}
               dropdownRef={unifiedContextDropdownRef}
             />

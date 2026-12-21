@@ -1,6 +1,22 @@
 import Foundation
 import Observation
 
+/// Only the accepted model and effort follow a send into another chat.
+/// Permissions and other options stay with the destination profile.
+struct SentModel: Codable, Sendable {
+    let providerID: String
+    let spaceID: String?
+    let model: String
+    let effort: [String: JSONValue]
+
+    init(providerID: String, spaceID: String?, settings: ComposerSettings) {
+        self.providerID = providerID
+        self.spaceID = spaceID
+        model = settings.model
+        effort = settings.config.filter { ["effortLevel", "modelReasoningEffort", "thinkingMode", "ultracode"].contains($0.key) }
+    }
+}
+
 public struct CachedSnapshot: Codable, Sendable {
     public let backendID: String
     public let conversations: [Conversation]
@@ -8,10 +24,13 @@ public struct CachedSnapshot: Codable, Sendable {
     public let workspaces: [Workspace]
     public var collections: [ProjectCollection]? = nil
     public var projects: [CodeProject]? = nil
+    var codeSections: [CodeChatSection]? = nil
+    var codeSidebarPreferences: CodeSidebarPreferences? = nil
     public var gitStates: [WorkspaceGitState]? = nil
     public var selectedSpaceID: String? = nil
     public var homeTargets: [String: HomeTarget]? = nil
     public var composerSettings: [String: ComposerSettings]? = nil
+    var recentSentModels: [SentModel]? = nil
     public var lastSyncedAt: Date? = nil
 }
 
@@ -116,6 +135,7 @@ public struct PendingMessage: Sendable {
     public var attachments: [PromptAttachment] = []
     public var contextSkills: [ContextSkill] = []
     public var queueInputID: String? = nil
+    var sentModel: SentModel? = nil
     public var id: String { commandID }
     public var isSteering: Bool { channel == "runs:steer" }
     public var isQueueOwned: Bool { queueInputID != nil }
@@ -178,6 +198,8 @@ public final class BackendSession {
     public private(set) var connection: ConnectionState = .idle
     public private(set) var conversations: [Conversation] = []
     private var spaceRecords: [Space] = []
+    private var recentSentModels: [SentModel] = []
+    @ObservationIgnored private var restoreSentModelOnConnect = false
     private var preferredSpaceModes: [String: String] = [:]
     public var spaces: [Space] {
         spaceRecords.map { record in
@@ -190,6 +212,12 @@ public final class BackendSession {
     public private(set) var workspaces: [Workspace] = []
     public private(set) var collections: [ProjectCollection] = []
     public private(set) var projects: [CodeProject] = []
+    private(set) var codeSections: [CodeChatSection] = []
+    private(set) var codeSectionsUnavailable = false
+    private(set) var codeSidebarPreferences = CodeSidebarPreferences()
+    private(set) var codeChatPages: [CodeChatScope: CodeChatPage] = [:]
+    private(set) var codeSidebarRevision = 0
+    var supportsCodeSidebar: Bool { connectedDescriptor?.capabilities.contains("mobileCodeSidebar") == true }
     public private(set) var gitStates: [WorkspaceGitState] = []
     public private(set) var selectedSpaceID: String?
     public private(set) var savingConversationSettings: Set<String> = []
@@ -213,6 +241,9 @@ public final class BackendSession {
     }
     public var supportsMates: Bool { connectedDescriptor?.capabilities.contains("assistants") == true }
     public var supportsMateInfo: Bool { supportsMates && connectedDescriptor?.capabilities.contains("mateInfo") == true }
+    public var supportsMateRoutineCalendarEditing: Bool {
+        supportsMateInfo && connectedDescriptor?.capabilities.contains("mobileRoutineCalendarEditing") == true
+    }
     var supportsMateAssignments: Bool { supportsMateInfo || (isDemo && supportsMates) }
     public var supportsMateModelEditing: Bool { supportsMateInfo && connectedDescriptor?.capabilities.contains("mateModelEditing") == true }
     public var supportsMateRuntimeSettings: Bool { supportsMateInfo && connectedDescriptor?.capabilities.contains("mateRuntimeSettings") == true }
@@ -220,9 +251,13 @@ public final class BackendSession {
     public var supportsMobileGoalSummary: Bool { connectedDescriptor?.capabilities.contains("mobileGoalSummary") == true }
     public var supportsMobileGoalControls: Bool { connectedDescriptor?.capabilities.contains("mobileGoalControls") == true }
     public var supportsWorkspaceFileSearch: Bool { connectedDescriptor?.capabilities.contains("workspaceFileSearch") == true }
+    public var supportsCodePins: Bool { connectedDescriptor?.capabilities.contains("mobileCodePins") == true }
+    private var supportsRunTargets: Bool { connectedDescriptor?.capabilities.contains("mobileRunTargets") == true }
     public var supportsChatOrganization: Bool { connectedDescriptor?.capabilities.contains("mobileChatOrganization") == true }
     public var supportsWorkspaceManagement: Bool { connectedDescriptor?.capabilities.contains("mobileWorkspaceManagement") == true }
     public var supportsPlanDecisions: Bool { connectedDescriptor?.capabilities.contains("mobilePlanDecision") == true }
+    public var supportsIdleFork: Bool { connectedDescriptor?.capabilities.contains("idleConversationFork") == true }
+    public var supportsClaudeMessageFork: Bool { connectedDescriptor?.capabilities.contains("claudeMessageFork") == true }
     public var supportsPluginIcons: Bool { connectedDescriptor?.capabilities.contains("mobilePluginIcons") == true }
     private var homeCardSnapshots: [HomeCardProvider: HomeCardSnapshot] = [:]
     private var homeCardSnapshot: HomeCardSnapshot {
@@ -346,6 +381,7 @@ public final class BackendSession {
     @ObservationIgnored private var historySequence = 0
     @ObservationIgnored private var initialHistoryCursor: HistoryCursor?
     @ObservationIgnored private var historySelection = UUID()
+    @ObservationIgnored private var historyBase: HistoryWindowRead?
     @ObservationIgnored private var offlineAtlasFavoritesRead: (generation: Int, revision: Int)?
     @ObservationIgnored private var historyRefreshNeeded = false
     @ObservationIgnored private var snapshotRefreshNeeded = false
@@ -372,7 +408,12 @@ public final class BackendSession {
     @ObservationIgnored private var remoteQueueReadID: UUID?
     @ObservationIgnored private var remoteQueueReadAgain = false
     @ObservationIgnored private var providerConfigs: [String: [String: JSONValue]] = [:]
-    private struct SettingsChange { let id: String; let settings: ComposerSettings; let owner: Int }
+    private struct SettingsChange {
+        let id: String
+        let target: ConversationTarget
+        let args: [JSONValue]
+        let owner: Int
+    }
     @ObservationIgnored private var settingsChanges: [String: SettingsChange] = [:]
     @ObservationIgnored private var settingsRevision = 0
     @ObservationIgnored private var settingsVersions: [String: Int] = [:]
@@ -763,6 +804,7 @@ public final class BackendSession {
             ])], owner: owner)
             guard owner == pairingOwner, current == generation, self.transport === transport else { throw MainsError.changedBackend }
             if value["accepted"].bool {
+                rememberAcceptedModel(pending)
                 pendingMessage = nil; runQueues.kick()
                 if pending.runID == viewingRunID { scheduleHistoryRefresh() }
                 return true
@@ -774,6 +816,71 @@ public final class BackendSession {
         guard owner == pairingOwner, pendingMessage?.id == pending.id else { return false }
         _ = try await checkDelivery()
         return pendingMessage?.id != pending.id
+    }
+
+    private var enabledDraftSpaces: [Space] {
+        spaces.filter { MobileProvider(rawValue: $0.providerId) != nil && (providerConfigs[$0.providerId] != nil || !isConnected) }
+    }
+
+    public func draftSpaces(mode: String) -> [Space] {
+        enabledDraftSpaces.filter { Experience.modes(for: $0.providerId).contains(mode) }
+    }
+
+    /// Resolve only when a new draft opens. Browsing a chat or picking an
+    /// unsent model must not overwrite the last successful send.
+    public func beginNewChat(mode: String) throws {
+        let candidates = draftSpaces(mode: mode)
+        let active = candidates.first { $0.id == selectedSpaceID }
+        // A still-enabled Code-only provider leaves Work/Chat on the active
+        // profile. If disabled, try the next most recent compatible provider.
+        let latest = recentSentModels.first
+        let enabled = enabledDraftSpaces.contains { $0.providerId == latest?.providerID }
+        let send = enabled ? latest : recentSentModels.first { sent in
+            candidates.contains { $0.providerId == sent.providerID }
+        }
+        let matches = candidates.filter { $0.providerId == send?.providerID }
+        let preferred = matches.first { $0.id == send?.spaceID } ?? matches.first { $0.id == selectedSpaceID } ?? matches.first
+        guard let destination = preferred ?? active ?? candidates.first else {
+            throw MainsError.server("No enabled provider supports this mode.")
+        }
+        try setSpaceMode(mode, spaceID: destination.id)
+        var settings = settings(for: destination)
+        if preferred != nil, let send {
+            settings.model = send.model
+            settings.config.merge(send.effort) { _, sent in sent }
+        }
+        settings.config["goalMode"] = .bool(false)
+        settings.config["planMode"] = .bool(false)
+        if !settings.model.isEmpty { composerSettings[destination.id] = settings }
+        if selectedSpaceID != destination.id, let source = selectedSpaceID {
+            homeTargets[destination.id] = homeTargets[source]
+        }
+        selectedSpaceID = destination.id
+        saveCache()
+    }
+
+    public func switchDraftProvider(from sourceID: String, to spaceID: String, mode: String,
+                                    workspaceID: String? = nil, collectionID: String? = nil) throws {
+        guard selectedSpaceID == sourceID, sourceID != spaceID, !sending, pendingMessage?.status != .uncertain,
+              let destination = draftSpaces(mode: mode).first(where: { $0.id == spaceID }) else {
+            throw MainsError.server("This provider is no longer available.")
+        }
+        func draft(_ id: String) -> ConversationDraft {
+            if let collectionID { return homeDraft(for: id, collectionID: collectionID) }
+            return homeDraft(for: id, workspaceID: workspaceID)
+        }
+        let source = draft(sourceID), target = draft(spaceID)
+        guard !source.isSending, !target.isSending, !source.hasContent || !target.hasContent else {
+            throw MainsError.server("This provider already has a draft here. Clear the current message before switching.")
+        }
+        try setSpaceMode(mode, spaceID: spaceID)
+        if workspaceID == nil && collectionID == nil { homeTargets[spaceID] = homeTargets[sourceID] }
+        if source.hasContent {
+            source.transfer(to: target)
+            let workspace = mode == "developer" ? workspaceID ?? homeTargets[spaceID]?.workspaceID : nil
+            target.synchronizeContext(contextScope(providerID: destination.providerId, workspaceID: workspace))
+        }
+        selectSpace(spaceID)
     }
 
     public func selectSpace(_ id: String) {
@@ -828,7 +935,7 @@ public final class BackendSession {
             config.merge(snapshot.filter { ComposerSettings.allowedKeys.contains($0.key) }) { _, next in next }
         }
         let latest = viewingRunID == id && transcript.page?.hasNewer != true
-            ? transcript.page?.turns.max(by: { ($0.turnIndex ?? $0.id) < ($1.turnIndex ?? $1.id) })?.model : nil
+            ? transcript.page?.turns.filter { $0.metadata?["priorSession"].bool != true }.max(by: { ($0.turnIndex ?? $0.id) < ($1.turnIndex ?? $1.id) })?.model : nil
         var result = ComposerSettings.defaults(provider: run.providerId, model: latest ?? run.model ?? "", config: config)
         for key in ["goalMode", "planMode"] { if let value = config[key] { result.config[key] = value } }
         return result
@@ -837,12 +944,14 @@ public final class BackendSession {
     public func updateConversationSettings(_ settings: ComposerSettings, runID: String) async throws {
         guard isConnected, !sending, pendingConversationAction == nil, pendingPlanDecision?.runID != runID,
               !savingConversationSettings.contains(runID), settingsChanges[runID] == nil,
-              let run = conversations.first(where: { $0.id == runID }), run.isReplica != true else {
+              let run = conversations.first(where: { $0.id == runID }), !run.isReadOnly else {
             throw MainsError.server("Conversation settings are unavailable. Check any unconfirmed save first.")
         }
         var safe = settings
         safe.config = safe.config.filter { ComposerSettings.allowedKeys.contains($0.key) }
-        let change = SettingsChange(id: UUID().uuidString, settings: safe, owner: pairingOwner)
+        var args: [JSONValue] = [.string(runID), try .encode(safe)]
+        if supportsRunTargets { args.append(run.target.payload) }
+        let change = SettingsChange(id: UUID().uuidString, target: run.target, args: args, owner: pairingOwner)
         settingsChanges[runID] = change
         try await deliverSettings(change, runID: runID)
     }
@@ -857,10 +966,10 @@ public final class BackendSession {
         savingConversationSettings.insert(runID)
         defer { if change.owner == pairingOwner { savingConversationSettings.remove(runID) } }
         do {
-            let value = try await command("runs:updateConversationSettings", args: [.string(runID), try .encode(change.settings)], commandID: change.id, owner: change.owner)
+            let value = try await command("runs:updateConversationSettings", args: change.args, commandID: change.id, owner: change.owner)
             let saved = try value.decode(ComposerSettings.self)
             guard change.owner == pairingOwner else { throw MainsError.changedBackend }
-            if var run = conversations.first(where: { $0.id == runID }) {
+            if var run = conversations.first(where: { $0.id == runID && $0.target == change.target }) {
                 var snapshot: [String: JSONValue] = [:]
                 if case .object(let existing) = run.configSnapshot { snapshot = existing }
                 snapshot["conversationSettings"] = try .encode(saved)
@@ -1280,7 +1389,10 @@ public final class BackendSession {
     private func mateInfoRead<T: Decodable & Sendable>(_ channel: String, mateID: String, selection: JSONValue? = nil, as type: T.Type) async throws -> T {
         let supported = channel == "assistants:mobileAssignments" ? supportsMateAssignments : supportsMateInfo
         guard supported else { throw MainsError.server("Update Mains on your computer to use this Mate tab.") }
-        let args = [.string(mateID)] + (selection.map { [$0] } ?? [])
+        var args = [.string(mateID)] + (selection.map { [$0] } ?? [])
+        if channel == "assistants:mobileRoutines", connectedDescriptor?.capabilities.contains("mobileRoutineCalendar") == true {
+            args.append(.bool(true))
+        }
         return try await mateRead(channel, args: args, as: type)
     }
 
@@ -1362,6 +1474,11 @@ public final class BackendSession {
             throw MainsError.server("Update Mains on your computer to change skills and permissions.")
         case .setPinned where !supportsMatePinning:
             throw MainsError.server("Update Mains on your computer to pin Mates.")
+        case let .createRoutine(schedule, _), let .updateRoutine(_, _, schedule):
+            if schedule.calendarChange != nil && !supportsMateRoutineCalendarEditing {
+                throw MainsError.server("Update Mains on your computer to edit the routine calendar.")
+            }
+            recipientMateID = nil
         case .assign, .runRoutine:
             // Both commands target the Mate whose identity the backend validates.
             recipientMateID = id
@@ -1747,6 +1864,7 @@ public final class BackendSession {
     }
 
     public func loadModels(_ providerID: String, force: Bool = false) async {
+        guard !Provider.isRetired(providerID) else { return }
         let cacheKey = "models:\(providerID)"
         if !isConnected {
             if models[providerID] == nil, let saved = await offlineValues([ModelChoice].self, key: cacheKey).first,
@@ -1822,10 +1940,15 @@ public final class BackendSession {
                         cached.conversations.map(Self.safeConversation)
                     }.value
                     guard owner == pairingOwner else { return }
-                    conversations = safeRuns; spaceRecords = cached.spaces; workspaces = cached.workspaces
+                    conversations = safeRuns; workspaces = cached.workspaces
+                    spaceRecords = cached.spaces.filter { !Provider.isRetired($0.providerId) }
                     collections = cached.collections ?? []; projects = cached.projects ?? []; gitStates = cached.gitStates ?? []
-                    selectedSpaceID = cached.selectedSpaceID
+                    codeSections = cached.codeSections ?? []
+                    codeSidebarPreferences = cached.codeSidebarPreferences ?? CodeSidebarPreferences()
+                    selectedSpaceID = spaceRecords.first { $0.id == cached.selectedSpaceID }?.id ?? spaceRecords.first?.id
                     homeTargets = cached.homeTargets ?? [:]; composerSettings = cached.composerSettings ?? [:]
+                    recentSentModels = cached.recentSentModels ?? []
+                    restoreSentModelOnConnect = !recentSentModels.isEmpty
                     lastSyncedAt = cached.lastSyncedAt
                 }
             }
@@ -1959,14 +2082,17 @@ public final class BackendSession {
         homeCardWrite?.cancel(); homeCardWrite = nil
         workInbox = WorkInboxSnapshot()
         runQueues.clear()
-        initialHistoryCursor = nil
+        initialHistoryCursor = nil; historyBase = nil
         activeEndpoint = nil; connectedDescriptor = nil; lastSyncedAt = nil
         consentRevision += 1
         conversations = []; spaceRecords = []; preferredSpaceModes = [:]; workspaces = []; histories = [:]; historyOrder = []; offlineAtlasFavoritesRead = nil
         transcript = Transcript(); viewingRunID = nil; pendingMessage = nil; pendingFork = nil; pendingAtlasSave = nil; pendingMateCommand = nil; matesRevision += 1; accountID = nil
         sending = false; stoppingRunID = nil; drafts = [:]
         homeDrafts = [:]; collections = []; projects = []; gitStates = []
+        codeSections = []; codeSectionsUnavailable = false; codeSidebarPreferences = CodeSidebarPreferences()
+        invalidateCodeChatPages()
         selectedSpaceID = nil; homeTargets = [:]; composerSettings = [:]; providerConfigs = [:]
+        recentSentModels = []; restoreSentModelOnConnect = false
         models = [:]; modelErrors = [:]; loadingModels = []
         savingConversationSettings = []; uncertainConversationSettings = []; settingsChanges = [:]
         settingsRevision = 0; settingsVersions = [:]
@@ -1989,6 +2115,7 @@ public final class BackendSession {
         homeCardWrite?.cancel(); homeCardWrite = nil
         runQueues.pauseAll("Backend disconnected. Queued messages are paused.")
         generation += 1
+        invalidateCodeChatPages()
         #if MAINS_GPT_LIVE || SWIFT_PACKAGE
         voiceSettingsReadID = nil; loadingVoiceSettings = false
         #endif
@@ -1997,7 +2124,7 @@ public final class BackendSession {
         connectionTask = nil; eventRefresh = nil; listRefresh = nil; historyTask = nil
         transport?.onDisconnect = nil
         transport?.close(); transport = nil
-        historyLoading = false; refreshing = false
+        historyLoading = false; historyBase = nil; refreshing = false
         loadingModels = []
         historyRefreshNeeded = false; snapshotRefreshNeeded = false
         transcript.clearStreams()
@@ -2058,6 +2185,13 @@ public final class BackendSession {
                 attemptTimer.cancel()
                 clearToolPluginIcons()
                 connection = .connected
+                if restoreSentModelOnConnect {
+                    restoreSentModelOnConnect = false
+                    if let active = selectedSpace, viewingRunID == nil, !homeDraft(for: active.id).hasContent,
+                       !draftSpaces(mode: active.mode).isEmpty {
+                        try? beginNewChat(mode: active.mode)
+                    }
+                }
                 if !supportsManagedHomeCardFeed || homeCardsChangedWhileConnecting || descriptor.homeCardRevision == nil
                     || (supportsManagedHomeCardSettings && homeCardSnapshot.managedEnabled == nil)
                     || descriptor.homeCardRevision != homeCardSnapshot.managedRevision {
@@ -2198,12 +2332,73 @@ public final class BackendSession {
         return try value[key].decode([T].self)
     }
 
+    var codeSidebar: CodeSidebar {
+        CodeSidebar(chats: conversations, workspaces: workspaces, projects: projects,
+                    sections: codeSections, accountID: accountID)
+    }
+
+    func toggleCodeGroup(_ group: CodeChatGroup) {
+        if !codeSidebarPreferences.collapsed.insert(group.id).inserted {
+            codeSidebarPreferences.collapsed.remove(group.id)
+        } else if let scope = group.scope {
+            codeChatPages[scope] = nil
+        }
+        saveCache()
+    }
+
+    private func invalidateCodeChatPages() {
+        codeChatPages = [:]
+        codeSidebarRevision += 1
+    }
+
+    private func readCodeSections(_ candidate: any BackendTransport, accountID: String) async -> [CodeChatSection]? {
+        guard supportsCodeSidebar else { return [] }
+        guard let rows = try? await candidate.invoke("runs:listChatSections", args: [.string(accountID)]).decode([CodeChatSection].self),
+              rows.allSatisfy({ !$0.id.isEmpty && !$0.name.isEmpty }), Set(rows.map(\.id)).count == rows.count else { return nil }
+        return rows
+    }
+
+    /// Only the expanded group owns these rows. Never grow the global snapshot or
+    /// load a transcript to fill the sidebar.
+    func loadCodeChats(_ group: CodeChatGroup, showing count: Int) async throws {
+        guard let scope = group.scope, !codeSectionsUnavailable,
+              !codeSidebarPreferences.collapsed.contains(group.id), supportsCodeSidebar, isConnected,
+              let transport, let accountID else { return }
+        let current = generation, revision = codeSidebarRevision
+        while !Task.isCancelled {
+            let previous = codeChatPages[scope]
+            if let previous, previous.nextCursor == nil || previous.chats.count >= count { return }
+            let query = try scope.query(accountID: accountID, cursor: previous?.nextCursor)
+            let response = try await transport.invoke("runs:listMobileCodeChats", args: [query])
+            let page = try await Wire.decodeOffMain { try response.decode(CodeChatPage.self) }
+            guard !Task.isCancelled, current == generation, self.transport === transport, self.accountID == accountID,
+                  revision == codeSidebarRevision, !codeSidebarPreferences.collapsed.contains(group.id),
+                  codeChatPages[scope]?.nextCursor == previous?.nextCursor else { return }
+            guard page.chats.count <= 10, page.nextCursor == nil ||
+                    (page.nextCursor?.id == page.chats.last?.id && page.nextCursor != previous?.nextCursor) else {
+                throw MainsError.invalidReply
+            }
+            var chats = previous?.chats ?? []
+            var seen = Set(chats.map(\.id))
+            for chat in page.chats {
+                guard chat.accountId == accountID, let workspace = workspaces.first(where: { $0.id == chat.workspaceId }),
+                      scope.includes(chat, workspace: workspace), seen.insert(chat.id).inserted else { continue }
+                // A pin or a move on the computer can race a page read.
+                if let recent = conversations.first(where: { $0.id == chat.id }), !scope.includes(recent, workspace: workspace) { continue }
+                chats.append(Self.safeConversation(chat))
+            }
+            codeChatPages[scope] = CodeChatPage(chats: chats, nextCursor: page.nextCursor)
+            if chats.count == previous?.chats.count && page.nextCursor != nil { throw MainsError.invalidReply }
+        }
+    }
+
     private func syncSnapshot(_ candidate: any BackendTransport, generation current: Int) async throws {
+        let sidebarRevision = codeSidebarRevision
         let settingsReadVersion = settingsRevision
         let actionRevision = conversationActionRevision
         let workspaceRevision = workspaceActionRevision
         async let runResult = candidate.invoke("runs:getAll", args: [.number(100)])
-        async let pinnedResult = supportsChatOrganization ? candidate.invoke("runs:listPinned") : .array([])
+        async let pinnedResult = supportsChatOrganization ? candidate.invoke("runs:listPinned", args: supportsCodePins ? [.bool(true)] : []) : .array([])
         async let spaceResult = candidate.invoke("space:getAll")
         async let workspaceResult = candidate.invoke("workspace:list")
         async let accountResult = candidate.invoke("account:get")
@@ -2211,6 +2406,7 @@ public final class BackendSession {
         guard let id = accountValue["id"].string else { throw MainsError.invalidReply }
         async let collectionResult = candidate.invoke("collections:list", args: [.object(["accountId": .string(id)])])
         async let projectResult = candidate.invoke("projects:list")
+        async let sectionResult = readCodeSections(candidate, accountID: id)
         async let gitResult = candidate.invoke("workspace:listGitStates")
         async let providerResult = candidate.invoke("providers:getEnabled")
         let (collectionValue, projectValue, gitValue, providerValue) = try await (collectionResult, projectResult, gitResult, providerResult)
@@ -2224,8 +2420,10 @@ public final class BackendSession {
                  Self.list(gitValue, key: "states", as: WorkspaceGitState.self),
                  Self.list(providerValue, key: "providers", as: ProviderSummary.self))
         }
+        let sections = await sectionResult
         guard generation == current, transport === candidate else { return }
-        guard actionRevision == conversationActionRevision, workspaceRevision == workspaceActionRevision else {
+        guard actionRevision == conversationActionRevision, workspaceRevision == workspaceActionRevision,
+              sidebarRevision == codeSidebarRevision else {
             snapshotRefreshNeeded = true
             return
         }
@@ -2234,11 +2432,14 @@ public final class BackendSession {
         let recentIDs = Set(runs.map(\.id))
         storeConversationList((runs + pins.filter { !recentIDs.contains($0.id) })
             .map { keepingSettings($0, readVersion: settingsReadVersion) }, keeping: viewed)
-        spaceRecords = newSpaces.filter { $0.isArchived != true }.sorted { ($0.sortOrder ?? 0) < ($1.sortOrder ?? 0) }
+        spaceRecords = newSpaces.filter { $0.isArchived != true && !Provider.isRetired($0.providerId) }.sorted { ($0.sortOrder ?? 0) < ($1.sortOrder ?? 0) }
         workspaces = newWorkspaces.filter { !$0.isArchived }.sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
         collections = newCollections.filter { !$0.isArchived }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         projects = newProjects; gitStates = newGitStates
-        providerConfigs = Dictionary(uniqueKeysWithValues: providers.map { ($0.id, ($0.config ?? [:]).filter { ComposerSettings.allowedKeys.contains($0.key) }) })
+        codeSectionsUnavailable = sections == nil
+        if let sections { codeSections = sections }
+        invalidateCodeChatPages()
+        providerConfigs = Dictionary(uniqueKeysWithValues: providers.filter { !Provider.isRetired($0.id) }.map { ($0.id, ($0.config ?? [:]).filter { ComposerSettings.allowedKeys.contains($0.key) }) })
         if !spaces.contains(where: { $0.id == selectedSpaceID }) { selectedSpaceID = spaces.first?.id }
         lastSyncedAt = Date()
         saveCache()
@@ -2264,7 +2465,7 @@ public final class BackendSession {
         historyTask?.cancel()
         historyRefreshNeeded = false
         let selection = UUID(), owner = pairingOwner
-        historySelection = selection
+        historySelection = selection; historyBase = nil
         viewingRunID = id
         initialHistoryCursor = cursor
         startRemoteQueueWatch(id)
@@ -2290,7 +2491,7 @@ public final class BackendSession {
     public func leaveConversation(_ id: String) {
         guard viewingRunID == id else { return }
         viewingRunID = nil
-        initialHistoryCursor = nil
+        initialHistoryCursor = nil; historyBase = nil
         stopRemoteQueueWatch()
         pendingApprovals = []; approvalExpiryTask?.cancel(); approvalExpiryTask = nil
         historyTask?.cancel(); eventRefresh?.cancel(); historyLoading = false
@@ -2303,13 +2504,23 @@ public final class BackendSession {
         if direction == "refresh", historyTask != nil { historyRefreshNeeded = true; return false }
         let previous = historyTask
         let initialCursor = initialCursor ?? (transcript.page == nil ? initialHistoryCursor : nil)
-        let current = generation
+        let current = generation, owner = pairingOwner, selection = historySelection
         historySequence += 1
         let sequence = historySequence
         let job = Task { [weak self] in
             _ = await previous?.value
-            guard let self, !Task.isCancelled, self.generation == current, self.viewingRunID == runID else { return false }
+            guard let self else { return false }
+            let actionRevision = self.conversationActionRevision
+            let ownsRead = {
+                !Task.isCancelled && self.generation == current && self.pairingOwner == owner &&
+                self.historySelection == selection && self.viewingRunID == runID &&
+                self.transport === transport && self.conversationActionRevision == actionRevision
+            }
+            guard ownsRead() else { return false }
             self.historyLoading = true; self.historyError = nil
+            // Consume the base before starting. Only a confirmed response can restore it.
+            let previousWindow = self.historyBase
+            self.historyBase = nil
             defer { if self.generation == current, self.viewingRunID == runID { self.historyLoading = false } }
             do {
                 let request: JSONValue
@@ -2318,13 +2529,12 @@ public final class BackendSession {
                 } else { request = try self.transcript.request(runID: runID, direction: self.transcript.page == nil ? "latest" : direction) }
                 let settingsReadVersion = self.settingsRevision
                 let decisionReadVersion = self.decisionRevision
-                let actionRevision = self.conversationActionRevision
-                async let pageValue = transport.invoke("runs:getHistory", args: [request])
+                let base = request["direction"].string == "refresh" ? previousWindow : nil
+                async let pageValue = transport.invoke("runs:getHistory", args: [HistoryWindowRead.request(request, base: base)])
                 async let runValue = transport.invoke("runs:getById", args: [.string(runID)])
                 async let approvalValue = transport.invoke("runs:listPendingApprovals", args: [.string(runID)])
                 let (pageJSON, runJSON, approvalJSON) = try await (pageValue, runValue, approvalValue)
-                guard !Task.isCancelled, self.generation == current, self.viewingRunID == runID, self.transport === transport,
-                      actionRevision == self.conversationActionRevision else { return false }
+                guard ownsRead() else { return false }
                 if runJSON == .null {
                     self.historySelection = UUID()
                     self.conversations.removeAll { $0.id == runID }; self.histories.removeValue(forKey: runID)
@@ -2333,16 +2543,29 @@ public final class BackendSession {
                     self.pendingApprovals = []; self.approvalExpiryTask?.cancel(); self.approvalExpiryTask = nil
                     self.saveCache(history: .remove(runID: runID)); return false
                 }
-                let (page, run, approvals) = try await Wire.decodeOffMain {
-                    try (pageJSON.decode(HistoryPage.self), runJSON.decode(Conversation.self), approvalJSON.decode([PendingApproval].self))
+                let (initial, run, approvals) = try await Wire.decodeOffMain {
+                    let initial = try? HistoryWindowRead(pageJSON, runID: runID, base: base)
+                    return try (initial, runJSON.decode(Conversation.self), approvalJSON.decode([PendingApproval].self))
                 }
-                guard self.generation == current, self.viewingRunID == runID, self.transport === transport,
-                      actionRevision == self.conversationActionRevision else { return false }
+                guard ownsRead(), run.id == runID else { return false }
+                let window: HistoryWindowRead
+                if let initial { window = initial }
+                else {
+                    // A missing or malformed patch cannot be presented as a full history.
+                    guard pageJSON.objectValue["historySync"] != nil else { throw MainsError.invalidReply }
+                    let full = try await transport.invoke("runs:getHistory", args: [HistoryWindowRead.request(request, base: nil)])
+                    window = try await Wire.decodeOffMain { try HistoryWindowRead(full, runID: runID, base: nil) }
+                    guard ownsRead() else { return false }
+                }
+                let page = window.page
+                self.historyBase = window.token == nil ? nil : window
                 self.upsert(self.keepingSettings(run, readVersion: settingsReadVersion))
-                self.transcript.replace(page, direction: direction, pending: self.pendingMessage)
+                if !window.unchanged || self.pendingMessage != nil {
+                    self.transcript.replace(page, direction: direction, pending: self.pendingMessage)
+                }
                 self.initialHistoryCursor = nil
                 if self.decisionRevision == decisionReadVersion {
-                    self.pendingApprovals = run.isReplica == true ? [] : approvals.filter { $0.runId == runID && $0.expiresAt > Date() }.map {
+                    self.pendingApprovals = run.isReadOnly ? [] : approvals.filter { $0.runId == runID && $0.expiresAt > Date() }.map {
                         var bound = $0; bound.sessionOwner = self.pairingOwner; return bound
                     }
                     self.retireResolvedDecisions(runID: runID, page: page)
@@ -2353,17 +2576,17 @@ public final class BackendSession {
                 self.histories[runID] = page
                 self.historyOrder.removeAll { $0 == runID }; self.historyOrder.append(runID)
                 while self.historyOrder.count > 4 { self.histories.removeValue(forKey: self.historyOrder.removeFirst()) }
-                self.saveCache(history: .replace(runID: runID, page: page))
+                self.saveCache(history: window.unchanged ? nil : .replace(runID: runID, page: page))
                 return true
             } catch {
-                if !Task.isCancelled, self.generation == current, self.viewingRunID == runID {
+                if ownsRead() {
                     self.historyError = error.localizedDescription; self.historyRetryDirection = direction
                 }
                 return false
             }
         }
         historyTask = job
-        let loaded = await job.value
+        let loaded = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
         if historySequence == sequence {
             historyTask = nil
             if historyRefreshNeeded { historyRefreshNeeded = false; scheduleHistoryRefresh() }
@@ -2385,10 +2608,13 @@ public final class BackendSession {
     }
 
     private func keepingSettings(_ input: Conversation, readVersion: Int) -> Conversation {
-        guard (settingsVersions[input.id] ?? 0) > readVersion || savingConversationSettings.contains(input.id),
-              let existing = conversations.first(where: { $0.id == input.id }) else { return input }
+        guard let existing = conversations.first(where: { $0.id == input.id && $0.target == input.target }) else { return input }
         var result = input
-        result.configSnapshot = existing.configSnapshot
+        if (settingsVersions[input.id] ?? 0) > readVersion || savingConversationSettings.contains(input.id) {
+            result.configSnapshot = existing.configSnapshot
+        }
+        // Older computers include previous providers on getById but omit them from getAll.
+        if result.previousProviderIds == nil { result.previousProviderIds = existing.previousProviderIds }
         return result
     }
 
@@ -2410,6 +2636,12 @@ public final class BackendSession {
     }
 
     private func event(_ channel: String, _ payload: JSONValue) {
+        if channel == "runs:chatSectionsChanged" {
+            guard supportsCodeSidebar, payload["accountId"].string == accountID else { return }
+            invalidateCodeChatPages()
+            scheduleListRefresh()
+            return
+        }
         if channel == "backend:homeCardsChanged" || channel == "backend:claudeHomeCardsChanged" {
             let provider: HomeCardProvider = channel == "backend:claudeHomeCardsChanged" ? .claude : .codex
             if let revision = payload["settingsRevision"].string { homeCardSettingsRevisions[provider] = revision }
@@ -2607,7 +2839,7 @@ public final class BackendSession {
         let actualWorkspaceID: String?
         var payload: [String: JSONValue] = ["accountId": .string(accountID)]
         if let mate {
-            guard supportsMates, mate.ready, runID == nil, !message.isEmpty else {
+            guard supportsMates, mate.ready, !Provider.isRetired(mate.providerId), runID == nil, !message.isEmpty else {
                 throw MainsError.server("Finish setting up this Mate and enter a message before sending.")
             }
             providerID = mate.providerId; channel = "assistants:send"; actualWorkspaceID = nil
@@ -2623,7 +2855,7 @@ public final class BackendSession {
             guard pendingMessage?.runID != runID || pendingMessage?.status != .accepted else {
                 throw MainsError.server("Your previous message is still syncing.")
             }
-            guard let run = conversations.first(where: { $0.id == runID }), run.isReplica != true else { throw MainsError.server("This conversation is read-only.") }
+            guard let run = conversations.first(where: { $0.id == runID }), !run.isReadOnly else { throw MainsError.server("This conversation is read-only.") }
             if let message = run.archivedReplyError { throw MainsError.server(message) }
             if steering {
                 guard run.supportsSteering else { throw MainsError.server("This provider does not support steering.") }
@@ -2634,6 +2866,7 @@ public final class BackendSession {
             }
             providerID = run.providerId; channel = steering ? "runs:steer" : "runs:continue"; actualWorkspaceID = run.workspaceId
             payload["runId"] = .string(runID); payload["message"] = .string(message)
+            if supportsRunTargets { payload["expectedTarget"] = run.target.payload }
             if !steering, let saved = settings ?? self.settings(forRunID: runID) { payload["conversationSettings"] = try .encode(saved) }
             if let queuedInputID { payload["clientUserMessageId"] = .string(queuedInputID) }
         } else {
@@ -2690,10 +2923,18 @@ public final class BackendSession {
         guard hasConsent(providerID: providerID) else {
             throw MainsError.server(isDemo ? "Continue the on-device demo disclosure before sending." : "Allow data sharing with \(Provider.recipient(providerID)) before sending.")
         }
-        let attempt = PendingMessage(runID: runID, text: message, date: Date(), status: .sending,
+        var attempt = PendingMessage(runID: runID, text: message, date: Date(), status: .sending,
                                      commandID: commandID, channel: channel, payload: .object(payload),
                                      backendID: pairing.descriptor.backendId, owner: pairingOwner,
                                      previousArtifactID: transcript.page?.artifacts.map(\.id).max() ?? 0, attachments: attachments, contextSkills: attached, queueInputID: queuedInputID)
+        let run = runID.flatMap { id in conversations.first { $0.id == id } }
+        if mate == nil, run?.assistantId == nil, !steering || queuedInputID != nil {
+            let sent = settings ?? runID.flatMap { self.settings(forRunID: $0) }
+                ?? spaceForNewConversation(spaceID, mode: mode).map { self.settings(for: $0) }
+            if let sent, !sent.model.isEmpty {
+                attempt.sentModel = SentModel(providerID: providerID, spaceID: run?.spaceId ?? spaceID, settings: sent)
+            }
+        }
         pendingMessage = attempt
         onPending?(attempt)
         return try await deliver(attempt)
@@ -2705,6 +2946,7 @@ public final class BackendSession {
     }
 
     public func canForkConversation(_ id: String) -> Bool {
+        guard supportsIdleFork else { return false }
         #if MAINS_GPT_LIVE || SWIFT_PACKAGE
         guard pendingVoiceConversation == nil, !(voice.ownsCall && voice.runID == id) else { return false }
         #endif
@@ -2713,45 +2955,125 @@ public final class BackendSession {
         !decisionDeliveries.contains { $0.value.attempt?.runID == id && [.sending, .uncertain].contains($0.value.phase) }
     }
 
-    public func forkConversation(_ id: String) async throws -> String {
+    public func forkConversation(_ id: String, from anchor: TranscriptForkAnchor = .latest) async throws -> String {
         guard canForkConversation(id), pairing != nil, let accountID,
               let run = conversations.first(where: { $0.id == id }) else {
             throw MainsError.server("Fork a finished, local conversation while connected. Resolve any pending delivery first.")
         }
         guard hasConsent(providerID: run.providerId) else { throw MainsError.server("Allow data sharing with \(Provider.recipient(run.providerId)) before forking.") }
+        var payload: [String: JSONValue] = ["sourceRunId": .string(id), "accountId": .string(accountID)]
+        if supportsRunTargets { payload["expectedTarget"] = run.target.payload }
+        switch anchor {
+        case .latest: break
+        case .through(let turnID):
+            guard run.providerId == "codex", !turnID.isEmpty else { throw MainsError.server("Select a completed Codex reply.") }
+            payload["lastTurnId"] = .string(turnID)
+        case .claudeMessage(let artifactID):
+            guard supportsClaudeMessageFork, run.providerId == "claude_code", artifactID > 0 else {
+                throw MainsError.server("Select a saved Claude reply on a computer that supports message forks.")
+            }
+            payload["lastMessageArtifactId"] = .number(Double(artifactID))
+        }
         let attempt = PendingFork(sourceRunID: id, status: .sending, commandID: UUID().uuidString,
-                                  payload: .object(["sourceRunId": .string(id), "accountId": .string(accountID),
-                                                    "message": .string("Continue from where this session left off.")]), owner: pairingOwner)
+                                  payload: .object(payload), owner: pairingOwner)
         return try await deliverFork(attempt)
     }
 
-    public func canManageConversation(_ id: String, action: ConversationAction) -> Bool {
+    public func supportsHandoff(_ run: Conversation) -> Bool {
+        connectedDescriptor?.capabilities.contains("mobileHandoffInPlace") == true &&
+        !run.isReadOnly && !run.isArchived && run.assistantId == nil && run.handoffUnavailable != true &&
+        (run.mode != "developer" || run.workspaceId != nil) && Experience.modes(for: run.providerId).contains(run.mode)
+    }
+
+    public func handoffBlocker(_ run: Conversation) -> String? {
+        if !isConnected { return "Reconnect to change providers." }
+        if run.isActive || stoppingRunID == run.id { return "Wait for the reply to finish before switching." }
+        if runQueues.existing(run.id)?.messages.isEmpty == false ||
+            remoteQueues.contains(where: { $0.runId == run.id && $0.isCurrent && !$0.messages.isEmpty }) {
+            return "Finish or remove queued messages before switching."
+        }
+        if pendingApprovals.contains(where: { $0.runId == run.id && $0.expiresAt > Date() }) ||
+            !canBeginConversationAction(run) {
+            return "Finish the pending action before switching."
+        }
+        return nil
+    }
+
+    public func handoffTargets(_ id: String) async throws -> [ConversationHandoff] {
+        guard let transport, isConnected, viewingRunID == id,
+              let run = conversations.first(where: { $0.id == id }), supportsHandoff(run) else {
+            throw MainsError.server("Provider switching is unavailable for this chat.")
+        }
+        if let reason = handoffBlocker(run) { throw MainsError.server(reason) }
+        let owner = pairingOwner, current = generation, revision = conversationActionRevision
+        let response = try await transport.invoke("runs:mobileHandoffTargets", args: [.string(id)])
+        try Task.checkCancellation()
+        guard owner == pairingOwner, current == generation, revision == conversationActionRevision,
+              self.transport === transport, viewingRunID == id, conversations.first(where: { $0.id == id })?.target == run.target else {
+            throw MainsError.changedBackend
+        }
+        let value = try response.decode(MobileHandoffTargets.self)
+        guard value.runId == id, value.sourceProviderId == run.providerId, value.sourceSpaceId == run.spaceId else {
+            throw MainsError.server("The chat changed. Reopen the provider picker.")
+        }
+        var seen = Set<String>()
+        return value.targets.compactMap { target in
+            guard target.providerId != run.providerId, MobileProvider.selectable.contains(where: { $0.id == target.providerId }),
+                  Experience.modes(for: target.providerId).contains(run.mode),
+                  spaceRecords.contains(where: { $0.id == target.spaceId && $0.providerId == target.providerId }),
+                  seen.insert(target.providerId).inserted else { return nil }
+            return ConversationHandoff(runID: id, source: run.target, providerId: target.providerId, spaceId: target.spaceId, owner: owner)
+        }
+    }
+
+    private func canBeginConversationAction(_ run: Conversation) -> Bool {
+        let id = run.id
         #if MAINS_GPT_LIVE || SWIFT_PACKAGE
         guard pendingVoiceConversation == nil, !(voice.ownsCall && voice.runID == id) else { return false }
         #endif
         guard isConnected, pendingConversationAction == nil, pendingPlanDecision?.runID != id, pendingFork == nil, pendingMessage == nil, !sending,
               stoppingRunID == nil, settingsChanges[id] == nil,
-              let run = conversations.first(where: { $0.id == id }), run.accountId == accountID,
-              run.isReplica != true, !run.isArchived,
+              run.accountId == accountID, !run.isReadOnly, !run.isArchived,
               !decisionDeliveries.contains(where: { $0.value.attempt?.runID == id && [.sending, .uncertain].contains($0.value.phase) }) else { return false }
         let queue = runQueues.existing(id)
-        guard queue?.busy != true, queue?.hasUnknown != true, queue?.editingID == nil else { return false }
+        return queue?.busy != true && queue?.hasUnknown != true && queue?.editingID == nil
+    }
+
+    private func chatForAction(_ id: String) -> Conversation? {
+        if let recent = conversations.first(where: { $0.id == id }) { return recent }
+        return codeChatPages.values.lazy.flatMap(\.chats).first { $0.id == id }
+    }
+
+    public func canManageConversation(_ id: String, action: ConversationAction) -> Bool {
+        guard let run = chatForAction(id), canBeginConversationAction(run) else { return false }
         switch action {
+        case .handoff(let target):
+            return supportsHandoff(run) && target.owner == pairingOwner && target.runID == id && viewingRunID == id &&
+                target.source == run.target && target.providerId != run.providerId &&
+                Experience.modes(for: target.providerId).contains(run.mode) &&
+                spaceRecords.contains { $0.id == target.spaceId && $0.providerId == target.providerId } &&
+                handoffBlocker(run) == nil
         case .archive, .delete: return !run.isActive
         case .moveToProject: return ["work", "chat"].contains(run.mode)
         case .rename: return supportsChatOrganization
-        case .setPinned: return supportsChatOrganization && run.isPinnableChat
+        case .setPinned: return supportsChatOrganization && run.isPinnableChat && (run.mode != "developer" || supportsCodePins)
         }
     }
 
     public func manageConversation(_ id: String, action: ConversationAction) async throws {
         guard canManageConversation(id, action: action), let accountID,
-              let run = conversations.first(where: { $0.id == id }) else {
+              let run = chatForAction(id) else {
             throw MainsError.server("This chat cannot be changed right now. Stop active replies and resolve pending changes first.")
         }
         let args: [JSONValue]
         let requested: ConversationAction
         switch action {
+        case .handoff(let target):
+            guard hasConsent(providerID: target.providerId) else {
+                throw MainsError.server("Allow data sharing with \(Provider.recipient(target.providerId)) before switching.")
+            }
+            requested = action
+            args = [target.payload]
         case .rename(let title):
             let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty && name.utf16.count <= 240 else {
@@ -2792,8 +3114,18 @@ public final class BackendSession {
             let result = try await command(attempt.action.channel, args: attempt.args, commandID: attempt.commandID, owner: attempt.owner)
             guard attempt.owner == pairingOwner else { throw MainsError.changedBackend }
             try attempt.validate(result)
-            pendingConversationAction = nil
             conversationActionRevision += 1
+            invalidateCodeChatPages()
+            if case .handoff = attempt.action {
+                // An old receipt can predate a second switch. Keep admission closed
+                // until the live descriptor has been read and the draft is rebound.
+                guard let latest = try? await readQueuedRun(attempt.runID), latest.accountId == attempt.accountID,
+                      attempt.owner == pairingOwner else { throw MainsError.invalidReply }
+                drafts[attempt.runID]?.synchronizeContext(contextScope(providerID: latest.providerId, workspaceID: latest.workspaceId))
+                if viewingRunID == attempt.runID { scheduleHistoryRefresh() }
+                saveCache()
+            }
+            pendingConversationAction = nil
             if attempt.action.retiresConversation {
                 leaveConversation(attempt.runID)
                 conversations.removeAll { $0.id == attempt.runID }
@@ -2818,7 +3150,7 @@ public final class BackendSession {
             let current = generation
             Task { [weak self] in
                 guard let self, self.pairingOwner == attempt.owner, self.generation == current else { return }
-                if !attempt.action.retiresConversation { _ = try? await self.readQueuedRun(attempt.runID) }
+                if attempt.action.refreshesMetadataInBackground { _ = try? await self.readQueuedRun(attempt.runID) }
                 guard self.pairingOwner == attempt.owner, self.generation == current else { return }
                 await self.refresh()
             }
@@ -2938,6 +3270,13 @@ public final class BackendSession {
         }
     }
 
+    private func rememberAcceptedModel(_ attempt: PendingMessage) {
+        guard let model = attempt.sentModel else { return }
+        recentSentModels.removeAll { $0.providerID == model.providerID }
+        recentSentModels.insert(model, at: 0)
+        saveCache()
+    }
+
     private func deliver(_ attempt: PendingMessage) async throws -> String {
         sending = true
         defer { if attempt.owner == pairingOwner { sending = false } }
@@ -2946,6 +3285,7 @@ public final class BackendSession {
             guard attempt.owner == pairingOwner, let runID = result["runId"].string else { throw MainsError.changedBackend }
             guard attempt.runID == nil || attempt.runID == runID,
                   !attempt.isSteering || result["turnId"].string?.isEmpty == false else { throw MainsError.invalidReply }
+            rememberAcceptedModel(attempt)
             var accepted = attempt; accepted.runID = runID; accepted.status = .accepted
             // Steers have no optimistic row to hand off. The confirmed receipt
             // releases admission even while the reader stays on an older page.
@@ -3001,7 +3341,7 @@ public final class BackendSession {
     public func stop(_ runID: String) async throws {
         guard stoppingRunID == nil, isConnected,
               let run = (workInboxIsCurrent ? workInbox.runs.first(where: { $0.id == runID }) : nil) ?? conversations.first(where: { $0.id == runID }),
-              run.isReplica != true, run.isActive else { return }
+              !run.isReadOnly, run.isActive else { return }
         let owner = pairingOwner
         stoppingRunID = runID
         if let queue = runQueues.existing(runID), !queue.messages.isEmpty { queue.pause("Run stopped. Queued messages are paused.") }
@@ -3016,6 +3356,7 @@ public final class BackendSession {
         guard let pending = pendingMessage, pending.runID == runID,
               !pending.isSteering, !pending.isQueueOwned,
               page.artifacts.contains(where: pending.matches) else { return }
+        if pending.status == .uncertain { rememberAcceptedModel(pending) }
         pendingMessage = nil
         runQueues.kick()
     }
@@ -3080,9 +3421,11 @@ public final class BackendSession {
         guard !isDemo, let pairing else { return }
         storage.saveSnapshot(CachedSnapshot(backendID: pairing.descriptor.backendId, conversations: conversations,
                                            spaces: spaceRecords, workspaces: workspaces,
-                                           collections: collections, projects: projects, gitStates: gitStates,
+                                           collections: collections, projects: projects,
+                                           codeSections: codeSections, codeSidebarPreferences: codeSidebarPreferences,
+                                           gitStates: gitStates,
                                            selectedSpaceID: selectedSpaceID, homeTargets: homeTargets, composerSettings: composerSettings,
-                                           lastSyncedAt: lastSyncedAt), deviceID: pairing.deviceId, history: history)
+                                           recentSentModels: recentSentModels, lastSyncedAt: lastSyncedAt), deviceID: pairing.deviceId, history: history)
     }
 
     public func setHomeCardPreferences(_ preferences: HomeCardPreferences) {
@@ -3107,13 +3450,15 @@ public final class BackendSession {
     }
 
     public func readProviderSettings(_ provider: MobileProvider) async throws -> MobileProviderSettings {
+        guard !Provider.isRetired(provider.id) else { throw MainsError.server("This provider is no longer available.") }
         guard supportsMobileProviderSettings, isConnected, let candidate = transport else { throw MainsError.disconnected }
         let owner = pairingOwner, current = generation
         let value = try await candidate.invoke("providers:getMobileSettings", args: [.string(provider.rawValue)], timeout: 30)
         let settings = try await value.decodeOffMain(MobileProviderSettings.self)
         try Task.checkCancellation()
         guard pairingOwner == owner, generation == current, isConnected, transport === candidate else { throw MainsError.disconnected }
-        guard settings.id == provider, (settings.usage?.windows.count ?? 0) <= 32 else { throw MainsError.invalidReply }
+        guard settings.id == provider, (settings.usage?.windows.count ?? 0) <= 32,
+              (settings.usage?.spending?.count ?? 0) <= 16 else { throw MainsError.invalidReply }
         return settings
     }
 
@@ -3453,7 +3798,7 @@ extension BackendSession {
 
     public func canStopInboxRun(_ id: String) -> Bool {
         isConnected && workInboxIsCurrent && stoppingRunID == nil && workInbox.activeIDs.contains(id) &&
-            workInbox.runs.contains { $0.id == id && $0.isActive && $0.isReplica != true }
+            workInbox.runs.contains { $0.id == id && $0.isActive && !$0.isReadOnly }
     }
 
     private func startWorkInboxWatch() {
@@ -3494,7 +3839,7 @@ extension BackendSession {
     public var pendingQuestions: PendingAsyncQuestions? {
         _ = decisionRevision
         guard let runID = viewingRunID, let page = transcript.page, !page.hasNewer, !waitingForDecision,
-              conversations.first(where: { $0.id == runID })?.isReplica != true else { return nil }
+              conversations.first(where: { $0.id == runID })?.isReadOnly != true else { return nil }
         var questions = PendingAsyncQuestions.latest(in: page.artifacts)
         // A confirmed answer or dismissal wins over an older in-flight history response.
         if let questions, decisionDeliveries[questions.id]?.phase == .done { return nil }
@@ -3615,7 +3960,7 @@ extension BackendSession {
 
     public func offersPlanDecision(_ plan: PlanProposal, runID: String) -> Bool {
         guard supportsPlanDecisions, currentPlan(runID: runID)?.id == plan.id, planStatus(plan, runID: runID) == .pending,
-              let run = conversations.first(where: { $0.id == runID }), run.accountId == accountID, run.isReplica != true, !run.isArchived else { return false }
+              let run = conversations.first(where: { $0.id == runID }), run.accountId == accountID, !run.isReadOnly, !run.isArchived else { return false }
         if run.providerId == "claude_code", plan.isExitPlan { return run.isActive && livePlanApproval(runID: runID) != nil }
         return !run.isActive
     }
@@ -3694,7 +4039,7 @@ extension BackendSession {
     }
 
     private func validateDecisionRun(_ runID: String) throws {
-        guard viewingRunID == runID, let run = conversations.first(where: { $0.id == runID }), run.isReplica != true else { throw MainsError.changedBackend }
+        guard viewingRunID == runID, let run = conversations.first(where: { $0.id == runID }), !run.isReadOnly else { throw MainsError.changedBackend }
         guard isConnected else { throw MainsError.disconnected }
     }
 
@@ -3706,7 +4051,7 @@ extension BackendSession {
         do {
             let result = try await command(attempt.channel, args: [attempt.payload], commandID: attempt.commandID, owner: attempt.owner) {
                 guard self.viewingRunID == attempt.runID,
-                      self.conversations.first(where: { $0.id == attempt.runID })?.isReplica != true else { throw MainsError.changedBackend }
+                      self.conversations.first(where: { $0.id == attempt.runID })?.isReadOnly != true else { throw MainsError.changedBackend }
             }
             guard attempt.owner == pairingOwner else { throw MainsError.changedBackend }
             if attempt.channel == "runs:answerAsyncQuestions", result["accepted"] != .bool(true) {

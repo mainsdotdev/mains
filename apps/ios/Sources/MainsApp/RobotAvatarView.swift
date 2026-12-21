@@ -55,18 +55,68 @@ struct MateRobotThumbnail: View {
     }
 }
 
+extension MateAvatarMotion {
+    var accessibilityDescription: String {
+        switch self {
+        case .idle, .greeting: ""
+        case .creating: String(localized: "Creating Mate")
+        case .queued: String(localized: "Queued")
+        case .thinking: String(localized: "Thinking")
+        case .replying: String(localized: "Replying")
+        case .waiting: String(localized: "Waiting for your input")
+        case .done: String(localized: "Reply complete")
+        case .failed: String(localized: "Reply failed")
+        }
+    }
+}
+
+struct MateAvatarBadge: View {
+    #if DEBUG && targetEnvironment(simulator)
+    @ObserveHotReload private var hotReload
+    #endif
+
+    let motion: MateAvatarMotion
+    var compact = false
+
+    var body: some View {
+        Group {
+            switch motion {
+            case .idle, .creating, .greeting:
+                EmptyView()
+            case .queued:
+                Circle().strokeBorder(.secondary, lineWidth: 1.5)
+                    .background(.background, in: .circle)
+                    .frame(width: compact ? 8 : 10, height: compact ? 8 : 10)
+            case .thinking:
+                Circle().fill(.blue)
+                    .frame(width: compact ? 6 : 9, height: compact ? 6 : 9)
+                    .overlay { Circle().stroke(.background, lineWidth: 1) }
+            case .replying:
+                Image(systemName: "ellipsis")
+                    .font(.system(size: compact ? 9 : 11, weight: .bold)).foregroundStyle(.white)
+                    .frame(width: compact ? 17 : 20, height: compact ? 10 : 12)
+                    .background(.blue, in: Capsule())
+                    .overlay { Capsule().stroke(.background, lineWidth: 1) }
+            case .waiting, .failed, .done:
+                let symbol = motion == .waiting ? "questionmark" : motion == .done ? "checkmark" : "exclamationmark"
+                let color: Color = motion == .waiting ? .blue : motion == .done ? .green : .red
+                let bubble = UnevenRoundedRectangle(topLeadingRadius: 10, bottomLeadingRadius: motion == .waiting ? 2 : 10,
+                                                    bottomTrailingRadius: 10, topTrailingRadius: 10)
+                Image(systemName: symbol)
+                    .font(.system(size: compact ? 9 : 11, weight: .heavy)).foregroundStyle(.white)
+                    .frame(width: compact ? 15 : 19, height: compact ? 15 : 19)
+                    .background(color, in: bubble)
+                    .overlay { bubble.stroke(.background, lineWidth: 1) }
+            }
+        }
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+}
+
 struct MateAvatarSelection: Equatable {
-    enum Reaction: String, CaseIterable {
-        case blink, doubleBlink, spin, sway, shiver, glance, nod
-    }
-
     private(set) var turn = 1
-    private(set) var reaction = Reaction.allCases.randomElement() ?? .blink
-
-    mutating func advance() {
-        turn += 1
-        reaction = Reaction.allCases.filter { $0 != reaction }.randomElement() ?? .blink
-    }
+    mutating func advance() { turn += 1 }
 }
 
 struct MateRobotPicker: View {
@@ -91,7 +141,6 @@ struct MateRobotPicker: View {
             if let style, !style.presets.isEmpty {
                 MateAvatarCarousel(presets: style.presets, avatar: $avatar, selection: $selection,
                                    stageHeight: stageHeight, previewActive: previewActive, isSelecting: isSelecting)
-                    .id(style.id)
             }
 
             if isSelecting {
@@ -159,25 +208,18 @@ private struct MateAvatarCarousel: View {
     let stageHeight: CGFloat
     let previewActive: Bool
     let isSelecting: Bool
-    @State private var index: Int
+    // Keep the visible WKWebViews alive across style changes. The slot tracks
+    // swipe distance independently of a style's selected preset and length.
+    @State private var index = 0
     @State private var dragOffset: CGFloat = 0
     @State private var visible = false
-    @State private var renderedSlots: Set<Int> = []
+    @State private var renderedSlots: [Int: String] = [:]
     @State private var canRenderNeighbors = false
     @State private var turn: (slot: Int, step: Int)?
     @State private var rotation: (slot: Int, drag: RobotPreviewDrag)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(presets: [MateRobotCatalogue.Preset], avatar: Binding<MateAvatar>, selection: Binding<MateAvatarSelection>,
-         stageHeight: CGFloat, previewActive: Bool, isSelecting: Bool) {
-        self.presets = presets
-        self.stageHeight = stageHeight
-        self.previewActive = previewActive
-        self.isSelecting = isSelecting
-        _avatar = avatar
-        _selection = selection
-        _index = State(initialValue: presets.firstIndex { $0.id == avatar.wrappedValue.shape } ?? 0)
-    }
+    private var selectionRendered: Bool { renderedSlots[index] == preset(at: index).id }
 
     private var snap: Animation? {
         reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.88)
@@ -198,16 +240,17 @@ private struct MateAvatarCarousel: View {
                     let exitDistance = (slot < index ? -1 : 1) * (width + size) / 2
                     let nearViewport = abs(x) < (width + size) / 2 + spacing * 0.3
                     let renders = previewActive && visible && nearViewport && (slot == index || canRenderNeighbors)
-                    MateRobotPreview(preset: preset(at: slot), acceptsDrag: false,
+                    let item = preset(at: slot)
+                    MateRobotPreview(preset: item, acceptsDrag: false,
                                      renders: renders, animates: slot == index && dragOffset == 0,
                                      turn: turn?.slot == slot ? turn?.step ?? 0 : 0,
                                      selection: slot == index ? selection : nil,
                                      externalDrag: rotation?.slot == slot ? rotation?.drag : nil) { rendered in
                         if rendered {
-                            renderedSlots.insert(slot)
+                            renderedSlots[slot] = item.id
                             if slot == index { canRenderNeighbors = true }
                         } else {
-                            renderedSlots.remove(slot)
+                            renderedSlots[slot] = nil
                         }
                     }
                         .frame(width: size, height: size)
@@ -220,7 +263,7 @@ private struct MateAvatarCarousel: View {
             .overlay {
                 if isSelecting {
                     PickerCarouselGestures(
-                        rotationSize: renderedSlots.contains(index) ? size : 0,
+                        rotationSize: selectionRendered ? size : 0,
                         onDrag: { dragOffset = min(spacing, max(-spacing, $0)) },
                         onEnd: { distance in
                             let step = abs(distance) >= spacing / 3 ? (distance < 0 ? 1 : -1) : 0
@@ -243,7 +286,7 @@ private struct MateAvatarCarousel: View {
         .accessibilityLabel("Avatar")
         .accessibilityValue(preset(at: index).label)
         .accessibilityHint(isSelecting ? "Choose an avatar for this Mate. Hold and drag to rotate it." : "")
-        .accessibilityIdentifier(renderedSlots.contains(index) ? "mate-avatar-carousel-3d" : "mate-avatar-carousel")
+        .accessibilityIdentifier(selectionRendered ? "mate-avatar-carousel-3d" : "mate-avatar-carousel")
         .accessibilityAdjustableAction { direction in
             guard isSelecting else { return }
             switch direction {
@@ -259,11 +302,14 @@ private struct MateAvatarCarousel: View {
     }
 
     private func preset(at slot: Int) -> MateRobotCatalogue.Preset {
-        presets[(slot % presets.count + presets.count) % presets.count]
+        let selected = presets.firstIndex { $0.id == avatar.shape } ?? 0
+        let position = selected + slot - index
+        return presets[(position % presets.count + presets.count) % presets.count]
     }
 
     private func select(_ slot: Int) {
         guard isSelecting else { return }
+        let next = preset(at: slot).avatar
         if slot != index {
             selection.advance()
             rotation = nil
@@ -272,11 +318,11 @@ private struct MateAvatarCarousel: View {
             index = slot
             dragOffset = 0
         }
-        avatar = preset(at: slot).avatar
+        avatar = next
     }
 
     private func rotateSelection() {
-        guard isSelecting, renderedSlots.contains(index) else { return }
+        guard isSelecting, selectionRendered else { return }
         turn = (index, turn?.slot == index ? (turn?.step ?? 0) + 1 : 1)
     }
 }
@@ -400,13 +446,11 @@ struct MateRobotPreview: View {
     #if DEBUG && targetEnvironment(simulator)
     @ObserveHotReload private var hotReload
     #endif
-    enum Motion: String { case idle, greeting, creating, thinking }
-
     let preset: MateRobotCatalogue.Preset
     var acceptsDrag = true
     var renders = true
     var animates = true
-    var motion: Motion = .idle
+    var motion: MateAvatarMotion = .idle
     var turn = 0
     var selection: MateAvatarSelection?
     var externalDrag: RobotPreviewDrag?
@@ -439,6 +483,7 @@ struct MateRobotPreview: View {
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier(showingPreview ? "mate-robot-preview" : "mate-robot-thumbnail")
         .accessibilityLabel("\(preset.label) robot")
+        .accessibilityValue(motion.accessibilityDescription)
         .accessibilityHint(showingPreview ? "Drag to rotate" : "")
         .accessibilityAdjustableAction { direction in
             switch direction {
@@ -456,7 +501,7 @@ private struct RobotWebPreview: UIViewRepresentable {
     let active: Bool
     let reducedMotion: Bool
     let ambientMotion: Bool
-    let motion: MateRobotPreview.Motion
+    let motion: MateAvatarMotion
     let acceptsDrag: Bool
     let showingPreview: Bool
     let rotationStep: Int
@@ -533,7 +578,7 @@ private struct RobotWebPreview: UIViewRepresentable {
             let active: Bool
             let reducedMotion: Bool
             let ambientMotion: Bool
-            let motion: MateRobotPreview.Motion
+            let motion: MateAvatarMotion
             let step: Int
             let selection: MateAvatarSelection?
         }
@@ -586,14 +631,13 @@ private struct RobotWebPreview: UIViewRepresentable {
                                   ambientMotion: parent.ambientMotion, motion: parent.motion,
                                   step: parent.rotationStep, selection: parent.selection)
             guard request != lastRequest else { return }
-            let delta = lastRequest.map { request.step - $0.step } ?? 0
+            let delta = lastRequest.map { $0.shape == request.shape ? request.step - $0.step : 0 } ?? 0
             lastRequest = request
             webView.callAsyncJavaScript(
-                "const status = window.showRobot(shape, active, reduced, ambient, turn, reaction, motion); if (status !== 'unavailable' && step) window.rotateRobot(step); return status;",
+                "const status = window.showRobot(shape, active, reduced, ambient, turn, motion); if (status !== 'unavailable' && step) window.rotateRobot(step); return status;",
                 arguments: ["shape": request.shape, "active": request.active, "reduced": request.reducedMotion,
                             "ambient": request.ambientMotion, "motion": request.motion.rawValue,
-                            "step": delta, "turn": request.selection?.turn ?? 0,
-                            "reaction": request.selection?.reaction.rawValue ?? ""],
+                            "step": delta, "turn": request.selection?.turn ?? 0],
                 in: nil, in: .page
             ) { [weak self, weak webView] result in
                 guard let self, let webView, !self.retired, self.lastRequest == request else { return }

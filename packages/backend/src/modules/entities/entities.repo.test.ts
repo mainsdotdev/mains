@@ -3,10 +3,8 @@ import { createTestDb } from "../../../test/setup-db";
 import {
   createAccount,
   createConnection,
-  createConnectionResource,
   createEntity,
   createIssue,
-  createTask,
 } from "../../../test/factories";
 import type { DatabaseInstance } from "../../db/types";
 import type Database from "better-sqlite3";
@@ -50,20 +48,20 @@ describe("entitiesRepo", () => {
     });
 
     it("filters by kind", async () => {
-      createEntity(db, { id: "e1", kind: "task" });
+      createEntity(db, { id: "e1", kind: "document" });
       createEntity(db, { id: "e2", kind: "issue" });
 
-      const result = await entitiesRepo.findAll({ kind: "task" });
+      const result = await entitiesRepo.findAll({ kind: "document" });
       expect(result).toHaveLength(1);
-      expect(result[0].kind).toBe("task");
+      expect(result[0].kind).toBe("document");
     });
 
     it("filters by kinds array", async () => {
-      createEntity(db, { id: "e1", kind: "task" });
+      createEntity(db, { id: "e1", kind: "document" });
       createEntity(db, { id: "e2", kind: "issue" });
       createEntity(db, { id: "e3", kind: "note" });
 
-      const result = await entitiesRepo.findAll({ kinds: ["task", "issue"] });
+      const result = await entitiesRepo.findAll({ kinds: ["document", "issue"] });
       expect(result).toHaveLength(2);
     });
 
@@ -115,7 +113,7 @@ describe("entitiesRepo", () => {
     it("creates a new entity", async () => {
       const result = await entitiesRepo.insert("e1", {
         accountId: "default",
-        kind: "task",
+        kind: "document",
         title: "New Entity",
         body: "Body text",
         summary: "Summary",
@@ -128,7 +126,7 @@ describe("entitiesRepo", () => {
     it("creates entity with metadata", async () => {
       await entitiesRepo.insert("e1", {
         accountId: "default",
-        kind: "task",
+        kind: "document",
         metadata: { source: "github", priority: "high" },
       });
       const found = await entitiesRepo.findById("e1");
@@ -210,12 +208,12 @@ describe("entitiesRepo", () => {
     });
 
     it("filters search by kind", async () => {
-      createEntity(db, { id: "e1", kind: "task", title: "Fix bug" });
+      createEntity(db, { id: "e1", kind: "document", title: "Fix bug" });
       createEntity(db, { id: "e2", kind: "issue", title: "Fix issue bug" });
 
-      const result = await entitiesRepo.search("Fix", { kind: "task" });
+      const result = await entitiesRepo.search("Fix", { kind: "document" });
       expect(result).toHaveLength(1);
-      expect(result[0].kind).toBe("task");
+      expect(result[0].kind).toBe("document");
     });
 
     it("respects search limit", async () => {
@@ -224,115 +222,6 @@ describe("entitiesRepo", () => {
       }
       const result = await entitiesRepo.search("Search", { limit: 2 });
       expect(result).toHaveLength(2);
-    });
-  });
-
-  // ─────────────────────────────────────────────────────────────
-  // Task Operations
-  // ─────────────────────────────────────────────────────────────
-  describe("findAllTasks", () => {
-    it("returns empty array when no tasks", async () => {
-      const result = await entitiesRepo.findAllTasks();
-      expect(result).toEqual([]);
-    });
-
-    it("returns tasks with joined entity data", async () => {
-      createTask(db, {
-        entity: { id: "t1", title: "My Task" },
-        task: { status: "todo" },
-      });
-
-      const result = await entitiesRepo.findAllTasks();
-      expect(result).toHaveLength(1);
-      expect(result[0].entity.title).toBe("My Task");
-      expect(result[0].task.status).toBe("todo");
-    });
-
-    it("filters by status", async () => {
-      createTask(db, { entity: { id: "t1" }, task: { status: "todo" } });
-      createTask(db, { entity: { id: "t2" }, task: { status: "done" } });
-
-      const result = await entitiesRepo.findAllTasks({ status: "done" });
-      expect(result).toHaveLength(1);
-      expect(result[0].task.status).toBe("done");
-    });
-
-    it("excludes deleted entities", async () => {
-      createTask(db, { entity: { id: "t1", isDeleted: true } });
-      createTask(db, { entity: { id: "t2" } });
-
-      const result = await entitiesRepo.findAllTasks();
-      expect(result).toHaveLength(1);
-    });
-  });
-
-  describe("findTaskById", () => {
-    it("returns task with entity data", async () => {
-      createTask(db, { entity: { id: "t1", title: "Task 1" } });
-
-      const result = await entitiesRepo.findTaskById("t1");
-      expect(result).not.toBeNull();
-      expect(result!.entity.title).toBe("Task 1");
-    });
-
-    it("returns null for non-existent task", async () => {
-      const result = await entitiesRepo.findTaskById("non-existent");
-      expect(result).toBeNull();
-    });
-  });
-
-  describe("insertTask", () => {
-    it("creates entity and task together", async () => {
-      const result = await entitiesRepo.insertTask("t1", {
-        entity: {
-          accountId: "default",
-          kind: "task",
-          title: "New Task",
-          body: "Task body",
-        },
-        status: "doing",
-        priority: 3,
-        labels: ["bug", "critical"],
-      });
-
-      expect(result).not.toBeNull();
-      expect(result!.entity.title).toBe("New Task");
-      expect(result!.task.status).toBe("doing");
-      expect(result!.task.priority).toBe(3);
-    });
-
-    it("defaults status to todo and priority to 0", async () => {
-      const result = await entitiesRepo.insertTask("t1", {
-        entity: { accountId: "default", kind: "task", title: "Task" },
-      });
-
-      expect(result!.task.status).toBe("todo");
-      expect(result!.task.priority).toBe(0);
-    });
-  });
-
-  describe("updateTask", () => {
-    it("updates task fields", async () => {
-      createTask(db, { entity: { id: "t1" }, task: { status: "todo", priority: 0 } });
-
-      const result = await entitiesRepo.updateTask("t1", {
-        status: "done",
-        priority: 5,
-      });
-
-      expect(result!.task.status).toBe("done");
-      expect(result!.task.priority).toBe(5);
-    });
-
-    it("updates labels", async () => {
-      createTask(db, { entity: { id: "t1" } });
-
-      const result = await entitiesRepo.updateTask("t1", {
-        labels: ["urgent", "frontend"],
-      });
-
-      const labels = result!.task.labels ? JSON.parse(result!.task.labels) : [];
-      expect(labels).toEqual(["urgent", "frontend"]);
     });
   });
 
@@ -415,68 +304,6 @@ describe("entitiesRepo", () => {
         ["canceled", "closed"],
       ]);
       expect(statuses[2].name).toBe("In progress");
-    });
-  });
-
-  describe("findIssuesByResourceIds", () => {
-    it("returns empty array when no resourceIds given", async () => {
-      const result = await entitiesRepo.findIssuesByResourceIds([]);
-      expect(result).toEqual([]);
-    });
-
-    it("returns issues for entities linked to any of the resourceIds", async () => {
-      const conn = createConnection(db, { id: "conn-1" });
-      createConnectionResource(db, { id: "res-1", connectionId: conn.id });
-      createConnectionResource(db, { id: "res-2", connectionId: conn.id });
-      createConnectionResource(db, { id: "res-3", connectionId: conn.id });
-
-      createIssue(db, {
-        entity: { id: "i1", resourceId: "res-1", title: "First" },
-        issue: { provider: "github", state: "open", number: 1 },
-      });
-      createIssue(db, {
-        entity: { id: "i2", resourceId: "res-2", title: "Second" },
-        issue: { provider: "github", state: "open", number: 2 },
-      });
-      createIssue(db, {
-        entity: { id: "i3", resourceId: "res-3", title: "Other" },
-        issue: { provider: "github", state: "open", number: 3 },
-      });
-
-      const result = await entitiesRepo.findIssuesByResourceIds(["res-1", "res-2"]);
-      expect(result).toHaveLength(2);
-      const titles = result.map((r) => r.entity.title).sort();
-      expect(titles).toEqual(["First", "Second"]);
-    });
-
-    it("excludes deleted entities", async () => {
-      const conn = createConnection(db, { id: "conn-1" });
-      createConnectionResource(db, { id: "res-1", connectionId: conn.id });
-
-      createIssue(db, {
-        entity: { id: "i1", resourceId: "res-1", isDeleted: true },
-        issue: { provider: "github", state: "open" },
-      });
-
-      const result = await entitiesRepo.findIssuesByResourceIds(["res-1"]);
-      expect(result).toHaveLength(0);
-    });
-
-    it("orders by issue number", async () => {
-      const conn = createConnection(db, { id: "conn-1" });
-      createConnectionResource(db, { id: "res-1", connectionId: conn.id });
-
-      createIssue(db, {
-        entity: { id: "i1", resourceId: "res-1" },
-        issue: { provider: "github", state: "open", number: 30 },
-      });
-      createIssue(db, {
-        entity: { id: "i2", resourceId: "res-1" },
-        issue: { provider: "github", state: "open", number: 10 },
-      });
-
-      const result = await entitiesRepo.findIssuesByResourceIds(["res-1"]);
-      expect(result.map((r) => r.issue.number)).toEqual([10, 30]);
     });
   });
 

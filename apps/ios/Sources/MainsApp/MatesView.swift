@@ -296,6 +296,9 @@ private struct MateDirectoryView: View {
                     VStack(spacing: 5) {
                         MateRobotThumbnail(preset: MateRobotAssets.catalogue?.preset(for: mate.avatar, mateID: mate.id))
                             .frame(width: Self.avatarSize, height: Self.avatarSize)
+                            .overlay(alignment: .bottomTrailing) {
+                                if let status = activity[mate.id] { MateAvatarBadge(motion: status.motion).padding(3) }
+                            }
                         Text(mate.name).font(.subheadline.weight(.medium)).lineLimit(1)
                         if mate.needsSetup {
                             Text("Finish setup").font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -343,6 +346,9 @@ private struct MateDirectoryView: View {
                     HStack(alignment: .top, spacing: Self.avatarSpacing) {
                         MateRobotThumbnail(preset: MateRobotAssets.catalogue?.preset(for: mate.avatar, mateID: mate.id))
                             .frame(width: Self.avatarSize, height: Self.avatarSize)
+                            .overlay(alignment: .bottomTrailing) {
+                                if let status = activity[mate.id] { MateAvatarBadge(motion: status.motion).padding(3) }
+                            }
                         VStack(alignment: .leading, spacing: 4) {
                             Text(mate.name).font(.body.weight(.medium))
                             if mate.needsSetup {
@@ -383,15 +389,16 @@ private struct MateDirectoryView: View {
         }
     }
 
-    private func mateActivityText(_ status: MateActivity) -> String { status == .needsYou ? "Needs you" : "Working" }
+    private func mateActivityText(_ status: MateActivity) -> String {
+        switch status {
+        case .needsYou: "Needs you"
+        case .queued: "Queued"
+        case .working: "Working"
+        }
+    }
 
     private func mateActivityLabel(_ status: MateActivity) -> some View {
-        HStack(spacing: 5) {
-            Circle().fill(status == .needsYou ? Color.orange : .blue)
-                .frame(width: 6, height: 6).accessibilityHidden(true)
-            Text(mateActivityText(status))
-                .font(.caption.weight(.medium))
-        }
+        Text(mateActivityText(status)).font(.caption.weight(.medium))
     }
 
     private func load() async {
@@ -988,6 +995,20 @@ extension View {
     .modifier(GlassSurface(radius: 22))
 }
 
+extension BackendSession {
+    func mateAvatarMotion(for mate: Mate) -> MateAvatarMotion {
+        guard isConnected, mate.isArchived != true else { return .idle }
+        if workInboxIsCurrent, let status = workInbox.mateActivity(now: .now)[mate.id] { return status.motion }
+        switch mate.welcome?.state {
+        case "generating": return .thinking
+        case "starting": return .queued
+        case "failed": return .failed
+        case "ready" where mate.needsSetup: return .waiting
+        default: return .greeting
+        }
+    }
+}
+
 struct MateView: View {
     #if DEBUG && targetEnvironment(simulator)
     @ObserveHotReload private var hotReload
@@ -1025,6 +1046,13 @@ struct MateView: View {
     #if MAINS_GPT_LIVE
     private var preparingVoice: Bool { session.voice.ownsCall && session.voice.runID == nil && session.voiceMate?.id == mateID }
     #endif
+    private func setupMotion(_ mate: Mate) -> MateAvatarMotion {
+        if savingProfile || (submittedSetup != nil && submittedSetup?.step == mate.welcome?.question?.profileSetup?.turns.count) {
+            return .thinking
+        }
+        return session.mateAvatarMotion(for: mate)
+    }
+
     private var showsSetup: Bool {
         guard let mate else { return false }
         return mate.welcome?.question?.profileSetup != nil && (!mate.ready || chats.isEmpty)
@@ -1046,7 +1074,7 @@ struct MateView: View {
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if session.isConnected, showsSetup, let mate {
-                ToolbarItem(placement: .principal) { MateConversationTitle(mate: mate) }
+                ToolbarItem(placement: .principal) { MateConversationTitle(mate: mate, motion: setupMotion(mate)) }
                     .sharedBackgroundVisibility(.hidden)
             } else {
                 ToolbarItem(placement: .title) {
@@ -1139,7 +1167,9 @@ struct MateView: View {
     private func mateSummary(_ mate: Mate) -> some View {
         VStack(spacing: 8) {
             if let preset = MateRobotAssets.catalogue?.preset(for: mate.avatar, mateID: mate.id) {
-                MateRobotPreview(preset: preset).frame(width: 120, height: 120)
+                let motion = session.mateAvatarMotion(for: mate)
+                MateRobotPreview(preset: preset, motion: motion).frame(width: 120, height: 120)
+                    .overlay(alignment: .bottomTrailing) { MateAvatarBadge(motion: motion).padding(8) }
             }
             Text(mate.name)
                 .font(.title2.weight(.semibold).width(.expanded))

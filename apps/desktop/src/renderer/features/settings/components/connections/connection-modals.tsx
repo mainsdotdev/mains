@@ -4,7 +4,6 @@ import GitLabModal from "./gitlab/gitlab-modal";
 import JiraModal from "./jira/jira-modal";
 import LinearModal from "./linear/linear-modal";
 import TrelloModal from "./trello/trello-modal";
-import SentryModal from "./sentry/sentry-modal";
 
 export type ConnectionModalProps = {
   open: boolean;
@@ -23,7 +22,6 @@ const CONNECTION_MODALS: Array<{
   { id: "asana", Component: AsanaModal },
   { id: "linear", Component: LinearModal },
   { id: "trello", Component: TrelloModal },
-  { id: "sentry", Component: SentryModal },
 ];
 
 /**

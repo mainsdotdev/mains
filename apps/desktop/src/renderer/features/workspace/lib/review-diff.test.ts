@@ -48,11 +48,23 @@ describe("review diffs and comments", () => {
     expect(reviewCommentMatches(comment(), "ws", file)).toBe(false);
   });
 
+  it("anchors comments after an insertion shifts the next hunk on the new side", () => {
+    const shifted = patch.replace("+10,3", "+10,4").replace("+newValue", "+newValue\n+extra") +
+      "@@ -20 +21 @@\n-oldTail\n+newTail\n";
+    const files = reviewFiles(shifted + patch.split("src/a.ts").join("src/b.ts"), ["src/a.ts", "src/b.ts"]);
+    const [first, second] = files;
+    const note = comment({ patchId: first.patchId, side: "additions", lineNumber: 21, lineText: "newTail" });
+    expect(reviewCommentMatches(note, "ws", first)).toBe(true);
+    expect(reviewCommentMatches(note, "ws", second)).toBe(false);
+    expect(reviewLineText(first.diff!, "deletions", 20)).toBe("oldTail");
+    expect(reviewLineText(first.diff!, "additions", 20)).toBeUndefined();
+  });
+
   it("reuses worker cache identities for unchanged patches and invalidates changed content", () => {
     const first = reviewFiles(patch, ["src/a.ts"])[0];
     const same = reviewFiles(patch, ["src/a.ts"])[0];
     const changed = reviewFiles(patch.replace("newValue", "changedAgain"), ["src/a.ts"])[0];
-    expect(first.diff?.cacheKey).toBeTruthy();
+    expect(first.diff?.cacheKey).toContain(`review:${first.patchId}:${patch.length}`);
     expect(same.diff?.cacheKey).toBe(first.diff?.cacheKey);
     expect(changed.diff?.cacheKey).not.toBe(first.diff?.cacheKey);
     expect(same.patchId).toBe(first.patchId);

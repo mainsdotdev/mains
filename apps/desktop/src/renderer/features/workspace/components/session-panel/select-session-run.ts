@@ -13,10 +13,7 @@ interface SessionTabState {
  * out of the panel doesn't empty its own run resources. Other non-run tabs (an
  * issue, a note, the new-run prompt) genuinely have no session, and neither
  * does a workspace with no runs at all — the panel still has the working tree
- * to show, but nothing to sit beside.
- *
- * Shared with the app shell, which decides from the same answer whether the
- * panel takes a column of the layout or floats over the content.
+ * to show in the chat overlay.
  */
 export function selectSessionRunId(workspace: SessionTabState): string | null {
   const { activeTab, previousNonEditorTab } = workspace;

@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/icons";
 import { useClickOutside } from "@/hooks/use-click-outside";
 import { useLocalImageUrl } from "@/hooks/use-local-image-url";
+import { cn } from "@/lib/cn";
 import { useTransientUploads } from "../hooks/use-transient-uploads";
 import {
   buildQueuedMessagePreview,
@@ -223,9 +224,11 @@ function QueuedMessageRow({
 export function ComposerQueueCard({
   controls,
   isRunning,
+  surfaceClassName,
 }: {
   controls: ComposerRunQueue;
   isRunning: boolean;
+  surfaceClassName?: string;
 }) {
   const queue = controls.queue;
   if (!queue || (!queue.messages.length && queue.mode === "queue")) return null;
@@ -241,7 +244,7 @@ export function ComposerQueueCard({
       className="mx-auto mb-1 min-w-0 w-full max-w-210"
       aria-label="Queued messages"
     >
-      <div className="rounded-3xl glass-surface overflow-hidden">
+      <div className={cn("rounded-3xl glass-surface overflow-hidden", surfaceClassName)}>
         {queue.messages.length > 0 && (
           <div
             role="list"

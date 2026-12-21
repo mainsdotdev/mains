@@ -21,8 +21,9 @@ import { readLocalSkill } from "./assistant-skills";
 import { assistantsMobile } from "./assistants-mobile";
 import { assistantWelcome } from "./assistant-welcome";
 import { assistantWork } from "./assistant-work";
+import { playbooksService } from "../playbooks/playbooks.service";
 import { providersService } from "../providers";
-import { runsService, listPendingApprovals, handleToolApprovalResponse } from "../runs";
+import { runsService, runSessionRegistry, listPendingApprovals, handleToolApprovalResponse } from "../runs";
 import { clearAllPendingRequests } from "../runs/user-input-broker";
 import { insertRunInputArtifact } from "../runs/run-input-artifact";
 import { createWorkAdapter } from "../providers/adapters";
@@ -582,6 +583,145 @@ describe("scheduled assistant routines", () => {
         frequency: "daily", hour: 9, minute: 0, timezone: "Europe/Istanbul", ...input,
     });
 
+    it("persists and edits calendar recurrences beside legacy routines", async () => {
+        const mate = await makeAssistant("Release");
+        const legacy = routine(mate);
+        const rule = { startDate: "2090-01-03", interval: 2, daysOfWeek: [1, 5] };
+        const saved = routine(mate, { frequency: "weekly", dayOfWeek: 1, schedule: rule });
+        expect(pulseService.getById(saved.id)).toMatchObject({ schedule: rule, nextRunAt: new Date("2090-01-06T06:00:00Z") });
+        expect(pulseService.getById(legacy.id)).toMatchObject({ schedule: null, nextRunAt: legacy.nextRunAt });
+        expect(() => pulseService.update(saved.id, { schedule: { ...rule, startDate: "2090-02-30" } })).toThrow("valid start date");
+        expect(() => pulseService.update(saved.id, { schedule: { ...rule, interval: 0 } })).toThrow("positive whole number");
+        expect(() => pulseService.update(saved.id, { schedule: { ...rule, daysOfWeek: [] } })).toThrow("weekly day");
+        const changed = pulseService.update(saved.id, { schedule: { ...rule, startDate: "2090-01-07" } });
+        expect(changed?.nextRunAt).toEqual(new Date("2090-01-16T06:00:00Z"));
+        // An editor that sends the legacy day still keeps the full rule on a metadata edit.
+        expect(pulseService.update(saved.id, { title: "Renamed", dayOfWeek: 1 })).toMatchObject({
+            schedule: changed?.schedule, nextRunAt: changed?.nextRunAt,
+        });
+    });
+
+    it("preserves the full calendar across legacy edits and checks scheduling state on save", async () => {
+        const mate = await makeAssistant("Calendar");
+        const schedule = { startDate: "2090-01-03", interval: 2, daysOfWeek: [1, 5] };
+        const { id } = routine(mate, { frequency: "weekly", dayOfWeek: 1, schedule });
+        const legacy = await assistantsMobile.routines("default", mate.id, id);
+        if (!("revision" in legacy)) throw new Error("Expected detail");
+        expect(legacy).not.toHaveProperty("schedule");
+        const { title, prompt, frequency, dayOfWeek, hour, minute, timezone, revision } = legacy;
+        const edit = { action: "updateRoutine", id, revision, schedule: { title, prompt, frequency, dayOfWeek, hour, minute, timezone } };
+        await expect(assistantsMobile.manage("default", mate.id, { ...edit, schedule: { ...edit.schedule, dayOfWeek: 2 } }, "day"))
+            .rejects.toThrow("full calendar");
+        await assistantsMobile.manage("default", mate.id, { ...edit, schedule: { ...edit.schedule, title: "Renamed" } }, "rename");
+        const full = await assistantsMobile.routines("default", mate.id, id, true);
+        expect(full).toMatchObject({ schedule, title: "Renamed", scheduleEnabled: true, canEditSchedule: false, hasWebhook: false });
+        if (!("revision" in full)) throw new Error("Expected detail");
+        pulseService.update(id, { scheduleEnabled: false });
+        await expect(assistantsMobile.manage("default", mate.id, { ...edit, revision: full.revision }, "stale"))
+            .rejects.toThrow("routine changed");
+        expect(await assistantsMobile.routines("default", mate.id, 0, true)).toMatchObject({
+            items: [{ schedule, scheduleEnabled: false, canEditSchedule: false, nextRunAt: null }],
+        });
+    });
+
+    it("creates and edits calendar rules through the scoped phone command", async () => {
+        const mate = await makeAssistant("Calendar");
+        const recurrence = { startDate: "2090-01-03", interval: 2, daysOfWeek: [1, 5] };
+        const schedule = {
+            title: "Release review", prompt: "Check the release.", frequency: "weekly",
+            dayOfWeek: 1, hour: 9, minute: 0, timezone: "Europe/Istanbul", recurrence,
+        };
+        const create = { action: "createRoutine", schedule, workspaceId: null };
+        await expect(assistantsMobile.manage("default", mate.id, {
+            ...create, schedule: { ...schedule, recurrence: { ...recurrence, interval: 0 } },
+        }, "bad-interval")).rejects.toThrow("positive whole number");
+        await assistantsMobile.manage("default", mate.id, create, "create-calendar");
+        await assistantsMobile.manage("default", mate.id, create, "create-calendar");
+        const list = await assistantsMobile.routines("default", mate.id, 0, true);
+        if (!("items" in list)) throw new Error("Expected list");
+        expect(list.items).toHaveLength(1);
+        const { id, revision } = list.items[0];
+        expect(list.items[0]).toMatchObject({ schedule: recurrence, nextRunAt: new Date("2090-01-06T06:00:00Z") });
+
+        const monthly = { ...recurrence, startDate: "2090-01-31", daysOfWeek: [] };
+        const update = {
+            action: "updateRoutine", id, revision,
+            schedule: { ...schedule, frequency: "monthly", dayOfWeek: null, recurrence: monthly },
+        };
+        await assistantsMobile.manage("default", mate.id, update, "monthly");
+        await expect(assistantsMobile.manage("default", mate.id, update, "stale")).rejects.toThrow("routine changed");
+        const saved = await assistantsMobile.routines("default", mate.id, id, true);
+        if (!("revision" in saved)) throw new Error("Expected detail");
+        expect(saved).toMatchObject({ frequency: "monthly", schedule: monthly, nextRunAt: new Date("2090-01-31T06:00:00Z") });
+        await assistantsMobile.manage("default", mate.id, {
+            ...update, revision: saved.revision, schedule: { ...schedule, frequency: "daily", dayOfWeek: null, recurrence: null },
+        }, "clear-calendar");
+        expect(pulseService.getById(id)).toMatchObject({ frequency: "daily", schedule: null, timezone: "Europe/Istanbul" });
+
+        pulseService.update(id, { scheduleEnabled: false });
+        const disabled = await assistantsMobile.routines("default", mate.id, id, true);
+        if (!("revision" in disabled)) throw new Error("Expected detail");
+        await expect(assistantsMobile.manage("default", mate.id, {
+            ...update, revision: disabled.revision,
+        }, "disabled-calendar")).rejects.toThrow("keep its triggers");
+        expect(pulseService.getById(id)).toMatchObject({ scheduleEnabled: false, schedule: null, nextRunAt: null });
+    });
+
+    it("dispatches the last day of leap-year February and preserves the monthly anchor for March", async () => {
+        const mate = await makeAssistant("Release");
+        const daily = routine(mate, { scheduleEnabled: false });
+        vi.useFakeTimers({ toFake: ["Date"] });
+        try {
+            vi.setSystemTime(new Date("2028-02-01T00:00:00Z"));
+            const schedule = { startDate: "2028-01-30", interval: 1, daysOfWeek: [] };
+            expect(() => routine(mate, { frequency: "monthly" })).toThrow("Choose a start date");
+            const monthly = routine(mate, { frequency: "monthly", schedule });
+            const due = new Date("2028-02-29T06:00:00Z");
+            expect(pulseService.getById(monthly.id)).toMatchObject({ frequency: "monthly", schedule, nextRunAt: due });
+            expect(() => pulseService.update(monthly.id, { schedule: null })).toThrow("Choose a start date");
+            expect(await assistantsMobile.routines("default", mate.id)).toMatchObject({ items: [{ id: daily.id, frequency: "daily" }] });
+            await expect(assistantsMobile.routines("default", mate.id, monthly.id)).rejects.toThrow("Routine is unavailable");
+            expect(await assistantsMobile.routines("default", mate.id, monthly.id, true)).toMatchObject({
+                frequency: "monthly", schedule, canEditSchedule: false,
+            });
+            expect(await assistantsMobile.routines("default", mate.id, 0, true)).toMatchObject({
+                items: expect.arrayContaining([expect.objectContaining({ id: monthly.id, schedule })]),
+            });
+
+            vi.setSystemTime(due);
+            expect(await pulseService.executePulse(monthly.id)).toMatchObject({
+                schedule, lastAssignmentId: expect.any(String), nextRunAt: new Date("2028-03-30T06:00:00Z"),
+            });
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("coalesces webhook registrations completed while a delivery poll is in flight", async () => {
+        const mate = await makeAssistant("Webhook Mate");
+        const ids = Array.from({ length: 3 }, () => routine(mate, { scheduleEnabled: false }).id);
+        vi.stubEnv("MAINS_WEBHOOK_RELAY_URL", "https://hooks.example.test");
+        let release!: () => void;
+        const hold = new Promise<void>(resolve => { release = resolve; });
+        let reads = 0;
+        vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+            if (String(input).endsWith("/deliveries") && init?.method === "GET") {
+                if (++reads === 1) await hold;
+                return Response.json({ deliveries: [] });
+            }
+            return Response.json({ ok: true });
+        });
+        try {
+            await pulseWebhookService.configure(ids[0], true);
+            await vi.waitFor(() => expect(reads).toBe(1));
+            await Promise.all(ids.slice(1).map(id => pulseWebhookService.configure(id, true)));
+            expect(reads).toBe(1);
+        } finally { release(); }
+        await vi.waitFor(() => expect(reads).toBe(2));
+        await pulseService.stop();
+        expect(reads).toBe(2);
+    });
+
     it("registers and dispatches Pulse and Mate webhooks without signing in to Bridge", async () => {
         const mate = await makeAssistant("Webhook Mate");
         const mateRoutine = routine(mate, { scheduleEnabled: false });
@@ -598,8 +738,12 @@ describe("scheduled assistant routines", () => {
                 endpoints.set(path, body);
                 const receivedAt = Date.now();
                 const delivery = { id: randomUUID(), hookId: path, receivedAt, expiresAt: receivedAt + PULSE_WEBHOOK_TTL_MS };
+                const hook = db.select().from(pulseWebhooks).where(eq(pulseWebhooks.id, path)).get();
+                const event = hook?.pulseId === pulse.id
+                    ? { eventId: `mains-test-${randomUUID()}.${"A".repeat(43)}`, event: "mains.test", data: { test: true } }
+                    : { eventId: "external-42", event: "release.ready", data: { build: 42 } };
                 queued.push({ ...delivery, ciphertext: await sealPulseWebhook(body.publicKey, delivery,
-                    JSON.stringify({ eventId: "external-42", event: "release.ready", data: { build: 42 } })) });
+                    JSON.stringify(event)) });
             }
             if (url.pathname.startsWith("/hooks/pulse/")) {
                 const endpoint = endpoints.get(path)!;
@@ -619,8 +763,10 @@ describe("scheduled assistant routines", () => {
         vi.spyOn(globalThis, "fetch").mockImplementation(request);
         assistantWork.start();
         expect(await pulseWebhookService.settings(pulse.id)).toMatchObject({ available: true, webhook: null });
+        expect(pulseService.getAll().find(routine => routine.id === mateRoutine.id)?.hasWebhook).toBe(false);
         await expect(pulseWebhookService.sendTestEvent(pulse.id)).rejects.toThrow("Register the webhook");
         const [normalSettings, mateSettings] = await Promise.all([pulseWebhookService.configure(pulse.id, true), pulseWebhookService.configure(mateRoutine.id, true)]);
+        expect(pulseService.getAll().find(routine => routine.id === mateRoutine.id)?.hasWebhook).toBe(true);
         expect(normalSettings.webhook).toMatchObject({ url: expect.stringMatching(/^https:\/\/hooks\.example\.test\/hooks\/pulse\//), secret: expect.stringMatching(/^[\w-]{43}$/), registered: true });
         expect(mateSettings.webhook?.secret).not.toBe(normalSettings.webhook?.secret);
         const deviceHeaders = request.mock.calls.filter(([, init]) => init?.method === "PUT")
@@ -641,9 +787,10 @@ describe("scheduled assistant routines", () => {
         expect(pulseService.getById(mateRoutine.id)?.nextRunAt).toBeNull();
         expect(await runsService.getRunById(pulseRun)).toMatchObject({ goal: pulse.prompt, model: pulse.model });
         expect(await runsService.getRunById(mateRun)).toMatchObject({ assistantId: mate.id, model: mate.model });
-        for (const id of [pulseRun, mateRun]) {
+        for (const [id, event] of [[pulseRun, "mains.test"], [mateRun, "release.ready"]]) {
             expect(driver.calls.createSession.find((call) => call.runId === id)?.context).toEqual(expect.arrayContaining([
-                expect.objectContaining({ kind: "note", content: expect.stringContaining('"event": "release.ready"') }),
+                expect.objectContaining({ kind: "note", content: expect.stringContaining(`"event": "${event}"`),
+                    metadata: expect.objectContaining({ source: "pulse-webhook" }) }),
             ]));
         }
         const acknowledgements = () => request.mock.calls.filter(([url, init]) => String(url).endsWith("/deliveries") && init?.method === "POST");
@@ -654,27 +801,44 @@ describe("scheduled assistant routines", () => {
         expect(assistantsRepo.assignments("default").filter((item) => item.toAssistantId === mate.id)).toHaveLength(1);
 
         const external = (await pulseWebhookService.settings(pulse.id)).recentDeliveries![0];
+        expect(external.isTest).toBe(false);
         const hookId = new URL(normalSettings.webhook!.url).pathname.split("/").at(-1)!;
         db.insert(pulseWebhookReceipts).values(Array.from({ length: 10 }, (_, offset) => ({
             id: `older-${offset}`, hookId, status: "skipped" as const, receivedAt: external.receivedAt - offset - 1,
         }))).run();
         const { deliveryId } = await pulseWebhookService.sendTestEvent(pulse.id);
         await vi.waitFor(async () => expect((await pulseWebhookService.settings(pulse.id)).recentDeliveries?.[0])
-            .toMatchObject({ id: deliveryId, status: "started", runId: expect.any(String) }), { timeout: 5_000 });
+            .toMatchObject({ id: deliveryId, status: "started", isTest: true, runId: expect.any(String) }), { timeout: 5_000 });
         const history = (await pulseWebhookService.settings(pulse.id)).recentDeliveries!;
         expect(history).toHaveLength(10);
         expect(history.slice(1).map(({ id }) => id)).toEqual([external.id, ...Array.from({ length: 8 }, (_, offset) => `older-${offset}`)]);
         expect((await pulseWebhookService.settings(mateRoutine.id)).recentDeliveries).toHaveLength(1);
         const testRun = history[0].runId!;
         await settled(testRun);
+        expect(await runsService.getRunById(testRun)).toMatchObject({ goal: expect.stringContaining("webhook test to verify delivery") });
         expect(driver.calls.createSession.find((call) => call.runId === testRun)?.context).toEqual(expect.arrayContaining([
-            expect.objectContaining({ kind: "note", content: expect.stringContaining('"event": "mains.test"') }),
+            expect.objectContaining({ kind: "note", content: expect.stringContaining('"event": "mains.test"'),
+                metadata: expect.objectContaining({ source: "pulse-webhook-test" }) }),
         ]));
-        expect(pulseService.getById(pulse.id)?.nextRunAt).toEqual(pulse.nextRunAt);
+        expect(pulseService.getById(pulse.id)).toMatchObject({ nextRunAt: pulse.nextRunAt, lastRunId: pulseRun });
+
+        const priorMateRun = pulseService.getById(mateRoutine.id)!;
+        assistantsRepo.patchAssignment(priorMateRun.lastAssignmentId!, { status: "blocked", error: "The saved task needs app details" });
+        const mateTest = await pulseWebhookService.sendTestEvent(mateRoutine.id);
+        await vi.waitFor(async () => expect((await pulseWebhookService.settings(mateRoutine.id)).recentDeliveries?.[0])
+            .toMatchObject({ id: mateTest.deliveryId, status: "started", isTest: true, runId: expect.any(String) }), { timeout: 5_000 });
+        const mateTestRun = (await pulseWebhookService.settings(mateRoutine.id)).recentDeliveries![0].runId!;
+        await settled(mateTestRun);
+        const diagnostic = assistantsRepo.assignments("default").find(task => task.workerRunId === mateTestRun);
+        expect(diagnostic).toMatchObject({ title: `Webhook test · ${mateRoutine.title}`, prompt: expect.stringContaining("confirming receipt") });
+        expect(diagnostic?.prompt).not.toContain(mateRoutine.prompt);
+        expect(pulseService.getById(mateRoutine.id)).toMatchObject({
+            nextRunAt: null, lastAssignmentId: priorMateRun.lastAssignmentId, lastRunAt: priorMateRun.lastRunAt, lastAssignmentStatus: "blocked",
+        });
         pulseService.toggle(pulse.id, false);
         expect((await pulseWebhookService.settings(pulse.id)).canSendTest).toBe(false);
         await expect(pulseWebhookService.sendTestEvent(pulse.id)).rejects.toThrow("Resume the automation");
-        expect(request.mock.calls.filter(([url]) => new URL(String(url)).pathname.startsWith("/hooks/pulse/"))).toHaveLength(1);
+        expect(request.mock.calls.filter(([url]) => new URL(String(url)).pathname.startsWith("/hooks/pulse/"))).toHaveLength(2);
     }, 15_000);
 
     it("registers an earlier webhook on the current relay with separate device credentials for each origin", async () => {
@@ -1459,6 +1623,31 @@ describe("assistant profiles and shared knowledge", () => {
     it("classifies assistant tables and identity as local in Bridge", () => { expect(() => auditBridgeSchema()).not.toThrow(); });
 });
 describe("durable assistant delegation", () => {
+    it("hands saved Playbook files to the provider as ordinary run attachments", async () => {
+        const mate = await makeIndependentAssistant("Reader");
+        const data = Buffer.from("Compare this brief").toString("base64");
+        const file = playbooksService.uploadFile({ name: "brief.txt", data });
+        const book = playbooksService.create({ title: "Review", steps: [
+            { ...file, id: "file", x: 0, y: 0, links: [{ port: "next", to: "task" }] },
+            { id: "task", x: 300, y: 0, kind: "mate", assistantId: mate.id, instructions: "Review", workspaceId: null, links: [] },
+        ] });
+        assistantWork.start();
+        playbooksService.start();
+        try {
+            const run = playbooksService.runNow({ id: book.id, revision: book.revision, requestId: "test", test: { stepId: "task", input: "" } });
+            await playbooksService.tick();
+            const attempt = playbooksService.getRun(run.id)!.attempts[0];
+            await settled(assistantsRepo.assignment(attempt.assignmentId!)!.workerRunId!);
+            const [attachment] = driver.calls.createSession[0].attachments!;
+            expect(attachment).toMatchObject({ name: "brief.txt", type: "document", mimeType: "text/plain" });
+            expect(readFileSync(attachment.sourcePath!, "base64")).toBe(data);
+            expect(assistantsRepo.assignmentContext(attempt.assignmentId!)?.attachments).toBeUndefined();
+            expect(await playbooksService.readFile(file.fileId)).toEqual({ mimeType: "text/plain", data });
+        } finally {
+            await playbooksService.stop();
+        }
+    });
+
     it("only admits a new team assignment while the target belongs to the selected team", async () => {
         const mate = await makeAssistant("Reviewer");
         const otherTeam = assistantsService.createTeam({ accountId: mate.accountId, name: "Other team" });
@@ -1630,6 +1819,39 @@ describe("assignment message ordering", () => {
 
 
 describe("dispatcher shutdown", () => {
+  it.each(["succeeded", "canceled"] as const)("preserves the report when the last turn is %s", async (status) => {
+    const mate = await makeAssistant("Release");
+    const task = await assistantWork.assign({ accountId: "default", toAssistantId: mate.id, taskKey: "final", title: "Review", prompt: "Review" });
+    const runId = task.workerRunId!;
+    let finish!: () => void;
+    const lastMessage = new Promise<void>(resolve => { finish = resolve; });
+    const execute = vi.spyOn(driver.driver, "executePrompt").mockImplementation(async (_session, _prompt, _emit, signal) => {
+      signal.addEventListener("abort", finish, { once: true });
+      await lastMessage;
+      return { status: signal.aborted ? "canceled" : "succeeded" };
+    });
+    assistantWork.start();
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+    await assistantWork.report(runId, { assignmentId: task.id, status: "completed", result: "Reviewed", evidence: ["check"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let stopped = false;
+    const stopping = assistantWork.stop().then(() => { stopped = true; });
+    try {
+      await vi.advanceTimersByTimeAsync(100);
+      expect(stopped).toBe(false);
+      if (status === "succeeded") finish();
+      else await vi.advanceTimersByTimeAsync(3000);
+      await stopping;
+      await runSessionRegistry.whenIdle(runId);
+      expect((await runsService.getRunById(runId))?.status).toBe(status);
+      expect(assistantsRepo.assignment(task.id)).toMatchObject({ status: "completed", result: "Reviewed" });
+    } finally {
+      vi.useRealTimers();
+      finish();
+      await stopping;
+    }
+  });
+
   it("cancels its own pending native input before joining dispatch", async () => {
     const assistant = await makeAssistant("Release");
     const task = await assistantWork.assign({ accountId: "default", toAssistantId: assistant.id, taskKey: "shutdown", title: "Release", prompt: "Prepare" });

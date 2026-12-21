@@ -11,7 +11,7 @@
  * literal lives in one place and typos die at compile time.
  */
 
-import { PROVIDER_IDS, type ProviderId } from "./provider-ids";
+import { LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS, type ProviderId } from "./provider-ids";
 
 export const MODE_IDS = ["developer", "work", "chat"] as const;
 
@@ -44,9 +44,8 @@ export const MODE_COMPOSER_CONTROLS = {
  * Work and Chat ask an agent to behave as a knowledge-work collaborator, which
  * takes more than a prompt delta: a tone lever, a way to constrain commands,
  * and a UI that hides the developer ceremony. Claude and Codex have those.
- * Copilot CLI, Cursor, and OpenCode are code-first agents whose harnesses
- * don't yet, so they stay on Developer — the mode picker doesn't offer the
- * others and the service refuses to store them.
+ * For the remaining providers the picker shows only Developer and the
+ * service rejects other modes.
  *
  * Reversing this is one line per provider: the harness table already carries
  * their work/chat entries, unused, waiting.
@@ -54,7 +53,6 @@ export const MODE_COMPOSER_CONTROLS = {
 export const PROVIDER_MODES: Record<ProviderId, readonly ModeId[]> = {
   [PROVIDER_IDS.claude]: MODE_IDS,
   [PROVIDER_IDS.codex]: MODE_IDS,
-  [PROVIDER_IDS.copilot]: ["developer"],
   [PROVIDER_IDS.cursor]: ["developer"],
   [PROVIDER_IDS.opencode]: ["developer"],
   [PROVIDER_IDS.antigravity]: ["developer"],
@@ -62,6 +60,7 @@ export const PROVIDER_MODES: Record<ProviderId, readonly ModeId[]> = {
 
 /** Modes a provider offers. An id outside the union is left unrestricted. */
 export function providerModes(providerId: string): readonly ModeId[] {
+  if (providerId === LEGACY_COPILOT_PROVIDER_ID) return ["developer"];
   return PROVIDER_MODES[providerId as ProviderId] ?? MODE_IDS;
 }
 

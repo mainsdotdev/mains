@@ -373,6 +373,7 @@ export const browserService = {
   activeTabIdsByOwner: {} as Record<string, string>,
   host: null as BrowserWindow | null,
   bounds: null as BrowserBounds | null,
+  sideBounds: new Map<string, BrowserBounds>(),
   attached: false,
   visible: false,
   suppressionLeases: new Set<string>(),
@@ -792,10 +793,15 @@ export const browserService = {
       events.on(event, (...args: any[]) => { if (current()) listener(...args); })) as typeof contents.on;
 
     on("before-mouse-event", (_event, mouse) => {
-      if (mouse.type !== "mouseDown" || !this.visible || this.activeTabId !== record.id) return;
-      // The live page is a separate WebContentsView, so DOM click handlers in
-      // the app renderer cannot collapse its floating chat.
-      this._sendToRenderer(CHANNELS.browser.chatAction, { type: "pagePointerDown" });
+      if (mouse.type !== "mouseDown" || !this.visible) return;
+      if (this.activeTabId !== record.id) {
+        if (!this._canShowView() || !this.sideBounds.has(record.id)) return;
+        void this.activateTab(record.id)
+          .catch(error => console.warn("[browser] Could not focus adjacent page:", error));
+      }
+      // Native pages bypass DOM press handlers, including the first press that
+      // activates an adjacent page. Identify it while focus is still changing.
+      this._sendToRenderer(CHANNELS.browser.chatAction, { type: "pagePointerDown", tabId: record.id });
     });
 
     contents.setWindowOpenHandler(({ url }) => {
@@ -1171,7 +1177,7 @@ export const browserService = {
     if (!contents || contents.isDestroyed()) return;
     const wasBlank = record.url === BLANK_URL;
     record.url = contents.getURL() || record.url || BLANK_URL;
-    if (wasBlank !== (record.url === BLANK_URL) && this.activeTabId === record.id) {
+    if (wasBlank !== (record.url === BLANK_URL) && (this.activeTabId === record.id || this.sideBounds.has(record.id))) {
       record.view?.setVisible(this._canShowView() && record.url !== BLANK_URL);
     }
     record.title =
@@ -1191,7 +1197,7 @@ export const browserService = {
     if (
       !view ||
       !this.visible ||
-      this.activeTabId !== record.id ||
+      (this.activeTabId !== record.id && !this.sideBounds.has(record.id)) ||
       !this.host ||
       this.host.isDestroyed() ||
       !this.host.contentView.children.includes(view) ||
@@ -1203,7 +1209,7 @@ export const browserService = {
     record.deviceEmulationQueue.schedule(
       contents,
       record.deviceEmulation,
-      this.bounds,
+      this.sideBounds.get(record.id) ?? this.bounds,
     );
   },
 
@@ -1370,7 +1376,7 @@ export const browserService = {
     const contents = view?.webContents;
     const protectedPage = () => !contents || contents.isDestroyed() || record.view !== view || record.isClosing ||
       this.tabs.get(record.id) !== record || record.viewPromise ||
-      (this.visible && record.id === this.activeTabId) || contents.isCurrentlyAudible() || contents.isLoading();
+      (this.visible && (record.id === this.activeTabId || this.sideBounds.has(record.id))) || contents.isCurrentlyAudible() || contents.isLoading();
     if (!contents || protectedPage()) return Promise.resolve(false);
     return record.hibernateLifecycle.prepare(view!, async (current) => {
       let pageState: BrowserPageState;
@@ -1424,10 +1430,68 @@ export const browserService = {
     }
   },
 
+  // Only the focused page owns the navigation commands. Other visible
+  // columns reuse their real WebContentsViews and stay independently live.
+  setSideBounds(ownerKey: string, tabId: string, bounds: BrowserBounds | null): null {
+    if (ownerKey !== this.activeOwnerKey) return null;
+    const tab = this.tabs.get(tabId);
+    if (!tab || tab.ownerKey !== ownerKey) return null;
+    if (!bounds) {
+      this.sideBounds.delete(tabId);
+      if (tabId !== this.activeTabId) this._detachSideView(tab);
+      return null;
+    }
+    const rect = {
+      x: Math.max(0, Math.round(bounds.x)), y: Math.max(0, Math.round(bounds.y)),
+      width: Math.max(1, Math.round(bounds.width)), height: Math.max(1, Math.round(bounds.height)),
+    };
+    this.sideBounds.set(tabId, rect);
+    this._mountSideView(tab, rect);
+    return null;
+  },
+
+  _detachSideView(tab: BrowserTabRecord) {
+    const view = tab.view;
+    if (!view || view.webContents.isDestroyed()) return;
+    tab.deviceEmulationQueue.cancel();
+    view.setVisible(false);
+    const host = this.host;
+    if (host && !host.isDestroyed() && host.contentView.children.includes(view)) host.contentView.removeChildView(view);
+  },
+
+  _hideSideViews() {
+    for (const id of this.sideBounds.keys()) {
+      const tab = this.tabs.get(id);
+      if (tab && id !== this.activeTabId) this._detachSideView(tab);
+    }
+  },
+
+  _mountSideView(tab: BrowserTabRecord, rect: BrowserBounds) {
+    const host = this.host;
+    if (!host || host.isDestroyed() || !this._canShowView() || tab.id === this.activeTabId || tab.isClosing) return;
+    void this._ensureTabView(tab).then(view => {
+      // A slow restore may finish after a minimize, resize, focus or chat change.
+      if (!this._canShowView() || this.host !== host || host.isDestroyed() || tab.isClosing ||
+          this.tabs.get(tab.id) !== tab || tab.ownerKey !== this.activeOwnerKey || tab.id === this.activeTabId ||
+          this.sideBounds.get(tab.id) !== rect || tab.view !== view || view.webContents.isDestroyed()) return;
+      if (!host.contentView.children.includes(view)) host.contentView.addChildView(view);
+      view.setBounds(rect);
+      view.setVisible(tab.url !== BLANK_URL);
+      tab.lastUsedAt = Date.now();
+      this._scheduleDeviceEmulation(tab);
+    }).catch(error => {
+      if (!tab.isClosing) console.warn("[browser] Failed to present adjacent page:", error);
+    });
+  },
+
   async _mountActiveView() {
     const host = this.host;
     if (!this._canShowView() || !host || host.isDestroyed()) return;
     const record = this._activeTab();
+    for (const [id, rect] of this.sideBounds) {
+      const side = this.tabs.get(id);
+      if (side) this._mountSideView(side, rect);
+    }
     const ownerKey = this.activeOwnerKey;
     const request = this.presentationLifecycle.begin("mount", () =>
       this._canShowView() && this.host === host && !host.isDestroyed() &&
@@ -1439,7 +1503,7 @@ export const browserService = {
       if (!request.current() || record.view !== view || view.webContents.isDestroyed()) {
         // An obsolete mount must not hide a view already accepted by its
         // successor, including a detach/reattach of the same native view.
-        const presented = this._canShowView() && this.activeTabId === record.id &&
+        const presented = this._canShowView() && (this.activeTabId === record.id || this.sideBounds.has(record.id)) &&
           this.tabs.get(record.id) === record && record.view === view && this.host &&
           !this.host.isDestroyed() && this.host.contentView.children.includes(view);
         if (!presented) view.setVisible(false);
@@ -1702,6 +1766,7 @@ export const browserService = {
   },
 
   detach(): null {
+    this._hideSideViews();
     this.presentationLifecycle.retire();
     // A late overlay cleanup cannot reattach a panel that has since closed.
     this.attached = false;
@@ -1727,6 +1792,7 @@ export const browserService = {
   },
 
   destroy(): null {
+    this.sideBounds.clear();
     this.presentationLifecycle.retire();
     this.pendingSuppression = null;
     this.overlayFrame.clear();
@@ -1798,6 +1864,8 @@ export const browserService = {
   async setContext(ownerKey: string, showBlankTab = false): Promise<BrowserState> {
     this._loadPersistedTabs();
     if (ownerKey === this.activeOwnerKey) return this.getState();
+    this._hideSideViews();
+    this.sideBounds.clear();
     this.presentationLifecycle.retire();
     if (this.activeTabId) {
       this.activeTabIdsByOwner[this.activeOwnerKey] = this.activeTabId;
@@ -2258,6 +2326,7 @@ export const browserService = {
           }
         }
       }
+      this.sideBounds.delete(tabId);
       this.tabs.delete(tabId);
 
       const remaining = Array.from(this.tabs.values())
@@ -2328,6 +2397,7 @@ export const browserService = {
           enabled: false,
         });
       }
+      this.bounds = this.sideBounds.get(next.id) ?? this.bounds;
       this.activeTabId = next.id;
       this.activeTabIdsByOwner[this.activeOwnerKey] = next.id;
       await this._mountActiveView();
@@ -2360,6 +2430,7 @@ export const browserService = {
   setVisible(visible: boolean): null {
     if (!this.attached) return null;
     this.visible = visible;
+    if (!visible) this._hideSideViews();
     const record = this._activeTab();
     const view = record.view;
     if (view && !view.webContents.isDestroyed()) {
@@ -2396,15 +2467,20 @@ export const browserService = {
       const first = this.suppressionLeases.size === 0;
       this.suppressionLeases.add(lease);
       const host = this.host;
-      const record = this.activeTabId ? this.tabs.get(this.activeTabId) : undefined;
-      const view = record?.view;
-      if (first && this.attached && this.visible && host && !host.isDestroyed() &&
-          record && record.url !== BLANK_URL && view && !view.webContents.isDestroyed() && view.getVisible()) {
-        const { id, url } = record;
-        const pending: Promise<null> = this.overlayFrame.prepare(host.webContents, view.webContents, id, url, () =>
-          this.host === host && this.attached && this.visible && this.activeTabId === id &&
-          record.url === url && record.view === view,
-        ).then(() => {
+      if (!first || !this.attached || !this.visible || !host || host.isDestroyed()) {
+        return this.pendingSuppression ?? this._hideSuppressedViews();
+      }
+      const pages = Array.from(new Set([this.activeTabId, ...this.sideBounds.keys()])).flatMap(id => {
+        const record = id ? this.tabs.get(id) : undefined;
+        const view = record?.view;
+        if (!id || !record || record.url === BLANK_URL || !view || view.webContents.isDestroyed() || !view.getVisible()) return [];
+        const url = record.url;
+        return [{ contents: view.webContents, tabId: id, url, isCurrent: () =>
+          this.host === host && this.attached && this.visible && (this.activeTabId === id || this.sideBounds.has(id)) &&
+          record.url === url && record.view === view && this.tabs.get(id) === record }];
+      });
+      if (pages.length) {
+        const pending: Promise<null> = this.overlayFrame.prepare(host.webContents, pages).then(() => {
           if (this.pendingSuppression !== pending) return null;
           this.pendingSuppression = null;
           return this._hideSuppressedViews();

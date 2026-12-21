@@ -1,6 +1,6 @@
-import { getTransport } from "@/lib/transport";
+import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
 import { useBrowserChatPublisher } from "@/hooks/use-browser-chat-publisher";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "@/components/ui";
 import { Document, Picture } from "@/components/ui/icons";
@@ -8,7 +8,9 @@ import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom"
 import { assistantHref } from "@/features/assistants/lib/assistant-navigation";
 import { atlasPageHref } from "@mains/contracts/atlas";
 import { isElectron } from "@/lib/platform";
-import { getProviderVariant } from "@/lib/provider-variants";
+import ComposerProviderList from "./composer-provider-list";
+import { supportsHandoff, type ComposerHandoff } from "../lib/run-handoff";
+import { getProviderVariant, getProviderVariantById } from "@/lib/provider-variants";
 import type { ProviderVariant } from "@/lib/provider-variants";
 import type { RefObject } from "react";
 import {
@@ -17,7 +19,6 @@ import {
   WorkspaceInput,
   WorkspaceTabs,
   TerminalSection,
-  WorkspaceTerminal,
   GoalSummaryBar,
   TodoSummaryBar,
 } from "@/features/workspace/components";
@@ -29,8 +30,7 @@ import {
   useProviderAuthTerminal,
   PluginLogoProvider,
 } from "@/features/workspace/hooks";
-import { CONTENT_COLUMN_GUTTER } from "@/features/workspace/lib/content-column";
-import { isFirstWorkspaceTabActive } from "@/features/workspace/lib/is-first-workspace-tab-active";
+import { CENTERED_COMPOSER_COLUMN, CONTENT_COLUMN_GUTTER } from "@/features/workspace/lib/content-column";
 import { projectForNewChat } from "@/features/workspace/lib/run-collection-context";
 import {
   useAbortRunMutation,
@@ -41,26 +41,22 @@ import {
   useGetWorkspaceQuery,
 } from "@/lib/redux/api";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
-import { setContextItemsForKey } from "@/lib/redux/slices/workspaceSlice";
+import { rememberSentModel, setContextItemsForKey } from "@/lib/redux/slices/workspaceSlice";
+import { messageSubmissionOrder } from "../lib/composer-message";
 import { withoutSubmittedContext } from "../lib/composer-context";
 import { transferRightPaneContext } from "@/lib/redux/slices/appSettingsSlice";
 import type { ContextItem } from "@/features/workspace/lib/composer-context";
+import { PaneChromeContext } from "@/components/layout/split/context";
 import { useSetMainHeader } from "@/hooks/use-main-header";
-import { useWorkspaceRouteTopRounding } from "@/hooks/use-workspace-route-top-rounding";
-import { useBottomTerminal } from "@/hooks/use-bottom-terminal";
 import { useBrowserPanel } from "@/hooks/use-browser-panel";
 import { useMcpAppPanel } from "@/hooks/use-mcp-app-panel";
 import { useMcpAppConversation } from "../hooks/use-mcp-app-conversation";
-import { useChatActions } from "../hooks/use-chat-actions";
 import { useVoiceChatPresence } from "../hooks/use-voice-chat-presence";
 import { useActiveSpace } from "@/hooks/use-active-space";
 import { useModeConfig } from "@/hooks/use-mode-config";
 import { WORKSPACE_BASE_PATH } from "@/lib/route-utils";
-import {
-  isExitPlanApproval,
-  submitPlanDecision,
-} from "@/features/workspace/lib/plan-approval";
-import { WorkspaceReview } from "./workspace-review";
+import { usePlanApproval } from "../hooks/use-plan-approval";
+import { LazyWorkspaceReview } from "./lazy-workspace-review";
 import { useSuppressBrowserView } from "@/hooks/use-suppress-browser-view";
 import type { FloatingChatMode } from "../../../../shared/floating-chat";
 import { FloatingChatOverlay } from "./floating-chat-overlay";
@@ -96,46 +92,43 @@ interface WorkspaceProviderPageProps {
 export function WorkspaceProviderPage(props: WorkspaceProviderPageProps) {
   const { runId } = useParams<{ runId?: string }>();
   const { mode, showTabs } = useModeConfig();
-  const { activeSpaceId } = useActiveSpace();
   const selectedBackend = useAppSelector((state) => state.backends.activeBackendId ?? "local");
-  const chatViewKey = workspaceViewKey({ backendId: selectedBackend, spaceId: activeSpaceId, providerId: props.providerId, mode });
+  const chatViewKey = workspaceViewKey({ backendId: selectedBackend, mode });
   const savedTab = useAppSelector(({ workspace }) => workspace.workspaceViewKey === chatViewKey
     ? workspace.activeTab
     : workspace.workspaceViews[chatViewKey]?.activeTab);
   const { currentWorkspace, loading: workspaceLoading } = useWorkspaceData(props.providerId, mode);
   const requested = runId ?? (!showTabs && savedTab && isRunTab(savedTab) ? savedTab : undefined);
   const { currentData: run, error } = useGetRunByIdQuery(requested ?? "", { skip: !requested });
-  const showReplicaRun = run?.isReplica && run.mode === mode && run.providerId === props.providerId;
-  const { currentData: ownerWorkspace } = useGetWorkspaceQuery(run?.workspaceId ?? "", { skip: !showReplicaRun || !run?.workspaceId });
+  const historyOnly = props.providerId === LEGACY_COPILOT_PROVIDER_ID;
+  const showReadOnlyRun = !!run && (run.isReplica || run.providerId === LEGACY_COPILOT_PROVIDER_ID) && run.mode === mode;
+  const { currentData: ownerWorkspace } = useGetWorkspaceQuery(run?.workspaceId ?? "", { skip: !showReadOnlyRun || !run?.workspaceId });
   if (run?.assistantId && !run.isReplica) return <Navigate to={assistantHref(run.assistantId, run.id)} replace />;
-  if (runId && run?.isReplica && !showReplicaRun) return <Navigate to={WORKSPACE_BASE_PATH} replace />;
-  if (showReplicaRun || (!requested && mode === "developer" && currentWorkspace?.isReplica)) {
-    const workspace = run?.workspaceId ? ownerWorkspace ?? (currentWorkspace?.id === run.workspaceId ? currentWorkspace : null) : currentWorkspace?.isReplica ? currentWorkspace : null;
-    return <Suspense fallback={<div className="p-6 text-xs text-primary-500">Loading synced conversation…</div>}><ReplicaWorkspaceView key={`${selectedBackend}/${workspace?.id ?? run?.id}`} initialRun={run} workspace={workspace}
-      mode={mode} providerId={props.providerId} variant={props.variant} /></Suspense>;
+  if (runId && run && (run.isReplica || run.providerId === LEGACY_COPILOT_PROVIDER_ID) && !showReadOnlyRun) return <Navigate to={WORKSPACE_BASE_PATH} replace />;
+  if (historyOnly || showReadOnlyRun || (!requested && mode === "developer" && currentWorkspace?.isReplica)) {
+    const workspace = run?.workspaceId ? ownerWorkspace ?? (currentWorkspace?.id === run.workspaceId ? currentWorkspace : null) : currentWorkspace ?? null;
+    return <Suspense fallback={<div className="p-6 text-xs text-primary-500">Loading conversation…</div>}><ReplicaWorkspaceView key={`${selectedBackend}/${workspace?.id ?? run?.id}`} initialRun={showReadOnlyRun ? run : null} workspace={workspace}
+      mode={mode} providerId={showReadOnlyRun ? run.providerId : props.providerId}
+      variant={showReadOnlyRun ? getProviderVariantById(run.providerId)?.variant ?? props.variant : props.variant} /></Suspense>;
   }
   // Ownership must resolve before mounting any composer/provider controller.
-  if ((requested && run === undefined && !error) || (!requested && mode === "developer" && workspaceLoading)) return <div className="flex h-full items-center justify-center"><span className="text-xs text-primary-500">Loading conversation…</span></div>;
+  if ((requested && run === undefined && !error) || (!requested && mode === "developer" && workspaceLoading)) return <div className="flex h-full items-center justify-center bg-primary dark:bg-primary-950"><span className="text-xs text-primary-500">Loading conversation…</span></div>;
   return <InteractiveWorkspaceProviderPage {...props} />;
 }
 
-function WorkspaceTerminalDock({ workspace }: {
-  workspace: { id: string; name: string; rootPath: string };
-}) {
-  const { isOpen, close } = useBottomTerminal();
-  return <WorkspaceTerminal workspaceId={workspace.id} workspaceName={workspace.name}
-    rootPath={workspace.rootPath} isOpen={isOpen} onHide={close} />;
-}
-
 function InteractiveWorkspaceProviderPage({
-  providerId,
-  variant,
+  providerId: pageProviderId,
+  variant: pageVariant,
   browserChatOnly = false,
 }: WorkspaceProviderPageProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
   const backendId = useAppSelector((state) => state.backends.activeBackendId);
+  const browserPanel = useBrowserPanel();
+  const ws = useWorkspacePage(pageProviderId, browserChatOnly, browserPanel.providerSpaceIds);
+  const providerId = ws.contextParts.providerId ?? pageProviderId;
+  const variant = providerId === pageProviderId ? pageVariant : getProviderVariantById(providerId)?.variant ?? pageVariant;
   // Per-variant page behavior comes straight from the descriptor table —
   // no props to forget or default divergently. Per-mode shape comes from its
   // sibling table the same way.
@@ -169,23 +162,20 @@ function InteractiveWorkspaceProviderPage({
     selectedCollectionId,
     selectedCollection,
   );
-  const ws = useWorkspacePage(providerId, browserChatOnly);
-  const { toggleChatPin } = useChatActions();
   const changeConversationSettings = ws.setConversationSettings;
   const mcpPanel = useMcpAppPanel();
   const openMcpAppTool = mcpPanel?.openTool;
   useMcpAppConversation(ws);
   const { activeSpace } = useActiveSpace();
   const [abortRun] = useAbortRunMutation();
-  const { data: providerData } = useGetProviderByIdQuery(providerId);
+  const { currentData: providerData } = useGetProviderByIdQuery(providerId);
   useEffect(() => {
     if (browserChatOnly && providerData) {
       void window.api.browserChat.postAction({ type: "providerChanged", providerId });
     }
   }, [browserChatOnly, providerData, providerId]);
-  const browserPanel = useBrowserPanel();
   const openHtmlAppPreview = browserPanel.openHtmlAppPreview;
-  const reviewActive = ws.activeTab === "review" && !!ws.currentWorkspace && modeConfig.showChangesTab;
+  const reviewActive = !ws.splitReview && ws.activeTab === "review" && !!ws.currentWorkspace && modeConfig.showWorkspaceReview;
   const reviewVisible = reviewActive && !browserPanel.isExpanded && !mcpPanel?.isExpanded;
   const [expandedReviewWorkspace, setExpandedReviewWorkspace] = useState<string | null>(null);
   const reviewExpanded = reviewVisible && expandedReviewWorkspace === ws.currentWorkspace?.id;
@@ -226,6 +216,8 @@ function InteractiveWorkspaceProviderPage({
     contextItems: chatContextItems,
     setGoal: setChatDraft,
     handleModelChange: changeChatModel,
+    handleDraftSpaceChange: changeDraftSpace,
+    handleHandoff: changeRunProvider,
     handleSelectRunTab: selectChatRunTab,
     handleExecute: executeChat,
     setUploadedFiles: setChatUploads,
@@ -256,6 +248,7 @@ function InteractiveWorkspaceProviderPage({
       route: location.pathname,
       activeTab: chatActiveTab,
       activeSpace,
+      providerSpaceIds: ws.providerSpaces?.map((space) => space.id),
       providerId,
       ownerKey: browserOwnerKey,
       mode: browserChatMode,
@@ -272,7 +265,7 @@ function InteractiveWorkspaceProviderPage({
     browserChatOnly, nativeOverlay, browserExpanded,
     browserOwnerKey, browserChatMode, location.pathname,
     chatActiveTab, chatDraft, chatSelectedModel, chatContextItems,
-    activeSpace, providerId, selectedCollectionId, composerQueue, queueSnapshot, ws.additionalDirectories, ws.conversationSettings, ws.conversationSettingsReady,
+    activeSpace, providerId, ws.providerSpaces, selectedCollectionId, composerQueue, queueSnapshot, ws.additionalDirectories, ws.conversationSettings, ws.conversationSettingsReady,
   ]);
   useBrowserChatPublisher(browserChatContext, ws.uploadedFiles);
 
@@ -317,6 +310,15 @@ function InteractiveWorkspaceProviderPage({
         case "draft":
           if (action.ownerKey === browserOwnerKey) setChatDraft(action.draft);
           break;
+        case "openProviderSettings":
+          if (action.ownerKey === browserOwnerKey) navigate(`/settings?section=${variant}`);
+          break;
+        case "composerSpace":
+          if (action.ownerKey === browserOwnerKey && action.providerId === providerId) {
+            if (chatComposerRunId) void changeRunProvider(action.spaceId);
+            else changeDraftSpace(action.spaceId);
+          }
+          break;
         case "model":
           if (action.providerId === providerId && (!action.ownerKey || action.ownerKey === browserOwnerKey)) void changeChatModel(action.model, action.source);
           break;
@@ -328,10 +330,21 @@ function InteractiveWorkspaceProviderPage({
           break;
         case "selectRun":
           if (action.ownerKey !== browserOwnerKey) break;
-          dispatch(transferRightPaneContext({
-            fromKey: action.ownerKey,
-            toKey: runOwnerKey(store.getState().backends.activeBackendId ?? "local", action.runId),
-          }));
+          if (action.submitted) {
+            const { targetSpaceId, settings, order } = action.submitted;
+            const sentProvider = targetSpaceId
+              ? ws.providerSpaces.find((space) => space.id === targetSpaceId)?.providerId
+              : providerId;
+            if (sentProvider) dispatch(rememberSentModel({
+              backendId, providerId: sentProvider, spaceId: targetSpaceId ?? ws.contextParts.spaceId, settings, order,
+            }));
+          }
+          if (!chatComposerRunId) {
+            dispatch(transferRightPaneContext({
+              fromKey: action.ownerKey,
+              toKey: runOwnerKey(store.getState().backends.activeBackendId ?? "local", action.runId),
+            }));
+          }
           selectChatRunTab(action.runId);
           if (!modeConfig.showTabs) navigate(`/code/runs/${action.runId}`);
           break;
@@ -379,7 +392,7 @@ function InteractiveWorkspaceProviderPage({
   }, [
     browserChatOnly, nativeOverlay, browserExpanded, browserChatMode,
     browserOwnerKey, setBrowserChatMode, modeConfig.showTabs,
-    navigate, providerId, setChatDraft, changeChatModel, selectChatRunTab,
+    navigate, variant, providerId, backendId, ws.contextParts.spaceId, ws.providerSpaces, setChatDraft, changeChatModel, changeDraftSpace, changeRunProvider, selectChatRunTab,
     setChatUploads, dispatch, openMcpAppTool, openHtmlAppPreview, chatComposerRunId, chatRunQueue, submitChatSnapshot, setChatDirectories, abortRun, changeConversationSettings,
   ]);
   useLayoutEffect(() => {
@@ -394,23 +407,19 @@ function InteractiveWorkspaceProviderPage({
     authTerminal.session?.providerId === providerId
       ? authTerminal.session
       : null;
-  const showWorkspaceTerminal =
-    !!ws.currentWorkspace && modeConfig.showTerminal;
-
   const { pendingApprovals, respond: respondToolApproval } = useToolApproval(
     ws.runs,
   );
 
+  const multipleWorkspaceChats = useContext(PaneChromeContext)?.multipleWorkspaceChats;
   const useCenteredPromptLayout =
     (ws.showEmptyState && onboardingCompleted) || ws.showNewRunTab;
 
   const currentApproval = ws.activeRunId
     ? pendingApprovals.find((approval) => approval.runId === ws.activeRunId)
     : undefined;
-  const currentPlanApproval = isExitPlanApproval(currentApproval)
-    ? currentApproval
-    : undefined;
-  const blockingApproval = currentPlanApproval ? undefined : currentApproval;
+  const { blockingApproval, planApproval: currentPlanApproval, apply: handleApplyPlan, dismiss: handleDismissPlan } =
+    usePlanApproval({ ws, approval: currentApproval, accountId: account?.id, planExit: planExitConfig });
   const currentStructuralPlan = useMemo(() => {
     const activeTurn = ws.currentTurns.find(
       (turn) => turn.status === "active",
@@ -441,105 +450,51 @@ function InteractiveWorkspaceProviderPage({
     [ws],
   );
 
-  const planTransport = getTransport();
-  const planAccountId = account?.id;
-  const decideCurrentPlan = useCallback(async (toolCallId: number, decision: "apply" | "dismiss") => {
-    const runId = ws.activeRunId ?? ws.composerRun?.id;
-    if (!runId || !planAccountId) throw new Error("Open the plan's conversation before deciding it.");
-    return submitPlanDecision({ runId, accountId: planAccountId, toolCallId, decision,
-      approvalRequestId: currentPlanApproval?.requestId, approvalToken: currentPlanApproval?.approvalToken }, async () => {
-      if (decision !== "apply" || !planExitConfig) return;
-      const current = ws.conversationSettings.config as Record<string, unknown>;
-      if (current[planExitConfig.key] === planExitConfig.planValue && !await ws.handleSettingsConfigChange({ [planExitConfig.key]: planExitConfig.nextValue })) {
-        throw new Error("Could not save the plan execution settings. Retry.");
-      }
-    }, planTransport);
-  }, [ws, planAccountId, currentPlanApproval, planExitConfig, planTransport]);
-  const handleApplyPlan = useCallback((toolCallId: number) => decideCurrentPlan(toolCallId, "apply"), [decideCurrentPlan]);
-  const handleDismissPlan = useCallback((toolCallId: number) => decideCurrentPlan(toolCallId, "dismiss"), [decideCurrentPlan]);
-
   const tabBar = useMemo(
     () =>
-      // Project chat navigation keeps one conversation tab without a create action.
-      !modeConfig.showTabs || (!ws.useProjectChats && (ws.showEmptyState || ws.isEmptyStatePending)) ? null : (
+      // The project sidebar owns chat creation and switching.
+      !modeConfig.showTabs ? null : (
         <WorkspaceTabs
           variant={variant}
-          runs={ws.tabRuns}
-          conversationPresentation={ws.useProjectChats ? "single" : "tabs"}
-          onArchiveRun={ws.useProjectChats ? ws.handleArchiveRun : undefined}
+          conversation={ws.showNewRunTab ? undefined : ws.tabRuns[0]}
+          onArchiveRun={ws.handleArchiveRun}
           activeTab={ws.activeTab}
-          hasSelectedFile={!!ws.selectedFile}
+          hasSelectedFile={!!ws.selectedFile && !ws.splitEditor}
           fileName={ws.selectedFile?.name}
           issueTabs={ws.openIssueTabs}
-          signalTabs={ws.openSignalTabs}
-          noteTabs={ws.openNoteTabs}
-          reviewTabOpen={ws.reviewTabOpen}
+          reviewTabOpen={ws.reviewTabOpen && !ws.splitReview}
           onSelectReviewTab={ws.handleSelectReviewTab}
           onCloseReviewTab={ws.handleCloseReviewTab}
           onSelectEditorTab={ws.handleSelectEditorTab}
           onSelectRunTab={ws.handleSelectRunTab}
-          onCloseTab={ws.handleCloseTab}
-          onToggleRunPin={toggleChatPin}
-          onRenameRun={ws.handleRenameRun}
-          onNewRun={ws.handleNewRun}
           onSelectIssueTab={ws.handleSelectIssueTab}
           onCloseIssueTab={ws.handleCloseIssueTab}
-          onSelectSignalTab={ws.handleSelectSignalTab}
-          onCloseSignalTab={ws.handleCloseSignalTab}
-          onSelectNoteTab={ws.handleSelectNoteTab}
-          onCloseNoteTab={ws.handleCloseNoteTab}
           onCloseEditorTab={ws.handleCloseEditorTab}
-          showNewRunTab={ws.showNewRunTab}
           onSelectNewRunTab={ws.handleSelectNewRunTab}
-          onCloseNewRunTab={ws.handleCloseNewRunTab}
         />
       ),
     [
       variant,
       modeConfig.showTabs,
-      ws.showEmptyState,
-      ws.isEmptyStatePending,
       ws.tabRuns,
-      ws.useProjectChats,
       ws.handleArchiveRun,
       ws.activeTab,
       ws.selectedFile,
+      ws.splitEditor,
       ws.openIssueTabs,
-      ws.openSignalTabs,
-      ws.openNoteTabs,
       ws.reviewTabOpen,
+      ws.splitReview,
       ws.handleSelectReviewTab,
       ws.handleCloseReviewTab,
       ws.handleSelectEditorTab,
       ws.handleSelectRunTab,
-      ws.handleCloseTab,
-      toggleChatPin,
-      ws.handleRenameRun,
-      ws.handleNewRun,
       ws.handleSelectIssueTab,
       ws.handleCloseIssueTab,
-      ws.handleSelectSignalTab,
-      ws.handleCloseSignalTab,
-      ws.handleSelectNoteTab,
-      ws.handleCloseNoteTab,
       ws.handleCloseEditorTab,
       ws.showNewRunTab,
       ws.handleSelectNewRunTab,
-      ws.handleCloseNewRunTab,
     ],
   );
-
-  const isFirstTabActive = isFirstWorkspaceTabActive({
-    selectedFile: ws.selectedFile,
-    activeTab: ws.activeTab,
-    openIssueTabs: ws.openIssueTabs,
-    openSignalTabs: ws.openSignalTabs,
-    openNoteTabs: ws.openNoteTabs,
-    reviewTabOpen: ws.reviewTabOpen,
-    runs: ws.tabRuns,
-    pinnedRunsFirst: !ws.useProjectChats,
-    showNewRunTab: ws.showNewRunTab,
-  });
 
   const mainHeader = useMemo(
     () => modeConfig.showTabs
@@ -550,22 +505,16 @@ function InteractiveWorkspaceProviderPage({
     [modeConfig.showTabs, tabBar, ws.showEmptyState, ws.isEmptyStatePending, ws.activeRunId, ws.activeRun, variant],
   );
 
-  // Keep the full workspace strip until its run list is known, even when a
-  // saved file/new-run tab already makes the destination non-empty.
+  // Keep the current header until the destination has loaded its chats.
   const headerPending = ws.isEmptyStatePending || (modeConfig.showTabs && !ws.runsLoaded);
-  // An expanded browser owns the surface edge; workspace tabs must not square it.
-  useSetMainHeader(
-    mainHeader,
-    !!mainHeader && !reviewExpanded && !browserPanel.isExpanded && (!modeConfig.showTabs || isFirstTabActive),
-    headerPending,
-  );
+  useSetMainHeader(mainHeader, headerPending);
 
-  const routeTopRounding = useWorkspaceRouteTopRounding();
   const floatingPanel = reviewVisible ? {
     isExpanded: true, chatVisible: reviewChatVisible, chatMode: reviewChatMode,
     chatHost: reviewChatHost, setChatMode: setReviewChatMode, nativeOverlay: false,
   } : mcpPanel?.isExpanded && mcpPanel.ownerKey === ws.ownerKey ? { ...mcpPanel, nativeOverlay: false   } : browserPanel;
-  const dockedComposer = !floatingPanel.isExpanded && onboardingCompleted && !ws.showEmptyState && !ws.showNewRunTab && !ws.isEmptyStatePending;
+  const historyOnly = providerId === LEGACY_COPILOT_PROVIDER_ID;
+  const dockedComposer = !historyOnly && !floatingPanel.isExpanded && onboardingCompleted && !ws.showEmptyState && !ws.showNewRunTab && !ws.isEmptyStatePending;
   const dockedApproval = !floatingPanel.isExpanded && !!ws.activeRunId && !currentPlanApproval && !ws.showEmptyState && !ws.showNewRunTab;
   useVoiceChatPresence(!browserChatOnly && !floatingPanel.isExpanded && !useCenteredPromptLayout
     && !ws.showEmptyState && !ws.isEmptyStatePending
@@ -625,9 +574,10 @@ function InteractiveWorkspaceProviderPage({
     setChatDirectories(directories);
     if (browserChatOnly) void window.api.browserChat.postAction({ type: "directories", ownerKey: browserOwnerKey, directories });
   }, [browserChatOnly, browserOwnerKey, setChatDirectories]);
-  const handleBrowserSubmit = useCallback(async (message?: string) => {
+  const handleBrowserSubmit = useCallback(async (message?: string, options?: { handoff: ComposerHandoff }) => {
+    if (ws.providerInactive && !options?.handoff) return;
     if (browserChatOnly && ws.runQueue && (ws.composerRun?.status === "running" || ws.composerRun?.status === "queued" || ws.runQueue.queue?.messages.length)) {
-      if (browserQueueSubmitRef.current) return;
+      if (options?.handoff || browserQueueSubmitRef.current) return;
       browserQueueSubmitRef.current = true;
       setBrowserQueueSubmitting(true);
       const state = store.getState().workspace;
@@ -662,7 +612,8 @@ function InteractiveWorkspaceProviderPage({
     const before = store.getState().workspace;
     const submittedContext = before.composerContextKey === browserOwnerKey
       ? before.contextItems : before.contextItemsByKey[browserOwnerKey] ?? [];
-    const submittedRunId = await executeChat(message);
+    const order = messageSubmissionOrder();
+    const submittedRunId = await executeChat(message, options);
     if (!browserChatOnly) return;
     if (submittedRunId && submittedContext.length) {
       // The child clears its own composer, but the parent is the authoritative
@@ -682,12 +633,15 @@ function InteractiveWorkspaceProviderPage({
     // Parent context echoes can change the child's tab while execute awaits
     // IPC. Report the operation's result instead of inspecting that UI state.
     if (submittedRunId) {
+      const submitted = options?.handoff
+        ? { settings: store.getState().workspace.conversationSettingsByKey[browserOwnerKey], order, targetSpaceId: options.handoff.targetSpaceId }
+        : { settings: ws.conversationSettings, order };
       void window.api.browserChat.postAction({
-        type: "selectRun", ownerKey: browserOwnerKey, runId: submittedRunId,
+        type: "selectRun", ownerKey: browserOwnerKey, runId: submittedRunId, submitted,
       });
     }
   }, [browserChatOnly, browserOwnerKey, executeChat, ws.runQueue, ws.composerRun?.status,
-    ws.additionalDirectories, ws.conversationSettings, chatSelectedModel, handleBrowserDraftChange, handleBrowserUploadsChange, dispatch]);
+    ws.additionalDirectories, ws.conversationSettings, ws.providerInactive, chatSelectedModel, handleBrowserDraftChange, handleBrowserUploadsChange, dispatch]);
   const handleBrowserComposerHeight = useCallback((height: number) => {
     if (browserChatOnly) {
       void window.api.browserChat.postAction({ type: "composerHeight", height });
@@ -713,8 +667,36 @@ function InteractiveWorkspaceProviderPage({
   const chatFileDragDepth = useRef(0);
   const chatDropEnabled = !reviewVisible && !floatingPanel.isExpanded && !ws.isEmptyStatePending &&
     (useCenteredPromptLayout || (!!ws.activeRunId && ws.activeTab === ws.activeRunId));
-  const browserComposer = (browserChatOnly || !floatingPanel.nativeOverlay) && onboardingCompleted && !ws.isEmptyStatePending ? (
+  const targetRun = ws.composerRun;
+  const choices = ws.providerSpaces ?? [];
+  const providerDisabled = ws.isLoading || ws.handoffDisabled || targetRun?.status === "running" || targetRun?.status === "queued";
+  const canSwitch = choices.length > 0 && (!targetRun || supportsHandoff(targetRun));
+  const handoffTargets = ws.providerInactive && targetRun && canSwitch
+    ? { spaces: choices, disabled: providerDisabled } : undefined;
+  const renderProviders = !ws.providerInactive && canSwitch
+    ? () => (
+      <ComposerProviderList spaces={choices} activeSpaceId={ws.contextParts.spaceId}
+        disabled={providerDisabled}
+        handoff={!!targetRun}
+        onSpaceChange={(spaceId) => {
+          if (spaceId === ws.contextParts.spaceId) return;
+          if (browserChatOnly) {
+            void window.api.browserChat.postAction({ type: "composerSpace", ownerKey: browserOwnerKey, providerId, spaceId });
+          } else if (targetRun) {
+            void changeRunProvider(spaceId);
+          } else {
+            changeDraftSpace(spaceId);
+          }
+        }} />
+    ) : undefined;
+  const browserComposer = !historyOnly && (browserChatOnly || !floatingPanel.nativeOverlay) && onboardingCompleted && !ws.isEmptyStatePending ? (
     <WorkspaceInput
+      providerInactive={ws.providerInactive}
+      handoffTargets={handoffTargets}
+      onOpenProviderSettings={browserChatOnly ? () => {
+        void window.api.browserChat.postAction({ type: "openProviderSettings", ownerKey: browserOwnerKey });
+      } : undefined}
+      renderProviders={renderProviders}
       runQueue={browserRunQueue}
       goal={ws.goal}
       onGoalChange={handleBrowserDraftChange}
@@ -731,7 +713,6 @@ function InteractiveWorkspaceProviderPage({
       settingsReady={ws.conversationSettingsReady}
       onSettingsConfigChange={handleBrowserSettingsChange}
       workspacePath={ws.currentWorkspace?.rootPath}
-      projectId={ws.currentWorkspace?.projectId ?? undefined}
       uploadedFiles={ws.uploadedFiles}
       onUploadedFilesChange={handleBrowserUploadsChange}
       additionalDirectories={ws.additionalDirectories}
@@ -756,7 +737,7 @@ function InteractiveWorkspaceProviderPage({
           titleControl={reviewActive && ws.sendTarget
             ? <ComposerSendTargetSelect key={floatingPanel.chatMode} target={ws.sendTarget} onChange={ws.handleSendTargetChange} variant="title" />
             : undefined}
-          iconTooltip={browserSelectedRun?.title?.trim() || "New run"}
+          iconTooltip={browserSelectedRun?.title?.trim() || "New chat"}
           activity={browserSelectedRun?.status === "running" || browserSelectedRun?.status === "queued"
             ? browserSelectedRun.status : null}
           mode={floatingPanel.chatMode}
@@ -768,6 +749,7 @@ function InteractiveWorkspaceProviderPage({
               <ComposerQueueCard
                 controls={browserRunQueue}
                 isRunning={ws.composerRun?.status === "running" || ws.composerRun?.status === "queued"}
+                surfaceClassName="border-primary-950/8 dark:border-primary/10"
               />
             </div>
           )}
@@ -796,7 +778,6 @@ function InteractiveWorkspaceProviderPage({
                   eventsEndRef={ws.eventsEndRef as RefObject<HTMLDivElement>}
             history={ws.history}
                   issueTabs={ws.openIssueTabs}
-                  signalTabs={ws.openSignalTabs}
                   turns={ws.currentTurns}
                   variant={variant}
                   onForkRun={enableForkRun ? ws.handleForkRun : undefined}
@@ -846,10 +827,8 @@ function InteractiveWorkspaceProviderPage({
         centers over this content column (not the whole window — the embedded
         browser panel is a native view layered above the renderer). */}
     <div
-      data-workspace-route=""
-      className={`relative flex flex-col h-full ${routeTopRounding} overflow-hidden overscroll-none`}
+      className="relative flex h-full flex-col overflow-hidden overscroll-none"
     >
-      {/* Separate painted panes leave the translucent shell visible between chat and terminal. */}
       <div
         className="relative flex min-h-0 flex-1 flex-col rounded-b-2xl bg-primary dark:bg-primary-950"
         onDragEnter={chatDropEnabled ? (event) => {
@@ -892,30 +871,29 @@ function InteractiveWorkspaceProviderPage({
           <span className="mt-2 text-sm text-primary-700 dark:text-primary-200">Drop a file here to attach it to the conversation</span>
         </div>
       )}
-      {/* `content-inset` on the transcript and composer, but not on the
-          terminal below them: the session box only covers the top-right of the
-          content, so the terminal keeps the full width. */}
       <div className="content-inset flex-1 overflow-hidden noscrollbar min-h-0">
-        {reviewVisible && ws.currentWorkspace ? <WorkspaceReview key={ws.currentWorkspace.id}
-          workspaceId={ws.currentWorkspace.id} rootPath={ws.currentWorkspace.rootPath}
-          isExpanded={reviewExpanded} onToggleExpanded={() => setExpandedReviewWorkspace(reviewExpanded ? null : ws.currentWorkspace!.id)}
-          chatVisible={reviewChatVisible} onToggleChat={() => setReviewChatVisible(!reviewChatVisible)}
-          setChatHost={setReviewChatHost} onCommentAdded={showReviewChat} />
-          : floatingPanel.isExpanded ? null : useCenteredPromptLayout ? (
-          <div
-            className={`flex h-full min-h-0 flex-col items-center justify-center-safe gap-4 overflow-y-auto overscroll-none py-10 noscrollbar ${CONTENT_COLUMN_GUTTER}`}
-          >
+        {reviewVisible && ws.currentWorkspace ? (
+          <LazyWorkspaceReview key={ws.currentWorkspace.id}
+            workspaceId={ws.currentWorkspace.id} rootPath={ws.currentWorkspace.rootPath}
+            isExpanded={reviewExpanded} onToggleExpanded={() => setExpandedReviewWorkspace(reviewExpanded ? null : ws.currentWorkspace!.id)}
+            chatVisible={reviewChatVisible} onToggleChat={() => setReviewChatVisible(!reviewChatVisible)}
+            setChatHost={setReviewChatHost} onCommentAdded={showReviewChat} />
+        ) : floatingPanel.isExpanded ? null : useCenteredPromptLayout ? (
+          <div className={`h-full ${CENTERED_COMPOSER_COLUMN}`}>
             <WorkspaceEmptyState />
             <div className="w-full flex flex-col items-center gap-2">
-              <div className="mx-auto w-full max-w-210 ">
+              {!multipleWorkspaceChats && <div className="mx-auto w-full max-w-210">
                 <NewConversationContextSelect
                   workspace={ws.currentWorkspace}
                   project={newChatProject}
                   onChange={ws.handleNewConversationContextChange}
                   disabled={ws.isLoading}
                 />
-              </div>
+              </div>}
               <WorkspaceInput
+                providerInactive={ws.providerInactive}
+                handoffTargets={handoffTargets}
+                renderProviders={renderProviders}
                 runQueue={ws.runQueue}
                 goal={ws.goal}
                 onGoalChange={ws.setGoal}
@@ -931,13 +909,13 @@ function InteractiveWorkspaceProviderPage({
                 settingsReady={ws.conversationSettingsReady}
                 onSettingsConfigChange={ws.handleSettingsConfigChange}
                 workspacePath={ws.currentWorkspace?.rootPath}
-                projectId={ws.currentWorkspace?.projectId ?? undefined}
                 uploadedFiles={ws.uploadedFiles}
                 onUploadedFilesChange={ws.setUploadedFiles}
                 additionalDirectories={ws.additionalDirectories}
                 onAdditionalDirectoriesChange={ws.setAdditionalDirectories}
                 onStop={handleStop}
                 isNewRunTabActive={ws.showNewRunTab}
+                newChatFocusKey={location.key}
                 layout="centered"
                 providerNoticeClassName="mb-0"
               />
@@ -953,7 +931,6 @@ function InteractiveWorkspaceProviderPage({
             eventsEndRef={ws.eventsEndRef as RefObject<HTMLDivElement>}
             history={ws.history}
             issueTabs={ws.openIssueTabs}
-            signalTabs={ws.openSignalTabs}
             turns={ws.currentTurns}
             variant={variant}
             onForkRun={enableForkRun ? ws.handleForkRun : undefined}
@@ -1011,6 +988,9 @@ function InteractiveWorkspaceProviderPage({
         >
           {dockedComposer ? (
             <WorkspaceInput
+              providerInactive={ws.providerInactive}
+              handoffTargets={handoffTargets}
+              renderProviders={renderProviders}
               runQueue={ws.runQueue}
               goal={ws.goal}
               onGoalChange={ws.setGoal}
@@ -1030,7 +1010,6 @@ function InteractiveWorkspaceProviderPage({
               sendTarget={ws.sendTarget}
               onSendTargetChange={ws.handleSendTargetChange}
               workspacePath={ws.currentWorkspace?.rootPath}
-              projectId={ws.currentWorkspace?.projectId ?? undefined}
               uploadedFiles={ws.uploadedFiles}
               onUploadedFilesChange={ws.setUploadedFiles}
               additionalDirectories={ws.additionalDirectories}
@@ -1045,7 +1024,7 @@ function InteractiveWorkspaceProviderPage({
       </div>
       </div>
 
-      {activeAuthTerminal ? (
+      {activeAuthTerminal && (
         <TerminalSection
           id={`auth-${activeAuthTerminal.id}`}
           isOpen
@@ -1054,7 +1033,7 @@ function InteractiveWorkspaceProviderPage({
           onPendingCommandSent={authTerminal.markCommandSent}
           onClose={authTerminal.close}
         />
-      ) : showWorkspaceTerminal && <WorkspaceTerminalDock workspace={ws.currentWorkspace!} />}
+      )}
     </div>
     </AsyncQuestionDialogProvider>
     </PluginLogoProvider>

@@ -1,11 +1,6 @@
 import { useRef, useState, type MouseEvent } from "react";
-import {
-  Button,
-  DropdownMenu,
-  DropdownMenuItem,
-  DropdownMenuSub,
-} from "@/components/ui";
-import { Bridge, DeviceLaptop, Layers } from "@/components/ui/icons";
+import { ActionDropdown, Button } from "@/components/ui";
+import { Bridge, DeviceLaptop, SidebarFilter } from "@/components/ui/icons";
 import type { WorkspaceListSources } from "@/lib/redux/slices/appSettingsSlice";
 
 interface SourceFilterProps {
@@ -16,52 +11,6 @@ interface SourceFilterProps {
   ) => void;
 }
 
-function SourceChoices({ sources, onSourceVisibleChange }: SourceFilterProps) {
-  return (
-    <>
-      <DropdownMenuItem
-        selection="multiple"
-        selected={sources.local}
-        onClick={() => onSourceVisibleChange("local", !sources.local)}
-      >
-        <DeviceLaptop className="size-3.5 shrink-0" />
-        Local
-      </DropdownMenuItem>
-      <DropdownMenuItem
-        selection="multiple"
-        selected={sources.bridge}
-        onClick={() => onSourceVisibleChange("bridge", !sources.bridge)}
-      >
-        <Bridge className="size-3.75 shrink-0" />
-        Bridge
-      </DropdownMenuItem>
-    </>
-  );
-}
-
-/** Sources row. `aligned` reserves the check column used by sibling radio rows. */
-export function SourceFilterSubmenu({
-  aligned = false,
-  ...props
-}: SourceFilterProps & { aligned?: boolean }) {
-  return (
-    <DropdownMenuSub
-      label={
-        <>
-          {aligned && <span className="size-4 shrink-0" aria-hidden="true" />}
-          Sources
-        </>
-      }
-    >
-      <SourceChoices {...props} />
-    </DropdownMenuSub>
-  );
-}
-
-/**
- * A filter button whose menu is only Sources for now. More rows can land
- * beside that submenu without changing the button.
- */
 export function SourceFilterButton({
   sources,
   onSourceVisibleChange,
@@ -97,24 +46,21 @@ export function SourceFilterButton({
         aria-expanded={isOpen}
         className={
           isOpen || sourcesFiltered
-            ? "button-neutral border-0 text-primary-900 dark:text-primary-100"
+            ? "bg-shell-selection text-primary-900 dark:text-primary-100 enabled:hover:bg-shell-selection enabled:active:bg-shell-selection"
             : undefined
         }
       >
-        <Layers className="w-3.5 h-3.5 transition-colors" />
+        <SidebarFilter className="w-3.5 h-3.5 transition-colors" />
       </Button>
-      <DropdownMenu
-        isOpen={isOpen}
-        aria-label="Chat filters"
-        position={position}
-        onClose={() => setIsOpen(false)}
-        minWidth={160}
-      >
-        <SourceFilterSubmenu
-          sources={sources}
-          onSourceVisibleChange={onSourceVisibleChange}
-        />
-      </DropdownMenu>
+      {isOpen && <ActionDropdown label="Chat filters" position={position} triggerRef={buttonRef}
+        onClose={() => setIsOpen(false)} aboveBrowser minWidth={160} items={[
+          { label: "Sources", symbol: "line.3.horizontal.decrease.circle", submenu: [
+            { label: "Local", symbol: "laptopcomputer", icon: <DeviceLaptop className="size-3.5 shrink-0" />,
+              multiple: true, selected: sources.local, onSelect: () => onSourceVisibleChange("local", !sources.local) },
+            { label: "Bridge", symbol: "network", icon: <Bridge className="size-3.75 shrink-0" />,
+              multiple: true, selected: sources.bridge, onSelect: () => onSourceVisibleChange("bridge", !sources.bridge) },
+          ] },
+        ]} />}
     </>
   );
 }

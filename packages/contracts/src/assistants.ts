@@ -1,6 +1,7 @@
 import type { ModeId } from "./modes";
 import type { PrRefInput, PrRevision } from "./pull-requests";
 import type { ConversationSettings } from "./run-settings";
+import type { PulseFrequency, RoutineSchedule } from "./routine-schedule";
 import type { ApprovalKind } from "./runs";
 
 export const ASSISTANT_AVATAR_COLORS = ["coral", "amber", "lime", "mint", "cyan", "blue", "violet", "rose"] as const;
@@ -265,6 +266,7 @@ export interface AssistantPullRequestContext {
     truncated: boolean;
     focus?: string;
 }
+export const MAX_MATE_TASK_LENGTH = 24_000;
 export interface AssistantAssignment {
     id: string;
     accountId: string;
@@ -465,15 +467,25 @@ export interface MobileMateTasks {
 export interface MobileMateSchedule {
     title: string;
     prompt: string;
-    frequency: "hourly" | "daily" | "weekdays" | "weekly";
+    frequency: PulseFrequency;
     dayOfWeek: number | null;
     hour: number;
     minute: number;
     timezone: string;
 }
 
+export interface MobileMateScheduleInput extends MobileMateSchedule {
+    /** Omit for a legacy save, or send null to clear an existing calendar rule. */
+    recurrence?: RoutineSchedule | null;
+}
+
 /** List responses carry a prompt preview. A selected id returns the complete schedule. */
 export interface MobileMateRoutine extends MobileMateSchedule {
+    /** Only requested by clients advertising support for the full calendar response. */
+    schedule?: RoutineSchedule | null;
+    scheduleEnabled?: boolean;
+    hasWebhook?: boolean;
+    canEditSchedule?: boolean;
     id: string;
     workspaceId: string | null;
     isActive: boolean;
@@ -498,7 +510,7 @@ export type MobileMateChange =
     | { action: "assign"; title: string; prompt: string }
     | { action: "cancelTask" | "checkTask"; id: string }
     | { action: "followup"; id: string; message: string }
-    | { action: "createRoutine"; schedule: MobileMateSchedule; workspaceId: string | null }
-    | { action: "updateRoutine"; id: string; schedule: MobileMateSchedule; revision: string }
+    | { action: "createRoutine"; schedule: MobileMateScheduleInput; workspaceId: string | null }
+    | { action: "updateRoutine"; id: string; schedule: MobileMateScheduleInput; revision: string }
     | { action: "toggleRoutine"; id: string; isActive: boolean }
     | { action: "deleteRoutine" | "runRoutine"; id: string };

@@ -13,6 +13,8 @@ export interface RunEvent {
 export interface Run {
   ownerBackendId?: string;
   isReplica?: boolean;
+  isArchived?: boolean;
+  sessionId?: string | null;
   id: string;
   workspaceId?: string | null;
   assistantId?: string | null;
@@ -23,6 +25,7 @@ export interface Run {
   goal: string;
   title?: string;
   providerId: string;
+  previousProviderIds?: string[];
   model?: string | null;
   configSnapshot?: Record<string, unknown> | null;
   startedAt?: Date;

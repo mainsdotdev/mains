@@ -63,6 +63,15 @@ public struct PairedBackend: Codable, Equatable, Sendable {
     public var pairedAt: Date? = nil
 }
 
+public struct ConversationTarget: Equatable, Sendable {
+    public let providerId: String
+    public let spaceId: String?
+
+    var payload: JSONValue {
+        .object(["providerId": .string(providerId), "spaceId": spaceId.map(JSONValue.string) ?? .null])
+    }
+}
+
 public struct Conversation: Codable, Equatable, Identifiable, Sendable {
     public let id: String
     public let accountId: String
@@ -72,6 +81,7 @@ public struct Conversation: Codable, Equatable, Identifiable, Sendable {
     public var assistantId: String? = nil
     public var workspaceId: String? = nil
     public var collectionId: String? = nil
+    public var chatSectionId: String? = nil
     public var pinnedAt: Date? = nil
     public let title: String?
     public var status: String
@@ -86,11 +96,23 @@ public struct Conversation: Codable, Equatable, Identifiable, Sendable {
         let label = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return label.isEmpty ? "Untitled chat" : label
     }
+    public var isReadOnly: Bool { isReplica == true || Provider.isRetired(providerId) }
     public var isActive: Bool { status == "queued" || status == "running" }
-    public var isPinnableChat: Bool { assistantId == nil && (mode == "work" || mode == "chat") }
+    public var target: ConversationTarget { .init(providerId: providerId, spaceId: spaceId) }
+    public var previousProviderIds: [String]? = nil
+    /// In last-use order. Draw the current provider last, in front.
+    public var providerIDs: [String] {
+        var seen: Set<String> = [providerId]
+        return (previousProviderIds ?? []).filter { !$0.isEmpty && seen.insert($0).inserted } + [providerId]
+    }
+    public var forkUnavailable: Bool? = nil
+    public var handoffUnavailable: Bool? = nil
+    public var isPinnableChat: Bool {
+        assistantId == nil && (mode == "work" || mode == "chat" || (mode == "developer" && workspaceId != nil))
+    }
     public var supportsSteering: Bool { ["codex", "claude_code", "antigravity"].contains(providerId) }
     public var canSteer: Bool { status == "running" && supportsSteering && isReplica != true }
-    public var canFork: Bool { !isActive && isReplica != true && !isArchived && archivedReplyError == nil }
+    public var canFork: Bool { providerId != "antigravity" && forkUnavailable != true && !isActive && !isReadOnly && !isArchived && archivedReplyError == nil }
     public var archivedReplyError: String? {
         // A provider-archived chat is distinct from Mains' isArchived flag.
         // The backend currently exposes this state through its normalized error.
@@ -112,6 +134,12 @@ public struct Space: Codable, Equatable, Identifiable, Sendable {
 }
 
 public struct Workspace: Codable, Equatable, Identifiable, Sendable {
+    public struct Metadata: Codable, Equatable, Sendable {
+        public struct Worktree: Codable, Equatable, Sendable { public let enabled: Bool? }
+        public let worktree: Worktree?
+        public let lastBranch: String?
+    }
+    public var metadata: Metadata? = nil
     public let id: String
     public let name: String
     public let isArchived: Bool
@@ -215,6 +243,75 @@ public struct HistoryPage: Codable, Equatable, Sendable {
     public var activity: HistoryActivityRange? = nil
 }
 
+/// One confirmed live window. Only its complete page can enter the offline cache.
+struct HistoryWindowRead: Sendable {
+    let page: HistoryPage
+    let token: String?
+    let unchanged: Bool
+
+    static func request(_ payload: JSONValue, base: Self?) -> JSONValue {
+        var body = payload.objectValue
+        var sync: [String: JSONValue] = ["version": .number(1)]
+        if let token = base?.token { sync["base"] = .string(token) }
+        body["historySync"] = .object(sync)
+        return .object(body)
+    }
+
+    private struct Order: Decodable {
+        let artifacts: [Int]
+        let toolCalls: [Int]
+        let turns: [Int]
+    }
+
+    init(_ response: JSONValue, runID: String, base: Self?) throws {
+        let rows = try response.decode(HistoryPage.self)
+        guard let sync = response.objectValue["historySync"] else {
+            // Older computers send a complete page even if a base was offered.
+            page = rows; token = nil; unchanged = false
+            return
+        }
+        guard sync["version"] == .number(1), let next = sync["token"].string,
+              !next.isEmpty, next.utf16.count <= 64,
+              rows.artifacts.allSatisfy({ $0.runId == runID }) else { throw MainsError.invalidReply }
+        token = next
+        if sync.objectValue["base"] == nil && sync.objectValue["order"] == nil {
+            guard Set(rows.artifacts.map(\.id)).count == rows.artifacts.count,
+                  Set(rows.toolCalls.map(\.id)).count == rows.toolCalls.count,
+                  Set(rows.turns.map(\.id)).count == rows.turns.count else { throw MainsError.invalidReply }
+            page = rows; unchanged = false
+            return
+        }
+        guard let base, let expected = base.token, sync["base"].string == expected else { throw MainsError.invalidReply }
+        let order = try sync["order"].decode(Order.self)
+        page = HistoryPage(
+            artifacts: try Self.merge(rows.artifacts, into: base.page.artifacts, order: order.artifacts, id: \.id),
+            toolCalls: try Self.merge(rows.toolCalls, into: base.page.toolCalls, order: order.toolCalls, id: \.id),
+            turns: try Self.merge(rows.turns, into: base.page.turns, order: order.turns, id: \.id),
+            start: rows.start, end: rows.end, last: rows.last, hasOlder: rows.hasOlder, hasNewer: rows.hasNewer, activity: rows.activity)
+        unchanged = rows.artifacts.isEmpty && rows.toolCalls.isEmpty && rows.turns.isEmpty && page == base.page
+    }
+
+    private static func merge<Row>(_ changes: [Row], into previous: [Row], order: [Int], id: KeyPath<Row, Int>) throws -> [Row] {
+        if changes.isEmpty && order.elementsEqual(previous.lazy.map { $0[keyPath: id] }) { return previous }
+        // Omitted IDs are deletions. Each supplied row must be consumed exactly once.
+        var rows: [Int: Row] = [:]
+        for row in previous { rows[row[keyPath: id]] = row }
+        var changed = Set<Int>()
+        for row in changes {
+            let key = row[keyPath: id]
+            guard changed.insert(key).inserted else { throw MainsError.invalidReply }
+            rows[key] = row
+        }
+        let result = try order.map { key in
+            guard let row = rows.removeValue(forKey: key) else { throw MainsError.invalidReply }
+            changed.remove(key)
+            return row
+        }
+        guard changed.isEmpty else { throw MainsError.invalidReply }
+        return result
+    }
+}
+
 public struct HistoryActivityRange: Codable, Equatable, Identifiable, Sendable {
     public let start: HistoryCursor
     public let end: HistoryCursor
@@ -223,6 +320,9 @@ public struct HistoryActivityRange: Codable, Equatable, Identifiable, Sendable {
 }
 
 public enum Provider {
+    // Older paired computers and saved transcripts can still supply this ID.
+    public static func isRetired(_ id: String) -> Bool { id == "copilot_cli" }
+
     public static func name(_ id: String) -> String {
         switch id {
         case "codex": "Codex"

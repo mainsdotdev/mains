@@ -5,8 +5,9 @@ import { PreviewPanelControls } from "@/components/layout/preview-panel-controls
 import { ShellHeader } from "@/components/layout/shell-header";
 import { useShellHeaderChrome } from "@/hooks/use-shell-header-chrome";
 import { useHtmlAppIcon } from "@/hooks/use-html-app-icon";
+import { isMacDesktop } from "@/lib/platform/platform";
 import { proxiedImageSrc } from "@/lib/proxied-image-src";
-import { useMainHeader } from "@/hooks/use-main-header";
+import { cn } from "@/lib/cn";
 import { BaseTab } from "./base-tab";
 
 export interface BrowserTabViewModel {
@@ -67,31 +68,35 @@ export function BrowserTabIcon({
   isLoading,
   isCrashed,
   isHtmlPreview,
-}: Pick<BrowserTabViewModel, "tabId" | "faviconUrl" | "isLoading" | "isCrashed" | "isHtmlPreview">) {
+  fallbackIcon = Web,
+  className,
+}: Pick<BrowserTabViewModel, "tabId" | "faviconUrl" | "isLoading" | "isCrashed" | "isHtmlPreview"> & {
+  fallbackIcon?: typeof Web;
+  className?: string;
+}) {
   const appIcon = useHtmlAppIcon(isHtmlPreview ? { tabId } : null, !isLoading);
-  const src = isHtmlPreview ? appIcon : proxiedImageSrc(faviconUrl);
+  const src = isHtmlPreview ? appIcon : proxiedImageSrc(faviconUrl, isMacDesktop ? "favicon" : "proxy");
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
   if (src && failedSrc !== src) {
     return (
       <img
+        crossOrigin={src.startsWith("mains-img://favicon?") ? "anonymous" : undefined}
         src={src}
         alt=""
         aria-hidden="true"
         draggable={false}
         onError={() => setFailedSrc(src)}
-        className={`size-4 shrink-0 rounded-[3px] object-contain ${
-          isLoading ? "animate-pulse opacity-60" : ""
-        }`}
+        className={cn("size-4 shrink-0 rounded-[3px] object-contain", isLoading && "animate-pulse opacity-60", className)}
       />
     );
   }
 
-  const Icon = isHtmlPreview ? AppWindow : Web;
+  const Icon = isHtmlPreview ? AppWindow : fallbackIcon;
   return (
     <Icon
       aria-hidden="true"
-      className={`size-4 shrink-0 ${isCrashed ? "text-danger" : ""} ${isLoading ? "animate-pulse" : ""}`}
+      className={cn("size-4 shrink-0", isCrashed && "text-danger", isLoading && "animate-pulse", className)}
     />
   );
 }
@@ -111,16 +116,11 @@ export function BrowserTabStrip({
   closeTabShortcutLabel,
   inMainHeader,
 }: BrowserTabStripProps) {
-  const { header } = useMainHeader();
   const { headerInsetLeft } = useShellHeaderChrome(sidebarCollapsed);
   const reserveHeaderInset = isExpanded && !inMainHeader && !!headerInsetLeft;
-  const firstTabFlush = !reserveHeaderInset &&
-    (!inMainHeader || (!header && !sidebarCollapsed)) &&
-    tabs[0]?.tabId === activeTabId;
 
   return (
     <ShellHeader
-      data-browser-flush-tab-active={firstTabFlush ? "true" : undefined}
       paddingLeft={reserveHeaderInset ? headerInsetLeft : undefined}
       reserveWindowControls={reserveLayoutControls && !inMainHeader}
       // The main header already reserves the globe. pr-2 here would slide Restore left of Expand.
@@ -135,15 +135,13 @@ export function BrowserTabStrip({
         createAction={<Button variant="icon" onClick={onCreate} tooltip="New tab" tooltipShortcut={newTabShortcutLabel}
           tooltipPosition="bottom-left" aria-label="New browser tab" className="p-1! rounded-lg hover:bg-primary/5!"><Plus className="size-4" /></Button>}
       >
-        {tabs.map((tab, index) => {
+        {tabs.map((tab) => {
           const active = tab.tabId === activeTabId;
           const title = tab.title || "New tab";
           return (
             <BaseTab
               key={tab.tabId}
               isActive={active}
-              isFirst={index === 0 && (!inMainHeader || !header)}
-              showLeadingCorner={inMainHeader ? undefined : index > 0 || !!reserveHeaderInset}
               role="tab"
               ariaLabel={title}
               onClick={() => onActivate(tab.tabId)}

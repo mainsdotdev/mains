@@ -6,11 +6,19 @@ import { useVoicePreview } from "./use-voice-preview";
 let nextPlay: (() => Promise<void>) | undefined;
 class PreviewAudio extends EventTarget {
   static all: PreviewAudio[] = [];
-  src: string; paused = true; ended = false;
+  private source = "";
+  crossOrigin: string | null = null;
+  originAtAssignment: string | null = null;
+  get src() { return this.source; }
+  set src(value: string) {
+    if (value) this.originAtAssignment = this.crossOrigin;
+    this.source = value;
+  }
+  paused = true; ended = false;
   pause = vi.fn(() => { this.paused = true; });
   load = vi.fn(); removeAttribute = vi.fn((name: string) => { if (name === "src") this.src = ""; });
   play: ReturnType<typeof vi.fn>;
-  constructor(src: string) {
+  constructor(src = "") {
     super(); this.src = src; const effect = nextPlay; nextPlay = undefined;
     this.play = vi.fn(() => { this.paused = false; return effect ? effect() : Promise.resolve(); }); PreviewAudio.all.push(this);
   }
@@ -26,7 +34,104 @@ class Context {
 }
 const Wrapper = ({ children }: { children: ReactNode }) => <StrictMode>{children}</StrictMode>;
 beforeEach(() => { PreviewAudio.all = []; Context.all = []; nextPlay = undefined; vi.stubGlobal("Audio", PreviewAudio); vi.stubGlobal("AudioContext", Context); });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+const english = (voice: string) => `https://persistent.oaistatic.com/voice/previews/${voice}.en.bidibidi.m4a`;
+
+it("sets anonymous CORS before assigning a remote sample and never follows a successful recording with a local one", () => {
+  const view = renderHook(useVoicePreview, { wrapper: Wrapper });
+  act(() => { view.result.current.play("fathom", english("fathom")); });
+  const remote = PreviewAudio.all[0];
+  expect(remote.src).toBe(english("fathom"));
+  expect(remote.originAtAssignment).toBe("anonymous");
+  expect(view.result.current.getAudioLevels(100).output).toBeGreaterThan(0);
+  act(() => { remote.dispatchEvent(new Event("ended")); remote.dispatchEvent(new Event("error")); });
+  expect(PreviewAudio.all).toHaveLength(1);
+  expect(view.result.current).toMatchObject({ playingVoice: null, error: null });
+});
+
+it.each([["fathom", "arbor", "media error"], ["glimmer", "sol", "rejection"], ["orbit", "spruce", "throw"]])(
+  "falls back from %s to bundled %s once on %s and retains the selection's cancel handle", async (voice, local, failure) => {
+    if (failure === "rejection") nextPlay = () => Promise.reject(new Error("Offline"));
+    if (failure === "throw") nextPlay = () => { throw new Error("Unsupported codec"); };
+    const view = renderHook(useVoicePreview, { wrapper: Wrapper });
+    let cancel!: () => void;
+    await act(async () => {
+      cancel = view.result.current.play(voice, english(voice));
+      if (failure === "media error") PreviewAudio.all[0].dispatchEvent(new Event("error"));
+    });
+    expect(PreviewAudio.all).toHaveLength(2);
+    const [remote, bundled] = PreviewAudio.all;
+    expect(remote.pause).toHaveBeenCalledOnce();
+    expect(Context.all[0].close).toHaveBeenCalledOnce();
+    expect(bundled.src).toContain(`${local}.en.wav`);
+    expect(bundled.play).toHaveBeenCalledOnce();
+    expect(view.result.current).toMatchObject({ playingVoice: voice, error: null });
+    act(() => { cancel(); remote.dispatchEvent(new Event("error")); });
+    expect(bundled.pause).toHaveBeenCalledOnce();
+    expect(Context.all[1].close).toHaveBeenCalledOnce();
+    expect(view.result.current).toMatchObject({ playingVoice: null, error: null });
+    expect(PreviewAudio.all).toHaveLength(2);
+  },
+);
+
+it.each(["stop", "replace", "unmount", "fallback"])("ignores late remote failures after %s", async (action) => {
+  let reject!: (error: Error) => void;
+  nextPlay = () => new Promise<void>((_resolve, fail) => { reject = fail; });
+  const view = renderHook(useVoicePreview, { wrapper: Wrapper });
+  act(() => { view.result.current.play("cove", english("cove")); });
+  const remote = PreviewAudio.all[0];
+  act(() => {
+    if (action === "replace") view.result.current.play("aube", english("aube"));
+    else if (action === "unmount") view.unmount();
+    else if (action === "fallback") remote.dispatchEvent(new Event("error"));
+    else view.result.current.stop();
+  });
+  await act(async () => {
+    reject(new Error("Late rejection"));
+    remote.dispatchEvent(new Event("error"));
+    remote.dispatchEvent(new Event("ended"));
+  });
+  expect(remote.pause).toHaveBeenCalledOnce();
+  if (action === "replace" || action === "fallback") {
+    expect(PreviewAudio.all).toHaveLength(2);
+    expect(view.result.current).toMatchObject({ playingVoice: action === "replace" ? "aube" : "cove", error: null });
+    expect(PreviewAudio.all[1].pause).not.toHaveBeenCalled();
+  } else expect(PreviewAudio.all).toHaveLength(1);
+});
+
+it("allows a remote-only voice to be retried without substituting a different voice", () => {
+  const view = renderHook(useVoicePreview, { wrapper: Wrapper });
+  act(() => { view.result.current.play("aube", english("aube")); PreviewAudio.all[0].dispatchEvent(new Event("error")); });
+  expect(PreviewAudio.all).toHaveLength(1);
+  expect(view.result.current.error).toContain("Unable to play");
+  act(() => { view.result.current.play("aube", english("aube")); });
+  expect(PreviewAudio.all[1].src).toBe(english("aube"));
+  expect(view.result.current).toMatchObject({ playingVoice: "aube", error: null });
+});
+
+it("times out a stalled connection, releases it and ignores a late start", async () => {
+  vi.useFakeTimers();
+  let start!: () => void;
+  nextPlay = () => new Promise<void>((resolve) => { start = resolve; });
+  const view = renderHook(useVoicePreview, { wrapper: Wrapper });
+  act(() => { view.result.current.play("cove", english("cove")); });
+  act(() => { vi.advanceTimersByTime(10_000); });
+  expect(PreviewAudio.all[0].pause).toHaveBeenCalledOnce();
+  expect(PreviewAudio.all[1].src).toContain("cove.en.wav");
+  await act(async () => { start(); await vi.advanceTimersByTimeAsync(10_000); });
+  expect(view.result.current).toMatchObject({ playingVoice: "cove", error: null });
+  expect(PreviewAudio.all).toHaveLength(2);
+});
+
+it("does not time out a recording after playback has started", async () => {
+  vi.useFakeTimers();
+  const view = renderHook(useVoicePreview, { wrapper: Wrapper });
+  await act(async () => { view.result.current.play("aube", english("aube")); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  expect(PreviewAudio.all[0].pause).not.toHaveBeenCalled();
+  expect(view.result.current).toMatchObject({ playingVoice: "aube", error: null });
+});
+
 it("turns a synchronous play failure into a retryable error and releases the acquired sample", () => {
   nextPlay = () => { throw new Error("Playback unavailable"); };
   const view = renderHook(useVoicePreview, { wrapper: Wrapper });

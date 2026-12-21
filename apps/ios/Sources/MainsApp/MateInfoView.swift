@@ -67,6 +67,7 @@ struct MateInfoView: View {
 
     let session: BackendSession
     let mateID: String
+    let avatarMotion: MateAvatarMotion?
     let openChat: (String, String?) -> Void
 
     @Environment(\.scenePhase) private var scenePhase
@@ -96,9 +97,10 @@ struct MateInfoView: View {
     @State private var scrollPosition = ScrollPosition()
 
     init(session: BackendSession, mateID: String, initialProfile: MateInfoProfile? = nil,
-         openChat: @escaping (String, String?) -> Void) {
+         avatarMotion: MateAvatarMotion? = nil, openChat: @escaping (String, String?) -> Void) {
         self.session = session
         self.mateID = mateID
+        self.avatarMotion = avatarMotion
         self.openChat = openChat
         _profile = State(initialValue: initialProfile)
         _rendersAvatar = State(initialValue: initialProfile == nil)
@@ -261,7 +263,7 @@ struct MateInfoView: View {
         let layout = compact ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 6))
         return layout {
             Group {
-                if let mate { headerAvatar(mate) }
+                if let mate { headerAvatar(mate, compact: compact) }
                 else { Circle().fill(skeletonFill) }
             }
             .frame(width: compact ? 48 : 106, height: compact ? 48 : 106)
@@ -289,9 +291,13 @@ struct MateInfoView: View {
         .padding(.bottom, 12)
     }
 
-    @ViewBuilder private func headerAvatar(_ mate: Mate) -> some View {
+    @ViewBuilder private func headerAvatar(_ mate: Mate, compact: Bool) -> some View {
         if let preset = MateRobotAssets.catalogue?.preset(for: mate.avatar, mateID: mate.id) {
-            MateRobotPreview(preset: preset, acceptsDrag: false, renders: rendersAvatar)
+            let motion = avatarMotion ?? session.mateAvatarMotion(for: mate)
+            MateRobotPreview(preset: preset, acceptsDrag: false, renders: rendersAvatar, motion: motion)
+                .overlay(alignment: .bottomTrailing) {
+                    MateAvatarBadge(motion: motion, compact: compact).padding(compact ? 1 : 8)
+                }
         } else {
             MateRobotThumbnail(preset: nil)
         }
@@ -552,14 +558,14 @@ struct MateInfoView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Button { sheet = .routine(routine.id) } label: {
                         MateInfoRow(title: routine.schedule.title,
-                                    subtitle: "\(routine.schedule.displayTime) · \(routine.schedule.timezone)",
+                                    subtitle: routine.calendarDescription,
                                     preview: routine.schedule.prompt, icon: "clock.arrow.circlepath")
                     }
                     .buttonStyle(.plain)
-                    if routine.isActive, let next = routine.nextRunAt {
+                    if routine.isActive, routine.scheduleEnabled != false, let next = routine.nextRunAt {
                         Text("Next: \(next.formatted(date: .abbreviated, time: .shortened))").font(.caption)
                     } else {
-                        Text(routine.isActive ? "Scheduled" : "Paused").font(.caption)
+                        Text(routine.statusLabel).font(.caption)
                     }
                     if let status = routine.lastAssignmentStatus {
                         Text("Last task: \(mateTaskStatus(status))").font(.caption).foregroundStyle(.secondary)

@@ -1,6 +1,10 @@
-# Voice previews
+# English fallback recordings
 
-English preview recordings copied from the installed OpenAI Codex desktop bundle at `/Applications/ChatGPT.app/Contents/Resources/app.asar` on 2026-10-04. These are local playback assets; previews do not open a realtime conversation.
+Settings prefers the English recording supplied by the Codex account catalog.
+These local samples cover older catalogs and failed downloads. Arbor, Sol and
+Spruce also serve the native IDs `fathom`, `glimmer` and `orbit`.
+
+The recordings were copied from the installed OpenAI Codex desktop bundle at `/Applications/ChatGPT.app/Contents/Resources/app.asar` on 2026-10-04.
 
 - `arbor.en.wav`: `webview/assets/arbor.en.25550aca-970193c595b6.wav`
 - `breeze.en.wav`: `webview/assets/breeze.en.da5035ec-9a51e302b768.wav`

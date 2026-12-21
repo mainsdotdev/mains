@@ -3,7 +3,6 @@ import { acknowledgeProviderLogin, closeProviderLogin, openProviderLogin, type P
 export type { ProviderAuthTerminalState } from "@/features/workspace/lib/provider-auth-terminal";
 import type { FileNode, FileContentResponse } from "@/features/workspace/types/file-explorer";
 import type { IssueWithEntity } from "@/lib/redux/api/entitiesApi";
-import type { SignalWithEntity } from "@/lib/redux/api/signalsApi";
 import {
   contextItemKey,
   isSameContextItem,
@@ -13,8 +12,10 @@ import {
 import { isRunTab } from "@/features/workspace/lib/repo-utils";
 import { PROVIDER_IDS } from "../../../../shared/provider-ids";
 import { snapshotRunSettingConfig, type ConversationSettings } from "@mains/contracts/run-settings";
+import { transferRightPaneContext } from "../pane-actions";
 import {
   isWorkspaceDraftOwnerKey,
+  isWorkspaceChatDraftOwnerKey,
   isWorkspaceViewKey,
   runOwnerKey,
   providerSettingsKey,
@@ -22,13 +23,14 @@ import {
   workspaceReviewKey,
 } from "../../../../shared/ui-state-keys";
 
-export interface ReviewTab {
-  id: string;
-  title: string;
-  status: string;
-}
 
-export type WorkspaceSidebarTab = "files" | "changes" | "reviews";
+/** The model actually submitted, independent of the chat currently on screen. */
+export interface SentMessageModel {
+  spaceId: string;
+  providerId: string;
+  model: string;
+  effort: Pick<ConversationSettings["config"], "effortLevel" | "modelReasoningEffort" | "thinkingMode" | "ultracode">;
+}
 
 export interface EditorRevealTarget {
   fullPath: string;
@@ -41,15 +43,14 @@ export interface EditorRevealTarget {
 
 interface WorkspaceViewSnapshot {
   selectedFile: FileNode | null;
+  editorMinimized?: boolean;
   explorerExpandedPaths: string[];
   activeTab: string;
   openRunIds?: string[];
   previousNonEditorTab: string | null;
   openIssueTabs: IssueWithEntity[];
-  openSignalTabs: SignalWithEntity[];
-  openNoteTabs: ReviewTab[];
-  sidebarTab: WorkspaceSidebarTab;
   reviewTabOpen?: boolean;
+  reviewMinimized?: boolean;
   reviewRunId?: string | null;
 }
 
@@ -64,20 +65,32 @@ export interface WorkspaceState {
   /** The currently loaded local UI snapshot, distinct from the domain workspace. */
   workspaceViewKey: string | null;
   workspaceViews: Record<string, WorkspaceViewSnapshot>;
+  /** A split draft keeps the same composer owner when it becomes the workspace's main chat. */
+  primaryChatDraftByView: Record<string, { id: string; spaceId: string }>;
   /** Review progress and accordion choices for each file's current patch. */
   reviewFileStatesByWorkspace: Record<string, Record<string, ReviewFileState>>;
   /** A new workspace may land on its newest run; restored views keep their tab. */
   workspaceViewNeedsDefaultRun: boolean;
   activeWorkspaceIdByProvider: Record<string, string>;
   selectedModelByProvider: Record<string, string>;
+  /** Last catalogue label for a selected model, scoped to its backend and provider. */
+  modelDisplayNameByKey: Record<string, string>;
   conversationSettingsByKey: Record<string, ConversationSettings>;
+  pendingRunHandoffs: Record<string, true>;
   lastRunSettingsByProvider: Record<string, ConversationSettings>;
+  /** Most recent first, at most one accepted send per provider. */
+  recentSentModelsByBackend: Record<string, SentMessageModel[]>;
+  lastSentOrderByProvider: Record<string, number>;
   /** In-flight settings intent is renderer-local and is never persisted. */
   runSettingsIntentByProvider: Record<string, { revision: number; ownerKey: string }>;
   lastRunSettingsRevisionByProvider: Record<string, number>;
   selectedProviderId: string;
+  /** Mounted run only. Opening an existing chat must leave new-chat preferences alone. */
+  composerRunSpace: { backendId: string | null; spaceId: string | null; providerId: string; mode: string } | null;
+  lastWorkspaceByBackend: Record<string, string>;
   thinkingEnabled: boolean;
   selectedFile: FileNode | null;
+  editorMinimized: boolean;
   selectedFileContent: FileContentResponse | null;
   isLoadingFileContent: boolean;
   fileContentError: string | null;
@@ -93,14 +106,13 @@ export interface WorkspaceState {
    * unmount the explorer.
    */
   explorerExpandedPaths: string[];
-  sidebarTab: WorkspaceSidebarTab;
   activeTab: "editor" | string;
   /** Explicitly opened chats, independent of the workspace's conversation history. */
   openRunIds: string[];
   /** Tab that was active before "editor" was opened — used to restore on editor close. */
   previousNonEditorTab: string | null;
   /**
-   * What the next message carries besides its text — files, issues, signals,
+   * What the next message carries besides its text — files, issues,
    * skills, and browser/code selections in one insertion-ordered list. See
    * `features/workspace/lib/composer-context.ts` for the union and its identity
    * rules; read it through `useComposerContext()`.
@@ -115,12 +127,9 @@ export interface WorkspaceState {
   /** The conversation opened from each plugin page, scoped to backend/space/app. */
   mcpAppRunIdByKey: Record<string, string>;
   openIssueTabs: IssueWithEntity[];
-  openSignalTabs: SignalWithEntity[];
-  openNoteTabs: ReviewTab[];
   reviewTabOpen: boolean;
+  reviewMinimized: boolean;
   reviewRunId: string | null;
-  pendingGoal: string | null;
-  pendingAutoExecute: boolean;
   /**
    * Purpose-scoped provider login terminal. Unlike the general workspace
    * terminal this may be shown in every mode, but only after an explicit
@@ -150,23 +159,30 @@ const initialState: WorkspaceState = {
   activeWorkspaceId: null,
   workspaceViewKey: null,
   workspaceViews: {},
+  primaryChatDraftByView: {},
   reviewFileStatesByWorkspace: {},
   workspaceViewNeedsDefaultRun: false,
   activeWorkspaceIdByProvider: {},
   selectedModelByProvider: {},
+  modelDisplayNameByKey: {},
   conversationSettingsByKey: {},
+  pendingRunHandoffs: {},
   lastRunSettingsByProvider: {},
+  recentSentModelsByBackend: {},
+  lastSentOrderByProvider: {},
   runSettingsIntentByProvider: {},
   lastRunSettingsRevisionByProvider: {},
   selectedProviderId: PROVIDER_IDS.claude,
+  composerRunSpace: null,
+  lastWorkspaceByBackend: {},
   thinkingEnabled: false,
   selectedFile: null,
+  editorMinimized: false,
   selectedFileContent: null,
   isLoadingFileContent: false,
   fileContentError: null,
   editorRevealTarget: null,
   explorerExpandedPaths: [],
-  sidebarTab: "files",
   activeTab: "editor",
   openRunIds: [],
   previousNonEditorTab: null,
@@ -178,12 +194,9 @@ const initialState: WorkspaceState = {
   runDirectoryDrafts: {},
   mcpAppRunIdByKey: {},
   openIssueTabs: [],
-  openSignalTabs: [],
-  openNoteTabs: [],
   reviewTabOpen: false,
+  reviewMinimized: false,
   reviewRunId: null,
-  pendingGoal: null,
-  pendingAutoExecute: false,
   providerAuthTerminal: null,
   pendingReviewTarget: null,
   pendingRunId: null,
@@ -194,35 +207,52 @@ const initialState: WorkspaceState = {
 function snapshotWorkspaceView(state: WorkspaceState): WorkspaceViewSnapshot {
   return {
     selectedFile: state.selectedFile?.extension === "diff" ? null : state.selectedFile,
+    editorMinimized: state.editorMinimized || undefined,
     explorerExpandedPaths: state.explorerExpandedPaths,
     activeTab: state.activeTab,
     openRunIds: state.openRunIds,
     previousNonEditorTab: state.previousNonEditorTab,
     openIssueTabs: state.openIssueTabs,
-    openSignalTabs: state.openSignalTabs,
-    openNoteTabs: state.openNoteTabs,
-    sidebarTab: state.sidebarTab,
     reviewTabOpen: state.reviewTabOpen,
+    reviewMinimized: state.reviewMinimized || undefined,
     reviewRunId: state.reviewRunId,
   };
 }
 
 function restoreWorkspaceView(state: WorkspaceState, view?: WorkspaceViewSnapshot): void {
   state.selectedFile = view?.selectedFile ?? null;
+  state.editorMinimized = view?.editorMinimized ?? false;
   state.selectedFileContent = null;
   state.fileContentError = null;
   state.isLoadingFileContent = false;
   state.editorRevealTarget = null;
   state.explorerExpandedPaths = view?.explorerExpandedPaths ?? [];
-  state.sidebarTab = view?.sidebarTab ?? "files";
   state.activeTab = view?.activeTab ?? "editor";
   state.openRunIds = view?.openRunIds ?? (view && isRunTab(view.activeTab) ? [view.activeTab] : []);
   state.previousNonEditorTab = view?.previousNonEditorTab ?? null;
   state.openIssueTabs = view?.openIssueTabs ?? [];
-  state.openSignalTabs = view?.openSignalTabs ?? [];
-  state.openNoteTabs = view?.openNoteTabs ?? [];
   state.reviewTabOpen = view?.reviewTabOpen ?? false;
+  state.reviewMinimized = view?.reviewMinimized ?? false;
   state.reviewRunId = view?.reviewRunId ?? null;
+}
+
+function activateComposerContext(state: WorkspaceState, key: string) {
+  state.composerContextReady = true;
+  if (state.composerContextKey === key) return;
+  // Appshots are captured outside a chat and follow the next message,
+  // even if the user navigates before sending it.
+  const appshots = state.contextItems.filter((item) => item.kind === "appshot");
+  state.contextItemsByKey[state.composerContextKey] = state.contextItems
+    .filter((item) => item.kind !== "appshot");
+  state.composerContextKey = key;
+  const owned = state.contextItemsByKey[key] ?? [];
+  state.contextItems = [...owned];
+  for (const appshot of appshots) {
+    if (!state.contextItems.some((item) => isSameContextItem(item, appshot))) {
+      state.contextItems.push(appshot);
+    }
+  }
+  state.contextItemsByKey[key] = state.contextItems;
 }
 
 function saveReviewFileState(state: WorkspaceState, key: string, path: string, file: ReviewFileState): void {
@@ -265,9 +295,16 @@ const workspaceSlice = createSlice({
   name: "workspace",
   initialState,
   reducers: {
+    setRunHandoffPending: (state, { payload }: PayloadAction<{ key: string; pending: boolean }>) => {
+      if (payload.pending) state.pendingRunHandoffs[payload.key] = true;
+      else delete state.pendingRunHandoffs[payload.key];
+    },
+    setComposerRunSpace: (state, { payload }: PayloadAction<WorkspaceState["composerRunSpace"]>) => {
+      state.composerRunSpace = payload;
+    },
     activateWorkspaceView: (
       state,
-      action: PayloadAction<{ key: string; workspaceId: string | null; providerId: string; rememberWorkspace?: boolean }>,
+      action: PayloadAction<{ key: string; workspaceId: string | null; providerId: string; backendId?: string | null; rememberWorkspace?: boolean }>,
     ) => {
       const { key, workspaceId, providerId, rememberWorkspace = true } = action.payload;
       if (state.workspaceViewKey !== key) {
@@ -282,26 +319,17 @@ const workspaceSlice = createSlice({
       if (state.selectedProviderId !== providerId) state.providerAuthTerminal = null;
       state.activeWorkspaceId = workspaceId;
       state.selectedProviderId = providerId;
-      if (workspaceId && rememberWorkspace) state.activeWorkspaceIdByProvider[providerId] = workspaceId;
+      if (workspaceId && rememberWorkspace) {
+        state.lastWorkspaceByBackend[action.payload.backendId ?? "local"] = workspaceId;
+        state.activeWorkspaceIdByProvider[providerId] = workspaceId;
+      }
     },
     setComposerContextKey: (state, action: PayloadAction<string>) => {
-      state.composerContextReady = true;
-      const next = action.payload;
-      if (state.composerContextKey === next) return;
-      // Appshots are captured outside a chat and follow the next message,
-      // even if the user navigates before sending it.
-      const appshots = state.contextItems.filter((item) => item.kind === "appshot");
-      state.contextItemsByKey[state.composerContextKey] = state.contextItems
-        .filter((item) => item.kind !== "appshot");
-      state.composerContextKey = next;
-      const owned = state.contextItemsByKey[next] ?? [];
-      state.contextItems = [...owned];
-      for (const appshot of appshots) {
-        if (!state.contextItems.some((item) => isSameContextItem(item, appshot))) {
-          state.contextItems.push(appshot);
-        }
-      }
-      state.contextItemsByKey[next] = state.contextItems;
+      activateComposerContext(state, action.payload);
+    },
+    setPrimaryChatDraft: (state, { payload }: PayloadAction<{ viewKey: string; id: string; spaceId: string }>) => {
+      const { viewKey, id, spaceId } = payload;
+      state.primaryChatDraftByView[viewKey] = { id, spaceId };
     },
     setDraftText: (state, action: PayloadAction<{ key: string; text: string }>) => {
       if (action.payload.text) state.draftTextByKey[action.payload.key] = action.payload.text;
@@ -335,11 +363,29 @@ const workspaceSlice = createSlice({
 
       detachRunFromViews(state, backendId, runId);
     },
+    forgetWorkspaceChatDraft: (state, { payload }: PayloadAction<{ backendId: string; workspaceId: string; draftId: string }>) => {
+      const { backendId, workspaceId, draftId } = payload;
+      for (const [key, draft] of Object.entries(state.primaryChatDraftByView)) {
+        if (draft.id === draftId && isWorkspaceViewKey(key, backendId, workspaceId)) delete state.primaryChatDraftByView[key];
+      }
+      for (const drafts of [state.draftTextByKey, state.contextItemsByKey, state.conversationSettingsByKey, state.runDirectoryDrafts]) {
+        for (const key of Object.keys(drafts)) {
+          if (isWorkspaceChatDraftOwnerKey(key, backendId, workspaceId, draftId)) delete drafts[key];
+        }
+      }
+    },
     forgetWorkspaceUiState: (state, action: PayloadAction<{ backendId: string; workspaceId: string }>) => {
       const { backendId, workspaceId } = action.payload;
       delete state.reviewFileStatesByWorkspace[workspaceReviewKey(backendId, workspaceId)];
+      if (state.lastWorkspaceByBackend[backendId] === workspaceId) delete state.lastWorkspaceByBackend[backendId];
       for (const key of Object.keys(state.workspaceViews)) {
         if (isWorkspaceViewKey(key, backendId, workspaceId)) delete state.workspaceViews[key];
+      }
+      for (const key of Object.keys(state.primaryChatDraftByView)) {
+        if (isWorkspaceViewKey(key, backendId, workspaceId)) delete state.primaryChatDraftByView[key];
+      }
+      for (const key of Object.keys(state.runDirectoryDrafts)) {
+        if (isWorkspaceDraftOwnerKey(key, backendId, workspaceId)) delete state.runDirectoryDrafts[key];
       }
       for (const key of Object.keys(state.draftTextByKey)) {
         if (isWorkspaceDraftOwnerKey(key, backendId, workspaceId)) delete state.draftTextByKey[key];
@@ -365,11 +411,11 @@ const workspaceSlice = createSlice({
         if (selectedId === workspaceId) delete state.activeWorkspaceIdByProvider[providerId];
       }
     },
-    setWorkspaceSidebarTab: (state, action: PayloadAction<WorkspaceSidebarTab>) => {
-      state.sidebarTab = action.payload;
-    },
     setWorkspaceModel: (state, action: PayloadAction<{ providerId: string; model: string }>) => {
       state.selectedModelByProvider[action.payload.providerId] = action.payload.model;
+    },
+    rememberModelDisplayName: (state, { payload }: PayloadAction<{ key: string; name: string }>) => {
+      state.modelDisplayNameByKey[payload.key] = payload.name;
     },
     setConversationSettings: (state, action: PayloadAction<{ key: string; settings: ConversationSettings }>) => {
       state.conversationSettingsByKey[action.payload.key] = action.payload.settings;
@@ -378,6 +424,25 @@ const workspaceSlice = createSlice({
       const { backendId, providerId, ownerKey } = action.payload;
       const key = providerSettingsKey(backendId, providerId);
       state.runSettingsIntentByProvider[key] = { revision: (state.runSettingsIntentByProvider[key]?.revision ?? 0) + 1, ownerKey };
+    },
+    rememberSentModel: (state, { payload }: PayloadAction<{
+      backendId: string | null; providerId: string; spaceId: string; settings: ConversationSettings; order: number;
+    }>) => {
+      const { providerId, spaceId, settings, order } = payload;
+      const backend = payload.backendId ?? "local";
+      // Keep late acknowledgements from other providers as fallbacks, in
+      // submission order. Restored entries precede all sends in this session.
+      const key = providerSettingsKey(payload.backendId, providerId);
+      const orders = state.lastSentOrderByProvider;
+      if (order < (orders[key] ?? 0)) return;
+      orders[key] = order;
+      const { effortLevel, modelReasoningEffort, thinkingMode, ultracode } = snapshotRunSettingConfig(providerId, { ...settings.config });
+      const recent = (state.recentSentModelsByBackend[backend] ?? []).filter((item) => item.providerId !== providerId);
+      const index = recent.findIndex((item) => (orders[providerSettingsKey(payload.backendId, item.providerId)] ?? 0) <= order);
+      recent.splice(index < 0 ? recent.length : index, 0, {
+        spaceId, providerId, model: settings.model, effort: { effortLevel, modelReasoningEffort, thinkingMode, ultracode },
+      });
+      state.recentSentModelsByBackend[backend] = recent;
     },
     rememberRunSettings: (state, action: PayloadAction<{ backendId: string | null; providerId: string; settings: ConversationSettings; revision?: number }>) => {
       const { backendId, providerId, settings } = action.payload;
@@ -411,6 +476,9 @@ const workspaceSlice = createSlice({
         state.editorRevealTarget = null;
       }
     },
+    setEditorMinimized: (state, action: PayloadAction<boolean>) => {
+      state.editorMinimized = action.payload;
+    },
     revealInEditor: (state, action: PayloadAction<EditorRevealTarget>) => {
       state.editorRevealTarget = action.payload;
     },
@@ -430,6 +498,7 @@ const workspaceSlice = createSlice({
     },
     clearSelectedFile: (state) => {
       state.selectedFile = null;
+      state.editorMinimized = false;
       state.selectedFileContent = null;
       state.fileContentError = null;
       state.isLoadingFileContent = false;
@@ -467,17 +536,24 @@ const workspaceSlice = createSlice({
       state.openRunIds = state.openRunIds.filter((id) => id !== action.payload);
       if (state.previousNonEditorTab === action.payload) state.previousNonEditorTab = null;
     },
-    openReviewTab: (state) => {
+    openReviewTab: (state, action: PayloadAction<{ inPane: true } | undefined>) => {
       if (!state.reviewTabOpen) {
         const target = isRunTab(state.activeTab) ? state.activeTab : state.previousNonEditorTab;
         state.reviewRunId = target && isRunTab(target) ? target : null;
       }
       state.reviewTabOpen = true;
-      state.workspaceViewNeedsDefaultRun = false;
-      state.activeTab = "review";
+      state.reviewMinimized = false;
+      if (!action.payload?.inPane) {
+        state.workspaceViewNeedsDefaultRun = false;
+        state.activeTab = "review";
+      }
+    },
+    setReviewMinimized: (state, action: PayloadAction<boolean>) => {
+      state.reviewMinimized = action.payload;
     },
     closeReviewTab: (state) => {
       state.reviewTabOpen = false;
+      state.reviewMinimized = false;
       if (state.activeTab === "review") state.activeTab = "editor";
     },
     setReviewRunId: (state, action: PayloadAction<string | null>) => {
@@ -563,21 +639,23 @@ const workspaceSlice = createSlice({
      */
     removeContextItem: (
       state,
-      action: PayloadAction<{ kind: ContextKind; key: string }>,
+      action: PayloadAction<{ kind: ContextKind; key: string; owner?: string }>,
     ) => {
-      const { kind, key } = action.payload;
-      const removed = state.contextItems.find((item) => item.kind === kind && contextItemKey(item) === key);
-      state.contextItems = state.contextItems.filter(
+      const { kind, key, owner = state.composerContextKey } = action.payload;
+      const current = owner === state.composerContextKey ? state.contextItems : state.contextItemsByKey[owner] ?? [];
+      const removed = current.find((item) => item.kind === kind && contextItemKey(item) === key);
+      const next = current.filter(
         (item) => item.kind !== kind || contextItemKey(item) !== key,
       );
       if (removed?.kind === "mcp-app") {
-        for (const item of state.contextItems) {
+        for (const item of next) {
           if (item.kind === "mcp-app" && item.sessionId === removed.sessionId) {
             item.updateId = `${removed.updateId}:removed:${removed.id}`;
           }
         }
       }
-      state.contextItemsByKey[state.composerContextKey] = state.contextItems;
+      state.contextItemsByKey[owner] = next;
+      if (owner === state.composerContextKey) state.contextItems = next;
     },
     clearContextItems: (state) => {
       state.contextItems = [];
@@ -602,41 +680,6 @@ const workspaceSlice = createSlice({
     clearIssueTabs: (state) => {
       state.openIssueTabs = [];
     },
-    openSignalTab: (state, action: PayloadAction<SignalWithEntity>) => {
-      const entityId = action.payload.signal.entityId;
-      if (!state.openSignalTabs.some((t) => t.signal.entityId === entityId)) {
-        state.openSignalTabs.push(action.payload);
-      }
-      state.activeTab = `signal:${entityId}`;
-    },
-    closeSignalTab: (state, action: PayloadAction<string>) => {
-      const entityId = action.payload;
-      state.openSignalTabs = state.openSignalTabs.filter(
-        (t) => t.signal.entityId !== entityId,
-      );
-      if (state.activeTab === `signal:${entityId}`) {
-        state.activeTab = "editor";
-      }
-    },
-    clearSignalTabs: (state) => {
-      state.openSignalTabs = [];
-    },
-    openNoteTab: (state, action: PayloadAction<ReviewTab>) => {
-      if (!state.openNoteTabs.some((t) => t.id === action.payload.id)) {
-        state.openNoteTabs.push(action.payload);
-      }
-      state.activeTab = `note:${action.payload.id}`;
-    },
-    closeNoteTab: (state, action: PayloadAction<string>) => {
-      const noteId = action.payload;
-      state.openNoteTabs = state.openNoteTabs.filter((t) => t.id !== noteId);
-      if (state.activeTab === `note:${noteId}`) {
-        state.activeTab = "editor";
-      }
-    },
-    clearNoteTabs: (state) => {
-      state.openNoteTabs = [];
-    },
     openNewRunTab: (state) => {
       state.activeTab = "new-run";
     },
@@ -644,16 +687,6 @@ const workspaceSlice = createSlice({
       if (state.activeTab === "new-run") {
         state.activeTab = "editor";
       }
-    },
-    setPendingGoal: (state, action: PayloadAction<string>) => {
-      state.pendingGoal = action.payload;
-    },
-    setPendingAutoExecute: (state, action: PayloadAction<boolean>) => {
-      state.pendingAutoExecute = action.payload;
-    },
-    clearPendingGoal: (state) => {
-      state.pendingGoal = null;
-      state.pendingAutoExecute = false;
     },
     openProviderAuthTerminal: {
       prepare: (request: { providerId: string; command: string }) => ({ payload: { ...request, id: crypto.randomUUID() } }),
@@ -689,26 +722,40 @@ const workspaceSlice = createSlice({
       state.selectedCollectionId = action.payload;
     },
   },
+  extraReducers: (builder) => {
+    builder.addCase(transferRightPaneContext, (state, { payload: { fromKey, toKey, workspaceViewKey } }) => {
+      // Advance the active composer in the same update that moves its split layout.
+      if (workspaceViewKey && state.workspaceViewKey === workspaceViewKey && state.composerContextKey === fromKey) {
+        activateComposerContext(state, toKey);
+      }
+    });
+  },
 });
 
 export const {
   activateWorkspaceView,
+  setComposerRunSpace,
+  setRunHandoffPending,
   setComposerContextKey,
   setDraftText,
+  setPrimaryChatDraft,
   setRunDirectoryDraft,
   setMcpAppRunId,
   replaceMcpAppContext,
   forgetRunUiState,
   detachArchivedRun,
   forgetWorkspaceUiState,
-  setWorkspaceSidebarTab,
+  forgetWorkspaceChatDraft,
   setWorkspaceModel,
+  rememberModelDisplayName,
   setConversationSettings,
+  rememberSentModel,
   rememberRunSettings,
   beginRunSettingsIntent,
   transferConversationSettings,
   setWorkspaceThinkingEnabled,
   setSelectedFile,
+  setEditorMinimized,
   revealInEditor,
   clearEditorReveal,
   setSelectedFileContent,
@@ -722,6 +769,7 @@ export const {
   closeRunTab,
   detachAssistantRun,
   openReviewTab,
+  setReviewMinimized,
   closeReviewTab,
   setReviewRunId,
   setReviewFileReviewed,
@@ -735,17 +783,8 @@ export const {
   openIssueTab,
   closeIssueTab,
   clearIssueTabs,
-  openSignalTab,
-  closeSignalTab,
-  clearSignalTabs,
-  openNoteTab,
-  closeNoteTab,
-  clearNoteTabs,
   openNewRunTab,
   closeNewRunTab,
-  setPendingGoal,
-  setPendingAutoExecute,
-  clearPendingGoal,
   openProviderAuthTerminal,
   markProviderAuthCommandSent,
   closeProviderAuthTerminal,

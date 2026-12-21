@@ -19,17 +19,23 @@ export function groupCodexVoiceOptions(options: readonly SelectOption[]): Select
     option.label.normalize("NFD").replace(/\p{M}/gu, "").trim().toLowerCase(),
     option.value,
   ]));
-  const grouped: SelectOption[] = [];
+  const grouped = new Map<string, SelectOption[]>();
+  function add(option: SelectOption, fallback: string) {
+    const group = option.group || fallback;
+    const choices = grouped.get(group) ?? [];
+    choices.push({ ...option, group });
+    grouped.set(group, choices);
+  }
   for (const [group, voices] of Object.entries(voiceGroups)) {
     for (const voice of voices) {
       const option = available.get(voice) ?? available.get(idsByName.get(voice) ?? "");
       if (!option) continue;
-      grouped.push({ ...option, group });
+      add(option, group);
       available.delete(option.value);
     }
   }
   for (const option of available.values()) {
-    grouped.push({ ...option, group: "Other voices" });
+    add(option, "Other voices");
   }
-  return grouped;
+  return Array.from(grouped.values()).flat();
 }

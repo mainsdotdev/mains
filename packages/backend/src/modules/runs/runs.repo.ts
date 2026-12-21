@@ -1,18 +1,23 @@
 import { getLocalBackendId } from "../../db/backend-identity";
 import { ownedHere, ownershipOf } from "../bridge";
 import { randomUUID } from "crypto";
-import { eq, ne, desc, and, or, sql, asc, gt, gte, lt, inArray, isNull, isNotNull, getTableColumns } from "drizzle-orm";
+import { eq, ne, desc, and, or, sql, asc, gt, gte, lt, lte, inArray, isNull, isNotNull, getTableColumns } from "drizzle-orm";
 import { getDb } from "../../db/client";
 import { safeJsonParse } from "../../db/utils";
+import { normalizeAssistantAvatar } from "@mains/contracts/assistants";
 import type { ReadRunHistoryContentPayload, ReadRunHistoryPayload, RunHistoryContentPage, RunHistoryCursor } from "@mains/contracts/runs";
 import type { ChatSection, ChatSectionChatsPage, ChatSectionChatsQuery, ChatSectionCursor, ChatSectionIdentity, SetChatSectionInput } from "@mains/contracts/chat-sections";
-import { historyEndAfter } from "@mains/contracts/run-history";
+import { historyAnchorLimit, historyEndAfter } from "@mains/contracts/run-history";
 import { historyEntryTurn } from "@mains/contracts/run-progress";
 import { readAsyncQuestions, type AsyncQuestionAnswer } from "@mains/contracts/async-questions";
 import { PLAN_TOOL_NAMES } from "@mains/contracts/plan-decision";
 import { historyWindow, compareHistoryCursors as compareCursor, mobileHistoryLimits } from "./run-history";
+import { forkHistory, type ForkHistory } from "./run-fork";
 import type { SQLWrapper, SQL } from "drizzle-orm";
 import {
+  artifactHistoryTime,
+  assistants,
+  toolHistoryTime,
   chatSections,
   runs,
   runContext,
@@ -28,6 +33,7 @@ import type {
   CreateRunPayload,
   UpdateRunPayload,
   RunResponse,
+  ArchivedRunResponse,
   CreateRunContextPayload,
   RunContextResponse,
   CreateRunArtifactPayload,
@@ -50,6 +56,27 @@ import type {
 const CHAT_SECTION_PAGE_SIZE = 10;
 const CHAT_SECTION_SEARCH_BATCH_SIZE = 50;
 const chatSectionColumns = { id: chatSections.id, name: chatSections.name };
+
+// A handoff stamps every earlier turn. One indexed lookup of the first turn
+// lets single-provider chats skip the aggregate, even for long transcripts.
+function chatColumns(hiddenProviderId?: string) {
+  return {
+    ...getTableColumns(runs),
+    previousProviderIds: sql<string | null>`CASE WHEN (
+      SELECT json_extract(metadata, '$.handoffProviderId') FROM run_turns
+      WHERE run_id = runs.id ORDER BY turn_index LIMIT 1
+    ) IS NOT NULL THEN (
+      SELECT json_group_array(previous_id) FROM (
+        SELECT json_extract(metadata, '$.handoffProviderId') AS previous_id
+        FROM run_turns WHERE run_id = runs.id
+        GROUP BY previous_id
+        HAVING previous_id <> runs.provider_id
+          ${hiddenProviderId ? sql`AND previous_id <> ${hiddenProviderId}` : sql``}
+        ORDER BY max(turn_index)
+      )
+    ) END`,
+  };
+}
 
 function sectionIdentity({ accountId, sectionId }: ChatSectionIdentity) {
   return and(eq(chatSections.accountId, accountId), eq(chatSections.id, sectionId));
@@ -146,17 +173,16 @@ export const runsRepo = {
     return db.transaction(() => {
       if (request.profile === "mobile") return findMobileHistoryPage(db, request);
       // Read only chronological keys for navigation, never historical bodies.
-      const timeline = sql`SELECT ${artifactHistoryTime} AS timestamp, 'artifact' AS source, id FROM run_artifacts WHERE run_id = ${request.runId}
-        UNION ALL SELECT created_at * 1000 AS timestamp, 'tool' AS source, id FROM tool_calls WHERE run_id = ${request.runId}`;
+      const timeline = historyTimeline(request.runId);
       const first = db.get<RunHistoryCursor>(sql`SELECT * FROM (${timeline}) ORDER BY timestamp, source, id LIMIT 1`);
       const last = db.get<RunHistoryCursor>(sql`SELECT * FROM (${timeline}) ORDER BY timestamp DESC, source DESC, id DESC LIMIT 1`);
-      const anchors = db.all<RunHistoryCursor>(sql`SELECT ${artifactHistoryTime} AS timestamp, 'artifact' AS source, id
-        FROM run_artifacts WHERE run_id = ${request.runId} AND kind = 'user-prompt' ORDER BY timestamp, id`);
-      if (first && (!anchors[0] || compareCursor(first, anchors[0]) < 0)) anchors.unshift(first);
-      const range = historyWindow(anchors, request);
+      const range = promptWindow(db, request, first);
+      // Preserve the desktop payload's id order without making SQLite sort
+      // full message bodies and tool outputs in a temporary B-tree.
       const artifacts = range.start ? db.select().from(runArtifacts).where(and(eq(runArtifacts.runId, request.runId),
         historyCut(artifactHistoryTime, "artifact", runArtifacts.id, range.start, false),
-        range.end ? historyCut(artifactHistoryTime, "artifact", runArtifacts.id, range.end, true) : undefined)).all() : [];
+        range.end ? historyCut(artifactHistoryTime, "artifact", runArtifacts.id, range.end, true) : undefined))
+        .all().sort((a, b) => a.id - b.id) : [];
       const calls = range.start ? db.select({ ...getTableColumns(toolCalls),
         ...(request.deferToolOutput ? { output: sql<string | null>`CASE
           WHEN lower(${toolCalls.toolName}) IN ('read', 'bash', 'shell')
@@ -166,8 +192,9 @@ export const runsRepo = {
           THEN json_object('type', 'mains/deferred-tool-output', 'chars', length(${toolCalls.output}),
             'preview', substr(${toolCalls.output}, 1, 2000)) ELSE ${toolCalls.output} END` } : {}),
       }).from(toolCalls).where(and(eq(toolCalls.runId, request.runId),
-        historyCut(sql`${toolCalls.createdAt} * 1000`, "tool", toolCalls.id, range.start, false),
-        range.end ? historyCut(sql`${toolCalls.createdAt} * 1000`, "tool", toolCalls.id, range.end, true) : undefined)).all() : [];
+        historyCut(toolHistoryTime, "tool", toolCalls.id, range.start, false),
+        range.end ? historyCut(toolHistoryTime, "tool", toolCalls.id, range.end, true) : undefined))
+        .all().sort((a, b) => a.id - b.id) : [];
       return {
         artifacts: artifacts.map(mapArtifactRowToResponse),
         toolCalls: calls.map(mapToolCallRowToResponse),
@@ -259,11 +286,33 @@ export const runsRepo = {
     });
   },
 
-  inheritAttachmentRefs(sourceRunId: string, runId: string) {
+  readForkHistory(sourceRunId: string, turns: RunTurnResponse[], lastTurnId?: string, lastMessageArtifactId?: number) {
+    const rows = getDb().select({
+      id: runArtifacts.id,
+      kind: runArtifacts.kind, content: runArtifacts.content, contentHash: runArtifacts.contentHash,
+      createdAt: runArtifacts.createdAt, metadata: runArtifacts.metadata,
+    }).from(runArtifacts).where(and(eq(runArtifacts.runId, sourceRunId),
+      lastMessageArtifactId === undefined ? undefined : lte(runArtifacts.id, lastMessageArtifactId),
+      sql`${runArtifacts.kind} IN ('user-prompt', 'report')`)).orderBy(asc(runArtifacts.id)).all();
+    return forkHistory(rows.map((row) => ({ ...row, metadata: safeJsonParse<Record<string, unknown>>(row.metadata) })),
+      turns, lastTurnId, lastMessageArtifactId);
+  },
+
+  hasForkHistory(runId: string): boolean {
+    // The immutable prefix is inserted with the run. Inspect one row even
+    // when an existing conversation has thousands of later artifacts.
+    const first = getDb().select({ inherited: sql<number>`CASE WHEN json_valid(${runArtifacts.metadata})
+      THEN json_extract(${runArtifacts.metadata}, '$.forkHistory') END` })
+      .from(runArtifacts).where(eq(runArtifacts.runId, runId)).orderBy(asc(runArtifacts.id)).limit(1).get();
+    return first?.inherited === 1;
+  },
+
+  inheritAttachmentRefs(sourceRunId: string, runId: string, allowed?: Set<string>) {
     getDb().transaction((tx) => {
       if (!tx.select({ id: runs.id }).from(runs).where(eq(runs.id, sourceRunId)).get()) throw new Error("Source run not found");
       const refs = tx.select().from(runAttachmentRefs).where(eq(runAttachmentRefs.runId, sourceRunId)).all();
       for (const { attachmentId } of refs) {
+        if (allowed && !allowed.has(attachmentId)) continue;
         tx.insert(runAttachmentRefs).values({ runId, attachmentId, inputKey: `fork:${sourceRunId}:${attachmentId}`, ordinal: 0 }).onConflictDoNothing().run();
       }
     });
@@ -284,29 +333,44 @@ export const runsRepo = {
   // Run Operations
   // ─────────────────────────────────────────────────────────────
   async findAllRuns(limit = 100, includeArchived = false, hiddenProviderId?: string): Promise<RunResponse[]> {
-    const rows = await getDb().select().from(runs).where(and(
+    const rows = await getDb().select(chatColumns(hiddenProviderId)).from(runs).where(and(
       includeArchived ? undefined : eq(runs.isArchived, false),
       hiddenProviderId ? ne(runs.providerId, hiddenProviderId) : undefined,
     )).orderBy(desc(runs.createdAt)).limit(limit);
     return rows.map(mapRunRowToResponse);
   },
 
-  async findArchivedRuns(): Promise<RunResponse[]> {
-    const db = getDb();
-    const rows = await db
-      .select()
+  async findArchivedRuns(hiddenProviderId?: string): Promise<Omit<ArchivedRunResponse, "workspace" | "collection">[]> {
+    const rows = await getDb()
+      .select({
+        run: chatColumns(hiddenProviderId),
+        assistant: { id: assistants.id, name: assistants.name, avatar: assistants.avatar },
+      })
       .from(runs)
-      .where(eq(runs.isArchived, true))
+      .leftJoin(assistants, and(eq(assistants.id, runs.assistantId), eq(assistants.accountId, runs.accountId)))
+      .where(and(eq(runs.isArchived, true), hiddenProviderId ? ne(runs.providerId, hiddenProviderId) : undefined))
       .orderBy(desc(runs.updatedAt));
-    return rows.map(mapRunRowToResponse);
+    return rows.map(({ run, assistant }) => ({
+      ...mapRunRowToResponse(run),
+      assistant: assistant ? { ...assistant, avatar: normalizeAssistantAvatar(safeJsonParse(assistant.avatar)) } : null,
+    }));
   },
 
-  async findPinnedChats(accountId: string, limit: number): Promise<RunResponse[]> {
-    const rows = await getDb().select().from(runs).where(and(
+  visibleRunIds(ids: string[], hiddenProviderId: string): Set<string> {
+    const visible = getDb().select({ id: runs.id }).from(runs).where(and(
+      inArray(runs.id, ids), ne(runs.providerId, hiddenProviderId),
+    )).all();
+    return new Set(visible.map(row => row.id));
+  },
+
+  async findPinnedChats(accountId: string, limit: number, includeCode = false, hiddenProviderId?: string): Promise<RunResponse[]> {
+    const db = getDb();
+    const rows = await db.select(chatColumns(hiddenProviderId)).from(runs).where(and(
       eq(runs.accountId, accountId),
       eq(runs.isArchived, false),
       isNull(runs.assistantId),
-      inArray(runs.mode, ["work", "chat"]),
+      or(inArray(runs.mode, ["work", "chat"]), includeCode ? sectionChatScope(accountId, getLocalBackendId(db)) : undefined),
+      hiddenProviderId ? ne(runs.providerId, hiddenProviderId) : undefined,
       isNotNull(runs.pinnedAt),
     )).orderBy(desc(runs.pinnedAt), desc(runs.updatedAt), desc(runs.id)).limit(limit);
     return rows.map(mapRunRowToResponse);
@@ -317,10 +381,31 @@ export const runsRepo = {
       .orderBy(asc(chatSections.createdAt), asc(chatSections.id)).all();
   },
 
-  listChatSectionChats(options: ChatSectionChatsQuery, cursor: ChatSectionCursor | null): ChatSectionChatsPage<RunResponse> {
+  // A Code project combines local checkouts, worktrees and matching Bridge replicas.
+  // Pins and section membership are local to the owning computer.
+  listCodeProjectChats(accountId: string, workspaceIds: string[], cursor: ChatSectionCursor | null, hiddenProviderId?: string): ChatSectionChatsPage<RunResponse> {
+    const db = getDb();
+    const active = db.select({ id: workspaces.id }).from(workspaces).where(and(
+      eq(workspaces.accountId, accountId), eq(workspaces.isArchived, false), inArray(workspaces.id, workspaceIds),
+    ));
+    const rows = db.select(chatColumns(hiddenProviderId)).from(runs).where(and(
+      eq(runs.accountId, accountId), eq(runs.mode, "developer"), eq(runs.isArchived, false),
+      isNull(runs.assistantId), inArray(runs.workspaceId, active),
+      or(ne(runs.ownerBackendId, getLocalBackendId(db)), and(isNull(runs.pinnedAt), isNull(runs.chatSectionId))),
+      hiddenProviderId ? ne(runs.providerId, hiddenProviderId) : undefined, beforeSectionChat(cursor),
+    )).orderBy(desc(runs.updatedAt), desc(runs.id)).limit(CHAT_SECTION_PAGE_SIZE + 1).all();
+    return {
+      chats: rows.slice(0, CHAT_SECTION_PAGE_SIZE).map(mapRunRowToResponse),
+      nextCursor: rows.length > CHAT_SECTION_PAGE_SIZE ? sectionChatCursor(rows[CHAT_SECTION_PAGE_SIZE - 1]) : null,
+    };
+  },
+
+  listChatSectionChats(options: ChatSectionChatsQuery, cursor: ChatSectionCursor | null, hiddenProviderId?: string): ChatSectionChatsPage<RunResponse> {
     const db = getDb();
     const scope = and(sectionChatScope(options.accountId, getLocalBackendId(db)),
-      eq(runs.chatSectionId, options.sectionId), eq(runs.providerId, options.providerId), isNull(runs.pinnedAt));
+      eq(runs.chatSectionId, options.sectionId), isNull(runs.pinnedAt),
+      options.providerId !== undefined ? eq(runs.providerId, options.providerId) : undefined,
+      hiddenProviderId ? ne(runs.providerId, hiddenProviderId) : undefined);
     const query = options.search?.trim().toLocaleLowerCase();
     const matchingWorkspaces = new Set(options.matchingWorkspaceIds);
     const batchSize = query ? CHAT_SECTION_SEARCH_BATCH_SIZE : CHAT_SECTION_PAGE_SIZE + 1;
@@ -329,7 +414,7 @@ export const runsRepo = {
     // Walk a bounded batch at a time so search can find older chats and use the
     // same Unicode case folding as the desktop sidebar.
     while (matches.length <= CHAT_SECTION_PAGE_SIZE) {
-      const rows = db.select().from(runs).where(and(scope, beforeSectionChat(after)))
+      const rows = db.select(chatColumns(hiddenProviderId)).from(runs).where(and(scope, beforeSectionChat(after)))
         .orderBy(desc(runs.updatedAt), desc(runs.id)).limit(batchSize).all();
       matches.push(...rows.filter((row) => !query || matchingWorkspaces.has(row.workspaceId ?? "") ||
         row.title?.toLocaleLowerCase().includes(query) || row.goal?.toLocaleLowerCase().includes(query)));
@@ -389,7 +474,7 @@ export const runsRepo = {
 
   /**
    * The chat sidebar's list: newest-touched non-archived runs of one
-   * provider/mode experience.
+   * mode, across providers unless scoped by the caller.
    *
    * Pinned first — SQLite sorts NULLs last under DESC, so the ordering falls
    * out of the column itself. It also keeps a pinned chat inside the `limit`
@@ -399,14 +484,16 @@ export const runsRepo = {
    */
   async findRecentRunsByExperience(
     options: RunExperienceOptions,
+    hiddenProviderId?: string,
   ): Promise<RunResponse[]> {
     const db = getDb();
     const rows = await db
-      .select()
+      .select(chatColumns(hiddenProviderId))
       .from(runs)
       .where(
         and(
-          eq(runs.providerId, options.providerId),
+          options.providerId !== undefined ? eq(runs.providerId, options.providerId) : undefined,
+          hiddenProviderId ? ne(runs.providerId, hiddenProviderId) : undefined,
           eq(runs.accountId, options.accountId),
           eq(runs.mode, options.mode),
           eq(runs.isArchived, false),
@@ -419,7 +506,7 @@ export const runsRepo = {
       )
       .orderBy(...(options.atlasPageId
         ? [desc(runs.updatedAt), desc(runs.createdAt), desc(runs.id)]
-        : [desc(runs.pinnedAt), desc(runs.updatedAt)]))
+        : [desc(runs.pinnedAt), desc(runs.updatedAt), desc(runs.id)]))
       .limit(options.limit ?? 50);
     return rows.map(mapRunRowToResponse);
   },
@@ -428,10 +515,10 @@ export const runsRepo = {
    * Every unfinished run, oldest first — the order the background-runs dock
    * stacks them in, so a card never jumps position while another run starts.
    */
-  async findPendingRuns(): Promise<RunResponse[]> {
+  async findPendingRuns(hiddenProviderId?: string): Promise<RunResponse[]> {
     const db = getDb();
     const rows = await db
-      .select()
+      .select(chatColumns(hiddenProviderId))
       .from(runs)
       .where(
         and(
@@ -444,10 +531,10 @@ export const runsRepo = {
     return rows.map(mapRunRowToResponse);
   },
 
-  async findRunById(id: string): Promise<RunResponse | null> {
+  async findRunById(id: string, hiddenProviderId?: string): Promise<RunResponse | null> {
     const db = getDb();
     const rows = await db
-      .select()
+      .select(chatColumns(hiddenProviderId))
       .from(runs)
       .where(eq(runs.id, id))
       .limit(1);
@@ -483,7 +570,7 @@ export const runsRepo = {
     const scope = and(...conditions);
     const limit = options.limit ?? 100;
     const newestFirst = desc(runs.createdAt);
-    const query = db.select().from(runs);
+    const query = db.select(chatColumns(hiddenProviderId)).from(runs);
     const rows = options.includePinned
       ? await query.where(and(scope, or(
         and(ownedHere(runs.ownerBackendId), isNotNull(runs.pinnedAt)),
@@ -533,7 +620,8 @@ export const runsRepo = {
     return rows.map(mapRunRowToResponse);
   },
 
-  async insertRun(payload: CreateRunPayload, initialReport?: { content: string; source: string }): Promise<string> {
+  async insertRun(payload: CreateRunPayload, initial?: { content: string; source: string } |
+    { sourceRunId: string; sessionId: string | null; history: ForkHistory }): Promise<string> {
     const db = getDb();
     const row = {
       ownerBackendId: getLocalBackendId(db),
@@ -555,14 +643,26 @@ export const runsRepo = {
         ? JSON.stringify(payload.toolPolicySnapshot)
         : null,
     };
-    if (initialReport) {
+    if (initial && "history" in initial) {
+      db.transaction((tx) => {
+        tx.insert(runs).values({ ...row, sessionId: initial.sessionId }).run();
+        for (const message of initial.history.messages) {
+          tx.insert(runArtifacts).values({
+            runId: payload.id, kind: message.kind as RunArtifactResponse["kind"],
+            content: message.content, contentHash: message.contentHash,
+            createdAt: message.createdAt, metadata: JSON.stringify(message.metadata),
+          }).run();
+        }
+        this.inheritAttachmentRefs(initial.sourceRunId, payload.id, initial.history.attachmentIds);
+      });
+    } else if (initial) {
       db.transaction((tx) => {
         tx.insert(runs).values(row).run();
         tx.insert(runArtifacts).values({
           runId: payload.id,
           kind: "report",
-          content: initialReport.content,
-          metadata: JSON.stringify({ source: initialReport.source }),
+          content: initial.content,
+          metadata: JSON.stringify({ source: initial.source }),
         }).run();
       });
     } else {
@@ -571,7 +671,32 @@ export const runsRepo = {
     return payload.id;
   },
 
-  async updateRun(id: string, payload: UpdateRunPayload, options: { preserveConversationSettings?: boolean } = {}): Promise<RunResponse | null> {
+  /** Keep the run and all transcript rows. Only a settled, locally owned run
+   * can change providers, and the old native session belongs to its old driver. */
+  handoffInPlace(run: RunResponse, target: {
+    providerId: string; spaceId: string; model: string; configSnapshot: Record<string, unknown>;
+  }, hiddenProviderId?: string): RunResponse | null {
+    return getDb().transaction((tx) => {
+      const updated = tx.update(runs).set({
+        ...target, configSnapshot: JSON.stringify(target.configSnapshot), sessionId: null,
+      }).where(and(eq(runs.id, run.id), ownedHere(runs.ownerBackendId), eq(runs.accountId, run.accountId),
+        eq(runs.providerId, run.providerId), eq(runs.status, run.status), isNull(runs.assistantId),
+        eq(runs.isArchived, false))).run();
+      if (!updated.changes) return null;
+      // Usage belongs to the provider that performed the turn. Freeze that
+      // fallback before the dashboard starts seeing the new run provider.
+      tx.update(runTurns).set({
+        metadata: sql`json_set(coalesce(${runTurns.metadata}, '{}'), '$.handoffProviderId', ${run.providerId})`,
+      }).where(and(eq(runTurns.runId, run.id),
+        sql`json_extract(${runTurns.metadata}, '$.handoffProviderId') IS NULL`)).run();
+      tx.update(toolCalls).set({ providerId: run.providerId })
+        .where(and(eq(toolCalls.runId, run.id), isNull(toolCalls.providerId))).run();
+      const row = tx.select(chatColumns(hiddenProviderId)).from(runs).where(eq(runs.id, run.id)).get();
+      return row ? mapRunRowToResponse(row) : null;
+    });
+  },
+
+  async updateRun(id: string, payload: UpdateRunPayload, options: { preserveConversationSettings?: boolean; generatedTitle?: boolean } = {}): Promise<RunResponse | null> {
     const db = getDb();
     // Remembering a composer preference is not new transcript activity.
     const settingsOnly = payload.conversationSettings !== undefined && Object.keys(payload).every((key) => key === "conversationSettings");
@@ -603,8 +728,20 @@ export const runsRepo = {
     if (payload.lastError !== undefined) updateData.lastError = payload.lastError;
     if (payload.stopReason !== undefined) updateData.stopReason = payload.stopReason;
     if (payload.sessionId !== undefined) updateData.sessionId = payload.sessionId;
+    // Keep a handoff retryable until the new driver has acquired a session.
+    if (payload.sessionId) {
+      const snapshot = updateData.configSnapshot ?? runs.configSnapshot;
+      updateData.configSnapshot = sql`CASE WHEN json_extract(${snapshot}, '$.handoffPending') = 1
+        THEN json_remove(${snapshot}, '$.handoffPending') ELSE ${snapshot} END`;
+    }
 
-    await db.update(runs).set(updateData).where(eq(runs.id, id));
+    // A new native thread can suggest an automatic title, even long after
+    // the user named this chat. Keep manual renames available after a switch.
+    const allowTitle = options.generatedTitle
+      ? sql`NOT EXISTS (SELECT 1 FROM ${runTurns} WHERE ${runTurns.runId} = ${id}
+          AND json_extract(${runTurns.metadata}, '$.handoffProviderId') IS NOT NULL)`
+      : undefined;
+    await db.update(runs).set(updateData).where(and(eq(runs.id, id), allowTitle));
     return this.findRunById(id);
   },
 
@@ -1076,37 +1213,6 @@ export const runsRepo = {
   // ─────────────────────────────────────────────────────────────
   // Run Turn Changes
   // ─────────────────────────────────────────────────────────────
-  async findTurnChangesByWorkspace(workspaceId: string, limit: number) {
-    return getDb()
-      .select({
-        id: runTurnChanges.id,
-        runId: runTurnChanges.runId,
-        turnId: runTurnChanges.turnId,
-        filesJson: runTurnChanges.filesJson,
-        undoneAt: runTurnChanges.undoneAt,
-        createdAt: runTurnChanges.createdAt,
-        endedAt: runTurns.endedAt,
-      })
-      .from(runTurnChanges)
-      .innerJoin(runs, eq(runTurnChanges.runId, runs.id))
-      .innerJoin(runTurns, eq(runTurnChanges.turnId, runTurns.id))
-      .where(eq(runs.workspaceId, workspaceId))
-      .orderBy(
-        desc(runTurns.endedAt),
-        desc(runTurnChanges.createdAt),
-        desc(runTurnChanges.turnId),
-      )
-      .limit(limit);
-  },
-
-  async findRunIdsWithTurnChanges(runIds: string[]) {
-    if (runIds.length === 0) return [];
-    return getDb()
-      .selectDistinct({ runId: runTurnChanges.runId })
-      .from(runTurnChanges)
-      .where(inArray(runTurnChanges.runId, runIds));
-  },
-
   async insertTurnChanges(payload: CreateRunTurnChangesPayload): Promise<string> {
     const db = getDb();
     const id = randomUUID();
@@ -1150,12 +1256,19 @@ export const runsRepo = {
 // ─────────────────────────────────────────────────────────────
 // Helpers
 // ─────────────────────────────────────────────────────────────
-// Voice transcripts retain the time speech began, rather than finalization.
-const artifactHistoryTime = sql<number>`CASE WHEN json_valid(${runArtifacts.metadata})
-  AND json_extract(${runArtifacts.metadata}, '$.voice') = 1
-  AND json_type(${runArtifacts.metadata}, '$.voiceStartedAt') IN ('integer', 'real')
-  THEN CAST(json_extract(${runArtifacts.metadata}, '$.voiceStartedAt') AS INTEGER)
-  ELSE ${runArtifacts.createdAt} * 1000 END`;
+function historyTimeline(runId: string) {
+  return sql`SELECT ${artifactHistoryTime} AS timestamp, 'artifact' AS source, id FROM run_artifacts WHERE run_id = ${runId}
+    UNION ALL SELECT ${toolHistoryTime} AS timestamp, 'tool' AS source, id FROM tool_calls WHERE run_id = ${runId}`;
+}
+
+function promptWindow(db: ReturnType<typeof getDb>, request: ReadRunHistoryPayload, first?: RunHistoryCursor, filter?: SQL) {
+  const limit = historyAnchorLimit(request);
+  const anchors = db.all<RunHistoryCursor>(sql`SELECT ${artifactHistoryTime} AS timestamp, 'artifact' AS source, id
+    FROM run_artifacts WHERE run_id = ${request.runId} AND kind = 'user-prompt' ${filter ? sql`AND ${filter}` : sql``}
+    ORDER BY timestamp DESC, id DESC ${limit ? sql`LIMIT ${limit}` : sql``}`).reverse();
+  if (first && (!anchors[0] || compareCursor(first, anchors[0]) < 0)) anchors.unshift(first);
+  return historyWindow(anchors, request);
+}
 
 const planTool = inArray(sql`lower(replace(replace(replace(${toolCalls.toolName}, ' ', ''), '_', ''), '-', ''))`, PLAN_TOOL_NAMES);
 const planBody = sql`CASE WHEN json_valid(${toolCalls.input}) THEN
@@ -1171,7 +1284,13 @@ function mobileJson(column: SQLWrapper): SQL<string | null> {
 }
 
 function mobileMetadata(column: SQLWrapper, kind?: SQLWrapper): SQL<string | null> {
-  const fileMentions = kind ? sql`'files', CASE WHEN ${kind} = 'user-prompt'
+  const artifactFields = kind ? sql`
+    'itemId', CASE WHEN ${kind} = 'log' AND json_extract(${column}, '$.source') = 'context_compaction'
+      THEN substr(json_extract(${column}, '$.itemId'), 1, 512) END,
+    'phase', CASE WHEN ${kind} = 'log' AND json_extract(${column}, '$.source') = 'context_compaction'
+      THEN substr(json_extract(${column}, '$.phase'), 1, 16) END,
+    'delivery', CASE WHEN ${kind} = 'user-prompt' AND json_extract(${column}, '$.delivery') = 'steer' THEN 'steer' END,
+    'files', CASE WHEN ${kind} = 'user-prompt'
     AND json_type(${column}, '$.files') = 'array' AND length(json_extract(${column}, '$.files')) <= 8192
     THEN json_extract(${column}, '$.files') ELSE NULL END,` : sql``;
   return sql`CASE WHEN length(${column}) <= 16384 THEN ${column}
@@ -1184,13 +1303,18 @@ function mobileMetadata(column: SQLWrapper, kind?: SQLWrapper): SQL<string | nul
       'parentToolCallId', substr(json_extract(${column}, '$.parentToolCallId'), 1, 512),
       'parentToolUseId', substr(json_extract(${column}, '$.parentToolUseId'), 1, 512),
       'turnId', CASE WHEN json_type(${column}, '$.turnId') = 'integer' THEN json_extract(${column}, '$.turnId') ELSE NULL END,
+      'forkHistory', json(CASE WHEN json_extract(${column}, '$.forkHistory') = 1 THEN 'true' ELSE 'false' END),
+      'forkTurnId', substr(json_extract(${column}, '$.forkTurnId'), 1, 512),
+      'providerMessageId', substr(json_extract(${column}, '$.providerMessageId'), 1, 512),
+      'skippedAfterQuestion', json(CASE WHEN json_extract(${column}, '$.skippedAfterQuestion') = 1 THEN 'true' ELSE 'false' END),
+      'messagePhase', substr(json_extract(${column}, '$.messagePhase'), 1, 32),
       'planStatus', substr(json_extract(${column}, '$.planStatus'), 1, 16),
       'voice', json(CASE WHEN json_extract(${column}, '$.voice') = 1 THEN 'true' ELSE 'false' END),
       'inputSource', substr(json_extract(${column}, '$.inputSource'), 1, 16),
       'realtimeSessionId', substr(json_extract(${column}, '$.realtimeSessionId'), 1, 512),
       'providerTurnId', substr(json_extract(${column}, '$.providerTurnId'), 1, 512),
       'providerRootTurnId', substr(json_extract(${column}, '$.providerRootTurnId'), 1, 512),
-      ${fileMentions}
+      ${artifactFields}
       'voiceStartedAt', CASE WHEN json_type(${column}, '$.voiceStartedAt') IN ('integer', 'real')
         THEN json_extract(${column}, '$.voiceStartedAt') ELSE NULL END)
     ELSE NULL END`;
@@ -1199,8 +1323,7 @@ function mobileMetadata(column: SQLWrapper, kind?: SQLWrapper): SQL<string | nul
 /** A prompt can contain unbounded tools: phone navigation uses chronological rows. */
 function findMobileHistoryPage(db: ReturnType<typeof getDb>, request: ReadRunHistoryPayload): RunHistoryPage {
   const limits = mobileHistoryLimits(request);
-  const allKeys = sql`SELECT ${artifactHistoryTime} AS timestamp, 'artifact' AS source, id FROM run_artifacts WHERE run_id = ${request.runId}
-    UNION ALL SELECT created_at * 1000 AS timestamp, 'tool' AS source, id FROM tool_calls WHERE run_id = ${request.runId}`;
+  const allKeys = historyTimeline(request.runId);
   const timeline = request.range ? sql`SELECT * FROM (${allKeys}) WHERE ${mobileKeyCut(request.range.start, false)} AND ${mobileKeyCut(request.range.end, true)}` : allKeys;
   const first = db.get<RunHistoryCursor>(sql`SELECT * FROM (${timeline}) ORDER BY timestamp, source, id LIMIT 1`);
   const last = db.get<RunHistoryCursor>(sql`SELECT * FROM (${timeline}) ORDER BY timestamp DESC, source DESC, id DESC LIMIT 1`);
@@ -1280,10 +1403,11 @@ function findMobileHistoryPage(db: ReturnType<typeof getDb>, request: ReadRunHis
 }
 
 function mobileKeyCut(cursor: RunHistoryCursor, before: boolean): SQL {
-  const rank = Number(cursor.source === "tool"), currentRank = sql`CASE source WHEN 'tool' THEN 1 ELSE 0 END`;
+  // The UNION sorts by this same tuple ('artifact' before 'tool').
+  const boundary = sql`(${cursor.timestamp}, ${cursor.source}, ${cursor.id})`;
   return before
-    ? sql`(timestamp < ${cursor.timestamp} OR (timestamp = ${cursor.timestamp} AND (${currentRank} < ${rank} OR (${currentRank} = ${rank} AND id < ${cursor.id}))))`
-    : sql`(timestamp > ${cursor.timestamp} OR (timestamp = ${cursor.timestamp} AND (${currentRank} > ${rank} OR (${currentRank} = ${rank} AND id >= ${cursor.id}))))`;
+    ? sql`(timestamp <= ${cursor.timestamp} AND (timestamp, source, id) < ${boundary})`
+    : sql`(timestamp >= ${cursor.timestamp} AND (timestamp, source, id) >= ${boundary})`;
 }
 
 function mobileActivityArtifact(row: RunArtifactResponse): boolean {
@@ -1291,7 +1415,7 @@ function mobileActivityArtifact(row: RunArtifactResponse): boolean {
   return String(row.kind) !== "thinking" && meta.kind !== "thinking"
     && !["agent_thinking_streaming", "assistant.reasoning_delta"].includes(String(meta.source))
     && (["user-prompt", "report", "result", "command_result", "file", "document", "image", "visualization", "async_questions"].includes(row.kind)
-      || row.kind === "log" && meta.level === "error");
+      || row.kind === "log" && (meta.level === "error" || meta.source === "context_compaction"));
 }
 
 /** Select keys first: hidden child activity can never evict the conversation's prompts/replies. */
@@ -1304,12 +1428,10 @@ function mobileConversationKeys(db: ReturnType<typeof getDb>, request: ReadRunHi
     AND coalesce(json_extract(${metadata}, '$.kind'), '') <> 'thinking'
     AND coalesce(json_extract(${metadata}, '$.source'), '') NOT IN ('agent_thinking_streaming', 'assistant.reasoning_delta')
     AND (kind IN ('user-prompt', 'report', 'result', 'command_result', 'file', 'document', 'image', 'visualization', 'async_questions')
-      OR (kind = 'log' AND json_extract(${metadata}, '$.level') = 'error'))`;
+      OR (kind = 'log' AND (json_extract(${metadata}, '$.level') = 'error'
+        OR json_extract(${metadata}, '$.source') = 'context_compaction')))`;
   const visible = sql`${foreground} AND ${detail}`;
-  const anchors = db.all<RunHistoryCursor>(sql`SELECT ${artifactHistoryTime} AS timestamp, 'artifact' AS source, id
-    FROM run_artifacts WHERE run_id = ${request.runId} AND kind = 'user-prompt' AND ${foreground} ORDER BY timestamp, id`);
-  if (first && (!anchors[0] || compareCursor(first, anchors[0]) < 0)) anchors.unshift(first);
-  const range = historyWindow(anchors, request);
+  const range = promptWindow(db, request, first, foreground);
   if (!range.start || !last) return { ...range, keys: [], total: 0 };
   const start = range.start;
   const artifactKeys = (from: RunHistoryCursor, to: RunHistoryCursor | null, extra: SQL, limit: number) => db.all<RunHistoryCursor>(sql`
@@ -1321,9 +1443,9 @@ function mobileConversationKeys(db: ReturnType<typeof getDb>, request: ReadRunHi
   const latestPrompt = artifactKeys(start, range.end, sql`kind = 'user-prompt' AND ${foreground}`, 1);
   const messages = artifactKeys(start, range.end, sql`${visible} AND ${dialogue}`, rowLimit);
   const otherVisible = artifactKeys(start, range.end, sql`${visible} AND NOT ${dialogue}`, rowLimit);
-  const toolsInWindow = sql`SELECT created_at * 1000 AS timestamp, 'tool' AS source, id FROM tool_calls
-    WHERE run_id = ${request.runId} AND ${historyCut(sql`created_at * 1000`, "tool", toolCalls.id, start, false)}
-    ${range.end ? sql`AND ${historyCut(sql`created_at * 1000`, "tool", toolCalls.id, range.end, true)}` : sql``}`;
+  const toolsInWindow = sql`SELECT ${toolHistoryTime} AS timestamp, 'tool' AS source, id FROM tool_calls
+    WHERE run_id = ${request.runId} AND ${historyCut(toolHistoryTime, "tool", toolCalls.id, start, false)}
+    ${range.end ? sql`AND ${historyCut(toolHistoryTime, "tool", toolCalls.id, range.end, true)}` : sql``}`;
   const plans = db.all<RunHistoryCursor>(sql`${toolsInWindow} AND ${planTool} AND parent_tool_call_id IS NULL
     AND coalesce(json_extract(CASE WHEN json_valid(${toolCalls.metadata}) THEN ${toolCalls.metadata} ELSE '{}' END, '$.isFromSubagent'), 0) <> 1
     ORDER BY timestamp DESC, id DESC LIMIT 20`);
@@ -1339,8 +1461,8 @@ function mobileConversationKeys(db: ReturnType<typeof getDb>, request: ReadRunHi
     ? cursor.source === "artifact"
       ? db.get<RunHistoryCursor>(sql`SELECT ${artifactHistoryTime} AS timestamp, 'artifact' AS source, id FROM run_artifacts
           WHERE run_id = ${request.runId} AND id = ${cursor.id} AND ${artifactHistoryTime} = ${cursor.timestamp}`)
-      : db.get<RunHistoryCursor>(sql`SELECT created_at * 1000 AS timestamp, 'tool' AS source, id FROM tool_calls
-          WHERE run_id = ${request.runId} AND id = ${cursor.id} AND created_at * 1000 = ${cursor.timestamp}`)
+      : db.get<RunHistoryCursor>(sql`SELECT ${toolHistoryTime} AS timestamp, 'tool' AS source, id FROM tool_calls
+          WHERE run_id = ${request.runId} AND id = ${cursor.id} AND ${toolHistoryTime} = ${cursor.timestamp}`)
     : undefined;
   const ordered: RunHistoryCursor[] = focus ? [focus] : [];
   // Keep the newest prompt with its dialogue. Budget messages newest-first, then
@@ -1354,8 +1476,8 @@ function mobileConversationKeys(db: ReturnType<typeof getDb>, request: ReadRunHi
   const counts = db.get<{ total: number }>(sql`SELECT (
     SELECT count(*) FROM run_artifacts WHERE run_id = ${request.runId} AND ${detail} AND ${historyCut(artifactHistoryTime, "artifact", runArtifacts.id, start, false)}
       ${range.end ? sql`AND ${historyCut(artifactHistoryTime, "artifact", runArtifacts.id, range.end, true)}` : sql``}) + (
-    SELECT count(*) FROM tool_calls WHERE run_id = ${request.runId} AND ${historyCut(sql`created_at * 1000`, "tool", toolCalls.id, start, false)}
-      ${range.end ? sql`AND ${historyCut(sql`created_at * 1000`, "tool", toolCalls.id, range.end, true)}` : sql``}) AS total`);
+    SELECT count(*) FROM tool_calls WHERE run_id = ${request.runId} AND ${historyCut(toolHistoryTime, "tool", toolCalls.id, start, false)}
+      ${range.end ? sql`AND ${historyCut(toolHistoryTime, "tool", toolCalls.id, range.end, true)}` : sql``}) AS total`);
   return { ...range, keys: [...unique.values()], total: counts?.total ?? 0 };
 }
 
@@ -1368,7 +1490,11 @@ function selectMobileTurns(runId: string, range?: { first: number; last: number;
       metadata: sql<string | null>`CASE WHEN json_valid(${runTurns.metadata}) THEN
         json_patch(CASE WHEN length(json_extract(${runTurns.metadata}, '$.codexPlan')) <= 16384
           THEN json_object('codexPlan', json_extract(${runTurns.metadata}, '$.codexPlan')) ELSE '{}' END,
-        CASE WHEN json_extract(${runTurns.metadata}, '$.inputSource') IN ('voice', 'text') THEN json_object(
+        CASE WHEN json_extract(${runTurns.metadata}, '$.inputSource') IN ('voice', 'text')
+          OR json_type(${runTurns.metadata}, '$.providerTurnId') = 'text'
+          OR json_type(${runTurns.metadata}, '$.handoffProviderId') = 'text' THEN json_object(
+          'priorSession', CASE WHEN json_type(${runTurns.metadata}, '$.handoffProviderId') = 'text' THEN json('true') END,
+          'handoffProviderId', substr(json_extract(${runTurns.metadata}, '$.handoffProviderId'), 1, 64),
           'inputSource', json_extract(${runTurns.metadata}, '$.inputSource'),
           'providerTurnId', substr(json_extract(${runTurns.metadata}, '$.providerTurnId'), 1, 512),
           'realtimeSessionId', substr(json_extract(${runTurns.metadata}, '$.realtimeSessionId'), 1, 512)) ELSE '{}' END)
@@ -1394,10 +1520,17 @@ function selectMobileTurns(runId: string, range?: { first: number; last: number;
 }
 
 function historyCut(time: SQL, source: RunHistoryCursor["source"], id: SQLWrapper, cursor: RunHistoryCursor, before: boolean): SQL {
-  const rank = Number(source === "tool"), boundaryRank = Number(cursor.source === "tool");
-  return before
-    ? sql`(${time} < ${cursor.timestamp} OR (${time} = ${cursor.timestamp} AND (${rank} < ${boundaryRank} OR (${rank} = ${boundaryRank} AND ${id} < ${cursor.id}))))`
-    : sql`(${time} > ${cursor.timestamp} OR (${time} = ${cursor.timestamp} AND (${rank} > ${boundaryRank} OR (${rank} = ${boundaryRank} AND ${id} >= ${cursor.id}))))`;
+  // Keep an explicit time bound so SQLite can seek the expression index.
+  // Artifacts precede tools at equal times. Only same-source ties need an id.
+  if (source === cursor.source) {
+    return before
+      ? sql`(${time} <= ${cursor.timestamp} AND (${time} < ${cursor.timestamp} OR ${id} < ${cursor.id}))`
+      : sql`(${time} >= ${cursor.timestamp} AND (${time} > ${cursor.timestamp} OR ${id} >= ${cursor.id}))`;
+  }
+  if (source === "artifact") {
+    return before ? sql`${time} <= ${cursor.timestamp}` : sql`${time} > ${cursor.timestamp}`;
+  }
+  return before ? sql`${time} < ${cursor.timestamp}` : sql`${time} >= ${cursor.timestamp}`;
 }
 
 function selectRunTurns(runId: string, start?: RunHistoryCursor, end?: RunHistoryCursor | null): RunTurnResponse[] {
@@ -1415,7 +1548,8 @@ function selectRunTurns(runId: string, start?: RunHistoryCursor, end?: RunHistor
   return rows.map((row) => mapTurnRowToResponse(row.turn, row.changes ? mapTurnChangesSummary(row.changes) : null));
 }
 
-function mapRunRowToResponse(row: typeof runs.$inferSelect): RunResponse {
+function mapRunRowToResponse(row: typeof runs.$inferSelect & { previousProviderIds?: string | null }): RunResponse {
+  const previousProviderIds = safeJsonParse<string[]>(row.previousProviderIds);
   return {
     ...ownershipOf(row.ownerBackendId),
     id: row.id,
@@ -1426,6 +1560,7 @@ function mapRunRowToResponse(row: typeof runs.$inferSelect): RunResponse {
     ...(row.chatSectionId ? { chatSectionId: row.chatSectionId } : {}),
     spaceId: row.spaceId,
     providerId: row.providerId,
+    ...(previousProviderIds?.length ? { previousProviderIds } : {}),
     mode: row.mode,
     model: row.model,
     title: row.title,

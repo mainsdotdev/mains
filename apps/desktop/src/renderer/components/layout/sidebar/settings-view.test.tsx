@@ -7,7 +7,12 @@ import { setSidebarCollapsed } from "@/lib/redux/slices/appSettingsSlice";
 import SettingsPage from "@/routes/Settings";
 import SettingsView from "./settings-view";
 
-const mocks = vi.hoisted(() => ({ mobile: false, dispatch: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  mobile: false,
+  dispatch: vi.fn(),
+  account: { id: "account", displayName: "Alex", avatarUrl: "", email: "alex@example.com" },
+  updateAccount: vi.fn(() => ({ unwrap: async () => undefined })),
+}));
 
 vi.mock("@/hooks/use-active-space", () => ({ useActiveSpace: () => ({ activeSpace: { mode: "developer" } }) }));
 vi.mock("@/hooks/use-auto-update", () => ({ useAutoUpdate: () => ({ state: { status: "not-available" } }) }));
@@ -22,7 +27,8 @@ vi.mock("@/lib/platform", async (original) => {
   };
 });
 vi.mock("@/lib/redux/api", () => ({
-  useGetAccountQuery: () => ({ data: { id: "account" } }),
+  useGetAccountQuery: () => ({ data: mocks.account, currentData: mocks.account, refetch: vi.fn() }),
+  useUpdateAccountMutation: () => [mocks.updateAccount],
   useGetAppSettingsQuery: () => ({}),
   useListProjectsQuery: () => ({ data: [
     { id: "widget & tools", name: "Widget tools", icon: "emoji:🛠" },
@@ -49,10 +55,35 @@ function renderSettings(withPage = false) {
 beforeEach(() => {
   mocks.mobile = false;
   mocks.dispatch.mockClear();
+  mocks.updateAccount.mockClear();
 });
 afterEach(cleanup);
 
 describe("Settings sidebar search", () => {
+  it("finds both profile fields in General and saves only edits from the form above Run", async () => {
+    const { router, user, search } = renderSettings(true);
+    const form = screen.getByRole("form", { name: "Profile" });
+    const name = within(form).getByRole<HTMLInputElement>("textbox", { name: "Display Name" });
+    const avatar = within(form).getByRole("textbox", { name: "Avatar URL" });
+    const save = within(form).getByRole<HTMLButtonElement>("button", { name: "Save" });
+    expect(name.value).toBe("Alex");
+    expect(save.disabled).toBe(true);
+    expect(avatar.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(save.compareDocumentPosition(screen.getByText("Run")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await user.type(search, "profile");
+    expect(screen.getByRole("button", { name: "Display Name, General" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Avatar URL, General" }));
+    expect(router.state.location.search).toBe("?section=general&setting=avatar-url");
+    expect(document.activeElement).toBe(screen.getByRole("group", { name: "Avatar URL" }));
+
+    await user.type(avatar, "https://example.com/avatar.png");
+    expect(mocks.updateAccount).not.toHaveBeenCalled();
+    await user.click(save);
+    expect(mocks.updateAccount).toHaveBeenCalledExactlyOnceWith({ avatarUrl: "https://example.com/avatar.png" });
+    expect(save.disabled).toBe(true);
+  });
+
   it("opens the matched control after its settings page loads", async () => {
     const { router, user, search } = renderSettings(true);
     expect(document.activeElement).not.toBe(search);

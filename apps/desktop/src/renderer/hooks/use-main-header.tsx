@@ -2,11 +2,11 @@ import { createContext, useContext, useState, useLayoutEffect, useCallback, type
 
 interface MainHeaderState {
   header: ReactNode | null;
-  firstTabActive: boolean;
+  trailingAction?: ReactNode;
   pending: boolean;
 }
 
-const DEFAULT_STATE: MainHeaderState = { header: null, firstTabActive: false, pending: false };
+const DEFAULT_STATE: MainHeaderState = { header: null, pending: false };
 
 interface MainHeaderContextType extends MainHeaderState {
   setMainHeader: (state: MainHeaderState) => void;
@@ -40,14 +40,14 @@ export function useMainHeader() {
   return useContext(MainHeaderContext);
 }
 
-/** Set a header element that renders in the transparent area above MainContent's opaque container. */
-export function useSetMainHeader(header: ReactNode | null, firstTabActive = false, pending = false) {
+/** Set the active route's content in the shared header. */
+export function useSetMainHeader(header: ReactNode | null, pending = false, trailingAction?: ReactNode) {
   const { setMainHeader } = useMainHeader();
   // Layout effect: the header lands in the same frame as the content it
   // belongs to, never one frame behind it.
   useLayoutEffect(() => {
-    setMainHeader({ header, firstTabActive, pending });
-  }, [header, firstTabActive, pending, setMainHeader]);
+    setMainHeader({ header, pending, trailingAction });
+  }, [header, pending, trailingAction, setMainHeader]);
   // Updating a header must reconcile its existing tabs, not clear the strip.
   // Only leaving its owning page removes it.
   useLayoutEffect(() => {

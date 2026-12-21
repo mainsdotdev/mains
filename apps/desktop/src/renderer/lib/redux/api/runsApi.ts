@@ -6,6 +6,7 @@ import type { ModeId } from "../../../../shared/modes";
 import type { ConversationSettings } from "@mains/contracts/run-settings";
 import type { BackendOwnership } from "@mains/contracts/bridge";
 import type { RunExperienceOptions, RunOutputFile } from "@mains/contracts/runs";
+import type { Assistant } from "@mains/contracts/assistants";
 import type { AppDispatch, RootState } from "../index";
 import { forgetDeletedUiContext } from "../ui-state-cleanup";
 import { detachArchivedRun } from "../slices/workspaceSlice";
@@ -43,9 +44,11 @@ export interface Run extends Partial<BackendOwnership> {
   id: string;
   accountId: string;
   workspaceId: string | null;
+  chatSectionId?: string | null;
   collectionId: string | null;
   spaceId: string | null;
   providerId: string;
+  previousProviderIds?: string[];
   /** Experience mode snapshotted at run start (see shared/modes.ts). */
   mode: ModeId;
   model: string | null;
@@ -87,6 +90,7 @@ export interface ArchivedRunCollection {
 export interface ArchivedRun extends Run {
   workspace: ArchivedRunWorkspace | null;
   collection: ArchivedRunCollection | null;
+  assistant?: Pick<Assistant, "id" | "name" | "avatar"> | null;
 }
 
 export interface ActiveRunWorkspace {
@@ -99,7 +103,7 @@ export interface ActiveRun extends Run {
   workspace: ActiveRunWorkspace | null;
 }
 
-export type RecentRun = Run & { chatSectionId?: string | null };
+export type RecentRun = Run;
 
 export interface CreateRunPayload {
   id: string;
@@ -259,10 +263,8 @@ export const runsApi = baseApi.injectEndpoints({
     listArchivedRuns: builder.query<ArchivedRun[], void>({
       query: () => ({ handler: CHANNELS.runs.listArchived }),
       // The response embeds the labels this list groups by — workspace name and
-      // archive state, the project icon behind it, the collection a chat is
-      // filed under — so a rename, a re-icon, or a delete in any of those
-      // aggregates makes it stale, not just a run mutation.
-      providesTags: ["Runs", "Workspaces", "Projects", "Collections"],
+      // archive state, project icon, collection, and Mate name and avatar.
+      providesTags: ["Runs", "Workspaces", "Projects", "Collections", "Assistants"],
     }),
 
     listActiveRuns: builder.query<ActiveRun[], void>({
@@ -292,7 +294,9 @@ export const runsApi = baseApi.injectEndpoints({
         args: [id],
         timeoutMs: 10_000,
       }),
-      providesTags: (_result, _error, id) => [{ type: "Runs", id }],
+      providesTags: (run, _error, id) => run?.mode === "developer" && run.workspaceId && !run.isReplica
+        ? [{ type: "Runs", id }, "ChatSections"]
+        : [{ type: "Runs", id }],
     }),
 
     listRunOutputFiles: builder.query<RunOutputFile[], string>({
@@ -359,10 +363,11 @@ export const runsApi = baseApi.injectEndpoints({
         }),
         // `RunsRecent` too: the chat sidebar reads that list, and a renamed
         // chat has to change there — that is where the rename happens.
-        invalidatesTags: (_result, _error, { id }) => [
+        invalidatesTags: (run, _error, { id, payload }) => [
           "Runs",
           "RunsRecent",
           { type: "Runs", id },
+          ...(run?.assistantId && payload.title !== undefined ? ["AssistantChats" as const] : []),
         ],
       },
     ),
@@ -442,7 +447,7 @@ export const runsApi = baseApi.injectEndpoints({
         forgetDeletedUiContext(dispatch as AppDispatch, { backendId, kind: "run", id }, (getState() as RootState).runQueue?.byOwner);
         return { data: undefined };
       },
-      invalidatesTags: ["Runs"],
+      invalidatesTags: ["Runs", "AssistantChats"],
     }),
 
     archiveRun: builder.mutation<Run, string>({
@@ -454,7 +459,7 @@ export const runsApi = baseApi.injectEndpoints({
         dispatch(detachArchivedRun({ backendId, runId: id }));
         return { data: result.data as Run };
       },
-      invalidatesTags: (_result, _error, id) => ["Runs", { type: "Runs", id }],
+      invalidatesTags: (run, _error, id) => ["Runs", { type: "Runs", id }, ...(run?.assistantId ? ["AssistantChats" as const] : [])],
     }),
 
     unarchiveRun: builder.mutation<Run, string>({
@@ -462,7 +467,7 @@ export const runsApi = baseApi.injectEndpoints({
         handler: CHANNELS.runs.unarchive,
         args: [id],
       }),
-      invalidatesTags: (_result, _error, id) => ["Runs", { type: "Runs", id }],
+      invalidatesTags: (run, _error, id) => ["Runs", { type: "Runs", id }, ...(run?.assistantId ? ["AssistantChats" as const] : [])],
     }),
 
     getRunContext: builder.query<RunContext[], string>({
@@ -592,7 +597,6 @@ export const runsApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: (_result, _error, { runId }) => [
         { type: "RunTurns", id: runId },
-        "WorkspaceActivity",
       ],
     }),
 

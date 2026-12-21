@@ -24,6 +24,7 @@ export interface CodexThreadItem {
 
 interface CodexMcpAppMetadata {
   server: string;
+  environmentId?: string;
   tool: string;
   resourceUri: string;
   originCallId: string;
@@ -151,6 +152,7 @@ function mcpAppMetadata(
   const preferredDisplayMode =
     mcpAppUi?.preferredModelDisplayMode ?? mcpAppUi?.preferred_model_display_mode;
   const optional = {
+    environmentId: optionalString(item.environmentId ?? item.environment_id),
     connectorId: optionalString(
       appContext?.connectorId ?? appContext?.connector_id,
     ),
@@ -396,6 +398,7 @@ interface ReasoningBuffer {
 export interface CodexEventRunState extends CodexRuntimeStatusState {
   threadId: string | null;
   turnId: string | null;
+  sleep?: { turnId: string; itemId: string; active: boolean };
   /** Survives usage flushing until this projection state is released. */
   reportedErrors?: Set<string>;
   completedFileChangeItems?: Set<string>;
@@ -504,11 +507,6 @@ interface CodexEventMapperOptions {
   getRunState: (
     runId: string,
   ) => CodexEventRunState | undefined;
-  onReviewCompleted?: (
-    runId: string,
-    itemId: string,
-    reviewText: string,
-  ) => void;
   onParentThreadStarted?: (
     runId: string,
     threadId: string,
@@ -670,7 +668,6 @@ export function createCodexEventMapper(
   options: CodexEventMapperOptions,
 ) {
   const getRunState = options.getRunState;
-  const onReviewCompleted = options.onReviewCompleted;
   const capturedFileNotifications = new WeakSet<object>();
 
   /** Capture review evidence before async persistence or an approval response
@@ -1609,6 +1606,23 @@ export function createCodexEventMapper(
       streamId: `codex-think-${runId}-${itemId}` };
   }
 
+  function sleepEvent(runId: string, sleep: NonNullable<CodexEventRunState["sleep"]>): WorkRunEvent {
+    return {
+      type: "artifact",
+      kind: "sleep",
+      content: sleep.active ? "Sleeping" : "",
+      ephemeral: true,
+      streamId: `codex-sleep-${runId}-${sleep.turnId}-${sleep.itemId}`,
+    };
+  }
+
+  function clearSleep(events: WorkRunEvent[], runId: string, state: CodexEventRunState, turnId?: string) {
+    const sleep = state.sleep;
+    if (!sleep?.active || (turnId && sleep.turnId !== turnId)) return;
+    sleep.active = false;
+    events.push(sleepEvent(runId, sleep));
+  }
+
   function clearReasoning(events: WorkRunEvent[], runId: string, exceptItemId?: string) {
     const buffers = getRunState(runId)?.reasoningBuffers;
     if (!buffers) return;
@@ -1734,6 +1748,11 @@ export function createCodexEventMapper(
     model = (providerTurnId ? reroutedModels.get(runId)?.get(providerTurnId) : undefined) ?? model;
 
     if (runState && (!threadId || !parentThreadId || threadId === parentThreadId)) {
+      if (method === "thread/closed") {
+        clearSleep(events, runId, runState);
+      } else if (method === "turn/completed" || (method === "error" && p?.willRetry !== true)) {
+        clearSleep(events, runId, runState, providerTurnId);
+      }
       const statuses = mapCodexRuntimeStatus(method, params, runState, ts);
       if (statuses) {
         events.push(...statuses);
@@ -1797,7 +1816,10 @@ export function createCodexEventMapper(
           ) {
             clearReasoning(events, runId);
             runState.reasoningBuffers.clear();
-            if (runState.turnId !== turnId) runState.agentMessagePreviews?.clear();
+            if (runState.turnId !== turnId) {
+              clearSleep(events, runId, runState);
+              runState.agentMessagePreviews?.clear();
+            }
             runState.turnId = turnId;
             runState.lastPlanSnapshot = null;
           } else if (runState && threadId) {
@@ -1987,6 +2009,20 @@ export function createCodexEventMapper(
         const item = (p?.item ?? p) as ThreadItem | undefined;
         const eventThreadId = (p?.threadId ?? p?.thread_id) as string | undefined;
         const parentRs = getRunState(runId);
+        if (item?.type === "sleep") {
+          // Native waits are live activity for the current foreground turn.
+          if (!parentRs || parentRs.runtimeStatusesClosed || !threadId || threadId !== parentThreadId ||
+            !providerTurnId || parentRs.turnId !== providerTurnId || !item.id) break;
+          const current = parentRs.sleep;
+          const sameItem = current?.turnId === providerTurnId && current.itemId === item.id;
+          if (method === "item/started" && !sameItem) {
+            parentRs.sleep = { turnId: providerTurnId, itemId: item.id, active: true };
+            events.push(sleepEvent(runId, parentRs.sleep));
+          } else if (method === "item/completed" && sameItem) {
+            clearSleep(events, runId, parentRs, providerTurnId);
+          }
+          break;
+        }
         const isSubThreadItem =
           eventThreadId !== undefined &&
           parentRs?.threadId !== undefined &&
@@ -3300,10 +3336,6 @@ export function createCodexEventMapper(
             content: reviewText,
             metadata: { source: "codex_review_mode", itemId: item.id },
           });
-
-          if (runId) {
-            onReviewCompleted?.(runId, item.id, reviewText);
-          }
         }
         break;
       }
@@ -3663,7 +3695,10 @@ export function createCodexEventMapper(
       const state = getRunState(runId);
       if (!state) return [];
       state.runtimeStatusesClosed = true;
-      return mapCodexRuntimeStatus("thread/closed", {}, state, Date.now()) ?? [];
+      const events: WorkRunEvent[] = [];
+      clearSleep(events, runId, state);
+      events.push(...(mapCodexRuntimeStatus("thread/closed", {}, state, Date.now()) ?? []));
+      return events;
     },
     mapNotification,
     mapThreadItem,

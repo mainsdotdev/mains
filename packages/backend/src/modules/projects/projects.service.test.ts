@@ -2,11 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { createTestDb } from "../../../test/setup-db";
 import {
   createAccount,
-  createConnection,
-  createConnectionResource,
-  createIssue,
   createProject,
-  createProjectResource,
   createRun,
   createWorkspace,
 } from "../../../test/factories";
@@ -255,136 +251,6 @@ describe("projectsService", () => {
   });
 
   // ─────────────────────────────────────────────────────────────
-  // Project resources (formerly workspaceResources/)
-  // ─────────────────────────────────────────────────────────────
-  describe("listResources", () => {
-    it("returns resources linked to the project", async () => {
-      const project = createProject(db, { id: "proj-1" });
-      const conn = createConnection(db, { id: "conn-1" });
-      const resource = createConnectionResource(db, {
-        id: "res-1",
-        connectionId: conn.id,
-        name: "my-repo",
-      });
-      createProjectResource(db, {
-        projectId: project.id,
-        resourceId: resource.id,
-      });
-
-      const result = await projectsService.listResources("proj-1");
-      expect(result.resources).toHaveLength(1);
-    });
-
-    it("returns error when projectId is empty", async () => {
-      await expect(projectsService.listResources("")).rejects.toThrow("projectId is required");
-    });
-  });
-
-  describe("listAvailableResources", () => {
-    it("returns linkable resources", async () => {
-      createProject(db, { id: "proj-1" });
-      const conn = createConnection(db, { id: "conn-1" });
-      createConnectionResource(db, {
-        id: "res-1",
-        connectionId: conn.id,
-        kind: "github_repo",
-        selected: true,
-      });
-
-      const result = await projectsService.listAvailableResources("proj-1");
-      expect(result.resources).toHaveLength(1);
-    });
-
-    it("returns error when projectId is empty", async () => {
-      await expect(projectsService.listAvailableResources("")).rejects.toThrow();
-    });
-  });
-
-  describe("addResource", () => {
-    it("adds resource to project", async () => {
-      createProject(db, { id: "proj-1" });
-      const conn = createConnection(db, { id: "conn-1" });
-      createConnectionResource(db, { id: "res-1", connectionId: conn.id });
-
-      const result = await projectsService.addResource("proj-1", "res-1");
-      expect(result.resource.projectId).toBe("proj-1");
-    });
-
-    it("rejects duplicate link", async () => {
-      const project = createProject(db, { id: "proj-1" });
-      const conn = createConnection(db, { id: "conn-1" });
-      createConnectionResource(db, { id: "res-1", connectionId: conn.id });
-      createProjectResource(db, {
-        projectId: project.id,
-        resourceId: "res-1",
-      });
-
-      await expect(projectsService.addResource("proj-1", "res-1")).rejects.toThrow("Resource is already linked to this project");
-    });
-
-    it("returns error when projectId is empty", async () => {
-      await expect(projectsService.addResource("", "res-1")).rejects.toThrow();
-    });
-
-    it("returns error when resourceId is empty", async () => {
-      await expect(projectsService.addResource("proj-1", "")).rejects.toThrow();
-    });
-  });
-
-  describe("removeResource", () => {
-    it("removes resource from project", async () => {
-      const project = createProject(db, { id: "proj-1" });
-      const conn = createConnection(db, { id: "conn-1" });
-      createConnectionResource(db, { id: "res-1", connectionId: conn.id });
-      createProjectResource(db, { projectId: project.id, resourceId: "res-1" });
-
-      await projectsService.removeResource("proj-1", "res-1");
-    });
-
-    it("returns error when params are empty", async () => {
-      await expect(projectsService.removeResource("", "")).rejects.toThrow();
-    });
-  });
-
-  describe("listIssues", () => {
-    it("returns error when projectId is empty", async () => {
-      await expect(projectsService.listIssues("")).rejects.toThrow();
-    });
-
-    it("returns empty issues when no linked resources", async () => {
-      createProject(db, { id: "proj-1" });
-      const result = await projectsService.listIssues("proj-1");
-      expect(result.issues).toEqual([]);
-    });
-
-    it("orchestrates: linked resourceIds → entities barrel → serialized rows", async () => {
-      createProject(db, { id: "proj-1" });
-      const conn = createConnection(db, { id: "conn-1" });
-      const resource = createConnectionResource(db, {
-        id: "res-1",
-        connectionId: conn.id,
-        kind: "github_repo",
-      });
-      createProjectResource(db, { projectId: "proj-1", resourceId: resource.id });
-
-      createIssue(db, {
-        entity: {
-          accountId: "default",
-          resourceId: resource.id,
-          kind: "issue",
-          title: "Bug",
-        },
-        issue: { provider: "github", state: "open" },
-      });
-
-      const result = await projectsService.listIssues("proj-1");
-      expect(result.issues).toHaveLength(1);
-      const first = result.issues[0] as { entity: { title: string } };
-      expect(first.entity.title).toBe("Bug");
-    });
-  });
-
-  // ─────────────────────────────────────────────────────────────
   // Error paths
   // ─────────────────────────────────────────────────────────────
   describe("error handling", () => {
@@ -423,31 +289,6 @@ describe("projectsService", () => {
     it("archive returns error on failure", async () => {
       vi.spyOn(projectsRepo, "archive").mockRejectedValueOnce(new Error("db"));
       await expect(projectsService.archive("p1")).rejects.toThrow("db");
-    });
-
-    it("listResources returns error on failure", async () => {
-      vi.spyOn(projectsRepo, "listResourcesByProject").mockRejectedValueOnce(new Error("db"));
-      await expect(projectsService.listResources("p1")).rejects.toThrow("db");
-    });
-
-    it("listAvailableResources returns error on failure", async () => {
-      vi.spyOn(projectsRepo, "listAvailableResources").mockRejectedValueOnce(new Error("db"));
-      await expect(projectsService.listAvailableResources("p1")).rejects.toThrow("db");
-    });
-
-    it("addResource returns error on failure", async () => {
-      vi.spyOn(projectsRepo, "isResourceLinked").mockRejectedValueOnce(new Error("db"));
-      await expect(projectsService.addResource("p1", "r1")).rejects.toThrow("db");
-    });
-
-    it("removeResource returns error on failure", async () => {
-      vi.spyOn(projectsRepo, "removeResource").mockRejectedValueOnce(new Error("db"));
-      await expect(projectsService.removeResource("p1", "r1")).rejects.toThrow("db");
-    });
-
-    it("listIssues returns error on failure", async () => {
-      vi.spyOn(projectsRepo, "listLinkedResourceIds").mockRejectedValueOnce(new Error("db"));
-      await expect(projectsService.listIssues("p1")).rejects.toThrow("db");
     });
   });
 });

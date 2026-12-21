@@ -1,11 +1,38 @@
 import { ComponentType, SVGProps } from "react";
 import * as Icons from "@/components/ui/icons/space";
-import { Codex, Cursor, Gemini, MainsStroke, OpenCode, Palm, Slash, Sparkles } from "@/components/ui/icons";
+import {
+  Antigravity,
+  CanvasAlignCenter,
+  CanvasAlignLeft,
+  CanvasArrange,
+  CanvasDistribute,
+  CanvasFit,
+  CanvasGroup,
+  CanvasUngroup,
+  CheckCircle,
+  ClockPlay,
+  Codex,
+  Condition,
+  Cursor,
+  DocumentSparkle,
+  Handoff,
+  MainsStroke,
+  OpenCode,
+  Palm,
+  Playbooks,
+  Reload,
+  Slash,
+  Sparkles,
+  StickyNote,
+  Text,
+  TextCursor,
+  TimerReset,
+  Upload,
+} from "@/components/ui/icons";
 
 export type IconComponent = ComponentType<SVGProps<SVGSVGElement>>;
 
 export const iconRegistry: Record<string, IconComponent> = {
-
   basketball: Icons.Basketball,
   bolt: Icons.Bolt,
   broadcast: Icons.Broadcast,
@@ -16,6 +43,7 @@ export const iconRegistry: Record<string, IconComponent> = {
   earth: Icons.Earth,
   gallery: Icons.Gallery,
   globe: Icons.Globe,
+  handoff: Handoff,
   heart: Icons.Heart,
   home: Icons.Home,
   incognito: Icons.Incognito,
@@ -54,15 +82,28 @@ export const iconRegistry: Record<string, IconComponent> = {
   notification: Icons.Notification,
   palette: Icons.Palette,
   play: Icons.Play,
+  playbooks: Playbooks,
   pointer: Icons.Pointer,
+  reload: Reload,
   smartphone: Icons.Smartphone,
   teacup: Icons.Teacup,
   world: Icons.World,
 
   armchair: Icons.Armchair,
   "black-hole": Icons.BlackHole,
+  "check-circle": CheckCircle,
+  "clock-play": ClockPlay,
+  condition: Condition,
+  "canvas-align-center": CanvasAlignCenter,
+  "canvas-align-left": CanvasAlignLeft,
+  "canvas-arrange": CanvasArrange,
+  "canvas-distribute": CanvasDistribute,
+  "canvas-fit": CanvasFit,
+  "canvas-group": CanvasGroup,
+  "canvas-ungroup": CanvasUngroup,
   cpu: Icons.Cpu,
   database: Icons.Database,
+  "document-sparkle": DocumentSparkle,
   "document-text": Icons.DocumentText,
   feed: Icons.Feed,
   "gamepad-minimalistic": Icons.GamepadMinimalistic,
@@ -72,17 +113,21 @@ export const iconRegistry: Record<string, IconComponent> = {
   like: Icons.Like,
   masks: Icons.Masks,
   telescope: Icons.Telescope,
+  "text-cursor": TextCursor,
+  text: Text,
+  "sticky-note": StickyNote,
+  "timer-reset": TimerReset,
+  upload: Upload,
   palm: Palm,
-  mains:MainsStroke,
-
-
+  mains: MainsStroke,
 
   claude: Icons.Claude,
   copilot: Icons.Copilot,
   codex: Codex,
   cursor: Cursor,
   opencode: OpenCode,
-  gemini: Gemini,
+  antigravity: Antigravity,
+  gemini: Antigravity, // Existing spaces store icon:gemini.
 };
 
 /**
@@ -91,14 +136,46 @@ export const iconRegistry: Record<string, IconComponent> = {
  * offered as manual choices — a provider mark on a project or space would read
  * as a runtime badge rather than a user-picked icon.
  */
-const providerIconNames = new Set(["claude", "copilot", "codex", "cursor", "opencode", "gemini"]);
+const providerIconNames = new Set([
+  "claude",
+  "copilot",
+  "codex",
+  "cursor",
+  "opencode",
+  "antigravity",
+  "gemini",
+]);
 
 /** Retired from the picker; kept in `iconRegistry` so saved values still resolve. */
-const retiredIconNames = new Set(["slash", "sparkles"]);
+const retiredIconNames = new Set([
+  "slash",
+  "sparkles",
+  "sticky-note",
+  "timer-reset",
+  "upload",
+  "text-cursor",
+  "text",
+  "check-circle",
+  "clock-play",
+  "condition",
+  "canvas-align-center",
+  "canvas-align-left",
+  "canvas-arrange",
+  "canvas-distribute",
+  "canvas-fit",
+  "canvas-group",
+  "canvas-ungroup",
+  "reload",
+  "playbooks",
+  "document-sparkle",
+  "handoff",
+]);
 
 /** Icons offered in the icon picker grid. */
 export const availableIcons = Object.entries(iconRegistry)
-  .filter(([name]) => !providerIconNames.has(name) && !retiredIconNames.has(name))
+  .filter(
+    ([name]) => !providerIconNames.has(name) && !retiredIconNames.has(name),
+  )
   .map(([name, component]) => ({
     name,
     component,
@@ -196,7 +273,7 @@ export const ICON_COLORS: IconColorOption[] = [
     swatch: "bg-olive-400",
     className: "text-olive-600 dark:text-olive-400",
     backgroundClassName: "bg-olive-600 dark:bg-olive-400",
-  }
+  },
 ];
 
 export const DEFAULT_ICON_COLOR = "default";
@@ -210,9 +287,10 @@ export function iconColorClass(color: string | null | undefined): string {
 /** Badge fill and contrasting glyph color, with the same palette as the picker. */
 export function iconBadgeClass(color: string | null | undefined): string {
   const option = ICON_COLORS.find((c) => c.name === color) ?? ICON_COLORS[0];
-  const foreground = option.name === DEFAULT_ICON_COLOR
-    ? "text-primary-50 dark:text-primary-950"
-    : "text-primary";
+  const foreground =
+    option.name === DEFAULT_ICON_COLOR
+      ? "text-primary-50 dark:text-primary-950"
+      : "text-primary";
   return `${option.backgroundClassName} ${foreground}`;
 }
 
@@ -260,7 +338,9 @@ export function splitStoredIcon(stored: string | null | undefined): {
       color: DEFAULT_ICON_COLOR,
     };
   }
-  const token = stored.startsWith("icon:") ? stored.slice("icon:".length) : stored;
+  const token = stored.startsWith("icon:")
+    ? stored.slice("icon:".length)
+    : stored;
   const { name, color } = splitIconToken(token);
   // A bare value that names no registry icon is a legacy raw emoji.
   if (!stored.startsWith("icon:") && !iconRegistry[name]) {

@@ -27,5 +27,6 @@ export type AppSettingsPatch = Partial<{
   backendId: string | null;
   commitInstructions: string;
   prInstructions: string;
+  playbookCondition: import("@mains/contracts/playbooks").PlaybookModel;
   atlasAutoTagging: string;
 }>;

@@ -29,7 +29,7 @@ import type { EntityInput } from "./sync.dto";
 
 function makeEntityInput(overrides: Partial<EntityInput> = {}): EntityInput {
   return {
-    kind: "task",
+    kind: "document",
     title: "Test Entity",
     url: `https://example.com/${Math.random().toString(36).slice(2)}`,
     body: "Test body",

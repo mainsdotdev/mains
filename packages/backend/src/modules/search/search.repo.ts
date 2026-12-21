@@ -20,6 +20,13 @@ interface WorkspaceSearchRow {
   updatedAt: number;
 }
 
+interface LibrarySearchRow {
+  id: string;
+  title: string;
+  subtitle: string | null;
+  updatedAt: number;
+}
+
 interface RunSearchRow {
   id: string;
   title: string | null;
@@ -160,6 +167,31 @@ export const searchRepo = {
          LIMIT @limit`,
       )
       .all(bindings(options)) as WorkspaceSearchRow[];
+  },
+
+  findMates(options: SearchRepoOptions): LibrarySearchRow[] {
+    return getSqlite().prepare(`
+      SELECT id, substr(name, 1, 480) AS title, nullif(substr(description, 1, 200), '') AS subtitle,
+        updated_at AS updatedAt
+      FROM assistants
+      WHERE account_id = @accountId AND is_archived = 0
+        AND (name LIKE @contains ESCAPE '!' OR description LIKE @contains ESCAPE '!')
+      ORDER BY CASE WHEN lower(name) = lower(@exact) THEN 0
+        WHEN name LIKE @prefix ESCAPE '!' THEN 1
+        WHEN name LIKE @contains ESCAPE '!' THEN 2 ELSE 3 END, updated_at DESC, id
+      LIMIT @limit
+    `).all(bindings(options)) as LibrarySearchRow[];
+  },
+
+  findPlaybooks(options: SearchRepoOptions): LibrarySearchRow[] {
+    return getSqlite().prepare(`
+      SELECT id, substr(title, 1, 480) AS title, NULL AS subtitle, updated_at AS updatedAt
+      FROM playbooks
+      WHERE account_id = @accountId AND title LIKE @contains ESCAPE '!'
+      ORDER BY CASE WHEN lower(title) = lower(@exact) THEN 0
+        WHEN title LIKE @prefix ESCAPE '!' THEN 1 ELSE 2 END, updated_at DESC, id
+      LIMIT @limit
+    `).all(bindings(options)) as LibrarySearchRow[];
   },
 
   findRuns(options: SearchRepoOptions): RunSearchRow[] {

@@ -8,12 +8,12 @@ describe("effortSubmenuLeft", () => {
   const menu = { left: 300, right: 500 };
 
   it("opens left of the compact browser picker even when the right side has room", () => {
-    expect(effortSubmenuLeft(menu, 160, 1200, true)).toBe(134);
+    expect(effortSubmenuLeft(menu, 160, 1200, true)).toBe(134.5);
   });
 
   it("keeps the regular picker adaptive and inside the viewport", () => {
-    expect(effortSubmenuLeft(menu, 144, 1200, false)).toBe(506);
-    expect(effortSubmenuLeft(menu, 144, 550, false)).toBe(150);
+    expect(effortSubmenuLeft(menu, 144, 1200, false)).toBe(505.5);
+    expect(effortSubmenuLeft(menu, 144, 550, false)).toBe(150.5);
   });
 });
 

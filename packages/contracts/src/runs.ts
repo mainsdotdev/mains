@@ -26,10 +26,10 @@ export function modeLabel(mode: ModeId): string {
 export type RunStatus = "queued" | "running" | "succeeded" | "failed" | "canceled";
 export type RunTurnStatus = "active" | "completed";
 
-/** Recent conversations in one experience, optionally scoped to a Page and Space. */
+/** Recent conversations in one mode, optionally scoped to a provider, Page and Space. */
 export interface RunExperienceOptions {
   accountId: string;
-  providerId: string;
+  providerId?: string;
   mode: ModeId;
   spaceId?: string;
   atlasPageId?: string;
@@ -51,6 +51,20 @@ export interface RunHistoryCursor {
   id: number;
 }
 
+/** Only send a base for a refresh of a complete, retained page. */
+export interface RunHistorySyncRequest {
+  version: 1;
+  base?: string;
+}
+
+/** A delta lists all retained ids in final order, including unchanged rows.
+ * Its page arrays carry only replacements and insertions. Omitted ids are
+ * removed. Page bounds, flags and activity always replace the prior values. */
+export type RunHistorySync = { version: 1; token: string } & (
+  | { base?: never; order?: never }
+  | { base: string; order: { artifacts: number[]; toolCalls: number[]; turns: number[] } }
+);
+
 export interface ReadRunHistoryPayload {
   runId: string;
   direction?: "latest" | "older" | "newer" | "refresh";
@@ -66,6 +80,8 @@ export interface ReadRunHistoryPayload {
   conversationWindow?: boolean;
   /** Bounded detail navigation within a previously returned activity window. */
   range?: { start: RunHistoryCursor; end: RunHistoryCursor };
+  /** Opt in to full pages with a token and, on refresh, optional deltas. */
+  historySync?: RunHistorySyncRequest;
 }
 
 export interface ReadRunHistoryContentPayload {
@@ -95,6 +111,8 @@ export function isDeferredToolOutput(value: unknown): value is DeferredToolOutpu
 }
 
 export interface RunHistoryPage<A = RunArtifactResponse, C = ToolCallResponse, T = RunTurnResponse> {
+  /** Absence, including on older servers, means a complete page. */
+  historySync?: RunHistorySync;
   artifacts: A[];
   toolCalls: C[];
   turns: T[];
@@ -108,7 +126,20 @@ export interface RunHistoryPage<A = RunArtifactResponse, C = ToolCallResponse, T
 }
 
 /** Explicit input for an active turn. Settings stay owned by that turn. */
+/** Snapshot taken before a device prepares input for a mutable conversation. */
+export interface RunTarget {
+  providerId: string;
+  spaceId: string | null;
+}
+
+export interface RunCompactContextPayload {
+  runId: string;
+  accountId: string;
+  expectedTarget: RunTarget;
+}
+
 export interface RunSteerPayload {
+  expectedTarget?: RunTarget;
   runId: string;
   accountId: string;
   clientUserMessageId: string;
@@ -138,6 +169,9 @@ export interface RunSteerResponse {
 export type ToolCallStatus = "queued" | "running" | "done" | "error" | "canceled";
 
 export interface RunResponse {
+  /** Paired devices should hide fork actions for unsupported or not-yet-started sessions. */
+  forkUnavailable?: boolean;
+  handoffUnavailable?: boolean;
   ownerBackendId?: string;
   isReplica?: boolean;
   id: string;
@@ -146,6 +180,8 @@ export interface RunResponse {
   collectionId: string | null;
   spaceId: string | null;
   providerId: string;
+  /** Other providers that handled turns in this chat, ordered by last use. */
+  previousProviderIds?: string[];
   mode: ModeId;
   model: string | null;
   /** Includes the conversation's next-message preferences and legacy execution settings. */
@@ -173,7 +209,7 @@ export interface RunTurnResponse {
   elapsedMs: number | null;
   status: RunTurnStatus;
   model: string | null;
-  /** Older paired backends may omit execution progress and turn changes. */
+  /** Mobile pre-handoff turns carry priorSession=true (cannot fork) and, when available, the original handoffProviderId. */
   metadata?: Record<string, unknown> | null;
   changes?: RunTurnChangesSummary | null;
   createdAt: Date;
@@ -599,6 +635,8 @@ export interface ToolApprovalRequest {
   defaultToNo?: boolean;
   /** Only this call can be approved; offer no persistent permission grant. */
   suppressAlwaysAllowRule?: boolean;
+  /** Claude could not run its Auto check. A person must review this call. */
+  autoModeUnchecked?: boolean;
   timestamp: number;
 }
 
@@ -633,6 +671,7 @@ export interface AccountResponse {
 
 /** The subset of `runs:continue`'s payload the phone sends. */
 export interface ContinueRunPayload {
+  expectedTarget?: RunTarget;
   conversationSettings?: ConversationSettings;
   runId: string;
   accountId: string;
@@ -653,16 +692,30 @@ export interface ContinueRunResponse {
   resumed: boolean;
 }
 
-/**
- * The subset of `runs:fork`'s payload the phone sends. A fork branches the
- * source run's *session* into a new run — everything else (workspace, mode,
- * model, policy) is inherited from the source on the Mac, so the phone only
- * names the run to branch from and the message the branch opens with.
- */
+/** Older Mains hosts unconditionally run a prompt on runs:fork. */
+export const IDLE_FORK_CAPABILITY = "idleConversationFork";
+/** Older hosts ignore an unknown message boundary and would fork the entire chat. */
+export const CLAUDE_MESSAGE_FORK_CAPABILITY = "claudeMessageFork";
+
+/** Only the server resolves this saved reply to a native transcript UUID. */
+export function isClaudeForkReply(meta: Record<string, unknown>): meta is Record<string, unknown> & { providerMessageId: string } {
+  return meta.source === "assistant.message" && typeof meta.providerMessageId === "string" &&
+    !!meta.providerMessageId.trim() && (meta.messagePhase == null || meta.messagePhase === "final_answer") &&
+    !meta.streaming && !meta.isFromSubagent && !meta.parentToolCallId && !meta.parentToolUseId &&
+    !meta.agentId && !meta.voice && !meta.voiceWorkId;
+}
+
+/** The backend inherits the session, workspace, mode, model and policy. */
 export interface ForkRunPayload {
+  expectedTarget?: RunTarget;
   sourceRunId: string;
   accountId: string;
-  message: string;
+  /** Inclusive, completed Codex turn. Omit to branch the whole session. */
+  lastTurnId?: string;
+  /** Inclusive Claude reply, identified by a run-local report artifact. */
+  lastMessageArtifactId?: number;
+  /** Legacy callers can explicitly submit a prompt. Omit to open an idle chat. */
+  message?: string;
 }
 
 export interface ForkRunResponse {

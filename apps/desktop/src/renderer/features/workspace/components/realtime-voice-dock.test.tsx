@@ -52,9 +52,9 @@ vi.mock("@/lib/redux/api", () => ({
 vi.mock("../hooks/use-jump-to-run", () => ({ useJumpToRun: () => h.jump }));
 vi.mock("@/hooks/use-prefers-reduced-motion", () => ({ usePrefersReducedMotion: () => false }));
 vi.mock("@/components/ui", async () => {
-  const { DropdownMenu, DropdownMenuItem } = await import("@/components/ui/dropdown-menu");
+  const { ActionDropdown } = await import("@/components/ui/action-dropdown");
   return {
-    DropdownMenu, DropdownMenuItem,
+    ActionDropdown,
     toast: { error: h.toastError },
     Button: ({ children, tooltip: _tooltip, tooltipPosition: _position, variant: _variant, ...props }: any) => <button {...props}>{children}</button>,
     Text: ({ children, as: Tag = "span", size: _size, tone: _tone, weight: _weight, ...props }: any) => <Tag {...props}>{children}</Tag>,

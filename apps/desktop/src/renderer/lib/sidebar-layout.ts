@@ -1,6 +1,6 @@
 export const SIDEBAR_PRIMARY_ACTION_CLASS = "rounded-xl py-2";
 
-/** Shared geometry for the workspace and project-chat sidebar views. */
+/** Spacing for the project chat list and its nested rows. */
 export const SIDEBAR_LIST_CLASS = "pb-2";
 export const SIDEBAR_LIST_HEADER_CLASS = "flex w-full items-center justify-between px-2 py-1";
 export const SIDEBAR_PROJECT_GROUPS_CLASS = "flex flex-col gap-1";

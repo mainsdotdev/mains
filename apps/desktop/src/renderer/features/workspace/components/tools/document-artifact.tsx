@@ -151,7 +151,7 @@ export function DocumentArtifact({
           <Mains className="size-4 shrink-0" />
           Open in Mains
         </DropdownMenuItem>
-        {runId && (
+        {runId && docType !== "video" && (
           <DropdownMenuItem
             disabled={atlas.saving}
             onClick={() => {

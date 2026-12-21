@@ -12,8 +12,27 @@ import {
   templatesForMode,
   type PulseTemplate,
 } from "@/features/pulse/templates";
-import { Button, Heading3, Input, Muted } from "@/components/ui";
+import { Button, getSegmentedTabId, Heading3, Input, Muted, SegmentedTabs } from "@/components/ui";
 import { PageShell } from "@/components/layout/page-shell";
+import { MODE_CONFIGS } from "@/lib/mode-config";
+import { MODE_ICONS } from "@/lib/mode-icons";
+
+const PULSE_VIEWS = ["developer", "work"] as const;
+type PulseView = (typeof PULSE_VIEWS)[number];
+const PULSE_VIEW_OPTIONS = PULSE_VIEWS.map((value) => {
+  const Icon = MODE_ICONS[value];
+  return {
+    value,
+    label: <span className="flex items-center justify-center gap-1.5">
+      <Icon aria-hidden="true" className="size-4" />
+      {MODE_CONFIGS[value].label}
+    </span>,
+  };
+});
+
+function pulseView(mode: Pulse["mode"]): PulseView {
+  return mode === "developer" ? "developer" : "work";
+}
 
 export default function PulsePage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -22,7 +41,11 @@ export default function PulsePage() {
     pollingInterval: 15_000,
     skipPollingIfUnfocused: true,
   });
-  const { mode } = useModeConfig();
+  const { mode: activeMode } = useModeConfig();
+  const [selectedView, setSelectedView] = useState<PulseView | null>(null);
+  const mode = selectedView ?? activeMode;
+  // Work and Chat share the collection view. Existing Chat pulses keep their execution mode.
+  const view = pulseView(mode);
   const [query, setQuery] = useState("");
   const [editingPulse, setEditingPulse] = useState<Pulse | null>(null);
   const [activeTemplate, setActiveTemplate] = useState<PulseTemplate | null>(
@@ -30,18 +53,19 @@ export default function PulsePage() {
   );
   const [modalOpen, setModalOpen] = useState(false);
 
+  const templates = templatesForMode(mode);
   const linkedTemplateId = searchParams.get("template");
   const linkedTemplate = linkedTemplateId
-    ? templatesForMode(mode).find((template) => template.id === linkedTemplateId) ?? null
+    ? templates.find((template) => template.id === linkedTemplateId) ?? null
     : null;
   const linkedCreate = searchParams.get("new") === "1";
   const linkedModalOpen = linkedCreate || linkedTemplate !== null;
 
   const searching = query.trim().length > 0;
   const visiblePulses = (pulses ?? []).filter((p) =>
-    matchesSearch(query, p.title, p.prompt),
+    pulseView(p.mode) === view && matchesSearch(query, p.title, p.prompt),
   );
-  const visibleTemplates = templatesForMode(mode).filter((t) =>
+  const visibleTemplates = templates.filter((t) =>
     matchesSearch(query, t.title, t.description),
   );
   const noMatches =
@@ -74,22 +98,26 @@ export default function PulsePage() {
   };
 
   return (
-    <PageShell bottomPadded>
-      <header className="flex items-start justify-between mb-6">
-        <div>
-          <Heading3 className="font-sf-expanded">Pulse</Heading3>
-          <Muted className="mt-1">
+    <PageShell bottomPadded className="max-w-360 px-6 pt-8 md:px-12 md:pt-10 xl:px-16">
+      <header className="mb-6 flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <Heading3 className="font-sf-expanded">Pulse</Heading3>
+            <SegmentedTabs
+              id="pulse-view"
+              aria-label="Pulse mode"
+              panelId="pulse-mode-panel"
+              value={view}
+              options={PULSE_VIEW_OPTIONS}
+              onChange={setSelectedView}
+            />
+          </div>
+          <Muted className="mt-2">
             Pulse keeps your work in motion with scheduled, automated runs.
           </Muted>
         </div>
-        <Button
-          type="button"
-          variant="primary"
-          onClick={openCreate}
-          className="flex items-center gap-1.5 cursor-pointer"
-        >
-          <Plus className="size-4" />
-          New Pulse
+        <Button type="button" variant="primary" onClick={openCreate} className="shrink-0 gap-1.5">
+          <Plus className="size-4" /> New Pulse
         </Button>
       </header>
 
@@ -122,23 +150,26 @@ export default function PulsePage() {
         )}
       </div>
 
-      {noMatches ? (
-        <Muted className="px-1">Nothing matches “{query.trim()}”.</Muted>
-      ) : (
-        <div className="space-y-12">
-          <PulseList
-            pulses={visiblePulses}
-            isLoading={!isSuccess && !isError && !pulses?.length}
-            loadFailed={isError}
-            onRetry={() => void refetch()}
-            searching={searching}
-            onEdit={openEdit}
-          />
-          <PulseTemplates templates={visibleTemplates} onSelect={openTemplate} />
-        </div>
-      )}
+      <div id="pulse-mode-panel" role="tabpanel" aria-labelledby={getSegmentedTabId("pulse-view", view)}>
+        {noMatches ? (
+          <Muted className="px-1">Nothing matches “{query.trim()}”.</Muted>
+        ) : (
+          <div className="space-y-12">
+            <PulseList
+              pulses={visiblePulses}
+              isLoading={!isSuccess && !isError && !pulses?.length}
+              loadFailed={isError}
+              onRetry={() => void refetch()}
+              searching={searching}
+              onEdit={openEdit}
+            />
+            <PulseTemplates templates={visibleTemplates} onSelect={openTemplate} />
+          </div>
+        )}
+      </div>
 
       <PulseModal
+        mode={mode}
         isOpen={modalOpen || linkedModalOpen}
         onClose={closeModal}
         pulse={linkedModalOpen ? null : editingPulse}

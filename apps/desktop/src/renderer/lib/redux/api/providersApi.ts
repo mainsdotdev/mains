@@ -3,6 +3,7 @@ import { appEvents } from "@/lib/transport/events";
 import type { RootState } from "../index";
 import { providerAccountCacheKey, providerCatalogConfigKey } from "@mains/backend/shared/provider-catalog";
 import type { CodexPermissionCatalog } from "@mains/contracts/codex-permissions";
+import { CODEX_CONNECTION_CHECK_TIMEOUT_MS, type CodexConnectionResult } from "@mains/contracts/codex-connection";
 import type { CodexHookCatalog, SetCodexHookEnabledInput } from "@mains/contracts/codex-hooks";
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import type { EffortLevel } from "@mains/contracts/effort-levels";
@@ -134,6 +135,7 @@ export interface CommandInfo {
 
 export interface SkillInfo {
   name: string;
+  pluginId?: string | null;
   description?: string;
   argumentHint?: string;
   userInvokable?: boolean;
@@ -498,6 +500,13 @@ export const providersApi = baseApi.injectEndpoints({
       keepUnusedDataFor: 300,
     }),
 
+    testCodexConnection: builder.mutation<CodexConnectionResult, void>({
+      query: () => ({
+        handler: CHANNELS.providers.testCodexConnection,
+        timeoutMs: CODEX_CONNECTION_CHECK_TIMEOUT_MS,
+      }),
+    }),
+
     updateProviderCli: builder.mutation<CliUpdateResult, string>({
       query: (id) => ({
         handler: CHANNELS.providers.updateCli,
@@ -614,11 +623,27 @@ export const providersApi = baseApi.injectEndpoints({
     getProviderRateLimits: builder.query<RateLimitInfo | null, string>({
       query: (id) => ({
         handler: CHANNELS.providers.getRateLimits,
-        args: [id],
+        args: id === PROVIDER_IDS.codex ? [id, "summary"] : [id],
       }),
       providesTags: (_result, _error, providerId) => [
         { type: "ProviderRateLimits", id: providerId },
       ],
+    }),
+
+    // Only visible settings with available credits need titles, expiry and IDs.
+    // Cache separately so minute-by-minute usage polls never replay this lookup.
+    getCodexResetCreditDetails: builder.query<
+      RateLimitInfo["rateLimitResetCredits"] | null,
+      { accountId?: string; availableCount: number }
+    >({
+      query: () => ({ handler: CHANNELS.providers.getRateLimits, args: [PROVIDER_IDS.codex] }),
+      transformResponse: (usage: RateLimitInfo | null, _meta, expected) => {
+        const details = usage?.rateLimitResetCredits;
+        return details && usage?.accountId === expected.accountId && details.availableCount === expected.availableCount
+          ? details : null;
+      },
+      keepUnusedDataFor: 0,
+      providesTags: [{ type: "ProviderRateLimits", id: PROVIDER_IDS.codex }],
     }),
 
     consumeProviderRateLimitResetCredit: builder.mutation<
@@ -696,6 +721,7 @@ export const {
   useGetProviderSkillsQuery,
   useLazyGetProviderSkillsQuery,
   useGetProviderAccountInfoQuery,
+  useTestCodexConnectionMutation,
   useUpdateProviderCliMutation,
   useGetProviderPluginsQuery,
   useLazyGetProviderPluginsQuery,
@@ -707,6 +733,7 @@ export const {
   useSetProviderPluginEnabledMutation,
   useUpdateProviderPluginMutation,
   useGetProviderRateLimitsQuery,
+  useGetCodexResetCreditDetailsQuery,
   useConsumeProviderRateLimitResetCreditMutation,
   useGetProviderGoalQuery,
   useLazyGetProviderGoalQuery,

@@ -66,7 +66,8 @@ export interface RunSessionContext {
   accountId: string;
   providerId: string;
   execution: RunExecutionContext;
-  initialPromptContent: string;
+  /** Omitted for maintenance operations that do not add a conversation turn. */
+  initialPromptContent?: string;
   initialModel?: string;
   initialProviderTurnId?: string;
   /** Frozen at delegation, independent of whether the voice call stays open. */
@@ -506,7 +507,7 @@ export function createRunSession(ctx: RunSessionContext): RunSession {
       | string
       | undefined;
     if (threadTitle) {
-      await runsRepo.updateRun(runId, { title: threadTitle });
+      await runsRepo.updateRun(runId, { title: threadTitle }, { generatedTitle: true });
     }
   }
 
@@ -537,13 +538,13 @@ export function createRunSession(ctx: RunSessionContext): RunSession {
         }
       }
     }
-    if (!event.error && couldModifyFiles(event.toolName)) scheduleLiveDiff();
+    const wrote = !event.error && (event.terminalStatus ?? "done") === "done";
+    if (wrote && couldModifyFiles(event.toolName)) scheduleLiveDiff();
     const namedAtStart = (callKey && pendingToolWrites.get(callKey)) || [];
     if (callKey) pendingToolWrites.delete(callKey);
     // A completion without input adds no uncertainty to a known named write.
     // Shells and calls that never named a file still record opaque writes.
     const named = event.input === undefined && namedAtStart.length > 0 ? [] : await noteToolWrites(event);
-    const wrote = !event.error && (event.terminalStatus ?? "done") === "done";
     if (wrote && turns.baseline) {
       for (const repoPath of [...namedAtStart, ...named]) turns.baseline.writes.paths.add(repoPath);
     }
@@ -820,8 +821,10 @@ export function createRunSession(ctx: RunSessionContext): RunSession {
   // ─── Initialize ───
   // Publish only after the turn barrier exists: event sinks can project back
   // into this session synchronously while handling the running announcement.
-  void turns.initialize(toolProjection.ready, ctx.initialPromptContent)
-    .catch((error) => console.error(`[RunSession ${runId}] Initial projection failed:`, error));
+  if (ctx.initialPromptContent !== undefined) {
+    void turns.initialize(toolProjection.ready, ctx.initialPromptContent)
+      .catch((error) => console.error(`[RunSession ${runId}] Initial projection failed:`, error));
+  }
   const session: RunSession = { runId, get phase() { return lifecycle.phase; }, project, abort, finalize, updateBaseRef };
   runSessionRegistry.register(runId, session);
   // Announce the live session, not just its terminal status. Clients that did

@@ -16,6 +16,7 @@ import { useAutoUpdate } from "@/hooks/use-auto-update";
 import { useCapabilities } from "@/lib/platform";
 import { getRuntimeOS } from "../../../../shared/runtime-platform";
 import { Refresh } from "@/components/ui/icons";
+import { ProfileSection } from "./profile-section";
 
 function UpdateButton({
   state,
@@ -158,6 +159,8 @@ export default function GeneralSettings() {
 
   return (
     <SettingsPageShell title="General">
+      <ProfileSection />
+
       <SettingsSection title="Run">
         <SettingsRow
           {...search.runDetail}

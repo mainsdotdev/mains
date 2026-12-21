@@ -48,11 +48,16 @@ export function usePluginCatalog(providerId: string) {
         const previous = dispatch(providersApi.util.getRunningQueryThunk("getProviderPlugins", providerId));
         const run = () => {
           if (!active) return;
-          const failed = dispatch((_dispatch, getState) =>
-            providersApi.endpoints.getProviderPlugins.select(providerId)(getState()).isError);
-          request = load(providerId, useCache && !failed);
+          const cached = dispatch((_dispatch, getState) =>
+            providersApi.endpoints.getProviderPlugins.select(providerId)(getState()));
+          // Providers can return stale (or empty) data with a native sync error.
+          request = load(providerId, useCache && !cached.isError && !cached.data?.remoteSyncError);
         };
-        if (previous) void previous.then(run); else run();
+        // A cache reset can clear the running query synchronously. On a switch,
+        // let every old reader release its subscription before starting a new
+        // request with the same key, or the last reader can abort that request.
+        if (previous || !preferCache) void Promise.resolve(previous).then(run);
+        else run();
       };
       const restart = () => start(false);
       retry.current = restart;
@@ -85,5 +90,6 @@ export function usePluginCatalog(providerId: string) {
   }, [cancelled, dispatch, providerId, result.error]);
 
   return { ...result, data: result.currentData, error: cancelled ? undefined : result.error,
+    retry: () => retry.current?.(),
     isLoading: result.isUninitialized || result.isLoading || (cancelled && !result.currentData) };
 }

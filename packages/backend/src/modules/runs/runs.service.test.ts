@@ -33,7 +33,7 @@ import {
   createRunTurn,
 } from "../../../test/factories";
 import { eq } from "drizzle-orm";
-import { collections, providers } from "../../db/schema";
+import { assistants, collections, providers } from "../../db/schema";
 import type { DatabaseInstance } from "../../db/types";
 import type Database from "better-sqlite3";
 import type { RealtimeWorkHandlers, WorkRunAdapter, WorkRunRealtimeRequest } from "../../../shared/adapter.types";
@@ -108,8 +108,7 @@ vi.mock("fs", async (importOriginal) => {
 
 // Mock only the fire-and-forget side of the workspace aggregate.
 // workspaceRepo runs against the real test DB so runs.service can find/update
-// workspaces created via createWorkspace(...). createDiff and logWorkspaceActivity
-// are stubbed so the diff/activity side effects don't try to do real work.
+// workspaces created via createWorkspace(...). The diff writer is stubbed.
 vi.mock("../workspace", async () => {
   const actual = await vi.importActual<typeof import("../workspace")>(
     "../workspace",
@@ -122,7 +121,6 @@ vi.mock("../workspace", async () => {
         .fn()
         .mockResolvedValue({ success: true, data: "diff-id" }),
     },
-    logWorkspaceActivity: vi.fn(),
   };
 });
 
@@ -158,9 +156,6 @@ describe("runsService", () => {
       shortstat: "",
     });
     createAccount(db, { id: "default" });
-    createProvider(db, { id: "copilot_cli" });
-    // Work and Chat runs need a provider that drives those modes (see
-    // shared/modes.ts `PROVIDER_MODES`).
     createProvider(db, { id: "claude_code" });
   });
 
@@ -406,7 +401,7 @@ describe("runsService", () => {
           expect(artifacts).toHaveLength(2);
           expect(artifacts[0]).toMatchObject({ kind: "user-prompt", content: "My first spoken request", metadata: { voice: true } });
         });
-        expect(h.generateTitle).toHaveBeenCalledExactlyOnceWith("My first spoken request", undefined);
+        expect(h.generateTitle).toHaveBeenCalledExactlyOnceWith("My first spoken request", undefined, expect.any(AbortSignal));
         expect(send.mock.calls.filter(([channel]) => channel === CHANNELS.runs.updated)).toHaveLength(2);
         expect(await runsRepo.findTurnsByRun(h.run.id)).toHaveLength(0);
       } finally {
@@ -724,6 +719,10 @@ describe("runsService", () => {
       expect((await runsService.getRunById(run.id))?.configSnapshot).toBeNull();
     });
     it.each(["ultra", "FutureEffort"])("preserves Codex effort %j through saved settings, queued continuation, and fork", async (effort) => {
+      const waitUntilIdle = (runId: string) => vi.waitFor(async () => {
+        expect((await runsService.getRunById(runId))?.status).toBe("succeeded");
+        expect(runSessionRegistry.get(runId)).toBeUndefined();
+      });
       createProvider(db, { id: "codex" });
       createWorkspace(db, { id: "codex-settings-workspace" });
       createSpace(db, { id: "codex-settings-space", providerId: "codex", mode: "developer" });
@@ -738,42 +737,43 @@ describe("runsService", () => {
         workspaceId: "codex-settings-workspace", goal: "hello", conversationSettings: settings,
         clientPromptId: "local-start",
       });
-      await flushBackground();
+      await waitUntilIdle(created.runId);
       expect(startRun.mock.calls[0][0]).toMatchObject({ model: settings.model, configSnapshot: settings.config, clientPromptId: "local-start" });
       expect((await runsService.getRunById(created.runId))?.configSnapshot?.conversationSettings).toMatchObject(settings);
 
       const next = { ...settings, config: { ...settings.config, modelReasoningEffort: effort === "ultra" ? "FutureEffort" : "ultra" } };
       await runsService.updateConversationSettings(created.runId, next);
       await runsService.continueRun({ runId: created.runId, accountId: "default", message: "Queued", conversationSettings: settings, clientPromptId: "local-continue" });
-      await flushBackground();
+      await waitUntilIdle(created.runId);
       expect(continueRun.mock.calls[0][0]).toMatchObject({ configSnapshot: settings.config, clientPromptId: "local-continue" });
       expect((await runsService.getRunById(created.runId))?.configSnapshot?.conversationSettings).toMatchObject(next);
       await runsService.continueRun({ runId: created.runId, accountId: "default", message: "Use saved settings" });
-      await flushBackground();
+      await waitUntilIdle(created.runId);
       expect(continueRun.mock.calls[1][0]).toMatchObject({ configSnapshot: next.config });
       const fork = await runsService.forkRun({ sourceRunId: created.runId, accountId: "default", message: "Fork" });
-      await flushBackground();
+      await waitUntilIdle(fork.runId);
       expect(forkRun.mock.calls[0][0]).toMatchObject({ configSnapshot: next.config });
       expect((await runsService.getRunById(fork.runId))?.configSnapshot?.conversationSettings).toMatchObject(next);
     });
 
     it("keeps two chats isolated through provider changes, continuation, and fork", async () => {
+      createProvider(db, { id: "codex" });
       createWorkspace(db, { id: "settings-workspace" });
-      createSpace(db, { id: "settings-space", providerId: "copilot_cli", mode: "developer" });
+      createSpace(db, { id: "settings-space", providerId: "codex", mode: "developer" });
       const startRun = vi.fn().mockResolvedValue({ status: "succeeded" });
       const continueRun = vi.fn().mockResolvedValue({ status: "succeeded" });
       const forkRun = vi.fn().mockResolvedValue({ status: "succeeded" });
       vi.mocked(createWorkAdapter).mockReturnValue({ startRun, continueRun, forkRun,
         canResumeSession: vi.fn().mockResolvedValue(true) } as any);
-      const a = { model: "model-a", config: { permissionMode: "default", modelReasoningEffort: "low", thinkingMode: true } };
-      const b = { model: "model-b", config: { permissionMode: "bypassPermissions", modelReasoningEffort: "high" } };
-      const payload = { accountId: "default", providerId: "copilot_cli", spaceId: "settings-space", workspaceId: "settings-workspace", goal: "hello" };
+      const a = { model: "model-a", config: { sandboxMode: "workspace-write", modelReasoningEffort: "low", thinkingMode: true } };
+      const b = { model: "model-b", config: { sandboxMode: "danger-full-access", modelReasoningEffort: "high" } };
+      const payload = { accountId: "default", providerId: "codex", spaceId: "settings-space", workspaceId: "settings-workspace", goal: "hello" };
       const first = await runsService.executeRun({ ...payload, conversationSettings: a });
       await flushBackground();
       const second = await runsService.executeRun({ ...payload, conversationSettings: b });
       await flushBackground();
       expect(startRun.mock.calls[1][0].configSnapshot.thinkingMode).toBe(true);
-      await db.update(providers).set({ config: JSON.stringify({ permissionMode: "plan", modelReasoningEffort: "medium" }) }).where(eq(providers.id, "copilot_cli"));
+      await db.update(providers).set({ config: JSON.stringify({ sandboxMode: "read-only", modelReasoningEffort: "medium" }) }).where(eq(providers.id, "codex"));
       await runsService.continueRun({ runId: first.runId, accountId: "default", message: "continue" });
       await flushBackground();
       expect(continueRun.mock.calls[0][0]).toMatchObject({ model: "model-a", configSnapshot: a.config });
@@ -788,7 +788,7 @@ describe("runsService", () => {
       expect(restored?.configSnapshot?.conversationSettings).toMatchObject({ model: "model-c", config: { modelReasoningEffort: "", thinkingMode: false } });
       await runsService.continueRun({ runId: first.runId, accountId: "default", message: "reasoning off" });
       await flushBackground();
-      expect(continueRun.mock.calls[2][0]).toMatchObject({ model: "model-c", configSnapshot: { permissionMode: "default", modelReasoningEffort: "", thinkingMode: false } });
+      expect(continueRun.mock.calls[2][0]).toMatchObject({ model: "model-c", configSnapshot: { sandboxMode: "workspace-write", modelReasoningEffort: "", thinkingMode: false } });
       const fork = await runsService.forkRun({ sourceRunId: first.runId, accountId: "default", message: "fork" });
       await flushBackground();
       expect(forkRun.mock.calls[0][0]).toMatchObject({ model: "model-c", configSnapshot: { modelReasoningEffort: "", thinkingMode: false } });
@@ -916,6 +916,47 @@ describe("runsService", () => {
 
       expect(result.collectionId).toBeNull();
       expect(result.collection).toBeNull();
+    });
+
+    it("includes the Mate profile and distinct previous providers for an archived chat", async () => {
+      const run = createRun(db, {
+        id: "mate-chat",
+        providerId: "claude_code",
+        assistantId: "mate",
+        mode: "work",
+        isArchived: true,
+      });
+      db.insert(assistants).values({
+        id: "mate",
+        accountId: run.accountId,
+        name: "Scout",
+        avatar: JSON.stringify({ shape: "square", color: "mint" }),
+        providerId: run.providerId,
+        mode: "work",
+        instructions: "",
+        spaceId: "space",
+        model: "model",
+        effort: "medium",
+        settings: "{}",
+        spaceSnapshot: "{}",
+        isArchived: true,
+      }).run();
+      for (const [turnIndex, handoffProviderId] of ["codex", "cursor", "claude_code", "codex"].entries()) {
+        createRunTurn(db, { runId: run.id, turnIndex, metadata: JSON.stringify({ handoffProviderId }) });
+      }
+      createRunTurn(db, { runId: run.id, turnIndex: 4 });
+      createRun(db, { id: "hidden-run", providerId: "cursor", isArchived: true });
+
+      const archived = await runsService.listArchivedRuns();
+      expect(archived.find((item) => item.id === run.id)).toMatchObject({
+        assistantId: "mate",
+        assistant: { id: "mate", name: "Scout", avatar: { shape: "cube", color: "mint" } },
+        previousProviderIds: ["cursor", "codex"],
+      });
+
+      const visible = await runsService.listArchivedRuns("cursor");
+      expect(visible.map((item) => item.id)).toEqual([run.id]);
+      expect(visible[0].previousProviderIds).toEqual(["codex"]);
     });
   });
 
@@ -1074,7 +1115,7 @@ describe("runsService", () => {
       const result = await runsService.createRun({
         id: "new-run-1",
         accountId: "default",
-        providerId: "copilot_cli",
+        providerId: "claude_code",
       });
       expect(result).toBe("new-run-1");
     });
@@ -1084,7 +1125,7 @@ describe("runsService", () => {
       const result = await runsService.createRun({
         id: "new-run-2",
         accountId: "default",
-        providerId: "copilot_cli",
+        providerId: "claude_code",
         workspaceId: ws.id,
         model: "gpt-4",
         title: "Test run",
@@ -1097,7 +1138,7 @@ describe("runsService", () => {
 
     it("returns error when repo throws", async () => {
       vi.spyOn(runsRepo, "insertRun").mockRejectedValueOnce(new Error("db error"));
-      await expect(runsService.createRun({ id: "fail-run", accountId: "default", providerId: "copilot_cli", })).rejects.toThrow("db error");
+      await expect(runsService.createRun({ id: "fail-run", accountId: "default", providerId: "claude_code", })).rejects.toThrow("db error");
     });
   });
 
@@ -1166,6 +1207,29 @@ describe("runsService", () => {
       vi.mocked(createWorkAdapter).mockReturnValue({ startRun } as any);
       return startRun;
     }
+
+    it("takes the approval surface from this turn's caller, never a Pulse or saved conversation setting", async () => {
+      const providerId = "claude_code";
+      const space = createSpace(db, { providerId, mode: "work" });
+      const startRun = vi.fn().mockResolvedValue({ status: "succeeded" });
+      const continueRun = vi.fn().mockResolvedValue({ status: "succeeded" });
+      vi.mocked(createWorkAdapter).mockReturnValue({ startRun, continueRun } as never);
+      const launch = { accountId: "default", spaceId: space.id, providerId, goal: "Review",
+        configSnapshot: { permissionMode: "auto", interactive: true, askWhenAutoModeCannotCheck: true } };
+      const { runId } = await runsService.executeRun(launch);
+      await flushBackground();
+      expect(startRun.mock.calls[0][0]).toMatchObject({ mode: "work", interactive: false });
+      const followUp = { runId, accountId: "default", message: "Continue" };
+      await runsService.continueRun(followUp, undefined, "interactive");
+      await flushBackground();
+      expect(continueRun.mock.calls[0][0].interactive).toBe(true);
+      await runsService.continueRun(followUp);
+      await flushBackground();
+      expect(continueRun.mock.calls[1][0].interactive).toBe(false);
+      await runsService.executeRun(launch, undefined, "interactive");
+      await flushBackground();
+      expect(startRun.mock.calls[1][0].interactive).toBe(true);
+    });
 
     it.each(["claude_code", "codex"] as const)("keeps Atlas instructions separate from %s user prompts on start, continue and fork", async (providerId) => {
       if (providerId === "codex") createProvider(db, { id: providerId });
@@ -1267,8 +1331,9 @@ describe("runsService", () => {
 
     it.each([
       { providerId: "claude_code", mode: "invalid", error: "Invalid run mode" },
-      { providerId: "copilot_cli", mode: "work", error: "does not support work mode" },
+      { providerId: "cursor", mode: "work", error: "does not support work mode" },
     ] as const)("rejects unsupported explicit mode $mode for $providerId before starting a run", async ({ providerId, mode, error }) => {
+      createProvider(db, { id: providerId });
       const space = createSpace(db, { providerId, mode: "developer" });
       const startRun = mockStartAdapter();
       await expect(runsService.executeRun({ accountId: "default", providerId, spaceId: space.id,
@@ -1277,21 +1342,45 @@ describe("runsService", () => {
       expect(await runsService.getRunsByAccount("default")).toEqual([]);
     });
 
-    it("starts and resumes a Cursor Atlas image run from a Developer Space", async () => {
+    it("only allows Codex to start Atlas image conversations", async () => {
+      createProvider(db, { id: "cursor" });
+      const startRun = mockStartAdapter();
+      for (const providerId of ["cursor", "claude_code"] as const) {
+        const space = createSpace(db, { providerId, mode: "developer" });
+        const payload = { accountId: "default", providerId, spaceId: space.id, mode: "work" as const, goal: "Draw a mountain" };
+        await expect(runsService.executeRun({ ...payload, atlasImage: true })).rejects.toThrow("requires a Codex");
+        await expect(runsService.executeRun({ ...payload, configSnapshot: { atlasImage: true } })).rejects.toThrow("requires a Codex");
+      }
+      expect(startRun).not.toHaveBeenCalled();
+      expect(await runsService.getRunsByAccount("default")).toEqual([]);
+    });
+
+    it("keeps previous Cursor image runs readable without accepting new turns or forks", async () => {
       createProvider(db, { id: "cursor" });
       const space = createSpace(db, { providerId: "cursor", mode: "developer" });
+      const run = createRun(db, { providerId: "cursor", spaceId: space.id, mode: "work", status: "succeeded",
+        configSnapshot: JSON.stringify({ atlasImage: true }) });
+      const input = { accountId: "default", message: "Make it snowy" };
+      expect(await runsService.canResumeRun(run.id)).toBe(false);
+      await expect(runsService.continueRun({ runId: run.id, ...input })).rejects.toThrow("read-only");
+      await expect(runsService.forkRun({ sourceRunId: run.id, ...input })).rejects.toThrow("read-only");
+      expect(await runsService.getRunById(run.id)).toMatchObject({ providerId: "cursor", status: "succeeded" });
+    });
+
+    it("starts and resumes a Codex Atlas image run from a Developer Space", async () => {
+      createProvider(db, { id: "codex" });
+      const space = createSpace(db, { providerId: "codex", mode: "developer" });
       const collection = createCollection(db);
       const startRun = vi.fn().mockResolvedValue({ status: "succeeded" });
       const continueRun = vi.fn().mockResolvedValue({ status: "succeeded" });
       vi.mocked(createWorkAdapter).mockReturnValue({ startRun, continueRun } as never);
-      const payload = { accountId: "default", spaceId: space.id, providerId: "cursor", mode: "work" as const,
+      const payload = { accountId: "default", spaceId: space.id, providerId: "codex", mode: "work" as const,
         collectionId: collection.id, goal: "Generate an image of a mountain" };
 
-      await expect(runsService.executeRun(payload)).rejects.toThrow("does not support work mode");
       const { runId } = await runsService.executeRun({ ...payload, atlasImage: true });
       await flushBackground();
       expect(await runsService.getRunById(runId)).toMatchObject({
-        providerId: "cursor", mode: "work", spaceId: space.id, workspaceId: null,
+        providerId: "codex", mode: "work", spaceId: space.id, workspaceId: null,
         collectionId: collection.id, configSnapshot: { atlasImage: true },
       });
       expect(startRun).toHaveBeenCalledOnce();
@@ -1515,13 +1604,13 @@ describe("runsService", () => {
       );
     });
 
-    it.each(["copilot_cli", "cursor"] as const)("starts and continues %s prompts with an empty directory list", async (providerId) => {
+    it.each(["opencode", "cursor", "antigravity"] as const)("starts and continues %s prompts with an empty directory list", async (providerId) => {
       createProvider(db, { id: providerId });
       createWorkspace(db, { id: "ws-no-folders" });
       createSpace(db, { id: "sp-no-folders", providerId, mode: "developer" });
-      const configSnapshot = providerId === "cursor"
-        ? { mode: "ask" }
-        : { permissionMode: "default" };
+      const configSnapshot = providerId === "opencode"
+        ? { agent: "build" }
+        : { mode: providerId === "cursor" ? "ask" : "default" };
       const startRun = vi.fn().mockResolvedValue({ status: "succeeded" });
       const continueRun = vi.fn().mockResolvedValue({ status: "succeeded" });
       vi.mocked(createWorkAdapter).mockReturnValue({
@@ -1554,7 +1643,7 @@ describe("runsService", () => {
       expect((await runsService.getRunById(runId))?.configSnapshot).toMatchObject(configSnapshot);
     });
 
-    it.each(["copilot_cli", "cursor"] as const)("continues a stored %s session with a legacy empty directory list", async (providerId) => {
+    it.each(["opencode", "cursor", "antigravity"] as const)("continues a stored %s session with a legacy empty directory list", async (providerId) => {
       createWorkspace(db, { id: "ws-legacy-folders" });
       createRun(db, {
         id: "legacy-folders",
@@ -1580,7 +1669,7 @@ describe("runsService", () => {
       expect((await runsService.getRunById("legacy-folders"))?.configSnapshot).not.toHaveProperty("additionalDirectories");
     });
 
-    it.each(["copilot_cli", "cursor"] as const)("rejects actual extra directory grants for %s", async (providerId) => {
+    it.each(["opencode", "cursor", "antigravity"] as const)("rejects actual extra directory grants for %s", async (providerId) => {
       createProvider(db, { id: providerId });
       createWorkspace(db, { id: "ws-unsupported-folders" });
       createSpace(db, { id: "sp-unsupported-folders", providerId, mode: "developer" });
@@ -2168,7 +2257,7 @@ describe("runsService", () => {
 
       const all = await runsService.listRecentRuns({
         accountId: "default",
-        providerId: "copilot_cli",
+        providerId: "claude_code",
         mode: "work",
       });
       expect(all.map((r) => r.id)).toEqual(["run-new", "run-old"]);
@@ -2176,7 +2265,7 @@ describe("runsService", () => {
 
       const limited = await runsService.listRecentRuns({
         accountId: "default",
-        providerId: "copilot_cli",
+        providerId: "claude_code",
         mode: "work",
         limit: 1,
       });
@@ -2310,13 +2399,17 @@ describe("runsService", () => {
       expect(unpinned).toMatchObject({ workspaceId: workspace.id, pinnedAt: null });
     });
 
-    it("keeps Code pinning unavailable for paired clients and detached chats", async () => {
+    it("includes workspace Code pins only for opted-in phones and excludes detached chats", async () => {
       const workspace = createWorkspace(db);
       createRun(db, { id: "dev-run", mode: "developer", workspaceId: workspace.id });
       createRun(db, { id: "detached", mode: "developer" });
 
       await expect(runsService.setRunPinned({ runId: "dev-run", accountId: "default", pinned: true }, true))
-        .rejects.toThrow("This chat cannot be pinned");
+        .resolves.toMatchObject({ pinnedAt: expect.any(Date) });
+      expect(await runsService.listPinnedChats()).toEqual([]);
+      expect(await runsService.listPinnedChats(true)).toMatchObject([{ id: "dev-run" }]);
+      await runsService.setRunPinned({ runId: "dev-run", accountId: "default", pinned: false }, true);
+      expect(await runsService.listPinnedChats(true)).toEqual([]);
       await expect(runsService.setRunPinned({ runId: "detached", accountId: "default", pinned: true }))
         .rejects.toThrow("Only active workspace chats can be pinned in Code");
     });
@@ -3456,7 +3549,7 @@ describe("runsService", () => {
       accountId: "default",
       workspaceId: "ws1",
       spaceId: "sp-execute-dev",
-      providerId: "copilot_cli",
+      providerId: "claude_code",
       goal: "Fix the bug",
     });
 
@@ -3464,7 +3557,7 @@ describe("runsService", () => {
       createSpace(db, {
         id: "sp-execute-dev",
         accountId: "default",
-        providerId: "copilot_cli",
+        providerId: "claude_code",
         mode: "developer",
       });
     });
@@ -3660,7 +3753,31 @@ describe("runsService", () => {
       await runsService.executeRun(basePayload());
       await flushBackground();
 
-      expect(mockAdapter.generateTitle).toHaveBeenCalledWith("Fix the bug", undefined);
+      expect(mockAdapter.generateTitle).toHaveBeenCalledWith("Fix the bug", undefined, expect.any(AbortSignal));
+    });
+
+    it("retires a pending title even after the turn finishes and ignores its reply after restart", async () => {
+      createWorkspace(db, { id: "ws1" });
+      let finish!: (title: string) => void;
+      const lateTitle = new Promise<string>((resolve) => { finish = resolve; });
+      const adapter = setupMockAdapter({ generateTitle: vi.fn(() => lateTitle) });
+      const { runId } = await runsService.executeRun(basePayload());
+      await runSessionRegistry.whenIdle(runId);
+      const signal = adapter.generateTitle.mock.calls[0][2] as AbortSignal;
+      try {
+        await runSessionRegistry.shutdownAll();
+        expect(signal.aborted).toBe(true);
+      } finally {
+        runSessionRegistry.open();
+        finish("Stale title");
+      }
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect((await runsRepo.findRunById(runId))?.title).not.toBe("Stale title");
+      const next = setupMockAdapter();
+      const result = await runsService.executeRun(basePayload());
+      await runSessionRegistry.whenIdle(result.runId);
+      expect(next.generateTitle).toHaveBeenCalledOnce();
+      expect((await runsRepo.findRunById(result.runId))?.title).toBe("Generated Title");
     });
 
     it("uses fallback title when generateTitle is not present", async () => {
@@ -4022,7 +4139,7 @@ describe("runsService", () => {
       let reached!: () => void;
       const cleanupGate = new Promise<void>((resolve) => { release = resolve; });
       const cleanupReached = new Promise<void>((resolve) => { reached = resolve; });
-      const session = createRunSession({ runId: "closing-run", accountId: "default", providerId: "copilot_cli",
+      const session = createRunSession({ runId: "closing-run", accountId: "default", providerId: "claude_code",
         execution: { workspaceId: workspace.id, cwd: workspace.rootPath }, initialPromptContent: "initial",
         onTurnClosed: async () => { reached(); await cleanupGate; } });
       await flushBackground();
@@ -4420,6 +4537,206 @@ describe("runsService", () => {
   // forkRun
   // ─────────────────────────────────────────────────────────────
   describe("forkRun", () => {
+    function sourceWithReplies() {
+      const source = createRun(db, { id: "source", title: "Example", status: "succeeded", sessionId: "thread",
+        providerId: "codex", mode: "work", goal: "Question 1" });
+      for (const index of [1, 2]) {
+        const turn = createRunTurn(db, { runId: source.id, status: "completed", turnIndex: index - 1, model: `model-${index}`,
+          metadata: JSON.stringify({ providerTurnId: `turn-${index}` }) });
+        const attachmentId = `attachment-${index}`;
+        runsRepo.retainAttachment(source.id, `key-${index}`, 0, { id: attachmentId, type: "document",
+          name: `${index}.txt`, mimeType: "text/plain", byteSize: 5, storageKey: attachmentId, contentHash: attachmentId });
+        createRunArtifact(db, { runId: source.id, kind: "user-prompt" as "report", content: `Question ${index}`,
+          metadata: JSON.stringify({ source: "user", turnId: turn.id, clientUserMessageId: `delivery-${index}`, attachments: [{ attachmentId }] }) });
+        createRunArtifact(db, { runId: source.id, kind: "report", content: `Reply ${index}`,
+          metadata: JSON.stringify({ source: "agent_message", turnId: turn.id, streamId: "old", questions: [{}] }) });
+        createRunArtifact(db, { runId: source.id, kind: "prompt_suggestion", content: "Keep going" });
+      }
+      return { sourceRunId: source.id, accountId: source.accountId };
+    }
+
+    it("branches Claude at a saved reply with only the matching history, then branches the inherited reply again", async () => {
+      const source = createRun(db, { id: "claude-source", providerId: "claude_code", mode: "work",
+        status: "succeeded", sessionId: "session", title: "Example" });
+      const request = { sourceRunId: source.id, accountId: source.accountId };
+      const replies = [1, 2].map(i => {
+        const turn = createRunTurn(db, { runId: source.id, status: "completed", turnIndex: i - 1, model: `model-${i}` });
+        const attachmentId = `file-${i}`;
+        runsRepo.retainAttachment(source.id, `key-${i}`, 0, { id: attachmentId, type: "document",
+          name: `${i}.txt`, mimeType: "text/plain", byteSize: 5, storageKey: attachmentId, contentHash: attachmentId });
+        createRunArtifact(db, { runId: source.id, kind: "user-prompt" as "report", content: `Prompt ${i}`,
+          metadata: JSON.stringify({ source: "user", turnId: turn.id, attachments: [{ attachmentId }] }) });
+        return createRunArtifact(db, { runId: source.id, kind: "report", content: `Reply ${i}`, metadata: JSON.stringify({
+          source: "assistant.message", messagePhase: "final_answer", turnId: turn.id,
+          providerMessageId: `answer-${i}`, providerMessageUuid: `block-${i}`,
+        }) });
+      });
+      const forkIdleSession = vi.fn().mockResolvedValueOnce({ sessionId: "branch" }).mockResolvedValueOnce({ sessionId: "nested" });
+      const adapter = setupForkAdapter({ forkIdleSession });
+      const { runId } = await runsService.forkRun({ ...request, lastMessageArtifactId: replies[0].id });
+      expect(forkIdleSession.mock.calls[0][0]).toMatchObject({ model: "model-1",
+        claudeReply: { sessionId: "session", messageId: "answer-1", text: "Reply 1", uuid: "block-1" } });
+      expect(await runsRepo.findTurnsByRun(runId)).toEqual([]);
+      const page = runsRepo.findHistoryPage({ runId, profile: "mobile" });
+      expect(page.artifacts.map(row => row.content)).toEqual(["Prompt 1", "Reply 1"]);
+      expect(page.artifacts[1].metadata).toMatchObject({ forkHistory: true, providerMessageId: "answer-1" });
+      expect(page.artifacts[1].metadata).not.toHaveProperty("providerMessageUuid");
+      expect(runsRepo.listAttachments(runId).map(item => item.id)).toEqual(["file-1"]);
+      await runsService.forkRun({ ...request, sourceRunId: runId, lastMessageArtifactId: page.artifacts[1].id });
+      expect(forkIdleSession.mock.calls[1][0].claudeReply).toEqual({
+        sessionId: "branch", messageId: "answer-1", text: "Reply 1",
+      });
+      expect(adapter.forkRun).not.toHaveBeenCalled();
+      expect(adapter.generateTitle).not.toHaveBeenCalled();
+      expect((await runsRepo.findRunById(source.id))?.sessionId).toBe("session");
+      expect(runsRepo.findHistoryPage({ runId: source.id }).artifacts).toHaveLength(4);
+    });
+
+    it("refuses foreign, unfinished and mixed Claude boundaries without creating a full fork", async () => {
+      const codex = sourceWithReplies();
+      const source = createRun(db, { id: "c", providerId: "claude_code", mode: "work", status: "succeeded", sessionId: "s" });
+      const request = { sourceRunId: source.id, accountId: source.accountId };
+      const turn = createRunTurn(db, { runId: source.id, status: "completed" });
+      const forkIdleSession = vi.fn();
+      setupForkAdapter({ forkIdleSession });
+      for (const extra of [{ messagePhase: "commentary" }, { isFromSubagent: true }, { streaming: true },
+        { turnId: 999999 }, { providerMessageId: null }, { voice: true }]) {
+        const row = createRunArtifact(db, { runId: source.id, kind: "report", content: "Ignored", metadata: JSON.stringify({
+          source: "assistant.message", providerMessageId: "id", turnId: turn.id, ...extra }) });
+        await expect(runsService.forkRun({ ...request, lastMessageArtifactId: row.id })).rejects.toThrow(/completed Claude/);
+      }
+      const foreign = runsRepo.findHistoryPage({ runId: codex.sourceRunId }).artifacts[1].id;
+      for (const payload of [{ ...codex }, { ...request }, { ...request, lastTurnId: "turn-1" }, { ...request, message: "Send" }]) {
+        await expect(runsService.forkRun({ ...payload, lastMessageArtifactId: foreign })).rejects.toThrow(/Claude/);
+      }
+      await expect(runsService.forkRun({ ...request, lastMessageArtifactId: 0 })).rejects.toThrow(/Claude/);
+      expect(forkIdleSession).not.toHaveBeenCalled();
+    });
+
+    it("opens an independent idle fork through a completed reply and only runs the user's own message", async () => {
+      const source = sourceWithReplies();
+      const forkIdleSession = vi.fn().mockResolvedValue({ sessionId: "branch-thread" });
+      const continueRun = vi.fn().mockResolvedValue({ status: "succeeded", providerTurnId: "next" });
+      const adapter = setupForkAdapter({ forkIdleSession, continueRun });
+      const { runId } = await runsService.forkRun({ ...source, lastTurnId: "turn-1" });
+      expect(forkIdleSession).toHaveBeenCalledWith(expect.objectContaining({ sourceRunId: "source", lastTurnId: "turn-1", model: "model-1" }));
+      expect(forkIdleSession.mock.calls[0][0]).not.toHaveProperty("message");
+      expect(adapter.forkRun).not.toHaveBeenCalled();
+      expect(adapter.generateTitle).not.toHaveBeenCalled();
+      expect(continueRun).not.toHaveBeenCalled();
+      expect(runSessionRegistry.get(runId)).toBeUndefined();
+      expect(await runsRepo.findRunById(runId)).toMatchObject({ status: "succeeded", sessionId: "branch-thread",
+        title: "Fork of Example", goal: null, startedAt: null, endedAt: null, model: "model-1" });
+      expect(await runsRepo.findTurnsByRun(runId)).toEqual([]);
+      expect(await runsService.canResumeRun(runId)).toBe(true);
+      for (const profile of [undefined, "mobile"] as const) {
+        const page = runsRepo.findHistoryPage({ runId, profile });
+        expect(page.artifacts.map((row) => row.content)).toEqual(["Question 1", "Reply 1"]);
+        expect(page.artifacts[0].metadata).not.toHaveProperty("clientUserMessageId");
+        expect(page.artifacts[1].metadata).toEqual({ forkHistory: true, source: "agent_message", forkTurnId: "turn-1" });
+      }
+      expect(runsRepo.listAttachments(runId).map((item) => item.id)).toEqual(["attachment-1"]);
+      expect(runsRepo.findHistoryPage({ runId: "source", profile: "mobile" }).turns[0].metadata).toMatchObject({ providerTurnId: "turn-1" });
+      await runsService.continueRun({ runId, accountId: "default", message: "My own question" });
+      await flushBackground();
+      expect(continueRun).toHaveBeenCalledTimes(1);
+      expect(continueRun.mock.calls[0][0]).toMatchObject({ runId, message: "My own question", hasForkHistory: true });
+      expect((await runsRepo.findTurnsByRun(runId)).map((turn) => turn.promptContent)).toEqual(["My own question"]);
+      expect((await runsRepo.findRunById(runId))?.goal).toBe("My own question");
+      expect(await runsRepo.findRunById("source")).toMatchObject({ sessionId: "thread", status: "succeeded", goal: "Question 1" });
+      expect(await runsRepo.findTurnsByRun("source")).toHaveLength(2);
+    });
+
+    it.each(["  ", "Continue from where this session left off."])("opens idle on an old client's placeholder (%s)", async (message) => {
+      const source = sourceWithReplies();
+      const forkIdleSession = vi.fn().mockResolvedValue({ sessionId: "idle-branch" });
+      const adapter = setupForkAdapter({ forkIdleSession });
+      const result = await runsService.forkRun({ ...source, message });
+      expect((await runsRepo.findRunById(result.runId))?.goal).toBeNull();
+      expect(forkIdleSession).toHaveBeenCalledOnce();
+      expect(adapter.forkRun).not.toHaveBeenCalled();
+      expect(adapter.generateTitle).not.toHaveBeenCalled();
+    });
+
+    it("can branch an inherited reply after deleting the original and never copies later attachments", async () => {
+      const source = sourceWithReplies();
+      const forkIdleSession = vi.fn().mockResolvedValueOnce({ sessionId: "all" }).mockResolvedValueOnce({ sessionId: "partial" });
+      setupForkAdapter({ forkIdleSession });
+      const all = await runsService.forkRun(source);
+      expect(runsRepo.findHistoryPage({ runId: all.runId }).artifacts.map((row) => row.content))
+        .toEqual(["Question 1", "Reply 1", "Question 2", "Reply 2"]);
+      await runsRepo.deleteRun("source");
+      const partial = await runsService.forkRun({ ...source, sourceRunId: all.runId, lastTurnId: "turn-1" });
+      expect(runsRepo.findHistoryPage({ runId: partial.runId }).artifacts.map((row) => row.content)).toEqual(["Question 1", "Reply 1"]);
+      expect(runsRepo.listAttachments(partial.runId).map((item) => item.id)).toEqual(["attachment-1"]);
+    });
+
+    it("requires a settled foreground answer and preserves a recovered prompt without its delivery ID", async () => {
+      const source = sourceWithReplies();
+      const turn = createRunTurn(db, { runId: source.sourceRunId, status: "completed", turnIndex: 2,
+        metadata: JSON.stringify({ providerTurnId: "turn-3" }) });
+      createRunArtifact(db, { runId: source.sourceRunId, kind: "user-prompt" as "report", content: "Recovered question",
+        metadata: JSON.stringify({ source: "user", providerTurnId: "turn-3", clientUserMessageId: "recovered" }) });
+      const report = (content: string, metadata: Record<string, unknown>) => createRunArtifact(db, {
+        runId: source.sourceRunId, kind: "report", content,
+        metadata: JSON.stringify({ source: "agent_message", turnId: turn.id, ...metadata }),
+      });
+      report("Progress", { messagePhase: "commentary" });
+      report("Child output", { parentToolUseId: "child" });
+      report("Partial output", { streaming: true });
+      const forkIdleSession = vi.fn().mockResolvedValue({ sessionId: "branch-thread" });
+      setupForkAdapter({ forkIdleSession });
+      const request = { ...source, lastTurnId: "turn-3" };
+      await expect(runsService.forkRun(request)).rejects.toThrow(/completed turn/);
+      expect(forkIdleSession).not.toHaveBeenCalled();
+      report("Final answer", { messagePhase: "final_answer" });
+      const { runId } = await runsService.forkRun(request);
+      const page = runsRepo.findHistoryPage({ runId });
+      expect(page.artifacts.slice(4).map((row) => row.content)).toEqual(["Recovered question", "Progress", "Final answer"]);
+      expect(page.artifacts[4].metadata).toEqual({ source: "user", forkHistory: true, forkTurnId: "turn-3" });
+    });
+
+    it("never acknowledges or recovers a parent's delivery into a fork", async () => {
+      const source = sourceWithReplies();
+      const getInputStatus = vi.fn().mockResolvedValueOnce({ accepted: true, turnId: "turn-1" })
+        .mockResolvedValueOnce({ accepted: true, turnId: "branch-turn" });
+      setupForkAdapter({ getInputStatus, forkIdleSession: vi.fn().mockResolvedValue({ sessionId: "branch-thread" }) });
+      const { runId } = await runsService.forkRun({ ...source, lastTurnId: "turn-1" });
+      const query = { runId, accountId: source.accountId, clientUserMessageId: "delivery-1", input: { message: "Question 1" } };
+      await expect(runsService.getInputStatus(query)).resolves.toEqual({ accepted: false });
+      expect(await runsRepo.findArtifactsByRun(runId)).toHaveLength(2);
+      const own = { ...query, clientUserMessageId: "new-delivery", input: { message: "A real follow-up" } };
+      await expect(runsService.getInputStatus(own)).resolves.toEqual({ accepted: true });
+      await expect(runsService.getInputStatus(own)).resolves.toEqual({ accepted: true });
+      expect(getInputStatus).toHaveBeenCalledTimes(2);
+      expect((await runsRepo.findArtifactsByRun(runId)).map((item) => item.content))
+        .toEqual(["Question 1", "Reply 1", "A real follow-up"]);
+    });
+
+    it("rejects stale, foreign and active boundaries instead of forking the full session", async () => {
+      const source = sourceWithReplies();
+      const forkIdleSession = vi.fn();
+      setupForkAdapter({ forkIdleSession });
+      for (const lastTurnId of ["", " ", "absent", "turn-3"]) {
+        await expect(runsService.forkRun({ ...source, lastTurnId })).rejects.toThrow(/completed/);
+      }
+      await expect(runsService.forkRun({ ...source, lastTurnId: "turn-1", message: "silent?" })).rejects.toThrow();
+      await runsRepo.updateRun("source", { status: "running" });
+      await expect(runsService.forkRun(source)).rejects.toThrow();
+      expect(forkIdleSession).not.toHaveBeenCalled();
+      expect(await runsRepo.findAllRuns()).toHaveLength(1);
+    });
+
+    it("leaves no failed chat when the native fork fails or returns the source session", async () => {
+      const source = sourceWithReplies();
+      const forkIdleSession = vi.fn().mockRejectedValueOnce(new Error("Missing turn")).mockResolvedValueOnce({ sessionId: "thread" });
+      setupForkAdapter({ forkIdleSession });
+      await expect(runsService.forkRun({ ...source, lastTurnId: "turn-1" })).rejects.toThrow("Missing turn");
+      await expect(runsService.forkRun(source)).rejects.toThrow("independent");
+      expect(await runsRepo.findAllRuns()).toHaveLength(1);
+      expect((await runsRepo.findRunById("source"))?.status).toBe("succeeded");
+    });
+
     function setupForkAdapter(overrides: Record<string, unknown> = {}) {
       const mockAdapter = {
         forkRun: vi.fn().mockResolvedValue({
@@ -4673,7 +4990,7 @@ describe("runsService", () => {
       });
       await flushBackground();
 
-      expect(mockAdapter.generateTitle).toHaveBeenCalledWith("forked goal", undefined);
+      expect(mockAdapter.generateTitle).toHaveBeenCalledWith("forked goal", undefined, expect.any(AbortSignal));
     });
 
     it("background .then() sets canceled status when adapter returns canceled", async () => {

@@ -1,8 +1,8 @@
 import { ASSISTANT_TOOL_LABELS } from "./assistant-tool-content";
-import { Globe } from "@/components/ui/icons/space";
 import {
   AppWindow,
   AssistantSteps,
+  AtlasTool,
   Bash,
   Box,
   BrowserCursor,
@@ -76,28 +76,28 @@ export const ATLAS_PAGE_TOOLS: BuiltinTool[] = [
     displayName: "Read Atlas page",
     groupKey: "atlasreadpage",
     category: "Atlas",
-    icon: <Globe className="size-4" />,
+    icon: <AtlasTool action="read" className="size-4" />,
     aliases: ["atlasreadpage"],
   },
   {
     displayName: "Updated Atlas page",
     groupKey: "atlasupdatepage",
     category: "Atlas",
-    icon: <Globe className="size-4" />,
+    icon: <AtlasTool action="update" className="size-4" />,
     aliases: ["atlasupdatepage"],
   },
   {
     displayName: "Created Atlas page",
     groupKey: "atlascreatepage",
     category: "Atlas",
-    icon: <Globe className="size-4" />,
+    icon: <AtlasTool action="create" className="size-4" />,
     aliases: ["atlascreatepage"],
   },
   {
     displayName: "Listed Atlas covers",
     groupKey: "atlaslistcovers",
     category: "Atlas",
-    icon: <Globe className="size-4" />,
+    icon: <AtlasTool action="covers" className="size-4" />,
     aliases: ["atlaslistcovers"],
   },
 ];

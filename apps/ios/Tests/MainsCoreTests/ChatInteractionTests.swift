@@ -362,6 +362,10 @@ func attachmentOnlyDraftsPreserveFilesAcrossRefusalRecoveryAndUncertainDelivery(
     let before = transcript.rows(pending: pending, runID: "run")
     #expect(before.map(\.id) == ["pending:native-send", "stream:answer-1"])
     #expect(before.first?.delivery == .sending)
+    #expect(transcript.display(pending: pending, runID: "run").sections == TranscriptSection.build(before))
+    var queued = pending
+    queued.queueInputID = "queue"
+    #expect(transcript.display(pending: queued, runID: "run").rows == transcript.rows)
     let page = try samplePage(artifacts: #"[{"id":1,"runId":"run","kind":"user-prompt","content":"Hi","metadata":{},"createdAt":{"$date":"1970-01-01T00:00:02Z"}},{"id":2,"runId":"run","kind":"report","content":"A response already streaming","metadata":{"streamId":"answer-1"},"createdAt":{"$date":"1970-01-01T00:00:03Z"}}]"#)
     transcript.replace(page, pending: pending)
     let confirmed = transcript.rows(pending: nil, runID: "run")
@@ -369,6 +373,7 @@ func attachmentOnlyDraftsPreserveFilesAcrossRefusalRecoveryAndUncertainDelivery(
     #expect(confirmed.map(\.id) == before.map(\.id))
     #expect(confirmed.map(\.date) == before.map(\.date))
     #expect(confirmed.first?.delivery == .accepted)
+    #expect(transcript.display(pending: pending, runID: "run").sections == TranscriptSection.build(confirmed))
     transcript.replace(page)
     #expect(transcript.rows.map(\.id) == confirmed.map(\.id))
     #expect(transcript.rows(pending: pending, runID: "another-run").count == confirmed.count)
@@ -435,6 +440,9 @@ func mateRequestFollowsItsSavedPromptWhenDeviceTimeDiffers(_ phoneTime: Double) 
 @MainActor private final class HistoryReaderTransport: BackendTransport {
     let base: DemoTransport
     var failDirection: String?
+    var requests: [JSONValue] = []
+    var responses: [JSONValue] = []
+    var holdRequest: Int?
     var hold = false
     var release: CheckedContinuation<Void, Never>?
     var onEvent: ((String, JSONValue) -> Void)? { get { base.onEvent } set { base.onEvent = newValue } }
@@ -444,11 +452,183 @@ func mateRequestFollowsItsSavedPromptWhenDeviceTimeDiffers(_ phoneTime: Double) 
     func close() { base.close() }
     func perform(_ channel: String, args: [JSONValue], commandId: String?, timeout: TimeInterval) async throws -> JSONValue {
         if channel == "runs:getHistory" {
-            if hold { hold = false; await withCheckedContinuation { release = $0 } }
+            requests.append(args[0])
+            if hold || requests.count == holdRequest { hold = false; await withCheckedContinuation { release = $0 } }
             if args.first?["direction"].string == failDirection { throw MainsError.server("History unavailable") }
+            if !responses.isEmpty { return responses.removeFirst() }
         }
         return try await base.perform(channel, args: args, commandId: commandId, timeout: timeout)
     }
+}
+
+private func historyFrame(_ fields: String) throws -> JSONValue {
+    let fragment = try JSONDecoder().decode(JSONValue.self, from: Data(fields.utf8))
+    let defaults: [String: JSONValue] = [
+        "artifacts": .array([]), "toolCalls": .array([]), "turns": .array([]),
+        "hasOlder": .bool(false), "hasNewer": .bool(false),
+    ]
+    return .object(defaults.merging(fragment.objectValue) { _, field in field })
+}
+
+@Test func historySyncRejectsWrongBasesAndIncompleteOrAmbiguousOrders() throws {
+    let initial = try historyFrame(#"""
+        {"historySync":{"version":1,"token":"a"},
+         "artifacts":[{"id":-1,"runId":"r","kind":"report","createdAt":1000}]}
+        """#)
+    let base = try HistoryWindowRead(initial, runID: "r", base: nil)
+    let patch = try historyFrame(#"""
+        {"historySync":{"version":1,"token":"b","base":"a","order":{"artifacts":[-1],"toolCalls":[],"turns":[]}}}
+        """#)
+    let same = try HistoryWindowRead(patch, runID: "r", base: base)
+    #expect(same.unchanged && same.page == base.page && same.token == "b")
+    #expect(throws: MainsError.invalidReply) { try HistoryWindowRead(patch, runID: "r", base: nil) }
+    #expect(throws: MainsError.invalidReply) { try HistoryWindowRead(patch, runID: "r", base: same) }
+    for order in ["[]", "[-1,-1]", "[9]"] {
+        let invalid = try historyFrame(#"""
+            {"historySync":{"version":1,"token":"b","base":"a","order":{"artifacts":\#(order),"toolCalls":[],"turns":[]}},
+             "artifacts":[{"id":-1,"runId":"r","kind":"report","createdAt":2000}]}
+            """#)
+        #expect(throws: MainsError.invalidReply) { try HistoryWindowRead(invalid, runID: "r", base: base) }
+    }
+    let duplicate = try historyFrame(#"""
+        {"historySync":{"version":1,"token":"b","base":"a","order":{"artifacts":[],"toolCalls":[],"turns":[3]}},
+         "turns":[{"id":3,"status":"active"},{"id":3,"status":"completed"}]}
+        """#)
+    #expect(throws: MainsError.invalidReply) { try HistoryWindowRead(duplicate, runID: "r", base: base) }
+}
+
+@Test @MainActor func historySyncMergesChangesAndDeletionsBeforeDisplayAndStorage() async throws {
+    let backend = try DemoBackend(), storage = MemoryStorage()
+    storage.pairing = backend.pairing
+    let transport = HistoryReaderTransport(backend)
+    let session = BackendSession(storage: storage, makeTransport: { _ in transport })
+    session.setActive(true); await session.restore()
+    defer { session.setActive(false); backend.shutdown() }
+    try await eventually { session.isConnected }
+    let id = DemoBackend.tourID
+    let full = try historyFrame(#"""
+        {"historySync":{"version":1,"token":"a"},
+         "artifacts":[{"id":-2,"runId":"\#(id)","kind":"report","content":"Remove","createdAt":1000},
+                      {"id":1,"runId":"\#(id)","kind":"report","content":"Keep","createdAt":2000}],
+         "toolCalls":[{"id":1,"toolName":"Read","status":"running","createdAt":1500}],
+         "turns":[{"id":1,"status":"active"},{"id":2,"status":"completed"}],
+         "start":{"timestamp":1000,"source":"artifact","id":1}}
+        """#)
+    let delta = try historyFrame(#"""
+        {"historySync":{"version":1,"token":"b","base":"a","order":{"artifacts":[-3,1],"toolCalls":[1],"turns":[1]}},
+         "artifacts":[{"id":-3,"runId":"\#(id)","kind":"report","content":"New","createdAt":1200}],
+         "toolCalls":[{"id":1,"toolName":"Read","status":"done","createdAt":1500}],
+         "turns":[{"id":1,"status":"completed"}],"hasOlder":true,
+         "activity":{"start":{"timestamp":1000,"source":"artifact","id":1},
+                     "end":{"timestamp":2000,"source":"artifact","id":2},"omittedCount":3}}
+        """#)
+    transport.responses = [full, delta]
+    await session.selectConversation(id)
+    #expect(await session.loadHistory(direction: "refresh"))
+    let page = try #require(session.transcript.page)
+    #expect(page.artifacts.map(\.id) == [-3, 1] && page.artifacts.last?.content == "Keep")
+    #expect(page.toolCalls.map(\.status) == ["done"] && page.turns.map(\.status) == ["completed"])
+    #expect(page.start == nil && page.hasOlder && page.activity?.omittedCount == 3)
+    #expect(transport.requests.map { $0["historySync"]["base"] } == [.null, .string("a")])
+    #expect(transport.requests.allSatisfy { $0["historySync"]["version"] == .number(1) })
+    let cached = await storage.loadHistory(backendID: backend.pairing.descriptor.backendId, deviceID: backend.pairing.deviceId, runID: id)
+    #expect(cached == page)
+    #expect(try JSONValue.encode(page)["historySync"] == .null)
+    let range = try #require(page.activity)
+    _ = try await session.readHistoryActivity(runID: id, range: range)
+    #expect(transport.requests.last?["historySync"] == .null)
+
+    // The legacy response replaces the page and clears the live base.
+    #expect(await session.loadHistory(direction: "refresh"))
+    #expect(transport.requests.last?["historySync"]["base"].string == "b")
+    #expect(session.transcript.page != page)
+    #expect(await session.loadHistory(direction: "refresh"))
+    #expect(transport.requests.last?["historySync"]["base"] == .null)
+}
+
+@Test @MainActor func historySyncRetriesOnlyOnceAndForgetsTheBaseOnFailureAndReconnect() async throws {
+    let backend = try DemoBackend(), transport = HistoryReaderTransport(backend)
+    let session = BackendSession(storage: MemoryStorage(), makeTransport: { _ in transport })
+    await session.restore(); session.setActive(true); try session.startDemo()
+    defer { session.exitDemo(); backend.shutdown() }
+    try await eventually { session.isConnected }
+    let id = DemoBackend.tourID
+    let full = try historyFrame(#"""
+        {"historySync":{"version":1,"token":"a"},"turns":[{"id":1,"status":"active"}],
+         "start":{"timestamp":1000,"source":"artifact","id":1},"end":{"timestamp":3000,"source":"artifact","id":3}}
+        """#)
+    let invalid = try historyFrame(#"""
+        {"historySync":{"version":1,"token":"b","base":"a","order":{"artifacts":[],"toolCalls":[99],"turns":[]}}}
+        """#)
+    transport.responses = [full, invalid, full, invalid, invalid, full, full, full]
+    await session.selectConversation(id)
+    let saved = try #require(session.transcript.page)
+    #expect(await session.loadHistory(direction: "refresh"))
+    try #require(transport.requests.map { $0["historySync"]["base"] } == [.null, .string("a"), .null])
+    #expect(transport.requests[1]["cursor"] == transport.requests[2]["cursor"])
+    #expect(!(await session.loadHistory(direction: "refresh")))
+    #expect(transport.requests.count == 5 && session.transcript.page == saved && session.historyError != nil)
+    #expect(await session.loadHistory(direction: "refresh"))
+    #expect(transport.requests.last?["historySync"]["base"] == .null)
+    #expect(await session.loadHistory(direction: "older"))
+    #expect(transport.requests.last?["historySync"]["base"] == .null)
+    #expect(transport.requests.last?["cursor"]["id"] == .number(1))
+    #expect(await session.loadHistory(direction: "newer"))
+    #expect(transport.requests.last?["historySync"]["base"] == .null)
+    #expect(transport.requests.last?["cursor"]["id"] == .number(3))
+    transport.onDisconnect?(.disconnected)
+    try await eventually { session.isConnected && transport.requests.count > 8 && !session.historyLoading }
+    #expect(transport.requests.last?["direction"].string == "refresh")
+    #expect(transport.requests.last?["historySync"]["base"] == .null)
+}
+
+@Test @MainActor func historySyncNeedsANewBaseAfterTransportFailureOrOfflineRestore() async throws {
+    let backend = try DemoBackend(), storage = MemoryStorage(), id = DemoBackend.tourID
+    storage.pairing = backend.pairing
+    let transport = HistoryReaderTransport(backend)
+    let first = BackendSession(storage: storage, makeTransport: { _ in transport })
+    let restored = BackendSession(storage: storage, makeTransport: { _ in transport })
+    defer { first.setActive(false); restored.setActive(false); backend.shutdown() }
+    let full = try historyFrame(#"{"historySync":{"version":1,"token":"live"},"turns":[{"id":1,"status":"active"}]}"#)
+    transport.responses = [full, full, full]
+    first.setActive(true); await first.restore()
+    try await eventually { first.isConnected }
+    await first.selectConversation(id)
+    transport.failDirection = "refresh"
+    #expect(!(await first.loadHistory(direction: "refresh")))
+    transport.failDirection = nil
+    #expect(await first.loadHistory(direction: "refresh"))
+    first.setActive(false)
+
+    await restored.restore(); await restored.selectConversation(id)
+    #expect(restored.transcript.page?.turns.first?.id == 1 && !restored.isConnected)
+    restored.setActive(true)
+    try await eventually { restored.isConnected && transport.requests.count >= 4 && !restored.historyLoading }
+    #expect(transport.requests.last?["direction"].string == "refresh")
+    #expect(transport.requests.map { $0["historySync"]["base"] } == [.null, .string("live"), .null, .null])
+}
+
+@Test @MainActor func cancelledHistorySyncRetryCannotPublishOrRestoreItsToken() async throws {
+    let backend = try DemoBackend(), transport = HistoryReaderTransport(backend)
+    let session = BackendSession(storage: MemoryStorage(), makeTransport: { _ in transport })
+    await session.restore(); session.setActive(true); try session.startDemo()
+    defer { session.exitDemo(); backend.shutdown() }
+    try await eventually { session.isConnected }
+    transport.responses = try [
+        historyFrame(#"{"historySync":{"version":1,"token":"first"}}"#),
+        historyFrame(#"{"historySync":{"version":1,"token":"next","base":"wrong"}}"#),
+        historyFrame(#"{"historySync":{"version":1,"token":"retry"},"hasOlder":true}"#),
+    ]
+    await session.selectConversation(DemoBackend.tourID)
+    transport.holdRequest = 3
+    let task = Task { await session.loadHistory(direction: "refresh") }
+    try await eventually { transport.release != nil }
+    task.cancel()
+    transport.release?.resume(); transport.release = nil
+    #expect(!(await task.value))
+    #expect(session.transcript.page?.hasOlder == false && session.historyError == nil)
+    #expect(await session.loadHistory(direction: "refresh"))
+    #expect(transport.requests.last?["historySync"]["base"] == .null)
 }
 
 @Test @MainActor func failedOrRetiredHistoryNavigationNeverConfirmsLatest() async throws {

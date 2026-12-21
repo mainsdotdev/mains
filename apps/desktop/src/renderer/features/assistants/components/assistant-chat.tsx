@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { normalizeAssistantAvatar, type Assistant, type AssistantWelcome, type AssistantMessageContext, type AssistantExecution, type SendAssistantMessage } from "@mains/contracts/assistants";
 import { CHANNELS } from "@mains/contracts/channels";
@@ -13,6 +13,7 @@ import { useRunHistory } from "@/features/workspace/hooks/use-run-history";
 import { useStreamingEvents } from "@/features/workspace/hooks/use-streaming-events";
 import { useVoiceChatPresence } from "@/features/workspace/hooks/use-voice-chat-presence";
 import { useToolApproval } from "@/features/workspace/hooks/use-tool-approval";
+import { ComposerOwnerContext } from "@/hooks/pane-context";
 import { useComposerContext } from "@/features/workspace/hooks/use-composer-context";
 import { PluginLogoProvider } from "@/features/workspace/hooks/use-plugin-logos";
 import { WorkspaceEvents } from "@/features/workspace/components/workspace-events";
@@ -32,8 +33,9 @@ import { omitCompletedCodexPreviews } from "@/features/workspace/lib/run-event-m
 import { createRunCache } from "@/features/workspace/lib/run-cache";
 import { CONTENT_COLUMN_GUTTER } from "@/features/workspace/lib/content-column";
 import type { RunEvent, Run as WorkspaceRun } from "@/features/workspace/types";
-import { Button, type UploadedFile } from "@/components/ui";
+import { Button, Text, type UploadedFile } from "@/components/ui";
 import { getTransport, onTransportChange } from "@/lib/transport";
+import { mateChatKey } from "../lib/assistant-navigation";
 import { runOwnerKey } from "../../../../shared/ui-state-keys";
 import { AssistantMonogram } from "./assistant-monogram";
 import { AVATAR_COLORS } from "./assistant-avatar";
@@ -68,9 +70,10 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
   const waitingWelcome = !archived && welcome && welcome.state !== "started" ? welcome : undefined;
   const chatRunId = waitingWelcome ? null : selectedRunId;
   const backendId = useAppSelector(state => state.backends.activeBackendId);
-  const ownerKey = browserWindow?.ownerKey ?? (selectedRunId ? runOwnerKey(backendId, selectedRunId) : `${backendId ?? "local"}:assistant:${assistant.id}:draft`);
+  const companionOwner = useContext(ComposerOwnerContext);
+  const ownerKey = companionOwner ?? browserWindow?.ownerKey ?? mateChatKey(backendId, assistant.id, selectedRunId);
   const browser = useBrowserPanel();
-  const expanded = browser.isExpanded && browser.ownerKey === ownerKey;
+  const expanded = !companionOwner && browser.isExpanded && browser.ownerKey === ownerKey;
   const { chatMode, chatVisible, setChatMode } = browser;
   const inBrowserWindow = !!browserWindow;
   const wasExpanded = useRef(false);
@@ -81,7 +84,11 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
     wasExpanded.current = expanded;
   }, [inBrowserWindow, expanded, chatVisible, setChatMode, selectedRunId]);
   const dispatch = useAppDispatch();
-  useLayoutEffect(() => { dispatch(setComposerContextKey(ownerKey)); dispatch(setRightPaneContextKey({ ownerKey, browserExpansionKey: ownerKey })); }, [dispatch, ownerKey]);
+  useLayoutEffect(() => {
+    if (companionOwner) return;
+    dispatch(setComposerContextKey(ownerKey));
+    dispatch(setRightPaneContextKey({ ownerKey, browserExpansionKey: ownerKey }));
+  }, [dispatch, ownerKey, companionOwner]);
   const message = useAppSelector(state => state.workspace.draftTextByKey[ownerKey] ?? "");
   const setMessage = useCallback((text: string) => {
     dispatch(setDraftText({ key: ownerKey, text }));
@@ -166,7 +173,8 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
   } : undefined, [run, belongs]);
   const working = run?.status === "running" || run?.status === "queued";
   const streamingReply = useMemo(() => working && !history.historical && isAssistantReplyStreaming(events), [events, history.historical, working]);
-  const appPanel = useMcpAppPanel();
+  const sharedPanel = useMcpAppPanel();
+  const appPanel = companionOwner ? null : sharedPanel;
   const registerAppConversation = appPanel?.registerConversation;
   const attachAppRun = appPanel?.attachRun;
   const appContext = appPanel?.appContext;
@@ -200,9 +208,13 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
       if (!bound.current || getTransport() !== transport) return null;
       setPending(request);
       const result = await send(request).unwrap();
-      if (!bound.current || getTransport() !== transport) return null;
-      setPending(null);
-      setDraftRevision(revision => revision + 1);
+      // A companion can finish its first send after its parent chat has
+      // left the screen. Bind the result to that original group only.
+      if (getTransport() !== transport || (!bound.current && !companionOwner)) return null;
+      if (bound.current) {
+        setPending(null);
+        setDraftRevision(revision => revision + 1);
+      }
       if (getTransientUploadsForOwner(ownerKey) === submittedFiles) setFiles([]);
       dispatch((apply, getState) => {
         const current = getState().workspace;
@@ -210,11 +222,11 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
         const items = current.composerContextKey === ownerKey ? current.contextItems : current.contextItemsByKey[ownerKey] ?? [];
         apply(setContextItemsForKey({ key: ownerKey, items: withoutSubmittedContext(items, submitted) }));
       });
-      if (chatRunId) { void refreshRun(); void load(chatRunId, "latest"); }
+      if (bound.current && chatRunId) { void refreshRun(); void load(chatRunId, "latest"); }
       const scope = request.execution ? { ...appScope, mode: request.execution.mode,
         workspaceId: request.execution.mode === "developer" ? request.execution.workspaceId : undefined, collectionId: null } : appScope;
       attachAppRun?.(ownerKey, result.runId, scope);
-      if (!selectedRunId) {
+      if (!companionOwner && !selectedRunId) {
         const nextOwnerKey = runOwnerKey(backendId, result.runId);
         dispatch(transferRightPaneContext({ fromKey: ownerKey, toKey: nextOwnerKey }));
         void window.api?.browser?.reassignTabs?.(ownerKey, nextOwnerKey).catch(error => console.error("Could not move the chat's browser tabs", error));
@@ -223,7 +235,7 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
       return result.runId;
     } catch (error) { if (bound.current) setFailure(errorText(error)); return null; }
     finally { sendingRef.current = false; if (bound.current) setPreparing(false); }
-  }, [message, pending, working, belongs, archived, files, context.items, assistant.accountId, assistant.id, waitingWelcome, selectedRunId, chatRunId, execution, appContext, ownerKey, backendId, transport, send, dispatch, setFiles, refreshRun, load, appScope, attachAppRun, onSelectRun]);
+  }, [companionOwner, message, pending, working, belongs, archived, files, context.items, assistant.accountId, assistant.id, waitingWelcome, selectedRunId, chatRunId, execution, appContext, ownerKey, backendId, transport, send, dispatch, setFiles, refreshRun, load, appScope, attachAppRun, onSelectRun]);
   useLayoutEffect(() => {
     if (inBrowserWindow || archived || !belongs || waitingWelcome || chatRunId && !run) return;
     return registerAppConversation?.({ scope: appScope, ownerKey, runId: chatRunId ?? undefined, send: submit });
@@ -286,7 +298,7 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
     layout={expanded ? "floating" : chatRunId || waitingWelcome ? "default" : "centered"}
     floatingChatMode={chatMode} floatingAutoFocus={expanded && chatMode === "details"} onFloatingFocus={() => setChatMode("details")} />;
   const welcomeCard = waitingWelcome && <div ref={welcomeColumnRef} className="mx-auto w-full max-w-210">
-    <AssistantMonogram name={assistant.name} providerId={assistant.providerId} avatar={assistant.avatar} working={working} size="xl" welcome onClick={onOpenDetails} />
+    <AssistantMonogram name={assistant.name} providerId={assistant.providerId} avatar={assistant.avatar} working={working} robotState={welcomeAvatarState(waitingWelcome)} size="xl" welcome />
     {waitingWelcome.question?.profileSetup && waitingWelcome.state !== "starting"
       ? <AssistantProfileSetupCard accountId={assistant.accountId} welcome={waitingWelcome}
           animateIntro={animateIntro} columnRef={welcomeColumnRef} busy={welcomePreparation.isLoading} onRetry={retryWelcome} />
@@ -321,18 +333,22 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
   return <PluginLogoProvider providerId={assistant.providerId}>
     <AsyncQuestionDialogProvider ownerKey={ownerKey} runId={chatRunId} runStatus={run?.status} turns={turns} events={events} historical={history.historical || archived}>
       {onAvatarState && <ReportAvatarState onChange={onAvatarState} status={belongs ? run?.status : undefined}
-        hasApproval={!!approval} historical={history.historical} streamingReply={streamingReply}
+        hasApproval={!!approval} historical={history.historical || archived || !!run?.isArchived} streamingReply={streamingReply}
         fallback={waitingWelcome ? welcomeAvatarState(waitingWelcome) : chatRunId ? undefined : "idle"} />}
-      {browser.nativeOverlay && !browserWindow && <AssistantBrowserChatHost files={files}
+      {!companionOwner && browser.nativeOverlay && !browserWindow && <AssistantBrowserChatHost files={files}
         content={{ assistant, selectedRunId, welcome, ownerKey, draft: message, draftRevision, contextItems: context.items,
           pendingMessage: pending?.message ?? null, submitting: busy, failure }}
         onSubmit={input => { void submit(undefined, undefined, input); }} onSelectRun={onSelectRun} onOpenChats={onOpenChats} onOpenDetails={onOpenDetails} />}
-      {expanded ? floatingChat : <div className="relative flex min-h-0 flex-1 flex-col" style={mateStyle}>
+      {expanded ? floatingChat : <div className="relative flex min-h-0 flex-1 flex-col text-primary-900 dark:text-primary-100" style={mateStyle}>
         {waitingWelcome ? <div className={`flex min-h-0 flex-1 flex-col justify-end gap-6 overflow-y-auto py-8 ${CONTENT_COLUMN_GUTTER}`}>
           {welcomeCard}
           {waitingWelcome.state === "skipped" ? <div className="w-full">{failureNotice}{composer}</div> : failureNotice}
         </div> : !chatRunId ? <div className={`flex min-h-0 flex-1 flex-col items-center justify-center gap-5 overflow-y-auto py-10 ${CONTENT_COLUMN_GUTTER}`}>
-          <div className="text-center"><AssistantMonogram name={assistant.name} providerId={assistant.providerId} avatar={assistant.avatar} working={working} size="lg" onClick={onOpenDetails} /><h1 className="text-2xl font-medium">{assistant.name}</h1><p className="mx-auto mt-2 max-w-md text-sm text-primary-500">{assistant.description || "How can I help?"}</p></div>
+          <div className="text-center">
+            <AssistantMonogram name={assistant.name} providerId={assistant.providerId} avatar={assistant.avatar} working={working} size="lg" welcome />
+            <h1 className="text-2xl font-medium">{assistant.name}</h1>
+            <Text as="p" tone="subtle" className="mx-auto mt-2 max-w-md">{assistant.description || "How can I help?"}</Text>
+          </div>
           <div className="relative w-full">
             {failure && <div className="absolute inset-x-0 bottom-full z-10 mx-auto max-w-210 rounded-xl bg-primary dark:bg-primary-950">{failureNotice}</div>}
             {composer}
@@ -350,6 +366,7 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
 }
 
 function welcomeAvatarState(welcome: AssistantWelcome): AssistantAvatarState {
+  if (welcome.state === "failed") return "failed";
   if (welcome.state === "starting") return "queued";
   if (welcome.state === "generating") return "thinking";
   if (welcome.state === "ready" && welcome.question && !welcome.question.profileSetup?.saved) return "waiting";
@@ -370,10 +387,20 @@ function ReportAvatarState({ status, fallback, hasApproval, historical, streamin
   const observedRun = useRef(false);
   useEffect(() => () => onChange(undefined), [onChange]);
   useEffect(() => {
-    if (active) observedRun.current = true;
-    onChange(status ? conversationAvatarState({
+    if (historical || !status || status === "canceled") observedRun.current = false;
+    else if (active) observedRun.current = true;
+    const state = historical ? "idle" : status ? conversationAvatarState({
       status, awaitingInput: hasApproval || needsAnswer, streamingReply, observedRun: observedRun.current,
-    }) : fallback);
-  }, [status, fallback, active, hasApproval, needsAnswer, streamingReply, onChange]);
+    }) : fallback;
+    onChange(state);
+    if (state === "done") {
+      const timer = window.setTimeout(() => {
+        observedRun.current = false;
+        onChange("idle");
+      }, 1680);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [status, fallback, active, historical, hasApproval, needsAnswer, streamingReply, onChange]);
   return null;
 }

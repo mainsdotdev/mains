@@ -286,7 +286,7 @@ function developer(): RobotPart[] {
     box(.397, .165, [.219, .127, .433], .18, .059, "#488879"),
     ...keys.map(({ x, y, pressed }) => {
       const key = box(.171, .145, [x, y, .434], .19, .055, ivory);
-      return pressed ? move(key, press) : key;
+      return pressed ? move(key, { ...press, secondary: x > 0 }) : key;
     }),
     ...eyes([.219, .127, .526], "#a5ffdb", .318, .81, "#285448"),
   ];

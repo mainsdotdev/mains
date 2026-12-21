@@ -16,6 +16,9 @@ vi.mock("nanoid", () => ({
   nanoid: () => "mock-nanoid-id",
 }));
 
+const detectInstalled = vi.hoisted(() => vi.fn());
+vi.mock("../providers", () => ({ providersService: { detectInstalled } }));
+
 import { spaceService } from "./space.service";
 import { spaceRepo } from "./space.repo";
 import * as validation from "./space.validation";
@@ -49,13 +52,11 @@ describe("spaceService", () => {
 
   describe("provider/mode pairing", () => {
     it("reads a mode the provider no longer drives back as developer", async () => {
-      // Written while copilot still offered chat. The row is left alone — a
-      // provider that regains the mode picks its space back up — but the
-      // experience it renders has to be one copilot can run.
+      // Preserve the saved mode, even when the active provider only supports Developer.
       const space = createSpace(db, {
         accountId: "default",
         name: "Legacy",
-        providerId: "copilot_cli",
+        providerId: "cursor",
         mode: "chat",
       });
 
@@ -89,7 +90,7 @@ describe("spaceService", () => {
       });
 
       await expect(
-        spaceService.update(space.id, { providerId: "copilot_cli" }),
+        spaceService.update(space.id, { providerId: "cursor" }),
       ).rejects.toThrow(/support/);
     });
 
@@ -211,6 +212,26 @@ describe("spaceService", () => {
       await expect(spaceService.delete("nonexistent")).rejects.toThrow(
         "Space not found",
       );
+    });
+  });
+
+  describe("unarchive", () => {
+    it("checks the built-in agent CLI again before making it visible", async () => {
+      createSpace(db, { id: "cursor", providerId: "cursor", isArchived: true });
+      detectInstalled.mockResolvedValueOnce({ cursor: false }).mockResolvedValueOnce({ cursor: true });
+
+      await expect(spaceService.unarchive("cursor")).rejects.toThrow(/CLI/);
+      expect(await spaceService.getById("cursor")).toMatchObject({ isArchived: true });
+      await spaceService.unarchive("cursor");
+      expect(await spaceService.getById("cursor")).toMatchObject({ isArchived: false });
+    });
+
+    it("restores custom Spaces without checking built-in agent CLIs", async () => {
+      createSpace(db, { id: "custom", providerId: "cursor", isArchived: true });
+      detectInstalled.mockClear();
+      await spaceService.unarchive("custom");
+      expect(detectInstalled).not.toHaveBeenCalled();
+      expect(await spaceService.getById("custom")).toMatchObject({ isArchived: false });
     });
   });
 

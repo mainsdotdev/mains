@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { assistantIntegrationName, assistantIntegrationProvider, type Assistant, type AssistantIntegrationId, type AssistantIntegrationOption, type AssistantToolCatalog, type AssistantToolSelection } from "@mains/contracts/assistants";
 import { Button, Input, Modal, ModalHeader, Text, Toggle } from "@/components/ui";
-import { Apps, Refresh, Search } from "@/components/ui/icons";
+import { Apps, Close, Refresh, Search } from "@/components/ui/icons";
 import { proxiedImageSrc } from "@/lib/proxied-image-src";
 import { useAssistantMcpCatalogQuery, useSetAssistantMcpServersMutation } from "@/lib/redux/api/assistantsApi";
 import { AssistantPanelEmptyState, AssistantPanelSection } from "./assistant-panel-section";
@@ -78,8 +78,12 @@ export function AssistantTools({ assistant, editable }: { assistant: Assistant; 
     error={error} isFetching={isFetching} isLoading={isLoading} onRefresh={() => void refetch()}
     onManagePlugins={() => navigate(`/plugins?provider=${assistant.providerId}`)} actions={actions}
     renderLayout={(fields, footer) => <AssistantPanelSection footer={footer}>
-      <AssistantSkillsFields assistant={assistant} canManage={editable} disabled={isLoading} />
-      {fields}
+      <div className="space-y-6">
+        <div className="space-y-3">
+          <AssistantSkillsFields assistant={assistant} canManage={editable} disabled={isLoading} />
+        </div>
+        {fields}
+      </div>
     </AssistantPanelSection>} />;
 }
 
@@ -104,6 +108,7 @@ export function AssistantToolFields({
   renderLayout?: (fields: ReactNode, footer: ReactNode) => ReactNode;
 }) {
   const [search, setSearch] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
   const [inspectedId, setInspectedId] = useState<AssistantIntegrationId>();
   const available = new Set(catalog?.available);
   const names = [...new Set([...available, ...saved.servers, ...selected.servers])].sort();
@@ -120,6 +125,7 @@ export function AssistantToolFields({
     .filter(plugin => hasTools(plugin) || hasSkills(plugin))
     .sort((a, b) => Number(b.status === "connected") - Number(a.status === "connected") || pluginName(a).localeCompare(pluginName(b)));
   const visiblePlugins = plugins.filter(plugin => pluginName(plugin).toLowerCase().includes(search.trim().toLowerCase()));
+  const checkingTools = editable && isFetching && !catalog;
   const emptyPlugins = !!catalog && !plugins.length;
   const managePlugins = onManagePlugins && <Button variant="secondary" disabled={isLoading} onClick={onManagePlugins}>Manage plugins</Button>;
   const inspected = inspectedId && pluginRows.get(inspectedId);
@@ -133,7 +139,7 @@ export function AssistantToolFields({
     const isSkill = kind === "skillPlugins";
     const assigned = selected[kind].includes(plugin.id);
     const available = isSkill ? !!plugin.skills?.length : plugin.status === "connected";
-    return <Toggle aria-label={`Assign ${pluginName(plugin)}${isSkill ? " skills" : ""}`} enabled={assigned} size="sm"
+    return <Toggle aria-label={`Assign ${pluginName(plugin)}${isSkill ? " skills" : ""}`} enabled={assigned}
       disabled={!editable || isLoading || (!available && !assigned)} onChange={() => onChange(current => ({
         ...current,
         [kind]: current[kind].includes(plugin.id)
@@ -147,13 +153,13 @@ export function AssistantToolFields({
       <div className="flex min-h-8 items-center justify-between gap-2">
         <Text as="h3" weight="medium">Plugins</Text>
         {editable && <div className="flex items-center gap-2">
-          {showManagePluginsInHeader && !emptyPlugins && managePlugins}
-          <Button variant="icon" iconSize="sm" aria-label="Refresh tools" tooltip="Refresh tools" disabled={isLoading || isFetching} onClick={onRefresh}>
+          <Button variant="icon" iconSize="lg" aria-label="Refresh tools" tooltip="Refresh tools" disabled={isLoading || isFetching} onClick={onRefresh}>
             <Refresh aria-hidden="true" className="size-4" />
           </Button>
+          {showManagePluginsInHeader && !emptyPlugins && managePlugins}
         </div>}
       </div>
-      {editable && isFetching && !catalog && <p role="status" className="text-sm text-primary-500">Checking available tools…</p>}
+      {checkingTools && <p role="status" className="py-3 text-center text-sm text-primary-500">Checking available tools…</p>}
       {!!error && <div className="flex items-center justify-between gap-3" role="alert">
         <p className="text-sm text-danger">{errorText(error)}</p>
         <Button variant="ghost" disabled={isLoading || isFetching} onClick={onRefresh}>Retry</Button>
@@ -164,12 +170,19 @@ export function AssistantToolFields({
       {hiddenRequirements.map(id => <p key={id} className="text-sm text-primary-500">
         The Mate package requests {pluginRows.get(id)?.name ?? assistantIntegrationName(id)}. Check its availability in Plugins.
       </p>)}
-      {!emptyPlugins && (plugins.length > 6 || search) && <div className="relative">
+      {!checkingTools && !emptyPlugins && (plugins.length > 6 || search) && <div className="relative">
         <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-primary-500" />
-        <Input aria-label="Search plugins" placeholder="Search plugins" value={search} onChange={event => setSearch(event.target.value)}
-          className="bg-primary-200/55 pl-9 dark:bg-primary-800/70" />
+        <Input ref={searchInput} aria-label="Search plugins" placeholder="Search plugins" value={search} onChange={event => setSearch(event.target.value)}
+          className="bg-primary-200/55 pl-9 pr-9 dark:bg-primary-800/70" />
+        {search && <Button variant="icon" iconSize="sm" aria-label="Clear search" tooltip="Clear search"
+          className="absolute right-1.5 top-1/2 -translate-y-1/2" onClick={() => {
+            setSearch("");
+            searchInput.current?.focus();
+          }}>
+          <Close aria-hidden="true" className="size-3" />
+        </Button>}
       </div>}
-      {visiblePlugins.length > 0 && <div className="glass-card divide-y divide-primary-200/70 rounded-2xl px-3.5 dark:divide-primary-800/60">
+      {!checkingTools && visiblePlugins.length > 0 && <div className="glass-card divide-y divide-primary-200/70 rounded-2xl px-3.5 dark:divide-primary-800/60">
         {visiblePlugins.map(plugin => {
           const name = pluginName(plugin);
           const tools = hasTools(plugin);
@@ -197,9 +210,10 @@ export function AssistantToolFields({
           </div>;
         })}
       </div>}
-      {editable && catalog && !visiblePlugins.length && <AssistantPanelEmptyState>
-        {emptyPlugins ? managePlugins ?? `No ${provider} plugins available to assign` : "No matching plugins"}
-      </AssistantPanelEmptyState>}
+      {editable && catalog && !visiblePlugins.length && (emptyPlugins ? <div className="flex flex-col items-center gap-3 py-3 text-center">
+        <Text tone="subtle">No connected plugins</Text>
+        {managePlugins}
+      </div> : <AssistantPanelEmptyState>No matching plugins</AssistantPanelEmptyState>)}
     </section>
     <section aria-label="MCP servers" className="space-y-3">
       <Text as="h3" weight="medium">MCP servers</Text>
@@ -207,7 +221,7 @@ export function AssistantToolFields({
         {names.map(name => <div key={name} className="flex min-h-11 items-center justify-between gap-2">
           <span className="min-w-0 truncate text-sm" title={name}>{name}</span>
           {editable && catalog && !available.has(name) && <span className="ml-auto text-xs text-primary-500">Unavailable</span>}
-          <Toggle aria-label={name} enabled={selected.servers.includes(name)} size="sm"
+          <Toggle aria-label={name} enabled={selected.servers.includes(name)}
             disabled={!editable || isLoading || (!available.has(name) && !selected.servers.includes(name))}
             onChange={() => onChange(current => ({
               ...current,
@@ -215,7 +229,9 @@ export function AssistantToolFields({
             }))} />
         </div>)}
       </div>}
-      {editable && catalog && !names.length && <AssistantPanelEmptyState>Configure an MCP server in {provider} to assign it here.</AssistantPanelEmptyState>}
+      {editable && catalog && !names.length && <Text tone="subtle" align="center" className="px-4 py-6 leading-relaxed">
+        Configure an MCP server in {provider} to assign it here.
+      </Text>}
     </section>
     {!editable && <p className="text-sm text-primary-500">Open an active, set-up Mate to manage its tools.</p>}
     {inspected && <Modal isOpen onClose={() => setInspectedId(undefined)}
@@ -245,7 +261,7 @@ export function AssistantToolFields({
             {assignmentToggle(inspected, "integrations")}
           </div>}
           {inspected.tools.length > 0 ? <ul className="divide-y divide-primary-200/70 dark:divide-primary-800/60">
-            {inspected.tools.map(tool => <li key={tool} className="wrap-anywhere py-2 font-mono text-xs">{tool}</li>)}
+            {inspected.tools.map(tool => <Text as="li" key={tool} className="wrap-anywhere py-2">{tool}</Text>)}
           </ul> : <Text as="p" size="xs" tone="subtle">{pluginStatus[inspected.status]}</Text>}
         </section>}
       </div>

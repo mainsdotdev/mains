@@ -43,9 +43,18 @@ const providers = [
   { id: "cursor", kind: "agent_runtime", isEnabled: true },
   { id: "opencode", kind: "agent_runtime", isEnabled: true },
 ] as Provider[];
-const detected = { claude: true, codex: true, cursor: true, copilot: false, opencode: true };
+const detected = { claude: true, codex: true, cursor: true, opencode: true };
 
 describe("onboarding choices", () => {
+  it("never offers a retired agent even with stale server and CLI data", () => {
+    const legacy = { ...spaces[0], id: "copilot", providerId: "copilot_cli" } as Space;
+    const oldProvider = { ...providers[0], id: legacy.providerId };
+    const oldDetection = { ...detected, copilot: true };
+    const options = onboardingProviders([...providers, oldProvider], [...spaces, legacy], oldDetection, legacy.id);
+    expect(options.map((option) => option.variant)).toEqual(["claude", "codex", "cursor", "opencode", "antigravity"]);
+    expect(options.some((option) => option.space?.id === legacy.id)).toBe(false);
+  });
+
   it("offers detected, enabled providers with a visible or restorable seeded space", () => {
     const options = onboardingProviders(providers, spaces, detected, "codex");
     expect(

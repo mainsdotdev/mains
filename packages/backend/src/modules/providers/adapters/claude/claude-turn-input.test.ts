@@ -191,6 +191,23 @@ describe("Claude turn input", () => {
     h.input.finish(); await rejected;
   });
 
+  it("reports a queued message before Claude accepts it, and never a refused one", async () => {
+    const refused = createClaudeTurnInput({ initial, cancel: vi.fn().mockResolvedValue(true) });
+    const onRefused = vi.fn();
+    await expect(refused.send(guidance, vi.fn(), onRefused)).rejects.toThrow("still starting");
+    expect(onRefused).not.toHaveBeenCalled(); refused.finish();
+
+    const h = await harness();
+    const onQueued = vi.fn();
+    const sent = h.input.send(guidance, vi.fn().mockResolvedValue(undefined), onQueued);
+    expect(onQueued).toHaveBeenCalledOnce();
+    expect(h.input.getStatus(guidance.uuid).accepted).toBe(false);
+    expect((await h.stream.next()).value).toEqual(guidance);
+    await h.input.observe({ type: "command_lifecycle", command_uuid: guidance.uuid, state: "started" });
+    await expect(sent).resolves.toMatchObject({ delivery: "steer" });
+    expect(onQueued).toHaveBeenCalledOnce(); h.input.finish();
+  });
+
   it("requires native receipt capability and preserves acceptance after a projection error", async () => {
     const input = createClaudeTurnInput({ initial, cancel: vi.fn().mockResolvedValue(true) });
     await expect(input.send(guidance, vi.fn())).rejects.toThrow("still starting");

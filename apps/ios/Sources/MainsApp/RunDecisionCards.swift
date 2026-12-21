@@ -8,7 +8,7 @@ struct RunDecisionCards: View {
     let runID: String
     let providerID: String
     var body: some View {
-        if session.viewingRunID == runID, let run = session.conversations.first(where: { $0.id == runID }), run.isReplica != true,
+        if session.viewingRunID == runID, let run = session.conversations.first(where: { $0.id == runID }), !run.isReadOnly,
            session.waitingForDecision || session.pendingQuestions != nil {
             TimelineView(.periodic(from: .now, by: 1)) { clock in
                 let approvals = session.pendingApprovals.filter { $0.runId == runID && $0.expiresAt > clock.date }
@@ -63,7 +63,11 @@ private struct PendingApprovalCard: View {
                     Label(isTool ? display.label : approval.kind == "ask_user" ? "Question" : "Input needed",
                           systemImage: isTool ? display.symbol : "questionmark.bubble")
                         .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading)
-                    if let risk = display.risk {
+                    if approval.autoModeUnchecked {
+                        Label("Manual review", systemImage: "exclamationmark.shield")
+                            .font(.caption.weight(.medium)).foregroundStyle(.orange)
+                            .accessibilityIdentifier("manualApproval")
+                    } else if let risk = display.risk {
                         Text("\(risk.capitalized) risk").font(.caption2.weight(.medium)).foregroundStyle(risk == "high" ? .red : risk == "medium" ? .orange : .green)
                     }
                     if isTool {
@@ -76,6 +80,7 @@ private struct PendingApprovalCard: View {
                     }
                 }
                 Text(display.title).font(isTool ? .subheadline.weight(.medium) : .headline)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("approvalTitle")
                 if isTool {
                     ApprovalPreviewViewport {
@@ -100,6 +105,7 @@ private struct PendingApprovalCard: View {
                 }
             }
             .padding(isTool ? 12 : 16).frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: isTool)
             .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 20))
             .sheet(isPresented: $demoLink) {
                 ComposerSheet(title: "Demo connection") {
@@ -183,12 +189,12 @@ private struct PendingApprovalCard: View {
         if approval.kind == "tool_approval" {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
-                    if canAllowForRun { runPermission }
+                    approvalScope
                     Spacer(minLength: 0)
                     toolActions
                 }
                 VStack(alignment: .leading, spacing: 0) {
-                    if canAllowForRun { runPermission }
+                    approvalScope
                     HStack { Spacer(minLength: 0); toolActions }
                 }
             }
@@ -226,6 +232,12 @@ private struct PendingApprovalCard: View {
             }
         }
     }
+    @ViewBuilder private var approvalScope: some View {
+        if approval.autoModeUnchecked {
+            Text("Expires in \(remaining)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                .fixedSize(horizontal: true, vertical: false)
+        } else if canAllowForRun { runPermission }
+    }
     private var runPermission: some View {
         Button { allowForRun.toggle() } label: {
             Label("This run", systemImage: allowForRun ? "checkmark.square.fill" : "square")
@@ -235,9 +247,9 @@ private struct PendingApprovalCard: View {
     }
     private var toolActions: some View {
         HStack(spacing: 8) {
-            Button("Cancel") { respond(approved: false) }.buttonStyle(CompactApprovalActionStyle(accent: accent))
+            Button(approval.autoModeUnchecked ? "Deny" : "Cancel") { respond(approved: false) }.buttonStyle(CompactApprovalActionStyle(accent: accent))
                 .accessibilityIdentifier("approvalDeny")
-            Button("Allow") { respond(approved: true, answer: canAllowForRun && allowForRun ? "acceptForSession" : nil) }
+            Button(approval.autoModeUnchecked ? "Allow once" : "Allow") { respond(approved: true, answer: canAllowForRun && allowForRun ? "acceptForSession" : nil) }
                 .buttonStyle(CompactApprovalActionStyle(accent: accent, prominent: true)).accessibilityIdentifier("approvalAllow")
         }
     }

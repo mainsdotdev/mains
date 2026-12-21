@@ -27,7 +27,11 @@ export function reviewFiles(diffText: string, paths: readonly string[]): ReviewF
   for (const patch of diffText.split(/(?=^diff --git )/m).filter((part) => part.trim())) {
     const patchId = fingerprint(patch);
     try {
-      for (const diff of parsePatchFiles(patch, `review:${patchId}:${patch.length}`, true).flatMap((parsed) => parsed.files)) {
+      const parsed = parsePatchFiles(patch, {
+        cacheKeyPrefix: `review:${patchId}:${patch.length}`,
+        throwOnError: true,
+      });
+      for (const diff of parsed.flatMap((entry) => entry.files)) {
         files.push({ path: diff.name, patchId, diff,
           // Untracked binary/large-file stubs contain only a size, not content.
           ...(/^Binary or large file /m.test(patch) ? { reviewUnavailable: true } : {}) });

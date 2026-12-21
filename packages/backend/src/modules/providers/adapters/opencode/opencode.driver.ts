@@ -22,7 +22,6 @@ import type {
   WorkRunContinueRequest,
   WorkRunEventHandler,
   WorkRunForkRequest,
-  WorkRunRequest,
 } from "../../../../../shared/adapter.types";
 import type { MainsToolContext } from "../mains-tools.core";
 import { MainsMcpStdioServer } from "../mains-mcp-server";
@@ -94,7 +93,7 @@ async function adoptOpenCodeTitle(runId: string, title: string): Promise<void> {
   const current = run.title?.trim() ?? "";
   const fallback = run.goal ? promptFallbackTitle(run.goal) : "";
   if (current && current !== fallback && openCodeSessionTitle(current)) return;
-  await runsRepo.updateRun(runId, { title });
+  await runsRepo.updateRun(runId, { title }, { generatedTitle: true });
   emit("runs:updated", { runId, ts: Date.now() });
 }
 
@@ -634,6 +633,18 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
       });
     },
 
+    async forkIdleSession(request) {
+      const source = sessions.get(request.sourceRunId) || (await runsRepo.findRunById(request.sourceRunId))?.sessionId;
+      if (!source) throw new Error("No OpenCode session is stored for this conversation.");
+      const cwd = absoluteCwd(request.execution.cwd);
+      // The run-scoped MCP server and model selection belong to session/resume.
+      return lifecycle.shared(async (scope) => {
+        const opened = await openNativeSession(scope, "session/fork", cwd, [], source);
+        if (opened.sessionId === source) throw new Error("OpenCode did not return a new fork.");
+        return { sessionId: opened.sessionId };
+      });
+    },
+
     async forkSession(request: WorkRunForkRequest): Promise<AcquiredSession> {
       const cwd = absoluteCwd(request.execution.cwd);
       return withMcp(request, async (mcp, acp, owner) => {
@@ -760,6 +771,8 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
       sessions.set(runId, run.sessionId);
       return true;
     },
+
+    detachSession(runId) { sessions.delete(runId); },
 
     async deleteSession(runId): Promise<void> {
       const sessionId = sessions.get(runId);

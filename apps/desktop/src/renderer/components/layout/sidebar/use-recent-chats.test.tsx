@@ -84,6 +84,15 @@ function finish(notify = true, status: RecentRun["status"] = "succeeded") {
 }
 
 describe("recent Page chat status", () => {
+  it("requests all providers in the current account and mode", async () => {
+    saved = { ...running, providerId: "codex", spaceId: "other" };
+    const view = mount();
+    await advance();
+    const request = invoke.mock.calls.find(([channel]) => channel === CHANNELS.runs.listRecent);
+    expect(request?.[1]).toEqual([{ accountId: "account", mode: "work" }]);
+    expect(view.result.current.data?.[0].providerId).toBe("codex");
+  });
+
   it.each(["succeeded", "failed", "canceled"] as const)("stops the running indicator on a %s push", async (status) => {
     const view = mount();
     await advance();

@@ -166,23 +166,6 @@ export interface SelectedTrelloBoard {
   metadata: any;
 }
 
-export interface SentryProject {
-  id: string;
-  slug: string;
-  name: string;
-  platform: string | null;
-  dateCreated: string;
-  status: string;
-  organization: string;
-}
-
-export interface SelectedSentryProject {
-  id: string;
-  slug: string;
-  name: string;
-  metadata: any;
-}
-
 // ─────────────────────────────────────────────────────────────
 // Payload types
 // ─────────────────────────────────────────────────────────────
@@ -199,7 +182,6 @@ export interface SaveCredentialsPayload extends ExpectedConnectionRevision {
   apiToken?: string; // jira
   domain?: string; // jira
   email?: string; // jira
-  organization?: string; // sentry
 }
 
 export interface SaveResourcesPayload extends ExpectedConnectionRevision {
@@ -221,14 +203,12 @@ const readId = (key: ConnectionReadKey) => typeof key === "string" ? key : key.i
 // queries (`Connection`). See ADR-0002.
 // ─────────────────────────────────────────────────────────────
 // Deleting a connection or one of its resources cascade-deletes the `entities`
-// rows behind it — and with them `issues` and `signals` (FK onDelete: cascade).
+// rows behind it — and with them `issues` (FK onDelete: cascade).
 // Every tag family reading synced content has to refresh, or the Tasks screen
 // keeps listing issues from a connection that no longer exists.
 const SYNCED_CONTENT_TAGS = [
   'Entity',
   'Issue',
-  'ProjectIssues',
-  'ProjectSignals',
 ] as const;
 
 export const connectionsApi = baseApi.injectEndpoints({
@@ -331,14 +311,6 @@ export const connectionsApi = baseApi.injectEndpoints({
       transformResponse: (response: { boards: TrelloBoard[] }) => response.boards,
     }),
 
-    getSentryProjects: builder.query<SentryProject[], ConnectionReadKey>({
-      query: (connectionId) => ({
-        handler: CHANNELS.connections.getSentryProjects,
-        args: [readId(connectionId)],
-      }),
-      transformResponse: (response: { projects: SentryProject[] }) => response.projects,
-    }),
-
     /**
      * Generic accessor for the items the user has linked under a connection.
      * Main returns `{ [providerSpecificKey]: items, connectionId }` (e.g. `repos`,
@@ -433,7 +405,6 @@ export const {
   useLazyGetAsanaProjectsQuery,
   useLazyGetGitLabProjectsQuery,
   useLazyGetTrelloBoardsQuery,
-  useLazyGetSentryProjectsQuery,
   useGetSelectedResourcesQuery,
   useLazyGetSelectedResourcesQuery,
   useSaveResourcesMutation,

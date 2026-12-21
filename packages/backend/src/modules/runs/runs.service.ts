@@ -5,6 +5,7 @@ import { assertPlanContinuationCurrent, decidePlan } from "./plan-decision-lifec
 import type { PlanDecisionPayload } from "@mains/contracts/plan-decision";
 import { retireAnswer } from "./async-answer-lifecycle";
 import { runGitOperation } from "../../runtime/git-operation-lifecycle";
+import { awaitResourceResult } from "../../runtime/async-resource-lifecycle";
 import { runTurnUndo } from "./run-turn-changes-lifecycle";
 import { assertOwnedRecord, bridgeService } from "../bridge";
 import { ACCOUNT_ID } from "../account/account.constants";
@@ -38,7 +39,7 @@ import * as os from "node:os";
 import { fileURLToPath } from "node:url";
 import { getBackendRuntime } from "../../runtime/backend-runtime";
 
-import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import { isProviderId, LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { runsRepo } from "./runs.repo";
 import { mobileHistoryLimits, validateHistoryContentRequest, validateHistoryRequest } from "./run-history";
 import { describeRunOutput, readRunOutputChunk, validateOutputReference } from "./run-output-files";
@@ -67,6 +68,8 @@ import type {
   RunOutputFile,
   RunTextFile,
   RunSteerPayload,
+  RunCompactContextPayload,
+  RunTarget,
   RunSteerResponse,
   RunInputStatusPayload,
 } from "@mains/contracts/runs";
@@ -77,6 +80,7 @@ import {
 } from "../../../shared/mode-harness";
 import {
   createWorkAdapter,
+  getWorkAdapter,
   emitUserPromptArtifact,
   type WorkRunContextItem,
   type WorkRunAdapter,
@@ -116,10 +120,13 @@ import {
 import { resolveAtlasPageContext } from "./run-atlas-page";
 import { emit } from "../../ipc-kit";
 import { runSessionRegistry } from "./run-session-registry";
-import { previewRunHandoff, startRunHandoff } from "./run-handoff";
-import type { StartRunHandoffPayload } from "@mains/contracts/run-handoff";
+import { runQueueProjections } from "./run-queue-projection";
+import { inPlaceHandoffContext, prepareInPlaceHandoff, previewRunHandoff, startRunHandoff } from "./run-handoff";
+import { formatRunLabel } from "./runs.dto";
+import { RUN_HANDOFF_STALE, type HandoffInPlacePayload, type StartRunHandoffPayload } from "@mains/contracts/run-handoff";
 import { assertRecordAvailable, finishRecordDeletion, isRecordTransitioning, recordKey, transitionRecord } from "../../runtime/record-lifecycle";
 import { restoreRecordStorage, stageRecordStorage } from "../../runtime/record-storage";
+import { listPendingApprovals } from "./user-input-broker";
 import { withImageContentHashes } from "./run-image-content-hashes";
 import { deliverableReplies, projectRunDeliverables } from "./run-deliverables";
 import { resolveOutputFilePath } from "./run-output-references";
@@ -589,36 +596,29 @@ function fallbackTitle(goal: string): string {
   );
 }
 
-async function generateRunTitle(
+function generateRunTitle(
   runId: string,
   adapter: WorkRunAdapter,
   goal: string,
   { context, expectedTitle }: { context?: StartRunContextItem[]; expectedTitle?: string | null } = {},
-): Promise<void> {
-  let title: string;
-  try {
-    if (adapter.generateTitle) {
-      title = await adapter.generateTitle(
-        goal,
-        context as WorkRunContextItem[],
-      );
-    } else {
+): void {
+  void runSessionRegistry.trackTitle(async (signal) => {
+    let title: string;
+    try {
+      title = adapter.generateTitle
+        ? await awaitResourceResult(adapter.generateTitle(goal, context as WorkRunContextItem[], signal), signal)
+        : fallbackTitle(goal);
+    } catch (err) {
+      if (signal.aborted) return;
+      console.warn(`[RunsService] Title generation failed for ${runId}, using fallback:`, err);
       title = fallbackTitle(goal);
     }
-  } catch (err) {
-    console.warn(
-      `[RunsService] Title generation failed for ${runId}, using fallback:`,
-      err,
-    );
-    title = fallbackTitle(goal);
-  }
-  const updated = expectedTitle === undefined
-    ? await runsRepo.updateRun(runId, { title })
-    : runsRepo.setTitleIfUnchanged(runId, title, expectedTitle);
-  if (!updated) return;
-  // Titles land seconds after the run starts; the chat sidebar refreshes on
-  // this instead of polling.
-  emit(CHANNELS.runs.updated, { runId, ts: Date.now() });
+    if (signal.aborted) return;
+    const updated = expectedTitle === undefined
+      ? await runsRepo.updateRun(runId, { title }, { generatedTitle: true })
+      : runsRepo.setTitleIfUnchanged(runId, title, expectedTitle);
+    if (updated) emit(CHANNELS.runs.updated, { runId, ts: Date.now() });
+  }).catch((err) => console.error(`[RunsService] Failed to save title for ${runId}:`, err));
 }
 
 /** Broadcast statusChanged for runs that fail before a session is created. */
@@ -752,6 +752,30 @@ function assertRunCanRetire(runId: string): void {
   }
 }
 
+function assertProviderRunnable(providerId: string): void {
+  if (providerId === LEGACY_COPILOT_PROVIDER_ID) {
+    throw new Error("GitHub Copilot is no longer available. Existing conversations are read-only.");
+  }
+}
+
+function isLegacyCursorImageRun(run: RunResponse): boolean {
+  return run.providerId === PROVIDER_IDS.cursor && run.mode === "work" && run.configSnapshot?.atlasImage === true;
+}
+
+function assertRunRunnable(run: RunResponse): void {
+  assertProviderRunnable(run.providerId);
+  if (isLegacyCursorImageRun(run)) {
+    throw new Error("This Atlas image conversation is read-only. Start a new image with Codex.");
+  }
+}
+
+function assertRunTarget(run: RunResponse, expected: RunTarget | undefined): void {
+  if (expected !== undefined && (!expected || expected.providerId !== run.providerId ||
+      expected.spaceId !== (run.spaceId ?? null))) {
+    throw new Error("The provider or Space changed. Review this conversation before sending again.");
+  }
+}
+
 function assertProviderVisible(providerId: string, hiddenProviderId?: string): void {
   if (hiddenProviderId && providerId === hiddenProviderId) {
     throw new Error("Update Mains on your iPhone to use this provider.");
@@ -764,11 +788,75 @@ function mateToolSelection(assistant: { id: string; accountId: string } | null |
   return { mateMcpServers: current.mcpServers ?? [], mateIntegrations: current.integrationIds ?? [] };
 }
 
+// Pulse, webhooks and delegated tasks share these entry points with the UI.
+// Only the caller knows whether a person is available for this turn.
+type RunOrigin = "interactive" | "background";
+
 export const runsService = {
   previewHandoff: previewRunHandoff,
 
   startHandoff(payload: StartRunHandoffPayload) {
-    return startRunHandoff(payload, (input) => this.executeRun(input));
+    return startRunHandoff(payload, (input) => this.executeRun(input, undefined, "interactive"));
+  },
+
+  async handoffInPlace(payload: HandoffInPlacePayload, hiddenProviderId?: string, pairedDevice = false): Promise<RunResponse> {
+    if (typeof payload?.runId !== "string") throw new Error("Invalid handoff request.");
+    const { runId, sourceProviderId, targetSpaceId } = payload;
+    if (pairedDevice && (typeof payload.targetProviderId !== "string" ||
+        (payload.sourceSpaceId !== null && typeof payload.sourceSpaceId !== "string") ||
+        Object.keys(payload).some(key => !["runId", "sourceProviderId", "sourceSpaceId", "targetProviderId", "targetSpaceId"].includes(key)))) {
+      throw new Error("Invalid phone handoff request.");
+    }
+    assertOwnedRecord("runs", runId);
+    assertProviderVisible(sourceProviderId, hiddenProviderId);
+    const release = claimRunResponse(runId);
+    try {
+      const { run, provider, model } = await prepareInPlaceHandoff(payload);
+      const providerId = provider.id;
+      assertProviderVisible(providerId, hiddenProviderId);
+      const controls = payload.selection?.config === undefined ? undefined
+        : validateConversationSettings(providerId, { model: model.id, config: payload.selection.config }).config;
+      const settings = resolveConversationSettings(providerId, provider.config,
+        composeConfigSnapshot(run.mode, providerId, { goalMode: false, planMode: false, ...controls }),
+        model.id, undefined, { inheritProviderPermissions: true });
+      const effortKey = providerId === PROVIDER_IDS.codex ? "modelReasoningEffort" : "effortLevel";
+      const levels = model.supportedEffortLevels ?? [];
+      if (payload.selection) {
+        const { effort, thinkingMode } = payload.selection;
+        settings.config.ultracode = effort === "ultracode";
+        settings.config[effortKey] = settings.config.ultracode ? "" : effort;
+        settings.config.thinkingMode = thinkingMode;
+      } else if (!levels.some((level) => level === settings.config[effortKey])) {
+        settings.config[effortKey] = levels.find((level) => level === "medium") ?? levels[0] ?? "";
+        settings.config.thinkingMode = !!settings.config[effortKey];
+      }
+      // Carry only conversation-level references. The new provider gets its
+      // own permissions, output style and model, subject to the same mode.
+      const previous = run.configSnapshot;
+      const supportsFolders = providerId === PROVIDER_IDS.claude || providerId === PROVIDER_IDS.codex;
+      const configSnapshot = normalizeAdditionalDirectories(composeConfigSnapshot(run.mode, providerId, {
+        ...(previous?.providerHandoff ? { providerHandoff: previous.providerHandoff } : {}),
+        ...(previous?.atlasPageId ? { atlasPageId: previous.atlasPageId } : {}),
+        ...(supportsFolders && previous?.additionalDirectories ? { additionalDirectories: previous.additionalDirectories } : {}),
+        ...(providerId === PROVIDER_IDS.claude && typeof provider.config?.outputStyle === "string"
+          ? { outputStyle: provider.config.outputStyle } : {}),
+        ...settings.config, conversationSettings: settings, handoffPending: true,
+      }), providerId);
+      if (!configSnapshot) throw new Error("Missing handoff settings.");
+      // The desktop queue can change during the asynchronous provider checks.
+      if (pairedDevice && runQueueProjections.read(runId).length) {
+        throw new Error("Finish or remove queued messages on your computer before changing providers.");
+      }
+      const updated = runsRepo.handoffInPlace(run, { providerId, spaceId: targetSpaceId, model: model.id, configSnapshot }, hiddenProviderId);
+      if (!updated) throw new Error(RUN_HANDOFF_STALE);
+      getWorkAdapter(sourceProviderId)?.detachSession?.(runId);
+      emit(CHANNELS.runs.updated, { runId, ts: Date.now() });
+      // Open transcripts also need the provider stamped on previous turns.
+      emit(CHANNELS.runs.eventPersisted, { runId, ts: Date.now() });
+      return updated;
+    } finally {
+      release();
+    }
   },
 
   async createRealtimeConversation(
@@ -1237,11 +1325,7 @@ export const runsService = {
               if (initial) {
                 emit(CHANNELS.runs.updated, { runId: run.id, ts: Date.now() });
                 if (!initial.title?.trim()) {
-                  void generateRunTitle(run.id, adapter, text, {
-                    expectedTitle: initial.title,
-                  }).catch((error) =>
-                    console.error(`[RunsService] Title generation failed for ${run.id}:`, error),
-                  );
+                  generateRunTitle(run.id, adapter, text, { expectedTitle: initial.title });
                 }
               }
             }
@@ -1429,7 +1513,7 @@ export const runsService = {
   },
 
   async listArchivedRuns(hiddenProviderId?: string): Promise<ArchivedRunResponse[]> {
-    const archived = (await runsRepo.findArchivedRuns()).filter((run) => run.providerId !== hiddenProviderId);
+    const archived = await runsRepo.findArchivedRuns(hiddenProviderId);
     if (archived.length === 0) return [];
 
     const workspaceIds = [
@@ -1518,7 +1602,7 @@ export const runsService = {
    * yet by definition, so they pass on the row alone.
    */
   async listActiveRuns(hiddenProviderId?: string): Promise<ActiveRunResponse[]> {
-    const pending = await runsRepo.findPendingRuns();
+    const pending = await runsRepo.findPendingRuns(hiddenProviderId);
     const live = pending.filter(
       (run) =>
         run.providerId !== hiddenProviderId && (run.status === "queued" || runSessionRegistry.get(run.id) !== undefined),
@@ -1552,20 +1636,32 @@ export const runsService = {
     });
   },
 
-  /** Newest-touched runs in one account/provider/mode experience. */
+  /** Newest-touched runs for one account and mode. */
   async listRecentRuns(
     options: RunExperienceOptions,
+    hiddenProviderId?: string,
   ): Promise<RecentRunResponse[]> {
-    return runsRepo.findRecentRunsByExperience(options);
+    return runsRepo.findRecentRunsByExperience(options, hiddenProviderId);
   },
 
-  async listPinnedChats(): Promise<RunResponse[]> {
-    return runsRepo.findPinnedChats(ACCOUNT_ID, 100);
+  pendingApprovals(runId?: string, hiddenProviderId?: string) {
+    const pending = listPendingApprovals(runId);
+    if (!hiddenProviderId || !pending.length) return pending;
+    // The inbox resolves missing descriptors with getById. Never ask an old phone
+    // to read an unavailable conversation just to populate the account-wide list.
+    const visible = runsRepo.visibleRunIds([...new Set(pending.map(item => item.runId))], hiddenProviderId);
+    return pending.filter(item => visible.has(item.runId));
+  },
+
+  async listPinnedChats(includeCode = false, hiddenProviderId?: string): Promise<RunResponse[]> {
+    return runsRepo.findPinnedChats(ACCOUNT_ID, 100, includeCode, hiddenProviderId);
   },
 
   async getRunById(id: string, hiddenProviderId?: string): Promise<RunResponse | null> {
-    const run = await runsRepo.findRunById(id);
-    return run?.providerId === hiddenProviderId ? null : run;
+    const run = await runsRepo.findRunById(id, hiddenProviderId);
+    // Older phones treat a missing run as deletion and discard their queue.
+    if (run) assertProviderVisible(run.providerId, hiddenProviderId);
+    return run;
   },
 
   /**
@@ -1722,6 +1818,7 @@ export const runsService = {
   },
 
   async createRun(payload: CreateRunPayload): Promise<string> {
+    assertProviderRunnable(payload.providerId);
     if (payload.assistantId) throw new Error("Use the assistant conversation endpoint to create assistant runs");
     if (payload.workspaceId) assertOwnedRecord("workspaces", payload.workspaceId);
     return runsRepo.insertRun(payload);
@@ -1774,17 +1871,21 @@ export const runsService = {
     return { runId, spaceId: space.id, providerId, mode, workspaceId: null, collectionId: null };
   },
 
-  async updateRun(id: string, payload: UpdateRunPayload): Promise<RunResponse> {
+  async updateRun(id: string, payload: UpdateRunPayload, expectedTarget?: RunTarget, hiddenProviderId?: string): Promise<RunResponse> {
     assertOwnedRecord("runs", id);
-    const existingAssistantRun = await runsRepo.findRunById(id);
-    if (existingAssistantRun?.assistantId && (payload.model !== undefined || payload.conversationSettings !== undefined || payload.configSnapshot !== undefined || payload.systemPrompt !== undefined || payload.toolPolicySnapshot !== undefined)) throw new Error("Assistant execution profiles are fixed in V1");
+    const storedRun = await runsRepo.findRunById(id);
+    if (storedRun && Object.keys(payload).some((key) => key !== "title")) {
+      assertRunRunnable(storedRun);
+    }
+    if (storedRun?.assistantId && (payload.model !== undefined || payload.conversationSettings !== undefined || payload.configSnapshot !== undefined || payload.systemPrompt !== undefined || payload.toolPolicySnapshot !== undefined)) throw new Error("Assistant execution profiles are fixed in V1");
     if ("assistantId" in payload) throw new Error("Conversation assistant identity cannot be changed");
     const patch = { ...payload };
     if (payload.conversationSettings !== undefined) {
-      const run = await runsRepo.findRunById(id);
-      if (!run) throw new Error("Run not found");
+      if (!storedRun) throw new Error("Run not found");
+      assertProviderVisible(storedRun.providerId, hiddenProviderId);
+      assertRunTarget(storedRun, expectedTarget);
       patch.conversationSettings = validateConversationSettings(
-        run.providerId,
+        storedRun.providerId,
         payload.conversationSettings,
       );
     }
@@ -1808,11 +1909,11 @@ export const runsService = {
   },
 
   /** A narrow paired-device write; never changes the active turn or provider defaults. */
-  async updateConversationSettings(id: string, settings: ConversationSettings): Promise<ConversationSettings> {
+  async updateConversationSettings(id: string, settings: ConversationSettings, expectedTarget?: RunTarget, hiddenProviderId?: string): Promise<ConversationSettings> {
     const assistantRun = await runsRepo.findRunById(id);
     if (assistantRun?.assistantId) throw new Error("Assistant execution profiles are fixed in V1");
     if (!settings) throw new Error("Invalid conversation settings");
-    const updated = await this.updateRun(id, { conversationSettings: settings });
+    const updated = await this.updateRun(id, { conversationSettings: settings }, expectedTarget, hiddenProviderId);
     return conversationSettingsFrom(updated.configSnapshot)!;
   },
 
@@ -1850,7 +1951,7 @@ export const runsService = {
   },
 
   /** Desktop Code chats share sidebar and workspace-tab pins. Paired clients pin Work and Chat. */
-  async setRunPinned(payload: SetRunPinnedPayload, pairedDevice = false): Promise<RunResponse> {
+  async setRunPinned(payload: SetRunPinnedPayload, pairedDevice = false, hiddenProviderId?: string): Promise<RunResponse> {
     if (typeof payload?.runId !== "string" || typeof payload.pinned !== "boolean" ||
         typeof payload.accountId !== "string" || (pairedDevice && payload.accountId !== ACCOUNT_ID)) {
       throw new Error("Invalid chat pin request");
@@ -1864,7 +1965,8 @@ export const runsService = {
     if (run.mode === "developer" && (!run.workspaceId || run.isArchived || run.assistantId)) {
       throw new Error("Only active workspace chats can be pinned in Code");
     }
-    if (pairedDevice && (run.isArchived || run.assistantId || (run.mode !== "work" && run.mode !== "chat"))) {
+    assertProviderVisible(run.providerId, hiddenProviderId);
+    if (pairedDevice && (run.isArchived || run.assistantId || !["work", "chat", "developer"].includes(run.mode))) {
       throw new Error("This chat cannot be pinned");
     }
     const updated = await runsRepo.setPinned(
@@ -2013,6 +2115,22 @@ export const runsService = {
   },
 
   // ─── Run Artifact Operations ───
+  /** Return just the original answer, even if the user has since continued this chat. */
+  async getInitialReply(runId: string): Promise<string> {
+    const turns = await runsRepo.findTurnsByRun(runId);
+    const first = turns[0];
+    if (!first || first.status !== "completed") return "";
+    const artifacts = runsRepo.findOutputArtifactKeys(runId).filter(row =>
+      !row.metadata?.interrupted && !row.metadata?.streaming && row.metadata?.messagePhase !== "commentary");
+    const reply = deliverableReplies({ artifacts, turns, terminal: true }).find(item => item.key === `turn:${first.id}`);
+    if (!reply) return "";
+    const messages = await Promise.all(reply.messages.map(async parts => {
+      const rows = await Promise.all(parts.map(part => runsRepo.findArtifactById(part.id)));
+      return rows.map(row => row?.content).join("");
+    }));
+    return messages.join("\n\n").trim();
+  },
+
   async getOutputArtifacts(runId: string): Promise<RunArtifactResponse[]> {
     const run = await runsRepo.findRunById(runId);
     if (!run) return [];
@@ -2167,6 +2285,12 @@ export const runsService = {
       artifacts: annotateAssistantTaskPrompts(run.id, await selectedArtifacts(run, page.artifacts, page)),
     };
     if (payload.profile === "mobile") {
+      // Keep priorSession for fork safety even when the device cannot show the provider.
+      for (const { metadata } of result.turns) {
+        if (metadata && (metadata.handoffProviderId === hiddenProviderId || !isProviderId(metadata.handoffProviderId))) {
+          delete metadata.handoffProviderId;
+        }
+      }
       // Deliverable discovery may hydrate images that the bounded repo query
       // omitted. Pixels are loaded through readImage, never in a transcript page.
       result.artifacts = result.artifacts.map((artifact) => ({ ...artifact, blobData: null }));
@@ -2379,10 +2503,11 @@ export const runsService = {
    * persists initial context, then spawns a RunSession wired to the adapter.
    * The session owns the lifecycle from here on; this method returns immediately.
    */
-  async executeRun(payload: StartRunPayload, hiddenProviderId?: string): Promise<StartRunResponse> {
+  async executeRun(payload: StartRunPayload, hiddenProviderId?: string, origin: RunOrigin = "background"): Promise<StartRunResponse> {
     const assistant = payload.assistantId ? assistantsService.requireForWork(payload.assistantId, payload.accountId) : null;
     if (assistant) payload = { ...payload, providerId: assistant.providerId, spaceId: assistant.spaceId, mode: payload.mode ?? "work", model: assistant.model, collectionId: undefined, conversationSettings: assistant.conversationSettings, systemPrompt: undefined, configSnapshot: { ...assistant.conversationSettings.config, conversationSettings: assistant.conversationSettings }, toolPolicySnapshot: undefined };
     assertProviderVisible(payload.providerId, hiddenProviderId);
+    assertProviderRunnable(payload.providerId);
     // Before anything is written: a refused attachment must leave no run behind.
     const uploads = sanitizeRunAttachments(
       payload.attachments,
@@ -2422,13 +2547,12 @@ export const runsService = {
       }
       const mode = payload.mode === undefined ? spaceMode : payload.mode;
       if (!isModeId(mode)) throw new Error("Invalid run mode");
-      const atlasImage = payload.atlasImage === true;
-      const cursor = payload.providerId === PROVIDER_IDS.cursor;
+      const atlasImage = payload.atlasImage === true || payload.configSnapshot?.atlasImage === true;
       if (atlasImage && (mode !== "work" || assistant || payload.atlasPageId || payload.configSnapshot?.atlasPageId ||
-        (!cursor && payload.providerId !== PROVIDER_IDS.codex))) {
-        throw new Error("Atlas image creation requires a Codex or Cursor image conversation");
+        payload.providerId !== PROVIDER_IDS.codex)) {
+        throw new Error("Atlas image creation requires a Codex Work conversation");
       }
-      if (!providerSupportsMode(payload.providerId, mode) && !(atlasImage && cursor)) {
+      if (!providerSupportsMode(payload.providerId, mode)) {
         throw new Error(
           `Provider "${provider.displayName}" does not support ${mode} mode`,
         );
@@ -2576,17 +2700,7 @@ export const runsService = {
       });
 
       const adapter = createWorkAdapter(provider);
-      generateRunTitle(
-        runId,
-        adapter,
-        payload.goal,
-        { context: payload.initialContext },
-      ).catch((err) =>
-        console.error(
-          `[RunsService] Title generation failed for ${runId}:`,
-          err,
-        ),
-      );
+      generateRunTitle(runId, adapter, payload.goal, { context: payload.initialContext });
 
       const runPromise = adapter.startRun(
         {
@@ -2594,6 +2708,7 @@ export const runsService = {
           accountId: payload.accountId,
           execution,
           goal: payload.goal,
+          interactive: origin === "interactive",
           clientPromptId: payload.clientPromptId,
           providerTurnLineage: payload.providerTurnLineage,
           model: conversationSettings.model || undefined,
@@ -2763,6 +2878,8 @@ export const runsService = {
             accountId: payload.accountId,
             execution: { cwd: workspace.rootPath, workspaceId: workspace.id },
             goal: "review code changes in this workspace",
+            mode: "developer",
+            interactive: true,
             model: conversationSettings.model || undefined,
             configSnapshot,
             systemPrompt: payload.systemPrompt,
@@ -2785,7 +2902,7 @@ export const runsService = {
    * Un-finalizes the run row, recovers the turn counter from existing turns,
    * spawns a new RunSession (with seedTurnIndex so turns continue from the right index).
    */
-  async continueRun(payload: ContinueRunPayload, hiddenProviderId?: string): Promise<ContinueRunResponse> {
+  async continueRun(payload: ContinueRunPayload, hiddenProviderId?: string, origin: RunOrigin = "background", pairedDevice = false): Promise<ContinueRunResponse> {
     assertOwnedRecord("runs", payload.runId);
     assertRecordAvailable(recordKey("run", payload.runId));
     const { runId, accountId, message } = payload;
@@ -2798,6 +2915,12 @@ export const runsService = {
       if (existing.accountId !== accountId)
         throw new Error("Run does not belong to this account");
       assertProviderVisible(existing.providerId, hiddenProviderId);
+      assertRunTarget(existing, payload.expectedTarget);
+      if (pairedDevice && payload.clientUserMessageId && !payload.expectedTarget &&
+          !existing.sessionId && existing.configSnapshot?.handoffPending === true) {
+        throw new Error("The conversation changed providers. Review your queued message on an updated iPhone.");
+      }
+      assertRunRunnable(existing);
       const mentions = prepareAssistantMentions({ accountId, mode: existing.mode, assistantId: existing.assistantId ?? null, prompt: message, promptId: payload.clientPromptId, fallbackPromptId: payload.clientUserMessageId,
         context: { initialContext: additionalContext, contextFiles: payload.contextFiles, contextIssues: payload.contextIssues, contextSignals: payload.contextSignals, contextSkills: payload.contextSkills } });
       additionalContext = mentions.items;
@@ -2805,7 +2928,7 @@ export const runsService = {
       if (existing.workspaceId) assertRecordAvailable(recordKey("workspace", existing.workspaceId));
       assertRunCanContinue(existing, runSessionRegistry.get(runId)?.phase, realtimeConnections.has(runId));
       if (payload.asyncQuestionReply) await assertAsyncQuestionCanReply(runId, payload.asyncQuestionReply);
-      assertPlanContinuationCurrent(runId, payload.clientUserMessageId);
+      const fromPlanDecision = assertPlanContinuationCurrent(runId, payload.clientUserMessageId);
       const uploads = sanitizeRunAttachments(
         payload.attachments,
         await browserCaptureDir(),
@@ -2852,8 +2975,10 @@ export const runsService = {
           throw new Error("Provider does not support session resumption");
         }
         const appEdit = await readHtmlAppEdit(run);
-        const startAppEdit = !!appEdit && !run.sessionId;
-        if (!startAppEdit && adapter.canResumeSession) {
+        const startHandoff = !run.sessionId && run.configSnapshot?.handoffPending === true;
+        const startSession = startHandoff || (!!appEdit && !run.sessionId);
+        const handoffContext = startHandoff ? await inPlaceHandoffContext(run, workspace) : undefined;
+        if (!startSession && adapter.canResumeSession) {
           const canResume = await adapter.canResumeSession(runId);
           if (!canResume) {
             throw new Error("Session cannot be resumed (not found or expired)");
@@ -2870,6 +2995,7 @@ export const runsService = {
         );
 
         const existingTurns = await runsRepo.findTurnsByRun(runId);
+        const hasForkHistory = runsRepo.hasForkHistory(runId);
         const seedTurnIndex = existingTurns.reduce(
           (max, t) => Math.max(max, t.turnIndex),
           -1,
@@ -2924,7 +3050,7 @@ export const runsService = {
           runId,
           {
             status: "running",
-            ...(startAppEdit && !run.goal ? { goal: message } : {}),
+            ...(!run.goal && (startSession || hasForkHistory) ? { goal: message } : {}),
             startedAt: new Date(),
             endedAt: null,
             lastError: null,
@@ -2961,6 +3087,8 @@ export const runsService = {
           assertWorkspaceCanExecute(fresh);
         }
 
+        if (handoffContext) additionalContext = [handoffContext, ...(additionalContext ?? [])];
+
         // Complete every awaited preparation before registering the native
         // session; Stop/dismiss must still be able to retire this decision.
         const space = run.assistantId ? assistantsService.require(run.assistantId, run.accountId).spaceSnapshot : await findSpaceForRun(run.spaceId);
@@ -2968,6 +3096,7 @@ export const runsService = {
           runId,
           accountId,
           execution,
+          interactive: origin === "interactive" || fromPlanDecision,
           providerTurnLineage: payload.providerTurnLineage,
           // Keep the application delivery identity across provider requests.
           clientPromptId: payload.clientPromptId ?? payload.clientUserMessageId,
@@ -3015,16 +3144,17 @@ export const runsService = {
           acceptInput = resolve;
         });
         const waitForInput =
-          !startAppEdit && !!payload.clientUserMessageId &&
+          !startSession && !!payload.clientUserMessageId &&
           supportsProviderSteering(run.providerId);
         const onEvent = (event: WorkRunEvent) => waitForInput
           ? session.project(event)
           : session.project(event).catch((err) => console.error(`[RunsService] project failed for ${runId}:`, err));
-        const runPromise = startAppEdit
+        const runPromise = startSession
           ? adapter.startRun({ ...request, goal: message }, onEvent)
           : adapter.continueRun({
               ...request,
               message,
+              ...(hasForkHistory ? { hasForkHistory: true } : {}),
               asyncQuestionReply: payload.asyncQuestionReply,
               ...(waitForInput ? {
                 clientUserMessageId: payload.clientUserMessageId,
@@ -3055,6 +3185,52 @@ export const runsService = {
     }
   },
 
+  async compactContext(payload: RunCompactContextPayload, hiddenProviderId?: string): Promise<void> {
+    const { runId, accountId } = payload;
+    assertOwnedRecord("runs", runId);
+    assertRecordAvailable(recordKey("run", runId));
+    const release = claimRunResponse(runId);
+    try {
+      const run = await runsRepo.findRunById(runId);
+      if (!run || run.accountId !== accountId) throw new Error("Conversation not found.");
+      assertProviderVisible(run.providerId, hiddenProviderId);
+      assertRunTarget(run, payload.expectedTarget);
+      if (run.providerId !== PROVIDER_IDS.codex || !run.sessionId) {
+        throw new Error("Context compaction requires an existing Codex conversation.");
+      }
+      assertRunCanContinue(run, runSessionRegistry.get(runId)?.phase, realtimeConnections.has(runId));
+
+      const provider = await providersService.getById(run.providerId);
+      if (!provider?.isEnabled) throw new Error("Codex is disabled.");
+      const adapter = createWorkAdapter(provider);
+      if (!adapter.compactContext) throw new Error("This provider does not support context compaction.");
+      const workspace = run.workspaceId ? await workspaceService.get(run.workspaceId) : null;
+      if (run.workspaceId && !workspace) throw new Error("Run workspace no longer exists.");
+      if (workspace) {
+        assertOwnedRecord("workspaces", workspace.id);
+        assertRecordAvailable(recordKey("workspace", workspace.id));
+        assertWorkspaceCanExecute(workspace);
+      }
+      const execution = resolveRunExecution({ runId, mode: run.mode, workspace });
+      const assistant = run.assistantId ? assistantsService.require(run.assistantId, accountId) : null;
+      const conversationSettings = resolveConversationSettings(run.providerId, provider.config, run.configSnapshot, run.model, assistant?.conversationSettings);
+      const request = {
+        runId, execution, sessionId: run.sessionId, mode: run.mode,
+        model: conversationSettings.model || undefined,
+        configSnapshot: { ...run.configSnapshot, ...conversationSettings.config },
+        mateApprovalMode: assistant?.codexApprovalMode,
+        ...mateToolSelection(assistant),
+      };
+      assertRecordAvailable(recordKey("run", runId));
+
+      await runsRepo.updateRun(runId, { status: "running", startedAt: new Date(), endedAt: null, lastError: null });
+      const session = createRunSession({ runId, accountId, providerId: run.providerId, execution });
+      wireSessionCompletion(adapter.compactContext(request, (event) => session.project(event)), session);
+    } finally {
+      release();
+    }
+  },
+
   async steerRun(payload: RunSteerPayload, hiddenProviderId?: string): Promise<RunSteerResponse> {
     assertOwnedRecord("runs", payload.runId);
     const run = await runsRepo.findRunById(payload.runId);
@@ -3062,6 +3238,7 @@ export const runsService = {
     if (run.accountId !== payload.accountId)
       throw new Error("Run does not belong to this account");
     assertProviderVisible(run.providerId, hiddenProviderId);
+    assertRunTarget(run, payload.expectedTarget);
     if (run.isArchived)
       throw new Error(RUN_INPUT_ERRORS.archived);
     if (!supportsProviderSteering(run.providerId))
@@ -3153,6 +3330,9 @@ export const runsService = {
     ) {
       return { accepted: true };
     }
+    // An already recorded input remains acknowledged across a handoff. Never
+    // reconstruct a missing input using a different provider's session.
+    assertRunTarget(run, payload.input?.expectedTarget);
     const provider = await providersService.getById(run.providerId);
     const adapter = provider ? createWorkAdapter(provider) : undefined;
     const result = (await adapter?.getInputStatus?.(
@@ -3160,6 +3340,12 @@ export const runsService = {
       payload.clientUserMessageId,
       run.sessionId ?? undefined,
     )) ?? { accepted: false };
+    // A native fork retains the parent's input IDs. A match in that prefix
+    // cannot acknowledge or recreate an input in this chat.
+    if (result.accepted && result.turnId && artifacts.some(({ metadata }) =>
+      metadata?.forkHistory === true && metadata.forkTurnId === result.turnId)) {
+      return { accepted: false };
+    }
     if (result.accepted && payload.input) {
       const input = payload.input;
       const delivery = result.delivery ?? payload.delivery;
@@ -3200,19 +3386,30 @@ export const runsService = {
     return { accepted: result.accepted };
   },
 
-  /**
-   * Fork a completed run's session into a new run that branches from the source.
-   * Creates a new run row, then spawns a RunSession wired to adapter.forkRun.
-   */
+  /** A fork opens idle unless the caller explicitly submitted a first prompt. */
   async forkRun(payload: ForkRunPayload, hiddenProviderId?: string): Promise<ForkRunResponse> {
     assertOwnedRecord("runs", payload.sourceRunId);
-    const { sourceRunId, accountId, message } = payload;
-    const uploads = sanitizeRunAttachments(
-      payload.attachments,
-      await browserCaptureDir(),
-    );
+    const { sourceRunId, accountId, lastTurnId, lastMessageArtifactId } = payload;
+    if (payload.message !== undefined && typeof payload.message !== "string") throw new Error("Invalid fork message.");
+    // Pre-idle clients sent this fixed UI placeholder on every fork. Never
+    // submit it to a model, even when an older phone issues the command.
+    const message = !payload.message?.trim() || payload.message === "Continue from where this session left off."
+      ? undefined : payload.message;
+    if (lastTurnId !== undefined && (typeof lastTurnId !== "string" || !lastTurnId.trim() ||
+        lastTurnId.length > 512 || message !== undefined)) {
+      throw new Error("Select a completed reply to fork without a message.");
+    }
+    if (lastMessageArtifactId !== undefined && (!Number.isSafeInteger(lastMessageArtifactId) ||
+        lastMessageArtifactId <= 0 || lastTurnId !== undefined || message !== undefined)) {
+      throw new Error("Select one completed Claude reply to fork without a message.");
+    }
+    if (message === undefined && (payload.attachments?.length || payload.additionalContext?.length)) {
+      throw new Error("Send attachments and context with the first message in the new chat.");
+    }
+    const uploads = message === undefined ? [] : sanitizeRunAttachments(payload.attachments, await browserCaptureDir());
     const newRunId = generateRunId();
-    const releaseResponse = claimRunResponse(newRunId);
+    // Hold the source still while taking both the provider and display snapshots.
+    const releaseResponse = claimRunResponse(message === undefined ? sourceRunId : newRunId);
     try {
       const sourceRun = await runsRepo.findRunById(sourceRunId);
       if (!sourceRun) throw new Error("Source run not found");
@@ -3220,6 +3417,18 @@ export const runsService = {
         throw new Error("Source run does not belong to this account");
       }
       assertProviderVisible(sourceRun.providerId, hiddenProviderId);
+      assertRunTarget(sourceRun, payload.expectedTarget);
+      assertRunRunnable(sourceRun);
+      if (message === undefined) {
+        assertRecordAvailable(recordKey("run", sourceRunId));
+        assertRunCanContinue(sourceRun, runSessionRegistry.get(sourceRunId)?.phase, realtimeConnections.has(sourceRunId));
+        if (lastTurnId !== undefined && sourceRun.providerId !== PROVIDER_IDS.codex) {
+          throw new Error("This provider cannot fork from an earlier reply.");
+        }
+        if (lastMessageArtifactId !== undefined && (sourceRun.providerId !== PROVIDER_IDS.claude || !sourceRun.sessionId)) {
+          throw new Error("Select a saved Claude conversation to fork from an earlier reply.");
+        }
+      }
 
       const provider = await providersService.getById(sourceRun.providerId);
       if (!provider) {
@@ -3246,7 +3455,7 @@ export const runsService = {
       }
 
       const adapter = createWorkAdapter(provider);
-      if (!adapter.forkRun) {
+      if (message === undefined ? !adapter.forkIdleSession : !adapter.forkRun) {
         throw new Error("Provider does not support session forking");
       }
       if (adapter.canResumeSession) {
@@ -3259,17 +3468,19 @@ export const runsService = {
       }
 
       const sourceTurns = await runsRepo.findTurnsByRun(sourceRunId);
+      const history = message === undefined
+        ? runsRepo.readForkHistory(sourceRunId, sourceTurns, lastTurnId, lastMessageArtifactId) : undefined;
       const assistant = sourceRun.assistantId ? assistantsService.require(sourceRun.assistantId, accountId) : null;
       const conversationSettings = resolveConversationSettings(
         sourceRun.providerId,
         provider.config,
         sourceRun.configSnapshot,
-        latestKnownModel(sourceTurns, sourceRun.model),
+        latestKnownModel(history?.turns ?? sourceTurns, sourceRun.model),
         assistant?.conversationSettings,
       );
       const sourceModel = conversationSettings.model || undefined;
 
-      if (workspace) {
+      if (workspace && message !== undefined) {
         await workspaceService.update(workspace.id, { status: "in_progress" });
       }
 
@@ -3287,7 +3498,7 @@ export const runsService = {
         },
       );
 
-      await runsRepo.insertRun({
+      const branch = {
         id: newRunId,
         assistantId: sourceRun.assistantId ?? undefined,
         accountId,
@@ -3297,12 +3508,53 @@ export const runsService = {
         providerId: sourceRun.providerId,
         mode: sourceRun.mode,
         model: sourceModel,
-        goal: message,
-        status: "running",
         systemPrompt: sourceRun.systemPrompt ?? undefined,
         configSnapshot: configSnapshot ?? undefined,
         toolPolicySnapshot: toolPolicy ?? undefined,
-      });
+      };
+      if (message === undefined) {
+        if (!history || !adapter.forkIdleSession) throw new Error("Provider does not support idle forks");
+        if (!history.messages.length && sourceRun.providerId === PROVIDER_IDS.cursor) {
+          throw new Error("Cursor needs a saved conversation to fork.");
+        }
+        const execution = resolveRunExecution({ runId: newRunId, mode: sourceRun.mode, workspace });
+        try {
+          const fork = await adapter.forkIdleSession({
+            runId: newRunId, sourceRunId, accountId, execution, lastTurnId,
+            ...(history.claudeReply && { claudeReply: { ...history.claudeReply, sessionId: sourceRun.sessionId! } }),
+            model: sourceModel, mode: sourceRun.mode, toolPolicy, configSnapshot,
+            mateApprovalMode: assistant?.codexApprovalMode,
+            ...mateToolSelection(assistant),
+          });
+          if ((!fork.sessionId && sourceRun.providerId !== PROVIDER_IDS.cursor) ||
+              (fork.sessionId && fork.sessionId === sourceRun.sessionId)) {
+            throw new Error("The provider did not create an independent session.");
+          }
+          if (workspace) {
+            const fresh = await workspaceService.get(workspace.id);
+            if (!fresh) throw new Error("Run workspace no longer exists");
+            assertRecordAvailable(recordKey("workspace", workspace.id));
+            assertWorkspaceCanExecute(fresh);
+          }
+          const current = await runsRepo.findRunById(sourceRunId);
+          if (!current || current.sessionId !== sourceRun.sessionId) throw new Error("The source session changed during the fork.");
+          assertRecordAvailable(recordKey("run", sourceRunId));
+          assertRunCanContinue(current, runSessionRegistry.get(sourceRunId)?.phase, realtimeConnections.has(sourceRunId));
+          const label = formatRunLabel(sourceRun);
+          await runsRepo.insertRun({
+            ...branch, status: "succeeded", model: fork.model || sourceModel,
+            title: label ? `Fork of ${label.slice(0, 100)}` : "Forked chat",
+          }, { sourceRunId, sessionId: fork.sessionId, history });
+        } catch (error) {
+          if (!workspace) removeManagedRunDir(newRunId, sourceRun.mode);
+          throw error;
+        }
+        emit(CHANNELS.runs.updated, { runId: newRunId, ts: Date.now() });
+        return { runId: newRunId, sourceRunId };
+      }
+
+      if (!adapter.forkRun) throw new Error("Provider does not support session forking");
+      await runsRepo.insertRun({ ...branch, goal: message, status: "running" });
 
       runsRepo.inheritAttachmentRefs(sourceRunId, newRunId);
       const attachments = await prepareRunAttachments(newRunId, uploads);
@@ -3346,12 +3598,7 @@ export const runsService = {
         initialPromptContent: message,
       });
 
-      generateRunTitle(newRunId, adapter, message).catch((err) =>
-        console.error(
-          `[RunsService] Title generation failed for forked run ${newRunId}:`,
-          err,
-        ),
-      );
+      generateRunTitle(newRunId, adapter, message);
 
       // The fork inherits the source run's harness wholesale — same mode
       // snapshot, same composed policy/config (the fork row copied them).
@@ -3360,6 +3607,7 @@ export const runsService = {
       const runPromise = adapter.forkRun(
         {
           runId: newRunId,
+          interactive: true,
           sourceRunId,
           accountId,
           execution,
@@ -3398,7 +3646,7 @@ export const runsService = {
 
       return { runId: newRunId, sourceRunId };
     } catch (error) {
-      await handlePreSessionFailure(newRunId, error);
+      if (message !== undefined) await handlePreSessionFailure(newRunId, error);
       throw error;
     } finally { releaseResponse(); }
   },
@@ -3442,7 +3690,7 @@ export const runsService = {
   // ─── Session inspection / deletion ───
   async canResumeRun(runId: string): Promise<boolean> {
     const run = await runsRepo.findRunById(runId);
-    if (!run || run.isReplica) return false;
+    if (!run || run.isReplica || isLegacyCursorImageRun(run)) return false;
 
     // Can only resume runs that completed (succeeded, failed, or canceled)
     if (run.status === "running" || run.status === "queued") {
@@ -3451,7 +3699,9 @@ export const runsService = {
 
     const provider = await providersService.getById(run.providerId);
     if (!provider) return false;
-    if (!run.sessionId && await readHtmlAppEdit(run)) return provider.isEnabled && !run.isArchived;
+    if (!run.sessionId && (run.configSnapshot?.handoffPending === true || await readHtmlAppEdit(run))) {
+      return provider.isEnabled && !run.isArchived;
+    }
 
     const adapter = createWorkAdapter(provider);
     if (!adapter.canResumeSession) return false;

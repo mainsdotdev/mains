@@ -16,9 +16,7 @@ vi.mock("@/lib/transport", async (original) => ({
   getTransport: () => ({ invoke: mocks.invoke }),
 }));
 vi.mock("@/lib/redux/api", () => import("@/lib/redux/api/projectsApi"));
-vi.mock("./project-linked-resources", () => ({ ProjectLinkedResources: () => null }));
 vi.mock("./project-instructions-section", () => ({ ProjectInstructionsSection: () => null }));
-vi.mock("@/features/workspace/components/link-resources-modal", () => ({ LinkResourcesModal: () => null }));
 // Emoji data is fetched remotely; these tests exercise the real registry picker.
 vi.mock("frimousse", () => ({
   EmojiPicker: Object.fromEntries(["Root", "Search", "Viewport", "Loading", "Empty", "List"].map((name) => [name, () => null])),

@@ -1,7 +1,7 @@
 /**
  * Everything the composer can attach to the next message, as one tagged union.
  *
- * Files, issues, signals, skills, browser selections, Appshots, code selections,
+ * Files, issues, skills, browser selections, Appshots, code selections,
  * and MCP app context are one concept ("what this message carries
  * besides its text"), but they used to be separate state fields and props.
  * Nothing forced them to stay in step, so
@@ -32,17 +32,6 @@ export interface ContextIssue {
   provider: string;
   number: number | null;
   labels: string | null;
-}
-
-export interface ContextSignal {
-  entityId: string;
-  title: string;
-  body: string | null;
-  source: string;
-  level: string;
-  category: string;
-  stackTrace: string | null;
-  eventCount: number;
 }
 
 export interface ContextSkill {
@@ -87,7 +76,6 @@ export interface ContextBrowserSelection extends BrowserSelectionElement {
 
 export type ContextFileItem = { kind: "file" } & FileNode;
 export type ContextIssueItem = { kind: "issue" } & ContextIssue;
-export type ContextSignalItem = { kind: "signal" } & ContextSignal;
 export type ContextSkillItem = { kind: "skill" } & ContextSkill;
 export type ContextBrowserItem = { kind: "browser" } & ContextBrowserSelection;
 export type ContextAppshotItem = { kind: "appshot" } & AppshotCapture;
@@ -116,7 +104,6 @@ export type ContextItem =
   | ContextAssistantItem
   | ContextAtlasPageItem
   | ContextIssueItem
-  | ContextSignalItem
   | ContextSkillItem
   | ContextBrowserItem
   | ContextAppshotItem
@@ -139,7 +126,6 @@ export function contextItemKey(item: ContextItem): string {
     case "file":
       return item.fullPath;
     case "issue":
-    case "signal":
       return item.entityId;
     case "skill":
       return item.name;
@@ -194,7 +180,6 @@ export interface GroupedContext {
   readonly atlasPages: readonly ContextAtlasPageItem[];
   readonly files: readonly ContextFileItem[];
   readonly issues: readonly ContextIssueItem[];
-  readonly signals: readonly ContextSignalItem[];
   readonly skills: readonly ContextSkillItem[];
   readonly browserSelections: readonly ContextBrowserItem[];
   readonly appshots: readonly ContextAppshotItem[];
@@ -218,7 +203,6 @@ const EMPTY_GROUPED: GroupedContext = Object.freeze({
   atlasPages: [],
   files: [],
   issues: [],
-  signals: [],
   skills: [],
   browserSelections: [],
   appshots: [],
@@ -241,7 +225,6 @@ export function groupContextItems(items: readonly ContextItem[]): GroupedContext
     atlasPages: [],
     files: [],
     issues: [],
-    signals: [],
     skills: [],
     browserSelections: [],
     appshots: [],
@@ -263,9 +246,6 @@ export function groupContextItems(items: readonly ContextItem[]): GroupedContext
         break;
       case "issue":
         grouped.issues.push(item);
-        break;
-      case "signal":
-        grouped.signals.push(item);
         break;
       case "skill":
         grouped.skills.push(item);

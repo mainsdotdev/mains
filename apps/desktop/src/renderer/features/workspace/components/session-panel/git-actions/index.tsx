@@ -2,6 +2,7 @@ import { useLayoutEffect, useState, type ReactNode } from "react";
 import { onTransportChange } from "@/lib/transport";
 import { useGetAppSettingsQuery } from "@/lib/redux/api";
 import { useAppSelector } from "@/lib/redux/hooks";
+import { FilesSection } from "./files-section";
 import { ChangesSection } from "./changes-section";
 import { BranchSection } from "./branch-section";
 import { CommitSection } from "./commit-section";
@@ -81,6 +82,7 @@ function GitActions({
 
   return (
     <div>
+      <FilesSection panel={panel} />
       <ChangesSection panel={panel} />
       <BranchSection panel={panel} />
       <CommitSection panel={panel} providerId={providerId} />

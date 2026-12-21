@@ -5,22 +5,20 @@ import {
   type ReactNode,
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { useActiveSpace } from "@/hooks/use-active-space";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import {
+  ActionDropdown,
   Button,
-  DropdownMenu,
-  DropdownMenuItem,
   SortableItem,
   SortableList,
   Text,
   toast,
 } from "@/components/ui";
 import { Option, Plus, Settings, Trash } from "@/components/ui/icons";
-import {
-  normalizeWorkspaceListSources,
-  setChatListSourceVisible,
-} from "@/lib/redux/slices/appSettingsSlice";
+import { setChatListSourceVisible } from "@/lib/redux/slices/appSettingsSlice";
 import { SourceFilterButton } from "./source-filter-menu";
+import { useSidebarChatSources } from "./use-sidebar-chat-sources";
 import { useBridgeStatus } from "@/features/bridge/hooks/use-bridge";
 import { bridgeBackend } from "@/features/bridge/lib/backends";
 import {
@@ -28,23 +26,18 @@ import {
   useListCollectionsQuery,
   useRemoveCollectionMutation,
   useReorderCollectionsMutation,
-  useSetActiveSpaceMutation,
   type Collection,
   type RecentRun,
 } from "@/lib/redux/api";
-import {
-  setPendingRunId,
-  setSelectedCollectionId,
-} from "@/lib/redux/slices/workspaceSlice";
+import { useJumpToRun } from "@/features/workspace/hooks/use-jump-to-run";
+import { isNewRunTab } from "@/features/workspace/lib/repo-utils";
 import { updateAtlasPageChat } from "@/lib/redux/slices/atlasSlice";
-import { useActiveSpace } from "@/hooks/use-active-space";
-import { resolveRunSpaceTarget } from "@/features/workspace/lib/background-runs";
 import { getProviderVariantById } from "@/lib/provider-variants";
 import { WORKSPACE_BASE_PATH } from "@/lib/route-utils";
 import { SIDEBAR_PROJECT_CHILD_ROW_CLASS } from "@/lib/sidebar-layout";
 import { useChatActions } from "@/features/workspace/hooks/use-chat-actions";
 import { SidebarGroupSection } from "./sidebar-group-section";
-import { ChatItem, chatLabel } from "./chat-item";
+import { ChatItem, DRAFT_CHAT_TITLE, DraftChatItem, chatLabel } from "./chat-item";
 import { ProjectIcon } from "./project-icon";
 import { useRecentChats } from "./use-recent-chats";
 import { CollectionSettingsModal } from "./collection-settings-modal";
@@ -63,7 +56,7 @@ interface SidebarChatListProps {
 /**
  * The chat shell's sidebar list (work/chat modes): Projects — collapsible,
  * chats inside — over a flat Recents section, ChatGPT-style. Chats are runs
- * of the active account/provider/mode. Collection membership groups them;
+ * of the active account and mode. Collection membership groups them;
  * standalone runs remain available in Recents.
  */
 export function SidebarChatList({
@@ -74,9 +67,9 @@ export function SidebarChatList({
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const location = useLocation();
-  const { spaces, activeSpaceId } = useActiveSpace();
+  const { activeSpace } = useActiveSpace();
+  const handleSelectChat = useJumpToRun();
   const { data: account } = useGetAccountQuery();
-  const [setActiveSpace] = useSetActiveSpaceMutation();
   const { renameChat, toggleChatPin, moveChat, archiveChat, deleteChat } =
     useChatActions();
   const [removeCollection] = useRemoveCollectionMutation();
@@ -96,6 +89,8 @@ export function SidebarChatList({
   const [isDeletingRun, setIsDeletingRun] = useState(false);
 
   const activeTab = useAppSelector((state) => state.workspace.activeTab);
+  const pendingRunId = useAppSelector((state) => state.workspace.pendingRunId);
+  const selectedCollectionId = useAppSelector((state) => state.workspace.selectedCollectionId);
   const backendId = useAppSelector((state) => state.backends.activeBackendId);
   const { data: recentRuns, isLoading } = useRecentChats();
   const { data: bridgeStatus } = useBridgeStatus();
@@ -104,13 +99,19 @@ export function SidebarChatList({
     { skip: !account },
   );
 
-  const sources = normalizeWorkspaceListSources(
-    useAppSelector((state) => state.appSettings.chatListSources),
-  );
+  const { sources, canFilterBySource } = useSidebarChatSources("chatListSources");
   const setSourceVisible = (source: "local" | "bridge", visible: boolean) =>
     dispatch(setChatListSourceVisible({ source, visible }));
 
   const query = searchQuery.trim().toLowerCase();
+  const showDraft = sources.local && location.pathname === WORKSPACE_BASE_PATH &&
+    !pendingRunId && isNewRunTab(activeTab);
+  const draftCollectionId = showDraft && selectedCollectionId &&
+    (!collections || collections.some((collection) => collection.id === selectedCollectionId && !collection.isArchived))
+    ? selectedCollectionId : null;
+  const draftMatchesQuery = showDraft && DRAFT_CHAT_TITLE.toLowerCase().includes(query);
+  const draftInRecents = draftMatchesQuery && !draftCollectionId;
+  const focusDraft = () => navigate(location, { replace: true, state: location.state });
   // Other devices' chats sit with this device's own: in their project when it
   // exists here, otherwise in Recents. Their device badge marks them read-only.
   const runs = useMemo(() => {
@@ -136,11 +137,12 @@ export function SidebarChatList({
       ? rows.filter(
           (collection) =>
             collection.name.toLowerCase().includes(query) ||
+            (draftMatchesQuery && collection.id === draftCollectionId) ||
             (runsByCollection.get(collection.id)?.length ?? 0) > 0,
         )
       : rows;
     return filtered;
-  }, [collections, query, runsByCollection]);
+  }, [collections, query, runsByCollection, draftMatchesQuery, draftCollectionId]);
   const collectionIds = useMemo(
     () => collectionRows.map((collection) => collection.id),
     [collectionRows],
@@ -157,6 +159,7 @@ export function SidebarChatList({
     !!query &&
     pinnedRuns.length === 0 &&
     collectionRows.length === 0 &&
+    !draftInRecents &&
     standaloneRuns.length === 0;
 
   const persistCollectionOrder = (orderedIds: string[]) => {
@@ -169,62 +172,11 @@ export function SidebarChatList({
       });
   };
 
-  const handleSelectChat = async (run: RecentRun) => {
-    dispatch(setSelectedCollectionId(run.collectionId));
-
-    // The page shows one provider and one mode at a time — a chat from another
-    // space needs that switch first, same flow as the background dock.
-    const target = resolveRunSpaceTarget(run, spaces, activeSpaceId || null);
-    if (!target) {
-      toast.error("No space is set up for this chat's agent");
-      return;
-    }
-    const needsSpaceSwitch = target.id !== activeSpaceId;
-    if (needsSpaceSwitch) {
-      try {
-        navigate("/", { replace: true });
-        await setActiveSpace(target.id).unwrap();
-      } catch (error) {
-        console.error("Failed to switch space for chat:", error);
-        toast.error("Failed to switch space");
-        return;
-      }
-    }
-
-    // Set the one-shot request only after the target space is known and any
-    // switch succeeded; a failed jump must not open this run later by surprise.
-    dispatch(setPendingRunId(run.id));
-    const targetPath = `${WORKSPACE_BASE_PATH}/runs/${run.id}`;
-    if (!needsSpaceSwitch && location.pathname === targetPath) {
-      return;
-    }
-    navigate(targetPath);
-  };
-
-  const handleOpenPage = async (run: RecentRun, pageId: string) => {
-    const space = spaces.find(
-      (candidate) => candidate.id === run.spaceId && candidate.providerId === run.providerId,
-    );
-    if (!space) {
-      toast.error("No space is set up for this page's chat");
-      return;
-    }
-    // Atlas projects the run's own Space to Work locally. Opening its Page
-    // switches to that Space without changing the Space's saved mode.
-    if (space.id !== activeSpaceId) {
-      try {
-        navigate("/", { replace: true });
-        await setActiveSpace(space.id).unwrap();
-      } catch (error) {
-        console.error("Failed to switch space for page:", error);
-        toast.error("Failed to switch space");
-        return;
-      }
-    }
+  const handleOpenPage = (run: RecentRun, pageId: string) => {
     dispatch(updateAtlasPageChat({
       ownerKey: JSON.stringify([backendId ?? "local", run.accountId]),
       id: pageId,
-      patch: { runId: run.id, spaceId: space.id, mode: "details" },
+      patch: { runId: run.id, spaceId: run.spaceId, mode: "details" },
     }));
     navigate(`/atlas/${encodeURIComponent(pageId)}`);
   };
@@ -335,12 +287,14 @@ export function SidebarChatList({
               >
                 <Plus className="size-3" />
               </Button>
-              <div className="-mr-1 ml-1">
-                <SourceFilterButton
-                  sources={sources}
-                  onSourceVisibleChange={setSourceVisible}
-                />
-              </div>
+              {canFilterBySource && (
+                <div className="-mr-1 ml-1">
+                  <SourceFilterButton
+                    sources={sources}
+                    onSourceVisibleChange={setSourceVisible}
+                  />
+                </div>
+              )}
             </div>
           </div>
           <SortableList
@@ -351,11 +305,13 @@ export function SidebarChatList({
           >
             {collectionRows.map((collection: Collection) => {
               const collectionRuns = runsByCollection.get(collection.id) ?? [];
+              const hasDraft = collection.id === draftCollectionId && (draftMatchesQuery || collection.name.toLowerCase().includes(query));
               return (
                 <SortableItem key={collection.id} id={collection.id}>
                   {(sortHandle) => (
                     <SidebarGroupSection
                       groupKey={`collection-${collection.id}`}
+                      revealKey={hasDraft ? location.key : undefined}
                       label={collection.name}
                       labelWeight="medium"
                       icon={(expanded) => (
@@ -365,7 +321,7 @@ export function SidebarChatList({
                           expanded={expanded}
                         />
                       )}
-                      count={collectionRuns.length}
+                      count={collectionRuns.length + Number(hasDraft)}
                       action={{
                         label: "New chat in project",
                         onClick: () => onNewChatInCollection(collection.id),
@@ -381,9 +337,9 @@ export function SidebarChatList({
                       sortHandle={sortHandle}
                     >
                       <div className="flex flex-col space-y-0.5">
-                        {collectionRuns.length > 0 ? (
-                          collectionRuns.map((run) => renderChat(run, true))
-                        ) : (
+                        {hasDraft && <DraftChatItem inProject providerId={activeSpace?.providerId} onSelect={focusDraft} />}
+                        {collectionRuns.map((run) => renderChat(run, true))}
+                        {!hasDraft && !collectionRuns.length && (
                           <div className={`flex items-center ${SIDEBAR_PROJECT_CHILD_ROW_CLASS}`}>
                             <Text as="span" size="xs" tone="muted">
                               No chats
@@ -397,21 +353,25 @@ export function SidebarChatList({
               );
             })}
           </SortableList>
-          {hasNoProjects && <EmptyListNote>No projects yet</EmptyListNote>}
+          {hasNoProjects && (
+            <Text size="xs" tone="subtle" className="px-2 py-3">No projects yet</Text>
+          )}
         </div>
       )}
-      {standaloneRuns.length > 0 && (
+      {(draftInRecents || standaloneRuns.length > 0) && (
         <SidebarGroupSection
           groupKey="recents"
+          revealKey={draftInRecents ? location.key : undefined}
           label="Recents"
           labelWeight="medium"
           labelTint="text-primary-500"
           // What the section actually lists: the tail past RECENTS_LIMIT is not
           // reachable from here, so counting it would promise rows that never
           // arrive.
-          count={Math.min(standaloneRuns.length, RECENTS_LIMIT)}
+          count={Math.min(standaloneRuns.length, RECENTS_LIMIT) + Number(draftInRecents)}
         >
           <div className="flex flex-col space-y-0.5">
+            {draftInRecents && <DraftChatItem providerId={activeSpace?.providerId} onSelect={focusDraft} />}
             {standaloneRuns
               .slice(0, RECENTS_LIMIT)
               .map((run) => renderChat(run))}
@@ -420,33 +380,13 @@ export function SidebarChatList({
       )}
       {hasNoMatches && <EmptyListNote>No matching chats</EmptyListNote>}
 
-      <DropdownMenu
-        isOpen={!!menuCollection}
-        aria-label="Project actions"
-        position={menuPosition}
-        origin="top-left"
-        onClose={() => setMenuCollection(null)}
-      >
-        <DropdownMenuItem
-          onClick={() => {
-            setSettingsCollection(menuCollection);
-            setMenuCollection(null);
-          }}
-        >
-          <Settings className="size-3.5" />
-          <span>Project settings</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          variant="danger"
-          onClick={() => {
-            setDeleteTarget(menuCollection);
-            setMenuCollection(null);
-          }}
-        >
-          <Trash className="size-3.5" />
-          <span>Delete</span>
-        </DropdownMenuItem>
-      </DropdownMenu>
+      {menuCollection && <ActionDropdown key={menuCollection.id} label="Project actions" position={menuPosition}
+        origin="top-left" aboveBrowser onClose={() => setMenuCollection(null)} items={[
+          { label: "Project settings", symbol: "gearshape", icon: <Settings className="size-3.5" />,
+            onSelect: () => setSettingsCollection(menuCollection) },
+          { label: "Delete", symbol: "trash", icon: <Trash className="size-3.5" />,
+            danger: true, onSelect: () => setDeleteTarget(menuCollection) },
+        ]} />}
       {settingsCollection && account && (
         <CollectionSettingsModal
           key={settingsCollection.id}

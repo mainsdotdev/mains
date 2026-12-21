@@ -1,11 +1,12 @@
 import { FIELD_LIMITS } from "./account.constants";
-import type { UpdateAccountRequest } from "./account.dto";
+import type { AccountUpdateFields } from "@mains/contracts/account";
 
 // ─────────────────────────────────────────────────────────────
 // Validation Result
 // ─────────────────────────────────────────────────────────────
 export interface ValidationResult {
-  data: Partial<UpdateAccountRequest>;
+  data: AccountUpdateFields;
+  avatarImage?: unknown;
   errors: Record<string, string>;
 }
 
@@ -35,7 +36,7 @@ export function validateUpdatePayload(payload: unknown): ValidationResult {
   }
 
   const input = payload as Record<string, unknown>;
-  const data: Partial<UpdateAccountRequest> = {};
+  const data: AccountUpdateFields = {};
   const errors: Record<string, string> = {};
 
   for (const field of ALLOWED_FIELDS) {
@@ -52,5 +53,5 @@ export function validateUpdatePayload(payload: unknown): ValidationResult {
     data[field] = sanitized;
   }
 
-  return { data, errors };
+  return { data, errors, avatarImage: input.avatarImage };
 }

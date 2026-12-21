@@ -253,7 +253,7 @@ export function ToolHeader({
       {hasDetails && (
         <>
           <ArrowUp
-            className={`size-4 shrink-0 opacity-100 transition-all duration-200 group-hover:opacity-100 ${ isExpanded ? "rotate-180" : "rotate-90" } ${TOOL_ROW_TEXT}`}
+            className={`size-3.5 shrink-0 translate-y-px opacity-100 transition-all duration-200 group-hover:opacity-100 ${isExpanded ? "rotate-180" : "rotate-90"} ${TOOL_ROW_TEXT}`}
           />
           {afterChevron}
         </>

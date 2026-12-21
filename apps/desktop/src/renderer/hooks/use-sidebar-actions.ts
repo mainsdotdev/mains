@@ -1,19 +1,21 @@
 import { useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useMatch, useNavigate } from "react-router-dom";
 import {
-  useSetActiveSpaceMutation,
   useGetAccountQuery,
   useCreateCollectionMutation,
+  type Workspace,
 } from "@/lib/redux/api";
 import { toast } from "@/components/ui";
+import { useNewWorkspaceChat } from "@/features/workspace/hooks/use-new-workspace-chat";
 import { useWorkspaceIntake } from "./use-workspace-intake";
-import { useActiveSpace } from "@/hooks/use-active-space";
+import { useActiveSpace, useRememberMode } from "@/hooks/use-active-space";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import {
+  clearPendingRunId,
   openNewRunTab,
   setSelectedCollectionId,
 } from "@/lib/redux/slices/workspaceSlice";
-import { getSpaceDefaultRoute, WORKSPACE_BASE_PATH } from "@/lib/route-utils";
+import { WORKSPACE_BASE_PATH } from "@/lib/route-utils";
 
 export type { PendingWorkspaceClone } from "./use-workspace-intake";
 
@@ -34,15 +36,19 @@ function getErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
-export function useSidebarActions() {
+export function useSidebarActions(workspaces: readonly Workspace[], isLoadingWorkspaces: boolean) {
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
-  const { spaces, activeSpace } = useActiveSpace();
+  const { activeSpace } = useActiveSpace();
+  const rememberMode = useRememberMode();
   const { data: account } = useGetAccountQuery();
   const accountId = account?.id || "default";
   const backendId = useAppSelector((state) => state.backends.activeBackendId ?? "local");
+  const routeWorkspaceId = useMatch(`${WORKSPACE_BASE_PATH}/:workspaceId`)?.params.workspaceId;
+  const activeWorkspaceId = useAppSelector((state) => state.workspace.activeWorkspaceId);
+  const lastWorkspaceId = useAppSelector((state) => state.workspace.lastWorkspaceByBackend[backendId]);
+  const newWorkspaceChat = useNewWorkspaceChat();
 
-  const [setActiveSpace] = useSetActiveSpaceMutation();
   const [createCollection] = useCreateCollectionMutation();
 
   const [addProjectDialog, setAddProjectDialog] = useState<{
@@ -53,25 +59,6 @@ export function useSidebarActions() {
   const [isCreateCollectionModalOpen, setIsCreateCollectionModalOpen] =
     useState(false);
   const [isCreatingCollection, setIsCreatingCollection] = useState(false);
-
-  const handleSpaceChange = async (spaceId: string) => {
-    try {
-      const selectedSpace = spaces.find((s) => s.id === spaceId);
-      const defaultRoute = selectedSpace
-        ? getSpaceDefaultRoute(selectedSpace)
-        : "/";
-
-      // Navigate BEFORE the mutation: the provider follows the active space,
-      // so any /code/:workspaceId param must be gone before the new space's
-      // provider can render against it (an interim render with the old param
-      // would stamp that workspace into the new provider's persisted state).
-      navigate(defaultRoute, { replace: true });
-      await setActiveSpace(spaceId || null).unwrap();
-    } catch (error) {
-      console.error("Error changing space:", error);
-      toast.error("Failed to change space");
-    }
-  };
 
   const goToWorkspace = (workspaceId: string) => {
     navigate(`${WORKSPACE_BASE_PATH}/${workspaceId}`);
@@ -88,8 +75,20 @@ export function useSidebarActions() {
     if (dialog === dialogGeneration.current) { setAddProjectDialog(null); goToWorkspace(result.workspace.id); }
   };
 
-  /** Top-level New is standalone; a Collection row's + supplies its id. */
+  /** Code keeps its checkout. Work and Chat start standalone unless a collection was selected. */
   const handleNewChat = (collectionId?: string) => {
+    if (activeSpace?.mode === "developer") {
+      const currentId = routeWorkspaceId ?? activeWorkspaceId;
+      const target = currentId
+        ? workspaces.find((workspace) => workspace.id === currentId)
+        : workspaces.find((workspace) => workspace.id === lastWorkspaceId && !workspace.isReplica && !workspace.isArchived)
+          ?? workspaces.find((workspace) => !workspace.isReplica && !workspace.isArchived);
+      if (target) newWorkspaceChat(target);
+      else if (!isLoadingWorkspaces) handleOpenAddProjectModal();
+      return;
+    }
+    if (activeSpace) rememberMode(activeSpace.mode);
+    dispatch(clearPendingRunId());
     dispatch(setSelectedCollectionId(collectionId ?? null));
     navigate(WORKSPACE_BASE_PATH);
     dispatch(openNewRunTab());
@@ -158,7 +157,6 @@ export function useSidebarActions() {
   };
 
   return {
-    handleSpaceChange,
     handleOpenAddProjectModal,
     handleAddProjectViewChange,
     handleCloseAddProjectModal,

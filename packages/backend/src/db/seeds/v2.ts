@@ -22,12 +22,12 @@
 
 import { and, eq, sql } from "drizzle-orm";
 import { providers } from "../schema";
-import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import { LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import type { DatabaseInstance } from "../types";
 
 /** The exact `default_model` values v1 seeded, per provider. */
 const V1_SEEDED_DEFAULT_MODELS: Record<string, string> = {
-  [PROVIDER_IDS.copilot]: "claude-sonnet-4-6",
+  [LEGACY_COPILOT_PROVIDER_ID]: "claude-sonnet-4-6",
   [PROVIDER_IDS.claude]: "claude-opus-4-8",
   [PROVIDER_IDS.codex]: "gpt-5.4",
   [PROVIDER_IDS.cursor]: "composer-2.5[fast=true]",

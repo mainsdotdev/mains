@@ -10,6 +10,7 @@ import {
   type RunQueueState, type QueuedRunMessage,
 } from "@/lib/redux/slices/runQueueSlice";
 import type { UnknownAction } from "@reduxjs/toolkit";
+import { rememberSentModel } from "@/lib/redux/slices/workspaceSlice";
 import { buildRunContextPayload, type Attachments } from "./run-context-payload";
 import { waitForConversationSettings } from "./conversation-settings-writer";
 
@@ -37,6 +38,10 @@ export function createRunQueueController(deps: QueueControllerDeps) {
     return result.data as T;
   }
   function remove(ownerKey: string, message: QueuedRunMessage, accepted = false) {
+    const queue = queueFor(ownerKey);
+    if (accepted && queue && message.source && message.conversationSettings) {
+      dispatch(rememberSentModel({ backendId: queue.backendId, ...message.source, settings: message.conversationSettings }));
+    }
     dispatch(removeRunMessage({ ownerKey, id: message.id, accepted }));
     if (!queueFor(ownerKey)?.messages.some((entry) => entry.id === message.id)) deps.clearUploads(message.uploadOwnerKey);
   }

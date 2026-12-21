@@ -26,6 +26,12 @@ export default defineConfig(({ mode }) => ({
   build: {
     outDir: path.resolve(import.meta.dirname, '.vite/renderer'),
     emptyOutDir: true,
+    rollupOptions: {
+      input: {
+        index: path.resolve(import.meta.dirname, 'src/renderer/index.html'),
+        intro: path.resolve(import.meta.dirname, 'src/renderer/onboarding-intro.html'),
+      },
+    },
   },
   resolve: {
     alias: {

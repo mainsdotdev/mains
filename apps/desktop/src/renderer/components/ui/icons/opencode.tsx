@@ -8,7 +8,8 @@ const svgProps: SVGProps<SVGSVGElement> = {
   width: "1em",
   height: "1em",
   fill: "none",
-  viewBox: "0 0 300 300",
+  // Match Cursor's optical inset without stretching the rectangular mark.
+  viewBox: "-10 -10 320 320",
 }
 
 export default function OpenCode({ className, ...props }: SVGProps<SVGSVGElement>) {

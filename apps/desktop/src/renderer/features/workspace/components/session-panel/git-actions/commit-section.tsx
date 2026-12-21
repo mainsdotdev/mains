@@ -26,6 +26,7 @@ export function CommitSection({
     workspaceId,
     hasChanges,
     canPush,
+    gitHubCliBlock,
     hasRemote,
     pending,
     begin,
@@ -80,6 +81,7 @@ export function CommitSection({
 
   const handleCommit = useCallback(
     async (push: boolean) => {
+      if (push && gitHubCliBlock) return;
       const lease = begin(push ? "commitPush" : "commit", JSON.stringify([message.trim(), includeUnstaged, providerId, push]));
       if (!lease) return;
       let accepted = false;
@@ -123,6 +125,7 @@ export function CommitSection({
       workspaceId,
       begin,
       commitGitFlow,
+      gitHubCliBlock,
       message,
       includeUnstaged,
       providerId,
@@ -131,6 +134,7 @@ export function CommitSection({
   );
 
   const handlePush = useCallback(async () => {
+    if (gitHubCliBlock) return;
     const lease = begin("push", "");
     if (!lease) return;
     let accepted = false;
@@ -150,7 +154,7 @@ export function CommitSection({
       if (!lease.current()) toast.dismiss(toastId);
       lease.finish(accepted);
     }
-  }, [workspaceId, begin, pushGitFlow, refreshStatus]);
+  }, [workspaceId, begin, gitHubCliBlock, pushGitFlow, refreshStatus]);
 
   return (
     <>
@@ -211,6 +215,7 @@ export function CommitSection({
             <PanelItem
               icon={<ArrowUp className="size-4" />}
               label="Commit and push"
+              disabledReason={gitHubCliBlock}
               onClick={() => handleCommit(true)}
               disabled={!hasChanges || busy}
               loading={pending === "commitPush"}
@@ -218,6 +223,7 @@ export function CommitSection({
             <PanelItem
               icon={<ArrowUp className="size-4" />}
               label="Push"
+              disabledReason={gitHubCliBlock}
               onClick={handlePush}
               disabled={!canPush || busy}
               loading={pending === "push"}

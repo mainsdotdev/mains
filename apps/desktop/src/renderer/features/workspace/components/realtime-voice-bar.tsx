@@ -1,7 +1,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import { AnimatePresence, LazyMotion, domAnimation, m, useIsPresent } from "motion/react";
-import { Button, DropdownMenu, DropdownMenuItem, Text } from "@/components/ui";
+import { ActionDropdown, Button, type DropdownAction } from "@/components/ui";
 import { Close, MicrophoneToggle, OpenWith } from "@/components/ui/icons";
 import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion";
 import { cn } from "@/lib/cn";
@@ -108,6 +108,19 @@ function VoiceDockMenu({ options, voice, isPresent, children }: {
   const muteLabel = state.muted ? "Unmute microphone" : "Mute microphone";
   const endLabel = state.phase === "stop_failed" ? "Retry ending voice chat" : state.phase === "error" ? "Dismiss voice error" : "End voice chat";
 
+  const items: DropdownAction[] = [
+    { label: options.chatTitle, disabled: true },
+    { label: "Return to voice chat", symbol: "arrow.up.right.square", icon: <OpenWith className="size-4" aria-hidden />,
+      disabled: options.openChatDisabled || !isPresent, onSelect: options.onOpenChat },
+  ];
+  if (state.phase !== "error" && state.phase !== "stop_failed") items.push({
+    label: muteLabel, symbol: state.muted ? "mic" : "mic.slash",
+    icon: <MicrophoneToggle muted={state.muted} className="size-4" aria-hidden />,
+    multiple: true, selected: state.muted, disabled: state.phase !== "connected" || !isPresent, onSelect: toggleMute,
+  });
+  items.push({ label: endLabel, symbol: "xmark", icon: <Close className="size-4" aria-hidden />,
+    disabled: state.phase === "ending" || !isPresent, danger: true, onSelect: () => void stop() });
+
   return <>
     <Button id={triggerId} type="button" variant="bare"
       aria-label="Open voice chat controls" aria-haspopup="menu" aria-expanded={isOpen}
@@ -120,27 +133,7 @@ function VoiceDockMenu({ options, voice, isPresent, children }: {
       }}>
       {children}
     </Button>
-    <DropdownMenu isOpen={isOpen} aria-label="Voice chat options" position={menu?.position ?? { x: 0, y: 0 }}
-      onClose={() => setMenu(null)} minWidth={224} className="w-56 max-w-[calc(100vw-1rem)]">
-      <Text as="div" size="xs" tone="muted" className="truncate px-2 py-1.5" title={options.chatTitle}>{options.chatTitle}</Text>
-      <DropdownMenuItem disabled={options.openChatDisabled || !isPresent} onClick={() => {
-        setMenu(null);
-        options.onOpenChat();
-      }}>
-        <OpenWith className="size-4" aria-hidden="true" />Return to voice chat
-      </DropdownMenuItem>
-      {state.phase !== "error" && state.phase !== "stop_failed" && <Button type="button" variant="bare"
-        role="menuitemcheckbox" tabIndex={-1} aria-label={muteLabel} aria-checked={state.muted}
-        disabled={state.phase !== "connected" || !isPresent} onClick={toggleMute}
-        className="flex w-full items-center gap-3 rounded-[10px] px-2 py-1.5 text-s text-primary-700 hover:bg-primary-200/40 dark:text-primary-300 dark:hover:bg-primary/5">
-        <MicrophoneToggle muted={state.muted} className="size-4" aria-hidden="true" />{muteLabel}
-      </Button>}
-      <DropdownMenuItem variant="danger" disabled={state.phase === "ending" || !isPresent} onClick={() => {
-        setMenu(null);
-        void stop();
-      }}>
-        <Close className="size-4" aria-hidden="true" />{endLabel}
-      </DropdownMenuItem>
-    </DropdownMenu>
+    {isOpen && <ActionDropdown label="Voice chat options" position={menu.position} items={items}
+      onClose={() => setMenu(null)} aboveBrowser minWidth={224} className="w-56 max-w-[calc(100vw-1rem)]" />}
   </>;
 }

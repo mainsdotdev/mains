@@ -9,6 +9,8 @@
 //     text accordions (plan/media stay directly reachable).
 //   • matchTurnsToGroups(groups, turns, …) → which group index each session
 //     time bar attaches to.
+//   • matchPromptTurns(groups, turns, …) → provider and change notice for
+//     each user prompt.
 //   • lastPromptSuggestionIndex(groups) → the latest follow-up that no user
 //     message has consumed.
 //
@@ -20,6 +22,8 @@
 // (and its browser-global-touching deps) into this React-free module.
 import { isPlanToolCallGroup, type EventGroup } from "./group-events";
 import { HTML_APP_ARTIFACT_SOURCE } from "@mains/contracts/html-apps";
+import { isProviderId, type ProviderId } from "@mains/contracts/provider-ids";
+import { isClaudeForkReply } from "@mains/contracts/runs";
 import { documentDeliverableKey } from "./deliverable-identity";
 import type { RunTurn } from "@/lib/redux/api";
 import { voiceWorkTurnIdentity } from "./voice-transcript-view";
@@ -29,6 +33,21 @@ export interface SessionInfo {
   responseContent: string;
   receivedAt?: Date;
   turn?: RunTurn;
+  /** Verified native boundary for a completed Codex reply (including inherited history). */
+  forkTurnId?: string;
+  forkMessageArtifactId?: number;
+}
+
+function claudeReplyId(group: EventGroup, turnId?: number): number | undefined {
+  if (group.type !== "response") return;
+  for (let i = group.events.length - 1; i >= 0; i--) {
+    const { id, metadata, content } = group.events[i];
+    if (metadata?.kind !== "report" || !content.trim() || !isClaudeForkReply(metadata)) continue;
+    if (turnId === undefined ? !metadata.forkHistory : metadata.turnId !== turnId) continue;
+    const artifact = Number(/^artifact-(\d+)$/.exec(id)?.[1]);
+    if (Number.isSafeInteger(artifact) && artifact > 0) return artifact;
+  }
+  return undefined;
 }
 
 export type TranscriptLayout = "turns" | "conversation";
@@ -73,16 +92,64 @@ export function matchTurnsToGroups(
 ): Map<number, SessionInfo> {
   const result = new Map<number, SessionInfo>();
 
+  // Inherited messages precede this chat's own turns. Keep them readable
+  // without attributing their text, duration or usage to the first new turn.
+  if (groups[0]?.events[0]?.metadata?.forkHistory === true) {
+    let offset = 0;
+    let start = 0;
+    while (groups[offset]?.events[0]?.metadata?.forkHistory === true) {
+      const group = groups[offset];
+      if (isTurnStartingPromptGroup(group)) start = offset;
+      const next = groups[offset + 1];
+      if (group.type === "response" && (!next || isTurnStartingPromptGroup(next) || !next.events[0]?.metadata?.forkHistory)) {
+        const id = group.events[0]?.metadata?.forkTurnId;
+        result.set(offset, { elapsed: 0, receivedAt: group.endTime,
+          responseContent: collectResponseContent(groups, start, offset),
+          forkMessageArtifactId: claudeReplyId(group),
+          forkTurnId: typeof id === "string" && id.trim() ? id : undefined });
+      }
+      offset++;
+    }
+    const history = layout === "conversation" ? result : sessionBarsInRenderOrder(groups.slice(0, offset), result);
+    if (offset < groups.length) {
+      for (const [index, info] of matchTurnsToGroups(groups.slice(offset), turns, runStartedAt, isRunCompleted, layout)) {
+        history.set(offset + index, info);
+      }
+    }
+    return history;
+  }
+
   if (turns.length === 0) {
     // Fallback: no turns from backend yet — compute from events like before
     const sessions = computeSessionTimesFromEvents(groups, runStartedAt, isRunCompleted);
     return layout === "conversation" ? sessions : sessionBarsInRenderOrder(groups, sessions);
   }
 
+  // Provider turn ownership survives rounding of SQLite timestamps, failed
+  // attempts before a reply, and partial pages that start mid-turn.
+  const prompts = new Map<number, number>();
+  const replies = new Map<number, number>();
+  groups.forEach((group, index) => {
+    const owner = group.events[0]?.metadata?.turnId;
+    if (typeof owner === "number" && isTurnStartingPromptGroup(group)) prompts.set(owner, index);
+    if (group.type !== "response") return;
+    for (const { metadata } of group.events) {
+      if (typeof metadata?.turnId === "number" && (metadata.source === "agent_message" || isClaudeForkReply(metadata)) &&
+          metadata.messagePhase !== "commentary" && !metadata.streaming && !metadata.voice && !metadata.voiceWorkId) {
+        replies.set(metadata.turnId, index);
+      }
+    }
+  });
+
   // For each turn, find the group range and place the session bar
   let lastGroupIdx = 0;
   for (const turn of turns) {
-    if (turn.status !== "completed" || !turn.elapsedMs || turn.elapsedMs <= 0) continue;
+    if (turn.status !== "completed") continue;
+    const nativeId = turn.metadata?.providerTurnId;
+    const forkTurnId = typeof nativeId === "string" && nativeId.trim() ? nativeId : undefined;
+    const reply = replies.get(turn.id);
+    const forkMessageArtifactId = reply === undefined ? undefined : claudeReplyId(groups[reply], turn.id);
+    if (!forkTurnId && !forkMessageArtifactId && (!turn.elapsedMs || turn.elapsedMs <= 0)) continue;
 
     const workIndices = groups.flatMap((group, index) =>
       group.events.some((event) => event.metadata?.voiceWorkTurnId === turn.id) ? [index] : [],
@@ -92,7 +159,7 @@ export function matchTurnsToGroups(
       if (last !== undefined) {
         const workGroups = workIndices.map((index) => groups[index]);
         result.set(last, {
-          elapsed: turn.elapsedMs,
+          elapsed: turn.elapsedMs ?? 0,
           responseContent: turn.responseContent || collectResponseContent(workGroups, 0, workGroups.length - 1),
           receivedAt: lastResponseReceivedAt(workGroups, 0, workGroups.length - 1),
           turn,
@@ -101,6 +168,8 @@ export function matchTurnsToGroups(
       }
       continue;
     }
+
+    if (reply !== undefined) lastGroupIdx = Math.max(lastGroupIdx, prompts.get(turn.id) ?? lastGroupIdx);
 
     // Find the best group index for this turn's end time
     const turnEndMs = turn.endedAt
@@ -112,6 +181,10 @@ export function matchTurnsToGroups(
       // Timestamps from DB are in epoch seconds, but Date constructor handles both
       const endMs = turnEndMs < 1e12 ? turnEndMs * 1000 : turnEndMs;
       for (let i = lastGroupIdx; i < groups.length; i++) {
+        // Adjacent turns can share the same SQLite timestamp. Never take
+        // the next turn's answer as the target of this footer.
+        const owner = groups[i].events[0]?.metadata?.turnId;
+        if (typeof owner === "number" && owner !== turn.id && isTurnStartingPromptGroup(groups[i])) break;
         const groupEndMs = new Date(groups[i].endTime).getTime();
         if (groupEndMs <= endMs) {
           bestIdx = i;
@@ -134,6 +207,9 @@ export function matchTurnsToGroups(
       }
     }
 
+    // The response may have millisecond precision while endedAt only has seconds.
+    if (reply !== undefined) bestIdx = Math.max(bestIdx, reply);
+
     // Skip if this group is a user-prompt itself
     const groupAtBest = groups[bestIdx];
     if (groupAtBest && isUserPromptGroup(groupAtBest)) {
@@ -147,13 +223,22 @@ export function matchTurnsToGroups(
     // time. Nothing to attach it to, so it gets no bar and claims no groups.
     if (bestIdx < lastGroupIdx) continue;
 
+    // Codex compacts only mid-turn, so its footer always follows a reply. A
+    // turn that ends in a compaction (Claude's /compact) shows none either.
+    if (groups[bestIdx]?.type === "context_compaction") {
+      lastGroupIdx = bestIdx + 1;
+      continue;
+    }
+
     // Voice conversation can continue between work turns. Copying a text
     // response must not collect that speech or another turn's hidden work.
     const normalGroups = groups.slice(lastGroupIdx, bestIdx + 1).filter((group) =>
       group.events.every((event) => event.metadata?.voice !== true && !event.metadata?.voiceWorkId),
     );
     result.set(bestIdx, {
-      elapsed: turn.elapsedMs,
+      elapsed: turn.elapsedMs ?? 0,
+      forkTurnId: reply !== undefined && reply >= lastGroupIdx ? forkTurnId : undefined,
+      forkMessageArtifactId: reply !== undefined && reply >= lastGroupIdx ? forkMessageArtifactId : undefined,
       responseContent:
         turn.responseContent || collectResponseContent(normalGroups, 0, normalGroups.length - 1),
       receivedAt: lastResponseReceivedAt(normalGroups, 0, normalGroups.length - 1),
@@ -222,7 +307,7 @@ function computeSessionTimesFromEvents(
         prevGroup.type === "info" &&
         (prevGroup.events[0]?.metadata?.kind === "user-prompt" ||
           prevGroup.events[0]?.type === "status");
-      if (!prevIsPromptOrStatus) {
+      if (!prevIsPromptOrStatus && prevGroup.type !== "context_compaction") {
         const elapsed =
           new Date(prevGroup.endTime).getTime() - turnStartMs;
         if (elapsed > 0) {
@@ -248,7 +333,7 @@ function computeSessionTimesFromEvents(
       lastGroup.type === "info" &&
       (lastGroup.events[0]?.metadata?.kind === "user-prompt" ||
         lastGroup.events[0]?.type === "status");
-    if (!lastIsPromptOrStatus) {
+    if (!lastIsPromptOrStatus && lastGroup.type !== "context_compaction") {
       const elapsed = new Date(lastGroup.endTime).getTime() - turnStartMs;
       if (elapsed > 0) {
         result.set(lastIdx, {
@@ -292,39 +377,55 @@ export function lastPromptSuggestionIndex(groups: EventGroup[]): number {
 export interface ModelChangeMarker {
   fromModel: string;
   toModel: string;
+  handoff?: { fromProviderId: ProviderId; toProviderId: ProviderId };
 }
 
 /**
- * Attach adjacent turn-model changes to the user prompt that started the new
- * turn. Unknown historical models stay silent — guessing would create a false
- * change marker in older transcripts whose turn rows predate model capture.
+ * A handoff freezes the original provider on every previous turn. Only the
+ * latest session uses the run's current provider. Model names alone cannot
+ * identify a handoff because different providers can serve the same model.
  */
-export function matchModelChangesToPromptGroups(
+export function matchPromptTurns(
   groups: EventGroup[],
   turns: RunTurn[],
-): Map<number, ModelChangeMarker> {
-  const result = new Map<number, ModelChangeMarker>();
-  const promptGroupIndices = groups.reduce<number[]>((indices, group, index) => {
-    if (isTurnStartingPromptGroup(group)) indices.push(index);
-    return indices;
-  }, []);
+  currentProviderId?: string,
+) {
+  const promptProviders = new Map<number, ProviderId>();
+  const modelChanges = new Map<number, ModelChangeMarker>();
   const orderedTurns = [...turns].sort((a, b) => a.turnIndex - b.turnIndex);
-  const comparableCount = Math.min(promptGroupIndices.length, orderedTurns.length);
-
-  for (let i = 1; i < comparableCount; i++) {
-    const fromModel = orderedTurns[i - 1]?.model?.trim();
-    const toModel = orderedTurns[i]?.model?.trim();
-    if (
-      !fromModel ||
-      !toModel ||
-      fromModel.toLowerCase() === toModel.toLowerCase()
-    ) {
-      continue;
+  const indexById = new Map(orderedTurns.map((turn, index) => [turn.id, index]));
+  let turnIndex = -1;
+  groups.forEach((group, groupIndex) => {
+    const metadata = group.events[0]?.metadata;
+    if (!isUserPromptGroup(group) || metadata?.forkHistory) return;
+    const startsTurn = isTurnStartingPromptGroup(group);
+    // A page may start mid-turn. Only legacy prompts need positional matching.
+    if (typeof metadata?.turnId === "number") {
+      const index = indexById.get(metadata.turnId);
+      if (index === undefined) return;
+      turnIndex = index;
+    } else if (startsTurn || turnIndex < 0) {
+      turnIndex++;
     }
-    result.set(promptGroupIndices[i]!, { fromModel, toModel });
-  }
+    const to = orderedTurns[turnIndex];
+    if (!to) return;
+    const toProviderId = to.metadata?.handoffProviderId ?? currentProviderId;
+    if (isProviderId(toProviderId)) promptProviders.set(groupIndex, toProviderId);
 
-  return result;
+    // A steer shares its turn's bubble color without starting another handoff.
+    const from = orderedTurns[turnIndex - 1];
+    if (!startsTurn || !from || from.turnIndex + 1 !== to.turnIndex) return;
+    const fromModel = from.model?.trim() ?? "";
+    const toModel = to.model?.trim() ?? "";
+    const fromProviderId = from.metadata?.handoffProviderId;
+    if (isProviderId(fromProviderId) && isProviderId(toProviderId) && fromProviderId !== toProviderId) {
+      modelChanges.set(groupIndex, { fromModel, toModel, handoff: { fromProviderId, toProviderId } });
+    } else if (fromModel && toModel && fromModel.toLowerCase() !== toModel.toLowerCase()) {
+      modelChanges.set(groupIndex, { fromModel, toModel });
+    }
+  });
+
+  return { promptProviders, modelChanges };
 }
 
 /** Total tool_call events in grouped UI ranges (collapsed accordion preview). */

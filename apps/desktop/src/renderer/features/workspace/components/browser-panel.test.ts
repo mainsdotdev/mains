@@ -72,7 +72,7 @@ function ConversationBrowser({ title, enabled }: { title: string | null; enabled
   const header = useMemo(() => enabled
     ? title ? createElement(ChatHeader, { runId: title, variant: "codex" }) : null
     : createElement("div", null, "Code workspace tabs"), [title, enabled]);
-  useSetMainHeader(header, enabled && !mocks.expanded);
+  useSetMainHeader(header);
   const browserTabsInHeader = enabled && mocks.expanded;
   const mainProps: Omit<ComponentProps<typeof MainContent>, "children"> = {
     marginLeft: "22rem",
@@ -83,7 +83,7 @@ function ConversationBrowser({ title, enabled }: { title: string | null; enabled
   };
   return createElement(Fragment, null,
     createElement(MainContent, mainProps as ComponentProps<typeof MainContent>,
-      createElement("div", { "data-workspace-route": "" }, "Chat transcript")),
+      createElement("div", null, "Chat transcript")),
     createElement(BrowserPanel, { tabsInMainHeader: browserTabsInHeader }),
   );
 }
@@ -236,6 +236,107 @@ describe("BrowserPanel browser menu", () => {
     }
   });
 
+  it("attaches a chat link when a closed browser becomes a visible split pane", async () => {
+    const api = createBrowserApi();
+    const page = { ...blankTab, tabId: "link", title: "Article", url: "https://example.com/article" };
+    api.getState.mockResolvedValue({ success: true, data: { activeTabId: page.tabId, tabs: [page] } });
+    Object.defineProperty(window, "api", { configurable: true, value: { browser: api } });
+    const preview = (open: boolean) => createElement(BrowserPanel, {
+      embedded: true, previewAnimatedIn: open, splitTabId: open ? page.tabId : null,
+    });
+    const { container, rerender } = render(preview(false));
+    expect(api.attach).not.toHaveBeenCalled();
+
+    rerender(preview(true));
+    await screen.findByDisplayValue(page.url);
+    await waitFor(() => expect(api.attach).toHaveBeenCalledOnce());
+
+    // Minimize until the exit transition has unmounted the viewport, then restore it.
+    rerender(preview(false));
+    await waitFor(() => expect(container.querySelector("[data-browser-panel]")).toBeNull());
+    rerender(preview(true));
+    await waitFor(() => expect(api.attach).toHaveBeenCalledTimes(2));
+  });
+
+  it("reattaches the native viewport when switching directly between browser panes in two chats", async () => {
+    const api = createBrowserApi();
+    Object.defineProperty(window, "api", { configurable: true, value: { browser: api } });
+    const preview = () => createElement(BrowserPanel, { embedded: true, previewAnimatedIn: true });
+    mocks.ownerKey = "first-chat";
+    const { rerender } = render(preview());
+    await waitFor(() => expect(api.attach).toHaveBeenCalledOnce());
+    mocks.ownerKey = "second-chat";
+    rerender(preview());
+    await waitFor(() => expect(api.attach).toHaveBeenCalledTimes(2));
+    expect(mocks.closePanel).not.toHaveBeenCalled();
+  });
+
+  it.each(["settle", "switch", "close"])("never attaches at the small split entrance bounds (%s)", async (outcome) => {
+    const api = createBrowserApi();
+    Object.defineProperty(window, "api", { configurable: true, value: { browser: api } });
+    let rect = new DOMRect(688, 97, 683, 645);
+    const measure = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => rect);
+    let finish!: () => void;
+    const animation = { playState: "running", finished: new Promise<void>(resolve => { finish = resolve; }) };
+    const preview = (splitTabId: string | null) => createElement("div", {
+      "data-split-pane": splitTabId,
+      ref: (node: HTMLDivElement | null) => {
+        if (node) node.getAnimations = () => splitTabId === "link" && animation.playState === "running"
+          ? [animation as unknown as Animation] : [];
+      },
+    }, createElement(BrowserPanel, { embedded: true, previewAnimatedIn: !!splitTabId, splitTabId }));
+    try {
+      const { rerender } = render(preview(outcome === "switch" ? blankTab.tabId : null));
+      if (outcome === "switch") {
+        await waitFor(() => expect(api.attach).toHaveBeenCalledOnce());
+        api.attach.mockClear();
+        api.activateTab.mockClear();
+      }
+      rect = new DOMRect(1193, 17, 178, 168);
+      rerender(preview("link"));
+      await screen.findByRole("toolbar", { name: "Browser navigation" });
+      if (outcome === "switch") expect(api.detach).toHaveBeenCalledBefore(api.activateTab);
+      expect(api.attach).not.toHaveBeenCalled();
+      if (outcome === "close") rerender(preview(null));
+      rect = new DOMRect(458, 97, 453, 645);
+      animation.playState = "finished";
+      await act(async () => {
+        finish();
+        await new Promise(resolve => requestAnimationFrame(resolve));
+      });
+      if (outcome === "close") expect(api.attach).not.toHaveBeenCalled();
+      else {
+        await waitFor(() => expect(api.attach).toHaveBeenCalledOnce());
+        expect(api.attach.mock.calls[0][0]).toEqual({ x: 458, y: 97, width: 453, height: 645 });
+      }
+    } finally {
+      measure.mockRestore();
+    }
+  });
+
+  it("resyncs the native viewport after split entrance and equal-width movement", async () => {
+    const api = createBrowserApi();
+    Object.defineProperty(window, "api", { configurable: true, value: { browser: api } });
+    let rect = new DOMRect(980, 12, 156, 182);
+    const measure = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => rect);
+    try {
+      const { container } = render(createElement("div", { "data-split-pane": "preview" },
+        createElement(BrowserPanel, { embedded: true, previewAnimatedIn: true })));
+      const host = container.firstElementChild!;
+      await waitFor(() => expect(api.attach).toHaveBeenCalled());
+      // The bounds listeners are installed after the native attach resolves.
+      await act(async () => { await api.attach.mock.results[0].value; });
+      rect = new DOMRect(540, 97, 600, 700);
+      fireEvent.animationEnd(host);
+      expect(api.setBounds).toHaveBeenLastCalledWith({ x: 540, y: 97, width: 600, height: 700 });
+      rect = new DOMRect(5, 97, 600, 700);
+      fireEvent.transitionEnd(host);
+      expect(api.setBounds).toHaveBeenLastCalledWith({ x: 5, y: 97, width: 600, height: 700 });
+    } finally {
+      measure.mockRestore();
+    }
+  });
+
   it("focuses the address when a blank tab becomes active through a native state update", async () => {
     const api = createBrowserApi();
     Object.defineProperty(window, "api", { configurable: true, value: { browser: api } });
@@ -271,6 +372,52 @@ describe("BrowserPanel browser menu", () => {
     await screen.findByRole("tab", { name: "Mains" });
     await new Promise((resolve) => requestAnimationFrame(resolve));
     expect(document.activeElement).not.toBe(screen.getByRole("combobox", { name: "Search or enter address" }));
+  });
+
+  it("keeps the full address editable while showing the current site and page title", async () => {
+    const api = createBrowserApi();
+    const page = { ...blankTab, url: "https://www.example.com:8443/docs?q=split#tabs", title: "Using tabs" };
+    api.getState.mockResolvedValue({ success: true, data: { activeTabId: page.tabId, tabs: [page] } });
+    Object.defineProperty(window, "api", { configurable: true, value: { browser: api } });
+
+    render(createElement(BrowserPanel, { embedded: true }));
+    const toolbar = within(await screen.findByRole("toolbar", { name: "Browser navigation" }));
+    await toolbar.findByText("example.com:8443");
+    expect(toolbar.getByText("Using tabs")).toBeTruthy();
+    expect(toolbar.getByText("/docs?q=split#tabs")).toBeTruthy();
+    const address = toolbar.getByRole("combobox") as HTMLInputElement;
+    expect(address.value).toBe(page.url);
+
+    const changed = api.onStateChanged.mock.calls[0][0];
+    const next = { ...page, url: "https://mains.dev/", title: "https://mains.dev/" };
+    act(() => changed({ activeTabId: next.tabId, tabs: [next] }));
+    expect(toolbar.getByText("mains.dev")).toBeTruthy();
+    expect(toolbar.queryByText("Using tabs")).toBeNull();
+    expect(toolbar.queryByText(next.url)).toBeNull();
+    expect(address.value).toBe(next.url);
+  });
+
+  it("keeps back, forward and reload in order and swaps reload for stop during loading", async () => {
+    const api = { ...createBrowserApi(), back: vi.fn(), forward: vi.fn(), reload: vi.fn(), stop: vi.fn() };
+    const page = { ...blankTab, url: "https://example.com/", canGoBack: true, canGoForward: true };
+    api.getState.mockResolvedValue({ success: true, data: { activeTabId: page.tabId, tabs: [page] } });
+    Object.defineProperty(window, "api", { configurable: true, value: { browser: api } });
+    render(createElement(BrowserPanel, { embedded: true }));
+    const toolbar = within(await screen.findByRole("toolbar", { name: "Browser navigation" }));
+    await toolbar.findByText("example.com");
+    const buttons = toolbar.getAllByRole("button").filter(button => button.getAttribute("aria-label") !== "Clear address");
+    expect(buttons.map(button => button.getAttribute("aria-label"))).toEqual([
+      "Back", "Forward", "Reload", "Annotate browser", "Open browser menu",
+    ]);
+    buttons.slice(0, 3).forEach(button => fireEvent.click(button));
+    expect(api.back).toHaveBeenCalledOnce();
+    expect(api.forward).toHaveBeenCalledOnce();
+    expect(api.reload).toHaveBeenCalledOnce();
+
+    const changed = api.onStateChanged.mock.calls[0][0];
+    act(() => changed({ activeTabId: page.tabId, tabs: [{ ...page, isLoading: true }] }));
+    fireEvent.click(toolbar.getByRole("button", { name: "Stop" }));
+    expect(api.stop).toHaveBeenCalledOnce();
   });
 
   it("labels installation and confirms only the reviewed HTML preview", async () => {
@@ -537,7 +684,7 @@ describe("BrowserPanel browser menu", () => {
     expect(mocks.setChatVisible).not.toHaveBeenCalled();
   });
 
-  it("keeps one chat tab with its options beside the browser tabs while floating chat stays mounted", async () => {
+  it("keeps the chat heading and its options beside the browser tabs while floating chat stays mounted", async () => {
     mocks.expanded = true;
     const api = createBrowserApi();
     Object.defineProperty(window, "api", {
@@ -554,19 +701,18 @@ describe("BrowserPanel browser menu", () => {
     const chatStage = screen.getByLabelText("Browser chat");
     for (const title of ["First chat", "Second chat"]) {
       view.rerender(content(title));
-      const chatTab = screen.getByRole("tab", { name: title });
+      const chatTitle = screen.getByRole("button", { name: title });
       const actions = screen.getByRole("button", { name: "Chat options" });
       const panel = screen.getByRole("complementary", { name: "Embedded browser" });
-      expect(chatTab.closest("main")).toBeTruthy();
-      expect(chatTab.getAttribute("aria-selected")).toBe("false");
-      expect(chatTab.contains(actions)).toBe(true);
-      expect(screen.getAllByRole("tablist", { name: "Chat tabs" })).toHaveLength(1);
+      expect(chatTitle.closest("main")).toBeTruthy();
+      expect(chatTitle.hasAttribute("aria-current")).toBe(false);
+      expect(actions.parentElement).toBe(chatTitle.parentElement);
       expect(screen.getByRole("tab", { name: "New tab" }).getAttribute("aria-selected")).toBe("true");
-      expect(tabs.closest("main")).toBe(chatTab.closest("main"));
-      expect(panel.contains(chatTab)).toBe(false);
+      expect(tabs.closest("main")).toBe(chatTitle.closest("main"));
+      expect(panel.contains(chatTitle)).toBe(false);
       expect(panel.contains(tabs)).toBe(false);
       expect(panel.style.top).toBe("var(--shell-content-top)");
-      expect(chatTab.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(chatTitle.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(actions.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       // The main header already reserves the layout controls. A second inset
       // would slide Restore left of where Expand sat in the docked strip.
@@ -576,32 +722,32 @@ describe("BrowserPanel browser menu", () => {
     }
     fireEvent.click(screen.getByRole("button", { name: "Chat options" }));
     expect(mocks.toggleExpanded).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("tab", { name: "Second chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Second chat" }));
     expect(mocks.toggleExpanded).toHaveBeenCalledTimes(1);
 
     // Code keeps its existing browser-only toolbar, including floating chat.
     view.rerender(content("Second chat", false));
-    expect(screen.queryByRole("tab", { name: "Second chat" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Second chat" })).toBeNull();
     expect(screen.getByRole("tablist", { name: "Browser tabs" }).closest("[data-browser-panel]")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Chat options" })).toBeNull();
     expect(screen.getByLabelText("Browser chat")).toBe(chatStage);
 
-    // Docked panels leave the single conversation tab in the main header.
+    // Docked panels leave the conversation heading in the main header.
     mocks.expanded = false;
     view.rerender(content("Second chat"));
-    const restoredChatTab = screen.getByRole("tab", { name: "Second chat" });
-    expect(restoredChatTab.closest("main")).toBeTruthy();
-    expect(restoredChatTab.getAttribute("aria-selected")).toBe("true");
+    const restoredChatTitle = screen.getByRole("button", { name: "Second chat" });
+    expect(restoredChatTitle.closest("main")).toBeTruthy();
+    expect(restoredChatTitle.getAttribute("aria-current")).toBe("true");
     expect(screen.getByRole("tablist", { name: "Browser tabs" }).closest("[data-browser-panel]")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Chat options" }).closest("main")).toBeTruthy();
     expect(mocks.setChatVisible).not.toHaveBeenCalled();
   });
 
-  it("joins the first browser tab to the content on the Work/Chat new chat screen, including hover", async () => {
+  it("keeps the browser surface corners as tabs move between the Work/Chat header and the panel", async () => {
     // Exercise the real corner rules with the tabs portaled away from the panel.
     const stylesheet = parse(readFileSync("src/renderer/index.css", "utf8"));
     const styles = document.createElement("style");
-    styles.textContent = "[data-browser-content], [data-main-content-surface], [data-workspace-route] { border-top-left-radius: 16px; }";
+    styles.textContent = "[data-browser-content] { border-top-left-radius: 16px; }";
     stylesheet.walkRules((rule) => {
       if (rule.selector.includes("[data-browser-content]")) styles.textContent += rule.toString();
     });
@@ -630,24 +776,16 @@ describe("BrowserPanel browser menu", () => {
       const firstTab = await screen.findByRole("tab", { name: "New tab" });
       const panel = screen.getByRole("complementary", { name: "Embedded browser" });
       const surface = panel.querySelector("[data-browser-content]")!;
-      const mainSurface = firstTab.closest("main")!.querySelector("[data-main-content-surface]")!;
-      const workspaceSurface = screen.getByText("Chat transcript");
       expect(panel.contains(firstTab)).toBe(false);
-      expect(getComputedStyle(surface).borderTopLeftRadius).toBe("0px");
-      // The underlying surfaces must join immediately, while the panel's
-      // width transition is still travelling toward the header's left edge.
-      expect(getComputedStyle(mainSurface).borderTopLeftRadius).toBe("0px");
-      expect(getComputedStyle(workspaceSurface).borderTopLeftRadius).toBe("0px");
+      expect(getComputedStyle(surface).borderTopLeftRadius).toBe("16px");
       fireEvent.mouseEnter(firstTab);
-      expect(getComputedStyle(surface).borderTopLeftRadius).toBe("0px");
+      expect(getComputedStyle(surface).borderTopLeftRadius).toBe("16px");
 
       const onStateChanged = api.onStateChanged.mock.calls[0][0];
       act(() => onStateChanged({ activeTabId: secondTab.tabId, tabs }));
       expect(getComputedStyle(surface).borderTopLeftRadius).toBe("16px");
-      expect(getComputedStyle(mainSurface).borderTopLeftRadius).toBe("16px");
-      expect(getComputedStyle(workspaceSurface).borderTopLeftRadius).toBe("16px");
       act(() => onStateChanged(state));
-      expect(getComputedStyle(surface).borderTopLeftRadius).toBe("0px");
+      expect(getComputedStyle(surface).borderTopLeftRadius).toBe("16px");
 
       mocks.sidebarCollapsed = true;
       view.rerender(content());
@@ -656,13 +794,12 @@ describe("BrowserPanel browser menu", () => {
       view.rerender(content("Existing chat"));
       expect(getComputedStyle(surface).borderTopLeftRadius).toBe("16px");
 
-      // Code and docked browsers retain their existing edge connection.
       view.rerender(content(null, false));
       expect(panel.contains(screen.getByRole("tab", { name: "New tab" }))).toBe(true);
-      expect(getComputedStyle(surface).borderTopLeftRadius).toBe("0px");
+      expect(getComputedStyle(surface).borderTopLeftRadius).toBe("16px");
       mocks.expanded = false;
       view.rerender(content());
-      expect(getComputedStyle(surface).borderTopLeftRadius).toBe("0px");
+      expect(getComputedStyle(surface).borderTopLeftRadius).toBe("16px");
     } finally {
       styles.remove();
     }

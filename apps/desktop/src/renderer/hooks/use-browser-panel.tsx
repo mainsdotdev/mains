@@ -16,6 +16,7 @@ import { BrowserPanelContext, type BrowserPanelContextValue } from "./browser-pa
 import { usePreviewPanel } from "./use-preview-panel";
 import { syncBrowserPreviewTabs } from "@/lib/redux/slices/previewSlice";
 import { browserPreviewTab } from "@/features/workspace/lib/preview-tabs";
+import { isRunOwnerKey, isWorkspaceDraftOwnerKey, workspaceBrowserExpansionKey } from "../../shared/ui-state-keys";
 import { toast } from "@/components/ui";
 
 export { useBrowserPanel } from "./browser-panel-context";
@@ -24,6 +25,9 @@ export function BrowserPanelProvider({ children }: { children: ReactNode }) {
   const dispatch = useAppDispatch();
   const preview = usePreviewPanel();
   const conversationOwnerKey = useAppSelector((state) => state.workspace.composerContextKey);
+  const backendId = useAppSelector(state => state.backends.activeBackendId);
+  const workspaceId = useAppSelector(state => state.workspace.activeWorkspaceId);
+  const activeTab = useAppSelector(state => state.workspace.activeTab);
   const { ownerKey, reveal, select, hide, toggleExpanded, canExpand, workspaceScoped } = preview;
   const isOpen = preview.isOpen && preview.activeTab?.kind === "browser";
   const isExpanded = isOpen && preview.isExpanded;
@@ -35,18 +39,28 @@ export function BrowserPanelProvider({ children }: { children: ReactNode }) {
   const openingOwners = useRef(new Set<string>());
   useLayoutEffect(() => { visibleOwner.current = ownerKey; }, [ownerKey]);
 
+  const migrated = useRef(new Set<string>());
   useEffect(() => {
-    // Carry legacy per-chat browser tabs into this Code workspace once that
-    // conversation is visited. Work/Chat keep their existing native owner.
-    if (ownerKey === conversationOwnerKey || !workspaceScoped) return;
+    // Older versions had one native browser catalog per Code workspace.
+    // The first ready chat inherits it. The main process moves each tab once.
+    if (!workspaceScoped || !workspaceId || !preview.canOpen) return;
+    const backend = backendId ?? "local";
+    // Workspace navigation can render before its composer has switched.
+    if (!isWorkspaceDraftOwnerKey(ownerKey, backend, workspaceId) && !isRunOwnerKey(ownerKey, backend, activeTab)) return;
+    const legacy = workspaceBrowserExpansionKey(backend, workspaceId);
     const api = window.api?.browser;
-    if (!api?.reassignTabs) return;
-    void api.reassignTabs(conversationOwnerKey, ownerKey).then((response) => {
+    if (!api?.reassignTabs || migrated.current.has(legacy)) return;
+    migrated.current.add(legacy);
+    void api.reassignTabs(legacy, ownerKey).then((response) => {
+      if (!response.success) migrated.current.delete(legacy);
       if (response.success && response.data.ownerKey === ownerKey) dispatch(syncBrowserPreviewTabs({
         ownerKey, tabs: response.data.tabs.map(browserPreviewTab), activeTabId: response.data.activeTabId,
       }));
-    }).catch((error) => console.error("Failed to migrate browser tabs:", error));
-  }, [conversationOwnerKey, ownerKey, workspaceScoped, dispatch]);
+    }).catch((error) => {
+      migrated.current.delete(legacy);
+      console.error("Failed to migrate browser tabs:", error);
+    });
+  }, [backendId, workspaceId, activeTab, ownerKey, workspaceScoped, preview.canOpen, dispatch]);
 
   const showTab = useCallback(async (
     createTab?: (api: Window["api"]["browser"], owner: string) => ReturnType<Window["api"]["browser"]["createTab"]>,
@@ -62,6 +76,7 @@ export function BrowserPanelProvider({ children }: { children: ReactNode }) {
     else if (!context.data.activeTabId) response = await api.createTab(undefined, ownerKey);
     if (!response.success) throw new Error(response.error);
     const state = response.data;
+    if (state.ownerKey && state.ownerKey !== ownerKey) return;
     dispatch(syncBrowserPreviewTabs({ ownerKey, tabs: state.tabs.map(browserPreviewTab), activeTabId: state.activeTabId, activate: true }));
     if (visibleOwner.current !== ownerKey) await api.setContext(visibleOwner.current);
   }, [dispatch, ownerKey, reveal]);
@@ -134,6 +149,7 @@ export function BrowserChatWindowProvider({
     if (!result.success) throw new Error(result.error);
   }, [context.ownerKey]);
   const directories = context.assistant ? undefined : context.additionalDirectories;
+  const providerSpaceIds = context.assistant ? undefined : context.providerSpaceIds;
   const value = useMemo<BrowserPanelContextValue>(() => ({
     isOpen: true,
     isExpanded: true,
@@ -145,6 +161,7 @@ export function BrowserChatWindowProvider({
     ownerKey: context.ownerKey,
     tabOwnerKey: context.ownerKey,
     composerDirectories: directories,
+    providerSpaceIds,
     open: () => {},
     newTab: async () => {},
     openUrl: async () => {},
@@ -156,6 +173,6 @@ export function BrowserChatWindowProvider({
     setChatMode,
     setChatVisible: () => {},
     setChatHost,
-  }), [chatHost, context.ownerKey, context.mode, directories, setChatMode, openHtmlAppPreview]);
+  }), [chatHost, context.ownerKey, context.mode, directories, providerSpaceIds, setChatMode, openHtmlAppPreview]);
   return <BrowserPanelContext.Provider value={value}>{children}</BrowserPanelContext.Provider>;
 }

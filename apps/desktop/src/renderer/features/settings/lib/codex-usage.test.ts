@@ -32,6 +32,31 @@ const fullRateLimits: RateLimitInfo = {
 };
 
 describe("Codex usage presentation", () => {
+  it("does not confuse a malformed ordinary window with an unlimited spending cap", () => {
+    expect(buildCodexUsageRows({ primary: { usedPercent: null as unknown as number } })).toEqual([]);
+    expect(buildCodexUsageRows({ secondary: { usedPercent: NaN } })).toEqual([]);
+  });
+
+  it("shows caps with no usage windows and never duplicates the primary bucket", () => {
+    const cap = { limit: "50", used: "12", remainingPercent: 76, resetsAt: 1910000000 };
+    expect(buildCodexUsageRows({
+      limitId: "codex", individualLimit: { ...cap, unit: "usd" },
+      rateLimitsByLimitId: {
+        codex: { primary: { usedPercent: 25, windowDurationMins: 300 } },
+        base_model_inference: { individualLimit: { ...cap, limit: "unlimited", remainingPercent: 100 }, spendControlReached: true },
+      },
+    })).toEqual([
+      { key: "codex:primary", label: "5 hour usage limit", group: "Advanced usage", usedPercent: 25 },
+      { key: "codex:spending", group: "Advanced usage", label: "Spending limit",
+        amount: "$12.00 of $50.00 used", usedPercent: 24, resetsAt: cap.resetsAt },
+      { key: "base_model_inference:spending", group: "Model Reserve", label: "Spending limit",
+        amount: "12 credits used", usedPercent: null, resetsAt: cap.resetsAt },
+    ]);
+    expect(buildCodexUsageRows({ individualLimit: cap })).toEqual([
+      expect.objectContaining({ amount: "12 of 50 credits used", usedPercent: 24 }),
+    ]);
+  });
+
   it("shows advanced and model-reserve buckets as distinct groups", () => {
     expect(buildCodexUsageRows(fullRateLimits)).toEqual([
       {
@@ -69,6 +94,20 @@ describe("Codex usage presentation", () => {
 });
 
 describe("mergeCodexRateLimitUpdate", () => {
+  it("updates and clears the correct spending cap even without a bucket ID", () => {
+    const individualLimit = { used: "8", limit: "8", remainingPercent: 0, resetsAt: 1810000000 };
+    const limited = mergeCodexRateLimitUpdate(fullRateLimits, { individualLimit, spendControlReached: true });
+    expect(buildCodexUsageRows(limited)[2]).toMatchObject({ amount: "8 of 8 credits used", reached: true });
+    const partial = mergeCodexRateLimitUpdate(limited, { primary: { usedPercent: 70 } });
+    expect(buildCodexUsageRows(partial)[2]).toMatchObject({ amount: "8 of 8 credits used" });
+    const cleared = mergeCodexRateLimitUpdate(partial, { individualLimit: null, spendControlReached: null });
+    expect(buildCodexUsageRows(cleared).some((row) => row.amount)).toBe(false);
+    expect(cleared.rateLimitResetCredits).toEqual({ availableCount: 1 });
+    const switched = mergeCodexRateLimitUpdate({ ...limited, accountId: "old" }, { accountId: "new", limitId: "codex" });
+    expect(switched.rateLimitResetCredits).toBeUndefined();
+    expect(switched.individualLimit).toBeUndefined();
+  });
+
   it("updates the advanced snapshot without dropping reserve metadata", () => {
     const merged = mergeCodexRateLimitUpdate(fullRateLimits, {
       limitId: "codex",

@@ -1,10 +1,12 @@
-import { useId, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import type { Assistant, AssistantMemory } from "@mains/contracts/assistants";
 import { useSaveAssistantMemoryMutation, useRemoveAssistantMemoryMutation } from "@/lib/redux/api/assistantsApi";
-import { Button, Checkbox, Input, Label, Select, Textarea } from "@/components/ui";
-import { AgentMarkdown } from "@/components/agent-markdown";
+import DeleteConfirmationModal from "@/components/layout/sidebar/delete-confirmation-modal";
+import { Button, Checkbox, Input, Label, Select, Text, Textarea } from "@/components/ui";
+import { Edit, Trash } from "@/components/ui/icons";
+import { plainActivityText } from "@/features/workspace/lib/run-activity";
 import { errorText } from "../lib/assistant-ui";
-import { AssistantPanelEmptyState, AssistantPanelSection } from "./assistant-panel-section";
+import { AssistantPanelSection } from "./assistant-panel-section";
 
 export function AssistantMemoryPanel({ assistant, memories }: {
     assistant: Assistant;
@@ -19,6 +21,9 @@ export function AssistantMemoryPanel({ assistant, memories }: {
     const [scope, setScope] = useState("assistant");
     const [pinned, setPinned] = useState(false);
     const [failure, setFailure] = useState("");
+    const [memoryToRemove, setMemoryToRemove] = useState<AssistantMemory | null>(null);
+    const removeTrigger = useRef<HTMLButtonElement>(null);
+    const removalPending = useRef(false);
     const [save, saving] = useSaveAssistantMemoryMutation();
     const [remove, removing] = useRemoveAssistantMemoryMutation();
     const visible = memories.filter(m => m.accountId === assistant.accountId &&
@@ -47,20 +52,30 @@ export function AssistantMemoryPanel({ assistant, memories }: {
             setFailure(errorText(error));
         }
     }
-    async function forget(memory: AssistantMemory) {
+    async function forget() {
+        if (!memoryToRemove || removalPending.current) return;
+        const { id, revision } = memoryToRemove;
+        removalPending.current = true;
         setFailure("");
         try {
-            await remove({ accountId: assistant.accountId, id: memory.id, revision: memory.revision }).unwrap();
+            await remove({ accountId: assistant.accountId, id, revision }).unwrap();
+            setEditing(current => current?.id === id ? null : current);
         }
         catch (error) {
             setFailure(errorText(error));
+        } finally {
+            removalPending.current = false;
+            setMemoryToRemove(null);
         }
     }
-    return <AssistantPanelSection label="Mate memory" action={{ label: "Add memory", onClick: () => open(null) }}>
-    {(creating || editing) && <form onSubmit={submit} className="glass-card space-y-3.5 rounded-2xl p-3.5">
+    const failureNotice = failure && <p role="alert" className="text-sm text-danger">{failure}</p>;
+    const formOpen = creating || editing !== null;
+    return <AssistantPanelSection label="Mate memory" heading="Saved memories"
+      action={{ label: "Add memory", disabled: formOpen, onClick: () => open(null) }}>
+    {formOpen && <form key={id} aria-label={editing ? "Edit memory" : "Add memory"} onSubmit={submit} className="glass-card space-y-3.5 rounded-2xl p-3.5">
       <label className="flex flex-col gap-1.5">
         <Label as="span">Title</Label>
-        <Input required maxLength={200} value={title} onChange={e => setTitle(e.target.value)} />
+        <Input autoFocus required maxLength={200} value={title} onChange={e => setTitle(e.target.value)} />
       </label>
       <label className="flex flex-col gap-1.5">
         <Label as="span">Memory</Label>
@@ -75,14 +90,44 @@ export function AssistantMemoryPanel({ assistant, memories }: {
         <Checkbox checked={pinned} onChange={setPinned} />
         <Label as="span">Keep in context</Label>
       </label>
+      {editing && failureNotice}
       <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={() => { setCreating(false); setEditing(null); }}>Cancel</Button><Button type="submit" variant="primary" isLoading={saving.isLoading}>Save memory</Button></div>
     </form>}
-    {failure && <p role="alert" className="text-sm text-danger">{failure}</p>}
-    {!visible.length && !creating && <AssistantPanelEmptyState>Save something you want {assistant.teamId ? "this team" : assistant.name} to remember.</AssistantPanelEmptyState>}
-    {visible.map(memory => <article key={memory.id} className="glass-card rounded-2xl p-5">
-      <div className="mb-3 flex items-start justify-between gap-4"><div><div className="mb-1 text-xs text-primary-500">{memory.assistantId ? "Private note" : "Team memory"}{memory.pinned ? " · Kept in context" : ""}</div><h3 className="font-medium">{memory.title}</h3></div><div className="flex gap-1"><Button variant="ghost" onClick={() => open(memory)}>Edit</Button><Button variant="ghost" disabled={removing.isLoading} onClick={() => void forget(memory)}>Remove</Button></div></div>
-      <AgentMarkdown>{memory.content}</AgentMarkdown>
-      <p className="mt-4 text-xs text-primary-500">Revision {memory.revision} · {memory.updatedAt.toLocaleDateString()}{memory.sourceRunId ? ` · Source conversation ${memory.sourceRunId.slice(0, 8)}` : " · Added by you"}</p>
-    </article>)}
+    {!editing && failureNotice}
+    {!formOpen && !visible.length && <Text tone="subtle" align="center" className="px-4 py-6 leading-relaxed">
+      Save something you want {assistant.teamId ? "this team" : assistant.name} to remember.
+    </Text>}
+    {!editing && visible.map(memory => {
+      const attribution = memory.sourceRunId ? `Source conversation ${memory.sourceRunId.slice(0, 8)}` : "Added by you";
+      const visibility = memory.assistantId ? "Private note" : "Team memory";
+      const preview = (plainActivityText(memory.content) || memory.content).replace(/\s+/g, " ");
+      return <article key={memory.id} aria-label={memory.title} className="glass-card min-w-0 space-y-1.5 rounded-2xl px-3.5 py-2">
+        <div className="flex items-center gap-2">
+          <Text as="h3" weight="medium" className="min-w-0 flex-1 truncate"
+            title={`${memory.title} · ${visibility}${memory.pinned ? " · Kept in context" : ""}`}>{memory.title}</Text>
+          <div className="flex shrink-0 items-center gap-1">
+            <Button variant="icon" iconSize="sm" aria-label={`Edit ${memory.title}`} tooltip="Edit memory" onClick={() => open(memory)}>
+              <Edit aria-hidden="true" />
+            </Button>
+            <Button variant="icon" iconSize="sm" aria-label={`Remove ${memory.title}`} tooltip="Remove memory" aria-haspopup="dialog"
+              className="enabled:hover:bg-danger/10 enabled:hover:text-danger"
+              disabled={removing.isLoading} onClick={event => {
+                removeTrigger.current = event.currentTarget;
+                setMemoryToRemove(memory);
+              }}>
+              <Trash aria-hidden="true" />
+            </Button>
+          </div>
+        </div>
+        <div className="flex items-baseline gap-3">
+          <Text tone="secondary" className="min-w-0 flex-1 truncate">{preview}</Text>
+          <Text as="span" size="xs" tone="subtle" align="right" title={attribution} className="max-w-[45%] shrink-0 truncate">{attribution}</Text>
+        </div>
+      </article>;
+    })}
+    <DeleteConfirmationModal isOpen={!!memoryToRemove} isDeleting={removing.isLoading} title="Remove memory?"
+      description={memoryToRemove?.assistantId ? "This permanently removes the note from this Mate’s memory." : "This permanently removes the note from the team’s memory."}
+      returnFocusRef={removeTrigger} onConfirm={() => void forget()}
+      onCancel={() => { if (!removalPending.current) setMemoryToRemove(null); }} />
   </AssistantPanelSection>;
 }

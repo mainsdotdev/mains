@@ -4,7 +4,7 @@ import { groupEvents } from "./group-events";
 import { mergeRunEvents } from "./run-event-mappers";
 import {
   buildTurnRenderRows,
-  matchModelChangesToPromptGroups,
+  matchPromptTurns,
   matchTurnsToGroups,
   lastPromptSuggestionIndex,
 } from "./transcript-rows";
@@ -571,6 +571,47 @@ describe("follow-up transcript layout", () => {
 });
 
 describe("matchTurnsToGroups", () => {
+  it("binds the exact Codex reply even when two turns end within the same second", () => {
+    const groups = groupEvents([1, 2].flatMap((id) => [
+      ev({ id: `p${id}`, timestamp: new Date(1000), content: "question", metadata: { kind: "user-prompt", turnId: id } }),
+      ev({ id: `a${id}`, timestamp: new Date(1000), content: `answer ${id}`, metadata: { kind: "report", source: "agent_message", turnId: id } }),
+    ]));
+    const turns = [0, 1].map((index) => ({ ...turn(index, "codex"), endedAt: 1, elapsedMs: 200, metadata: { providerTurnId: `native-${index}` } }));
+    const sessions = matchTurnsToGroups(groups, turns, undefined, true);
+    expect([...sessions].map(([index, info]) => [groups[index].events[0].id, info.forkTurnId, info.responseContent]))
+      .toEqual([["a1", "native-0", "answer 1"], ["a2", "native-1", "answer 2"]]);
+    expect(matchTurnsToGroups(groups, [{ ...turns[0], metadata: null }, turns[1]]).get(1)?.forkTurnId).toBeUndefined();
+    expect(matchTurnsToGroups(groups, [{ ...turns[0], status: "active" }]).size).toBe(0);
+  });
+
+  it("keeps a verified reply after an aborted attempt and a rounded end timestamp", () => {
+    const groups = groupEvents([
+      ev({ id: "aborted", timestamp: new Date(1000), metadata: { kind: "user-prompt", turnId: 1 } }),
+      ev({ id: "retry", timestamp: new Date(1200), metadata: { kind: "user-prompt", turnId: 2 } }),
+      ev({ id: "reply", timestamp: new Date(1875), content: "answer", metadata: { kind: "report", source: "agent_message", turnId: 2 } }),
+    ]);
+    const sessions = matchTurnsToGroups(groups, [
+      { ...turn(0, "codex"), endedAt: 1, elapsedMs: 0, metadata: null },
+      { ...turn(1, "codex"), endedAt: 1, elapsedMs: 675, metadata: { providerTurnId: "retry-turn" } },
+    ]);
+    expect(sessions.get(2)).toMatchObject({ responseContent: "answer", forkTurnId: "retry-turn" });
+  });
+
+  it("keeps inherited history copyable and separate from this chat's first real answer", () => {
+    const groups = groupEvents([
+      ev({ id: "parent-p", content: "previous", metadata: { kind: "user-prompt", forkHistory: true } }),
+      ev({ id: "parent-a", content: "context", metadata: { kind: "report", forkHistory: true, forkTurnId: "original" } }),
+      ev({ id: "p", content: "new", metadata: { kind: "user-prompt", turnId: 1 } }),
+      ev({ id: "a", content: "reply", metadata: { kind: "report", turnId: 1, source: "agent_message" } }),
+    ]);
+    const idle = matchTurnsToGroups(groups.slice(0, 2), [], undefined, true);
+    expect(idle.get(1)).toMatchObject({ responseContent: "context", forkTurnId: "original", elapsed: 0 });
+    const resumed = matchTurnsToGroups(groups, [{ ...turn(0, "codex"), endedAt: 50, elapsedMs: 100,
+      metadata: { providerTurnId: "fresh" } }], undefined, true);
+    expect(resumed.get(1)).toEqual(idle.get(1));
+    expect(resumed.get(3)).toMatchObject({ responseContent: "reply", forkTurnId: "fresh" });
+  });
+
   it.each([true, false])("keeps the footer below the final answer and above its follow-up (backend turn: %s)", (withTurn) => {
     const groups = groupEvents([
       ev({ id: "prompt", timestamp: new Date(1000), metadata: { kind: "user-prompt" } }),
@@ -585,6 +626,29 @@ describe("matchTurnsToGroups", () => {
     expect([...sessions.keys()]).toEqual([final]);
     expect(sessions.get(final)?.responseContent).toContain("CV is ready");
     expect(sessions.get(final)?.responseContent).not.toContain("pdf olarak da hazırla");
+  });
+
+  it.each([true, false])("gives a turn that only compacts no footer, as Codex never shows one (backend turn: %s)", (withTurn) => {
+    const compaction = (id: string, phase: string, at: number, turnId: number) => ev({
+      id, type: "log", timestamp: new Date(at), content: "Context compacted",
+      metadata: { source: "context_compaction", itemId: `compaction-${turnId}`, phase },
+    });
+    const groups = groupEvents([
+      ev({ id: "p1", timestamp: new Date(1000), content: "/compact", metadata: { kind: "user-prompt", turnId: 1 } }),
+      compaction("c1-start", "start", 2000, 1),
+      compaction("c1-done", "complete", 9000, 1),
+      ev({ id: "p2", timestamp: new Date(10000), content: "go on", metadata: { kind: "user-prompt", turnId: 2 } }),
+      compaction("c2-start", "start", 11000, 2),
+      compaction("c2-done", "complete", 12000, 2),
+      ev({ id: "a2", timestamp: new Date(13000), content: "done", metadata: { kind: "report", source: "agent_message", turnId: 2 } }),
+    ]);
+    expect(groups.map((group) => group.type)).toEqual(["info", "context_compaction", "info", "context_compaction", "response"]);
+    const turns = withTurn ? [
+      { ...turn(0, "claude"), endedAt: 9, elapsedMs: 8000 },
+      { ...turn(1, "claude"), endedAt: 13, elapsedMs: 3000 },
+    ] : [];
+    const sessions = matchTurnsToGroups(groups, turns, new Date(1000), true);
+    expect([...sessions.keys()].map((index) => groups[index].events[0].id)).toEqual(["a2"]);
   });
 
   it.each([true, false])("puts the footer after the visible final answer when a later image breaks out (backend turn: %s)", (withTurn) => {
@@ -654,7 +718,7 @@ describe("matchTurnsToGroups", () => {
   });
 });
 
-describe("matchModelChangesToPromptGroups", () => {
+describe("matchPromptTurns", () => {
   const events = [
     ev({ id: "u1", content: "first", metadata: { kind: "user-prompt" } }),
     ev({ id: "r1", content: "one", metadata: { kind: "report" } }),
@@ -669,13 +733,13 @@ describe("matchModelChangesToPromptGroups", () => {
       group.events.some((event) => event.id === "u2"),
     );
 
-    const changes = matchModelChangesToPromptGroups(groups, [
+    const { modelChanges } = matchPromptTurns(groups, [
       turn(0, "gpt-5.6-sol"),
       turn(1, "gpt-5.6-terra"),
       turn(2, "gpt-5.6-terra"),
     ]);
 
-    expect([...changes.entries()]).toEqual([
+    expect([...modelChanges.entries()]).toEqual([
       [
         secondPrompt,
         { fromModel: "gpt-5.6-sol", toModel: "gpt-5.6-terra" },
@@ -683,15 +747,55 @@ describe("matchModelChangesToPromptGroups", () => {
     ]);
   });
 
+  it("keeps consecutive handoffs on their prompts even when two providers serve the same model", () => {
+    const groups = groupEvents(events);
+    const { modelChanges, promptProviders } = matchPromptTurns(groups, [
+      { ...turn(0, "gpt-6.1-terra"), metadata: { handoffProviderId: "codex" } },
+      { ...turn(1, "gpt-6.1-terra"), metadata: { handoffProviderId: "cursor" } },
+      turn(2, "claude-sonnet-5-5"),
+    ], "claude_code");
+
+    expect([...promptProviders.values()]).toEqual(["codex", "cursor", "claude_code"]);
+    expect([...modelChanges].map(([index, change]) => [groups[index].events[0].id, change.handoff])).toEqual([
+      ["u2", { fromProviderId: "codex", toProviderId: "cursor" }],
+      ["u3", { fromProviderId: "cursor", toProviderId: "claude_code" }],
+    ]);
+  });
+
+  it("treats a model switch inside a previous provider session as an ordinary change", () => {
+    const metadata = { handoffProviderId: "cursor" };
+    const { modelChanges, promptProviders } = matchPromptTurns(groupEvents(events), [
+      { ...turn(0, "gpt-6.1-terra"), metadata },
+      { ...turn(1, "claude-sonnet-5-5"), metadata },
+    ], "codex");
+
+    expect([...promptProviders.values()]).toEqual(["cursor", "cursor"]);
+    expect([...modelChanges.values()]).toEqual([{ fromModel: "gpt-6.1-terra", toModel: "claude-sonnet-5-5" }]);
+  });
+
+  it("matches a partially loaded page by turn id before the destination reports its model", () => {
+    const groups = groupEvents([ev({ id: "u2", content: "second", metadata: { kind: "user-prompt", turnId: 2 } })]);
+    const { modelChanges, promptProviders } = matchPromptTurns(groups, [
+      { ...turn(0, "claude-sonnet-5-5"), metadata: { handoffProviderId: "claude_code" } },
+      turn(1, null),
+    ], "codex");
+
+    expect(promptProviders.get(0)).toBe("codex");
+    expect(modelChanges.get(0)).toEqual({
+      fromModel: "claude-sonnet-5-5", toModel: "",
+      handoff: { fromProviderId: "claude_code", toProviderId: "codex" },
+    });
+  });
+
   it("does not guess across missing historical model data", () => {
     const groups = groupEvents(events);
-    const changes = matchModelChangesToPromptGroups(groups, [
+    const { modelChanges } = matchPromptTurns(groups, [
       turn(0, "gpt-5.6-sol"),
       turn(1, null),
       turn(2, "gpt-5.6-terra"),
     ]);
 
-    expect(changes.size).toBe(0);
+    expect(modelChanges.size).toBe(0);
   });
 });
 
@@ -711,7 +815,12 @@ describe("steer transcript boundaries", () => {
     expect(sessions.size).toBe(2);
     expect(sessions.get(at("a2"))?.elapsed).toBe(7000);
     expect(sessions.has(at("a1"))).toBe(false);
-    const markers = matchModelChangesToPromptGroups(groups, [turn(0, "first-model"), turn(1, "second-model")]);
-    expect([...markers.keys()]).toEqual([at("u2")]);
+    const { modelChanges, promptProviders } = matchPromptTurns(groups, [
+      { ...turn(0, "first-model"), metadata: { handoffProviderId: "claude_code" } },
+      turn(1, "second-model"),
+    ], "codex");
+    expect([...modelChanges.keys()]).toEqual([at("u2")]);
+    expect(promptProviders.get(at("steer"))).toBe("claude_code");
+    expect(promptProviders.get(at("u2"))).toBe("codex");
   });
 });

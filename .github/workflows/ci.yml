@@ -16,26 +16,6 @@ defaults:
     working-directory: apps/desktop
 
 jobs:
-  mobile:
-    name: Mobile
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/mobile
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24.20.0
-          cache: npm
-          cache-dependency-path: apps/mobile/package-lock.json
-      - run: npm ci
-      - run: npm test
-      - run: npm run typecheck
-      - run: npm run lint
-      - name: Export the iOS bundle
-        run: npx expo export --platform ios --output-dir "${{ runner.temp }}/mains-mobile-ios"
-
   backend:
     name: Shared backend
     runs-on: ubuntu-latest
@@ -184,7 +164,7 @@ jobs:
       fail-fast: false
       matrix:
         # Minimum supported CLI, feature boundaries, schema snapshot, and current stable.
-        codex-version: ["0.153.0", "0.167.0", "0.171.0", "0.172.0", "0.173.0", "0.174.0", "latest"]
+        codex-version: ["0.153.0", "0.167.0", "0.171.0", "0.172.0", "0.173.0", "0.174.0", "0.175.0", "0.176.0", "0.177.0", "0.177.1", "0.178.0", "0.179.0", "latest"]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5

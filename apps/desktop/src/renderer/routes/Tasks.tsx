@@ -4,13 +4,12 @@ import {
   DropdownMenu,
   DropdownMenuItem,
   getSegmentedTabId,
-  Heading3,
-  Muted,
   SegmentedTabs,
 } from "@/components/ui";
 import { Plus } from "@/components/ui/icons";
 import {
   useGetConnectionStatesQuery,
+  useGetSelectedResourcesQuery,
   type ConnectionState,
   type IssueWithEntity,
   type PullRequestSummary,
@@ -23,7 +22,7 @@ import { IssueDetail } from "@/features/tasks/components/issue-detail";
 import { StatusMappingButton } from "@/features/tasks/components/status-mapping";
 import { TasksLoadError, TasksState } from "@/features/tasks/components/tasks-state";
 import { useTasksScope } from "@/features/tasks/hooks/use-tasks-scope";
-import type { TasksTab } from "@/features/tasks/lib/scope";
+import { allTasksLabel, resourceLabel, type TasksTab } from "@/features/tasks/lib/scope";
 import { ConnectionModalHost } from "@/features/settings/components/connections/connection-modals";
 import { ProviderIcon } from "@/features/workspace/components/provider-icon";
 import { TASKS_DETAIL_WIDTH_MIN } from "@/lib/layout";
@@ -43,6 +42,11 @@ const TABS: { value: TasksTab; label: string }[] = [
 export default function TasksPage() {
   // Tab and sidebar scope live in the URL; the sidebar writes the same params.
   const { tab, scope, setTab } = useTasksScope();
+  const { currentData: resources } = useGetSelectedResourcesQuery(scope.provider ?? "", {
+    skip: !scope.provider || !scope.resourceId,
+  });
+  const resource = resources?.items.find((item) => item?.id === scope.resourceId);
+  const title = resource ? resourceLabel(resource) : scope.provider ? "All" : allTasksLabel(tab);
   const connections = useGetConnectionStatesQuery(undefined, { skip: tab !== "issues" });
   const issueConnections = connections.currentData?.filter(({ category }) => category === "issues");
   const hasIssueConnections = issueConnections?.some(({ isConnected }) => isConnected) ?? false;
@@ -51,7 +55,7 @@ export default function TasksPage() {
   const detail = selection?.kind === (tab === "issues" ? "issue" : "pr") ? selection : null;
   if (detail?.kind === "issue" && !hasIssueConnections) setSelection(null);
   const pageRef = useRef<HTMLDivElement>(null);
-  const headingRef = useRef<HTMLElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
   const rowRef = useRef<HTMLElement | null>(null);
   const [pageWidth, setPageWidth] = useState(0);
@@ -110,14 +114,15 @@ export default function TasksPage() {
       <div className={showCompactDetail ? "hidden" : "flex-1 min-w-0 bg-primary dark:bg-primary-950"}>
         <div className="h-full max-w-240 mx-auto px-2 pt-16 flex flex-col min-h-0">
           <div className="px-6 shrink-0">
-            <header className="mb-6 flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0">
-                {/* Just the page name — the sidebar shows what is selected. */}
-                <Heading3 className="font-sf-expanded" ref={headingRef} tabIndex={-1}>Tasks</Heading3>
-                <Muted className="mt-1">
-                  Issues and pull requests across your connections.
-                </Muted>
-              </div>
+            <header className="mb-6 flex h-8 items-center justify-between gap-3">
+              <h1
+                ref={headingRef}
+                tabIndex={-1}
+                title={title}
+                className="min-w-0 truncate text-xl font-semibold tracking-tight text-primary-900 dark:text-primary-100"
+              >
+                {title}
+              </h1>
               {tab === "issues" && hasIssueConnections && <StatusMappingButton scope={scope} />}
             </header>
 
@@ -211,7 +216,6 @@ function IssueConnectionPrompt({ connections, onConnect }: {
   return (
     <TasksState
       title="No issue tracker connected"
-      description="Connect an issue tracker to sync and view its open issues here."
     >
       {providers.length > 0 && (
         <>

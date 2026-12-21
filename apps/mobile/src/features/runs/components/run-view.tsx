@@ -11,6 +11,7 @@ import { backendSession } from "@/backend/backend-session";
 import { RoundGlassButton, ThemedText } from "@/components/ui";
 import type { ComposerAttachment } from "@/lib/composer-attachments";
 import { projectedPromptLandingY } from "@/lib/prompt-flight";
+import { codexForkTargets } from "@/lib/transcript-actions";
 import type { PromptSkill } from "@/lib/prompt-chips";
 import { useKeyboardInset } from "@/lib/use-keyboard-inset";
 import { useThemeColors, motion, radius, shadows, spacing } from "@/theme";
@@ -218,6 +219,7 @@ export function RunView({
     continueRun,
     steerRun,
     canSteer,
+    canFork,
     forkRun,
     stopRun,
     sending,
@@ -276,11 +278,8 @@ export function RunView({
     );
   };
 
-  // Forking branches this run's session into a new one and opens it. The Mac
-  // inherits everything else from the source, so the phone sends only the
-  // opening line — the desktop's, word for word.
-  const fork = useCallback(async () => {
-    const nextRunId = await forkRun();
+  const fork = useCallback(async (lastTurnId?: string) => {
+    const nextRunId = await forkRun(lastTurnId);
     if (nextRunId) router.push(`/run/${nextRunId}` as Href);
   }, [forkRun, router]);
 
@@ -296,16 +295,15 @@ export function RunView({
       run
         ? {
             ...actionState,
+            forkKey: providerId !== "codex" && history.end === null ? actionState.forkKey : null,
+            forkTargets: providerId === "codex" ? codexForkTargets(items, turns) : undefined,
             forkDisabled: turnIsActive || forking,
-            // A fork starts a run on the Mac; without one in reach, the button
-            // has nothing to offer, so it stays off the row entirely. Another
-            // computer's conversation can only be branched on that computer.
-            onFork: connected && !isReplica ? fork : undefined,
+            onFork: canFork && !isReplica && !run.isArchived ? fork : undefined,
             onOpenFile: openTextFile,
             canOpenFile: fileLinks,
           }
         : undefined,
-    [actionState, connected, fileLinks, fork, forking, isReplica, openTextFile, run, turnIsActive],
+    [actionState, canFork, fileLinks, fork, forking, isReplica, openTextFile, run, turnIsActive, providerId, history.end, items, turns],
   );
 
   // Offered only where picking one can lead somewhere: a settled run this

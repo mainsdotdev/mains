@@ -4,6 +4,7 @@ import { CHANNELS } from "@mains/contracts/channels";
 import { attachCrashRecovery } from "./crash-recovery";
 import { getAppIconPath, getSavedDockIcon } from "./dock-icon";
 import { createOnboardingWindowState } from "./onboarding-window";
+import { prepareOnboardingIntro } from "./onboarding-intro";
 import { createOnboardingStartupState } from "./onboarding-startup";
 import { attachWindowAppearance, windowsWindowAppearanceOptions } from "./window-appearance";
 import { createWindowPlacement, MAIN_WINDOW_MIN_SIZE } from "./window-placement";
@@ -71,9 +72,8 @@ export function createMainWindow(options: MainWindowOptions = {}): BrowserWindow
     },
     ...(process.platform === "darwin" ? {
       titleBarStyle: "hiddenInset" as const,
-      // y is the top of the lights. 18 centers their 14px circles on the
-      // shell header (5px inset + 40px row), in line with the sidebar button.
-      trafficLightPosition: { x: 16, y: 18 },
+      // The 14pt circles share the shell header's center (5pt inset + 46pt / 2).
+      trafficLightPosition: { x: 16, y: 21 },
       transparent: true,
       vibrancy: "fullscreen-ui" as const,
       visualEffectState: "active" as const,
@@ -122,11 +122,17 @@ export function createMainWindow(options: MainWindowOptions = {}): BrowserWindow
     clearTimeout(fallback);
     if (window.isDestroyed()) return;
     try {
+      // Only play at cold startup, never on a reload, Back or recovery timeout.
+      const playIntro = showStartupSplash && startup.hasMountedOnboarding()
+        ? await prepareOnboardingIntro(window, devServerUrl)
+        : undefined;
+      if (window.isDestroyed()) return;
       if (onReadyToShow) {
         onReadyToShow(window);
       } else if (show) {
         window.show();
       }
+      playIntro?.();
     } finally {
       // Show the prepared main window before removing the splash; otherwise
       // the desktop is exposed between the two native windows.

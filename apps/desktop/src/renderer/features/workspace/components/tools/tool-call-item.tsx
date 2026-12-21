@@ -425,6 +425,16 @@ function ToolCallBody({ event, isCompact = true, presentation = "tool", browserA
     </ToolStatusProvider></TranscriptItemScope>
   );
 
+  if (event.metadata?.skippedAfterQuestion === true) {
+    const path = typeof params?.file_path === "string" ? params.file_path : undefined;
+    return wrap(
+      <Text as="div" size="s" tone="muted" className="flex min-w-0 items-center gap-1.5 px-1">
+        {toolIcon}
+        <span className="truncate" title={path}>{toolName}{path ? ` · ${path}` : ""}</span>
+        <span className="shrink-0">Skipped after question</span>
+      </Text>,
+    );
+  }
   if (replica && presentation === "card") return wrap(<Text size="xs" tone="subtle">App available on {replica.label}</Text>);
   if (replica && resolved.category !== "Assistants") return wrap(<GenericToolDisplay icon={toolIcon} displayName={browserActivityTitle ?? resolved.displayName} params={metadataInput ?? params}
     output={event.metadata?.output} isCompact={isCompact} />);

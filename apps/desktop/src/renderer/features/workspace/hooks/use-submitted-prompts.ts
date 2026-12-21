@@ -56,7 +56,7 @@ export function useSubmittedPrompts({ ownerKey, viewKey, activeRunId, events, ru
       id: `pending-prompt:${id}`, type: "artifact", content: text, timestamp: new Date(),
       metadata: {
         kind: "user-prompt", source: "user", clientPromptId: id,
-        issues: payload.contextIssues, signals: payload.contextSignals,
+        issues: payload.contextIssues,
         files: payload.contextFiles, skills: payload.contextSkills,
         assistantMentions: context.flatMap(item => item.kind === "assistant" ? [{ id: item.assistantId, name: item.name, token: item.token }] : []),
         atlasPageMentions: context.flatMap(item => item.kind === "atlas-page" ? [{ pageId: item.pageId, title: item.title, icon: item.icon }] : []),

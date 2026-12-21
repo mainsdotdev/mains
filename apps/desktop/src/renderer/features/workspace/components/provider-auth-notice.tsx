@@ -84,7 +84,7 @@ export function ProviderAuthNotice({
 }: ProviderAuthNoticeProps) {
   const authTerminal = useProviderAuthTerminal();
   const { providerId, label, authLoginCommand: defaultLoginCommand } = getProviderVariant(variant);
-  const { data: accountInfo, isLoading: isLoadingAccount } = useGetProviderAccountInfoQuery(providerId);
+  const { currentData: accountInfo, isLoading: isLoadingAccount } = useGetProviderAccountInfoQuery(providerId);
   const authLoginCommand = accountInfo?.cli?.authLoginCommand ?? defaultLoginCommand;
 
   return (
@@ -97,7 +97,7 @@ export function ProviderAuthNotice({
         <>
           {onRecheck && (
             <Button variant="ghost" onClick={onRecheck} isLoading={isRechecking}>
-              Check Auth
+              Check again
             </Button>
           )}
           <Button

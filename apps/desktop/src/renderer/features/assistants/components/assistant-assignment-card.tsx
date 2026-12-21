@@ -12,12 +12,13 @@ import { ArchivedMateBadge, AssignmentStatusBadge } from "./assignment-status-ba
 
 const disclosureClassName = "grid grid-cols-[minmax(0,1fr)] transition-[grid-template-rows,opacity] duration-250 ease-in-out motion-reduce:transition-none";
 
-export function AssistantAssignmentCard({ task, assignee, openAssistant, initiallyExpanded = false, showBrief = true }: {
+export function AssistantAssignmentCard({ task, assignee, openAssistant, initiallyExpanded = false, showBrief = true, showAssignee = true }: {
   task: AssistantAssignment;
   assignee?: Assistant;
   openAssistant(id: string, runId: string): void;
   initiallyExpanded?: boolean;
   showBrief?: boolean;
+  showAssignee?: boolean;
 }) {
   const titleId = useId();
   const detailsId = useId();
@@ -25,7 +26,7 @@ export function AssistantAssignmentCard({ task, assignee, openAssistant, initial
   const [disclosure, setDisclosure] = useState<"unopened" | "open" | "closed">(initiallyExpanded ? "open" : "unopened");
   const expanded = disclosure === "open";
   const title = assignmentDisplayTitle(task.title, task.taskKey);
-  const assigneeName = assignee?.name ?? "Mate";
+  const hasAssigneeInfo = showAssignee || assignee?.isArchived;
   const review = pullRequestReviewPresentation(task);
   const brief = review ? review.focus : showBrief ? task.prompt : "";
   const preview = plainActivityText((review?.result ?? task.result) || brief).replace(/\s+/g, " ");
@@ -35,30 +36,34 @@ export function AssistantAssignmentCard({ task, assignee, openAssistant, initial
       <div className="p-1">
         <Button variant="bare" fullWidth aria-expanded={expanded} aria-controls={detailsId} aria-describedby={preview && !expanded ? previewId : undefined}
           onClick={() => setDisclosure(expanded ? "closed" : "open")}
-          className="block min-w-0 rounded-xl px-2 py-1.5 text-left hover:bg-primary-300/20 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent dark:hover:bg-primary/5">
+          className="block min-w-0 rounded-xl px-2 py-1.5 text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent">
           <span className="flex min-w-0 items-center gap-2">
-            <AssistantAvatar avatar={assignee?.avatar} seed={task.toAssistantId} animated={false} className={cn("size-5", assignee?.isArchived && "grayscale")} />
+            {showAssignee && <AssistantAvatar avatar={assignee?.avatar} seed={task.toAssistantId} animated={false}
+              className={cn("size-5", assignee?.isArchived && "grayscale")} />}
             <span className="min-w-0 flex-1 truncate text-sm font-medium" id={titleId} title={title}>{title}</span>
             <AssignmentStatusBadge status={task.status} />
             <ArrowUp aria-hidden="true" className={cn("size-3.5 shrink-0 text-primary-500 transition-transform duration-250 ease-in-out motion-reduce:transition-none", expanded ? "rotate-180" : "rotate-90")} />
           </span>
-          <span className="mt-1.5 flex min-w-0 items-baseline gap-1.5 pl-7 text-xs text-primary-600 dark:text-primary-400">
-            <span className="max-w-[45%] shrink-0 truncate">{assigneeName}</span>
+          {(hasAssigneeInfo || preview) && <span className={cn("flex min-w-0 items-baseline gap-1.5 text-xs text-primary-600 dark:text-primary-400",
+            hasAssigneeInfo && "mt-1.5", showAssignee && "pl-7")}>
+            {showAssignee && <span className="max-w-[45%] shrink-0 truncate">{assignee?.name ?? "Mate"}</span>}
             {assignee?.isArchived && <ArchivedMateBadge />}
             {preview && <span aria-hidden="true" className={cn(disclosureClassName, "min-w-0", expanded ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100")}>
               <span className="min-h-0 overflow-hidden">
-                <span className="block truncate"><span aria-hidden="true">· </span><span id={previewId}>{preview}</span></span>
+                <span className={cn("block truncate", !hasAssigneeInfo && "pt-1.5")}>
+                  {hasAssigneeInfo && <span aria-hidden="true">· </span>}<span id={previewId}>{preview}</span>
+                </span>
               </span>
             </span>}
-          </span>
+          </span>}
         </Button>
       </div>
       <div id={detailsId} role="group" aria-label="Assignment details" inert={!expanded} aria-hidden={!expanded || undefined}
         className={cn(disclosureClassName, expanded ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")}>
         <div className="min-h-0 overflow-hidden">
           {disclosure !== "unopened" && (
-            <div className="px-2.5 pb-2.5 pt-0.5">
-              <AssistantAssignmentDetails task={task} openAssistant={openAssistant} showBrief={showBrief} />
+            <div className="px-2.5 pb-2.5 pt-1.5">
+              <AssistantAssignmentDetails task={task} openAssistant={openAssistant} showBrief={showBrief} headingAbove />
             </div>
           )}
         </div>
@@ -67,32 +72,35 @@ export function AssistantAssignmentCard({ task, assignee, openAssistant, initial
   );
 }
 
-export function AssistantAssignmentDetails({ task, openAssistant, showBrief = true }: {
+export function AssistantAssignmentDetails({ task, openAssistant, showBrief = true, headingAbove = false }: {
   task: AssistantAssignment;
   openAssistant?(id: string, runId: string): void;
   showBrief?: boolean;
+  headingAbove?: boolean;
 }) {
   const review = pullRequestReviewPresentation(task);
   const result = review?.result ?? task.result;
   const evidence = review?.evidence ?? task.evidence;
   const canCancel = !["completed", "failed", "canceled"].includes(task.status);
   const canCheckDelivery = task.status === "uncertain" || (task.status === "completed" && !!task.error);
+  const detailTextSize = headingAbove ? "sm" : "s";
+  const detailTextClassName = cn("wrap-anywhere", headingAbove && "font-sans leading-relaxed");
 
-  return <div className="min-w-0 space-y-2">
+  return <div className={cn("min-w-0", headingAbove ? "space-y-3" : "space-y-2")}>
     {(result || evidence.length > 0) && (
-      <AssistantCardSection title="Report">
+      <AssistantCardSection title="Report" headingAbove={headingAbove}>
         <AssistantCardReport result={result} evidence={evidence} />
       </AssistantCardSection>
     )}
-    {!review && showBrief && task.prompt && <AssistantCardSection title="Task brief">
-      <Text size="s" tone="secondary" className="whitespace-pre-wrap wrap-anywhere">{task.prompt}</Text>
+    {!review && showBrief && task.prompt && <AssistantCardSection title="Task brief" headingAbove={headingAbove}>
+      <Text size={detailTextSize} tone="secondary" className={cn(detailTextClassName, "whitespace-pre-wrap")}>{task.prompt}</Text>
     </AssistantCardSection>}
-    {review?.focus && <AssistantCardSection title="Review focus">
-      <Text size="s" tone="secondary" className="whitespace-pre-wrap wrap-anywhere">{review.focus}</Text>
+    {review?.focus && <AssistantCardSection title="Review focus" headingAbove={headingAbove}>
+      <Text size={detailTextSize} tone="secondary" className={cn(detailTextClassName, "whitespace-pre-wrap")}>{review.focus}</Text>
     </AssistantCardSection>}
     {(task.error || task.status === "blocked") && (
-      <AssistantCardSection title="Status details">
-        {task.error && <Text size="s" className="wrap-anywhere">{errorText(task.error)}</Text>}
+      <AssistantCardSection title="Status details" headingAbove={headingAbove}>
+        {task.error && <Text size={detailTextSize} className={detailTextClassName}>{errorText(task.error)}</Text>}
         {task.status === "blocked" && <AssignmentFollowup task={task} />}
       </AssistantCardSection>
     )}

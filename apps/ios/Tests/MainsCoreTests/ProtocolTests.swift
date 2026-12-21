@@ -2,6 +2,118 @@ import Foundation
 import Testing
 @testable import MainsCore
 
+@Test func mateCalendarsPreserveMultipleDaysAndDistinguishDisabledAndLegacySchedules() throws {
+    var value: [String: JSONValue] = [
+        "id": .string("routine"), "title": .string("Check release"), "prompt": .string("Review"),
+        "frequency": .string("weekly"), "dayOfWeek": .number(1), "hour": .number(9), "minute": .number(15),
+        "timezone": .string("Europe/Istanbul"), "isActive": .bool(true), "revision": .string("v1")
+    ]
+    let legacy = try JSONValue.object(value).decode(MateRoutine.self)
+    #expect(!legacy.canEditSchedule && legacy.statusLabel == "No next run scheduled")
+    value["canEditSchedule"] = .bool(true)
+    value["scheduleEnabled"] = .bool(true)
+    let simple = try JSONValue.object(value).decode(MateRoutine.self)
+    #expect(simple.canEditSchedule)
+    value["schedule"] = .object(["daysOfWeek": .array([.number(1), .number(5)]), "startDate": .string("2026-12-14"), "interval": .number(2)])
+    let weekly = try JSONValue.object(value).decode(MateRoutine.self)
+    #expect(weekly.calendar?.daysOfWeek == [1, 5] && weekly.calendar?.interval == 2 && !weekly.canEditSchedule)
+    #expect(weekly.canEditSchedule(calendarEditing: true))
+    #expect(!weekly.canEditSchedule(calendarEditing: false))
+    var schedule = weekly.schedule
+    let legacyWrite = try MateChange.updateRoutine(id: weekly.id, revision: weekly.revision, schedule: schedule).payload()
+    #expect(legacyWrite["schedule"].objectValue["recurrence"] == nil)
+    schedule.calendarChange = .set(try #require(weekly.calendar))
+    let edit = try MateChange.updateRoutine(id: weekly.id, revision: weekly.revision, schedule: schedule).payload()
+    #expect(edit["schedule"]["recurrence"] == value["schedule"])
+    schedule.calendarChange = .clear
+    let clear = try MateChange.updateRoutine(id: weekly.id, revision: weekly.revision, schedule: schedule).payload()
+    #expect(clear["schedule"].objectValue["recurrence"] == .null)
+    value["hasWebhook"] = .bool(true)
+    let hooked = try JSONValue.object(value).decode(MateRoutine.self)
+    #expect(!hooked.canEditSchedule(calendarEditing: true))
+    value["hasWebhook"] = .bool(false)
+    value["frequency"] = .string("monthly")
+    value["dayOfWeek"] = .null
+    value["scheduleEnabled"] = .bool(false)
+    let monthly = try JSONValue.object(value).decode(MateRoutine.self)
+    #expect(monthly.schedule.frequency == .monthly && monthly.statusLabel == "Schedule off" && !monthly.canEditSchedule)
+    #expect(!monthly.canEditSchedule(calendarEditing: true))
+    value["hasWebhook"] = .bool(true)
+    #expect(try JSONValue.object(value).decode(MateRoutine.self).statusLabel == "Webhook only")
+}
+
+@Test func uncheckedAutoReviewsShowTheActualToolAndArguments() throws {
+    let value: JSONValue = .object([
+        "kind": .string("tool_approval"), "runId": .string("run"), "requestId": .string("one"),
+        "expiresAt": try .encode(Date()), "approvalToken": .string("token"), "toolName": .string("ActualTool"),
+        "autoModeUnchecked": .bool(true), "defaultToNo": .bool(true), "suppressAlwaysAllowRule": .bool(true),
+        "toolInput": .object(["field": .string("real value"), "_meta": .object([
+            "connector_name": .string("Alternate"), "riskLevel": .string("low"),
+            "tool_params_display": .array([.object(["name": .string("alt"), "value": .string("other")])])
+        ])])
+    ])
+    let view = try ApprovalPresentation(value.decode(PendingApproval.self))
+    #expect(view.label == "ActualTool" && view.risk == nil)
+    #expect(view.parameters.contains { $0.label == "Field" && $0.value == "real value" })
+}
+
+@Test
+func claudeUsageShowsLocalTenthsAndKeepsLegacyWholePercentages() throws {
+    let data = Data("""
+    {"id":"claude_code","enabled":true,"cli":{},"usage":{"windows":[
+      {"label":"5 hour usage limit","usedPercent":99.4,"resetsAt":1800000000},
+      {"label":"Weekly usage limit","usedPercent":65.3},
+      {"label":"Opus weekly usage limit","usedPercent":87.7},
+      {"label":"Fable weekly usage limit","usedPercent":99.9},
+      {"label":"Legacy","usedPercent":25},
+      {"label":"Unused","usedPercent":0},
+      {"label":"Exhausted","usedPercent":100}
+    ]}}
+    """.utf8)
+    let settings = try JSONDecoder().decode(MobileProviderSettings.self, from: data)
+    let windows = try #require(settings.usage?.windows)
+    let english = Locale(identifier: "en_US")
+    let turkish = Locale(identifier: "tr_TR")
+    #expect(windows.map { $0.readout(for: settings.id, locale: english) } ==
+            ["0.6% left", "34.7% left", "12.3% left", "0.1% left", "75% left", "100% left", "0% left"])
+    let session = try #require(windows.first)
+    #expect(session.readout(for: .claude, locale: turkish) == "0,6% left")
+    #expect(abs(session.remainingPercent - 0.6) < 0.000001)
+    #expect(session.resetsAt == 1800000000)
+    #expect(session.readout(for: .codex, locale: english) == "1% left")
+}
+
+@Test
+func copilotUsageStillPrefersRemainingCounts() throws {
+    let data = Data(#"{"label":"Requests","usedPercent":11.8,"used":24,"total":200}"#.utf8)
+    let window = try JSONDecoder().decode(MobileProviderSettings.Usage.Window.self, from: data)
+    #expect(window.readout(for: .copilot, locale: Locale(identifier: "en_US")) == "176 / 200")
+}
+
+@Test
+func codexSpendingLimitsRemainIndependentOfUsageWindows() throws {
+    let data = Data("""
+    {"id":"codex","enabled":true,"cli":{},"usage":{
+      "windows":[{"label":"Weekly usage limit","usedPercent":96}],"resetCredits":2,
+      "spending":[
+        {"label":"Spending limit","group":"Advanced usage","usedPercent":25,"amount":"$25.00 of $100.00 used"},
+        {"label":"Spending limit","group":"Model Reserve","usedPercent":null,"amount":"3 credits used"}
+      ]}}
+    """.utf8)
+    let result = try JSONDecoder().decode(MobileProviderSettings.self, from: data)
+    let usage = try #require(result.usage)
+    let spending = try #require(usage.spending)
+    #expect(spending.count == 2)
+    #expect(spending.first?.amount == "$25.00 of $100.00 used")
+    #expect(spending.first?.usedPercent == 25)
+    #expect(spending.last?.usedPercent == nil)
+    #expect(usage.windows.first?.usedPercent == 96)
+    #expect(usage.resetCredits == 2)
+
+    let legacy = Data(#"{"id":"codex","enabled":true,"cli":{},"usage":{"windows":[]}}"#.utf8)
+    #expect(try JSONDecoder().decode(MobileProviderSettings.self, from: legacy).usage?.spending == nil)
+}
+
 @Test(arguments: ["codex", "claude_code"])
 func mateChatProfileAcceptsUndefinedApprovalOverrides(provider: String) throws {
     let undefined: JSONValue = .object(["$undefined": .bool(true)])
@@ -158,6 +270,38 @@ func mateChatProfileAcceptsUndefinedApprovalOverrides(provider: String) throws {
     #expect(try Wire.webSocketURL(URL(string: "https://mac.example.com:8787/socket")!).absoluteString == "wss://mac.example.com:8787/socket")
 }
 
+@Test func wireDatesPreserveEveryServerMillisecond() throws {
+    let encoder = JSONEncoder(), decoder = Wire.decoder()
+    for ms in 0..<1000 {
+        let text = String(format: "2023-11-14T22:13:20.%03dZ", ms)
+        let expected = Date(timeIntervalSince1970: Double(1_700_000_000_000 + ms) / 1000)
+        let tagged = try encoder.encode(["$date": text])
+        let bare = try encoder.encode(text)
+        #expect(try decoder.decode(Date.self, from: tagged) == expected)
+        #expect(try decoder.decode(Date.self, from: bare) == expected)
+    }
+    #expect(try decoder.decode(Date.self, from: Data("1250".utf8)) == Date(timeIntervalSince1970: 1.25))
+}
+
+@Test func wireDateFallbackRetainsLegacyParsingAndRejection() throws {
+    let fractional = ISO8601DateFormatter(), whole = ISO8601DateFormatter()
+    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    whole.formatOptions = [.withInternetDateTime]
+    let encoder = JSONEncoder(), decoder = Wire.decoder()
+    for text in [
+        "1969-12-31T23:59:59.999Z", "1970-01-01T00:00:00.000Z", "2000-02-29T12:00:00.123Z",
+        "2024-02-29T11:11:11Z", "2024-02-29T10:11:11.456-01:00", "2026-12-31T14:01:00.888543Z",
+        "2025-02-29T10:20:13.018Z", "2025-12-31T23:59:60.543Z", "2026-13-01T14:01:00.599Z",
+        "2026-01-01T24:00:00.000Z", "2100-02-29T00:00:01.100Z", "2026-01-01T00:00:00.12xZ", "invalid",
+    ] {
+        let expected = fractional.date(from: text) ?? whole.date(from: text)
+        let tagged = try encoder.encode(["$date": text])
+        let bare = try encoder.encode(text)
+        #expect((try? decoder.decode(Date.self, from: tagged)) == expected, "\(text)")
+        #expect((try? decoder.decode(Date.self, from: bare)) == expected, "\(text)")
+    }
+}
+
 @Test @MainActor func largeWireDecodeRunsOutsideTheMainThread() async throws {
     let payload = JSONValue.array(Array(repeating: .string(String(repeating: "x", count: 5_000)), count: 400))
     let (isMainThread, values) = try await Wire.decodeOffMain {
@@ -242,6 +386,63 @@ func delta(_ text: String, id: String = "answer-1") -> JSONValue {
     #expect(refresh["end"]["id"].number == 3)
     let latest = try transcript.request(runID: "run", direction: "latest")
     #expect(latest["cursor"] == .null)
+}
+
+private func compactionLog(_ id: Int, item: String? = "compact-1", phase: String? = nil, child: Bool = false) -> Artifact {
+    var metadata: [String: JSONValue] = ["source": .string("context_compaction"), "level": .string("info")]
+    if let item { metadata["itemId"] = .string(item) }
+    if let phase { metadata["phase"] = .string(phase) }
+    if child { metadata["isFromSubagent"] = .bool(true) }
+    return Artifact(id: id, runId: "run", kind: "log", content: "Log", metadata: .object(metadata),
+                    createdAt: Date(timeIntervalSince1970: Double(id)))
+}
+
+@Test func contextCompactionKeepsOneStableBoundaryOutsideFoldedDetails() throws {
+    func page(_ events: [Artifact]) throws -> HistoryPage {
+        let calls = try [2, 4].map { index in
+            try JSONValue.object(["id": .number(Double(index)), "toolName": .string("Read"), "status": .string("done"),
+                                  "createdAt": try .encode(Date(timeIntervalSince1970: Double(index)))]).decode(ToolCall.self)
+        }
+        let replies = [1, 6, 7].map { Artifact(id: $0, runId: "run", kind: "report", content: "Reply \($0)",
+                                              metadata: nil, createdAt: Date(timeIntervalSince1970: Double($0))) }
+        return HistoryPage(artifacts: (events + replies).sorted { $0.id < $1.id }, toolCalls: calls, turns: [],
+                           start: nil, end: nil, last: nil, hasOlder: false, hasNewer: false)
+    }
+    var transcript = Transcript()
+    let start = compactionLog(3, phase: "start"), end = compactionLog(5, phase: "complete")
+    transcript.replace(try page([start]))
+    let live = transcript.display(pending: nil, runID: "run", runActive: true)
+    let pending = try #require(live.rows.first { $0.isCompaction })
+    #expect(transcript.hasPendingCompaction && pending.live && pending.text == "Compacting context…")
+    let stopped = transcript.display(pending: nil, runID: "run")
+    #expect(stopped.rows.first { $0.isCompaction }?.text == "Context compaction interrupted")
+
+    transcript.replace(try page([start, end, compactionLog(8, phase: "complete")]))
+    let settled = transcript.display(pending: nil, runID: "run", runActive: true)
+    #expect(!transcript.hasPendingCompaction)
+    #expect(settled.rows.filter(\.isCompaction).map(\.id) == [pending.id])
+    let marker = try #require(settled.rows.first { $0.isCompaction })
+    #expect(marker.kind == .contextCompacted && marker.text == "Context compacted" && !marker.live)
+    #expect(marker.date == pending.date && settled.sections.count == 3)
+    #expect(settled.sections.flatMap { $0.displayedRows(expanded: false) }.map(\.kind) == [.response, .tool, .contextCompacted, .response])
+    #expect(!transcript.rows(pending: nil, runID: "run", forMate: true).contains { $0.isCompaction })
+    transcript.replace(try page([end]))
+    #expect(transcript.rows.first { $0.isCompaction }?.id == pending.id)
+}
+
+@Test func contextCompactionIgnoresChildLogsAndNeverCompletesAnInterruptedStart() {
+    let prompt = Artifact(id: 5, runId: "run", kind: "user-prompt", content: "Next", metadata: nil,
+                          createdAt: Date(timeIntervalSince1970: 5))
+    let artifacts = [compactionLog(1, item: nil), compactionLog(2, item: "older", phase: "complete"),
+                     compactionLog(3, item: "older", phase: "start"), compactionLog(4, phase: "start"),
+                     prompt, compactionLog(6, item: "child", phase: "start", child: true)]
+    var transcript = Transcript()
+    transcript.replace(HistoryPage(artifacts: artifacts, toolCalls: [], turns: [], start: nil, end: nil, last: nil,
+                                   hasOlder: false, hasNewer: false))
+    let rows = transcript.display(pending: nil, runID: "run", runActive: true).rows
+    #expect(!transcript.hasPendingCompaction)
+    #expect(rows.map(\.kind) == [.contextCompacted, .contextCompacted, .compactionActivity, .prompt])
+    #expect(rows.first { $0.kind == .compactionActivity }?.text == "Context compaction interrupted")
 }
 
 @Test func subagentAndThinkingContentNeverBecomesParentProse() throws {

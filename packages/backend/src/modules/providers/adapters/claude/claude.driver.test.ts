@@ -330,6 +330,43 @@ describe("claude.driver / permission mode options", () => {
 });
 
 describe("claude.driver / permission bridge", () => {
+  it.each([
+    ["Bash", "auto", true],
+    ["mcp__calendar__create_event", "auto", false],
+    ["Write", "bypassPermissions", false],
+  ] as const)("requires a one-call human decision for unchecked %s in %s", async (tool, mode, approved) => {
+    const requestApproval = vi.fn().mockResolvedValue({ requestId: "unchecked", approved, answer: "acceptForSession" });
+    const bridge = createClaudePermissionBridge({
+      runId: "run", allowedTools: new Set(["Bash"]), permissionMode: createClaudePermissionModeRef(mode),
+      askWhenAutoModeCannotCheck: true, requestApproval,
+    });
+    const input = { command: "mv draft.txt archive.txt" };
+    const result = await bridge.canUseTool(tool, input, {
+      signal: new AbortController().signal, toolUseID: "call", requestId: "unchecked",
+      autoModeUnchecked: true, defaultToNo: false, suppressAlwaysAllowRule: false,
+      suggestions: [{ type: "setMode", mode: "bypassPermissions" }],
+    });
+    expect(requestApproval).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      requestId: "unchecked", runId: "run", kind: "tool_approval", toolName: tool, toolInput: input,
+      autoModeUnchecked: true, defaultToNo: true, suppressAlwaysAllowRule: true,
+    }));
+    if (approved) expect(result).toEqual({ behavior: "allow", updatedInput: input, toolUseID: "call" });
+    else expect(result).toMatchObject({ behavior: "deny", toolUseID: "call" });
+  });
+
+  it("denies an unexpected unchecked request without opening a background prompt", async () => {
+    const requestApproval = vi.fn();
+    const bridge = createClaudePermissionBridge({
+      runId: "background", allowedTools: new Set(["Bash"]), permissionMode: createClaudePermissionModeRef("auto"),
+      requestApproval,
+    });
+    const result = await bridge.canUseTool("Bash", {}, {
+      signal: new AbortController().signal, toolUseID: "call", requestId: "unchecked", autoModeUnchecked: true,
+    });
+    expect(result).toMatchObject({ behavior: "deny" });
+    expect(requestApproval).not.toHaveBeenCalled();
+  });
+
   it("does not register an in-process PreToolUse hook that Workflow children cannot call", () => {
     const bridge = createClaudePermissionBridge({
       runId: "run-workflow",
@@ -816,6 +853,25 @@ describe("claude.driver / permission bridge", () => {
       });
     });
 
+    it("marks the open and later questions as replied in the chat", async () => {
+      const requestApproval = vi.fn()
+        .mockResolvedValueOnce({ requestId: "ask-1", approved: true, answer: "Postgres" })
+        .mockResolvedValueOnce({ requestId: "ask-1-q1", approved: false, answer: "replied_in_chat" });
+
+      await expect(ask(requestApproval, { acceptsUnansweredQuestions: () => true })).resolves.toEqual({
+        behavior: "allow",
+        updatedInput: {
+          questions,
+          answers: {
+            "Which database?": "Postgres",
+            "Add tests?": "The user replied in the chat instead of answering this question. Go by their next message.",
+          },
+          annotations: { "Add tests?": { unanswered: "replied_in_chat" } },
+        },
+        toolUseID: "tool-ask",
+      });
+    });
+
     it("stays a denial for a CLI that does not advertise the capability", async () => {
       // An older CLI on a strict host refuses an answer carrying the annotation.
       for (const accepts of [undefined, () => false]) {
@@ -1037,6 +1093,17 @@ describe("claude.driver / classifyOutcome", () => {
   });
 
   describe("generic failure", () => {
+    it("keeps a structured failure ahead of exit messages, but honors actual Stop and timeout signals", () => {
+      const resultError = "Claude skipped mcp__jobs__list_aborted because Auto mode could not reach a decision.";
+      const args = { stopReason: "end_turn", aborted: false, timedOut: false, timeoutMs: 30_000,
+        resultError, errorMessage: "Claude Code process exited with code 1" };
+      expect(classifyOutcome(args)).toMatchObject({ status: "failed", summary: resultError });
+      expect(classifyOutcome({ ...args, aborted: true }).status).toBe("canceled");
+      expect(classifyOutcome({ ...args, aborted: true, timedOut: true })).toMatchObject({
+        status: "failed", summary: "Request timed out after 30 seconds.",
+      });
+    });
+
     it("failed with the underlying error message", () => {
       expect(
         classifyOutcome({
@@ -1940,6 +2007,67 @@ describe("claude.driver / top-level messages that used to be raw JSON", () => {
   });
 });
 
+describe("claude.driver / context compaction", () => {
+  const status = (uuid: string, fields: Record<string, unknown>) =>
+    ({ type: "system", subtype: "status", uuid, session_id: "s1", status: null, ...fields }) as any;
+  const boundary = (uuid: string) => ({
+    type: "system", subtype: "compact_boundary", uuid, session_id: "s1",
+    compact_metadata: { trigger: "auto", pre_tokens: 150000, post_tokens: 9000 },
+  }) as any;
+  const userText = (text: string) =>
+    ({ type: "user", uuid: "u1", session_id: "s1", parent_tool_use_id: null, message: { role: "user", content: text } }) as any;
+  const summary = "This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.";
+
+  it("shows a compaction as one row that the boundary completes, without the summary", () => {
+    const cs = makeClaudeSession();
+    expect(mapSDKMessage(status("st-1", { status: "compacting" }), cs)).toEqual([expect.objectContaining({
+      type: "log", message: "Compacting context…",
+      metadata: { source: "context_compaction", itemId: "st-1", phase: "start" },
+    })]);
+    expect(mapSDKMessage(status("st-2", { status: "compacting" }), cs)).toEqual([]);
+
+    expect(mapSDKMessage(boundary("cb-1"), cs)).toEqual([expect.objectContaining({
+      type: "log", message: "Context compacted",
+      metadata: expect.objectContaining({ source: "context_compaction", itemId: "st-1", phase: "complete", pre_tokens: 150000 }),
+    })]);
+    expect(mapSDKMessage(status("st-3", { compact_result: "success" }), cs)).toEqual([]);
+    expect(mapSDKMessage(userText(summary), cs)).toEqual([]);
+    expect(mapSDKMessage({ ...userText(summary), message: { role: "user", content: [{ type: "text", text: summary }] } }, cs))
+      .toEqual([]);
+  });
+
+  it("completes a compaction that never reported its start", () => {
+    expect(mapSDKMessage(boundary("cb-manual"), makeClaudeSession())).toEqual([expect.objectContaining({
+      metadata: expect.objectContaining({ source: "context_compaction", itemId: "cb-manual", phase: "complete" }),
+    })]);
+  });
+
+  it("warns about a failed compaction and starts the next one afresh", () => {
+    const cs = makeClaudeSession();
+    mapSDKMessage(status("st-1", { status: "compacting" }), cs);
+    expect(mapSDKMessage(status("st-2", { compact_result: "failed", compact_error: "Conversation too long" }), cs))
+      .toEqual([expect.objectContaining({ level: "warn", message: "[context] Compaction failed: Conversation too long" })]);
+    expect(mapSDKMessage(status("st-3", { status: "compacting" }), cs)).toEqual([
+      expect.objectContaining({ metadata: expect.objectContaining({ itemId: "st-3", phase: "start" }) }),
+    ]);
+  });
+
+  it("leaves an unfinished compaction behind when the turn ends", () => {
+    const cs = makeClaudeSession();
+    mapSDKMessage(status("st-1", { status: "compacting" }), cs);
+    mapSDKMessage({ type: "result", subtype: "error_during_execution", is_error: true, stop_reason: null } as any, cs);
+    expect(mapSDKMessage(status("st-2", { status: "compacting" }), cs)).toEqual([
+      expect.objectContaining({ metadata: expect.objectContaining({ itemId: "st-2", phase: "start" }) }),
+    ]);
+  });
+
+  it("keeps a user message that only quotes the summary's opening", () => {
+    expect(mapSDKMessage(userText(`Why does it say "${summary}"?`), makeClaudeSession())).toEqual([
+      expect.objectContaining({ type: "log", level: "sdk-user" }),
+    ]);
+  });
+});
+
 describe("claude.driver / mapContextUsageResponse", () => {
   const response = {
     totalTokens: 11_236,
@@ -2399,7 +2527,7 @@ describe("Claude final-answer identity", () => {
     cs.state.hasAssistantContent = true;
     const events = mapSDKMessage(result(), cs);
     expect([first[0], second[0]]).toEqual([1, 2].map(() => expect.objectContaining({
-      metadata: expect.objectContaining({ providerMessageId: "final", messagePhase: "commentary" }),
+      metadata: expect.objectContaining({ providerMessageId: "final", providerMessageUuid: "block-final", messagePhase: "commentary" }),
     })));
     expect(events.filter((event) => event.type === "artifact")).toEqual([]);
     expect(events.filter((event) => event.type === "message_phase"))
@@ -2426,6 +2554,76 @@ describe("Claude final-answer identity", () => {
     const events = mapSDKMessage(result(), makeClaudeSession());
     expect(events).toContainEqual(expect.objectContaining({ type: "artifact", content: "Final answer",
       metadata: { source: "result.message", messagePhase: "final_answer" } }));
+  });
+
+  it("retains a result-only answer once, without promoting it or using it as the Auto error", () => {
+    const cs = makeClaudeSession();
+    const events = mapSDKMessage(result({ is_error: true, terminal_reason: "completed",
+      errors: ["Generic error from Claude Code"], permission_denials: [
+        { tool_name: "Write", tool_use_id: "one", auto_mode_unchecked: "no_verdict" },
+        { tool_name: "Write", tool_use_id: "two", auto_mode_unchecked: "no_verdict" },
+        { tool_name: "Edit", tool_use_id: "three", auto_mode_unchecked: "no_check_in_session" },
+      ] }), cs);
+    expect(cs.state.lastResultError).toBe("Claude skipped Write and Edit because the required checks or approvals could not be completed.");
+    expect(events.filter(e => e.type === "artifact")).toEqual([
+      { type: "artifact", kind: "report", content: "Final answer", metadata: { source: "result.message" } },
+    ]);
+  });
+
+  it("keeps an API error distinct from an ordinary permission denial", () => {
+    const cs = makeClaudeSession();
+    const events = mapSDKMessage(result({ is_error: true, terminal_reason: "api_error", result: "Model unavailable",
+      permission_denials: [{ tool_name: "Bash", tool_use_id: "one" }] }), cs);
+    expect(cs.state.lastResultError).toBe("Model unavailable");
+    expect(events).toEqual([expect.objectContaining({ type: "log", level: "error", message: "[error] Model unavailable" })]);
+  });
+
+  it("honors a modern CLI's explicit non-error result for an unchecked call", () => {
+    const cs = makeClaudeSession();
+    const events = mapSDKMessage(result({ is_error: false, permission_denials: [
+      { tool_name: "Write", tool_use_id: "blocked", auto_mode_unchecked: "no_verdict" },
+    ] }), cs);
+    expect(cs.state.lastResultError).toBeUndefined();
+    expect(events).toEqual([expect.objectContaining({ type: "artifact", content: "Final answer",
+      metadata: { source: "result.message", messagePhase: "final_answer" } })]);
+  });
+
+  it("does not repeat an assistant API error or mistake it for an earlier unchecked action", () => {
+    const cs = makeClaudeSession();
+    mapSDKMessage({ ...message("failed", []), error: "authentication_failed" }, cs);
+    const events = mapSDKMessage(result({ is_error: true, terminal_reason: "api_error", result: "Please run /login",
+      errors: ["Auto mode could not check an earlier action."],
+      permission_denials: [{ tool_name: "Bash", tool_use_id: "one", auto_mode_unchecked: "no_verdict" }] }), cs);
+    expect(cs.state.lastResultError).toBe("Please run /login");
+    expect(events).toEqual([]);
+  });
+
+  it.each([
+    { scenario: "unresolved check", failed: true },
+    { scenario: "unrelated read", next: { name: "Read", input: { file_path: "file" } }, failed: true },
+    { scenario: "different Bash call", next: { name: "Bash", input: { command: "pwd" } }, failed: true },
+    { scenario: "successful retry", next: { name: "Bash", input: { command: "mv a b" } } },
+    { scenario: "different denial", denialId: "another" },
+    { scenario: "subagent call", parent: "agent" },
+    { scenario: "ordinary denial", kind: "denied" },
+    { scenario: "explicit opt-out", optOut: "1" },
+    { scenario: "modern CLI cleared the denial", version: "2.1.337" },
+  ])("correlates Auto failures on older runtimes — $scenario", ({ failed, next, denialId, parent, kind, optOut, version }) => {
+    const cs = makeClaudeSession({ options: { env: { CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR: optOut } } });
+    mapSDKMessage({ type: "system", subtype: "init", claude_code_version: version ?? "2.1.334", permissionMode: "auto" }, cs);
+    mapSDKMessage(message("first", [{ type: "tool_use", id: "blocked", name: "Bash", input: { command: "mv a b" } }]), cs);
+    mapSDKMessage({ type: "user", parent_tool_use_id: parent ?? null,
+      message: { role: "user", content: [{ type: "tool_result", tool_use_id: "blocked", is_error: true }] },
+      tool_result_meta: [{ id: "blocked", non_execution_kind: kind ?? "automode-parsing-error", refused_by: "auto_mode" }] }, cs);
+    if (next) {
+      mapSDKMessage(message("second", [{ type: "tool_use", id: "later", ...next }]), cs);
+      mapSDKMessage({ type: "user", message: { role: "user",
+        content: [{ type: "tool_result", tool_use_id: "later", content: "Done" }] } }, cs);
+    }
+    const events = mapSDKMessage(result({ permission_denials: [{ tool_name: "Bash", tool_use_id: denialId ?? "blocked" }] }), cs);
+    if (failed) expect(cs.state.lastResultError).toContain("Claude skipped Bash");
+    else expect(cs.state.lastResultError).toBeUndefined();
+    expect(events.some(e => e.type === "artifact" && e.metadata?.messagePhase === "final_answer")).toBe(!failed);
   });
 });
 
@@ -2839,6 +3037,49 @@ describe("claude.driver / buildClaudePermissionModeOptions with a tool policy", 
 describe("claude.driver / account usage", () => {
   const resetsAt = "2026-10-12T18:00:00Z";
   const resetSec = Date.parse(resetsAt) / 1000;
+
+  it("keeps tenths for Claude windows and replaces a named meter with its model-scoped value", () => {
+    const mapped = mapClaudeRateLimits({ rate_limits: {
+      five_hour: { utilization: 99, utilization_precise: 99.4, resets_at: resetsAt },
+      seven_day: { utilization: 65, utilization_precise: 65.3 },
+      seven_day_oauth_apps: { utilization: 1, utilization_precise: 0.8 },
+      seven_day_opus: { utilization: 88, utilization_precise: 87.7 },
+      seven_day_sonnet: { utilization: 17 },
+      model_scoped: [
+        { display_name: "Sonnet", utilization: 18, utilization_precise: 18.2 },
+        { display_name: "Fable", utilization: null, utilization_precise: 0.1 },
+      ],
+    } });
+    expect(mapped?.primary).toMatchObject({ usedPercent: 99.4, resetsAt: resetSec });
+    expect(mapped?.secondary?.usedPercent).toBe(65.3);
+    expect(Object.values(mapped!.rateLimitsByLimitId!).map(bucket => bucket.primary?.usedPercent))
+      .toEqual([99.4, 65.3, 0.8, 87.7, 18.2, 0.1]);
+  });
+
+  it("honors an exhausted window even if the display estimate is below 100", () => {
+    const mapped = mapClaudeRateLimits({ rate_limits: {
+      five_hour: { utilization: 100, utilization_precise: 99.9 },
+      seven_day: { utilization: 99, utilization_precise: 99.9 },
+    } });
+    expect(mapped?.primary?.usedPercent).toBe(100);
+    expect(mapped?.secondary?.usedPercent).toBe(99.9);
+  });
+
+  it("accepts precise zero and falls back per window for older or invalid readings", () => {
+    const mapped = mapClaudeRateLimits({ rate_limits: {
+      five_hour: { utilization: 1, utilization_precise: 0 },
+      seven_day: { utilization: 13.6, utilization_precise: null },
+      seven_day_sonnet: { utilization: 14, utilization_precise: Infinity },
+      seven_day_opus: { utilization: 45, utilization_precise: "45.5" },
+      model_scoped: [
+        { display_name: "Old", utilization: 80 },
+        { display_name: "Invalid", utilization: 12, utilization_precise: -1 },
+        { display_name: "Unknown", utilization: null, utilization_precise: NaN },
+      ],
+    } });
+    expect(Object.values(mapped!.rateLimitsByLimitId!).map(bucket => bucket.primary?.usedPercent))
+      .toEqual([0, 14, 45, 14, 80, 12]);
+  });
 
   it("reads account percentages directly and keeps them separate from session token totals", () => {
     const mapped = mapClaudeRateLimits({

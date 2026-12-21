@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { createTestDb } from "../../../test/setup-db";
 import { createProvider } from "../../../test/factories";
 import { providers } from "../schema";
-import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import { LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import type { DatabaseInstance } from "../types";
 import { run } from "./v2";
 
@@ -31,13 +31,13 @@ describe("seed v2 — provider model/effort defaults", () => {
   it("clears the v1-seeded default models", async () => {
     createProvider(db, { id: PROVIDER_IDS.claude, defaultModel: "claude-opus-4-8" });
     createProvider(db, { id: PROVIDER_IDS.codex, defaultModel: "gpt-5.4" });
-    createProvider(db, { id: PROVIDER_IDS.copilot, defaultModel: "claude-sonnet-4-6" });
+    createProvider(db, { id: LEGACY_COPILOT_PROVIDER_ID, defaultModel: "claude-sonnet-4-6" });
     createProvider(db, { id: PROVIDER_IDS.cursor, defaultModel: "composer-2.5[fast=true]" });
 
     await run(db);
 
     // This fixture represents the four providers present before later seeds added OpenCode.
-    for (const id of [PROVIDER_IDS.claude, PROVIDER_IDS.codex, PROVIDER_IDS.copilot, PROVIDER_IDS.cursor]) {
+    for (const id of [PROVIDER_IDS.claude, PROVIDER_IDS.codex, LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS.cursor]) {
       expect(readProvider(id)?.defaultModel).toBeNull();
     }
     expect(readProvider(PROVIDER_IDS.opencode)).toBeUndefined();
@@ -55,7 +55,7 @@ describe("seed v2 — provider model/effort defaults", () => {
     createProvider(db, { id: PROVIDER_IDS.claude, config: JSON.stringify({ timeout: 1 }) });
     createProvider(db, { id: PROVIDER_IDS.codex, config: JSON.stringify({ timeout: 1 }) });
     createProvider(db, { id: PROVIDER_IDS.cursor, config: JSON.stringify({ timeout: 1 }) });
-    createProvider(db, { id: PROVIDER_IDS.copilot, config: JSON.stringify({ timeout: 1 }) });
+    createProvider(db, { id: LEGACY_COPILOT_PROVIDER_ID, config: JSON.stringify({ timeout: 1 }) });
 
     await run(db);
 
@@ -70,7 +70,7 @@ describe("seed v2 — provider model/effort defaults", () => {
     });
     // Both default to their "auto" model, which advertises no effort levels.
     expect(readConfig(PROVIDER_IDS.cursor)).toEqual({ timeout: 1 });
-    expect(readConfig(PROVIDER_IDS.copilot)).toEqual({ timeout: 1 });
+    expect(readConfig(LEGACY_COPILOT_PROVIDER_ID)).toEqual({ timeout: 1 });
   });
 
   it("does not overwrite an effort the user already chose", async () => {

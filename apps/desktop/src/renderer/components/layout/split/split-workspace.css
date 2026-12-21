@@ -1,0 +1,91 @@
+body[data-resizing] .split-stage {
+  transition: none;
+}
+
+/* The main surface keeps the same box in single and split mode. Its bottom
+   edge stays put as the right edge draws in and the shared header opens. */
+.split-pane {
+  position: absolute;
+  bottom: 0;
+  top: 0;
+  left: 0;
+  width: 100%;
+  transform-origin: top left;
+}
+
+.split-pane[data-split-pane] {
+  top: var(--shell-header-height);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .split-stage {
+    --split-motion: 360ms cubic-bezier(.22, .8, .24, 1);
+  }
+
+  body:not([data-resizing]) .split-pane {
+    transition: var(--split-motion);
+    transition-property: top, left, width, translate, scale, box-shadow;
+  }
+
+  .split-group {
+    animation: split-header-in 260ms ease-out both;
+  }
+
+  /* The browser host stays mounted as display:contents outside the split.
+     Use one animation name so entering works there too, without restarting
+     an existing panel when the next column changes the available width. */
+  .split-pane[data-enter] {
+    animation: split-enter var(--split-motion);
+  }
+
+  .split-pane[data-enter="corner"] {
+    --split-offset: 74% calc(-1 * var(--shell-header-height));
+    --split-scale: .26;
+  }
+
+  .split-pane[data-enter="right"] {
+    --split-offset: calc(100% + 5px) 0;
+  }
+
+  body:not([data-resizing]) .split-pane[data-dragging] {
+    transition-property: scale, box-shadow;
+    transition-duration: 225ms;
+    scale: .66;
+  }
+}
+
+@keyframes split-enter {
+  from {
+    translate: var(--split-offset, 0 0);
+    scale: var(--split-scale, 1);
+    opacity: 0;
+  }
+}
+
+@keyframes split-header-in {
+  from { opacity: 0; translate: 0 -6px; }
+  to { opacity: 1; translate: none; }
+}
+
+.split-pane[data-dragging] {
+  translate: var(--drag-x) var(--drag-y);
+  z-index: var(--z-panel-toggle);
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Grow the trigger with the fan so its label stays put and the entire
+   revealed stack remains clickable. */
+.pane-stack .pane-card + .pane-card {
+  margin-inline-start: -13px;
+}
+
+.pane-group:is(:hover, :focus-visible, [aria-expanded="true"]) .pane-card + .pane-card {
+  margin-inline-start: -4px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pane-stack .pane-card {
+    transition: margin-inline-start 220ms cubic-bezier(.22, .8, .24, 1);
+  }
+}

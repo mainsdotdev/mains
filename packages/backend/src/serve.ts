@@ -1,3 +1,4 @@
+import { registerPlaybooksIpc, unregisterPlaybooksIpc, playbooksService } from "./modules/playbooks";
 import { registerAssistantsIpc, unregisterAssistantsIpc, assistantWork } from "./modules/assistants";
 import { shutdownUserDecisions } from "./modules/runs";
 import { shutdownRecordLifecycles } from "./runtime/record-lifecycle";
@@ -167,6 +168,7 @@ const BACKEND_REGISTRATIONS: readonly BackendRegistration[] = [
   { register: registerTerminalIpc, unregister: unregisterTerminalIpc },
   { register: registerStatsIpc, unregister: unregisterStatsIpc },
   { register: registerAutomationsIpc, unregister: unregisterAutomationsIpc },
+  { register: registerPlaybooksIpc, unregister: unregisterPlaybooksIpc },
   { register: registerPulseIpc, unregister: unregisterPulseIpc },
   {
     register: registerPullRequestsIpc,
@@ -205,8 +207,8 @@ export function startBackendServer(options: ServeOptions = {}): Promise<BackendS
     scope.assertActive();
     scope.defer(async () => { await Promise.all([shutdownWorkspaceIntakes(), shutdownRecordLifecycles(), shutdownGitFlow(), shutdownFileWrites(), shutdownWorkspaceDiffs(), shutdownConnections(), shutdownSourceSync(), shutdownUserDecisions(), shutdownAtlasBookmarks()]); });
     scope.defer(async () => {
-      runSessionRegistry.shutdownAll("Standalone server stopped during run");
       const results = await Promise.allSettled([
+        runSessionRegistry.shutdownAll("Standalone server stopped during run"),
         Promise.resolve().then(() => destroyAllTerminals()), shutdownAllWorkAdapters(),
       ]);
       const errors = results.filter((result): result is PromiseRejectedResult => result.status === "rejected").map((result) => result.reason);
@@ -250,7 +252,9 @@ export function startBackendServer(options: ServeOptions = {}): Promise<BackendS
     scope.assertActive();
     scope.defer(async () => { await Promise.all([automationsService.stop(), pulseService.stop(), pullRequestWatchService.stop()]); });
     scope.defer(() => assistantWork.stop());
+    scope.defer(() => playbooksService.stop());
     assistantWork.start();
+    playbooksService.start();
     automationsService.start();
     pulseService.start();
     pullRequestWatchService.start();

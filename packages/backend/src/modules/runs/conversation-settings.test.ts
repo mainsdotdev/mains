@@ -37,7 +37,7 @@ describe("conversation settings validation", () => {
     expect(validateConversationSettings("opencode", settings)).toEqual(settings);
   });
 
-  it.each(["claude_code", "copilot_cli", "cursor"])(
+  it.each(["claude_code", "cursor"])(
     "keeps the known effort validation for %s",
     (providerId) => {
       expect(() => validateConversationSettings(providerId, {

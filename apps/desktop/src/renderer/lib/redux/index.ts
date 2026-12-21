@@ -12,15 +12,19 @@ import { baseApi } from "./api/baseApi";
 import appSettingsReducer from "./slices/appSettingsSlice";
 import workspaceReducer from "./slices/workspaceSlice";
 import backendsReducer from "./slices/backendsSlice";
+import recentItemsReducer from "./slices/recentItemsSlice";
+import commandMenuPinsReducer from "./slices/commandMenuPinsSlice";
 import runQueueReducer from "./slices/runQueueSlice";
 import assistantsReducer from "./slices/assistantsSlice";
 import atlasReducer from "./slices/atlasSlice";
+import playbooksReducer from "./slices/playbooksSlice";
 import terminalReducer from "./slices/terminalSlice";
+import { previewPersistConfig } from "./preview-persistence";
 import previewReducer from "./slices/previewSlice";
 import { workspacePersistConfig } from "./workspace-persistence";
 import { onTransportChange } from "../transport";
 import { parseAppThemeSettings } from "../app-themes";
-import { migrateAssistantInfoPanelWidth, migrateMcpAppPinSettings } from "./app-settings-persistence";
+import { migrateActiveMode, migrateAssistantInfoPanelWidth, migrateMcpAppPinSettings, removeSidebarViewSettings, removeTabStyleSetting, removeWorkspacePanelSettings } from "./app-settings-persistence";
 
 // Renderer-persisted UI state lives in these slices and nowhere else: the
 // whitelists here and in workspace-persistence.ts list what survives a restart.
@@ -47,24 +51,28 @@ const appSettingsMigrations = {
     workspaceListGrouping: "project",
   },
   4: migrateMcpAppPinSettings,
-  5: migrateAssistantInfoPanelWidth,
+  5: (state: PersistedState) => migrateAssistantInfoPanelWidth(state, 416),
+  6: migrateActiveMode,
+  7: (state: PersistedState) => migrateAssistantInfoPanelWidth(state, 480),
+  8: removeSidebarViewSettings,
+  9: removeTabStyleSetting,
+  10: removeWorkspacePanelSettings,
 };
 
 const appSettingsPersistConfig = {
   key: "appSettings",
   storage,
-  version: 5,
+  version: 10,
   migrate: createMigrate(appSettingsMigrations),
   whitelist: [
     "sidebarCollapsed",
-    "rightPanelOpen",
     "browserPanelOpen",
     "activeRightPaneContextKey",
     "rightPaneByContext",
     "onboardingCompleted",
+    "githubProfilePromptCompleted",
     "showSuggestions",
     "sidebarWidth",
-    "rightPanelWidth",
     "assistantInfoPanelWidth",
     "browserPanelWidth",
     // Persist the panel width but NOT `documentViewerOpen`/`documentViewerDoc`:
@@ -75,19 +83,16 @@ const appSettingsPersistConfig = {
     "theme",
     "appTheme",
     "glassEffects",
-    "tabStyle",
+    "navRailAutoHide",
     "interfaceFontSize",
     "codeFontSize",
     "uiFontFamily",
     "codeFontFamily",
-    "bottomTerminalOpen",
     // Pill vs list is a lasting preference: the panel still appears/hides on
     // its own with the run's agents, but HOW it shows is the user's choice
     // and survives tab switches and restarts.
     "subagentPanelCollapsed",
-    "workspaceListGrouping",
-    "developerSidebarView",
-    "preferredSpaceModes",
+    "activeModeByBackend",
     "workspaceListSources",
     "chatListSources",
     "workspaceGroupExpanded",
@@ -101,6 +106,7 @@ const persistedAppSettingsReducer = persistReducer(
   appSettingsPersistConfig,
   appSettingsReducer,
 );
+const persistedPreviewReducer = persistReducer(previewPersistConfig, previewReducer);
 const persistedWorkspaceReducer = persistReducer(
   workspacePersistConfig,
   workspaceReducer,
@@ -126,13 +132,27 @@ const persistedAtlasReducer = persistReducer({
   whitelist: ["coverPositions"],
 }, atlasReducer);
 
-// Assistant views and unsent execution choices are scoped to backend/account/assistant.
+// Mate selection, panels and chat views are scoped to the owning backend and account.
 const persistedAssistantsReducer = persistReducer({
   key: "assistants",
   storage,
   version: 1,
-  whitelist: ["views"],
+  whitelist: ["views", "screens"],
 }, assistantsReducer);
+
+const persistedRecentItemsReducer = persistReducer({
+  key: "recentItems",
+  version: 1,
+  storage,
+  whitelist: ["byOwner", "workspacesByOwner"],
+}, recentItemsReducer);
+
+const persistedCommandMenuPinsReducer = persistReducer({
+  key: "commandMenuPins",
+  version: 1,
+  storage,
+  whitelist: ["byOwner"],
+}, commandMenuPinsReducer);
 
 export const store = configureStore({
   reducer: {
@@ -143,9 +163,12 @@ export const store = configureStore({
     // Unsent messages and their delivery mode live only in this renderer.
     runQueue: runQueueReducer,
     atlas: persistedAtlasReducer,
+    playbooks: playbooksReducer,
     assistants: persistedAssistantsReducer,
     terminal: terminalReducer,
-    preview: previewReducer,
+    preview: persistedPreviewReducer,
+    recentItems: persistedRecentItemsReducer,
+    commandMenuPins: persistedCommandMenuPinsReducer,
   },
   middleware: (getDefaultMiddleware) =>
     getDefaultMiddleware({

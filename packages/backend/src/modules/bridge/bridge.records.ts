@@ -22,7 +22,12 @@ export interface BridgeTableDefinition {
 /** Tables that once replicated and were removed. Their records can still arrive from the hub
  * until it expires them; receivers drop them instead of parking them for a schema they will
  * never gain. A newer schema version is still parked, so a reintroduced table is not lost. */
-export const RETIRED_BRIDGE_TABLES: ReadonlySet<string> = new Set(["provider_session_entries"]);
+export const RETIRED_BRIDGE_TABLES: ReadonlySet<string> = new Set([
+  "provider_session_entries",
+  "workspace_activity",
+  "reviews",
+  "review_findings",
+]);
 
 /** Explicit column lists make schema changes fail the audit until classified.
  * Atlas's revision pointer and graph are added in B6 before its replication is enabled.
@@ -33,6 +38,7 @@ export const BRIDGE_TABLES: Readonly<Record<string, BridgeTableDefinition>> = {
   ...Object.fromEntries(Object.entries({
     tool_calls: ["id"], workspace_diffs: ["id"],
     assistant_welcomes: ["assistant_id"], assistants: ["id"], assistant_teams: ["id"], assistant_memories: ["id"], assistant_assignments: ["id"], assistant_messages: ["id"],
+    playbooks: ["id"], playbook_files: ["id"], playbook_runs: ["id"], playbook_attempts: ["id"], playbook_deliveries: ["run_id", "step_id"],
     atlas_source_removals: ["id"],
     chat_sections: ["id"],
     home_card_feeds: ["account_id", "provider_id"],
@@ -198,13 +204,6 @@ export const BRIDGE_TABLES: Readonly<Record<string, BridgeTableDefinition>> = {
     localColumns: [], references: {},
     uniqueIndexes: {}, blobColumns: [],
   },
-  "project_resources": {
-    class: "local", primaryKey: ["id"], idKind: "text", stream: "account",
-    ownerRoot: null, primaryRegister: null,
-    registers: {},
-    localColumns: [], references: {},
-    uniqueIndexes: {}, blobColumns: [],
-  },
   "projects": {
     class: "backend-owned", primaryKey: ["id"], idKind: "text", stream: "account",
     ownerRoot: "projects", primaryRegister: "row",
@@ -223,7 +222,7 @@ export const BRIDGE_TABLES: Readonly<Record<string, BridgeTableDefinition>> = {
     class: "backend-owned", primaryKey: ["id"], idKind: "text", stream: "account",
     ownerRoot: "pulses", primaryRegister: "row",
     registers: {"row": ["id", "owner_backend_id", "account_id", "workspace_id", "collection_id", "mode", "provider_id", "model", "title", "prompt", "frequency", "day_of_week", "hour", "minute", "timezone", "thinking_mode", "effort_level", "is_active", "last_run_at", "next_run_at", "last_run_id", "last_error", "created_at", "updated_at"]},
-    localColumns: ["assistant_id", "last_assignment_id", "schedule_enabled"], references: {"account_id": {"table": "accounts", "class": "required"}, "workspace_id": {"table": "workspaces", "class": "required"}, "collection_id": {"table": "collections", "class": "required"}, "provider_id": {"table": "providers", "class": "seeded"}, "last_run_id": {"table": "runs", "class": "required"}},
+    localColumns: ["assistant_id", "last_assignment_id", "schedule_enabled", "schedule"], references: {"account_id": {"table": "accounts", "class": "required"}, "workspace_id": {"table": "workspaces", "class": "required"}, "collection_id": {"table": "collections", "class": "required"}, "provider_id": {"table": "providers", "class": "seeded"}, "last_run_id": {"table": "runs", "class": "required"}},
     uniqueIndexes: {}, blobColumns: [],
   },
   "pulse_webhooks": { class: "local", primaryKey: ["pulse_id"], idKind: "text", stream: "account", ownerRoot: null,
@@ -232,20 +231,6 @@ export const BRIDGE_TABLES: Readonly<Record<string, BridgeTableDefinition>> = {
     primaryRegister: null, registers: {}, localColumns: [], references: {}, uniqueIndexes: {}, blobColumns: [] },
   "pulse_webhook_receipts": { class: "local", primaryKey: ["id"], idKind: "text", stream: "account", ownerRoot: null,
     primaryRegister: null, registers: {}, localColumns: [], references: {}, uniqueIndexes: {}, blobColumns: [] },
-  "review_findings": {
-    class: "backend-owned", primaryKey: ["id"], idKind: "text", stream: "account",
-    ownerRoot: "workspaces", primaryRegister: "row",
-    registers: {"row": ["id", "review_id", "severity", "file", "line_start", "line_end", "message", "reason", "suggestion", "validated", "is_approved", "metadata", "created_at"]},
-    localColumns: [], references: {"review_id": {"table": "reviews", "class": "required"}},
-    uniqueIndexes: {}, blobColumns: [],
-  },
-  "reviews": {
-    class: "backend-owned", primaryKey: ["id"], idKind: "text", stream: "account",
-    ownerRoot: "workspaces", primaryRegister: "row",
-    registers: {"row": ["id", "workspace_id", "title", "summary", "status", "run_id", "metadata", "created_at", "updated_at"]},
-    localColumns: [], references: {"workspace_id": {"table": "workspaces", "class": "required"}, "run_id": {"table": "runs", "class": "required"}},
-    uniqueIndexes: {}, blobColumns: [],
-  },
   "run_artifacts": {
     class: "backend-owned", primaryKey: ["id"], idKind: "run-integer", stream: "run",
     ownerRoot: "runs", primaryRegister: "row",
@@ -295,32 +280,11 @@ export const BRIDGE_TABLES: Readonly<Record<string, BridgeTableDefinition>> = {
     localColumns: ["assistant_id", "chat_section_id"], references: {"account_id": {"table": "accounts", "class": "required"}, "workspace_id": {"table": "workspaces", "class": "required"}, "collection_id": {"table": "collections", "class": "required"}, "space_id": {"table": "spaces", "class": "required"}, "provider_id": {"table": "providers", "class": "seeded"}, "chat_section_id": {"table": "chat_sections", "class": "local"}},
     uniqueIndexes: {}, blobColumns: [],
   },
-  "signals": {
-    class: "local", primaryKey: ["entity_id"], idKind: "text", stream: "account",
-    ownerRoot: null, primaryRegister: null,
-    registers: {},
-    localColumns: [], references: {},
-    uniqueIndexes: {}, blobColumns: [],
-  },
   "spaces": {
     class: "account", primaryKey: ["id"], idKind: "text", stream: "account",
     ownerRoot: null, primaryRegister: "row",
     registers: {"row": ["id", "account_id", "name", "slug", "description", "system_prompt", "model", "icon", "theme_config", "provider_id", "mode", "is_archived", "sort_order", "created_at", "updated_at"]},
     localColumns: [], references: {"account_id": {"table": "accounts", "class": "required"}},
-    uniqueIndexes: {}, blobColumns: [],
-  },
-  "tasks": {
-    class: "local", primaryKey: ["entity_id"], idKind: "text", stream: "account",
-    ownerRoot: null, primaryRegister: null,
-    registers: {},
-    localColumns: [], references: {},
-    uniqueIndexes: {}, blobColumns: [],
-  },
-  "workspace_activity": {
-    class: "backend-owned", primaryKey: ["id"], idKind: "text", stream: "account",
-    ownerRoot: "workspaces", primaryRegister: "row",
-    registers: {"row": ["id", "workspace_id", "type", "title", "summary", "metadata", "ref_id", "created_at"]},
-    localColumns: [], references: {"workspace_id": {"table": "workspaces", "class": "required"}},
     uniqueIndexes: {}, blobColumns: [],
   },
   "workspaces": {

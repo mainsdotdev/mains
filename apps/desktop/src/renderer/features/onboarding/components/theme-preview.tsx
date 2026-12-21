@@ -7,7 +7,6 @@ import {
   Plugin,
   Plus,
   ProjectFolder,
-  RightPanelOpen,
   Search,
   Settings,
   SidebarClose,
@@ -73,7 +72,7 @@ export function ThemePreview({ appearance, variant }: ThemePreviewProps) {
 
         <div className="onboarding-preview-content">
           <div className="onboarding-preview-header">
-            <SidebarClose /><span>A new idea</span><RightPanelOpen />
+            <SidebarClose /><span>A new idea</span>
           </div>
           <div className="onboarding-preview-empty">
             <Mains /><span>What will you build today?</span>

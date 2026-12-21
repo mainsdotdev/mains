@@ -1,15 +1,14 @@
 import { codexPermissionValue, codexPermissionPatch } from "@mains/contracts/codex-permissions";
 import { useEffect, useMemo, useCallback } from "react";
-import { appEvents } from "@/lib/transport";
+import { useProviderModelCatalog } from "./use-provider-model-catalog";
 import {
-  useGetProviderModelsQuery,
   useGetProviderCommandsQuery,
   useGetProviderSkillsQuery,
   useGetProviderByIdQuery,
 } from "@/lib/redux/api/providersApi";
-import { setWorkspaceModel } from "@/lib/redux/slices/workspaceSlice";
+import { rememberModelDisplayName, setWorkspaceModel } from "@/lib/redux/slices/workspaceSlice";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
-import { dedupeModelsByPrettyName, getModelPrettyName } from "@/lib/model-display";
+import { getModelPrettyName } from "@/lib/model-display";
 import {
   getProviderVariant,
   type ProviderVariant,
@@ -27,36 +26,33 @@ export function useProviderModels(
   conversationConfig?: RunSettingConfig,
   onConfigChange?: (patch: RunSettingConfig, source?: SettingsChangeSource) => unknown,
   settingsReady = true,
+  providerInactive = false,
 ) {
   const dispatch = useAppDispatch();
   const caps = getProviderVariant(variant);
 
+  const skipDiscovery = !activeProviderId || providerInactive;
   const persistedModel = useAppSelector(
     (state) =>
       state.workspace.selectedModelByProvider[activeProviderId],
   );
 
-  const {
-    data: providerModels,
-    isLoading: isLoadingModels,
-    isFetching: isFetchingModels,
-    error: modelsError,
-    refetch: refetchModels,
-  } = useGetProviderModelsQuery(activeProviderId, { skip: !activeProviderId });
+  const { providerModels, isLoadingModels, isFetchingModels, modelsError, refetchModels,
+    selectableModels, modelDisplayNames, modelEffortLevelsByDisplayName } = useProviderModelCatalog(activeProviderId, variant, skipDiscovery);
 
-  const { data: providerCommands = [], isLoading: isLoadingCommands } =
+  const { currentData: providerCommands = [], isLoading: isLoadingCommands } =
     useGetProviderCommandsQuery(
       { id: activeProviderId, workspacePath },
-      { skip: !activeProviderId },
+      { skip: skipDiscovery },
     );
 
-  const { data: providerSkills = [], isLoading: isLoadingSkills } =
+  const { currentData: providerSkills = [], isLoading: isLoadingSkills } =
     useGetProviderSkillsQuery(
       { id: activeProviderId, workspacePath },
-      { skip: !activeProviderId || !caps.supportsSkills },
+      { skip: skipDiscovery || !caps.supportsSkills },
     );
 
-  const { data: providerData } = useGetProviderByIdQuery(activeProviderId, {
+  const { currentData: providerData } = useGetProviderByIdQuery(activeProviderId, {
     skip: !activeProviderId,
   });
   const config = (conversationConfig ?? providerData?.config ?? {}) as Record<string, any>;
@@ -131,27 +127,6 @@ export function useProviderModels(
     await onConfigChange?.(patch, source);
   }, [onConfigChange, caps]);
 
-  const selectableModels = useMemo(
-    () => dedupeModelsByPrettyName(providerModels ?? [], variant),
-    [providerModels, variant],
-  );
-
-  const modelDisplayNames = useMemo(
-    () => selectableModels.map((m) => getModelPrettyName(m, variant)),
-    [selectableModels, variant],
-  );
-
-  const modelEffortLevelsByDisplayName = useMemo(
-    () =>
-      Object.fromEntries(
-        selectableModels.map((model) => [
-          getModelPrettyName(model, variant),
-          model.supportedEffortLevels,
-        ]),
-      ),
-    [selectableModels, variant],
-  );
-
   const selectedModel = externalSelectedModel ?? persistedModel ?? "";
   const setSelectedModel = useCallback(
     (model: string, source: SettingsChangeSource = "user") => {
@@ -161,20 +136,28 @@ export function useProviderModels(
     [externalOnModelChange, dispatch, activeProviderId],
   );
 
-  const selectedModelDisplayName = useMemo(() => {
-    if (providerModels) {
-      const model = providerModels.find((m) => m.id === selectedModel);
-      return model ? getModelPrettyName(model, variant) : selectedModel;
-    }
-    return "";
-  }, [providerModels, selectedModel, variant]);
-
   const selectedModelInfo = useMemo(() => {
     if (providerModels) {
       return providerModels.find((m) => m.id === selectedModel) ?? null;
     }
     return null;
   }, [providerModels, selectedModel]);
+
+  // Some provider IDs are opaque. Keep the picker's label when discovery
+  // stops, including when the user reopens the chat after a restart.
+  const backendId = useAppSelector((state) => state.backends?.activeBackendId ?? "local");
+  const labelKey = JSON.stringify([backendId, activeProviderId, selectedModel]);
+  const savedLabel = useAppSelector((state) => state.workspace.modelDisplayNameByKey[labelKey]);
+  const catalogLabel = selectedModelInfo && getModelPrettyName(selectedModelInfo, variant);
+  useEffect(() => {
+    if (!providerInactive && catalogLabel && catalogLabel !== savedLabel) {
+      dispatch(rememberModelDisplayName({ key: labelKey, name: catalogLabel }));
+    }
+  }, [dispatch, providerInactive, catalogLabel, savedLabel, labelKey]);
+
+  const selectedModelDisplayName = catalogLabel ?? (providerInactive
+    ? savedLabel || selectedModel || caps.label
+    : providerModels ? selectedModel : "");
 
   const serviceTiers = useMemo(() => caps.fastMode.kind === "serviceTier"
     ? serviceTierOptions(selectedModelInfo?.serviceTiers) : [], [caps, selectedModelInfo]);
@@ -209,18 +192,6 @@ export function useProviderModels(
     if (isFetchingModels || modelsError) return;
     if (!providerModels.some((m) => m.id === selectedModel)) selectCatalogDefault();
   }, [settingsReady, providerModels, selectedModel, setSelectedModel, isFetchingModels, modelsError]);
-
-  // Background model-capability discovery (e.g. Cursor per-model effort levels)
-  // runs after the initial fast model list returns; refetch to pick up the
-  // enriched metadata when the main process signals it's ready.
-  useEffect(() => {
-    const off = appEvents.providers.onModelsUpdated(({ providerId }) => {
-      if (providerId === activeProviderId) refetchModels();
-    });
-    return () => {
-      off();
-    };
-  }, [activeProviderId, refetchModels]);
 
   // Clamp effort level when switching to a model that doesn't support the
   // current level. The rules live in resolveEffortSelection; this effect only
@@ -267,7 +238,7 @@ export function useProviderModels(
     selectedModelDisplayName,
     modelDisplayNames,
     modelEffortLevelsByDisplayName,
-    isLoadingModels: isLoadingModels || !settingsReady,
+    isLoadingModels: isLoadingModels || (!providerModels && isFetchingModels) || !settingsReady,
     isFetchingModels,
     handleModelChange,
     providerCommands,

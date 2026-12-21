@@ -18,7 +18,7 @@ vi.mock("@xterm/xterm", () => ({ Terminal: class {
   options: any; input = (_data: string) => {};
   cols = 80; rows = 24;
   write = vi.fn((data: string) => { mocks.writes.push({ data, cols: this.cols, rows: this.rows }); });
-  reset = vi.fn(); dispose = vi.fn();
+  reset = vi.fn(); dispose = vi.fn(); focus = vi.fn();
   constructor(options: unknown) { this.options = options; mocks.terms.push(this); }
   loadAddon(addon: any) { addon.terminal = this; } open() {}
   resize(cols: number, rows: number) { this.cols = cols; this.rows = rows; }
@@ -79,6 +79,15 @@ beforeEach(() => {
 afterEach(async () => { cleanup(); await new Promise((resolve) => setTimeout(resolve, 0)); vi.unstubAllGlobals(); });
 
 describe("terminal view lifecycle", () => {
+  it("focuses the active split after attaching and on return without reattaching", async () => {
+    const view = render(<XtermTerminal id="t" persistent focused />);
+    await waitFor(() => expect(mocks.terms[0]?.focus).toHaveBeenCalledTimes(1));
+    view.rerender(<XtermTerminal id="t" persistent focused={false} />);
+    view.rerender(<XtermTerminal id="t" persistent focused />);
+    expect(mocks.terms[0].focus).toHaveBeenCalledTimes(2);
+    expect(mocks.invoke.mock.calls.filter(([channel]) => channel === CHANNELS.terminal.attach)).toHaveLength(1);
+  });
+
   it("cannot reuse the previous terminal's ready state while a replacement is still being created", async () => {
     let finish!: () => void;
     const first = vi.fn(), replacement = vi.fn();

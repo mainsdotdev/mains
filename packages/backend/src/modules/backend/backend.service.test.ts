@@ -4,6 +4,7 @@ import { createTestDb } from "../../../test/setup-db";
 import { appSettings } from "../../db/schema";
 import { clearHandlers, registerHandler } from "../../ipc-kit";
 import { CHANNELS } from "@mains/contracts/channels";
+import { MOBILE_ROUTINE_CALENDAR_EDITING_CAPABILITY, ROUTINE_MONTHLY_CAPABILITY } from "@mains/contracts/routine-schedule";
 import { MANAGED_CLAUDE_HOME_CARDS_CAPABILITY } from "@mains/contracts/mobile-home-cards";
 import { WS_PROTOCOL_VERSION } from "@mains/contracts/ws-protocol";
 import { PENDING_COMMAND_RESULT } from "../../ipc-kit/command-delivery";
@@ -100,6 +101,17 @@ describe("backendService", () => {
   });
 
   describe("describe", () => {
+    it("offers Code sidebar reads only when both lists are present, leaving section edits on desktop", async () => {
+      const { runs } = CHANNELS;
+      registerHandler(runs.listChatSections, async () => ok([]));
+      expect((await backendService.describe({ pairedDevice: true })).capabilities).not.toContain("mobileCodeSidebar");
+      registerHandler(runs.listMobileCodeChats, async () => ok([]));
+      expect((await backendService.describe({ pairedDevice: true })).capabilities).toContain("mobileCodeSidebar");
+      for (const channel of [runs.createChatSection, runs.renameChatSection, runs.deleteChatSection, runs.setChatSection, runs.listChatSectionChats]) {
+        expect(PAIRED_DEVICE_CHANNELS.has(channel) || PAIRED_DEVICE_COMMANDS.has(channel)).toBe(false);
+      }
+    });
+
     it("reports identity, protocol, and the served namespaces", async () => {
       registerHandler("runs:list", async () => ok([]));
       registerHandler("runs:get", async () => ok(null));
@@ -121,6 +133,34 @@ describe("backendService", () => {
       expect(descriptor.capabilities).toEqual([]);
     });
 
+    it("requires a scoped target read and receipt-backed command for mobile handoff", async () => {
+      registerHandler(CHANNELS.runs.handoffInPlace, async () => ok(null));
+      expect((await backendService.describe({ pairedDevice: true })).capabilities).not.toContain("mobileHandoffInPlace");
+      registerHandler(CHANNELS.runs.mobileHandoffTargets, async () => ok(null));
+      expect((await backendService.describe({ pairedDevice: true })).capabilities).toContain("mobileHandoffInPlace");
+      expect(PAIRED_DEVICE_CHANNELS.has(CHANNELS.runs.previewHandoff)).toBe(false);
+      expect(PAIRED_DEVICE_COMMANDS.has(CHANNELS.runs.startHandoff)).toBe(false);
+    });
+
+    it("offers device compatibility features when their paired channels are available", async () => {
+      const { runs, assistants } = CHANNELS;
+      for (const channel of [runs.listPinned, runs.rename, runs.setPinned, runs.continue, runs.steer, runs.fork,
+        runs.updateConversationSettings, assistants.mobileMemory, assistants.mobileAssignments, assistants.mobileRoutines, assistants.mobileManage]) {
+        registerHandler(channel, async () => ok(null));
+      }
+      expect((await backendService.describe({ pairedDevice: true })).capabilities)
+        .toEqual(expect.arrayContaining(["mobileCodePins", "mobileRunTargets", "mobileRoutineCalendar", MOBILE_ROUTINE_CALENDAR_EDITING_CAPABILITY]));
+    });
+
+    it("advertises monthly schedules to clients that can create and edit calendar routines", async () => {
+      const api = CHANNELS.pulse;
+      registerHandler(api.createRoutine, async () => ok(null));
+      expect((await backendService.describe()).capabilities).not.toContain(ROUTINE_MONTHLY_CAPABILITY);
+      registerHandler(api.update, async () => ok(null));
+      expect((await backendService.describe()).capabilities).toContain(ROUTINE_MONTHLY_CAPABILITY);
+      expect((await backendService.describe({ pairedDevice: true })).capabilities).not.toContain(ROUTINE_MONTHLY_CAPABILITY);
+    });
+
     it("advertises Claude Home Cards to desktop when settings are reachable and to phones with the full feed", async () => {
       const { getHomeCardSettings, listHomeCardSources, setHomeCardSettings, homeCardFeed, setHomeCardDone, homeCardDoneStatus } = CHANNELS.backend;
       registerHandler(getHomeCardSettings, async () => ok(null));
@@ -132,6 +172,14 @@ describe("backendService", () => {
 
       for (const channel of [homeCardFeed, setHomeCardDone, homeCardDoneStatus]) registerHandler(channel, async () => ok(null));
       expect((await backendService.describe({ pairedDevice: true })).capabilities).toContain(MANAGED_CLAUDE_HOME_CARDS_CAPABILITY);
+    });
+
+    it("advertises idle forks only to clients that can reach the fork handler", async () => {
+      expect((await backendService.describe()).capabilities).not.toContain("idleConversationFork");
+      registerHandler(CHANNELS.runs.fork, async () => ok(null));
+      for (const pairedDevice of [true, false]) {
+        expect((await backendService.describe({ pairedDevice })).capabilities).toContain("idleConversationFork");
+      }
     });
 
     it("advertises the mobile goal summary when the reader is registered", async () => {
@@ -245,6 +293,7 @@ describe("backendService", () => {
         "runs:dismissAsyncQuestions",
         "runs:execute",
         "runs:fork",
+        "runs:handoffInPlace",
         "runs:inputStatus",
         "runs:moveToCollection",
         "runs:rename",
@@ -555,6 +604,7 @@ describe("PAIRED_DEVICE_EVENTS", () => {
       "providers:mobileGoalChanged",
       "providers:modelsUpdated",
       "providers:skillsUpdated",
+      "runs:chatSectionsChanged",
       "runs:diffUpdated",
       "runs:ephemeralEvent",
       "runs:eventPersisted",

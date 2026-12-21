@@ -3,14 +3,17 @@
 import { useCallback, useState, type ComponentProps } from "react";
 import { configureStore } from "@reduxjs/toolkit";
 import { Provider } from "react-redux";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import workspaceReducer from "@/lib/redux/slices/workspaceSlice";
+import workspaceReducer, { rememberRunSettings, setComposerContextKey } from "@/lib/redux/slices/workspaceSlice";
 import { KeyboardShortcutsProvider } from "@/providers/keyboard-shortcuts-provider";
+import { PaneFocusContext } from "@/hooks/pane-context";
 import { resolveKeyboardShortcut } from "../../../../shared/keyboard-shortcuts";
 import { buildRunContextPayload } from "../lib/run-context-payload";
+import { getCurrentChatDraft } from "../hooks/use-current-chat-draft";
 import { WorkspaceInput } from "./workspace-input";
+import type { Space } from "@/lib/redux/api/spaceApi";
 import type { FollowUpAnchor } from "./follow-up-suggestion";
 
 const { space, plugin, page, openLink, atlasQuery, followUpQuery } = vi.hoisted(() => ({
@@ -27,14 +30,29 @@ vi.mock("@/lib/redux/api", () => ({
   useGetAppSettingsQuery: () => ({ data: { activeSpaceId: space.id } }),
   useGetSpacesQuery: () => ({ data: [space] }),
   useGetProviderAccountInfoQuery: () => ({}),
-  useListProjectIssuesQuery: () => ({}),
 }));
 vi.mock("@/lib/redux/api/assistantsApi", () => ({ useAssistantOverviewQuery: () => ({}) }));
 vi.mock("@/lib/redux/api/atlasApi", () => ({ useAtlasLibraryQuery: atlasQuery }));
 vi.mock("@/lib/redux/api/shellApi", () => ({ useGetMentionableAppsQuery: () => ({}) }));
+vi.mock("@/lib/transport", async (load) => ({
+  ...await load<typeof import("@/lib/transport")>(),
+  appEvents: { providers: { onModelsUpdated: () => () => {} } },
+}));
 vi.mock("@/lib/redux/api/providersApi", async (load) => ({
   ...await load<typeof import("@/lib/redux/api/providersApi")>(),
   useGetProviderByIdQuery: () => ({ currentData: { isEnabled: true, config: {} } }),
+  useGetProviderRateLimitsQuery: () => ({}),
+  useGetProviderCommandsQuery: () => ({ currentData: [] }),
+  useGetProviderSkillsQuery: () => ({ currentData: [plugin] }),
+  useGetProviderAccountInfoQuery: () => ({}),
+  useGetCodexPermissionsQuery: () => ({ currentData: { profilesSupported: false, profiles: [],
+    allowedSandboxModes: null, allowedApprovalPolicies: null, requiresNamedProfile: false }, refetch: vi.fn() }),
+  useGetProviderModelsQuery: (id: string, { skip }: { skip: boolean }) => ({
+    currentData: skip ? undefined : id === "claude_code"
+      ? [{ id: "sonnet", displayName: "Sonnet", supportsFastMode: true, supportedEffortLevels: ["medium", "high"] }]
+      : [{ id: "gpt-astra", displayName: "Astra", serviceTiers: [{ id: "fast", name: "Fast" }], supportedEffortLevels: ["medium", "high"] },
+        { id: "standard", displayName: "Standard only" }],
+  }),
 }));
 vi.mock("@/lib/redux/api/runsApi", async (load) => ({
   ...await load<typeof import("@/lib/redux/api/runsApi")>(),
@@ -47,15 +65,6 @@ vi.mock("../hooks/use-open-file-in-editor", () => ({ useOpenFileInEditor: () => 
 vi.mock("../hooks/use-open-composer-mention", () => ({ useOpenComposerMention: () => vi.fn() }));
 vi.mock("../hooks/use-realtime-voice", () => ({
   useRealtimeVoice: () => ({ state: { phase: "idle", runId: null, muted: false } }),
-}));
-vi.mock("../hooks/use-provider-models", () => ({
-  useProviderModels: () => ({
-    selectedModelDisplayName: "Test Model",
-    modelDisplayNames: ["Test Model"],
-    modelEffortLevelsByDisplayName: {},
-    providerCommands: [],
-    providerSkills: [plugin],
-  }),
 }));
 
 function renderComposer(
@@ -105,6 +114,42 @@ const sendFollowUpShortcut = {
   ctrlKey: resolveKeyboardShortcut("composer.sendFollowUp", {})?.startsWith("Control+"),
 };
 
+describe("New chat focus", () => {
+  it("focuses the draft on each visit without replacing the editor or losing text", async () => {
+    const store = configureStore({ reducer: { workspace: workspaceReducer } });
+    const draft = (visit: string, focused = true) => (
+      <Provider store={store}>
+        <KeyboardShortcutsProvider>
+          <button>New chat</button>
+          <PaneFocusContext.Provider value={focused}>
+            <WorkspaceInput mode="developer" layout="centered" goal="Keep this draft"
+              onGoalChange={vi.fn()} onSubmit={vi.fn()} activeRun={undefined} isLoading={false}
+              isNewRunTabActive newChatFocusKey={visit} />
+          </PaneFocusContext.Provider>
+        </KeyboardShortcutsProvider>
+      </Provider>
+    );
+    const view = render(draft("first"));
+    const editor = screen.getByRole("textbox");
+    await waitFor(() => expect(document.activeElement).toBe(editor));
+    const button = screen.getByRole("button", { name: "New chat" });
+    button.focus();
+    view.rerender(draft("first"));
+    await new Promise(requestAnimationFrame);
+    expect(document.activeElement).toBe(button);
+    view.rerender(draft("second"));
+    await waitFor(() => expect(document.activeElement).toBe(editor));
+    expect(editor.textContent).toBe("Keep this draft");
+    expect(window.getSelection()?.isCollapsed).toBe(true);
+    expect(window.getSelection()?.focusOffset).toBe(editor.childNodes.length);
+
+    button.focus();
+    view.rerender(draft("third", false));
+    await new Promise(requestAnimationFrame);
+    expect(document.activeElement).toBe(button);
+  });
+});
+
 describe("Codex follow-up suggestion", () => {
   const suggestion = "Run the focused tests.";
   const completedRun = {
@@ -114,6 +159,93 @@ describe("Codex follow-up suggestion", () => {
   } as const;
   beforeEach(() => {
     followUpQuery.mockImplementation((_turn, { skip }) => ({ currentData: skip ? undefined : suggestion }));
+  });
+
+  it("browses enabled providers without changing the inactive chat and stages a model until Enter", async () => {
+    const onSubmit = vi.fn();
+    const spaces = [{ id: "claude-space", providerId: "claude_code" }, { id: "codex-space", providerId: "codex" }] as Space[];
+    const changeOriginal = vi.fn();
+    const { user, editor, store } = renderComposer("developer", { ...completedRun, providerInactive: true,
+      providerId: "cursor", activeRun: { ...completedRun.activeRun, providerId: "cursor" }, selectedModel: "Test Model",
+      settingsConfig: { mode: "agent", fastMode: true }, onSettingsConfigChange: changeOriginal, onModelChange: changeOriginal,
+      handoffTargets: { spaces, disabled: false }, onSubmit });
+    store.dispatch(rememberRunSettings({ backendId: null, providerId: "codex", settings: {
+      model: "old", config: { sandboxMode: "read-only", serviceTier: "fast" },
+    } }));
+    expect(screen.queryByRole("button", { name: "Permission mode" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Run the focused tests/ })).toBeNull();
+    await user.type(editor, "Keep this draft");
+    fireEvent.keyDown(editor, { key: "Enter", code: "Enter" });
+    expect(editor.textContent).toBe("Keep this draft");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send prompt" }).disabled).toBe(true);
+    await user.click(screen.getByText("Test Model"));
+    const menu = screen.getByRole("menu", { name: "Model selection" });
+    expect(menu.style.height).toBe("240px");
+    expect(within(menu).getByRole("menuitemradio", { name: "Sonnet" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Cursor" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Codex" }));
+    expect(within(menu).getByRole("menuitemradio", { name: "Astra" })).toBeTruthy();
+    expect(screen.getByText("Test Model").closest("button")?.className).toContain("opacity-60");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send prompt" }).disabled).toBe(true);
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    await user.click(screen.getByText("Test Model"));
+    await user.click(screen.getByRole("button", { name: "Codex" }));
+    fireEvent.mouseEnter(screen.getByRole("menuitemradio", { name: "Astra" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /high/i }));
+    expect(screen.getByRole("button", { name: /Astra\s*High/i }).className).not.toContain("opacity-60");
+    const permission = screen.getByRole("button", { name: "Permission mode" });
+    expect(permission.textContent).toContain("Read Only");
+    await user.click(permission);
+    await user.click(screen.getByRole("menuitemradio", { name: /Workspace Write/ }));
+    await user.click(screen.getByRole("button", { name: "Speed: Fast" }));
+    await user.click(screen.getByRole("menuitemradio", { name: "Standard" }));
+    await user.click(screen.getByRole("button", { name: "Goal" }));
+    expect(screen.getByRole("button", { name: "Speed: Standard" })).toBeTruthy();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(changeOriginal).not.toHaveBeenCalled();
+    expect(Object.values(store.getState().workspace.lastRunSettingsByProvider)[0]?.config).toMatchObject({
+      sandboxMode: "read-only", serviceTier: "fast",
+    });
+    expect(editor.textContent).toBe("Keep this draft");
+    fireEvent.keyDown(editor, { key: "Enter", code: "Enter" });
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith(undefined, {
+      handoff: { targetSpaceId: "codex-space", selection: { model: "gpt-astra", effort: "high", thinkingMode: true,
+        config: { sandboxMode: "workspace-write", permissionProfile: "", serviceTier: "default", goalMode: true, planMode: false },
+      } },
+    });
+  });
+
+  it("uses only the chosen model's speed and permissions after changing handoff targets", async () => {
+    const onSubmit = vi.fn();
+    const spaces = [{ id: "claude-space", providerId: "claude_code" }, { id: "codex-space", providerId: "codex" }] as Space[];
+    const { user, editor } = renderComposer("developer", { ...completedRun, providerInactive: true,
+      activeRun: { ...completedRun.activeRun, providerId: "cursor" }, providerId: "cursor", selectedModel: "Auto",
+      handoffTargets: { spaces, disabled: false }, onSubmit });
+    await user.type(editor, "Continue here");
+    await user.click(screen.getByText("Auto"));
+    await user.click(screen.getByRole("menuitemradio", { name: "Sonnet" }));
+    await user.click(screen.getByRole("button", { name: "Fast" }));
+    await user.click(screen.getByRole("button", { name: "Permission mode" }));
+    await user.click(screen.getByRole("menuitemradio", { name: /Ask permissions/ }));
+    await user.click(screen.getByRole("button", { name: /Sonnet/ }));
+    await user.click(screen.getByRole("button", { name: "Codex" }));
+    expect(screen.getByRole("button", { name: "Permission mode" }).textContent).toContain("Ask");
+    await user.click(screen.getByRole("menuitemradio", { name: "Astra" }));
+    await user.click(screen.getByRole("button", { name: "Speed: Standard" }));
+    await user.click(screen.getByRole("menuitemradio", { name: "Fast" }));
+    await user.click(screen.getByRole("button", { name: "Permission mode" }));
+    await user.click(screen.getByRole("menuitemradio", { name: /Read Only/ }));
+    await user.click(screen.getByRole("button", { name: /Astra/ }));
+    await user.click(screen.getByRole("menuitemradio", { name: "Standard only" }));
+    expect(screen.queryByRole("button", { name: /Speed:/ })).toBeNull();
+    expect(onSubmit).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Send prompt" }));
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith(undefined, {
+      handoff: { targetSpaceId: "codex-space", selection: { model: "standard", effort: "", thinkingMode: false,
+        config: { sandboxMode: "read-only", permissionProfile: "", serviceTier: "default" },
+      } },
+    });
   });
 
   it("offers Edit next to the transcript bubble and opens an editable draft", async () => {
@@ -242,7 +374,36 @@ describe("Work composer plugin suggestions", () => {
   });
 });
 
+it("keeps issue numbers as plain text in the Code composer", async () => {
+  const { store, user, editor } = renderComposer("developer");
+
+  await user.type(editor, "Look at #42");
+
+  expect(editor.textContent).toBe("Look at #42");
+  expect(screen.queryByRole("menu", { name: "Context suggestions" })).toBeNull();
+  expect(store.getState().workspace.contextItems).toEqual([]);
+});
+
 describe("Atlas page mentions", () => {
+  it("adds a Search result to the existing draft and retires the handle when the chat changes", async () => {
+    const { store, user, editor } = renderComposer("work");
+    act(() => { store.dispatch(setComposerContextKey("chat-1")); });
+    await user.type(editor, "Review the roadmap");
+    const draft = getCurrentChatDraft()!;
+    expect(draft.liveAtlasPages).toBe(true);
+    const addition = { kind: "page", page: { pageId: page.id, title: page.title, icon: page.metadata.icon } } as const;
+    act(() => { draft.add(addition); draft.add(addition); });
+
+    expect(screen.getAllByRole("link", { name: page.title })).toHaveLength(1);
+    expect(editor.textContent).toContain("Review the roadmap");
+    expect(store.getState().workspace.contextItems).toEqual([{ kind: "atlas-page", ...addition.page }]);
+
+    act(() => { store.dispatch(setComposerContextKey("chat-2")); });
+    expect(getCurrentChatDraft()).not.toBe(draft);
+    act(() => { draft.add(addition); });
+    expect(store.getState().workspace.contextItems).toEqual([]);
+  });
+
   it("searches saved pages, inserts an icon chip and passes the page ID as context", async () => {
     const { store, user, editor } = renderComposer();
 

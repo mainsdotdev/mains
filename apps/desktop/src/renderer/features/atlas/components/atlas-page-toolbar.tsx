@@ -1,4 +1,8 @@
+import { useContext } from "react";
+import { createPortal } from "react-dom";
+import { EditorToolbarHost } from "@/components/layout/split/editor-toolbar-host";
 import { Button, Text } from "@/components/ui";
+import { NEUTRAL_ICON_CLASS } from "@/lib/icon-registry";
 import { Star } from "@/components/ui/icons/space";
 import type { AtlasPageAction } from "../lib/page-actions";
 import { AtlasPageMenu } from "./atlas-page-menu";
@@ -11,7 +15,6 @@ interface AtlasPageToolbarProps {
   trashed: boolean;
   collectionId: string | null;
   collections: { id: string; name: string }[];
-  onBack: () => void;
   onFavorite: () => void;
   onAction: (action: AtlasPageAction) => void;
 }
@@ -23,29 +26,18 @@ export function AtlasPageToolbar({
   trashed,
   collectionId,
   collections,
-  onBack,
   onFavorite,
   onAction,
 }: AtlasPageToolbarProps) {
-  return (
-    <div className="flex h-10 shrink-0 items-center justify-between gap-2 px-4">
-      <nav
-        aria-label="Page breadcrumb"
-        className="flex min-w-0 items-center gap-1 text-base"
-      >
-        <Button variant="ghost" className="min-h-7 shrink-0 px-1.5" onClick={onBack}>
-          Pages
-        </Button>
-        <Text size="s" variant="muted" aria-hidden="true" className="shrink-0 text-primary-600">
-          /
+  const host = useContext(EditorToolbarHost);
+  const toolbar = (
+    <div className="flex min-w-0 flex-1 items-center justify-between gap-2 pl-3">
+      <span aria-current="page" className="flex min-w-0 items-center gap-2">
+        <AtlasPageIcon icon={icon} className={NEUTRAL_ICON_CLASS} />
+        <Text as="span" size="s" className="truncate font-medium">
+          {title || "Untitled page"}
         </Text>
-        <span aria-current="page" className="flex min-w-0 items-center gap-1">
-          <AtlasPageIcon icon={icon} className="size-4 shrink-0 text-primary-600 dark:text-primary-400" />
-          <Text as="span" size="s" variant="muted" className="truncate">
-            {title || "Untitled page"}
-          </Text>
-        </span>
-      </nav>
+      </span>
       <div className="flex shrink-0 items-center gap-1">
         <Button
           variant="icon"
@@ -53,12 +45,14 @@ export function AtlasPageToolbar({
             isFavorite ? "Remove page from favorites" : "Add page to favorites"
           }
           aria-pressed={isFavorite}
-          tooltip="Favorite"
+          tooltip={isFavorite ? "Remove from favorites" : "Favorite"}
+          tooltipPosition="bottom"
           onClick={onFavorite}
         >
           <Star filled={isFavorite} className={isFavorite ? "text-accent" : ""} />
         </Button>
         <AtlasPageMenu
+          tooltip="Page options"
           trashed={trashed}
           collectionId={collectionId}
           collections={collections}
@@ -67,4 +61,6 @@ export function AtlasPageToolbar({
       </div>
     </div>
   );
+  if (host === undefined) return toolbar;
+  return host && createPortal(toolbar, host);
 }

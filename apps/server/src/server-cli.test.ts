@@ -46,6 +46,18 @@ afterEach(() => {
 });
 
 describe("runServerCli argument validation", () => {
+  it("rejects older Node-API versions before touching data or opening SQLite", async () => {
+    const dataDir = makeDataDir();
+    vi.stubGlobal("process", {
+      ...process,
+      versions: { ...process.versions, napi: "9" },
+    });
+
+    await expect(runServerCli(["serve", "--data-dir", dataDir])).rejects.toThrow("Node-API 10");
+    expect(fs.existsSync(dataDir)).toBe(false);
+    expect(mocks.startStandaloneServer).not.toHaveBeenCalled();
+  });
+
   it("rejects a missing token value before creating a token or starting a server", async () => {
     const dataDir = makeDataDir();
 

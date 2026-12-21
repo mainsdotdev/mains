@@ -3,11 +3,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { debounceEditorSearchInput } from "./editor-search-debounce";
 
-/** A stand-in for the editor: its find box lives in an open shadow root. */
+/** The search panel has its own shadow root inside the editor's. */
 function mountEditor() {
   const root = document.createElement("div");
   const host = document.createElement("diffs-container");
   const shadow = host.attachShadow({ mode: "open" });
+  const panel = document.createElement("div");
+  panel.dataset.searchPanel = "";
+  shadow.appendChild(panel);
   const input = document.createElement("input");
   input.dataset.search = "";
   const seen: string[] = [];
@@ -15,7 +18,7 @@ function mountEditor() {
   // The library assigns its handlers as properties, like this.
   input.oninput = () => seen.push(input.value);
   input.onkeydown = (event) => keys.push(`${event.key}:${seen.length}`);
-  shadow.appendChild(input);
+  panel.attachShadow({ mode: "open" }).appendChild(input);
   root.appendChild(host);
   document.body.appendChild(root);
   return { root, input, seen, keys };

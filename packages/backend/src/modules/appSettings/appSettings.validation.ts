@@ -24,6 +24,14 @@ export function sanitizeAppSettingsPatch(
   if (!patch || typeof patch !== "object") return null;
   const out: AppSettingsPatch = {};
   for (const [key, value] of Object.entries(patch as Record<string, unknown>)) {
+    if (key === "playbookCondition") {
+      const { providerId, model } = (value ?? {}) as Partial<NonNullable<AppSettingsPatch["playbookCondition"]>>;
+      if (typeof providerId !== "string" || typeof model !== "string" || !!providerId !== !!model ||
+          [providerId, model].some(s => s.length > 200 || s !== s.trim() || /\p{Cc}/u.test(s))) {
+        throw new Error("Choose a provider and model for Condition");
+      }
+      out.playbookCondition = { providerId, model };
+    }
     if (MUTABLE_FIELDS.has(key as keyof AppSettingsPatch)) {
       (out as Record<string, unknown>)[key] = value;
     }

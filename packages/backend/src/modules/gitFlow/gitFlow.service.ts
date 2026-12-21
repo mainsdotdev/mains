@@ -21,8 +21,6 @@ import { basename } from "node:path";
 import { promisify } from "node:util";
 import {
   workspaceService,
-  logWorkspaceActivity,
-  emitFindingsChanged,
 } from "../workspace";
 import { runSessionRegistry } from "../runs/run-session-registry";
 import { gitService, parsePerFileDiffStats, type DiffFileStatus } from "../git";
@@ -200,15 +198,34 @@ function cleanGenerated(text: string): string {
   return t;
 }
 
+type GitWorkspace = {
+  rootPath: string;
+  projectId: string | null;
+  baseBranch: string | null;
+};
+
+// Checking out a stacked branch's parent leaves the saved PR target intact.
+// Fall back to the project default for this checkout only.
+async function resolvePrBranches(workspace: GitWorkspace, currentBranch?: string) {
+  const head = currentBranch ?? await gitService.getCurrentBranch(workspace.rootPath);
+  const project = workspace.projectId ? await projectsService.get(workspace.projectId) : null;
+  const defaultBranch = project?.defaultBranch ||
+    (head === "main" || head === "master" ? head : null);
+  return {
+    isDefaultBranch: head === defaultBranch,
+    baseBranch: workspace.baseBranch && workspace.baseBranch !== head
+      ? workspace.baseBranch
+      : defaultBranch,
+  };
+}
+
 export const gitFlowService = {
   // ───────────────────────────────────────────────────────────
   // Internal helpers
   // ───────────────────────────────────────────────────────────
 
   /** Resolve a workspace's on-disk root; throws when it has none. */
-  async resolveRoot(
-    workspaceId: string,
-  ): Promise<{ rootPath: string; projectId: string | null }> {
+  async resolveRoot(workspaceId: string): Promise<GitWorkspace> {
     assertOwnedRecord("workspaces", workspaceId);
     const workspace = await workspaceService.get(workspaceId);
     if (!workspace) throw new Error("Workspace not found");
@@ -217,6 +234,7 @@ export const gitFlowService = {
     return {
       rootPath: workspace.rootPath,
       projectId: workspace.projectId ?? null,
+      baseBranch: workspace.baseBranch,
     };
   },
 
@@ -305,31 +323,12 @@ export const gitFlowService = {
     }
   },
 
-  /**
-   * The branch a PR should target: the workspace's explicit base branch first,
-   * then the project's default branch.
-   */
-  async resolveBaseBranch(workspaceId: string | null): Promise<string | null> {
-    if (!workspaceId) return null;
-    assertOwnedRecord("workspaces", workspaceId);
-    const workspace = await workspaceService.get(workspaceId);
-    if (!workspace) return null;
-    if (workspace.baseBranch) return workspace.baseBranch;
-    if (workspace.projectId) {
-      const project = await projectsService.get(workspace.projectId);
-      if (project?.defaultBranch) return project.defaultBranch;
-    }
-    return null;
-  },
-
   // ───────────────────────────────────────────────────────────
   // Shared building blocks (also used by the MCP tools)
   // ───────────────────────────────────────────────────────────
 
   /**
-   * Stage (per `stage`) + commit + recapture the post-commit diff so the
-   * Changes tab reflects a clean tree, clear accepted findings, and log the
-   * activity. Drives the git-actions panel's commit row.
+   * Stage and commit, then refresh the Changes tab.
    */
   async performCommit(params: {
     workspaceId: string | null;
@@ -355,25 +354,13 @@ export const gitFlowService = {
       if (runId && newHead) {
         runSessionRegistry.get(runId)?.updateBaseRef(newHead);
       }
-
-      // Committed code is accepted — drop its review findings.
-      if (workspaceId) {
-        await workspaceService.deleteFindingsByWorkspace(workspaceId);
-        emitFindingsChanged(workspaceId);
-        logWorkspaceActivity({
-          workspaceId,
-          type: "commit",
-          title: message.split("\n")[0],
-          refId: newHead ?? undefined,
-        });
-      }
     } catch (error) { console.error("[GitFlow] Commit accepted; workspace projection failed:", error); }
 
     return result;
   },
 
   /**
-   * Verify the remote, run `gh pr create`, and log the activity. Drives the
+   * Verify the remote and run `gh pr create`. Drives the
    * git-actions panel's PR row. Throws on failure (callers wrap).
    */
   async performCreatePR(params: {
@@ -435,21 +422,6 @@ export const gitFlowService = {
     const output = stdout.trim();
     const prUrl = createdPrUrl(output);
     if (!prUrl) throw new Error("GitHub CLI did not return the created pull request URL.");
-
-    if (workspaceId) {
-      try { logWorkspaceActivity({
-        workspaceId,
-        type: "pr",
-        title: params.title,
-        summary: params.body,
-        refId: prUrl ?? undefined,
-        metadata: {
-          base: params.base,
-          draft: params.draft,
-          labels: params.labels,
-        },
-      }); } catch (error) { console.error("[GitFlow] Post-PR activity failed:", error); }
-    }
 
     return { url: prUrl, stdout: output, stderr: stderr?.trim() || undefined, ...(warning ? { warning } : {}) };
   },
@@ -561,7 +533,8 @@ export const gitFlowService = {
      */
     base?: string;
   }): Promise<{ title: string; body: string }> {
-    const { rootPath } = await this.resolveRoot(params.workspaceId);
+    const workspace = await this.resolveRoot(params.workspaceId);
+    const { rootPath } = workspace;
 
     // Prefer the branch diff vs its base — that's what the PR will actually
     // contain, and unlike the working-tree/staged diffs it's still populated
@@ -569,7 +542,7 @@ export const gitFlowService = {
     // base first (the PR target), then the local base. Fall back to the
     // complete working-tree preview when no branch diff is available.
     const baseBranch =
-      params.base?.trim() || (await this.resolveBaseBranch(params.workspaceId));
+      params.base?.trim() || (await resolvePrBranches(workspace)).baseBranch;
     let diff = "";
     let baseRef: string | null = null;
     if (baseBranch) {
@@ -683,10 +656,7 @@ export const gitFlowService = {
     const hasRemote = remotes.some((r) => r.name === "origin");
     const branch = branchName ?? status.current ?? "";
 
-    const baseBranch = await this.resolveBaseBranch(workspaceId);
-    const isDefaultBranch = baseBranch
-      ? branch === baseBranch
-      : branch === "main" || branch === "master";
+    const { baseBranch, isDefaultBranch } = await resolvePrBranches(workspace, branch);
 
     // Use the exact same computation the sidebar / Changes tab rely on
     // (captureDiffSnapshot), anchored to the current HEAD like resyncDiff — so
@@ -792,7 +762,6 @@ export const gitFlowService = {
           if (JSON.stringify(await gitService.getRemotes(rootPath)) !== JSON.stringify(pushRemotes)) throw new Error("The remote changed after this commit; inspect the push target before continuing");
           await this.assertRemoteMatches(params.workspaceId, rootPath);
           await gitService.push(rootPath, { branch });
-          logWorkspaceActivity({ workspaceId: params.workspaceId, type: "push", title: "You pushed changes", metadata: { branch } });
         }
         return { ...result, pushed: !!params.push };
       });
@@ -810,12 +779,6 @@ export const gitFlowService = {
       }
       await this.assertRemoteMatches(workspaceId, rootPath);
       await gitService.push(rootPath, { branch });
-      logWorkspaceActivity({
-        workspaceId,
-        type: "push",
-        title: "You pushed changes",
-        metadata: { branch },
-      });
       return { hash: "", summary: "Pushed", pushed: true };
     });
   },
@@ -851,13 +814,6 @@ export const gitFlowService = {
         console.error("[GitFlow] Post-pull diff resync failed:", err);
       }
 
-      logWorkspaceActivity({
-        workspaceId,
-        type: "pull",
-        title: `You pulled ${received} commit${received === 1 ? "" : "s"}`,
-        metadata: { branch, commits: received },
-      });
-
       return { branch, received };
     });
   },
@@ -866,13 +822,23 @@ export const gitFlowService = {
   // Publish (create the GitHub repo for a repo with no remote)
   // ───────────────────────────────────────────────────────────
 
-  async getGitHubCliStatus(): Promise<GitHubCliStatus> {
+  async getGitHubCliStatus(includeProfile = false): Promise<GitHubCliStatus> {
     try {
       const { stdout } = await execFileAsync(
         "gh",
-        ["api", "user", "--jq", ".login"],
+        ["api", "user", "--jq", includeProfile ? "{login, name, avatar_url}" : ".login"],
         { timeout: 15_000, env: { ...process.env, GH_PROMPT_DISABLED: "1" } },
       );
+      if (includeProfile) {
+        const user = JSON.parse(stdout) as { login?: unknown; name?: unknown; avatar_url?: unknown };
+        const login = typeof user.login === "string" ? user.login.trim() : "";
+        if (!login) return { status: "unavailable" };
+        const displayName = (typeof user.name === "string" && user.name.trim()) || login;
+        const avatarUrl = typeof user.avatar_url === "string" && URL.parse(user.avatar_url)?.protocol === "https:"
+          ? user.avatar_url
+          : "";
+        return { status: "ready", login, profile: { displayName, avatarUrl } };
+      }
       const login = stdout.trim();
       return login ? { status: "ready", login } : { status: "unavailable" };
     } catch (error) {
@@ -995,7 +961,8 @@ export const gitFlowService = {
    */
   async createPr(params: CreatePrPayload): Promise<CreatePrResult> {
     return runGitOperation(params, "pr", async (scope) => {
-      const { rootPath } = await this.resolveRoot(params.workspaceId);
+      const workspace = await this.resolveRoot(params.workspaceId);
+      const { rootPath } = workspace;
       await scope.bind(rootPath);
       return scope.step("result", async () => {
         let accepted = false;
@@ -1038,7 +1005,7 @@ export const gitFlowService = {
           const context = await scope.step("context", async () => {
             const head = await gitService.getCurrentBranch(rootPath);
             if (!head || head === "HEAD") throw new Error("Cannot create a pull request from a detached HEAD");
-            const base = params.base?.trim() || (await this.resolveBaseBranch(params.workspaceId)) || undefined;
+            const base = params.base?.trim() || (await resolvePrBranches(workspace, head)).baseBranch || undefined;
             if (base === head) throw new Error(`Cannot create a pull request from "${head}" to itself`);
             return { head, base, hash: await gitService.getHeadSha(rootPath), remotes: await gitService.getRemotes(rootPath) };
           });

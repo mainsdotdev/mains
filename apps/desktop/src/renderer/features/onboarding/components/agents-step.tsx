@@ -29,18 +29,11 @@ export function AgentsStep({
 }: AgentsStepProps) {
   const [setup, setSetup] = useState<ProviderVariant | null>(null);
   const claude = getProviderVariant("claude");
-  const copilot = getProviderVariant("copilot");
   const antigravity = getProviderVariant("antigravity");
   const claudeOption = options.find((option) => option.variant === claude.variant);
-  const copilotOption = options.find((option) => option.variant === copilot.variant);
   const antigravityOption = options.find((option) => option.variant === antigravity.variant);
   const claudeAccountQuery = useGetProviderAccountInfoQuery(claude.providerId, {
     skip: !claudeOption?.available,
-    refetchOnFocus: true,
-    refetchOnMountOrArgChange: true,
-  });
-  const copilotAccountQuery = useGetProviderAccountInfoQuery(copilot.providerId, {
-    skip: !copilotOption?.available,
     refetchOnFocus: true,
     refetchOnMountOrArgChange: true,
   });
@@ -51,7 +44,6 @@ export function AgentsStep({
   });
   const accountQueries: Partial<Record<ProviderVariant, typeof claudeAccountQuery>> = {
     claude: claudeAccountQuery,
-    copilot: copilotAccountQuery,
     antigravity: antigravityAccountQuery,
   };
   const setupProvider = setup ? getProviderVariant(setup) : null;
@@ -144,9 +136,7 @@ export function AgentsStep({
           {isSignedIn
             ? connectedAccount?.type === "claude"
               ? `Signed in as ${connectedAccount.email}.`
-              : connectedAccount?.type === "copilot" && connectedAccount.login
-                ? `Signed in as ${connectedAccount.login}.`
-                : `${provider.label} is ready to use.`
+              : `${provider.label} is ready to use.`
             : installCommand
               ? "Install the CLI in your terminal, then sign in to your account."
               : option?.installed
@@ -171,7 +161,7 @@ export function AgentsStep({
             <code>{loginCommand ?? provider.authLoginCommand}</code>
             <CopyButton
               variant="icon"
-              tooltip="Copy sign-in command"
+              tooltip="Copy command"
               text={loginCommand ?? provider.authLoginCommand}
             />
           </div>
@@ -271,7 +261,7 @@ export function AgentsStep({
           return (
             <div className="onboarding-provider-row" key={option.variant}>
               <label
-                className="onboarding-provider-choice glass-outline"
+                className="onboarding-provider-choice"
                 data-unavailable={disabled || undefined}
               >
                 <Checkbox

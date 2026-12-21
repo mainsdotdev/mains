@@ -20,6 +20,7 @@ import * as v2 from "./v2";
 import * as v3 from "./v3";
 import * as v4 from "./v4";
 import * as v5 from "./v5";
+import * as v6 from "./v6";
 
 type SeedVersion = {
   version: number;
@@ -32,6 +33,7 @@ const SEEDS: SeedVersion[] = [
   { version: 3, run: v3.run },
   { version: 4, run: v4.run },
   { version: 5, run: v5.run },
+  { version: 6, run: v6.run },
 ];
 
 export const CURRENT_SEED_VERSION = SEEDS.length;

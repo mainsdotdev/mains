@@ -5,8 +5,35 @@ import { copyFileSync, mkdirSync, readdirSync, existsSync, cpSync } from 'fs';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { homedir } from 'node:os';
 
 const bootstrapPath = fileURLToPath(new URL('./src/main/bootstrap.cjs', import.meta.url));
+const menuDir = fileURLToPath(new URL('./src/main/windows/new-menu/', import.meta.url));
+const menuSources = ['popover.m', 'shortcut.m', 'rail-glass.m', 'command-menu.m'].map(file => path.join(menuDir, file));
+
+// Forge can cross-package Intel on Apple Silicon. The addon only uses stable
+// Node-API, so one universal binary serves both builds and needs no npm rebuild.
+function nativeNewMenu() {
+  return {
+    name: 'native-new-menu',
+    buildStart() {
+      for (const file of [...menuSources, path.join(menuDir, 'shortcut.h')]) this.addWatchFile(file);
+    },
+    writeBundle({ dir }) {
+      if (process.platform !== 'darwin') return;
+      const electronVersion = createRequire(import.meta.url)('electron/package.json').version;
+      const include = [
+        path.resolve(path.dirname(process.execPath), '../include/node'),
+        path.join(homedir(), '.electron-gyp', electronVersion, 'include/node'),
+      ].find(root => existsSync(path.join(root, 'node_api.h')));
+      if (!include) throw new Error('The macOS New menu requires Node-API headers (node_api.h).');
+      execFileSync('xcrun', ['clang', '-arch', 'arm64', '-arch', 'x86_64', '-fobjc-arc',
+        '-mmacosx-version-min=13.0', '-bundle', '-undefined', 'dynamic_lookup', '-I', include,
+        '-framework', 'AppKit', '-framework', 'QuartzCore', ...menuSources, '-o', path.join(dir, 'new-menu.node')], { stdio: 'inherit' });
+    },
+  };
+}
 
 // JSDOM resolves its worker file at runtime. Keep the server converter as real
 // packages rather than flattening it into main.cjs, including nested versions.
@@ -102,14 +129,6 @@ export default defineConfig(({ command }) => {
         '@anthropic-ai/claude-agent-sdk-darwin-arm64',
         '@anthropic-ai/claude-agent-sdk-darwin-x64',
         '@anthropic-ai/claude-agent-sdk-win32-x64',
-        '@github/copilot-sdk',
-        '@github/copilot-sdk-darwin-arm64',
-        '@github/copilot-sdk-darwin-x64',
-        '@github/copilot-sdk-win32-x64',
-        '@github/copilot',
-        '@github/copilot-darwin-arm64',
-        '@github/copilot-darwin-x64',
-        '@github/copilot-win32-x64',
         // Content search's ripgrep: the package resolves its per-arch binary
         // package at runtime, so neither can be inlined into main.cjs.
         '@vscode/ripgrep',
@@ -119,12 +138,14 @@ export default defineConfig(({ command }) => {
         'vscode-jsonrpc',
         'zod',
         '@blocknote/server-util',
+        '@blocknote/server-util/dom',
       ],
     },
   },
   // Forge resolves its initial watched build in closeBundle. Runtime files
   // must be ready in writeBundle, before that hook can launch Electron.
   plugins: [
+    nativeNewMenu(),
     {
       name: 'main-bootstrap',
       buildStart() {
@@ -165,14 +186,6 @@ export default defineConfig(({ command }) => {
           '@anthropic-ai/claude-agent-sdk-darwin-arm64',
           '@anthropic-ai/claude-agent-sdk-darwin-x64',
           '@anthropic-ai/claude-agent-sdk-win32-x64',
-          '@github/copilot-sdk',
-          '@github/copilot-sdk-darwin-arm64',
-          '@github/copilot-sdk-darwin-x64',
-          '@github/copilot-sdk-win32-x64',
-          '@github/copilot',
-          '@github/copilot-darwin-arm64',
-          '@github/copilot-darwin-x64',
-          '@github/copilot-win32-x64',
           '@vscode/ripgrep',
           '@vscode/ripgrep-darwin-arm64',
           '@vscode/ripgrep-darwin-x64',

@@ -44,6 +44,7 @@ struct HomeView: View {
     #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.launchIntroVisible) private var launchIntroVisible
+    @ScaledMetric(relativeTo: .title) private var greetingFontSize: CGFloat = 25
     private var space: Space? { session.selectedSpace }
     private var workspaceID: String? { space.flatMap { session.homeTargets[$0.id]?.workspaceID } }
     private var activeDeparture: CardDeparture? {
@@ -121,7 +122,7 @@ struct HomeView: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: space != nil)
         .actionToastHost(workspaceToast)
         .composerPickers(model: $modelSheet, options: $optionsSheet, target: $targetPicker, session: session,
-                         context: space.map { ComposerContext(space: $0) })
+                         context: space.map { ComposerContext(space: $0, cardDraft: cardComposer != nil) })
         .onChange(of: session.ownership) { _, _ in resetCardPresentation(); targetPicker = false; workspaceToast.dismiss() }
         .onChange(of: space?.id) { _, _ in
             resetCardPresentation()
@@ -211,7 +212,7 @@ struct HomeView: View {
     private var homeGreeting: some View {
         TimelineView(.everyMinute) { clock in
             Text(welcomeTitle(at: clock.date))
-                .font(.title.weight(.medium).width(.expanded))
+                .font(.system(size: greetingFontSize, weight: .medium).width(.expanded))
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .frame(maxWidth: 420)

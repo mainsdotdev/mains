@@ -47,7 +47,8 @@ export type TranscriptItem = (
       images: PromptImage[];
       documents?: PromptDocument[];
     }
-  | { key: string; kind: "response"; text: string; at: number; streamId?: string; fullContent?: FullContent }
+  | { key: string; kind: "response"; text: string; at: number; streamId?: string; fullContent?: FullContent;
+      forkTurnId?: string; forkableReply?: boolean }
   | { key: string; kind: "tools"; calls: ToolCallRow[]; at: number }
   | {
       key: string;
@@ -75,6 +76,10 @@ type FlatItem =
   | { key: string; kind: "image"; image: TranscriptImage; at: number; turnId?: number };
 
 interface ArtifactMetadata {
+  source?: unknown;
+  forkHistory?: unknown;
+  forkTurnId?: unknown;
+  messagePhase?: unknown;
   streamId?: unknown;
   /** Set by the backend on a file its deliverable rules selected for this turn. */
   outputSelected?: unknown;
@@ -177,7 +182,12 @@ function artifactItem(artifact: RunArtifactRow): FlatItem | null {
     }
     default: {
       const text = artifact.content ?? artifact.path ?? "";
-      return text ? { key, kind: "response", text, at, ...(typeof meta.streamId === "string" ? { streamId: meta.streamId } : {}), ...(fullContent ? { fullContent } : {}) } : null;
+      const reply = artifact.kind === "report" && (meta.source === "agent_message" || meta.source === "assistant.message") &&
+        meta.messagePhase !== "commentary" && !meta.voice;
+      return text ? { key, kind: "response", text, at,
+        ...(reply ? { forkableReply: true } : {}),
+        ...(reply && meta.forkHistory && typeof meta.forkTurnId === "string" ? { forkTurnId: meta.forkTurnId } : {}),
+        ...(typeof meta.streamId === "string" ? { streamId: meta.streamId } : {}), ...(fullContent ? { fullContent } : {}) } : null;
     }
   }
 }

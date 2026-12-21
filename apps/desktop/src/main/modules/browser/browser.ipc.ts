@@ -341,6 +341,11 @@ export function registerBrowserIpc(): void {
     ),
   );
   ipcMain.handle(
+    CHANNELS.browser.setSideBounds,
+    handle((ownerKey: unknown, tabId: unknown, bounds: unknown) =>
+      browserService.setSideBounds(requireOwnerKey(ownerKey), requireTabId(tabId), bounds === null ? null : requireBounds(bounds))),
+  );
+  ipcMain.handle(
     CHANNELS.browser.setVisible,
     handle((visible: unknown) => browserService.setVisible(Boolean(visible))),
   );
@@ -516,6 +521,7 @@ export function unregisterBrowserIpc(): void {
     CHANNELS.browser.detach,
     CHANNELS.browser.destroy,
     CHANNELS.browser.setBounds,
+    CHANNELS.browser.setSideBounds,
     CHANNELS.browser.setVisible,
     CHANNELS.browser.setSuppressed,
     CHANNELS.browser.navigate,

@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from "react";
 import { useParams } from "react-router-dom";
+import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
 import type { ModeId } from "@mains/contracts/modes";
 import { Text } from "@/components/ui";
 import { Chat } from "@/components/ui/icons";
@@ -27,11 +28,10 @@ import {
 } from "@/lib/redux/slices/workspaceSlice";
 import { setRightPaneContextKey } from "@/lib/redux/slices/appSettingsSlice";
 import { runOwnerKey } from "../../../../shared/ui-state-keys";
-import { useActiveSpace } from "@/hooks/use-active-space";
 import { useSetMainHeader } from "@/hooks/use-main-header";
-import { useWorkspaceRouteTopRounding } from "@/hooks/use-workspace-route-top-rounding";
 import { ReplicaViewContext } from "@/hooks/use-replica-view";
 import { WorkspaceEvents } from "@/features/workspace/components/workspace-events";
+import { ProjectChatHeader } from "@/features/workspace/components/project-chat-header";
 import {
   TodoSummaryBar,
   parseStructuralPlanSnapshot,
@@ -55,7 +55,7 @@ const EMPTY_TURNS: RunTurn[] = [];
 const runVariant = (run: Pick<Run, "providerId">, fallback: ProviderVariant) =>
   getProviderVariantById(run.providerId)?.variant ?? fallback;
 
-/** Read-only transcript for a synced conversation in the shared chat layout. */
+/** Read-only transcript for a synced conversation or a retired provider. */
 export function ReplicaWorkspaceView({
   initialRun,
   workspace,
@@ -70,15 +70,14 @@ export function ReplicaWorkspaceView({
   variant: ProviderVariant;
 }) {
   const dispatch = useAppDispatch();
+  const historyOnly = providerId === LEGACY_COPILOT_PROVIDER_ID;
   const backendId = useAppSelector(
     (state) => state.backends.activeBackendId ?? "local",
   );
   const pendingRunId = useAppSelector((state) => state.workspace.pendingRunId);
-  const { activeSpaceId } = useActiveSpace();
-  const routeTopRounding = useWorkspaceRouteTopRounding();
   const { runId: routeRunId } = useParams<{ runId?: string }>();
   const workspaceId = mode === "developer" ? workspace?.id : undefined;
-  const viewKey = workspaceViewKey({ backendId, spaceId: activeSpaceId, providerId, mode, workspaceId });
+  const viewKey = workspaceViewKey({ backendId, mode, workspaceId });
   const savedTab = useAppSelector(({ workspace }) => workspace.workspaceViewKey === viewKey
     ? workspace.activeTab
     : workspace.workspaceViews[viewKey]?.activeTab);
@@ -86,15 +85,16 @@ export function ReplicaWorkspaceView({
     useGetRunsByWorkspaceQuery(
       {
         workspaceId: workspaceId ?? "",
-        providerId,
+        providerId: historyOnly ? providerId : undefined,
         mode,
         limit: 100,
       },
       { skip: !workspaceId || !!routeRunId },
     );
   const workspaceRuns = useMemo(() => listedRuns.filter((run) =>
-    run.isReplica && run.mode === mode && run.providerId === providerId && run.ownerBackendId === workspace?.ownerBackendId),
-  [listedRuns, mode, providerId, workspace?.ownerBackendId]);
+    run.mode === mode && (!historyOnly || run.providerId === providerId) &&
+    (run.isReplica ? run.ownerBackendId === workspace?.ownerBackendId : historyOnly && !workspace?.isReplica)),
+  [listedRuns, mode, providerId, historyOnly, workspace?.isReplica, workspace?.ownerBackendId]);
   const requested =
     routeRunId ??
     (workspaceRuns.some((run) => run.id === pendingRunId)
@@ -107,12 +107,12 @@ export function ReplicaWorkspaceView({
     skip: !requested,
   });
   const run =
-    (freshRun?.isReplica && freshRun.mode === mode && freshRun.providerId === providerId ? freshRun : undefined) ??
+    (freshRun && (historyOnly || freshRun.isReplica) && freshRun.mode === mode && (!historyOnly || freshRun.providerId === providerId) ? freshRun : undefined) ??
     (initialRun?.id === requested
       ? initialRun
       : workspaceRuns.find((row) => row.id === requested));
   const activeRunId = run?.id;
-  const { status, run: hydration } = useBridgeRun(activeRunId, true);
+  const { status, run: hydration } = useBridgeRun(activeRunId, !!run?.isReplica);
   const owner = bridgeBackend(
     status,
     run?.ownerBackendId ?? workspace?.ownerBackendId,
@@ -149,7 +149,10 @@ export function ReplicaWorkspaceView({
   }, [load, activeRunId]);
   useRunEventRefetch(activeRunId, refresh, 250);
   const runVariantName = run ? runVariant(run, variant) : variant;
-  useSetMainHeader(null);
+  const header = useMemo(() => mode === "developer" && run
+    ? <ProjectChatHeader title={run.title || run.goal || "Untitled chat"} variant={runVariantName} isActive />
+    : null, [mode, run, runVariantName]);
+  useSetMainHeader(header);
   const visibleRun = run
     ? {
         ...run,
@@ -171,15 +174,16 @@ export function ReplicaWorkspaceView({
     [turns],
   );
   const context = useMemo(
-    () => ({ label: owner.label, online: owner.online, runId: activeRunId }),
-    [owner.label, owner.online, activeRunId],
+    () => historyOnly && !run?.isReplica
+      ? { label: "Copilot history", online: false, runId: activeRunId }
+      : { label: owner.label, online: owner.online, runId: activeRunId },
+    [historyOnly, run?.isReplica, owner.label, owner.online, activeRunId],
   );
   return (
     <ReplicaViewContext.Provider value={context}>
       <div
-        data-workspace-route=""
         data-testid="replica-run-view"
-        className={`relative flex h-full flex-col ${routeTopRounding} overflow-hidden`}
+        className="relative flex h-full flex-col overflow-hidden"
       >
         <div className="relative flex min-h-0 flex-1 flex-col rounded-b-2xl bg-primary dark:bg-primary-950">
           <div className="content-inset min-h-0 flex-1 overflow-hidden noscrollbar">
@@ -211,7 +215,7 @@ export function ReplicaWorkspaceView({
                     ? "Loading conversations…"
                     : `No conversations in ${workspace?.name ?? "this workspace"}`}
                 </Text>
-                {!loadingList && (
+                {!loadingList && !historyOnly && (
                   <>
                     <Text
                       size="xs"
@@ -232,7 +236,12 @@ export function ReplicaWorkspaceView({
               </div>
             )}
           </div>
-          {visibleRun && (
+          {historyOnly && (
+            <div className="px-4 py-3 text-center text-xs text-primary-500">
+              Copilot history is read-only. Select another space to start a new chat.
+            </div>
+          )}
+          {visibleRun && !historyOnly && (
             <div className="content-inset">
               <div className={CONTENT_COLUMN_GUTTER}>
                 {isReplicaLive(visibleRun, owner) && (

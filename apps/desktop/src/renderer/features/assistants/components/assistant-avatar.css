@@ -197,28 +197,71 @@
   .mosaic-avatar .mosaic-avatar__face { translate: none !important; }
 }
 
-.assistant-robot-avatar__activity {
+.assistant-robot-status {
+  --robot-status-surface: var(--color-primary);
   position: absolute;
-  inset-inline-end: 5%;
-  inset-block-end: 10%;
-  width: 19%;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  /* Stay on the corner of the case as the transparent padding grows. */
+  inset-inline-end: clamp(-1px, 9% - 4px, 14px);
+  inset-block-end: clamp(0px, 18% - 8px, 24px);
+  width: clamp(12px, 40%, 17px);
   aspect-ratio: 1;
   border-radius: 50%;
   background: var(--color-action);
-  box-shadow: 0 0 0 1px var(--color-primary);
+  color: var(--color-action-foreground);
+  box-shadow: 0 0 0 1px var(--robot-status-surface);
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 650;
 }
 
-.assistant-robot-avatar__warning {
-  position: absolute;
-  inset-inline-end: -5%;
-  inset-block-end: 0;
-  inline-size: clamp(12px, 38%, 16px);
-  block-size: auto;
-  color: var(--color-warning);
-  filter: drop-shadow(0 0 1px var(--color-primary-950));
+.dark .assistant-robot-status { --robot-status-surface: var(--color-primary-950); }
+
+.assistant-robot-status:is([data-status="thinking"], [data-status="queued"]) {
+  inset-inline-end: 5%;
+  inset-block-end: max(10%, 17% - 4px);
+  width: clamp(5px, 19%, 9px);
 }
 
-.assistant-robot-preview__canvas {
+.assistant-robot-status[data-status="queued"] {
+  background: var(--robot-status-surface);
+  border: 1.5px solid var(--color-primary-500);
+  width: clamp(7px, 21%, 10px);
+}
+
+.assistant-robot-status[data-status="replying"] {
+  width: clamp(14px, 46%, 18px);
+  aspect-ratio: 1.75;
+  border-radius: 99px;
+}
+
+.assistant-robot-status[data-status="replying"]::after {
+  content: "";
+  border-radius: 50%;
+  background: currentColor;
+  width: 2px;
+  height: 2px;
+  box-shadow: -4px 0 currentColor, 4px 0 currentColor;
+}
+
+.assistant-robot-status[data-status="waiting"] { border-end-start-radius: 2px; }
+.assistant-robot-status[data-status="failed"] { background: #c53829; }
+.assistant-robot-status[data-status="done"] { background: #168451; }
+.assistant-robot-status[data-status="done"] svg { width: 90%; height: 90%; }
+.assistant-robot-status[data-status="done"] path { stroke-width: 3; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .assistant-robot-status[data-status="done"] { animation: mateResponseDone 1.68s ease both; }
+}
+
+@keyframes mateResponseDone {
+  0%, 16%, 100% { opacity: 0; }
+  26%, 78% { opacity: 1; }
+}
+
+.assistant-robot-preview:not([data-robot-rendered]) .assistant-robot-preview__canvas {
   visibility: hidden;
 }
 
@@ -231,59 +274,6 @@
   cursor: grabbing;
 }
 
-.assistant-robot-preview[data-robot-rendered] .assistant-robot-preview__canvas {
-  visibility: visible;
-}
-
 .assistant-robot-preview[data-robot-rendered] .assistant-robot-preview__fallback {
   visibility: hidden;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .assistant-robot-avatar[data-avatar-motion][data-avatar-state="idle"] .assistant-robot-avatar__image {
-    animation: assistantRobotIdleSway 41s linear infinite;
-  }
-
-  .assistant-robot-avatar[data-avatar-motion][data-avatar-state="thinking"] .assistant-robot-avatar__image {
-    animation: assistantRobotThink 1.05s ease-in-out;
-  }
-
-  .assistant-robot-avatar[data-avatar-motion][data-avatar-state="waiting"] .assistant-robot-avatar__image {
-    animation: assistantRobotAttention 480ms ease-in-out;
-  }
-
-  .assistant-robot-avatar[data-avatar-motion][data-avatar-state="done"] .assistant-robot-avatar__image {
-    animation: assistantRobotNod 580ms ease-in-out, assistantRobotIdleSway 41s linear 580ms infinite;
-  }
-
-  .assistant-robot-avatar[data-avatar-motion][data-avatar-state="failed"] .assistant-robot-avatar__image {
-    animation: assistantRobotDip 680ms ease-in-out, assistantRobotIdleSway 41s linear 680ms infinite;
-  }
-}
-
-@keyframes assistantRobotIdleSway {
-  0%, 95%, 99%, 100% { rotate: 0deg; }
-  96% { rotate: -5deg; }
-  98% { rotate: 4deg; }
-}
-
-@keyframes assistantRobotThink {
-  0%, 100% { rotate: 0deg; }
-  52% { rotate: -4deg; }
-}
-
-@keyframes assistantRobotAttention {
-  0%, 100% { rotate: 0deg; }
-  20%, 60% { rotate: -7deg; }
-  40%, 80% { rotate: 7deg; }
-}
-
-@keyframes assistantRobotNod {
-  0%, 100% { transform: none; }
-  55% { transform: translateY(1px) scaleY(.91); }
-}
-
-@keyframes assistantRobotDip {
-  0%, 100% { rotate: 0deg; }
-  50% { rotate: -6deg; }
 }

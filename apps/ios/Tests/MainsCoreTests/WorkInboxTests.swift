@@ -16,6 +16,20 @@ private func inboxRequest(_ runID: String, expires: TimeInterval = 300) throws -
 }
 
 @Suite struct WorkInboxTests {
+    @Test @MainActor func activityShowsEarlierProvidersOnceWithCurrentInFront() async throws {
+        var run = inboxRun("handoff", status: "running")
+        run.previousProviderIds = ["claude_code", "cursor", "claude_code", "codex"]
+        let snapshot = try await WorkInboxSnapshot.read(accountID: "account") { channel, _ in
+            switch channel {
+            case "runs:listActive", "runs:getAll": return try .encode([run])
+            case "runs:listPendingApprovals": return .array([])
+            default: throw MainsError.invalidReply
+            }
+        }
+        #expect(snapshot.groups(live: true).running.first?.run.providerIDs == ["claude_code", "cursor", "codex"])
+        #expect(inboxRun("single").providerIDs == ["codex"])
+    }
+
     @Test @MainActor func oldPendingAndLiveWorkSurviveTheRecentHundredWithoutReadingHistory() async throws {
         let active = inboxRun("old-active", status: "running", age: 90 * 86_400)
         let waiting = inboxRun("old-waiting", age: 90 * 86_400)
@@ -67,14 +81,17 @@ private func inboxRequest(_ runID: String, expires: TimeInterval = 300) throws -
             inboxRun("waiting", mateID: "reviewer"),
             inboxRun("review", status: "running", mateID: "reviewer"),
             inboxRun("planning", status: "queued", mateID: "planner"),
+            inboxRun("next", status: "queued", mateID: "reviewer"),
+            inboxRun("later", status: "queued", mateID: "writer"),
+            inboxRun("writing", status: "running", mateID: "writer"),
             inboxRun("stale", status: "running", mateID: "editor"),
             inboxRun("replica", status: "running", replica: true, mateID: "replica"),
         ]
         let requests = try ["waiting", "replica"].map { try inboxRequest($0, expires: 1).decode(WorkInboxRequest.self) }
-        let snapshot = WorkInboxSnapshot(runs: runs, activeIDs: ["review", "planning", "replica"],
+        let snapshot = WorkInboxSnapshot(runs: runs, activeIDs: ["review", "planning", "replica", "next", "later", "writing"],
                                          requests: requests, updatedAt: now, isLimited: false)
-        #expect(snapshot.mateActivity(now: now) == ["reviewer": .needsYou, "planner": .working])
-        #expect(snapshot.mateActivity(now: now.addingTimeInterval(2)) == ["reviewer": .working, "planner": .working])
+        #expect(snapshot.mateActivity(now: now) == ["reviewer": .needsYou, "planner": .queued, "writer": .working])
+        #expect(snapshot.mateActivity(now: now.addingTimeInterval(2)) == ["reviewer": .working, "planner": .queued, "writer": .working])
     }
 
     @Test @MainActor func inFlightDecisionResolutionCannotResurrectAWaitingRowOrMoveTheReader() async throws {

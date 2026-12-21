@@ -6,7 +6,7 @@ import type { BridgeEnvelope, BridgeHeader } from "@mains/contracts/bridge-proto
 import { bridgeBase64 } from "@mains/contracts/bridge-auth";
 import { applyBridgeMembershipEntry, type BridgeMember, type BridgeMembershipHead, type BridgeMembershipState } from "@mains/contracts/bridge-membership";
 import { bridgeSigningMessage } from "@mains/contracts/bridge-signing";
-import { bridgeSigningPublicKey, signBridgeMessage } from "./bridge.keys";
+import { bridgeRecipientPublicKey, bridgeSigningPublicKey, signBridgeMessage } from "./bridge.keys";
 import { createBridgeSealingCodec, bridgeRecordKeys } from "./bridge.crypto";
 import { createBridgeSigningCodec } from "./bridge.signing";
 import { bridgeAccountKeyCommitment, deriveBridgeKeys, generateBridgeDeviceKeyPair, generateBridgeSigningKeyPair } from "./bridge.keys";
@@ -60,6 +60,13 @@ const cleanup: Array<() => unknown> = [];
 afterEach(() => { for (const fn of cleanup.splice(0).reverse()) fn(); });
 
 describe("Bridge authenticated publications", () => {
+  it("derives the same device identities from seeds saved before the Noble upgrade", () => {
+    // SHA-256 of the X-Wing and ML-DSA-65 public keys from @noble/post-quantum 0.7.1.
+    // A round trip using only the current implementation would miss a change in either key.
+    const digest = (key: Uint8Array) => createHash("sha256").update(key).digest("hex");
+    expect(digest(bridgeRecipientPublicKey(new Uint8Array(32).fill(1)))).toBe("f37b99b2db732a7df55f61fa442606133b1aeea462df9f8225fb5c82674523db");
+    expect(digest(bridgeSigningPublicKey(new Uint8Array(32).fill(2)))).toBe("fda6ad37a2ab2ae563455cc73b3d263e13fc889914d975127dfbb3a07f274a1d");
+  });
   it("retries a page without advancing its cursor when membership becomes unavailable during value restoration", async () => {
     const fixture = createTestDb(); cleanup.push(fixture.cleanup);
     fixture.sqlite.exec("INSERT INTO accounts(id) VALUES('default'); INSERT INTO app_settings(id,account_id,backend_id) VALUES('default','default','B')");
@@ -122,6 +129,7 @@ describe("Bridge authenticated publications", () => {
     const bytes = Buffer.from(JSON.stringify([3, "mains.bridge.pq/signed-record", "account", 1, 1, initial.head, auth!.publicationId,
       [1, "account", h.rowKey, h.registerKey, 1, 2, "A", "upsert", null, null, null, []], body.nonce, body.payload]));
     expect(verifyBridgeSignature(publicA, bytes, auth!.signature)).toBe(true);
+    expect(verifyBridgeSignature(publicA, bytes, auth!.signature.slice(0, -4))).toBe(false);
     const [major, minor] = process.versions.openssl.split(".").map(Number);
     if (major > 3 || major === 3 && minor >= 5) {
       const key = createPublicKey({ format: "der", type: "spki", key: Buffer.concat([Buffer.from("308207b2300b0609608648016503040312038207a100", "hex"), Buffer.from(publicA, "base64url")]) });

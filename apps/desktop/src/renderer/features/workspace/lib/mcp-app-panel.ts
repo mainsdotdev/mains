@@ -4,9 +4,10 @@ import { assistantHref } from "@/features/assistants/lib/assistant-navigation";
 
 export type McpAppScope = UiContextParts;
 
-export function sameMcpApp(left: Pick<McpAppEntrypoint, "server" | "resourceUri" | "connectorId" | "linkId">,
-  right: Pick<McpAppEntrypoint, "server" | "resourceUri" | "connectorId" | "linkId">): boolean {
-  return left.server === right.server && left.resourceUri === right.resourceUri &&
+type AppIdentity = Pick<McpAppEntrypoint, "server" | "environmentId" | "resourceUri" | "connectorId" | "linkId">;
+
+export function sameMcpApp(left: AppIdentity, right: AppIdentity): boolean {
+  return left.server === right.server && left.environmentId === right.environmentId && left.resourceUri === right.resourceUri &&
     left.connectorId === right.connectorId && (left.linkId ?? null) === (right.linkId ?? null);
 }
 

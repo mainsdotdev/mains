@@ -5,9 +5,9 @@ import {
   BoltFill,
   Check,
   ChevronUp,
+  Generate,
   Plus,
   ProjectFolder,
-  Sparkles,
 } from "@/components/ui/icons";
 import { PanelItem } from "@/features/workspace/components/session-panel/panel-item";
 import { ShinePlaceholder } from "@/features/workspace/components/session-panel/git-actions/controls";
@@ -418,7 +418,7 @@ function GeneratePill() {
   return (
     <span className="absolute right-2 bottom-3 grid justify-items-end rounded-lg bg-(--onboarding-button-fill) px-2 py-1 text-xs text-(--onboarding-muted)">
       <span className="preview-motion preview-git-idle col-start-1 row-start-1 flex items-center gap-1">
-        <Sparkles className="size-3" />
+        <Generate className="size-3" />
         Generate
       </span>
       <span className="preview-motion preview-git-generating col-start-1 row-start-1 flex items-center gap-1 opacity-0">

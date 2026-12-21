@@ -127,6 +127,15 @@ export default function Tooltip({
     const tooltip = tooltipRef.current;
     if (!shouldRender || !constrainToViewport || !tooltip) return;
     const fit = () => {
+      // Clamping a side card against the viewport can cover its own trigger.
+      // Keep it on the preferred side when it fits, otherwise use the roomier side.
+      const anchor = position === "left" || position === "right"
+        ? (target ?? triggerRef.current?.firstElementChild)?.getBoundingClientRect()
+        : undefined;
+      if (anchor) {
+        const available = Math.max(anchor.left, window.innerWidth - anchor.right) - 16;
+        tooltip.style.maxWidth = `${available}px`;
+      }
       const width = tooltip.offsetWidth;
       const height = tooltip.offsetHeight;
       const x =
@@ -141,7 +150,13 @@ export default function Tooltip({
           : position === "left" || position === "right"
             ? 0.5
             : 0;
-      tooltip.style.left = `${Math.max(8 + width * x, Math.min(coords.left, window.innerWidth - 8 - width * (1 - x)))}px`;
+      let left = coords.left;
+      if (anchor && position === "left" && anchor.left < width + 16) {
+        left = anchor.right + 8 + width;
+      } else if (anchor && position === "right" && anchor.right + width + 16 > window.innerWidth) {
+        left = anchor.left - 8 - width;
+      }
+      tooltip.style.left = `${Math.max(8 + width * x, Math.min(left, window.innerWidth - 8 - width * (1 - x)))}px`;
       tooltip.style.top = `${Math.max(8 + height * y, Math.min(coords.top, window.innerHeight - 8 - height * (1 - y)))}px`;
     };
     fit();
@@ -160,7 +175,7 @@ export default function Tooltip({
       window.removeEventListener("resize", fit);
       window.removeEventListener("scroll", hide, true);
     };
-  }, [shouldRender, constrainToViewport, position, coords]);
+  }, [shouldRender, constrainToViewport, position, coords, target]);
 
   useEffect(() => {
     if (!target || disabled) return;
@@ -272,7 +287,8 @@ export default function Tooltip({
           if (!isOverlayAutoFocus(event.target)) showTooltip("focus");
         }}
         onBlur={() => overlay.release("focus")}
-        onClick={hideOnClick ? () => hideTooltip() : undefined}
+        // Nested menu buttons stop bubbling to avoid selecting the row.
+        onClickCapture={hideOnClick ? hideTooltip : undefined}
         onKeyDown={(event) => {
           if (event.key === "Escape") hideTooltip();
         }}

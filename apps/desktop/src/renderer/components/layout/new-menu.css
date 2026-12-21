@@ -1,0 +1,189 @@
+.new-menu-trigger-icons > svg {
+  grid-area: 1 / 1;
+}
+
+.new-menu-trigger-icons > svg:last-child {
+  clip-path: circle(0% at 100% 0%);
+}
+
+.new-workspace-chats {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.new-workspace-row:is(:hover, :has(:focus-visible)) .new-workspace-chats {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: hover) {
+  .new-menu-trigger:enabled:hover .new-menu-trigger-icons > svg:first-child {
+    opacity: 0;
+  }
+
+  .new-menu-trigger:enabled:hover .new-menu-trigger-icons > svg:last-child {
+    clip-path: circle(150% at 100% 0%);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .new-menu-trigger:enabled:active {
+    transform: scale(0.98);
+    transition-duration: 90ms;
+  }
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .new-menu-trigger-icons > svg:first-child {
+    transition: opacity 100ms ease-out;
+  }
+
+  .new-menu-trigger-icons > svg:last-child {
+    transition: clip-path 180ms ease-out;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .new-shortcut-icon {
+    position: relative;
+    font-size: 28px;
+    width: 1em;
+    height: 1em;
+    transition: transform 120ms ease-out;
+  }
+
+  .new-shortcut:enabled:is(:hover, :focus-visible) .new-shortcut-icon:not([data-kind="terminal"], [data-kind="chat"]) {
+    transform: scale(1.1);
+  }
+
+  .new-shortcut-icon[data-kind="chat"] > svg {
+    overflow: visible;
+  }
+
+  .new-shortcut:enabled:is(:hover, :focus-visible) [data-kind="chat"] path {
+    animation: new-chat-inflate 560ms linear;
+  }
+
+  /* Isolate the lens and the needle without changing the shared rail icons. */
+  .new-shortcut-icon[data-kind="mate"] { --radius: 0.275em; --pivot: 48.96%; }
+  .new-shortcut-icon[data-kind="browser"] { --radius: 0.292em; --pivot: 50%; }
+
+  .new-shortcut-icon:is([data-kind="mate"], [data-kind="browser"]) > svg:first-child {
+    mask-image: radial-gradient(circle at 50% var(--pivot), transparent var(--radius), currentColor var(--radius));
+  }
+
+  .new-shortcut-icon > svg + svg {
+    display: block;
+    position: absolute;
+    inset: 0;
+    transform-origin: 50% var(--pivot);
+    clip-path: circle(var(--radius) at 50% var(--pivot));
+  }
+
+  .new-shortcut:enabled:is(:hover, :focus-visible) [data-kind="mate"] > svg + svg {
+    animation: new-mate-blink 220ms ease-in-out;
+  }
+
+  .new-shortcut:enabled:is(:hover, :focus-visible) [data-kind="mate"]::after {
+    content: "";
+    position: absolute;
+    top: var(--pivot);
+    left: 28%;
+    width: 44%;
+    height: 2px;
+    margin-top: -1px;
+    border-radius: 1px;
+    background: currentColor;
+    animation: new-mate-lid 220ms both;
+  }
+
+  .new-shortcut:enabled:is(:hover, :focus-visible) [data-kind="playbook"]::after {
+    content: "";
+    position: absolute;
+    top: 25%;
+    left: 75%;
+    width: 0.115em;
+    height: 0.115em;
+    border-radius: 50%;
+    background: currentColor;
+    translate: -50% -50%;
+    animation: new-playbook-send 270ms ease-in-out both;
+  }
+
+  .new-shortcut:enabled:is(:hover, :focus-visible) [data-kind="page"] path:last-child {
+    transform-origin: 50% 41.667%;
+    animation: new-atlas-spin 400ms ease-in-out;
+  }
+
+  .new-shortcut-icon[data-kind="browser"] > svg + svg {
+    transition: transform 140ms ease-out;
+  }
+
+  .new-shortcut:enabled:is(:hover, :focus-visible) [data-kind="browser"] > svg + svg {
+    transform: rotate(83deg);
+    transition: transform 360ms linear(0, 0.65 24%, 1.32 46%, 0.89 70%, 1.04 87%, 1);
+  }
+
+  .new-shortcut:enabled:is(:hover, :focus-visible) [data-kind="terminal"] path:first-child {
+    animation: new-terminal-prompt 360ms ease-in-out;
+  }
+
+  .new-shortcut:enabled:is(:hover, :focus-visible) [data-kind="terminal"] path:nth-child(2) {
+    animation: new-terminal-cursor 360ms ease-in-out;
+  }
+}
+
+/* Match the expanding contour in the native New menu. */
+@keyframes new-chat-inflate {
+  0%, 100% {
+    d: path("M12 22C17.523 22 22 17.523 22 12C22 6.477 17.523 2 12 2C6.477 2 2 6.477 2 12C2 13.6 2.376 15.112 3.043 16.453C3.221 16.809 3.28 17.216 3.177 17.601C2.979 18.343 2.78 19.085 2.582 19.827C2.324 20.794 3.206 21.676 4.173 21.418C4.915 21.22 5.657 21.021 6.399 20.823C6.784 20.72 7.192 20.778 7.548 20.956C8.929 21.649 10.441 22 12 22Z");
+    animation-timing-function: ease-out;
+  }
+  12% {
+    d: path("M4.407 21.36C5.165 21.36 6.074 20.465 6.437 19.36C6.801 18.255 6.168 17.36 5.023 17.36C3.879 17.36 2.97 18.255 2.993 19.36C3 19.68 3.067 19.982 3.175 20.251C3.203 20.322 3.212 20.403 3.196 20.48C3.167 20.629 3.138 20.777 3.111 20.925C3.076 21.119 3.201 21.295 3.335 21.244C3.44 21.204 3.546 21.164 3.652 21.125C3.708 21.104 3.765 21.116 3.812 21.151C3.993 21.29 4.193 21.36 4.407 21.36Z");
+  }
+  33% {
+    d: path("M5.689 21.672C7.251 21.672 9.274 19.031 10.209 15.772C11.143 12.513 9.829 9.872 7.273 9.872C4.717 9.872 2.693 12.513 2.753 15.772C2.77 16.716 2.916 17.608 3.148 18.399C3.207 18.609 3.226 18.849 3.193 19.077C3.13 19.514 3.07 19.952 3.013 20.39C2.943 20.96 3.202 21.481 3.48 21.329C3.697 21.212 3.916 21.094 4.139 20.978C4.255 20.917 4.373 20.951 4.47 21.056C4.838 21.465 5.248 21.672 5.689 21.672Z");
+  }
+  55% {
+    d: path("M9.226 21.904C13.008 21.904 16.621 17.964 17.296 13.104C17.971 8.244 14.87 4.304 10.37 4.304C5.87 4.304 2.257 8.244 2.3 13.104C2.313 14.512 2.599 15.843 3.087 17.023C3.215 17.336 3.257 17.694 3.184 18.033C3.043 18.686 2.904 19.339 2.768 19.992C2.593 20.843 3.204 21.619 3.87 21.392C4.383 21.218 4.898 21.042 5.415 20.868C5.684 20.778 5.965 20.829 6.207 20.985C7.136 21.595 8.159 21.904 9.226 21.904Z");
+    animation-timing-function: ease-out;
+  }
+  77% {
+    d: path("M12.774 22.064C18.783 22.064 23.865 17.229 24.124 11.264C24.384 5.299 19.5 0.464 13.214 0.464C6.929 0.464 1.848 5.299 1.864 11.264C1.869 12.992 2.289 14.625 3.027 16.073C3.223 16.458 3.288 16.897 3.175 17.313C2.958 18.114 2.74 18.916 2.524 19.717C2.244 20.762 3.207 21.714 4.26 21.435C5.069 21.222 5.879 21.007 6.69 20.793C7.111 20.682 7.555 20.744 7.942 20.936C9.438 21.685 11.078 22.064 12.774 22.064Z");
+    animation-timing-function: ease-out;
+  }
+  90% {
+    d: path("M12.139 21.984C17.749 21.984 22.213 17.597 22.109 12.184C22.005 6.771 17.463 2.384 11.963 2.384C6.463 2.384 2 6.771 1.993 12.184C1.991 13.752 2.369 15.234 3.041 16.548C3.221 16.897 3.281 17.296 3.177 17.673C2.976 18.4 2.775 19.127 2.574 19.854C2.311 20.802 3.206 21.666 4.188 21.414C4.941 21.22 5.693 21.025 6.446 20.831C6.836 20.73 7.25 20.786 7.612 20.961C9.018 21.64 10.555 21.984 12.139 21.984Z");
+    animation-timing-function: ease-out;
+  }
+}
+
+@keyframes new-mate-blink {
+  36%, 48% { transform: scaleY(0.08); }
+}
+
+@keyframes new-mate-lid {
+  0%, 21%, 65%, 100% { opacity: 0; }
+  35%, 50% { opacity: 1; }
+}
+
+@keyframes new-playbook-send {
+  0% { opacity: 0; transform: translateY(0); }
+  13%, 86% { opacity: 1; }
+  50% { transform: translateY(0.25em) scaleY(1.45); }
+  100% { opacity: 0; transform: translateY(0.5em); }
+}
+
+@keyframes new-atlas-spin {
+  to { transform: rotate(1turn); }
+}
+
+@keyframes new-terminal-prompt {
+  45% { transform: translateX(1.5px); }
+  85% { transform: translateX(0); }
+}
+
+@keyframes new-terminal-cursor {
+  20%, 65% { opacity: 0; }
+}

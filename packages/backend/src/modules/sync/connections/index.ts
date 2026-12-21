@@ -6,7 +6,6 @@ import { linearIssuesFetcher } from "./linear";
 import { jiraIssuesFetcher } from "./jira";
 import { asanaTasksFetcher } from "./asana";
 import { trelloCardsFetcher } from "./trello";
-import { sentryIssuesFetcher } from "./sentry";
 
 // ─────────────────────────────────────────────────────────────
 // Active ResourceFetcher registry. Adding a new provider:
@@ -23,7 +22,6 @@ export const RESOURCE_FETCHERS: ResourceFetcher[] = [
   jiraIssuesFetcher,
   asanaTasksFetcher,
   trelloCardsFetcher,
-  sentryIssuesFetcher,
 ];
 
 // Per-provider helpers used elsewhere in the app (list available
@@ -46,5 +44,4 @@ export {
   jiraIssuesFetcher,
   asanaTasksFetcher,
   trelloCardsFetcher,
-  sentryIssuesFetcher,
 };

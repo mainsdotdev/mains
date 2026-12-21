@@ -77,20 +77,31 @@ export function createCodexGoalLifecycle(effects: {
     serverClosed() { generation++; tails.clear(); observations.clear(); },
     shutdown() { closed = true; generation++; tails.clear(); observations.clear(); },
     establish(server: GoalServer, threadId: string | undefined, enabled: boolean, objective: string | undefined, root: string | undefined, overwrite: boolean) {
-      if (!enabled || !threadId || !objective?.trim()) return Promise.resolve();
-      return inThread(threadId, undefined, async (version) => {
-        if (!active(server, version)) return;
+      if (!enabled || !threadId || !objective?.trim()) return Promise.resolve(null);
+      return inThread(threadId, null, async (version, slot) => {
+        if (!active(server, version)) return null;
         let renewing = false;
         if (!overwrite) {
           try {
+            const before = slot.revision;
             const existing = await server.sendRequest("thread/goal/get", { threadId });
-            if (!mayEstablishProviderGoal(existing, threadId)) return;
-            renewing = mapProviderGoal(existing.goal, threadId)?.status === "complete";
-          } catch (error) { effects.warn("thread/goal/get failed; preserving existing goal:", error); return; }
+            if (!active(server, version)) return null;
+            if (slot.revision !== before) return slot.goal ?? null;
+            const goal = mapProviderGoal(existing.goal, threadId);
+            if (!mayEstablishProviderGoal(existing, threadId)) return goal;
+            renewing = goal?.status === "complete";
+          } catch (error) { effects.warn("thread/goal/get failed; preserving existing goal:", error); return slot.goal ?? null; }
         }
-        if (!active(server, version)) return;
-        await server.sendRequest("thread/goal/set", { threadId, objective: relativizeGoalMentions(objective, root), origin: "automatic", ...(renewing ? { status: "active" as const } : {}) })
-          .catch((error: unknown) => effects.warn("thread/goal/set failed:", error));
+        if (!active(server, version)) return null;
+        const before = slot.revision;
+        try {
+          const result = await server.sendRequest("thread/goal/set", { threadId, objective: relativizeGoalMentions(objective, root), origin: "automatic", ...(renewing ? { status: "active" as const } : {}) });
+          if (!active(server, version)) return null;
+          return slot.revision === before ? mapProviderGoal(result.goal, threadId) : slot.goal ?? null;
+        } catch (error) {
+          effects.warn("thread/goal/set failed:", error);
+          return slot.goal ?? null;
+        }
       });
     },
     set(runId: string, params: GoalSetParams, guard?: GoalWriteGuard): Promise<GoalInfo | null> {

@@ -136,6 +136,7 @@ function showClickableNotification(
 }
 
 export function showRunFinishedNotification(runId: string, status: string): void {
+  if (status === "canceled") return;
   const succeeded = status === "succeeded";
   showClickableNotification({
     title: succeeded ? "Run Completed" : "Run Failed",

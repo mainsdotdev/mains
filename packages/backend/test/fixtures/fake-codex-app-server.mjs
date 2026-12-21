@@ -169,7 +169,7 @@ input.on("line", (line) => {
         process.env.MAINS_CODEX_FIXTURE_LEGACY_INITIALIZE === "1"
           ? { userAgent: "mains-test-codex-app-server" }
           : {
-              userAgent: "mains-test-codex-app-server",
+              userAgent: process.env.MAINS_CODEX_FIXTURE_USER_AGENT ?? "mains-test-codex-app-server",
               codexHome: "/tmp/mains-test-codex-home",
               platformFamily: "unix",
               platformOs: "macos",
@@ -184,9 +184,15 @@ input.on("line", (line) => {
       break;
     }
 
+    case "thread/metadata/list":
+    case "thread/items/list":
     case "thread/turns/list": {
       const pages = JSON.parse(process.env.MAINS_CODEX_FIXTURE_HISTORY_PAGES ?? '[{"cursor":null,"result":{"data":[],"nextCursor":null,"backwardsCursor":null}}]');
-      const page = pages.find((page) => page.cursor === (params.cursor ?? null));
+      const page = pages.find((page) =>
+        (page.method ?? "thread/turns/list") === method &&
+        page.cursor === (params.cursor ?? null) &&
+        page.turnId === params.turnId &&
+        (page.itemsView === undefined || page.itemsView === params.itemsView));
       if (!page) respondError(id, -32602, "Invalid fixture history cursor");
       else if (page.error) respondError(id, page.error.code, page.error.message);
       else respond(id, page.result);
@@ -802,10 +808,14 @@ input.on("line", (line) => {
     case "account/voiceSettings/read":
       if (selectedAccountVoice === undefined) {
         respondError(id, -32601, "Method not found: account/voiceSettings/read");
+      } else if (params.spokenLanguage && process.env.MAINS_CODEX_FIXTURE_REJECT_VOICE_LANGUAGE) {
+        respondError(id, -32602, "unknown field `spokenLanguage`");
       } else {
         respond(id, {
           selected: selectedAccountVoice,
-          voices: [{ voice: "rio", name: "Rio" }, { voice: "maple", name: "Maple" }],
+          voices: process.env.MAINS_CODEX_FIXTURE_ACCOUNT_VOICES
+            ? JSON.parse(process.env.MAINS_CODEX_FIXTURE_ACCOUNT_VOICES)
+            : [{ voice: "rio", name: "Rio" }, { voice: "maple", name: "Maple" }],
         });
       }
       break;
@@ -876,6 +886,10 @@ input.on("line", (line) => {
       break;
 
     case "account/read":
+      if (["signed-out", "no-openai-auth"].includes(process.env.MAINS_CODEX_FIXTURE_ACCOUNT)) {
+        respond(id, { account: null, requiresOpenaiAuth: process.env.MAINS_CODEX_FIXTURE_ACCOUNT === "signed-out" });
+        break;
+      }
       respond(id, {
         account: process.env.MAINS_CODEX_FIXTURE_ACCOUNT === "bedrock"
           ? {
@@ -895,6 +909,10 @@ input.on("line", (line) => {
       break;
 
     case "account/rateLimits/read":
+      if (params.excludeResetCreditDetails && process.env.MAINS_CODEX_FIXTURE_REJECT_RATE_SUMMARY) {
+        respondError(id, -32600, "Invalid request: invalid type: map, expected unit");
+        break;
+      }
       respond(id, {
         ordinaryUsageAllowed: true,
         rateLimits: {
@@ -949,7 +967,9 @@ input.on("line", (line) => {
         },
         rateLimitResetCredits: {
           availableCount: 1,
-          credits: null,
+          credits: !params.excludeResetCreditDetails && process.env.MAINS_CODEX_FIXTURE_RESET_CREDIT
+            ? [{ id: "credit-1", title: "Weekly reset", resetType: "codexRateLimits", status: "available", grantedAt: 100, expiresAt: 200 }]
+            : null,
         },
       });
       break;
@@ -1030,6 +1050,12 @@ input.on("line", (line) => {
       break;
 
     case "mcpServerStatus/list": {
+      // Deliberately return all supplied registrations, like older servers
+      // that accept unknown filters but ignore them.
+      if (process.env.MAINS_CODEX_FIXTURE_MCP_INVENTORY) {
+        respond(id, { data: JSON.parse(process.env.MAINS_CODEX_FIXTURE_MCP_INVENTORY), nextCursor: null });
+        break;
+      }
       const servers = threadMcpServers.get(params.threadId) ?? configuredMcpServers;
       const data = Object.entries(servers).map(([name, server]) => ({ name, tools: {}, runtimeStatus: server.enabled === false ? "disabled" : "connected" }));
       if ((mateGitHub || matePluginPath) && threadApps.has(params.threadId)) data.push({ name: "codex_apps", tools: {}, runtimeStatus: "connected" });

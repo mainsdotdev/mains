@@ -20,7 +20,8 @@ export function McpAppIcon({ icons, isDarkMode, className = "size-5", monochrome
       Number(right.theme === theme) - Number(left.theme === theme))[0];
   const src = icon?.src;
   const url = useLocalImageUrl(src);
-  const railMark = monochrome && (!icon || !isSvgIcon(icon)) ? mcpAppRailMark(tool, { className, "aria-hidden": true }) : null;
+  const railMark = monochrome && (!url || !icon || !isSvgIcon(icon))
+    ? mcpAppRailMark(tool, { className, "aria-hidden": true }) : null;
   if (railMark) return railMark;
   if (!url) return <Plugin className={className} aria-hidden />;
   const image = <img key={src} src={url} alt="" aria-hidden className={`${monochrome ? "size-full" : className} shrink-0 object-contain`} loading="lazy"

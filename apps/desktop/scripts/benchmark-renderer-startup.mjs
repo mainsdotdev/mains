@@ -12,10 +12,7 @@ const assetsDir = join(distDir, "assets");
 const shouldBuild = !process.argv.includes("--no-build");
 const shouldAssert = process.argv.includes("--assert");
 
-// This is a startup budget, not a total-app budget: optional UI should live in
-// async chunks and only the code needed to render the initial shell belongs in
-// the HTML entry module. Keep the threshold comfortably above the measured
-// optimized result so normal minifier drift does not make the gate flaky.
+// Keep the bootstrap budget separate from the main window's full import graph.
 const ENTRY_BUDGET = {
   rawBytes: 2_500_000,
   gzipBytes: 760_000,
@@ -76,6 +73,25 @@ const brotliBytes = brotliCompressSync(source, {
 }).byteLength;
 const compile = compileSamples(source);
 
+// main.tsx immediately imports App in a normal window. Follow its static
+// imports too, without counting optional panels or shared chunks twice.
+const appFile = readdirSync(assetsDir).find((name) => /^App-.*\.js$/.test(name) && source.includes(name));
+if (!appFile) throw new Error("Could not locate the main window's App chunk");
+const startupFiles = new Set([entryPath, join(assetsDir, appFile)]);
+const startup = { rawBytes: 0, gzipBytes: 0, includesReview: false };
+for (const file of startupFiles) {
+  const code = readFileSync(file, "utf8");
+  startup.rawBytes += Buffer.byteLength(code);
+  startup.gzipBytes += gzipSync(code, { level: 9 }).byteLength;
+  const { sources } = JSON.parse(readFileSync(`${file}.map`, "utf8"));
+  if (sources.some((name) => name.endsWith("/workspace-review.tsx") || name.includes("/@pierre/diffs/"))) {
+    startup.includesReview = true;
+  }
+  for (const specifier of new SourceTextModule(code).dependencySpecifiers) {
+    if (specifier.startsWith(".")) startupFiles.add(resolve(dirname(file), specifier));
+  }
+}
+
 const map = JSON.parse(readFileSync(`${entryPath}.map`, "utf8"));
 const mappedSources = map.sources.map((name, index) => ({
   name,
@@ -97,6 +113,7 @@ const measurements = {
   gzipBytes,
   brotliBytes,
   compileMedianMs: compile.medianMs,
+  startup,
   asyncJsBytes,
   entrySourceBytes: {
     xterm: sourceBytes(/node_modules\/@xterm\//),
@@ -113,7 +130,10 @@ console.log(`  entry raw             ${formatBytes(rawBytes)}`);
 console.log(`  entry gzip            ${formatBytes(gzipBytes)}`);
 console.log(`  entry brotli          ${formatBytes(brotliBytes)}`);
 console.log(`  V8 compile median     ${compile.medianMs.toFixed(2)} ms`);
-console.log(`  async JavaScript      ${formatBytes(asyncJsBytes)}`);
+console.log(`  main window raw       ${formatBytes(startup.rawBytes)}`);
+console.log(`  main window gzip      ${formatBytes(startup.gzipBytes)}`);
+console.log(`  Review on startup     ${startup.includesReview ? "yes" : "no"}`);
+console.log(`  all non-entry JS      ${formatBytes(asyncJsBytes)}`);
 console.log("  optional source retained in entry map");
 console.log(`    xterm               ${formatBytes(measurements.entrySourceBytes.xterm)}`);
 console.log(`    @pierre/diffs       ${formatBytes(measurements.entrySourceBytes.pierreDiffs)}`);
@@ -123,6 +143,7 @@ console.log(`BENCHMARK_JSON ${JSON.stringify(measurements)}`);
 
 if (shouldAssert) {
   const failures = [];
+  if (startup.includesReview) failures.push("Review or @pierre/diffs included in main window startup");
   if (rawBytes > ENTRY_BUDGET.rawBytes) {
     failures.push(`raw entry ${formatBytes(rawBytes)} > ${formatBytes(ENTRY_BUDGET.rawBytes)}`);
   }

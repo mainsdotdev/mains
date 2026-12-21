@@ -1,4 +1,5 @@
 import type { accounts } from "../../db/schema";
+import { DEFAULT_ACCOUNT_DISPLAY_NAME } from "../../db/data/accounts";
 
 // ─────────────────────────────────────────────────────────────
 // Database Record
@@ -8,17 +9,7 @@ export type AccountRecord = typeof accounts.$inferSelect;
 // ─────────────────────────────────────────────────────────────
 // Request DTOs
 // ─────────────────────────────────────────────────────────────
-export interface UpdateAccountRequest {
-  displayName?: string;
-  email?: string;
-  company?: string;
-  jobTitle?: string;
-  timezone?: string;
-  locale?: string;
-  website?: string;
-  avatarUrl?: string;
-  bio?: string;
-}
+export type { UpdateAccountRequest } from "@mains/contracts/account";
 
 // ─────────────────────────────────────────────────────────────
 // Response DTOs
@@ -33,6 +24,7 @@ export interface AccountResponse {
   locale: string;
   website: string;
   avatarUrl: string;
+  canImportGitHubProfile: boolean;
   bio: string;
   createdAt: Date | null;
   updatedAt: Date | null;
@@ -51,10 +43,15 @@ export const DEFAULT_ACCOUNT: AccountResponse = {
   locale: "en-US",
   website: "",
   avatarUrl: "",
+  canImportGitHubProfile: false,
   bio: "",
   createdAt: null,
   updatedAt: null,
 };
+
+export function canImportGitHubProfile(record: AccountRecord): boolean {
+  return !record.avatarUrl && (!record.displayName || record.displayName === DEFAULT_ACCOUNT_DISPLAY_NAME);
+}
 
 export function formatAccountResponse(record: AccountRecord | null): AccountResponse {
   if (!record) {
@@ -71,6 +68,7 @@ export function formatAccountResponse(record: AccountRecord | null): AccountResp
     locale: record.locale ?? "en-US",
     website: record.website ?? "",
     avatarUrl: record.avatarUrl ?? "",
+    canImportGitHubProfile: canImportGitHubProfile(record),
     bio: record.bio ?? "",
     createdAt: record.createdAt ?? null,
     updatedAt: record.updatedAt ?? null,

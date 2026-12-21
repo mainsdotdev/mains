@@ -12,6 +12,8 @@ type SearchableSetting = ReturnType<typeof setting>;
 // Pages render these titles on the same row or section that owns the search ID.
 export const SETTINGS_SEARCH = {
   general: {
+    displayName: setting("display-name", "Display Name", "profile account name"),
+    avatarUrl: setting("avatar-url", "Avatar URL", "profile photo picture upload"),
     runDetail: setting("run-detail", "Run Detail", "output tool calls steps"),
     preventSleep: setting("prevent-sleep", "Prevent Sleep", "keep awake", () => capabilities.preventSleep),
     menuIcon: setting("menu-icon", getRuntimeOS() === "darwin" ? "Menu Bar Icon" : "Tray Icon", "system status", () => capabilities.windowChrome),
@@ -20,7 +22,7 @@ export const SETTINGS_SEARCH = {
   appearance: {
     mode: setting("mode", "Mode", "theme light dark auto system"),
     glassEffects: setting("glass-effects", "Glass effects", "blur highlights", () => GLASS_EFFECTS_AVAILABLE),
-    tabStyle: setting("tab-style", "Tab style"),
+    navRailAutoHide: setting("nav-rail-auto-hide", "Auto-hide navigation rail", "sidebar rail icons hide hover edge"),
     colors: setting("colors", "Colors", "theme palette preset"),
     accent: setting("accent", "Accent", "button link color"),
     background: setting("background", "Background", "color"),
@@ -40,6 +42,9 @@ export const SETTINGS_SEARCH = {
   notifications: {
     runComplete: setting("run-complete", "Run Complete", "finished alert"),
     toolApproval: setting("tool-approval", "Tool Approval", "permission alert"),
+  },
+  playbooks: {
+    model: setting("condition-model", "Agent Condition model", "playbook provider decision"),
   },
   atlas: {
     autoTag: setting("automatic-tagging", "Automatic tagging", "bookmark tags"),
@@ -67,6 +72,7 @@ export const SETTINGS_SEARCH = {
     slashCommands: setting("slash-commands", "Slash Commands", "", () => capabilities.revealInFolder),
   },
   codex: {
+    connection: setting("connection", "Codex connection", "test CLI App Server account models diagnostics"),
     voice: setting("voice", "Voice", "realtime preview audio"),
     followUpSuggestions: setting("follow-up-suggestions", "Follow-up suggestions", "next prompt draft"),
     orbStyle: setting("orb-style", "Orb style", "voice animation"),
@@ -79,10 +85,6 @@ export const SETTINGS_SEARCH = {
     webSearch: setting("web-search", "Web Search", "internet"),
     skipGitCheck: setting("skip-git-check", "Skip Git Check", "repository"),
     structuredOutput: setting("structured-output", "Structured Output", "JSON schema"),
-  },
-  copilot: {
-    agents: setting("agents", "Agents", "custom agents", () => capabilities.revealInFolder),
-    skills: setting("skills", "Skills", "", () => capabilities.revealInFolder),
   },
   cursor: {
     mode: setting("mode", "Mode", "agent run"),

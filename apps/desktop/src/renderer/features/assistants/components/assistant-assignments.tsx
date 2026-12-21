@@ -25,8 +25,8 @@ export function AssistantAssignments({ assistant, assignments, assistants, openA
   }
 
   return (
-    <AssistantPanelSection label="Assignments" viewportRef={listViewport}
-      action={creating ? undefined : { label: "New assignment", onClick: openForm }}
+    <AssistantPanelSection label="Assignments" heading="Assigned tasks" viewportRef={listViewport}
+      action={{ label: "New assignment", disabled: creating, onClick: openForm }}
       actionRef={button => {
         if (!button || !restoreFocus.current) return;
         restoreFocus.current = false;
@@ -35,10 +35,11 @@ export function AssistantAssignments({ assistant, assignments, assistants, openA
       {creating && <AssistantAssignmentForm assistant={assistant} onClose={closeForm} onAssigned={closeForm} />}
       {!assignments.length && !creating && <AssistantPanelEmptyState>No assignments yet.</AssistantPanelEmptyState>}
       {!!assignments.length && (
-        <ul aria-label="Assignment list" className="space-y-2">
+        <ul aria-label="Assignment list" hidden={creating} className="space-y-2">
           {assignments.map(task => (
             <li key={task.id}>
-              <AssistantAssignmentCard task={task} assignee={assistants.find(candidate => candidate.id === task.toAssistantId)} openAssistant={openAssistant} />
+              <AssistantAssignmentCard task={task} assignee={assistants.find(candidate => candidate.id === task.toAssistantId)}
+                openAssistant={openAssistant} showAssignee={false} />
             </li>
           ))}
         </ul>

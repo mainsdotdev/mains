@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
+import { createPortal } from "react-dom";
+import { SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
 import { useNavigate } from "react-router-dom";
 import { Button, toast } from "@/components/ui";
 import { Refresh } from "@/components/ui/icons";
@@ -10,24 +11,27 @@ import { usePreviewTabLifecycle } from "@/hooks/use-preview-tab-lifecycle";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { setPendingRunId } from "@/lib/redux/slices/workspaceSlice";
 import { mcpAppConversationPath } from "../lib/mcp-app-panel";
-import { mcpAppCompatibility, mcpAppLaunchIssue } from "@/lib/mcp-app-extensions";
+import { mcpAppLaunchIssue } from "@/lib/mcp-app-extensions";
+import { PreviewSurface } from "./preview-surface";
 import { McpAppWorkspace } from "./mcp-app-workspace";
 import { createTabResourceLifecycle } from "../../../../shared/tab-resource-lifecycle";
 
 export const MCP_APP_IDLE_MS = 2 * 60 * 1000;
 
 function isTeardownTimeout(error: unknown): boolean {
-  return !!error && typeof error === "object" && "code" in error && error.code === ErrorCode.RequestTimeout;
+  return error instanceof SdkError && error.code === SdkErrorCode.RequestTimeout;
 }
 
 export function McpAppPanel() {
   const instances = useMcpAppInstances();
-  return <>{instances.map((instance) => <McpAppInstanceProvider key={instance.document!.id} value={instance}>
-    <AppContent />
-  </McpAppInstanceProvider>)}</>;
+  return <>{instances.map(instance => <PreviewSurface key={instance.document!.id} id={instance.document!.id} selected={instance.isOpen}>
+    {(visible, _, actionsHost) => <McpAppInstanceProvider value={visible === instance.isOpen ? instance : { ...instance, isOpen: visible }}>
+      <AppContent actionsHost={visible ? actionsHost : null} />
+    </McpAppInstanceProvider>}
+  </PreviewSurface>)}</>;
 }
 
-function AppContent() {
+function AppContent({ actionsHost }: { actionsHost?: HTMLDivElement | null }) {
   const panel = useMcpAppPanel();
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
@@ -97,7 +101,7 @@ function AppContent() {
 
   if (!panel?.document) return null;
   const app = panel.document.app;
-  const interfaceUnsupported = !!(mcpAppCompatibility(app).notice || mcpAppLaunchIssue(app));
+  const interfaceUnsupported = !!mcpAppLaunchIssue(app);
 
 
   return <div data-mcp-app-panel="" data-mcp-app-panel-visible={panel.isOpen ? "" : undefined}
@@ -107,15 +111,16 @@ function AppContent() {
       if (interfaceUnsupported || !panel.isExpanded || panel.chatMode !== "details") return;
       if (!(event.target as Element).closest("[data-floating-chat-surface]")) panel.setChatMode("input");
     }}>
-    <PreviewToolbar aria-label="App controls" className="justify-end">
-      {panel.ownerKey !== composerKey && <Button variant="secondary" className="text-xs" onClick={() => {
+    {actionsHost && createPortal(
+      <Button variant="icon" onClick={reload} tooltip="Reload app" tooltipPosition="bottom-left" aria-label="Reload app">
+        <Refresh aria-hidden className="size-4" />
+      </Button>, actionsHost)}
+    {panel.ownerKey !== composerKey && <PreviewToolbar aria-label="App controls" className="justify-end">
+      <Button variant="secondary" className="text-xs" onClick={() => {
         if (panel.runId && !panel.scope?.assistantId) dispatch(setPendingRunId(panel.runId));
         if (panel.scope) navigate(mcpAppConversationPath(panel.scope, panel.runId));
-      }}>Open app conversation</Button>}
-      <Button variant="icon" className="button-neutral border-0" onClick={reload} tooltip="Reload app" aria-label="Reload app">
-        <Refresh className="size-4" />
-      </Button>
-    </PreviewToolbar>
+      }}>Open app conversation</Button>
+    </PreviewToolbar>}
     <div className="relative min-h-0 flex-1 isolate">
       {startedDocumentId === documentId && <McpAppWorkspace key={reloadKey} registerBeforeSuspend={registerBeforeSuspend} />}
       {!interfaceUnsupported && <div ref={setChatHost} className="pointer-events-none absolute inset-0 z-10" />}

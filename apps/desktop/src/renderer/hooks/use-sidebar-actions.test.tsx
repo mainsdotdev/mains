@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
-import { useState } from "react";
 import { AnimatePresence } from "motion/react";
 import { configureStore } from "@reduxjs/toolkit";
 import { Provider } from "react-redux";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHANNELS } from "@mains/contracts/channels";
@@ -13,18 +12,24 @@ import { WORKSPACE_CLONE_CANCELED, type CancelWorkspaceClonePayload } from "@mai
 import { baseApi } from "@/lib/redux/api/baseApi";
 import { workspaceApi, useListWorkspacesQuery, type Workspace, type WorkspaceIntakePayload } from "@/lib/redux/api/workspaceApi";
 import { accountApi } from "@/lib/redux/api/accountApi";
-import appSettingsReducer, { setWorkspaceListGrouping } from "@/lib/redux/slices/appSettingsSlice";
+import appSettingsReducer from "@/lib/redux/slices/appSettingsSlice";
 import backendsReducer, { setActiveBackend } from "@/lib/redux/slices/backendsSlice";
-import workspaceReducer from "@/lib/redux/slices/workspaceSlice";
+import workspaceReducer, { activateWorkspaceView, setActiveTab, setPendingRunId } from "@/lib/redux/slices/workspaceSlice";
+import { workspaceViewKey } from "@/features/workspace/lib/ui-context";
+import { KeyboardShortcutsProvider } from "@/providers/keyboard-shortcuts-provider";
+import { resolveKeyboardShortcut } from "../../shared/keyboard-shortcuts";
+import NewButton from "@/components/layout/sidebar/new-button";
+import { useSidebarConfig } from "./use-sidebar-config";
 import { resetTransport, setTransport, type Transport } from "@/lib/transport";
-import { Input, toast } from "@/components/ui";
+import { toast } from "@/components/ui";
 import AddProjectModal from "@/components/layout/sidebar/add-project-modal";
-import WorkspacesList from "@/components/layout/sidebar/workspace-list";
+import { DeveloperChatList } from "@/components/layout/sidebar/developer-chat-list";
 import { useSidebarActions } from "./use-sidebar-actions";
 
 vi.mock("@/features/bridge/hooks/use-bridge", () => ({ useBridgeStatus: () => ({ data: undefined }) }));
 
 vi.mock("@/hooks/use-active-space", () => ({
+  useRememberMode: () => vi.fn(),
   useActiveSpace: () => ({ spaces: [], activeSpace: { id: "space", providerId: "codex", mode: "developer" } }),
 }));
 let nativeDialogs = false;
@@ -42,17 +47,20 @@ const cancellations: Array<{
   finish: (result: ServiceResponse<unknown>) => void;
 }> = [];
 let savedWorkspaces: Workspace[] = [];
+let bridgeState: "ready" | "signed-out" = "signed-out";
+let resetQueries: (() => void) | undefined;
 
 function makeTransport(workspaces = savedWorkspaces, selectDirectory?: () => Promise<string | null>): Transport {
   return {
     kind: "test",
     invoke: vi.fn(async (channel, args) => {
       if (channel === CHANNELS.account.get) return ok({ id: "account" });
+      if (channel === CHANNELS.bridge.getAuthStatus) return ok({ state: bridgeState });
       if (channel === CHANNELS.workspace.list) return ok([...workspaces]);
       if (channel === CHANNELS.projects.list) return ok(workspaces.map((workspace) => ({
         id: workspace.projectId, accountId: "account", name: workspace.name, sortOrder: 0, isArchived: false,
       })));
-      if (channel === CHANNELS.workspace.getLatestDiffSummary) return ok(null);
+      if (channel === CHANNELS.runs.listRecent || channel === CHANNELS.runs.listChatSections) return ok([]);
       if (channel === CHANNELS.workspace.selectDirectory && selectDirectory) return ok(await selectDirectory());
       if (channel === CHANNELS.workspace.createFromSource) {
         return new Promise<ServiceResponse<unknown>>((finish) => jobs.push({
@@ -72,28 +80,28 @@ function makeTransport(workspaces = savedWorkspaces, selectDirectory?: () => Pro
   };
 }
 
-function CloneSurface() {
-  const actions = useSidebarActions();
+function SidebarSurface() {
   const { data: workspaces = [], isLoading } = useListWorkspacesQuery();
-  const [searchQuery, setSearchQuery] = useState("");
+  const actions = useSidebarActions(workspaces, isLoading);
+  const { title, actionPrefix } = useSidebarConfig();
   const navigate = useNavigate();
   const location = useLocation();
   return (
     <>
-      <button onClick={actions.handleOpenAddProjectModal}>Add Project</button>
+      <NewButton title={title} actionPrefix={actionPrefix} onClick={() => actions.handleNewChat()} />
       <button onClick={() => actions.handleOpenCloneFor("git@github.com:mainsdotdev/docs.git")}>Clone docs to this device</button>
       <button onClick={() => navigate("/code/other")}>Other workspace</button>
-      <Input aria-label="Search workspaces" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} />
       <output data-testid="route">{location.pathname}</output>
-      <WorkspacesList
+      <DeveloperChatList
+        onAddProject={actions.handleOpenAddProjectModal}
         workspaces={workspaces}
         pendingClones={actions.pendingClones}
         onCancelClone={actions.handleCancelClone}
         onRetryClone={actions.handleRetryClone}
         onDismissClone={actions.handleDismissClone}
         gitStateByWorkspaceId={new Map(workspaces.map((workspace) => [workspace.id, { workspaceId: workspace.id, branch: "main", pathExists: true }]))}
-        isLoading={isLoading}
-        searchQuery={searchQuery}
+        isLoadingWorkspaces={isLoading}
+        searchQuery=""
       />
       <AnimatePresence>
         {actions.addProjectDialog && (
@@ -115,31 +123,37 @@ function CloneSurface() {
   );
 }
 
-function harness(grouping: "project" | "none" = "project") {
+function harness(path = "/code/existing") {
   const store = configureStore({
     reducer: { [baseApi.reducerPath]: baseApi.reducer, appSettings: appSettingsReducer, backends: backendsReducer, workspace: workspaceReducer },
     middleware: (getDefault) => getDefault({ serializableCheck: false }).concat(baseApi.middleware),
   });
-  store.dispatch(setWorkspaceListGrouping(grouping));
-  const view = render(<Provider store={store}><MemoryRouter initialEntries={["/code/existing"]}><CloneSurface /></MemoryRouter></Provider>);
+  resetQueries = () => store.dispatch(baseApi.util.resetApiState());
+  const view = render(<Provider store={store}><MemoryRouter initialEntries={[path]}>
+    <KeyboardShortcutsProvider><SidebarSurface /></KeyboardShortcutsProvider>
+  </MemoryRouter></Provider>);
   return { ...view, store };
 }
 
 async function submitClone(user: ReturnType<typeof userEvent.setup>, name = "website") {
-  await user.click(screen.getByRole("button", { name: "Add Project" }));
+  await user.click(screen.getByRole("button", { name: "Add project" }));
   await user.click(screen.getByRole("button", { name: "Clone from URL" }));
   await user.type(screen.getByRole("textbox", { name: "Git URL" }), `https://github.com/mainsdotdev/${name}.git`);
   await user.type(screen.getByRole("textbox", { name: "Clone location" }), "/tmp/projects");
   await user.click(screen.getByRole("button", { name: "Clone" }));
 }
 
-async function completeClone(index: number, name = "website") {
-  const workspace: Workspace = {
+function makeWorkspace(name: string, index = 0): Workspace {
+  return {
     id: `workspace-${name}`, accountId: "account", projectId: `project-${name}`, name,
     rootPath: `/tmp/projects/${name}`, repoUrl: `https://github.com/mainsdotdev/${name}.git`,
     baseBranch: "main", metadata: null, status: "backlog", isArchived: false,
     sortOrder: index, pinnedAt: null, createdAt: new Date(), updatedAt: new Date(),
   };
+}
+
+async function completeClone(index: number, name = "website") {
+  const workspace = makeWorkspace(name, index);
   await act(async () => {
     savedWorkspaces.push(workspace);
     jobs[index].finish(ok(workspace));
@@ -148,6 +162,7 @@ async function completeClone(index: number, name = "website") {
 
 beforeEach(() => {
   nativeDialogs = false;
+  bridgeState = "signed-out";
   jobs.length = 0;
   cancellations.length = 0;
   savedWorkspaces = [];
@@ -157,11 +172,65 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 });
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  await act(async () => resetQueries?.());
+  resetQueries = undefined;
   resetTransport();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe("Code sidebar New chat", () => {
+  it("keeps the active worktree on Code home and cancels a pending jump to an older chat", async () => {
+    const main = makeWorkspace("main");
+    const tree = { ...makeWorkspace("feature"), projectId: main.projectId };
+    savedWorkspaces.push(main, tree);
+    const { store } = harness("/code");
+    await screen.findByText("No chats");
+    const key = workspaceViewKey({ backendId: null, mode: "developer", workspaceId: tree.id });
+    act(() => {
+      store.dispatch(activateWorkspaceView({ key, workspaceId: tree.id, providerId: "codex" }));
+      store.dispatch(setActiveTab("current"));
+      store.dispatch(setPendingRunId("older"));
+    });
+    await userEvent.setup().click(screen.getByRole("button", { name: "New chat" }));
+    expect(store.getState().workspace).toMatchObject({
+      activeWorkspaceId: tree.id, workspaceViewKey: key, activeTab: "new-run", pendingRunId: null,
+    });
+    expect(screen.getByTestId("route").textContent).toBe(`/code/${tree.id}`);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("uses the explicit workspace for the New chat shortcut", async () => {
+    const target = makeWorkspace("other");
+    savedWorkspaces.push(makeWorkspace("main"), target);
+    const { store } = harness(`/code/${target.id}`);
+    await screen.findByRole("button", { name: "New chat in other" });
+    const metaKey = resolveKeyboardShortcut("app.newItem", {}) === "Command+N";
+    fireEvent.keyDown(window, { code: "KeyN", key: "n", metaKey, ctrlKey: !metaKey });
+    expect(store.getState().workspace).toMatchObject({ activeWorkspaceId: target.id, activeTab: "new-run" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("offers project setup when there is no workspace for a Code chat", async () => {
+    harness("/code");
+    await screen.findByText("No projects yet");
+    await userEvent.setup().click(screen.getByRole("button", { name: "New chat" }));
+    expect(screen.getByRole("dialog", { name: "Add Project" })).toBeTruthy();
+  });
+
+  it("does not redirect a read-only chat to an unrelated local project", async () => {
+    bridgeState = "ready";
+    const replica = { ...makeWorkspace("remote"), isReplica: true };
+    savedWorkspaces.push(makeWorkspace("local"), replica);
+    const { store } = harness(`/code/${replica.id}`);
+    await screen.findByText("remote");
+    await userEvent.setup().click(screen.getByRole("button", { name: "New chat" }));
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("read-only"));
+    expect(store.getState().workspace.activeTab).not.toBe("new-run");
+    expect(screen.getByTestId("route").textContent).toBe(`/code/${replica.id}`);
+  });
 });
 
 describe("project setup", () => {
@@ -175,7 +244,7 @@ describe("project setup", () => {
     const h = harness();
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: "Add Project" }));
+    await user.click(screen.getByRole("button", { name: "Add project" }));
     const addLocal = screen.getByRole("button", { name: "Add from local" });
     await waitFor(() => expect(document.activeElement).toBe(addLocal));
     await user.keyboard("{Enter}");
@@ -196,7 +265,7 @@ describe("project setup", () => {
   it("retains form drafts while returning to the chooser", async () => {
     const h = harness();
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Add Project" }));
+    await user.click(screen.getByRole("button", { name: "Add project" }));
     await user.click(screen.getByRole("button", { name: "Create new project" }));
     const name = screen.getByRole<HTMLInputElement>("textbox", { name: "Project name" });
     expect(document.activeElement).toBe(name);
@@ -208,7 +277,7 @@ describe("project setup", () => {
     expect(jobs[0]?.payload.source).toEqual({ kind: "init", name: "my-project" });
     await completeClone(0, "my-project");
     expect(screen.queryByRole("dialog")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Add Project" }));
+    await user.click(screen.getByRole("button", { name: "Add project" }));
     await user.click(screen.getByRole("button", { name: "Create new project" }));
     expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Project name" }).value).toBe("");
     h.store.dispatch(baseApi.util.resetApiState());
@@ -240,7 +309,7 @@ describe("background repository clones", () => {
     expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
     expect(screen.queryByText("Add from local")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    await user.click(screen.getByRole("button", { name: "Add Project" }));
+    await user.click(screen.getByRole("button", { name: "Add project" }));
     screen.getByRole("dialog", { name: "Add Project" });
     screen.getByRole("button", { name: "Create new project" });
     expect(screen.queryByText("Add from local")).toBeNull();
@@ -249,8 +318,8 @@ describe("background repository clones", () => {
     expect((screen.getByRole("textbox", { name: "Git URL" }) as HTMLInputElement).value).toBe("");
   });
 
-  it.each(["project", "none"] as const)("closes the modal and displays the first clone with %s grouping", async (grouping) => {
-    const h = harness(grouping);
+  it("closes the modal and replaces the first pending clone with its chat project", async () => {
+    const h = harness();
     const user = userEvent.setup();
     await submitClone(user);
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -262,7 +331,7 @@ describe("background repository clones", () => {
     await waitFor(() => expect(screen.queryByText("Cloning…")).toBeNull());
     expect(accountApi.endpoints.getAccount.select()(h.store.getState()).data?.id).toBe(jobs[0].payload.accountId);
     expect(workspaceApi.endpoints.listWorkspaces.select()(h.store.getState()).data?.map((row) => row.id)).toContain("workspace-website");
-    expect(await screen.findByText("main")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "New chat in website" })).toBeTruthy();
     expect(screen.queryByRole("status", { name: "website clone status" })).toBeNull();
     expect(screen.getByTestId("route").textContent).toBe("/code/existing");
     const options = vi.mocked(toast.success).mock.calls[0][1]!;
@@ -344,7 +413,7 @@ describe("background repository clones", () => {
     await act(async () => cancellations[0].finish(ok(false)));
     expect(screen.queryByText("Canceling…")).toBeNull();
     expect(screen.queryByText("Cloning…")).toBeNull();
-    expect(screen.getByText("main")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "New chat in website" })).toBeTruthy();
     h.store.dispatch(baseApi.util.resetApiState());
   });
 
@@ -353,7 +422,7 @@ describe("background repository clones", () => {
     const user = userEvent.setup();
     await submitClone(user);
     await user.click(screen.getByRole("button", { name: "Other workspace" }));
-    await user.click(screen.getByRole("button", { name: "Add Project" }));
+    await user.click(screen.getByRole("button", { name: "Add project" }));
     await user.click(screen.getByRole("button", { name: "Clone from URL" }));
     await user.type(screen.getByRole("textbox", { name: "Git URL" }), "https://github.com/next/repo.git");
     await completeClone(0);

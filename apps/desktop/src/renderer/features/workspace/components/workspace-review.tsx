@@ -13,12 +13,12 @@ import { workspaceReviewKey } from "../../../../shared/ui-state-keys";
 import { useIsDarkMode } from "@/hooks/use-is-dark-mode";
 import { DIFF_TYPOGRAPHY_STYLE, patchDiffOptions } from "@/lib/diff-style";
 import { extractErrorMessage } from "@/lib/extract-error-message";
+import { cn } from "@/lib/cn";
 import { useComposerContextActions, useComposerReviewComments } from "../hooks/use-composer-context";
 import { useReviewPanelTransition } from "../hooks/use-review-panel-transition";
 import { reviewFiles, reviewLineRangeText, reviewCommentMatches, type ReviewDiffStyle, type ReviewFile } from "../lib/review-diff";
 import { useReviewFileNavigation, type ReviewFileNavigation, type ReviewFileTarget } from "../hooks/use-review-file-navigation";
 import { ReviewCommentCard, ReviewCommentEditor } from "./review-comment-card";
-import { InvertedCorner } from "./base-tab";
 import { ReviewDiffProvider } from "./review-diff-provider";
 import { ReviewToolbar } from "./review-toolbar";
 
@@ -38,7 +38,7 @@ const ReviewFileDiff = memo(function ReviewFileDiff({ file, workspaceId, rootPat
   file: ReviewFile;
   workspaceId: string;
   rootPath: string;
-  onCommentAdded: () => void;
+  onCommentAdded?: () => void;
   diffStyle: ReviewDiffStyle;
   registerFile: (path: string, target: ReviewFileTarget) => () => void;
   reviewed: boolean;
@@ -153,7 +153,7 @@ const ReviewFileDiff = memo(function ReviewFileDiff({ file, workspaceId, rootPat
                 patchId: file.patchId, ...line, comment });
               setDraft(null);
               setSelectedLines(null);
-              onCommentAdded();
+              onCommentAdded?.();
             }} />
         </div>}
       </div>} />
@@ -165,7 +165,7 @@ const ReviewFileList = memo(function ReviewFileList({ files, workspaceId, rootPa
   files: readonly ReviewFile[];
   workspaceId: string;
   rootPath: string;
-  onCommentAdded: () => void;
+  onCommentAdded?: () => void;
   diffStyle: ReviewDiffStyle;
   navigationRef: Ref<ReviewFileNavigation>;
   fileStates: Readonly<Record<string, ReviewFileState>>;
@@ -184,15 +184,16 @@ const ReviewFileList = memo(function ReviewFileList({ files, workspaceId, rootPa
   });
 });
 
-export function WorkspaceReview({ workspaceId, rootPath, isExpanded, onToggleExpanded, chatVisible, setChatHost, onCommentAdded }: {
+export function WorkspaceReview({ workspaceId, rootPath, embedded = false, isExpanded = false, onToggleExpanded, chatVisible = false, setChatHost, onCommentAdded }: {
   workspaceId: string;
   rootPath: string;
-  isExpanded: boolean;
-  onToggleExpanded: () => void;
-  chatVisible: boolean;
-  onToggleChat: () => void;
-  setChatHost: (node: HTMLDivElement | null) => void;
-  onCommentAdded: () => void;
+  embedded?: boolean;
+  isExpanded?: boolean;
+  onToggleExpanded?: () => void;
+  chatVisible?: boolean;
+  onToggleChat?: () => void;
+  setChatHost?: (node: HTMLDivElement | null) => void;
+  onCommentAdded?: () => void;
 }) {
   const header = useRef<HTMLElement>(null);
   const navigation = useRef<ReviewFileNavigation>(null);
@@ -233,32 +234,38 @@ export function WorkspaceReview({ workspaceId, rootPath, isExpanded, onToggleExp
     catch (error) { toast.error(extractErrorMessage(error, "Failed to refresh changes.")); }
   };
   return <div ref={anchorRef} className="relative h-full min-h-0">
-    <div ref={expandedBoundsRef} aria-hidden="true" className="pointer-events-none invisible fixed inset-y-0 right-0 p-1.25"
+    {!embedded && <div ref={expandedBoundsRef} aria-hidden="true" className="pointer-events-none invisible fixed inset-y-0 right-0 p-1.25"
       style={{
         width: "calc(100% - var(--content-left) + 0.3rem)",
         scrollMarginLeft: "var(--shell-header-inset-left, 0px)",
         minHeight: "var(--shell-header-height)",
-      }} />
+      }} />}
     <LazyMotion features={domAnimation}>
-      <m.div data-workspace-review="" className="pointer-events-none fixed" style={panelStyle}>
+      <m.div data-workspace-review="" className={embedded ? "h-full" : "pointer-events-none fixed"} style={embedded ? undefined : panelStyle}>
         <div className="flex h-full min-h-0 flex-col">
-          <m.header ref={header} className="pointer-events-auto relative flex shrink-0 items-center gap-1 rounded-t-2xl border-b border-primary-200/60 bg-primary px-4 dark:border-primary-800/60 dark:bg-primary-950 "
-            style={headerStyle}>
-            <InvertedCorner side="left" visible={isExpanded && sidebarCollapsed} />
-            <Review className="size-4 text-primary-500" /><span className="text-sm font-medium text-primary-500">Review</span>
+          <m.header ref={header} className={cn("pointer-events-auto relative flex shrink-0 items-center gap-1 border-b border-primary-200/60 bg-primary px-4 dark:border-primary-800/60 dark:bg-primary-950",
+            embedded ? "min-h-10" : "rounded-t-2xl")}
+            style={embedded ? undefined : headerStyle}>
+            {!embedded && <>
+              <span aria-hidden="true" className={cn("absolute -left-3 bottom-0 size-3 transition-opacity duration-150 ease-out",
+                "[--review-corner-color:var(--color-primary)] dark:[--review-corner-color:var(--color-primary-950)]",
+                isExpanded && sidebarCollapsed ? "opacity-100" : "opacity-0")}
+                style={{ background: "radial-gradient(circle at top left, transparent 12px, var(--review-corner-color) 12px)" }} />
+              <Review className="size-4 text-primary-500" /><span className="text-sm font-medium text-primary-500">Review</span>
+            </>}
             <span className="min-w-0 flex-1 truncate text-s ml-1 text-primary-500">Uncommitted changes · {files.length} file{files.length === 1 ? "" : "s"} · {reviewedCount} reviewed</span>
             <ReviewToolbar files={files} anchorRef={header} onJump={(path) => navigation.current?.jumpToFile(path)}
               diffStyle={diffStyle} onStyleChange={setDiffStyle} />
             <Button variant="icon" type="button" aria-label="Refresh review changes" disabled={refreshing || isFetching} onClick={() => void refresh()}>
               <Refresh className={refreshing ? "animate-spin" : undefined} />
             </Button>
-            <PreviewPanelControls label="Review" isExpanded={isExpanded} onToggleExpanded={onToggleExpanded}
-              chatVisible={chatVisible}  />
+            {onToggleExpanded && <PreviewPanelControls label="Review" isExpanded={isExpanded} onToggleExpanded={onToggleExpanded}
+              chatVisible={chatVisible} />}
           </m.header>
           <m.div className="pointer-events-auto relative isolate min-h-0 flex-1 overflow-hidden rounded-b-2xl bg-primary dark:bg-primary-950"
-            style={bodyStyle}>
+            style={embedded ? undefined : bodyStyle}>
             <ReviewDiffProvider>
-              <Virtualizer className="h-full overflow-y-auto" contentClassName="pb-56">
+              <Virtualizer className="h-full overflow-y-auto" contentClassName={embedded ? "pb-4" : "pb-56"}>
                 {!!stale.length && <p className="border-b border-primary-200/60 px-4 py-3 text-xs text-primary-500 dark:border-primary-800/60">
                   {stale.length} comment{stale.length === 1 ? " refers" : "s refer"} to an earlier diff. Their original code is kept in the chat attachment.
                 </p>}
@@ -270,7 +277,7 @@ export function WorkspaceReview({ workspaceId, rootPath, isExpanded, onToggleExp
                 </div>}
               </Virtualizer>
             </ReviewDiffProvider>
-            <div ref={setChatHost} className="pointer-events-none absolute inset-0 z-20" />
+            {setChatHost && <div ref={setChatHost} className="pointer-events-none absolute inset-0 z-20" />}
           </m.div>
         </div>
       </m.div>

@@ -50,15 +50,6 @@ export interface RunContextPayload {
     body?: string | null;
   }>;
   contextFiles?: Array<{ path: string; type?: "file" | "directory" }>;
-  contextSignals?: Array<{
-    source: string;
-    level: string;
-    category: string;
-    title: string;
-    body?: string | null;
-    stackTrace?: string | null;
-    eventCount?: number;
-  }>;
   contextSkills?: Array<{
     name: string;
     path?: string;
@@ -289,7 +280,6 @@ export function buildRunContextPayload(
     atlasPages,
     files,
     issues,
-    signals,
     skills,
     browserSelections,
     appshots,
@@ -347,17 +337,6 @@ export function buildRunContextPayload(
     ),
     contextFiles: orUndefined(
       files.map((f) => ({ path: f.fullPath, type: f.type })),
-    ),
-    contextSignals: orUndefined(
-      signals.map((s) => ({
-        source: s.source,
-        level: s.level,
-        category: s.category,
-        title: s.title,
-        body: s.body,
-        stackTrace: s.stackTrace,
-        eventCount: s.eventCount,
-      })),
     ),
     contextSkills: orUndefined(
       skills.map((s) => ({

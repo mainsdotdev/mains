@@ -1,5 +1,5 @@
 import { useMcpAppPanel } from "@/hooks/use-mcp-app-panel";
-import { mcpAppCompatibility, mcpAppLaunchIssue } from "@/lib/mcp-app-extensions";
+import { mcpAppLaunchIssue } from "@/lib/mcp-app-extensions";
 import { McpAppDisplay } from "./tools/mcp-app-display";
 import { McpAppUnavailable } from "./mcp-app-unavailable";
 
@@ -23,7 +23,6 @@ export function McpAppWorkspace({ registerBeforeSuspend }: { registerBeforeSuspe
     isActive={panel.isOpen}
     registerBeforeSuspend={registerBeforeSuspend}
     onRequestClose={panel.closeTab}
-    unsupportedTools={mcpAppCompatibility(document.app).unsupportedTools}
     app={{ ...document.app, appName: document.app.name }}
     input={document.input}
     output={document.output}

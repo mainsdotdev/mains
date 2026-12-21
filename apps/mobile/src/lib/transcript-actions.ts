@@ -1,3 +1,19 @@
+import type { RunTurnResponse } from "@mains/contracts/runs";
+import type { TranscriptItem } from "./transcript";
+
+/** Each completed Codex turn owns one action, even on a historical page. */
+export function codexForkTargets(items: readonly TranscriptItem[], turns: readonly RunTurnResponse[]): Map<string, string> {
+  const completed = new Map(turns.filter((turn) => turn.status === "completed")
+    .map((turn) => [turn.id, turn.metadata?.providerTurnId]));
+  const byTurn = new Map<string, string>();
+  for (const item of items) {
+    if (item.kind !== "response" || !item.forkableReply) continue;
+    const id = item.forkTurnId ?? (item.turnId !== undefined ? completed.get(item.turnId) : undefined);
+    if (typeof id === "string" && id.trim()) byTurn.set(id, item.key);
+  }
+  return new Map([...byTurn].map(([id, key]) => [key, id]));
+}
+
 /** The stable action anchors for a transcript while its final turn changes. */
 export interface TranscriptActionState {
   /** A response still being written must not expose copy/fork yet. */

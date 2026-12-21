@@ -40,8 +40,8 @@ export function TabStrip({ children, activeKey, createAction, className, role, "
   }, [activeKey, tabOrder]);
 
   return (
-    // Offset the corner gutter so the first tab's face stays flush. The owning
-    // main area or preview's inset container clips tabs at its content boundary.
+    // Offset the viewport's padding to align the tabs with the header content.
+    // The owning main area or preview clips tabs at its content boundary.
     <div {...props} data-tab-strip="" className={cn("relative -ml-3 flex min-w-0 flex-1 items-end", className)}>
       <div ref={viewportRef} data-tab-viewport="" role={role} aria-label={label} onKeyDown={onKeyDown}
         className="relative flex min-w-0 items-end overflow-x-auto px-3 noscrollbar">

@@ -1,6 +1,7 @@
 import type { ModeId } from "./modes";
-import type { ProviderId } from "./provider-ids";
+import type { StoredProviderId } from "./provider-ids";
 import type { RunHistoryCursor } from "./runs";
+import type { AtlasKind } from "./atlas";
 
 /** Paired-device search excludes document bodies, paths and provider settings. */
 export interface ConversationSearchCursor { rank: number; createdAt: number; runId: string }
@@ -29,9 +30,6 @@ export interface WorkspaceFileSearchQuery { workspaceId: string; query: string; 
 /** A file or folder's workspace-relative path, with `/` separators. */
 export interface WorkspaceFileSearchHit { path: string; type: "file" | "directory" }
 
-/** The durable Mains records exposed by the global command menu. */
-export type GlobalSearchResultKind = "workspace" | "run" | "document";
-
 export interface GlobalSearchQuery {
   query: string;
   accountId?: string;
@@ -39,23 +37,34 @@ export interface GlobalSearchQuery {
   limitPerKind?: number;
 }
 
-/**
- * A deliberately small navigation read model. Search results carry enough
- * context to restore the run's provider/mode before opening it, without
- * leaking whole database rows across the transport.
- */
-export interface GlobalSearchResult {
+interface GlobalSearchSummary {
   id: string;
-  kind: GlobalSearchResultKind;
   title: string;
   subtitle: string | null;
   snippet: string | null;
   updatedAt: number;
+}
+
+/**
+ * Workspace and conversation hits carry the context needed to restore their
+ * provider and mode. Atlas, Mate, and Playbook hits open by identity.
+ */
+export interface GlobalSearchRunResult extends GlobalSearchSummary {
+  kind: "workspace" | "run" | "document";
   workspaceId: string | null;
   runId: string | null;
   collectionId: string | null;
   spaceId: string | null;
-  providerId: ProviderId | null;
+  providerId: StoredProviderId | null;
   mode: ModeId | null;
   path: string | null;
 }
+
+export type GlobalSearchLibraryResult = GlobalSearchSummary & (
+  | { kind: "atlas"; atlasKind: AtlasKind }
+  | { kind: "mate" }
+  | { kind: "playbook" }
+);
+
+export type GlobalSearchResult = GlobalSearchRunResult | GlobalSearchLibraryResult;
+export type GlobalSearchResultKind = GlobalSearchResult["kind"];

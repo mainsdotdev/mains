@@ -26,11 +26,76 @@ function fixture(marketplacePath: string | null = null, iconUrls: { composerIcon
   const capabilities = createCodexCapabilities({ ensureServer: async () => server, getRunningServer: () => server,
     getCliHealth: async () => ({ version: "0.153.0", channel: null, outdated: false, compatibility: "supported" }),
   });
-  return { plugin, sendRequest, capabilities, setOwner: (id: string) => { owner = id; } };
+  const apps = createCodexMcpApps({ ensureServer: async () => server,
+    readCatalog: capabilities.readMcpAppCatalog, getLaunchTarget: capabilities.getMcpAppLaunchTarget,
+  });
+  return { plugin, server, apps, sendRequest, capabilities, setOwner: (id: string) => { owner = id; } };
 }
 
 describe("installed MCP App discovery", () => {
   afterEach(() => vi.useRealTimers());
+
+  it("narrows a hosted plugin's count but keeps the connector overview complete", async () => {
+    const { server, capabilities, sendRequest, plugin } = fixture();
+    capabilities.enableMcpFilters(server, "connector");
+    const original = sendRequest.getMockImplementation()!;
+    sendRequest.mockImplementation(async (method, params) => {
+      if (method === "plugin/read") return { plugin: { summary: plugin, apps: [{ id: "canvas-connector" }],
+        mcpServers: ["codex_apps"], skills: [] } };
+      if (method === "app/installed") return { apps: [] } as any;
+      if (method === "app/list") return { data: [], nextCursor: null } as any;
+      if (method === "mcpServerStatus/list") return { data: [
+        { name: "codex_apps", tools: { first: { _meta: { connectorId: "canvas-connector" } },
+          second: { _meta: { connector_id: "calendar" } } } },
+        { name: "local", tools: {} },
+      ], nextCursor: null } as any;
+      return original(method, params);
+    });
+    const detail = await capabilities.readPlugin("canvas", "/marketplace");
+    expect(detail.mcpServerStatuses).toMatchObject([{ name: "codex_apps", toolCount: 1 }]);
+    const overview = await capabilities.listConnectors();
+    expect(overview.mcpServers).toMatchObject([{ name: "codex_apps", toolCount: 2 }, { name: "local", toolCount: 0 }]);
+    const base = { cursor: null, limit: 100, detail: "toolsAndAuthOnly" };
+    expect(sendRequest.mock.calls.filter(([m]) => m === "mcpServerStatus/list").map(([, p]) => p)).toEqual([
+      { ...base, serverName: "codex_apps", connectorId: "canvas-connector" }, base,
+    ]);
+  });
+
+  it("rechecks the inventory when an account changes during launch and closes the unused thread", async () => {
+    const { capabilities, server, sendRequest, apps } = fixture();
+    capabilities.enableMcpFilters(server, "connector");
+    const [entry] = await capabilities.listMcpAppEntrypoints();
+    const original = sendRequest.getMockImplementation()!;
+    let changed = false;
+    sendRequest.mockClear();
+    sendRequest.mockImplementation(async (method, params) => {
+      if (method === "thread/start") return { thread: { id: "new-app" } } as any;
+      if (method === "thread/unsubscribe") return {} as any;
+      if (method === "plugin/installed" && !changed) {
+        changed = true;
+        capabilities.invalidateCatalogs();
+      }
+      if (method === "mcpServerStatus/list" && changed) return { data: [], nextCursor: null } as any;
+      return original(method, params);
+    });
+    await expect(apps.open(entry.id)).rejects.toThrow("no longer available");
+    expect(capabilities.getMcpAppLaunchTarget(server, entry.id)).toBeUndefined();
+    expect(sendRequest.mock.calls.filter(([m]) => m === "mcpServerStatus/list")).toHaveLength(2);
+    expect(sendRequest.mock.calls.some(([m]) => m === "mcpServer/resource/read" || m === "mcpServer/tool/call")).toBe(false);
+    expect(sendRequest).toHaveBeenLastCalledWith("thread/unsubscribe", { threadId: "new-app" });
+  });
+
+  it("does not create a thread or trust the fields of a fabricated entrypoint ID", async () => {
+    const { capabilities, server, sendRequest, apps } = fixture();
+    capabilities.enableMcpFilters(server, "connector");
+    await capabilities.listMcpAppEntrypoints();
+    sendRequest.mockClear();
+    await expect(apps.open(JSON.stringify(["foreign", "tool", "connector", "account", "environment"])))
+      .rejects.toThrow("no longer available");
+    expect(sendRequest.mock.calls.filter(([m]) => m === "mcpServerStatus/list").map(([, p]) => p))
+      .toEqual([{ cursor: null, limit: 100, detail: "toolsAndAuthOnly" }]);
+    expect(sendRequest.mock.calls.some(([m]) => m === "thread/start")).toBe(false);
+  });
 
   it("restarts app discovery when plugin ownership is invalidated mid-read", async () => {
     const { capabilities, sendRequest, setOwner } = fixture();
@@ -93,7 +158,7 @@ describe("installed MCP App discovery", () => {
   });
 
   it("opens an installed extension with one fresh inventory instead of rediscovering it", async () => {
-    const { capabilities, sendRequest } = fixture();
+    const { capabilities, sendRequest, apps } = fixture();
     const [entry] = await capabilities.listMcpAppEntrypoints();
     const original = sendRequest.getMockImplementation()!;
     sendRequest.mockImplementation(async (method, params) => {
@@ -103,9 +168,6 @@ describe("installed MCP App discovery", () => {
       return original(method, params);
     });
     sendRequest.mockClear();
-    const apps = createCodexMcpApps({ ensureServer: async () => ({ sendRequest }) as unknown as CodexAppServer,
-      readInventory: capabilities.readMcpInventory, listEntrypoints: capabilities.listMcpAppEntrypoints,
-    });
     await apps.open(entry.id);
     expect(sendRequest.mock.calls.filter(([method]) => method === "mcpServerStatus/list")).toHaveLength(1);
   });

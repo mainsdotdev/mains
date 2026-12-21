@@ -63,6 +63,22 @@ function project(n: Node, id: string) {
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>((r) => { resolve = r; }); return { promise, resolve }; }
 
 describe("Bridge product retention and scope across independent databases", () => {
+  it("syncs an old conversation to a fresh install without enabling its retired provider", async () => {
+    const hub = await createBridgeTestHub(), a = await node(hub, "A"), b = await node(hub, "B");
+    await settle(a, b);
+    a.sqlite.exec(`
+      INSERT INTO providers(id,kind,display_name) VALUES('copilot_cli','agent_runtime','GitHub Copilot');
+      INSERT INTO runs(id,owner_backend_id,account_id,provider_id,title,status)
+        VALUES('old-chat','A','default','copilot_cli','Old conversation','succeeded');
+      INSERT INTO run_artifacts(run_id,kind,content) VALUES('old-chat','report','Saved reply');
+    `);
+    await settle(a, b);
+    expect(row(b, "providers", "copilot_cli")).toMatchObject({ is_enabled: 0, config: null });
+    expect(row(b, "runs", "old-chat")).toMatchObject({ provider_id: "copilot_cli", title: "Old conversation" });
+    expect(rows(b, "run_artifacts")[0].content).toBe("Saved reply");
+    expect(b.sqlite.pragma("foreign_key_check")).toEqual([]);
+  });
+
   it("fences queued and future project writes, and publishes edits and deletes when enabled again", async () => {
     const hub = await createBridgeTestHub(), a = await node(hub, "A"), b = await node(hub, "B");
     await settle(a, b);
@@ -770,6 +786,36 @@ describe("Bridge parking, deterministic merges and durable recovery", () => {
     expect(b.sqlite.prepare("SELECT count(*) AS n FROM bridge_row_clock WHERE table_name='provider_session_entries'").get()).toEqual({ n: 0 });
     await hub.connect("A").push("run:r", [retired("reintroduced", 6)]); await b.engine.pull("run:r");
     expect(b.sqlite.prepare("SELECT reason FROM bridge_parked").all()).toEqual([{ reason: "schema" }]);
+  });
+
+  it.each(["workspace_activity", "reviews", "review_findings"])("discards incoming and parked %s while syncing the workspace", async (table) => {
+    const hub = await createBridgeTestHub(), a = await node(hub, "A"), b = await node(hub, "B");
+    project(a, "shared");
+    await drain(a);
+    const workspace = (await hub.inspect("account")).map((record) => record.envelope)
+      .find((envelope) => bodyOf(envelope).table === "workspaces");
+    if (!workspace || workspace.header.op !== "upsert") throw new Error("Missing workspace publication");
+    const header = workspace.header;
+    const retiredRow = (pk: string) => {
+      const keys = bridgeRecordKeys(key, table, pk, "row");
+      const values: BridgeUpsertBody["values"] = table === "workspace_activity"
+        ? { id: pk, workspace_id: "shared-workspace", type: "commit", title: "Old commit", summary: null, metadata: null, ref_id: null, created_at: 1 }
+        : table === "reviews"
+          ? { id: pk, workspace_id: "shared-workspace", title: "Old review", summary: null, status: "open", run_id: null, metadata: null, created_at: 1, updated_at: 1 }
+          : { id: pk, review_id: "old-review", severity: "info", file: "example.ts", line_start: null, line_end: null, message: "Old finding", reason: "Reason", suggestion: null, validated: 0, is_approved: 0, metadata: null, created_at: 1 };
+      return hub.sign(bridgeTestCodec.seal(
+        { ...header, rowKey: keys.rowKey, registerKey: keys.registerKey! },
+        { table, pk, register: "row", schemaVersion: 3, values, refs: {}, blobRefs: [] },
+      ));
+    };
+    b.sqlite.prepare("INSERT INTO bridge_parked(stream, seq, envelope, reason) VALUES ('account', 10000, ?, 'dependency')")
+      .run(JSON.stringify(retiredRow("already-parked")));
+    await hub.connect("A").push("account", [retiredRow("incoming")]);
+    await b.engine.pull();
+
+    expect(row(b, "workspaces", "shared-workspace")).toMatchObject({ name: "shared" });
+    expect(b.sqlite.prepare("SELECT * FROM bridge_parked").all()).toEqual([]);
+    expect(b.sqlite.prepare("SELECT pk FROM bridge_row_clock WHERE table_name = ?").all(table)).toEqual([]);
   });
 
   it("resolves equal HLCs by origin regardless of push order", async () => {

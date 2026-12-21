@@ -39,13 +39,15 @@ public struct RunTurnChanges: Codable, Equatable, Sendable {
 public enum TurnChangeFooters {
     /// Match mobile's historyEntryTurn and turnChangeFooters, including historical page cutoffs.
     public static func build(sections: [TranscriptSection], turns: [RunTurn], atLatest: Bool) -> [String: [RunTurn]] {
+        guard turns.contains(where: { $0.status == "completed" && $0.changes != nil }) else { return [:] }
+        let turnIDs = Set(turns.map(\.id))
         var lastRows: [Int: String] = [:], lastAt = Date.distantPast
         for section in sections {
-            for row in section.previous + section.breakout + section.last {
+            for row in section.rows {
                 lastAt = max(lastAt, row.date)
-                guard row.kind != .prompt else { continue }
+                guard !row.isSectionBoundary else { continue }
                 if let id = row.turnID {
-                    if turns.contains(where: { $0.id == id }) { lastRows[id] = section.id }
+                    if turnIDs.contains(id) { lastRows[id] = section.id }
                 } else {
                     let eligible = turns.filter { ($0.startedAt ?? $0.createdAt).map { $0 <= row.date } ?? false }
                     if let at = eligible.compactMap({ $0.startedAt ?? $0.createdAt }).max() {

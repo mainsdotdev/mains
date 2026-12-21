@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { ASSISTANT_AVATAR_SHAPES_BY_FAMILY, ASSISTANT_ROBOT_AVATARS, type AssistantAvatar as Avatar } from "@mains/contracts/assistants";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ShellHeader } from "@/components/layout/shell-header";
 import { AssistantAvatar } from "./assistant-avatar";
 import { AssistantMonogram } from "./assistant-monogram";
 import { AssistantAvatarPicker } from "./assistant-avatar-picker";
@@ -28,13 +30,13 @@ beforeEach(() => {
 });
 
 describe("robot assistant avatars", () => {
-  it("uses a single quick shake for input and spaces out autonomous idle sways", () => {
-    expect(robotEntryGesture("waiting")).toBe("shake");
-    expect(sampleRobotGesture("shake", 60, 1)?.yaw).toBeGreaterThan(0);
-    expect(sampleRobotGesture("shake", 180, 1)?.yaw).toBeLessThan(0);
-    expect(sampleRobotGesture("shake", 480, 1)).toBeUndefined();
+  it("looks up and tilts toward the user once, then just blinks while awaiting input", () => {
+    expect(robotEntryGesture("waiting")).toBe("ask");
+    expect(sampleRobotGesture("ask", 60, "metal-silver")?.open).toBeGreaterThan(.4);
+    expect(sampleRobotGesture("ask", 308, "metal-silver")?.roll).toBeLessThan(-.15);
+    expect(sampleRobotGesture("ask", 810, "metal-silver")).toBeUndefined();
     expect([0, 1, 2].map(tick => nextRobotAmbientGesture("idle", tick).gesture)).toEqual(["blink", "blink", "glance"]);
-    expect(nextRobotAmbientGesture("idle", 2).delay).toBeGreaterThan(9000);
+    expect(nextRobotAmbientGesture("idle", 2).delay).toBeGreaterThanOrEqual(7800);
     expect(nextRobotAmbientGesture("waiting", 2).gesture).toBe("blink");
   });
 
@@ -45,17 +47,58 @@ describe("robot assistant avatars", () => {
     expect(container.querySelector("canvas")).toBeNull();
   });
 
-  it("shows a warning icon while waiting and an activity dot while working", () => {
+  it("distinguishes each activity even on a static thumbnail", () => {
     const avatar = { shape: "metal-ice", color: "cyan" } as const;
-    const { container, rerender } = render(<AssistantAvatar avatar={avatar} robotState="waiting" />);
-    const warning = () => container.querySelector("svg.assistant-robot-avatar__warning");
-    const activity = () => container.querySelector(".assistant-robot-avatar__activity");
-    expect(warning()).toBeTruthy();
-    expect(activity()).toBeNull();
+    const { container, rerender } = render(<AssistantAvatar avatar={avatar} />);
+    expect(container.querySelector("[data-status]")).toBeNull();
+    for (const state of ["queued", "thinking", "replying", "waiting", "failed", "done"] as const) {
+      rerender(<AssistantAvatar avatar={avatar} robotState={state} />);
+      const badges = container.querySelectorAll("[data-status]");
+      expect(badges).toHaveLength(1);
+      expect(badges[0].getAttribute("data-status")).toBe(state);
+      if (state === "waiting") expect(badges[0].textContent).toBe("?");
+      if (state === "failed") expect(badges[0].textContent).toBe("!");
+      if (state === "done") expect(badges[0].querySelector("svg")).toBeTruthy();
+    }
+    expect(container.querySelector("canvas")).toBeNull();
+  });
 
-    rerender(<AssistantAvatar avatar={avatar} robotState="thinking" />);
-    expect(warning()).toBeNull();
-    expect(activity()).toBeTruthy();
+  it("delays header WebGL until visible and preserves its state when unavailable", async () => {
+    const create = vi.spyOn(renderer, "createRobotRenderer").mockReturnValue(null);
+    const avatar = { shape: "terminal-amber", color: "amber" } as const;
+    const view = render(<AssistantAvatar avatar={avatar} robotState="waiting" animateRobotState />);
+    intersection([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver);
+    await vi.dynamicImportSettled();
+    expect(create).not.toHaveBeenCalled();
+    intersection([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+    await waitFor(() => expect(create).toHaveBeenCalledOnce());
+    expect(view.container.querySelector("[data-robot-rendered]")).toBeNull();
+    expect(view.container.querySelector("img")?.src).toContain("terminal-amber.webp");
+    expect(view.container.querySelectorAll("[data-status=waiting]")).toHaveLength(1);
+    view.rerender(<AssistantAvatar avatar={avatar} robotState="replying" animateRobotState />);
+    expect(view.container.querySelectorAll("[data-status=replying]")).toHaveLength(1);
+  });
+
+  it("hides a rendered robot when the shell header is hidden and restores it afterward", () => {
+    const stylesheet = readFileSync("src/renderer/features/assistants/components/assistant-avatar.css", "utf8");
+    const header = (headerHidden: boolean) => <>
+      <style>{stylesheet}</style>
+      <ShellHeader hidden={headerHidden}>
+        <AssistantAvatar avatar={{ shape: "terminal-amber", color: "amber" }} animateRobotState />
+      </ShellHeader>
+    </>;
+    const { container, rerender } = render(header(false));
+    const canvas = container.querySelector("canvas")!;
+    expect(getComputedStyle(canvas).visibility).toBe("hidden");
+
+    // The WebGL player sets this after drawing its first frame.
+    canvas.closest(".assistant-robot-preview")!.setAttribute("data-robot-rendered", "true");
+    expect(getComputedStyle(canvas).visibility).toBe("visible");
+
+    rerender(header(true));
+    expect(getComputedStyle(canvas).visibility).toBe("hidden");
+    rerender(header(false));
+    expect(getComputedStyle(canvas).visibility).toBe("visible");
   });
 
   it("offers only robot choices and remembers a selected variant when switching styles", () => {
@@ -125,11 +168,12 @@ describe("robot assistant avatars", () => {
     expect(right.classList.contains("pointer-events-none")).toBe(false);
   });
 
-  it("renders different reactions for successive picker selections and starts the new avatar facing forward", async () => {
+  it("greets on selection and resets a manually rotated preview when switching avatars", async () => {
     vi.spyOn(Math, "random").mockReturnValue(.65);
     type Draw = NonNullable<ReturnType<typeof renderer.createRobotRenderer>>["draw"];
     const draw = vi.fn<Draw>();
     const create = vi.spyOn(renderer, "createRobotRenderer").mockReturnValue({ draw, dispose: vi.fn() });
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
     let frame: FrameRequestCallback | undefined;
     vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => { frame = fn; return 1; });
     vi.stubGlobal("cancelAnimationFrame", () => { frame = undefined; });
@@ -149,6 +193,7 @@ describe("robot assistant avatars", () => {
       });
     }
     function advance(now: number) {
+      clock.mockReturnValue(now);
       const next = frame;
       frame = undefined;
       next?.(now);
@@ -158,8 +203,8 @@ describe("robot assistant avatars", () => {
     await showPreview("terminal-amber");
     advance(0);
     expect(advance(395)?.roll).toBeGreaterThan(.05);
-    expect(Math.abs(draw.mock.lastCall?.[0].accent ?? 0)).toBeGreaterThan(.5);
-    expect(advance(425)?.roll).toBeLessThan(-.08);
+    expect(advance(425)?.roll).toBeGreaterThan(.05);
+    expect(draw.mock.lastCall?.[0].yaw).toBeLessThan(.05);
     const preview = screen.getByRole("group", { name: "Amber robot preview" });
     for (let i = 0; i < 12; i++) fireEvent.keyDown(preview, { key: "ArrowRight" });
     for (let now = 440; now < 730; now += 16) advance(now);
@@ -168,7 +213,11 @@ describe("robot assistant avatars", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Teal" }));
     await showPreview("terminal-teal");
     expect(advance(800)?.yaw).toBeCloseTo(.28);
-    expect(Math.abs(advance(1255)?.roll ?? 0)).toBeGreaterThan(.15);
+    const greeting = Array.from({ length: 40 }, (_, i) => advance(900 + 16 * i));
+    expect(Math.max(...greeting.map(pose => pose?.blink ?? 0))).toBeGreaterThan(.9);
+    expect(greeting.every(pose => Math.abs(pose?.yaw ?? 0) < .3)).toBe(true);
+    expect(advance(2400)?.yaw).toBeCloseTo(.28);
+    expect(frame).toBeUndefined();
   });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });

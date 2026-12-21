@@ -4,37 +4,53 @@ import {
   AsciiSpinner,
   type AsciiSpinnerVariant,
   Button,
-  DropdownMenu,
-  DropdownMenuItem,
-  DropdownMenuSub,
+  ActionDropdown,
   Input,
   Text,
   Tooltip,
 } from "@/components/ui";
 import {
   Archive,
-  Close,
   Edit,
-  List,
+  New,
   OpenWith,
   Option,
   Page,
   Pin,
   PinFilled,
-  Plus,
-  Selected,
   Trash,
   Worktree,
 } from "@/components/ui/icons";
 import type { Collection, RecentRun } from "@/lib/redux/api";
-import { useSuppressBrowserView } from "@/hooks/use-suppress-browser-view";
+import { getProviderVariantById } from "@/lib/provider-variants";
 import { getModeConfig } from "@/lib/mode-config";
+import { RunProviderIcons } from "@/features/workspace/components/run-provider-icons";
+import { chatMenuItems, type ChatSectionActions } from "@/features/workspace/components/chat-menu-items";
 import { ProjectIcon } from "./project-icon";
 import { SidebarItemHoverCard } from "./sidebar-item-hover-card";
 import type { BridgeBackendInfo } from "@mains/contracts/bridge";
-import type { ChatSection } from "@mains/contracts/chat-sections";
 import { DeviceBadge } from "@/features/bridge/components/device-badge";
 import { SIDEBAR_PROJECT_CHILD_ROW_CLASS } from "@/lib/sidebar-layout";
+
+export const DRAFT_CHAT_TITLE = "New chat";
+
+function chatRowClass(inProject: boolean, isActive: boolean) {
+  return `group/chat relative w-full flex items-center gap-1.5 ${inProject ? SIDEBAR_PROJECT_CHILD_ROW_CLASS : "px-2.5 py-1.5"} rounded-[10px] cursor-pointer transition-colors ${
+    isActive ? "bg-shell-selection glass-outline-soft glass-outline" : "hover:bg-primary/50 dark:hover:bg-primary/5"
+  }`;
+}
+
+export function DraftChatItem({ providerId, inProject = false, onSelect }: {
+  providerId?: string;
+  inProject?: boolean;
+  onSelect(): void;
+}) {
+  const provider = providerId ? getProviderVariantById(providerId) : undefined;
+  return <Button variant="bare" aria-label={`${DRAFT_CHAT_TITLE} draft`} aria-current="page" onClick={onSelect} className={chatRowClass(inProject, true)}>
+    {provider ? <RunProviderIcons small provider={provider} /> : <New aria-hidden className="size-3.5 shrink-0" />}
+    <Text as="span" size="s" tone="contrast" className="truncate">{DRAFT_CHAT_TITLE}</Text>
+  </Button>;
+}
 
 /** What the row prints — title, else the goal's first line. */
 export function chatLabel(run: Pick<RecentRun, "title" | "goal">): string {
@@ -58,7 +74,6 @@ interface ChatItemProps {
   onSelect: () => void;
   /** Opens the linked Atlas Page with this chat selected. */
   onOpenPage?: () => void;
-  onHandoff?: () => void;
   /** Reversible: the chat leaves the list but is restorable in Settings → Archive. */
   onArchive: () => void;
   /** Permanent: the run row and its turns go for good. Confirmed by the caller. */
@@ -66,11 +81,7 @@ interface ChatItemProps {
   onRename: (title: string) => void;
   collections: Collection[];
   onMove: (collectionId: string | null) => void;
-  sectionActions?: {
-    sections: readonly ChatSection[];
-    onCreate: () => void;
-    onMove: (sectionId: string | null) => void;
-  };
+  sectionActions?: ChatSectionActions;
   isPinned?: boolean;
   onTogglePin?: () => void;
 }
@@ -82,7 +93,6 @@ export function ChatItem({
   isActive,
   onSelect,
   onOpenPage,
-  onHandoff,
   onArchive,
   onDelete,
   onRename,
@@ -96,7 +106,6 @@ export function ChatItem({
 }: ChatItemProps) {
   const isLive = (run.status === "running" || run.status === "queued") && (!run.isReplica || device?.online === true);
   const canPin = !!onTogglePin;
-  const currentSection = sectionActions?.sections.find((section) => section.id === run.chatSectionId);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [menuPosition, setMenuPosition] = useState({
     x: 0,
@@ -104,7 +113,6 @@ export function ChatItem({
     anchorTop: 0,
   });
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  useSuppressBrowserView(isMenuOpen);
   const [draft, setDraft] = useState<string | null>(null);
   // Escape leaves without saving, but it also blurs the input — this tells the
   // blur handler the edit was already abandoned.
@@ -130,6 +138,7 @@ export function ChatItem({
   const openMenu = (event: MouseEvent) => {
     event.stopPropagation();
     if (run.isReplica) return;
+    if (isMenuOpen) { setIsMenuOpen(false); return; }
     const rect = triggerRef.current?.getBoundingClientRect();
     if (rect) {
       setMenuPosition({
@@ -139,11 +148,6 @@ export function ChatItem({
       });
     }
     setIsMenuOpen(true);
-  };
-
-  const move = (collectionId: string | null) => {
-    setIsMenuOpen(false);
-    onMove(collectionId);
   };
 
   return (
@@ -198,11 +202,7 @@ export function ChatItem({
             onSelect();
           }
         }}
-        className={`group/chat relative w-full flex items-center gap-1.5 ${inProject ? SIDEBAR_PROJECT_CHILD_ROW_CLASS : "px-2.5 py-1.5"} rounded-[10px] cursor-pointer transition-colors ${
-          isActive
-            ? "bg-primary/50 glass-outline-soft glass-outline dark:bg-primary/5"
-            : "hover:bg-primary/50 dark:hover:bg-primary/5"
-        }`}
+        className={chatRowClass(inProject, isActive)}
       >
         {isLive && (
           // Project rows place the spinner in the existing indent so titles
@@ -213,6 +213,7 @@ export function ChatItem({
             </span>
           </span>
         )}
+        <RunProviderIcons small provider={getProviderVariantById(run.providerId)} previousProviderIds={run.previousProviderIds} />
         <span className="relative flex min-w-0 flex-1 items-center gap-0.5">
           {onOpenPage && !isEditing && (
             <Button
@@ -315,110 +316,31 @@ export function ChatItem({
           </Button>
         </div>}
       </div>
-      <DropdownMenu
-        isOpen={isMenuOpen && !run.isReplica}
-        aria-label="Chat actions"
+      {isMenuOpen && !run.isReplica && <ActionDropdown
+        key={run.id}
+        label="Chat actions"
         position={menuPosition}
+        triggerRef={triggerRef}
+        aboveBrowser
         onClose={() => setIsMenuOpen(false)}
-      >
-        <DropdownMenuItem onClick={startRename}>
-          <Edit className="size-3.5" />
-          <span>Rename</span>
-        </DropdownMenuItem>
-        {canPin && <DropdownMenuItem
-          onClick={() => {
-            setIsMenuOpen(false);
-            onTogglePin?.();
-          }}
-        >
-          <Pin className="size-3.5" />
-          <span>{isPinned ? "Unpin" : "Pin"}</span>
-        </DropdownMenuItem>}
-        {onHandoff && <DropdownMenuItem disabled={isLive} onClick={() => {
-          setIsMenuOpen(false);
-          onHandoff();
-        }}>
-          <OpenWith className="size-3.5" />
-          <span>Handoff</span>
-        </DropdownMenuItem>}
-        {sectionActions && <DropdownMenuSub label={<><List className="size-3.5" /><span>Section</span></>}>
-          {sectionActions.sections.map((section) => {
-            const isCurrent = section.id === run.chatSectionId;
-            return <DropdownMenuItem key={section.id} selected={isCurrent} indicator="none" onClick={() => {
-              setIsMenuOpen(false);
-              if (!isCurrent) sectionActions.onMove(section.id);
-            }}>
-              <List className="size-3.5 shrink-0" aria-hidden="true" />
-              <span className="flex min-w-0 items-center gap-1.5">
-                {isCurrent && <Selected className="size-3.5 shrink-0" aria-hidden="true" />}
-                <span className="truncate">{section.name}</span>
-              </span>
-            </DropdownMenuItem>;
-          })}
-          {run.chatSectionId && <DropdownMenuItem onClick={() => { setIsMenuOpen(false); sectionActions.onMove(null); }}>
-            <Close className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">Remove from {currentSection?.name ?? "section"}</span>
-          </DropdownMenuItem>}
-          {(sectionActions.sections.length > 0 || run.chatSectionId) && (
-            <div role="separator" aria-orientation="horizontal" className="mx-1.5 my-1 h-px bg-primary-200/70 dark:bg-primary-700/40" />
-          )}
-          <DropdownMenuItem onClick={() => { setIsMenuOpen(false); sectionActions.onCreate(); }}>
-            <Plus className="size-3.5 shrink-0" aria-hidden="true" /><span>New section…</span>
-          </DropdownMenuItem>
-        </DropdownMenuSub>}
-        {run.mode !== "developer" && <DropdownMenuSub
-          label={
-            <>
-              <OpenWith className="size-3.5" />
-              <span>Move</span>
-            </>
-          }
-        >
-          <DropdownMenuItem
-            selected={run.collectionId === null}
-            indicator="none"
-            onClick={() => move(null)}
-          >
-            {/* Holds the icon column open so every label starts at the same
-                place — "no project" has no icon to show. */}
-            <span className="size-3.5 shrink-0" />
-            <span>No project</span>
-          </DropdownMenuItem>
-          {collections.map((collection) => (
-            <DropdownMenuItem
-              key={collection.id}
-              selected={run.collectionId === collection.id}
-              indicator="none"
-              onClick={() => move(collection.id)}
-            >
-              <ProjectIcon
-                icon={collection.icon}
-                projectName={collection.name}
-              />
-              <span className="truncate">{collection.name}</span>
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuSub>}
-        <DropdownMenuItem
-          onClick={() => {
-            setIsMenuOpen(false);
-            onArchive();
-          }}
-        >
-          <Archive className="size-3.5" />
-          <span>Archive</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          variant="danger"
-          onClick={() => {
-            setIsMenuOpen(false);
-            onDelete();
-          }}
-        >
-          <Trash className="size-3.5" />
-          <span>Delete</span>
-        </DropdownMenuItem>
-      </DropdownMenu>
+        items={chatMenuItems({
+          isPinned, onTogglePin, onRename: startRename, onArchive, onDelete,
+          sectionActions, sectionId: run.chatSectionId,
+          extra: run.mode === "developer" ? undefined : [{
+            label: "Move", symbol: "folder", icon: <OpenWith className="size-3.5" />,
+            submenu: [
+              { label: "No project", selected: run.collectionId === null,
+                icon: <span className="size-3.5 shrink-0" />, onSelect: () => onMove(null) },
+              ...collections.map(collection => ({
+                label: collection.name,
+                selected: run.collectionId === collection.id,
+                icon: <ProjectIcon icon={collection.icon} projectName={collection.name} />,
+                onSelect: () => onMove(collection.id),
+              })),
+            ],
+          }],
+        })}
+      />}
     </SidebarItemHoverCard>
   );
 }

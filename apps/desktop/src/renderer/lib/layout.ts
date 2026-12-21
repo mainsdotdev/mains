@@ -1,4 +1,4 @@
-const ROUTES_WITHOUT_RIGHT_PANEL = ["/settings", "/plugins", "/pulse", "/bridge", "/relay", "/tasks", "/apps"];
+const ROUTES_WITHOUT_PREVIEWS = ["/settings", "/plugins", "/pulse", "/bridge", "/relay", "/tasks", "/apps"];
 
 export function isWorkspaceRoute(pathname: string): boolean {
   return pathname === "/" ||
@@ -17,6 +17,10 @@ export function isAtlasRoute(pathname: string): boolean {
   return pathname === "/atlas" || pathname.startsWith("/atlas/");
 }
 
+export function isPlaybooksRoute(pathname: string): boolean {
+  return pathname === "/playbooks" || pathname.startsWith("/playbooks/");
+}
+
 export function isTasksRoute(pathname: string): boolean {
   return pathname === "/tasks" || pathname.startsWith("/tasks/");
 }
@@ -32,21 +36,21 @@ export function hasSidebarPanel(pathname: string): boolean {
   );
 }
 
-export function shouldHideRightPanel(pathname: string): boolean {
-  return ROUTES_WITHOUT_RIGHT_PANEL.some(
+export function shouldHidePreviewPanels(pathname: string): boolean {
+  return ROUTES_WITHOUT_PREVIEWS.some(
     (route) => pathname === route || pathname.startsWith(`${route}/`)
   );
 }
 
-/** Atlas keeps document/browser previews, but never workspace tool panels. */
+/** Libraries keep previews without displaying workspace tools. */
 export function shouldHideWorkspacePanels(pathname: string): boolean {
-  return isAtlasRoute(pathname) || isAssistantsRoute(pathname) || shouldHideRightPanel(pathname);
+  return isAtlasRoute(pathname) || isPlaybooksRoute(pathname) || isAssistantsRoute(pathname) || shouldHidePreviewPanels(pathname);
 }
 
 /**
- * How long the sidebar / right-panel slide takes, in ms. The panels animate via
+ * How long the sidebar / preview panel slide takes, in ms. The panels animate via
  * a Tailwind `duration-150` class, which can't read this constant — so any
- * change here must be mirrored in `sidebar.tsx`, `panel.tsx`, and the
+ * change here must be mirrored in the sidebar, preview panels, and the
  * `content-inset` utility in `index.css`. JS timers that unmount a panel derive
  * from this value so they never fire mid-transition.
  *
@@ -64,22 +68,30 @@ export const LAYOUT_PANEL_ANIM_MS = 150;
  * `useLayoutWidthVars`. Widths are stored as plain pixel numbers.
  */
 export const SIDEBAR_WIDTH_VAR = "--sidebar-width";
-export const NAV_RAIL_WIDTH = "var(--nav-rail-width)";
-export const PANEL_WIDTH_VAR = "--panel-width";
-/** Live width of the fixed titlebar controls, reserved by the browser tabs. */
+/**
+ * Room the layout reserves for the navigation rail. An overlay rail reserves
+ * `0px` while keeping its own size (`--nav-rail-size`).
+ */
+export const NAV_RAIL_WIDTH_VAR = "--nav-rail-width";
+export const NAV_RAIL_WIDTH = `var(${NAV_RAIL_WIDTH_VAR})`;
+/** Content inset when no panel occupies that edge. */
+export const EDGE_GUTTER = "var(--shell-edge-inset)";
+
+/** Delay before a pointer resting on the left window edge reveals the rail. */
+export const NAV_RAIL_REVEAL_DELAY_MS = 120;
+/** Grace period after the pointer leaves the revealed rail before it slides away. */
+export const NAV_RAIL_HIDE_DELAY_MS = 300;
+/** Live widths of the fixed titlebar controls, reserved by the tab strips. */
+export const SIDEBAR_CONTROLS_WIDTH_VAR = "--sidebar-controls-width";
 export const LAYOUT_TOGGLE_WIDTH_VAR = "--layout-toggle-width";
 
 export const SIDEBAR_WIDTH_DEFAULT = 288; // 18rem
 export const SIDEBAR_WIDTH_MIN = 244;
 export const SIDEBAR_WIDTH_MAX = 420;
 
-export const PANEL_WIDTH_DEFAULT = 352; // 22rem
-export const PANEL_WIDTH_MIN = 300;
-export const PANEL_WIDTH_MAX = 500;
-
-export const ASSISTANT_INFO_PANEL_WIDTH_DEFAULT = 480; // 30rem
+export const ASSISTANT_INFO_PANEL_WIDTH_DEFAULT = 672; // 42rem
 export const ASSISTANT_INFO_PANEL_WIDTH_MIN = 320;
-export const ASSISTANT_INFO_PANEL_WIDTH_MAX = 640;
+export const ASSISTANT_INFO_PANEL_WIDTH_MAX = 832;
 
 export const BROWSER_PANEL_WIDTH_VAR = "--browser-panel-width";
 export const BROWSER_PANEL_WIDTH_DEFAULT = 608; // 38rem
@@ -88,28 +100,65 @@ export const BROWSER_PANEL_WIDTH_MAX = 1260;
 /** App previews use the browser's width range with an independent live width. */
 export const MCP_APP_PANEL_WIDTH_VAR = "--mcp-app-panel-width";
 
-/**
- * Gap left on either side of the session panel — between it and whatever panel
- * owns the right edge, and between it and the content it pushes left. Shared so
- * the panel's `right` offset and the content margin that reserves its column
- * can't drift apart. Its width is fixed (`--session-panel-width`, not resizable).
- */
+/** Inset for the session overlay and the bottom-right subagent panel. */
 export const SESSION_PANEL_GUTTER = "0.4375rem";
 
-/**
- * Fixed height of the bottom terminal drawer. Shared between the drawer itself
- * and the corner-anchored subagent box, which lifts above the terminal when it
- * opens — one constant so the two can't drift apart.
- */
-export const BOTTOM_TERMINAL_HEIGHT = "15.5rem";
-export const BOTTOM_TERMINAL_ANIM_MS = 300;
-export const BOTTOM_TERMINAL_EASE = "cubic-bezier(0.33, 0, 0.67, 1)";
-/** Keep xterm's grid stable while the drawer's outer height animates. */
-export const BOTTOM_TERMINAL_CONTENT_HEIGHT = `calc(${BOTTOM_TERMINAL_HEIGHT} - 0.3125rem)`;
+/** Without a visible sidebar the surface spans the window controls. */
+export function getSidebarLayout(options: {
+  pathname: string;
+  isMobile: boolean;
+  sidebarCollapsed: boolean;
+  navRailAutoHide: boolean;
+  splitActive: boolean;
+}) {
+  const { pathname, isMobile, sidebarCollapsed, navRailAutoHide, splitActive } = options;
+  const hasPanel = hasSidebarPanel(pathname);
+  const settings = isSettingsRoute(pathname);
+  const sidebarVisible = isMobile ? !sidebarCollapsed : hasPanel && (settings || !sidebarCollapsed);
+  // The standalone Playbook canvas pans beneath the rail. Its dock uses the
+  // reserved rail width to keep zoom controls clear of the fixed profile button.
+  const standaloneCanvas = !splitActive && /^\/playbooks\/[^/]+\/?$/.test(pathname);
+  const railOverlaysContent = !isMobile && (navRailAutoHide || standaloneCanvas);
+  const contentLeft = isMobile || (!sidebarVisible && railOverlaysContent)
+    ? EDGE_GUTTER
+    : sidebarVisible
+      ? `calc(${NAV_RAIL_WIDTH} + var(${SIDEBAR_WIDTH_VAR}))`
+      : `calc(${NAV_RAIL_WIDTH} + 0.5rem)`;
+  // Split panes start below their shared titlebar and need the entire rail column.
+  const extendUnderRail = !isMobile && !sidebarVisible && !railOverlaysContent && !splitActive;
+  return {
+    sidebarVisible,
+    railOverlaysContent,
+    canToggleSidebar: isMobile || (hasPanel && !settings),
+    contentLeft,
+    surfaceLeft: extendUnderRail ? EDGE_GUTTER : contentLeft,
+    contentInsetLeft: extendUnderRail ? `calc(${contentLeft} - ${EDGE_GUTTER})` : undefined,
+  };
+}
+
+/** A standalone chat makes room once for both panels sharing its right edge. */
+export function getChatPanelLayout(options: {
+  isMobile: boolean;
+  splitActive: boolean;
+  rightEdgeOccupied: boolean;
+  sessionPanelOpen: boolean;
+  hasSubagents: boolean;
+  subagentPanelCollapsed: boolean;
+}) {
+  const standalone = !options.splitActive && !options.rightEdgeOccupied;
+  const subagentPanelShown = standalone && options.hasSubagents;
+  const needsSpace = options.sessionPanelOpen || (subagentPanelShown && !options.subagentPanelCollapsed);
+  return {
+    subagentPanelShown,
+    contentInsetRight: standalone && !options.isMobile && needsSpace
+      ? `calc(var(--session-panel-width) + ${SESSION_PANEL_GUTTER})`
+      : undefined,
+  };
+}
 
 /**
  * The content column's live left/right edges, published on `:root` by
- * `AppContent` (sidebar, right-lane panel, and docked session box all fold in).
+ * `AppContent` (sidebar, right-lane panel and the shared chat panel inset).
  * Viewport-fixed overlays that should center over the *content* rather than
  * the window (the `Toaster`) consume these with a `0px` fallback, paired with
  * a `LAYOUT_PANEL_ANIM_MS` transition so they track the panel slide.

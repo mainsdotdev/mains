@@ -1,11 +1,9 @@
 import {
-  Apps,
   Asana,
   Github,
   Gitlab,
   Jira,
   Linear,
-  Sentry,
   Trello,
 } from "@/components/ui/icons";
 import { Text } from "@/components/ui";
@@ -18,7 +16,6 @@ const PROVIDER_ICONS: Record<string, ComponentType<{ className?: string }>> = {
   asana: Asana,
   gitlab: Gitlab,
   trello: Trello,
-  sentry: Sentry,
 };
 
 interface ProviderIconProps {
@@ -50,37 +47,6 @@ export function ProviderIcon({
         />
       </svg>
     );
-  }
-
-  return <Icon className={className} />;
-}
-
-function getProviderFromResourceKind(kind: string): string {
-  const idx = kind.indexOf("_");
-  return idx > 0 ? kind.substring(0, idx) : kind;
-}
-
-interface ResourceIconProps {
-  kind: string;
-  className?: string;
-}
-
-export function ResourceIcon({
-  kind,
-  className = "w-4 h-4 shrink-0",
-}: ResourceIconProps) {
-  const provider = getProviderFromResourceKind(kind);
-
-  if (provider === "asana") {
-    return <Asana className="h-5.5 w-6 scale-80 shrink-0" />;
-  }
-  if (provider === "jira") {
-    return <Jira className="size-5 shrink-0" />;
-  }
-
-  const Icon = PROVIDER_ICONS[provider];
-  if (!Icon) {
-    return <Apps className={className} />;
   }
 
   return <Icon className={className} />;

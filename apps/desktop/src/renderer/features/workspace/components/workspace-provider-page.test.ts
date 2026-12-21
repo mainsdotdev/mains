@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MainHeaderProvider, useMainHeader } from "@/hooks/use-main-header";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { PaneChromeContext } from "@/components/layout/split/context";
 import { WorkspaceProviderPage } from "./workspace-provider-page";
 import { WorkspaceTabs } from "./workspace-tabs";
 import appSettingsReducer, {
@@ -16,7 +17,7 @@ import { runOwnerKey } from "../../../../shared/ui-state-keys";
 import type { BrowserChatAction } from "../../../../shared/browser-chat-window";
 import { voiceChatPresence } from "../lib/voice-chat-presence";
 import { store } from "@/lib/redux";
-import { setContextItemsForKey } from "@/lib/redux/slices/workspaceSlice";
+import { rememberSentModel, setContextItemsForKey } from "@/lib/redux/slices/workspaceSlice";
 import type { ContextBrowserItem } from "../lib/composer-context";
 
 const annotation = (id: string, comment = "Remove this"): ContextBrowserItem => ({
@@ -36,7 +37,7 @@ function annotationChat(status = "succeeded") {
     runs: [], activeTab: "run-1", activeRunId: "run-1", activeRun: { id: "run-1", status },
     composerRun: { id: "run-1", status }, currentEvents: [], currentTurns: [],
     goal: "remove them", contextItems: [], uploadedFiles: [], currentWorkspace: null,
-    openIssueTabs: [], openSignalTabs: [], openNoteTabs: [], showEmptyState: false, showInput: true,
+    openIssueTabs: [], showEmptyState: false, showInput: true,
     setGoal: vi.fn(), setUploadedFiles: vi.fn(), handleSelectRunTab: vi.fn(),
   };
 }
@@ -47,12 +48,11 @@ const page = vi.hoisted(() => ({
   mode: "developer" as "developer" | "work" | "chat",
   runQueryReady: true,
   realTabs: false,
-  toggleChatPin: vi.fn(),
   isMobile: false,
   workspaceLoading: false,
+  loadReview: vi.fn(),
   workspaceView: {} as { activeTab?: string; workspaceViewKey?: string; workspaceViews?: Record<string, { activeTab: string }> },
 }));
-vi.mock("../hooks/use-chat-actions", () => ({ useChatActions: () => ({ toggleChatPin: page.toggleChatPin }) }));
 const browser = vi.hoisted(() => ({
   isExpanded: false,
   nativeOverlay: false,
@@ -67,6 +67,13 @@ vi.mock("@/features/bridge/components/replica-workspace-view", () => ({
   ReplicaWorkspaceView: ({ initialRun }: { initialRun?: { id: string } }) =>
     createElement("div", { "data-testid": "replica-view", "data-run": initialRun?.id }, "Read-only"),
 }));
+vi.mock("./workspace-review", () => {
+  page.loadReview();
+  return {
+    WorkspaceReview: ({ workspaceId }: { workspaceId: string }) =>
+      createElement("div", { "data-testid": "review-view" }, workspaceId),
+  };
+});
 
 vi.mock("@/hooks/use-browser-panel", () => ({
   useBrowserPanel: () => ({
@@ -90,7 +97,7 @@ vi.mock("@/hooks/use-active-space", () => ({
 vi.mock("@/features/workspace/hooks", () => ({
   useWorkspacePage: () => ({ runsLoaded: true,
     currentTurns: [], history: { historical: false },
-    tabRuns: page.state.runs ?? [], contextParts: { spaceId: "space-codex" }, useProjectChats: false,
+    tabRuns: page.state.runs ?? [], contextParts: { spaceId: "space-codex" },
     conversationSettings: { model: "", config: {} }, conversationSettingsReady: true,
     setConversationSettings: vi.fn(), handleSettingsConfigChange: vi.fn(), ...page.state }),
   useToolApproval: () => ({ pendingApprovals: [], respond: vi.fn() }),
@@ -111,20 +118,24 @@ vi.mock("@/features/workspace/components", () => ({
   WorkspaceTabs: (props: ComponentProps<typeof WorkspaceTabs>) =>
     createElement("div", { "data-testid": "tabs" }, page.realTabs && createElement(WorkspaceTabs, props)),
   TerminalSection: () => null,
-  WorkspaceTerminal: () => null,
   GoalSummaryBar: () => null,
   TodoSummaryBar: () => null,
 }));
 
 vi.mock("@/lib/provider-variants", () => ({
+  getProviderVariantById: (id: string) => ({
+    providerId: id, variant: id === "claude_code" ? "claude" : "codex", label: id === "claude_code" ? "Claude" : "Codex",
+    icon: () => createElement("span", { "data-provider": id }),
+  }),
   PROVIDER_VARIANTS: { codex: { icon: () => createElement("span", null) } },
   getProviderVariant: () => ({
+    providerId: "codex",
     planExit: null,
     enableForkRun: false,
     enableSuggestions: false,
     label: "Codex",
     supportsGoalMode: false,
-    icon: () => createElement("span", null),
+    icon: () => createElement("span", { "data-provider": "codex" }),
   }),
 }));
 
@@ -157,14 +168,8 @@ vi.mock("@/lib/redux/hooks", () => ({
     }),
 }));
 
-vi.mock("@/hooks/use-bottom-terminal", () => ({
-  useBottomTerminal: () => ({ isOpen: false }),
-}));
 vi.mock("@/hooks/use-mode-config", () => ({
-  useModeConfig: () => ({ mode: page.mode, showTabs: page.mode === "developer", showTerminal: false }),
-}));
-vi.mock("@/hooks/use-workspace-route-top-rounding", () => ({
-  useWorkspaceRouteTopRounding: () => "",
+  useModeConfig: () => ({ mode: page.mode, showTabs: page.mode === "developer", showWorkspaceReview: page.mode === "developer", showTerminal: false }),
 }));
 vi.mock("@/components/layout/sidebar/project-icon", () => ({
   ProjectIcon: () => null,
@@ -182,28 +187,30 @@ vi.mock("./new-conversation-context-select", () => ({
 }));
 
 function Header() {
-  const { header, firstTabActive } = useMainHeader();
-  return createElement("header", { "data-first-tab-active": String(firstTabActive) }, header);
+  const { header } = useMainHeader();
+  return createElement("header", null, header);
 }
 function AssistantLocation() {
   return createElement("output", { "data-testid": "assistant-route" }, useLocation().search);
 }
 
-function renderPage(browserChatOnly = false) {
-  return render(
-    createElement(
-      MemoryRouter,
-      null,
-      createElement(MainHeaderProvider, null,
-        createElement(Header),
-        createElement(WorkspaceProviderPage, {
-          providerId: "codex",
-          variant: "codex",
-          browserChatOnly,
-        }),
-      ),
+function pageElement(browserChatOnly = false) {
+  return createElement(
+    MemoryRouter,
+    null,
+    createElement(MainHeaderProvider, null,
+      createElement(Header),
+      createElement(WorkspaceProviderPage, {
+        providerId: "codex",
+        variant: "codex",
+        browserChatOnly,
+      }),
     ),
   );
+}
+
+function renderPage(browserChatOnly = false) {
+  return render(pageElement(browserChatOnly));
 }
 
 afterEach(() => {
@@ -228,14 +235,45 @@ afterEach(() => {
 });
 
 describe("WorkspaceProviderPage while changing spaces", () => {
-  const linkedRun = () => createElement(MemoryRouter, { initialEntries: ["/code/runs/run-1"] },
+  const linkedRun = (historyOnly = false) => createElement(MemoryRouter, { initialEntries: ["/code/runs/run-1"] },
     createElement(MainHeaderProvider, null, createElement(Routes, null,
-      createElement(Route, { path: "/code/runs/:runId", element: createElement(WorkspaceProviderPage, { providerId: "codex", variant: "codex" }) }),
+      createElement(Route, { path: "/code/runs/:runId", element: createElement(WorkspaceProviderPage, historyOnly ? { providerId: "copilot_cli", variant: "history" } : { providerId: "codex", variant: "codex" }) }),
       createElement(Route, { path: "/code", element: createElement("div", { "data-testid": "mode-home" }) }),
       createElement(Route, { path: "/assistants", element: createElement(AssistantLocation) }),
     )),
   );
   const route = () => render(linkedRun());
+
+  it("loads Review on demand and keeps the tab bar mounted while the viewer loads", async () => {
+    const run = { id: "run-1", status: "succeeded", providerId: "codex", mode: "developer" };
+    page.state = {
+      runs: [run], activeTab: run.id, activeRunId: run.id, activeRun: run, composerRun: run,
+      currentEvents: [], currentWorkspace: { id: "ws", rootPath: "/repo" },
+      openIssueTabs: [], reviewTabOpen: true,
+      showInput: true, goal: "", uploadedFiles: [],
+    };
+    const view = renderPage();
+    const tabs = screen.getByTestId("tabs");
+    expect(page.loadReview).not.toHaveBeenCalled();
+
+    page.state.activeTab = "review";
+    view.rerender(pageElement());
+    expect(screen.getByText("Loading changes…")).toBeTruthy();
+    expect(screen.getByTestId("tabs")).toBe(tabs);
+    expect((await screen.findByTestId("review-view")).textContent).toBe("ws");
+    expect(page.loadReview).toHaveBeenCalledOnce();
+
+    page.state.activeTab = run.id;
+    view.rerender(pageElement());
+    expect(screen.queryByTestId("review-view")).toBeNull();
+    expect(screen.getByTestId("pinned-input")).toBeTruthy();
+
+    page.state.activeTab = "review";
+    view.rerender(pageElement());
+    expect(screen.getByTestId("review-view").textContent).toBe("ws");
+    expect(screen.queryByText("Loading changes…")).toBeNull();
+    expect(page.loadReview).toHaveBeenCalledOnce();
+  });
 
   it("redirects an old assistant Code link before mounting the workspace composer", async () => {
     page.state = { runs: [{ id: "run-1", assistantId: "testflight", mode: "developer", workspaceId: "mains" }] };
@@ -243,6 +281,14 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     const target = await screen.findByTestId("assistant-route");
     expect(new URLSearchParams(target.textContent ?? "").get("assistant")).toBe("testflight");
     expect(new URLSearchParams(target.textContent ?? "").get("run")).toBe("run-1");
+    expect(screen.queryByTestId("pinned-input")).toBeNull();
+    expect(screen.queryByTestId("centered-input")).toBeNull();
+  });
+
+  it("opens saved Copilot conversations without mounting any interactive composer", async () => {
+    page.state = { runs: [{ id: "run-1", mode: "developer", providerId: "copilot_cli", isReplica: false }] };
+    render(linkedRun(true));
+    expect((await screen.findByTestId("replica-view")).getAttribute("data-run")).toBe("run-1");
     expect(screen.queryByTestId("pinned-input")).toBeNull();
     expect(screen.queryByTestId("centered-input")).toBeNull();
   });
@@ -268,11 +314,11 @@ describe("WorkspaceProviderPage while changing spaces", () => {
   it("restores only the saved Work conversation when a Code replica is currently selected", async () => {
     page.mode = "work";
     const codeRun = { id: "code-replica", mode: "developer", providerId: "codex", isReplica: true };
-    const workRun = { id: "work-replica", mode: "work", providerId: "codex", isReplica: true };
+    const workRun = { id: "work-replica", mode: "work", providerId: "claude_code", isReplica: true };
     page.state = { runs: [codeRun, workRun] };
     page.workspaceView = { activeTab: codeRun.id,
-      workspaceViewKey: JSON.stringify(["local", "space-codex", "codex", "developer", "remote-workspace"]),
-      workspaceViews: { [JSON.stringify(["local", "space-codex", "codex", "work", null])]: { activeTab: workRun.id } },
+      workspaceViewKey: JSON.stringify(["local", null, null, "developer", "remote-workspace"]),
+      workspaceViews: { [JSON.stringify(["local", null, null, "work", null])]: { activeTab: workRun.id } },
     };
     renderPage();
     expect((await screen.findByTestId("replica-view")).getAttribute("data-run")).toBe(workRun.id);
@@ -282,7 +328,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     page.state = { runs: [{ id: "run-1", isReplica: false, ownerBackendId: "source" }], activeTab: "run-1",
       activeRunId: "run-1", activeRun: { id: "run-1", status: "succeeded" }, composerRun: { id: "run-1" },
       currentWorkspace: { id: "old-workspace", isReplica: true }, currentEvents: [], currentTurns: [],
-      openIssueTabs: [], openSignalTabs: [], openNoteTabs: [], showEmptyState: false, showInput: true, goal: "", uploadedFiles: [] };
+      openIssueTabs: [], showEmptyState: false, showInput: true, goal: "", uploadedFiles: [] };
     route();
     expect(screen.getByTestId("pinned-input")).toBeTruthy();
     expect(screen.queryByTestId("replica-view")).toBeNull();
@@ -310,8 +356,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     page.state = { runs: [run], activeTab: run.id, activeRunId: run.id, activeRun: run, composerRun: run,
       currentEvents: [{ id: "artifact-12", type: "artifact", content: "Which environment?", timestamp: new Date(),
         metadata: { kind: "report", source: "codex_async_questions", questions: [{ title: "Which environment?", options: ["Staging", "Production"] }] } }],
-      currentTurns: [], currentWorkspace: null, openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false, showInput: true, goal: "", uploadedFiles: [] };
+      currentTurns: [], currentWorkspace: null, openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false, showInput: true, goal: "", uploadedFiles: [] };
     renderPage();
     const pending = screen.getByRole("button", { name: "Answer pending questions" });
     const composer = screen.getByTestId("pinned-input");
@@ -400,8 +445,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       runs: [{ id: "chat-1", goal: "Chat", status: "succeeded" }], runsLoaded: true,
       activeTab: "chat-1", activeRunId: "chat-1", activeRun: { id: "chat-1", status: "succeeded" },
       composerRun: { id: "chat-1", status: "succeeded" },
-      openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
+      openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
       currentWorkspace: null, currentEvents: [], currentTurns: [], goal: "",
       uploadedFiles: [existing], setUploadedFiles,
     };
@@ -437,8 +481,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
   it("registers only its visible main transcript, never the editor's composer target or floating child", () => {
     const run = { id: "voice", goal: "Voice chat", status: "succeeded" };
     page.state = { runs: [run], runsLoaded: true, activeTab: run.id, activeRunId: run.id, activeRun: run,
-      composerRun: run, selectedFile: null, openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
+      composerRun: run, selectedFile: null, openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
       currentWorkspace: { id: "workspace-1", rootPath: "/tmp/workspace-1" },
       currentEvents: [], currentTurns: [], goal: "", uploadedFiles: [] };
     const content = () => createElement(MemoryRouter, null, createElement(MainHeaderProvider, null,
@@ -473,7 +516,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       runs: [], activeTab: "run-1", activeRunId: "run-1", composerRun: { id: "run-1", status: "running" },
       activeRun: { id: "run-1", status: "running" }, currentEvents: [], currentTurns: [],
       goal: "newer typing", contextItems: [], uploadedFiles: [], currentWorkspace: null,
-      openIssueTabs: [], openSignalTabs: [], openNoteTabs: [], showEmptyState: false, showInput: true,
+      openIssueTabs: [], showEmptyState: false, showInput: true,
       handleQueueSnapshot: submitSnapshot, setGoal: setDraft, runQueue: { onSteer: steer, onReorder: reorder },
     };
     browser.isExpanded = true; browser.nativeOverlay = true;
@@ -500,7 +543,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       runs: [], activeTab: "run-1", activeRunId: "run-1", composerRun: { id: "run-1", status: "succeeded" },
       activeRun: { id: "run-1", status: "succeeded" }, currentEvents: [], currentTurns: [],
       goal: "", contextItems: [], uploadedFiles: [], currentWorkspace: null,
-      openIssueTabs: [], openSignalTabs: [], openNoteTabs: [], showEmptyState: false, showInput: true,
+      openIssueTabs: [], showEmptyState: false, showInput: true,
       handleModelChange: changeModel, setConversationSettings: changeSettings,
     };
     browser.isExpanded = true; browser.nativeOverlay = true;
@@ -518,14 +561,13 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     expect(changeSettings).toHaveBeenCalledTimes(2);
   });
 
-  it.each(["editor", "new-run"])("keeps the actual run tabs mounted while loading a workspace with a saved %s tab", async (activeTab) => {
+  it.each(["editor", "new-run"])("keeps the chat heading mounted while loading a project with a saved %s tab", async (activeTab) => {
     page.realTabs = true;
     const run = { id: "run-1", title: "Existing run", goal: "Existing run", status: "succeeded" };
     const selectRun = vi.fn();
     page.state = {
       runs: [run], runsLoaded: true, activeTab: run.id, activeRunId: run.id, activeRun: run,
-      selectedFile: null, openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
+      selectedFile: null, openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
       currentWorkspace: { id: "workspace-1", rootPath: "/tmp/workspace-1" },
       currentEvents: [], currentTurns: [], goal: "", uploadedFiles: [],
       handleSelectRunTab: selectRun,
@@ -535,17 +577,16 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     let view!: ReturnType<typeof render>;
     await act(async () => { view = render(content()); });
     const tabs = screen.getByTestId("tabs");
-    const tab = screen.getByText("Existing run").closest('[role="button"]');
+    const tab = screen.getByRole("button", { name: "Existing run" });
     expect(tab).toBeTruthy();
 
-    // The restored editor/new-run tab means this is not an empty-state candidate.
-    // Its run list still has to load before replacing the previous strip.
+    // Retain the previous heading until the project has loaded its chats.
     page.state = { ...page.state, runs: [], runsLoaded: false, activeTab, activeRunId: null,
       activeRun: null, selectedFile: activeTab === "editor" ? { name: "settings.ts" } : null,
       showNewRunTab: activeTab === "new-run", currentWorkspace: { id: "workspace-2", rootPath: "/tmp/workspace-2" } };
     view.rerender(content());
     expect(screen.getByTestId("tabs")).toBe(tabs);
-    expect(screen.getByText("Existing run").closest('[role="button"]')).toBe(tab);
+    expect(screen.getByRole("button", { name: "Existing run" })).toBe(tab);
 
     const nextRun = { ...run, id: "run-2", title: "Next run" };
     const nextSelectRun = vi.fn();
@@ -553,135 +594,126 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     view.rerender(content());
     expect(screen.getByTestId("tabs")).toBe(tabs);
     expect(screen.queryByText("Existing run")).toBeNull();
-    const nextTab = screen.getByText("Next run").closest('[role="button"]')!;
-    fireEvent.click(nextTab);
-    expect(nextSelectRun).toHaveBeenCalledExactlyOnceWith(nextRun.id);
+    const nextHeading = screen.getByRole("button", { name: activeTab === "editor" ? "Next run" : "New chat" });
+    if (activeTab === "editor") {
+      fireEvent.click(nextHeading);
+      expect(nextSelectRun).toHaveBeenCalledExactlyOnceWith(nextRun.id);
+    } else {
+      expect(screen.queryByText("Next run")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Chat options" })).toBeNull();
+    }
     expect(selectRun).not.toHaveBeenCalled();
 
-    // Selecting a different tab in the loaded workspace must retain the run node.
-    page.state = { ...page.state, activeTab: nextRun.id, activeRunId: nextRun.id, activeRun: nextRun };
+    page.state = { ...page.state, activeTab: nextRun.id, activeRunId: nextRun.id, activeRun: nextRun, showNewRunTab: false };
     view.rerender(content());
-    expect(screen.getByText("Next run").closest('[role="button"]')).toBe(nextTab);
+    expect(screen.getByRole("button", { name: "Next run" })).toBe(nextHeading);
   });
 
-  it("moves a pinned Code tab before workspace tools and retains its selection and node", () => {
+  it("keeps the current chat heading beside workspace tools when its pin changes", () => {
     page.realTabs = true;
-    const ordinary = { id: "regular-chat", title: "Regular chat", goal: "", status: "succeeded" };
-    const chat = { ...ordinary, id: "pinnable-chat", title: "Pinnable chat", pinnedAt: null };
+    const chat = { id: "pinnable-chat", title: "Pinnable chat", pinnedAt: null, providerId: "codex" };
     page.state = {
-      runs: [ordinary, chat], runsLoaded: true, activeTab: chat.id, activeRunId: chat.id, activeRun: chat,
-      selectedFile: { name: "readme.md" }, openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
+      runs: [chat], runsLoaded: true, activeTab: chat.id, activeRunId: chat.id, activeRun: chat,
+      selectedFile: { name: "readme.md" }, openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
       currentWorkspace: null, currentEvents: [], currentTurns: [], goal: "", uploadedFiles: [],
     };
-    const content = () => createElement(MemoryRouter, null, createElement(MainHeaderProvider, null,
-      createElement(Header), createElement(WorkspaceProviderPage, { providerId: "codex", variant: "codex" })));
-    const view = render(content());
-    const tab = screen.getByText(chat.title).closest<HTMLElement>('[role="button"]')!;
-    const viewport = tab.closest("[data-tab-viewport]")!;
-    expect(viewport.firstElementChild).not.toBe(tab);
-    fireEvent.click(within(tab).getByRole("button", { name: "Chat options" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Pin" }));
-    expect(page.toggleChatPin).toHaveBeenLastCalledWith(chat);
-
+    const view = renderPage();
+    const heading = screen.getByRole("button", { name: chat.title });
     const pinned = { ...chat, pinnedAt: Date.now() };
-    page.state = { ...page.state, runs: [pinned, ordinary], activeRun: pinned };
-    view.rerender(content());
-    expect(viewport.firstElementChild).toBe(tab);
-    expect(tab.getAttribute("data-tab-active")).toBe("true");
-    expect(within(tab).getByRole("img", { name: "Pinned chat" })).toBeTruthy();
-    expect(tab.closest("header")?.getAttribute("data-first-tab-active")).toBe("true");
-    fireEvent.click(within(tab).getByRole("button", { name: "Chat options" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Unpin" }));
-    expect(page.toggleChatPin).toHaveBeenLastCalledWith(pinned);
+    page.state = { ...page.state, runs: [pinned], activeRun: pinned };
+    view.rerender(pageElement());
+    expect(screen.getByRole("button", { name: chat.title })).toBe(heading);
+    expect(heading.getAttribute("aria-current")).toBe("true");
+    expect(heading.closest("[data-tab-strip]")).toBeNull();
+    expect(screen.getByRole("button", { name: /readme.md/ })).toBeTruthy();
   });
 
-  it.each([false, true])("uses one project-chat tab without New run or close controls (mobile=%s)", async (mobile) => {
+  it.each([false, true])("shows a plain project chat heading with its own options (mobile=%s)", (mobile) => {
     page.realTabs = true;
     page.isMobile = mobile;
-    const first = { id: "first-chat", title: "First chat", goal: "", status: "succeeded" };
+    const first = { id: "first-chat", title: "First chat", goal: "", status: "running", providerId: "codex" };
     page.state = {
-      useProjectChats: true, runs: [first], runsLoaded: true, activeTab: first.id,
+      runs: [first], runsLoaded: true, activeTab: first.id,
       activeRunId: first.id, activeRun: first, selectedFile: null,
-      openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
+      openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
       currentWorkspace: null, currentEvents: [], currentTurns: [], goal: "", uploadedFiles: [],
     };
     const content = () => createElement(MemoryRouter, null, createElement(MainHeaderProvider, null,
       createElement(Header), createElement(WorkspaceProviderPage, { providerId: "codex", variant: "codex" })));
     const view = render(content());
-    const tab = screen.getByRole("tab", { name: "First chat" });
-    expect(screen.queryByRole("button", { name: "New run" })).toBeNull();
-    expect(tab.closest('[data-tab-strip]')).toBeTruthy();
-    expect(tab.getAttribute("aria-selected")).toBe("true");
+    const heading = screen.getByRole("button", { name: "First chat" });
+    expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
+    expect(heading.closest("[data-tab-strip]")).toBeNull();
+    expect(heading.getAttribute("aria-current")).toBe("true");
+    expect(within(heading).getByTitle("Codex")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Chat options" })).toBeTruthy();
     const next = { ...first, id: "second-chat", title: "Second chat" };
     page.state = { ...page.state, runs: [next], activeTab: next.id, activeRunId: next.id, activeRun: next };
     view.rerender(content());
-    expect(screen.getByRole("tab", { name: "Second chat" })).toBe(tab);
+    expect(screen.getByRole("button", { name: "Second chat" })).toBe(heading);
     expect(screen.queryByRole("button", { name: /Close/ })).toBeNull();
     page.state = { ...page.state, activeTab: "new-run", activeRunId: null, activeRun: null, tabRuns: [], showNewRunTab: true };
     view.rerender(content());
-    expect(screen.getByRole("tab", { name: "New run" })).toBe(tab);
+    expect(screen.getByRole("button", { name: "New chat" })).toBe(heading);
     expect(screen.getByTestId("centered-input")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "New run" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Chat options" })).toBeNull();
   });
 
-  it("keeps a New run tab on a confirmed empty workspace without a plus button", () => {
+  it("labels the project draft without a create action or chat menu", () => {
     page.realTabs = true;
     page.state = {
-      useProjectChats: true, runs: [], runsLoaded: true, activeTab: "new-run", activeRunId: null,
-      activeRun: null, selectedFile: null, openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: true, isEmptyStatePending: false, showNewRunTab: true,
+      runs: [], runsLoaded: true, activeTab: "new-run", activeRunId: null,
+      activeRun: null, selectedFile: null, openIssueTabs: [],      showEmptyState: true, isEmptyStatePending: false, showNewRunTab: true,
       currentWorkspace: null, currentEvents: [], currentTurns: [], goal: "", uploadedFiles: [],
     };
     renderPage();
-    expect(screen.getByRole("tab", { name: "New run" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "New chat" }).closest("[data-tab-strip]")).toBeNull();
     expect(screen.getByTestId("centered-input")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "New run" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Chat options" })).toBeNull();
   });
 
-  it("keeps editor tabs and returns to the selected project chat through its tab", () => {
+  it.each([false, true])("keeps editor navigation alongside the project chat heading (mobile=%s)", (mobile) => {
     page.realTabs = true;
+    page.isMobile = mobile;
     const chat = { id: "selected-chat", title: "Selected chat", goal: "", status: "succeeded" };
     const selectChat = vi.fn();
     page.state = {
-      useProjectChats: true, runs: [chat], runsLoaded: true, activeTab: "editor", activeRunId: null,
-      activeRun: null, selectedFile: { name: "readme.md" }, openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
+      runs: [chat], runsLoaded: true, activeTab: "editor", activeRunId: null,
+      activeRun: null, selectedFile: { name: "readme.md" }, openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
       currentWorkspace: null, currentEvents: [], currentTurns: [], goal: "", uploadedFiles: [],
       handleSelectRunTab: selectChat,
     };
     renderPage();
     const editor = screen.getByRole("button", { name: /readme.md/ });
-    const conversation = screen.getByRole("tab", { name: "Selected chat" });
-    expect(editor.closest("[data-tab-viewport]")).toBe(conversation.closest("[data-tab-viewport]"));
-    expect(document.querySelectorAll("[data-tab-strip]")).toHaveLength(1);
+    const conversation = screen.getByRole("button", { name: "Selected chat" });
+    expect(conversation.closest("[data-tab-strip]")).toBeNull();
+    expect(document.querySelectorAll("[data-tab-strip]")).toHaveLength(mobile ? 0 : 1);
     expect(editor.compareDocumentPosition(conversation) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(conversation.getAttribute("aria-selected")).toBe("false");
+    expect(conversation.hasAttribute("aria-current")).toBe(false);
     fireEvent.click(conversation);
     expect(selectChat).toHaveBeenCalledExactlyOnceWith(chat.id);
-    expect(screen.queryByRole("button", { name: "New run" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
   });
 
-  it.each(["work", "chat"] as const)("updates the %s chat tab in place on sidebar selection", async (mode) => {
+  it.each(["work", "chat"] as const)("updates the %s chat heading in place on sidebar selection", async (mode) => {
     page.mode = mode;
     const firstRun = { id: "first-chat", title: "First chat", goal: "", status: "succeeded" };
     page.state = {
       runs: [firstRun], runsLoaded: true, activeTab: firstRun.id,
       activeRunId: firstRun.id, activeRun: firstRun, composerRun: firstRun,
-      selectedFile: null, openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
+      selectedFile: null, openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
       currentWorkspace: null, currentEvents: [], currentTurns: [], goal: "", uploadedFiles: [],
     };
     const content = () => createElement(MemoryRouter, null, createElement(MainHeaderProvider, null,
       createElement(Header), createElement(WorkspaceProviderPage, { providerId: "codex", variant: "codex" })));
     let view!: ReturnType<typeof render>;
     await act(async () => { view = render(content()); });
-    const tab = screen.getByRole("tab", { name: "First chat" });
+    const heading = screen.getByRole("button", { name: "First chat" });
+    expect(heading.getAttribute("aria-current")).toBe("true");
     page.state = { ...page.state, runs: [], runsLoaded: false, activeRunId: null,
       activeRun: null, composerRun: null, isEmptyStatePending: true };
     view.rerender(content());
-    expect(screen.getByRole("tab", { name: "First chat" })).toBe(tab);
+    expect(screen.getByRole("button", { name: "First chat" })).toBe(heading);
 
     const nextRun = { ...firstRun, id: "second-chat", title: "Second chat" };
     page.runQueryReady = false;
@@ -689,25 +721,24 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       activeRunId: nextRun.id, activeRun: nextRun, composerRun: nextRun,
       runsLoaded: true, isEmptyStatePending: false };
     view.rerender(content());
-    expect(screen.getByRole("tab", { name: "Second chat" })).toBe(tab);
+    expect(screen.getByRole("button", { name: "Second chat" })).toBe(heading);
 
     page.runQueryReady = true;
     page.state = { ...page.state, runs: [{ ...nextRun, title: "Renamed chat" }], activeRun: { ...nextRun } };
     view.rerender(content());
-    expect(screen.getByRole("tab", { name: "Renamed chat" })).toBe(tab);
+    expect(screen.getByRole("button", { name: "Renamed chat" })).toBe(heading);
 
     page.state = { ...page.state, activeTab: "new-run", activeRunId: null, activeRun: null,
       showNewRunTab: true };
     view.rerender(content());
-    expect(screen.queryByRole("tablist", { name: "Chat tabs" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Renamed chat" })).toBeNull();
   });
 
-  it("keeps the workspace strip mounted while the next workspace loads, then clears it for a confirmed empty workspace", async () => {
+  it("retains the header while loading and shows a new chat heading for an empty project", async () => {
     page.state = {
       runs: [{ id: "run-1", goal: "Existing run" }], runsLoaded: true,
       activeTab: "run-1", activeRunId: "run-1", selectedFile: null,
-      openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
+      openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
       currentWorkspace: { id: "workspace-1", rootPath: "/tmp/workspace-1" },
       currentEvents: [], currentTurns: [], goal: "", uploadedFiles: [],
     };
@@ -724,17 +755,18 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       isEmptyStatePending: false, activeTab: "run-2", activeRunId: "run-2" };
     view.rerender(content());
     expect(screen.getByTestId("tabs")).toBe(tabs);
-    page.state = { ...page.state, runs: [], showEmptyState: true, activeTab: "editor", activeRunId: null };
+    page.realTabs = true;
+    page.state = { ...page.state, runs: [], showEmptyState: true, activeTab: "new-run", activeRunId: null, showNewRunTab: true };
     view.rerender(content());
-    expect(screen.queryByTestId("tabs")).toBeNull();
+    expect(screen.getByTestId("tabs")).toBe(tabs);
+    expect(screen.getByRole("button", { name: "New chat" })).toBeTruthy();
   });
 
   it.each(["empty", "new-run"])("shows the context selector above the %s composer", (screenType) => {
     const changeContext = vi.fn();
     page.state = {
       runs: [], activeTab: "new-run", selectedFile: null,
-      openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: screenType === "empty", isEmptyStatePending: false,
+      openIssueTabs: [],      showEmptyState: screenType === "empty", isEmptyStatePending: false,
       showNewRunTab: screenType === "new-run",
       currentWorkspace: { id: "workspace-1", rootPath: "/tmp/workspace-1" },
       currentEvents: [], currentTurns: [], goal: "", uploadedFiles: [],
@@ -748,10 +780,22 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     expect(changeContext).toHaveBeenCalledExactlyOnceWith({ workspaceId: "workspace-2" });
   });
 
+  it("hides the workspace picker while multiple chats are open", () => {
+    page.state = { runs: [], activeTab: "new-run", showNewRunTab: true, selectedFile: null,
+      openIssueTabs: [], currentWorkspace: { id: "workspace-1" }, currentEvents: [], uploadedFiles: [] };
+    const view = (multipleWorkspaceChats: boolean) => createElement(PaneChromeContext.Provider, {
+      value: { multipleWorkspaceChats, position: 0, grip: null, minimize: null },
+    }, pageElement());
+    const { rerender } = render(view(true));
+    expect(screen.getByTestId("centered-input")).toBeTruthy();
+    expect(screen.queryByTestId("conversation-context")).toBeNull();
+    rerender(view(false));
+    expect(screen.getByTestId("conversation-context")).toBeTruthy();
+  });
+
   it.each([false, true])("opens a floating browser chat's app in the main panel (automatic=%s)", (automatic) => {
     page.state = { runs: [{ id: "run-1", goal: "Open a template", status: "succeeded" }], runsLoaded: true,
-      activeTab: "run-1", selectedFile: null, openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
+      activeTab: "run-1", selectedFile: null, openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
       currentWorkspace: { id: "workspace-1", rootPath: "/tmp/workspace-1" }, currentEvents: [], currentTurns: [],
       activeRunId: "run-1", activeRun: { id: "run-1", status: "succeeded" }, composerRun: { id: "run-1" }, goal: "", uploadedFiles: [] };
     browser.isExpanded = true;
@@ -776,8 +820,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
   it("uses the normal conversation in an expanded MCP panel and restores it when docked", () => {
     const send = vi.fn();
     page.state = { runs: [{ id: "app-run", goal: "Existing app chat", status: "succeeded" }], runsLoaded: true,
-      activeTab: "app-run", selectedFile: null, openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
+      activeTab: "app-run", selectedFile: null, openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
       currentWorkspace: { id: "workspace-1", rootPath: "/tmp/workspace-1" }, currentEvents: [], currentTurns: [],
       activeRunId: "app-run", activeRun: { id: "app-run", goal: "Existing app chat", status: "succeeded" },
       composerRun: { id: "app-run" }, goal: "Follow up", uploadedFiles: [], handleExecute: send };
@@ -807,8 +850,6 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       activeTab: "editor",
       selectedFile: null,
       openIssueTabs: [],
-      openSignalTabs: [],
-      openNoteTabs: [],
       showEmptyState: false,
       isEmptyStatePending: true,
       showNewRunTab: false,
@@ -846,7 +887,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       ),
     );
 
-    expect(screen.queryByTestId("tabs")).toBeNull();
+    expect(screen.getByTestId("tabs")).toBeTruthy();
     expect(screen.getByTestId("centered-input")).toBeTruthy();
     expect(screen.queryByTestId("pinned-input")).toBeNull();
   });
@@ -858,8 +899,6 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       activeTab: "run-1",
       selectedFile: null,
       openIssueTabs: [],
-      openSignalTabs: [],
-      openNoteTabs: [],
       showEmptyState: false,
       isEmptyStatePending: false,
       showNewRunTab: false,
@@ -905,8 +944,6 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       activeTab: "run-1",
       selectedFile: null,
       openIssueTabs: [],
-      openSignalTabs: [],
-      openNoteTabs: [],
       showEmptyState: false,
       isEmptyStatePending: false,
       showNewRunTab: false,
@@ -969,8 +1006,6 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       activeTab: "new-run",
       selectedFile: null,
       openIssueTabs: [],
-      openSignalTabs: [],
-      openNoteTabs: [],
       showEmptyState: false,
       isEmptyStatePending: false,
       showNewRunTab: true,
@@ -986,7 +1021,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     };
     browser.isExpanded = true;
     browser.nativeOverlay = true;
-    let onAction: ((action: { type: "selectRun"; ownerKey: string; runId: string }) => void) | undefined;
+    let onAction: ((action: BrowserChatAction) => void) | undefined;
     vi.stubGlobal("api", {
       browserChat: {
         publishContext: vi.fn(),
@@ -1012,7 +1047,11 @@ describe("WorkspaceProviderPage while changing spaces", () => {
         ),
       ));
     }
-    act(() => onAction?.({ type: "selectRun", ownerKey: "draft", runId: "run-1" }));
+    const submitted = { settings: { model: "astra", config: { modelReasoningEffort: "high" } }, order: 4 };
+    act(() => onAction?.({ type: "selectRun", ownerKey: "draft", runId: "run-1", submitted }));
+    expect(page.dispatch).toHaveBeenCalledWith(rememberSentModel({
+      backendId: null, providerId: "codex", spaceId: "space-codex", ...submitted,
+    }));
     const runKey = runOwnerKey("local", "run-1");
     paneState = appSettingsReducer(paneState, setRightPaneContextKey({ ownerKey: runKey, browserExpansionKey: runKey }));
 
@@ -1024,11 +1063,10 @@ describe("WorkspaceProviderPage while changing spaces", () => {
   it("reports the submitted run even when parent context echoes have changed the child's tab", async () => {
     page.state = {
       runs: [], activeTab: "new-run", selectedFile: null,
-      openIssueTabs: [], openSignalTabs: [], openNoteTabs: [],
-      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: true,
+      openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: true,
       currentWorkspace: null, currentEvents: [], currentTurns: [],
       activeRunId: null, activeRun: null, composerRun: null,
-      goal: "new conversation", uploadedFiles: [],
+      goal: "new conversation", uploadedFiles: [], conversationSettings: { model: "astra", config: {} },
       handleExecute: vi.fn().mockResolvedValue("created-run"),
     };
     browser.isExpanded = true;
@@ -1041,6 +1079,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     fireEvent.click(screen.getByTestId("browser-input"));
     await waitFor(() => expect(postAction).toHaveBeenCalledWith({
       type: "selectRun", ownerKey: "draft", runId: "created-run",
+      submitted: { settings: { model: "astra", config: {} }, order: expect.any(Number) },
     }));
   });
 });

@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
+import { AssistantCompanion } from "@/features/assistants/components/assistant-companion";
+import { EditorToolbarHost } from "@/components/layout/split/editor-toolbar-host";
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { configureStore } from "@reduxjs/toolkit";
 import { Provider } from "react-redux";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Assistant, AssistantAssignment, AssistantConversation, AssistantSkill, AssistantTeam, AssistantTeamWork, AssistantWelcome, SetAssistantPinned, UpdateAssistantMcpServers, UpdateAssistantProfile } from "@mains/contracts/assistants";
@@ -12,11 +14,10 @@ import type { Pulse } from "@/lib/redux/api/pulseApi";
 import type { ModelInfo } from "@/lib/redux/api/providersApi";
 import { MainHeaderProvider, useMainHeader } from "@/hooks/use-main-header";
 import { installOverlayFrameClock } from "@/lib/overlay-test-fixtures";
-import { ASSISTANT_INFO_PANEL_WIDTH_DEFAULT } from "@/lib/layout";
 import { useAppDispatch } from "@/lib/redux/hooks";
 import { downloadText } from "@/lib/download-text";
 import appSettingsReducer from "@/lib/redux/slices/appSettingsSlice";
-import assistantsReducer from "@/lib/redux/slices/assistantsSlice";
+import assistantsReducer, { assistantConversationOwner, reportAssistantAvatar } from "@/lib/redux/slices/assistantsSlice";
 import workspaceReducer, { setComposerContextKey } from "@/lib/redux/slices/workspaceSlice";
 import previewReducer, { openPreviewTab, setPreviewOpen, type PreviewTab } from "@/lib/redux/slices/previewSlice";
 import { composerOwnerKey } from "@/features/workspace/lib/ui-context";
@@ -26,10 +27,14 @@ import { SHOW_MATE_PACKAGE_ACTIONS } from "@/features/assistants/lib/mate-packag
 import AssistantsPage from "./Assistants";
 
 const mocks = vi.hoisted(() => ({ routines: [] as Pulse[], chats: [] as AssistantConversation[], assistants: [] as Assistant[], teams: [] as AssistantTeam[], models: [] as ModelInfo[], savingProfile: false, loadingChats: false, chatsError: undefined as unknown, refetchChats: vi.fn(), websiteChats: [{ id: "website-first", title: "Website announcement", goal: "Page", status: "succeeded", mode: "work", workspaceId: null, workspaceName: null, projectName: null, createdAt: new Date(0), updatedAt: new Date(0) }] }));
+const toolsQuery = vi.hoisted(() => ({ loading: false }));
 const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
 const runRoutine = vi.hoisted(() => vi.fn());
 const createTeam = vi.hoisted(() => vi.fn());
 const createMate = vi.hoisted(() => vi.fn());
+const updateChat = vi.hoisted(() => vi.fn());
+const archiveChat = vi.hoisted(() => vi.fn());
+const deleteChat = vi.hoisted(() => vi.fn());
 const archiveMate = vi.hoisted(() => vi.fn());
 const archiveResult = vi.hoisted(() => ({
   current: {} as {
@@ -56,6 +61,10 @@ const assignments = vi.hoisted(() => [] as AssistantAssignment[]);
 vi.mock("@/lib/download-text", () => ({ downloadText: vi.fn() }));
 vi.mock("@/lib/redux/api", () => ({
   useGetAccountQuery: () => ({ data: { id: "account" } }),
+  useGetRunByIdQuery: () => ({}),
+  useUpdateRunMutation: () => [updateChat, {}],
+  useArchiveRunMutation: () => [archiveChat, {}],
+  useDeleteRunMutation: () => [deleteChat, {}],
   useGetProvidersQuery: () => ({ data: [{ id: "codex", isEnabled: true }] }),
   useGetSpacesQuery: () => ({ data: [{ id: "codex", accountId: "account", providerId: "codex", isArchived: false }] }),
   useGetProviderModelsQuery: (_providerId: string, options?: { skip?: boolean }) => ({
@@ -73,12 +82,14 @@ vi.mock("@/lib/redux/api/assistantsApi", () => ({
   useAssistantTeamWorkQuery: readTeamWork,
   useAssistantAssignmentQuery: readAssignment,
   useAssignAssistantTaskMutation: () => [assignTask, {}],
+  useCancelAssistantTaskMutation: () => [vi.fn(), {}],
+  useReconcileAssistantTaskMutation: () => [vi.fn(), {}],
   useAssistantConversationsQuery: ({ id }: { id: string }) => ({ currentData: mocks.loadingChats ? undefined : id === "website" ? mocks.websiteChats : mocks.chats, error: mocks.chatsError, refetch: mocks.refetchChats }),
   useArchiveAssistantMutation: () => [archiveMate, archiveResult.current],
   useSetAssistantPinnedMutation: () => [setPinned, {}],
   useRemoveAssistantMutation: () => [removeMate, {}],
   useUpdateAssistantProfileMutation: () => [updateProfile, { isLoading: mocks.savingProfile }],
-  useAssistantMcpCatalogQuery: ({ id }: { id: string }) => ({ currentData: {
+  useAssistantMcpCatalogQuery: ({ id }: { id: string }) => toolsQuery.loading ? { isFetching: true } : ({ currentData: {
     available: ["analytics", "github"], selected: mocks.assistants.find(mate => mate.id === id)?.mcpServers ?? [],
     integrations: [{ id: "github", status: "connected", readOnly: true, tools: ["get_pr_diff"] },
       { id: "codex:notion@fixture", name: "Notion", iconUrl: "/notion.svg", status: "connected", tools: ["search_pages"] },
@@ -103,6 +114,7 @@ vi.mock("@/lib/redux/api/providersApi", () => ({
   useGetCodexPermissionsQuery: () => ({ currentData: { profilesSupported: true, profiles: [], allowedSandboxModes: null, allowedApprovalPolicies: null, requiresNamedProfile: false } }),
 }));
 vi.mock("@/lib/redux/api/pulseApi", () => ({
+  useGetRoutineScheduleSupportQuery: () => ({}),
   useGetPulsesQuery: () => ({ currentData: mocks.routines, refetch: vi.fn() }),
   useDeletePulseMutation: () => [vi.fn(), {}], useTogglePulseMutation: () => [vi.fn(), {}], useRunPulseNowMutation: () => [runRoutine, {}],
 }));
@@ -112,15 +124,15 @@ vi.mock("@/features/workspace/hooks/use-tool-approval", () => ({
 }));
 vi.mock("@/hooks/use-mode-config", () => ({ useModeConfig: () => ({ mode: "developer" }) }));
 vi.mock("@/features/assistants/components/assistant-chat", () => ({
-  AssistantChat: ({ assistant, selectedRunId, animateWelcome, onSelectRun, onOpenDetails }: {
-    assistant: Assistant; selectedRunId: string | null; animateWelcome?: boolean; onSelectRun(id: string): void; onOpenDetails(): void;
+  AssistantChat: ({ assistant, selectedRunId, animateWelcome, onSelectRun }: {
+    assistant: Assistant; selectedRunId: string | null; animateWelcome?: boolean; onSelectRun(id: string): void;
   }) => {
     const [animateIntro] = useState(animateWelcome);
     const dispatch = useAppDispatch();
     const owner = composerOwnerKey({ backendId: "local", assistantId: assistant.id, spaceId: assistant.spaceId,
       providerId: assistant.providerId, mode: assistant.spaceSnapshot.mode }, selectedRunId);
     useLayoutEffect(() => { dispatch(setComposerContextKey(owner)); }, [dispatch, owner]);
-    return <div>{!selectedRunId && <button aria-label="Center assistant monogram" onClick={onOpenDetails}>R</button>}
+    return <div>
       <output data-testid="conversation" data-animate-welcome={animateIntro}>{selectedRunId ?? "draft"}</output>
       <button onClick={() => {
         mocks.chats = [{ id: "third", title: "Third release", goal: "Third", status: "succeeded", mode: "work", workspaceId: null,
@@ -132,9 +144,20 @@ vi.mock("@/features/assistants/components/assistant-chat", () => ({
 }));
 vi.mock("@/features/assistants/components/assistant-memory", () => ({ AssistantMemoryPanel: () => null }));
 vi.mock("@/hooks/use-suppress-browser-view", () => ({ useSuppressBrowserView: () => true }));
-vi.mock("@/lib/platform", () => ({ useIsMobile: () => false, useCapabilities: () => ({ windowChrome: false }) }));
+const platform = vi.hoisted(() => ({ windowChrome: false, macWindowChrome: false }));
+vi.mock("@/lib/platform", () => ({ useIsMobile: () => false, useCapabilities: () => platform }));
 
-function HeaderOutlet() { return <header aria-label="Assistant header">{useMainHeader().header}</header>; }
+function nativeMenus(choice: number | null) {
+  const showDropdown = vi.fn().mockResolvedValue({ success: true, data: choice });
+  vi.stubGlobal("api", { app: { showDropdown } });
+  platform.macWindowChrome = true;
+  return showDropdown;
+}
+
+function HeaderOutlet() {
+  const { header, trailingAction } = useMainHeader();
+  return <header aria-label="Assistant header">{header}{trailingAction}</header>;
+}
 function Location() { return <output data-testid="location">{useLocation().search}</output>; }
 const releaseChatOwner = runOwnerKey("local", "first");
 const browserPreview: PreviewTab = { kind: "browser", id: "browser", title: "New tab", faviconUrl: null, isLoading: false, isCrashed: false };
@@ -145,13 +168,25 @@ function setup(initial = "/assistants?assistant=release&run=first", openPreview?
   } });
   if (openPreview) store.dispatch(openPreviewTab({ ownerKey: releaseChatOwner, tab: openPreview }));
   const Wrapper = ({ children }: { children: ReactNode }) => <Provider store={store}><MemoryRouter initialEntries={[initial]}><MainHeaderProvider>{children}</MainHeaderProvider></MemoryRouter></Provider>;
-  const tree = () => <Wrapper><AssistantsSidebar /><AssistantsPage /><HeaderOutlet /><Location /></Wrapper>;
+  const tree = () => <Wrapper>
+    <Routes>
+      <Route path="/assistants" element={<><AssistantsSidebar /><AssistantsPage /></>} />
+      <Route path="/plugins" element={<Link to="/assistants">Return to Mates</Link>} />
+    </Routes>
+    <HeaderOutlet /><Location />
+  </Wrapper>;
   const view = render(tree());
   return { store, ...view, refresh: () => view.rerender(tree()) };
 }
 beforeEach(() => {
   HTMLElement.prototype.scrollIntoView = vi.fn();
   createMate.mockReset();
+  updateChat.mockReset().mockImplementation(({ id, payload }: { id: string; payload: { title: string } }) => ({ unwrap: async () => {
+    mocks.chats = mocks.chats.map(chat => chat.id === id ? { ...chat, ...payload } : chat);
+  } }));
+  for (const retire of [archiveChat, deleteChat]) retire.mockReset().mockImplementation((id: string) => ({ unwrap: async () => {
+    mocks.chats = mocks.chats.filter(chat => chat.id !== id);
+  } }));
   vi.mocked(downloadText).mockClear();
   readTeamWork.mockReset().mockReturnValue({});
   readAssignment.mockReset().mockReturnValue({});
@@ -194,6 +229,7 @@ beforeEach(() => {
   ];
   mocks.routines = [];
   runRoutine.mockReset();
+  toolsQuery.loading = false;
   mocks.loadingChats = false;
   mocks.chatsError = undefined;
   mocks.refetchChats.mockReset();
@@ -207,9 +243,60 @@ beforeEach(() => {
   })));
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); if (originalScrollIntoView) HTMLElement.prototype.scrollIntoView = originalScrollIntoView; else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); });
+afterEach(() => {
+  cleanup();
+  platform.macWindowChrome = false;
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  if (originalScrollIntoView) HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+  else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+});
 
 describe("assistant profile and conversation", () => {
+  it("keeps the Mates sidebar focused on Mates", () => {
+    setup();
+    expect(screen.getByRole("navigation", { name: "Mates" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Playbooks" })).toBeNull();
+  });
+
+  it("keeps the header, details and sidebar aligned only for the current backend and conversation", async () => {
+    mocks.assistants[0].avatar = { shape: "terminal-amber", color: "amber" };
+    mocks.assistants[1].avatar = { shape: "specialist-travel", color: "mint" };
+    assignments.push({ toAssistantId: "website", status: "queued" } as AssistantAssignment);
+    const { store } = setup("/assistants?assistant=release&run=first&tab=profile");
+    const panel = await screen.findByRole("complementary", { name: "About Release" });
+    const header = document.getElementById("assistant-profile-trigger")!;
+    const icon = screen.getByRole("button", { name: "About Release" });
+    const ownerKey = assistantConversationOwner("local", "account", "release");
+    const other = assistantConversationOwner("remote", "account", "release");
+    act(() => { store.dispatch(reportAssistantAvatar({ ownerKey: other, runId: "first", state: "failed" })); });
+    expect(header.querySelector("[data-status=failed]")).toBeNull();
+    act(() => { store.dispatch(reportAssistantAvatar({ ownerKey, runId: "first", state: "waiting" })); });
+    for (const surface of [icon, header, panel]) expect(surface.querySelector("[data-status=waiting]")).toBeTruthy();
+    expect(icon.querySelector("canvas")).toBeNull();
+    expect(header.querySelector("canvas")).toBeTruthy();
+    expect(header.getAttribute("aria-description")).toBe("Waiting for your input");
+    expect(screen.getByRole("button", { name: "About Website" }).querySelector("[data-status=queued]")).toBeTruthy();
+    act(() => { store.dispatch(reportAssistantAvatar({ ownerKey, runId: "second" })); });
+    expect(header.querySelector("[data-status=waiting]")).toBeTruthy();
+    act(() => { store.dispatch(reportAssistantAvatar({ ownerKey, runId: "first" })); });
+    expect(header.querySelector("[data-status=waiting]")).toBeNull();
+  });
+
+  it("hides the plugin list while checking available tools", async () => {
+    toolsQuery.loading = true;
+    mocks.assistants[0].integrationIds = ["github"];
+    const { refresh } = setup("/assistants?assistant=release&run=first&tab=tools");
+    const plugins = within(await screen.findByRole("region", { name: "Plugins" }));
+    expect(plugins.getByRole("status").textContent).toBe("Checking available tools…");
+    expect(plugins.queryByRole("switch")).toBeNull();
+
+    toolsQuery.loading = false;
+    refresh();
+    expect(plugins.queryByRole("status")).toBeNull();
+    expect(plugins.getByRole("switch", { name: "Assign GitHub" }).getAttribute("aria-checked")).toBe("true");
+  });
+
   it("lists native plugins, opens their tools in a dialog, and assigns them to one Mate", async () => {
     mocks.assistants[0].requiredIntegrations = ["github", "codex:calendar@fixture"];
     setup("/assistants?assistant=release&run=first&tab=tools");
@@ -239,6 +326,22 @@ describe("assistant profile and conversation", () => {
     const website = within(await screen.findByRole("complementary", { name: "About Website" }));
     fireEvent.click(website.getByRole("tab", { name: "Tools" }));
     expect(website.getByRole("switch", { name: "Assign Notion" }).getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("clears the plugin search and restores the list", async () => {
+    mocks.assistants[0].integrationIds = ["codex:calendar@fixture", "codex:writing@fixture"];
+    setup("/assistants?assistant=release&run=first&tab=tools");
+    const plugins = within(await screen.findByRole("region", { name: "Plugins" }));
+    const search = plugins.getByRole<HTMLInputElement>("textbox", { name: "Search plugins" });
+    expect(plugins.queryByRole("button", { name: "Clear search" })).toBeNull();
+    fireEvent.change(search, { target: { value: "notion" } });
+    expect(plugins.getByText("Notion")).toBeTruthy();
+    expect(plugins.queryByText("GitHub")).toBeNull();
+    fireEvent.click(plugins.getByRole("button", { name: "Clear search" }));
+    expect(search.value).toBe("");
+    expect(document.activeElement).toBe(search);
+    expect(plugins.getByText("GitHub")).toBeTruthy();
+    expect(plugins.queryByRole("button", { name: "Clear search" })).toBeNull();
   });
 
   it("keeps an unavailable plugin visible until its saved assignment is removed", async () => {
@@ -389,6 +492,22 @@ describe("assistant profile and conversation", () => {
     expect(screen.getByRole("button", { name: "Restore mate" })).toBeTruthy();
   });
 
+  it("asks before archiving and returns focus to the Archive mate button on cancel", async () => {
+    setup("/assistants?assistant=release&run=first&tab=profile");
+    const panel = await screen.findByRole("complementary", { name: "About Release" });
+    const trigger = within(panel).getByRole("button", { name: "Archive mate" });
+    fireEvent.click(trigger);
+    const confirmation = await screen.findByRole("alertdialog", { name: "Archive Release?" });
+    const cancel = within(confirmation).getByRole("button", { name: /^Cancel/ });
+    expect(archiveMate).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.activeElement).toBe(cancel));
+    fireEvent.click(cancel);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(archiveMate).not.toHaveBeenCalled();
+    expect(screen.getByTestId("conversation").textContent).toBe("first");
+  });
+
   it("keeps the outgoing chat hidden until archiving opens the empty Mates screen", async () => {
     let finishArchive!: () => void;
     const pendingArchive = new Promise<void>(resolve => { finishArchive = resolve; });
@@ -396,12 +515,15 @@ describe("assistant profile and conversation", () => {
     const { refresh } = setup("/assistants?assistant=release&run=first&tab=profile");
     const panel = await screen.findByRole("complementary", { name: "About Release" });
     fireEvent.click(within(panel).getByRole("button", { name: "Archive mate" }));
+    const confirmation = await screen.findByRole("alertdialog", { name: "Archive Release?" });
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Archive" }));
     const request = { accountId: "account", id: "release", archived: true };
     const reset = vi.fn(() => { archiveResult.current = {}; });
     archiveResult.current = { originalArgs: request, isLoading: true, reset };
     refresh();
     expect(screen.getByText("Archiving mate…")).toBeTruthy();
     expect(screen.queryByTestId("conversation")).toBeNull();
+    expect(within(confirmation).getByRole<HTMLButtonElement>("button", { name: /^Cancel/ }).disabled).toBe(true);
 
     mocks.assistants[0].isArchived = true;
     archiveResult.current = { originalArgs: request, isSuccess: true, reset };
@@ -418,6 +540,7 @@ describe("assistant profile and conversation", () => {
     expect(screen.queryByTestId("conversation")).toBeNull();
     expect(screen.queryByRole("button", { name: "Release profile" })).toBeNull();
     expect(screen.queryByRole("complementary", { name: "About Release" })).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     const sidebar = within(screen.getByRole("navigation", { name: "Mates" }));
     expect(sidebar.getByRole("button", { name: "About Website" })).toBeTruthy();
     expect(sidebar.queryByRole("button", { name: "About Release" })).toBeNull();
@@ -435,8 +558,11 @@ describe("assistant profile and conversation", () => {
     setup("/assistants?assistant=release&run=first&tab=profile");
     const panel = within(await screen.findByRole("complementary", { name: "About Release" }));
     fireEvent.click(panel.getByRole("button", { name: "Archive mate" }));
+    const confirmation = within(await screen.findByRole("alertdialog", { name: "Archive Release?" }));
+    fireEvent.click(confirmation.getByRole("button", { name: "Archive" }));
 
     expect((await panel.findByRole("alert")).textContent).toBe("Stop the running conversation first.");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(screen.getByTestId("conversation").textContent).toBe("first");
   });
 
@@ -447,6 +573,8 @@ describe("assistant profile and conversation", () => {
     setup("/assistants?assistant=release&run=first&tab=profile");
     const panel = within(await screen.findByRole("complementary", { name: "About Release" }));
     fireEvent.click(panel.getByRole("button", { name: "Archive mate" }));
+    const confirmation = within(await screen.findByRole("alertdialog", { name: "Archive Release?" }));
+    fireEvent.click(confirmation.getByRole("button", { name: "Archive" }));
 
     const sidebar = within(screen.getByRole("navigation", { name: "Mates" }));
     fireEvent.click(sidebar.getByRole("button", { name: /^Website\s*Own the website$/ }));
@@ -567,7 +695,7 @@ describe("assistant profile and conversation", () => {
     expect(sidebar.queryByText("Finish setup")).toBeNull();
   });
 
-  it("opens a routine's previous and freshly started chats without closing the Routines panel", async () => {
+  it("opens a routine's previous and freshly started chats in the same pane", async () => {
     mocks.routines = [{ id: "routine", accountId: "account", assistantId: "release", title: "Daily release check", prompt: "Check the release", frequency: "daily", hour: 9, minute: 0, timezone: "Europe/Istanbul", isActive: true, mode: "work", lastRunId: "second" } as Pulse];
     runRoutine.mockReturnValue({ unwrap: async () => ({ ...mocks.routines[0], lastAssignmentId: "new-task", lastRunId: "new-routine-chat" }) });
     setup("/assistants?assistant=release&run=first&tab=routines");
@@ -577,12 +705,16 @@ describe("assistant profile and conversation", () => {
     fireEvent.click(routine.getByRole("button", { name: "Daily release check" }));
     fireEvent.click(routine.getByRole("button", { name: "Open last chat" }));
     await waitFor(() => expect(screen.getByTestId("conversation").textContent).toBe("second"));
-    fireEvent.click(routine.getByRole("button", { name: "Run now" }));
+    expect(screen.queryByRole("tabpanel")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Release profile" }));
+    const reopened = within(screen.getByRole("article", { name: "Daily release check" }));
+    fireEvent.click(reopened.getByRole("button", { name: "Daily release check" }));
+    fireEvent.click(reopened.getByRole("button", { name: "Run now" }));
     await waitFor(() => expect(screen.getByTestId("conversation").textContent).toBe("new-routine-chat"));
-    expect(screen.getByRole("tabpanel", { name: "Routines" })).toBe(panel);
-    expect(new URLSearchParams(screen.getByTestId("location").textContent ?? "").get("tab")).toBe("routines");
+    expect(screen.queryByRole("tabpanel")).toBeNull();
+    expect(screen.getByTestId("conversation").closest("[inert]")).toBeNull();
   });
-  it("opens compact chat rows with titles and relative activity while keeping Chats open", async () => {
+  it("opens compact chat rows with titles and relative activity and returns to the selected conversation", async () => {
     const now = Date.now();
     mocks.chats[0].updatedAt = new Date(now - 8 * 60 * 60 * 1000);
     mocks.chats[1].updatedAt = new Date(now - 24 * 60 * 60 * 1000);
@@ -590,10 +722,11 @@ describe("assistant profile and conversation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Release profile" }));
     fireEvent.click(await screen.findByRole("tab", { name: "Chats" }));
     const panel = screen.getByRole("tabpanel", { name: "Chats" });
-    const first = within(panel).getByRole("button", { name: /First release/ });
-    const second = within(panel).getByRole("button", { name: /Second release/ });
+    const first = within(panel).getByRole("button", { name: /^First release/ });
+    const second = within(panel).getByRole("button", { name: /^Second release/ });
     expect(first.getAttribute("aria-current")).toBe("page");
-    expect(within(panel).queryByRole("heading", { name: "Chats" })).toBeNull();
+    const heading = within(panel).getByRole("heading", { name: "Recent chats" });
+    expect(heading.nextElementSibling).toBe(within(panel).getByRole("button", { name: "New chat" }));
     expect(within(first).getByText("8h ago")).toBe(first.querySelector("time"));
     expect(within(second).getByText("1d ago")).toBe(second.querySelector("time"));
     expect(within(first).queryByText("mains / feat/ios")).toBeNull();
@@ -602,11 +735,144 @@ describe("assistant profile and conversation", () => {
 
     fireEvent.click(second);
     await waitFor(() => expect(screen.getByTestId("conversation").textContent).toBe("second"));
-    expect(screen.getByRole("tabpanel", { name: "Chats" })).toBe(panel);
-    expect(second.getAttribute("aria-current")).toBe("page");
-    expect(first.hasAttribute("aria-current")).toBe(false);
-    expect(new URLSearchParams(screen.getByTestId("location").textContent ?? "").get("tab")).toBe("chats");
+    expect(screen.queryByRole("tabpanel")).toBeNull();
+    expect(screen.getByTestId("conversation").closest("[inert]")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Release profile" }));
+    const reopened = within(screen.getByRole("tabpanel", { name: "Chats" }));
+    expect(reopened.getByRole("button", { name: /^Second release/ }).getAttribute("aria-current")).toBe("page");
+    expect(reopened.getByRole("button", { name: /^First release/ }).hasAttribute("aria-current")).toBe(false);
     expect(Object.values(store.getState().assistants.views)[0].activeRunId).toBe("second");
+  });
+
+  it("renames a chat from its row menu without opening that chat", async () => {
+    const { refresh } = setup("/assistants?assistant=release&run=first&tab=chats");
+    fireEvent.click(await screen.findByRole("button", { name: "Chat options for Second release" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const dialog = screen.getByRole("dialog", { name: "Rename chat" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Chat title" }), { target: { value: "  TestFlight release  " } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Rename chat" })).toBeNull());
+    expect(updateChat).toHaveBeenCalledExactlyOnceWith({ id: "second", payload: { title: "TestFlight release" } });
+    refresh();
+    expect(screen.getByRole("button", { name: "Chat options for TestFlight release" })).toBeTruthy();
+    expect(screen.getByTestId("conversation").textContent).toBe("first");
+  });
+
+  it("archives the selected chat and opens the next chat of the same Mate", async () => {
+    const { store } = setup("/assistants?assistant=release&run=first&tab=chats");
+    fireEvent.click(await screen.findByRole("button", { name: "Chat options for First release" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
+
+    await waitFor(() => expect(screen.getByTestId("conversation").textContent).toBe("second"));
+    expect(archiveChat).toHaveBeenCalledExactlyOnceWith("first");
+    expect(screen.queryByRole("button", { name: "Chat options for First release" })).toBeNull();
+    expect(screen.getByRole("tabpanel", { name: "Chats" })).toBeTruthy();
+    expect(Object.values(store.getState().assistants.views)[0].runIds).toEqual(["second"]);
+  });
+
+  it("keeps the new Mate selected if a chat archive finishes after switching Mates", async () => {
+    let completeArchive!: () => void;
+    archiveChat.mockReturnValueOnce({ unwrap: () => new Promise<void>(resolve => { completeArchive = resolve; }) });
+    const { store } = setup("/assistants?assistant=release&run=first&tab=chats");
+    fireEvent.click(await screen.findByRole("button", { name: "Chat options for First release" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Website\s*Own the website$/ }));
+    await waitFor(() => expect(screen.getByTestId("conversation").textContent).toBe("website-first"));
+
+    await act(async () => completeArchive());
+
+    expect(screen.getByTestId("conversation").textContent).toBe("website-first");
+    const owner = assistantConversationOwner("local", "account", "release");
+    expect(store.getState().assistants.views[owner].runIds).not.toContain("first");
+  });
+
+  it("asks before deleting and opens a fresh draft after the last chat is deleted", async () => {
+    mocks.chats = mocks.chats.slice(0, 1);
+    setup("/assistants?assistant=release&run=first&tab=chats");
+    const options = await screen.findByRole("button", { name: "Chat options for First release" });
+    const openDelete = () => {
+      fireEvent.click(options);
+      fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+      return within(screen.getByRole("alertdialog", { name: "Delete First release?" }));
+    };
+    fireEvent.click(openDelete().getByRole("button", { name: /^Cancel/ }));
+    expect(deleteChat).not.toHaveBeenCalled();
+    fireEvent.click(openDelete().getByRole("button", { name: /^Delete/ }));
+
+    await waitFor(() => expect(screen.getByTestId("conversation").textContent).toBe("draft"));
+    expect(deleteChat).toHaveBeenCalledExactlyOnceWith("first");
+    expect(screen.getByRole("tabpanel", { name: "Chats" })).toBeTruthy();
+  });
+
+  it("keeps new welcome entries and active work out of chat retirement", async () => {
+    mocks.chats[0].status = "running";
+    welcomes.push({ assistantId: "release", runId: "second", state: "ready", wasSkipped: false, question: null, answer: null, error: null, createdAt: new Date() });
+    setup("/assistants?assistant=release&run=first&tab=chats");
+    expect(screen.queryByRole("button", { name: "Chat options for Second release" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Chat options for First release" }));
+    expect(screen.getByRole<HTMLButtonElement>("menuitem", { name: "Archive" }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("menuitem", { name: "Delete" }).disabled).toBe(true);
+  });
+
+  it("opens native actions in Mate details and confirms deletion of the targeted chat", async () => {
+    const showDropdown = nativeMenus(2);
+    setup("/assistants?assistant=release&run=first&tab=chats");
+    fireEvent.click(await screen.findByRole("button", { name: "Chat options for Second release" }));
+    await screen.findByRole("alertdialog", { name: "Delete Second release?" });
+    expect(showDropdown.mock.calls[0][0].items).toMatchObject([
+      { label: "Rename", symbol: "pencil" },
+      { label: "Archive", symbol: "archivebox", disabled: false },
+      { label: "Delete", symbol: "trash", disabled: false },
+    ]);
+    expect(screen.queryByRole("menu", { name: "Chat actions" })).toBeNull();
+    expect(deleteChat).not.toHaveBeenCalled();
+    expect(screen.getByTestId("conversation").textContent).toBe("first");
+  });
+
+  it("disables native Archive and Delete while the Mate is responding", async () => {
+    const showDropdown = nativeMenus(1);
+    mocks.chats[0].status = "running";
+    setup("/assistants?assistant=release&run=first&tab=chats");
+    fireEvent.click(await screen.findByRole("button", { name: "Chat options for First release" }));
+    await waitFor(() => expect(showDropdown).toHaveBeenCalledOnce());
+    expect(showDropdown.mock.calls[0][0].items).toMatchObject([
+      { label: "Rename" }, { label: "Archive", disabled: true }, { label: "Delete", disabled: true },
+      { label: "Stop the active response first.", disabled: true },
+    ]);
+    expect(archiveChat).not.toHaveBeenCalled();
+  });
+
+  it("aligns the native check and plus and puts the pinned Mate controls in opposite corners", async () => {
+    const showDropdown = nativeMenus(2);
+    mocks.assistants[0].pinnedAt = new Date();
+    setup();
+    const pinned = within(screen.getByRole("region", { name: "Pinned" }));
+    const pin = pinned.getByRole("button", { name: "Unpin mate Release" });
+    const trigger = pinned.getByRole("button", { name: "Chats for Release" });
+    expect([...pin.classList]).toEqual(expect.arrayContaining(["absolute", "top-1", "left-1"]));
+    expect([...trigger.classList]).toEqual(expect.arrayContaining(["absolute", "top-1", "right-1"]));
+    await act(async () => { fireEvent.click(trigger); });
+    const { items } = showDropdown.mock.calls[0][0];
+    expect(items).toMatchObject([
+      { label: "New chat", symbol: "plus" }, { separator: true },
+      { label: "First release", symbol: "checkmark" }, { label: "Second release", symbol: "bubble.left" },
+    ]);
+    expect(items[2].selected).toBeUndefined();
+    expect(items[3].selected).toBeUndefined();
+    expect(screen.getByTestId("conversation").textContent).toBe("second");
+  });
+
+  it("opens a native Mate menu on demand and routes to the selected conversation", async () => {
+    const showDropdown = nativeMenus(1);
+    setup();
+    const trigger = screen.getByRole("button", { name: "Chats for Website" });
+    await act(async () => { fireEvent.click(trigger); });
+    await waitFor(() => expect(showDropdown).toHaveBeenCalledOnce());
+    expect(showDropdown.mock.calls[0][0].items).toMatchObject([
+      { label: "New chat" }, { separator: true }, { label: "Website announcement", symbol: "bubble.left" },
+    ]);
+    expect(screen.getByTestId("conversation").textContent).toBe("website-first");
   });
 
   it("previews the hovered Mate's chats without changing focus and keeps the menu open across the gap", () => {
@@ -649,7 +915,7 @@ describe("assistant profile and conversation", () => {
     }
   });
 
-  it("opens the chat menu by keyboard and uses it to switch chats or start a fresh task", async () => {
+  it("opens the chat menu by keyboard and uses it to switch chats or start a new chat", async () => {
     mocks.assistants[0].pinnedAt = new Date();
     setup("/assistants?assistant=release&run=first&tab=chats");
     const sidebar = within(screen.getByRole("navigation", { name: "Mates" }));
@@ -659,9 +925,9 @@ describe("assistant profile and conversation", () => {
     const menu = screen.getByRole("menu", { name: "Chats for Release" });
     expect(trigger.getAttribute("aria-controls")).toBe(menu.id);
     expect(within(menu).getByRole("menuitemradio", { name: /First release/, checked: true })).toBeTruthy();
-    const newTask = within(menu).getByRole("menuitem", { name: "New task" });
-    expect(document.activeElement).toBe(newTask);
-    fireEvent.keyDown(newTask, { key: "Escape" });
+    const newChat = within(menu).getByRole("menuitem", { name: "New chat" });
+    expect(document.activeElement).toBe(newChat);
+    fireEvent.keyDown(newChat, { key: "Escape" });
     expect(screen.queryByRole("menu", { name: "Chats for Release" })).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(trigger));
 
@@ -669,25 +935,28 @@ describe("assistant profile and conversation", () => {
     const reopened = within(screen.getByRole("menu", { name: "Chats for Release" }));
     fireEvent.click(reopened.getByRole("menuitemradio", { name: /Second release/ }));
     expect(screen.getByTestId("conversation").textContent).toBe("second");
-    expect(screen.getByRole("tabpanel", { name: "Chats" })).toBeTruthy();
+    expect(screen.queryByRole("tabpanel")).toBeNull();
+    expect(screen.getByTestId("conversation").closest("[inert]")).toBeNull();
 
     await waitFor(() => expect(document.activeElement).toBe(trigger));
     fireEvent.keyDown(trigger, { key: "ArrowRight" });
-    fireEvent.click(within(screen.getByRole("menu", { name: "Chats for Release" })).getByRole("menuitem", { name: "New task" }));
+    fireEvent.click(within(screen.getByRole("menu", { name: "Chats for Release" })).getByRole("menuitem", { name: "New chat" }));
     expect(screen.getByTestId("conversation").textContent).toBe("draft");
-    expect(within(screen.getByRole("tabpanel", { name: "Chats" })).getByRole("button", { name: /Second release/ })).toBeTruthy();
+    expect(screen.queryByRole("tabpanel")).toBeNull();
+    expect(screen.getByTestId("conversation").closest("[inert]")).toBeNull();
   });
 
-  it("starts a new task from Chats and keeps previous conversations accessible after sending", async () => {
+  it("starts a new chat from Chats and keeps previous conversations accessible after sending", async () => {
     setup("/assistants?assistant=release&run=second&tab=chats");
-    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
     expect(screen.getByTestId("conversation").textContent).toBe("draft");
-    expect(screen.getByRole("tabpanel", { name: "Chats" }).querySelector("[aria-current]")).toBeNull();
+    expect(screen.queryByRole("tabpanel")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Send draft" }));
     await waitFor(() => expect(screen.getByTestId("conversation").textContent).toBe("third"));
+    fireEvent.click(screen.getByRole("button", { name: "Release profile" }));
     const panel = screen.getByRole("tabpanel", { name: "Chats" });
-    expect(within(panel).getByRole("button", { name: /Third release/ }).getAttribute("aria-current")).toBe("page");
-    fireEvent.click(within(panel).getByRole("button", { name: /Second release/ }));
+    expect(within(panel).getByRole("button", { name: /^Third release/ }).getAttribute("aria-current")).toBe("page");
+    fireEvent.click(within(panel).getByRole("button", { name: /^Second release/ }));
     expect(screen.getByTestId("conversation").textContent).toBe("second");
   });
 
@@ -727,8 +996,8 @@ describe("assistant profile and conversation", () => {
     empty.unmount();
 
     setup("/assistants?assistant=website&run=website-first&tab=chats");
-    expect(screen.getByRole("button", { name: /Website announcement/ })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /First release/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /^Website announcement/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^First release/ })).toBeNull();
   });
   it("shows the saved team as text and applies a different team only on Save", async () => {
     setup();
@@ -766,7 +1035,7 @@ describe("assistant profile and conversation", () => {
     expect(wizard.getByRole("button", { name: "Continue" })).toBeTruthy();
   });
 
-  it.runIf(SHOW_MATE_PACKAGE_ACTIONS)("exports the saved Mate profile from Details as a portable package", async () => {
+  it.runIf(SHOW_MATE_PACKAGE_ACTIONS)("exports the saved Mate profile from Overview as a portable package", async () => {
     setup("/assistants?assistant=release&run=first&tab=profile");
     const panel = await screen.findByRole("complementary", { name: "About Release" });
     fireEvent.click(within(panel).getByRole("button", { name: "Export package" }));
@@ -781,17 +1050,36 @@ describe("assistant profile and conversation", () => {
     });
   });
 
-  it("edits the name, avatar, description and instructions from the Details action row", async () => {
+  it("edits the Mate profile from the Overview actions", async () => {
     mocks.models = [];
+    mocks.assistants[0].spaceSnapshot = { ...mocks.assistants[0].spaceSnapshot, name: "Release space" };
     setup("/assistants?assistant=release&run=first&tab=profile");
     const panel = await screen.findByRole("complementary", { name: "About Release" });
-    const edit = within(panel).getByRole("button", { name: "Edit" });
-    const archive = within(panel).getByRole("button", { name: "Archive mate" });
-    expect(edit.compareDocumentPosition(archive) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const header = within(within(panel).getByRole("heading", { name: "Mate details" }).parentElement!);
+    expect(header.getByRole("button", { name: "Close mate panel" })).toBeTruthy();
+    const overview = within(within(panel).getByRole("tabpanel", { name: "Overview" }));
+    const name = overview.getByRole("heading", { name: "Release" });
+    expect(name.previousElementSibling?.querySelector("[data-avatar-shape]")?.getAttribute("data-avatar-shape")).toBe("sphere");
+    expect(name.nextElementSibling?.textContent).toBe("Own releases");
+    const member = overview.getByRole("heading", { name: "Member" });
+    expect(member.nextElementSibling?.contains(overview.getByText("Team", { exact: true }))).toBe(true);
+    const runtime = overview.getByRole("heading", { name: "Runtime" });
+    const provider = overview.getByText("Provider");
+    expect(runtime.nextElementSibling?.contains(provider)).toBe(true);
+    expect(provider.nextElementSibling?.textContent).toBe("Codex");
+    const instructions = overview.getByRole("heading", { name: "Instructions" });
+    expect(instructions.nextElementSibling?.textContent).toContain("Verify the release before distribution.");
+    const permissions = overview.getByRole("heading", { name: "Permissions" });
+    expect(permissions.nextElementSibling?.textContent).toContain("Sandbox or profile");
+    const edit = overview.getByRole("button", { name: "Edit" });
+    const archive = overview.getByRole("button", { name: "Archive mate" });
+    expect(archive.parentElement?.firstElementChild).toBe(archive);
+    expect(archive.nextElementSibling?.contains(edit)).toBe(true);
     expect(edit.getAttribute("type")).toBe("button");
     fireEvent.click(edit);
     const form = within(panel).getByRole("form", { name: "Edit mate profile" });
     const save = within(form).getByRole("button", { name: "Save" });
+    expect(save.nextElementSibling).toBe(within(form).getByRole("button", { name: "Cancel" }));
     expect(save).not.toBe(edit);
     expect(updateProfile).not.toHaveBeenCalled();
     expect(within(form).getByRole<HTMLButtonElement>("button", { name: "Model" }).disabled).toBe(true);
@@ -813,7 +1101,7 @@ describe("assistant profile and conversation", () => {
     expect(screen.getByTestId("conversation").textContent).toBe("first");
   });
 
-  it("shows Claude model versions in Details and saves the selected id and compatible effort", async () => {
+  it("shows Claude model versions in Overview and saves the selected id and compatible effort", async () => {
     const assistant = mocks.assistants[0];
     assistant.providerId = "claude_code";
     assistant.model = "opus";
@@ -853,7 +1141,7 @@ describe("assistant profile and conversation", () => {
     expect(screen.getByTestId("conversation").textContent).toBe("first");
   });
 
-  it("saves permissions from Details and library skill assignments from Tools", async () => {
+  it("saves permissions from Overview and library skill assignments from Tools", async () => {
     setup("/assistants?assistant=release&run=first&tab=profile");
     const panel = await screen.findByRole("complementary", { name: "About Release" });
     expect(within(panel).queryByRole("region", { name: "Skills" })).toBeNull();
@@ -876,7 +1164,7 @@ describe("assistant profile and conversation", () => {
     const tools = within(await within(panel).findByRole("tabpanel", { name: "Tools" }));
     expect(tools.getAllByRole("region").map(section => section.getAttribute("aria-label"))).toEqual(["Skills", "Plugins", "MCP servers"]);
     expect(tools.getByRole("heading", { name: "Skills" }).nextElementSibling).toBe(tools.getByRole("region", { name: "Skills" }));
-    fireEvent.click(tools.getByRole("button", { name: "Expand Skills" }));
+    fireEvent.click(tools.getByRole("button", { name: "Setup skills" }));
     const skills = within(await screen.findByRole("dialog", { name: "Skills" }));
     fireEvent.click(skills.getByRole("button", { name: "Add skills" }));
     const travelSkill = await screen.findByRole("option", { name: /Travel research/ });
@@ -905,7 +1193,8 @@ describe("assistant profile and conversation", () => {
     const panel = await screen.findByRole("complementary", { name: "About Release" });
     const summary = within(panel).getByRole("region", { name: "Skills" });
     expect(within(summary).getByText("No skills assigned")).toBeTruthy();
-    fireEvent.click(within(summary).getByRole("button", { name: "Expand Skills" }));
+    expect(summary.classList.contains("glass-card")).toBe(false);
+    fireEvent.click(within(summary).getByRole("button", { name: "Setup skills" }));
     const skills = within(await screen.findByRole("dialog", { name: "Skills" }));
     expect(skills.getByRole("heading", { name: "Release Skills" })).toBeTruthy();
     expect(skills.getByText("No skills assigned")).toBeTruthy();
@@ -933,7 +1222,7 @@ describe("assistant profile and conversation", () => {
     try {
       setup("/assistants?assistant=release&run=first&tab=tools");
       const summary = await screen.findByRole("region", { name: "Skills" });
-      const expand = within(summary).getByRole("button", { name: "Expand Skills" });
+      const expand = within(summary).getByRole("button", { name: "Setup skills" });
       expect(summary.style.viewTransitionName).toBe("mate-skills");
       fireEvent.click(expand);
       const dialog = await screen.findByRole("dialog", { name: "Skills" });
@@ -955,6 +1244,7 @@ describe("assistant profile and conversation", () => {
   });
 
   it("moves focus into and out of Skills without opening button tooltips", async () => {
+    mocks.assistants[0].skills = [catalogSkills[0]];
     setup("/assistants?assistant=release&run=first&tab=tools");
     const expand = await screen.findByRole("button", { name: "Expand Skills" });
     vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
@@ -1039,14 +1329,15 @@ describe("assistant profile and conversation", () => {
       scrollHeight: { get: () => list.childElementCount * 56 + (list.childElementCount - 1) * 6 },
     });
     fireEvent.scroll(list);
-    expect(list.className).toContain("mask-image");
+    const bottomFade = "mask-[linear-gradient(to_bottom,";
+    expect(list.className).toContain(bottomFade);
     expect(list.getAttribute("tabindex")).toBe("0");
     list.scrollTop = 62;
     fireEvent.scroll(list);
-    expect(list.className).not.toContain("mask-image");
+    expect(list.className).not.toContain(bottomFade);
 
     fireEvent.click(within(list).getByRole("button", { name: "Remove Write summary" }));
-    expect(list.className).not.toContain("mask-image");
+    expect(list.className).not.toContain(bottomFade);
     expect(list.getAttribute("tabindex")).toBeNull();
   });
 
@@ -1118,92 +1409,78 @@ describe("assistant profile and conversation", () => {
     expect(within(panel).getByText("Releases", { exact: true })).toBeTruthy();
   });
 
-  it("resizes the information panel live and saves its width on release", async () => {
-    const { store } = setup();
-    fireEvent.click(screen.getByRole("button", { name: "Release profile" }));
-    const panel = await screen.findByRole("complementary", { name: "About Release" });
-    const handle = within(panel).getByRole("separator", { name: "Resize mate panel" });
-    const frame = panel.closest<HTMLElement>("[data-assistant-info-panel]")!;
-    const keyboardWidth = ASSISTANT_INFO_PANEL_WIDTH_DEFAULT + 16;
-    expect(handle.getAttribute("aria-valuenow")).toBe(String(ASSISTANT_INFO_PANEL_WIDTH_DEFAULT));
-    expect(within(panel).getAllByRole("tab").map(tab => tab.textContent)).toEqual([
-      "Details", "Tools", "Chats", "Memory", "Assignments", "Routines",
-    ]);
-    fireEvent.keyDown(handle, { key: "ArrowLeft" });
-    expect(store.getState().appSettings.assistantInfoPanelWidth).toBe(keyboardWidth);
-    expect(frame.style.getPropertyValue("--assistant-info-preferred-width")).toBe(`${keyboardWidth}px`);
-
-    vi.spyOn(frame, "getBoundingClientRect").mockReturnValue(new DOMRect(1000 - keyboardWidth, 0, keyboardWidth, 700));
-    Object.assign(handle, { setPointerCapture: vi.fn(), hasPointerCapture: () => true, releasePointerCapture: vi.fn() });
-    fireEvent.pointerDown(handle, { pointerId: 1 });
-    fireEvent(handle, new MouseEvent("pointermove", { bubbles: true, clientX: 450 }));
-    expect(frame.style.getPropertyValue("--assistant-info-preferred-width")).toBe("550px");
-    expect(store.getState().appSettings.assistantInfoPanelWidth).toBe(keyboardWidth);
-    fireEvent.pointerUp(handle, { pointerId: 1 });
-    expect(store.getState().appSettings.assistantInfoPanelWidth).toBe(550);
-    expect(document.body.hasAttribute("data-resizing")).toBe(false);
-
-    fireEvent.click(within(panel).getByRole("button", { name: "Close mate panel" }));
-    fireEvent.click(screen.getByRole("button", { name: "Release profile" }));
-    const reopened = await screen.findByRole("complementary", { name: "About Release" });
-    const restoredHandle = within(reopened).getByRole("separator", { name: "Resize mate panel" });
-    expect(restoredHandle.getAttribute("aria-valuenow")).toBe("550");
-    fireEvent.doubleClick(restoredHandle);
-    expect(store.getState().appSettings.assistantInfoPanelWidth).toBe(ASSISTANT_INFO_PANEL_WIDTH_DEFAULT);
+  it("shows the Mate identity in details and returns it to the standalone header on close", () => {
+    setup();
+    const profile = screen.getByRole("button", { name: "Release profile" });
+    expect(screen.queryByRole("button", { name: "Close Release" })).toBeNull();
+    fireEvent.click(within(profile).getByText("Release"));
+    const details = screen.getByRole("complementary", { name: "About Release" });
+    expect(screen.queryByRole("button", { name: "Release profile" })).toBeNull();
+    expect(within(details).getByRole("heading", { name: "Release" })).toBeTruthy();
+    fireEvent.click(within(details).getByRole("button", { name: "Close mate panel" }));
+    expect(screen.queryByRole("complementary", { name: "About Release" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Release profile" })).toBe(profile);
+    expect(screen.getByTestId("conversation")).toBeTruthy();
   });
 
-  it("centers the profile tab over the rendered chat column throughout panel changes", async () => {
-    let syncChatWidth: (() => void) | undefined;
-    vi.stubGlobal("ResizeObserver", class {
-      constructor(private readonly onResize: () => void) {}
-      observe(target: Element) {
-        if (target.hasAttribute("data-assistant-chat-column")) syncChatWidth = this.onResize;
-      }
-      unobserve() {}
-      disconnect() {}
-    });
-    const { container } = setup();
-    const chat = container.querySelector<HTMLElement>("[data-assistant-chat-column]")!;
-    const profile = screen.getByRole("button", { name: "Release profile" });
-    const track = profile.closest<HTMLElement>("[data-assistant-header-track]")!;
-    const bounds = vi.spyOn(chat, "getBoundingClientRect");
-    const resizeChat = (width: number) => {
-      bounds.mockReturnValue(new DOMRect(0, 0, width, 700));
-      syncChatWidth?.();
-      expect(track.style.width).toBe(`${width}px`);
-    };
+  it("opens a neighbouring Mate's details and chats without navigating the primary conversation", () => {
+    const store = configureStore({ reducer: { backends: () => ({ activeBackendId: "local" }), workspace: workspaceReducer, appSettings: appSettingsReducer } });
+    const toolbar = document.createElement("div");
+    const select = vi.fn();
+    render(<Provider store={store}><MemoryRouter initialEntries={["/assistants?assistant=website&run=first"]}>
+      <EditorToolbarHost.Provider value={toolbar}>
+        <AssistantCompanion accountId="account" assistantId="release" runId={null} ownerKey="split"
+          onTitle={vi.fn()} onSelectRun={select} onClose={vi.fn()} />
+      </EditorToolbarHost.Provider>
+      <Location />
+    </MemoryRouter></Provider>);
+    const trigger = within(toolbar).getByRole("button", { name: "Release profile" });
+    const draft = screen.getByTestId("conversation");
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute("aria-controls")).toBe(screen.getByRole("complementary").id);
+    expect(draft.closest("[inert]")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Chats" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Second release/ }));
+    expect(select).toHaveBeenCalledWith("second");
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(draft.closest("[inert]")).toBeNull();
+    expect(screen.getByTestId("location").textContent).toBe("?assistant=website&run=first");
+  });
 
-    resizeChat(1000);
-    fireEvent.click(profile);
-    const panel = await screen.findByRole("complementary", { name: "About Release" });
-    resizeChat(579);
-    resizeChat(445);
-    fireEvent.click(within(panel).getByRole("button", { name: "Close mate panel" }));
-    resizeChat(1000);
-    fireEvent.click(screen.getByRole("button", { name: "New mate" }));
-    const modal = screen.getByRole("dialog", { name: "New mate" });
-    expect(modal.closest("[data-assistant-header-track]")).toBeNull();
-    expect(profile.closest("[data-assistant-header-track]")).toBe(track);
-    expect(track.style.width).toBe("1000px");
+  it("uses the chat column for details without resizing or unmounting the draft", async () => {
+    const { container } = setup("/assistants?assistant=release&run=new");
+    const column = container.querySelector("[data-assistant-chat-column]")!;
+    const draft = screen.getByTestId("conversation");
+    fireEvent.click(screen.getByRole("button", { name: "Release profile" }));
+    const details = await screen.findByRole("complementary", { name: "About Release" });
+    expect(column.contains(details)).toBe(true);
+    expect(draft.closest("[inert]")).toBeTruthy();
+    expect(within(details).queryByRole("separator")).toBeNull();
+    expect(within(details).getAllByRole("tab").map(tab => tab.textContent)).toEqual([
+      "Overview", "Tools", "Chats", "Memory", "Assignments", "Routines",
+    ]);
+    fireEvent.click(within(details).getByRole("button", { name: "Close mate panel" }));
+    expect(screen.getByTestId("conversation")).toBe(draft);
+    expect(draft.closest("[inert]")).toBeNull();
   });
 
   it("opens assistant information from the header profile and keeps the selected chat", async () => {
     setup();
     const header = within(screen.getByRole("banner", { name: "Assistant header" }));
-    expect(header.getByRole("button", { name: "Release profile" })).toBeTruthy();
+    const trigger = header.getByRole("button", { name: "Release profile" });
     expect(header.getByText("Release")).toBeTruthy();
     expect(screen.queryByRole("tablist", { name: "Assistant conversations" })).toBeNull();
     expect(screen.queryByRole("button", { name: "New mate chat tab" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Closed chats" })).toBeNull();
-    fireEvent.click(header.getByRole("button", { name: "Release profile" }));
+    fireEvent.click(trigger);
     const panel = await screen.findByRole("complementary", { name: "About Release" });
-    const trigger = header.getByRole("button", { name: "Release profile" });
+    expect(header.queryByRole("button", { name: "Release profile" })).toBeNull();
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    expect(panel.classList.contains("rounded-2xl")).toBe(true);
+    expect(trigger.getAttribute("aria-controls")).toBe(panel.id);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(within(panel).getByText("Verify the release before distribution.")).toBeTruthy();
     expect(within(panel).getByText("Test model", { exact: true })).toBeTruthy();
-    expect(screen.getByTestId("conversation").closest("[inert]")).toBeNull();
+    expect(screen.getByTestId("conversation").closest("[inert]")).toBeTruthy();
     expect(document.activeElement).toBe(within(panel).getByRole("button", { name: "Close mate panel" }));
     fireEvent.click(within(panel).getByRole("tab", { name: "Memory" }));
     expect(screen.getByRole("tabpanel", { name: "Memory" })).toBeTruthy();
@@ -1214,9 +1491,53 @@ describe("assistant profile and conversation", () => {
     expect(document.activeElement).toBe(trigger);
     expect(screen.getByTestId("conversation").textContent).toBe("first");
     fireEvent.click(screen.getByRole("button", { name: "About Release" }));
-    await screen.findByRole("complementary", { name: "About Release" });
-    fireEvent.click(trigger);
+    await screen.findByRole("tabpanel", { name: "Memory" });
+    fireEvent.click(screen.getByRole("button", { name: "Close mate panel" }));
     expect(screen.queryByRole("complementary", { name: "About Release" })).toBeNull();
+  });
+
+  it("returns from Manage plugins to the last Mate, chat and Tools tab", async () => {
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: /^Website\s*Own the website$/ }));
+    await waitFor(() => expect(screen.getByTestId("conversation").textContent).toBe("website-first"));
+    fireEvent.click(screen.getByRole("button", { name: "Website profile" }));
+    const panel = within(await screen.findByRole("complementary", { name: "About Website" }));
+    fireEvent.click(panel.getByRole("tab", { name: "Chats" }));
+    fireEvent.click(panel.getByRole("button", { name: "New chat" }));
+    expect(screen.getByTestId("conversation").textContent).toBe("draft");
+    fireEvent.click(screen.getByRole("button", { name: "Website profile" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Tools" }));
+    fireEvent.click(screen.getByRole("button", { name: "Manage plugins" }));
+    const back = await screen.findByRole("link", { name: "Return to Mates" });
+    expect(screen.queryByTestId("conversation")).toBeNull();
+
+    fireEvent.click(back);
+    const restoredPanel = within(await screen.findByRole("complementary", { name: "About Website" }));
+    expect(restoredPanel.getByRole("tabpanel", { name: "Tools" })).toBeTruthy();
+    expect(screen.getByTestId("conversation").textContent).toBe("draft");
+  });
+
+  it("keeps the panel open state and last tab separate for each Mate", async () => {
+    setup("/assistants?assistant=release&run=first&tab=tools");
+    await screen.findByRole("tabpanel", { name: "Tools" });
+    const sidebar = within(screen.getByRole("navigation", { name: "Mates" }));
+    const website = sidebar.getByRole("button", { name: /^Website\s*Own the website$/ });
+    const release = sidebar.getByRole("button", { name: /^Release\s*Own releases$/ });
+    fireEvent.click(website);
+    const trigger = await screen.findByRole("button", { name: "Website profile" });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(trigger);
+    const panel = within(await screen.findByRole("complementary", { name: "About Website" }));
+    fireEvent.click(panel.getByRole("tab", { name: "Memory" }));
+    fireEvent.click(panel.getByRole("button", { name: "Close mate panel" }));
+
+    fireEvent.click(release);
+    await screen.findByRole("tabpanel", { name: "Tools" });
+    fireEvent.click(website);
+    const restoredTrigger = await screen.findByRole("button", { name: "Website profile" });
+    expect(restoredTrigger.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(restoredTrigger);
+    await screen.findByRole("tabpanel", { name: "Memory" });
   });
 
   it("lists assignments addressed to the selected Mate under an unnumbered tab", async () => {
@@ -1240,32 +1561,57 @@ describe("assistant profile and conversation", () => {
     expect(list.queryByRole("article", { name: "Update the website" })).toBeNull();
   });
 
-  it.each([
-    browserPreview,
-    { kind: "document", id: "report", doc: { path: "/tmp/report.pdf", fileName: "Report.pdf", docType: "pdf" } },
-    { kind: "app", id: "app", title: "Canvas" },
-    { kind: "pull-request", id: "pr", title: "PR #1", prRef: { provider: "github", owner: "acme", repo: "app", number: 1 }, url: "https://github.com/acme/app/pull/1" },
-  ] satisfies PreviewTab[])("gives the right lane to a $kind preview and keeps Details closed after hiding it", async tab => {
-    const { store, container } = setup("/assistants?assistant=release&run=first&tab=profile");
-    await screen.findByRole("complementary", { name: "About Release" });
-    act(() => store.dispatch(openPreviewTab({ ownerKey: releaseChatOwner, tab })));
-    expect(container.querySelector("[data-assistant-info-panel]")).toBeNull();
-    expect(new URLSearchParams(screen.getByTestId("location").textContent ?? "").has("tab")).toBe(false);
-    act(() => store.dispatch(setPreviewOpen({ ownerKey: releaseChatOwner, open: false })));
+  it.each([false, true])("returns to the assignment chat with its own preview (saved preview: %s)", async withPreview => {
+    assignments.push({
+      id: "release-review", accountId: "account", teamId: "team", toAssistantId: "release",
+      fromAssistantId: null, fromRunId: null, parentId: null, taskKey: "review", title: "Review the release",
+      prompt: "Check the changelog.", status: "completed", execution: { mode: "work" }, workerRunId: "second",
+      result: "Changelog reviewed.", evidence: [], error: null, createdAt: new Date(0), updatedAt: new Date(0),
+    });
+    const { store } = setup("/assistants?assistant=release&run=first&tab=tasks");
+    const targetOwner = runOwnerKey("local", "second");
+    if (withPreview) act(() => store.dispatch(openPreviewTab({ ownerKey: targetOwner, tab: browserPreview })));
+
+    const panel = await screen.findByRole("complementary", { name: "About Release" });
+    const task = within(panel).getByRole("article", { name: "Review the release" });
+    fireEvent.click(within(task).getByRole("button", { name: /Review the release/ }));
+    const openChat = within(task).getByRole("button", { name: "Open chat" });
+    fireEvent.click(openChat);
+    expect(screen.getByTestId("conversation").textContent).toBe("second");
+    expect(screen.getByTestId("conversation").closest("[inert]")).toBeNull();
     expect(screen.queryByRole("complementary", { name: "About Release" })).toBeNull();
+    if (withPreview) expect(store.getState().preview.byOwner[targetOwner]).toMatchObject({ open: true, tabs: [browserPreview] });
   });
 
-  it("replaces an open preview with Details and keeps the preview tab available", async () => {
+  it.each([
+    browserPreview,
+    { kind: "document", id: "report", doc: { path: "/tmp/report.md", fileName: "Report.md", docType: "md" } },
+    { kind: "app", id: "app", title: "Canvas" },
+    { kind: "pull-request", id: "pr", title: "PR #1", prRef: { provider: "github", owner: "acme", repo: "app", number: 1 }, url: "https://github.com/acme/app/pull/1" },
+  ] satisfies PreviewTab[])("keeps details in the chat pane alongside a $kind preview", tab => {
+    const { store } = setup("/assistants?assistant=release&run=first&tab=tasks");
+    const panel = screen.getByRole("complementary", { name: "About Release" });
+    const conversation = screen.getByTestId("conversation");
+    act(() => store.dispatch(openPreviewTab({ ownerKey: releaseChatOwner, tab })));
+    expect(screen.getByRole("complementary", { name: "About Release" })).toBe(panel);
+    expect(screen.getByRole("tabpanel", { name: "Assignments" })).toBeTruthy();
+    expect(store.getState().preview.byOwner[releaseChatOwner].open).toBe(true);
+    act(() => store.dispatch(setPreviewOpen({ ownerKey: releaseChatOwner, open: false })));
+    expect(screen.getByRole("complementary", { name: "About Release" })).toBe(panel);
+    expect(screen.getByTestId("conversation")).toBe(conversation);
+  });
+
+  it("keeps an open preview visible when opening Details", async () => {
     const { store } = setup(undefined, browserPreview);
     fireEvent.click(screen.getByRole("button", { name: "Release profile" }));
     await screen.findByRole("complementary", { name: "About Release" });
-    expect(store.getState().preview.byOwner[releaseChatOwner]).toMatchObject({ open: false, tabs: [browserPreview] });
+    expect(store.getState().preview.byOwner[releaseChatOwner]).toMatchObject({ open: true, tabs: [browserPreview] });
   });
 
   it("honors a Routines link even if that conversation has an open preview", async () => {
     const { store } = setup("/assistants?assistant=release&tab=routines", browserPreview);
     await screen.findByRole("tabpanel", { name: "Routines" });
-    expect(store.getState().preview.byOwner[releaseChatOwner].open).toBe(false);
+    expect(store.getState().preview.byOwner[releaseChatOwner].open).toBe(true);
   });
 
   it("groups active mates by team and keeps the newest mate first", () => {
@@ -1400,7 +1746,7 @@ describe("assistant profile and conversation", () => {
     expect(screen.getByTestId("conversation")).toBe(conversation);
     expect(screen.getByRole("complementary", { name: "About Release" })).toBe(details);
     const header = screen.getByRole("banner", { name: "Assistant header" });
-    expect(within(header).getByRole("button", { name: "Release profile" })).toBeTruthy();
+    expect(within(header).queryByRole("button", { name: "Release profile" })).toBeNull();
 
     const name = within(form).getByLabelText("Name");
     expect(document.activeElement).toBe(name);
@@ -1422,14 +1768,15 @@ describe("assistant profile and conversation", () => {
     expect(document.activeElement).toBe(trigger);
     expect(screen.getByTestId("conversation")).toBe(conversation);
     expect(screen.getByRole("complementary", { name: "About Release" })).toBe(details);
-    expect(within(header).getByRole("button", { name: "Release profile" })).toBeTruthy();
+    expect(within(header).queryByRole("button", { name: "Release profile" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Website/ }));
     await waitFor(() => expect(screen.getByTestId("conversation").textContent).toBe("website-first"));
     expect(screen.getByRole("button", { name: "Website profile" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^Release/ }));
     await waitFor(() => expect(screen.getByTestId("conversation").textContent).toBe("second"));
-    expect(screen.getByRole("button", { name: "Release profile" })).toBeTruthy();
-    expect(screen.queryByRole("tablist")).toBeNull();
+    const overview = await screen.findByRole("tabpanel", { name: "Overview" });
+    expect(within(overview).getByRole("heading", { name: "Release" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Release profile" })).toBeNull();
   });
 
   it("keeps existing chats when a draft becomes a real conversation", async () => {

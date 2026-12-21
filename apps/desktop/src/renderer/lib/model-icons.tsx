@@ -1,10 +1,10 @@
 import type { ComponentType, SVGProps } from "react";
 import {
+  AntigravityColor,
   Bot,
   CopilotStatic,
   Cursor,
   DeepSeek,
-  GeminiColor,
   Gpt,
   Grok,
   Kimi,
@@ -51,16 +51,16 @@ export function getModelIcon(modelName: string, variant?: ProviderVariant) {
     return modelIcon(Claude, "text-claude");
   }
   if (name.includes("gemini")) {
-    return modelIcon(GeminiColor);
+    return modelIcon(AntigravityColor);
   }
   if (name.includes("composer")) {
-    return modelIcon(Cursor, "size-3.25 dark:text-primary text-primary-950");
+    return modelIcon(Cursor, "dark:text-primary text-primary-950");
   }
   if (name.includes("auto")) {
-    if (variant === "copilot") {
+    if (variant === "history") {
       return modelIcon(CopilotStatic, "size-3.25 dark:text-primary text-primary-950");
     }
-    return modelIcon(Cursor, "size-3.25 dark:text-primary text-primary-950");
+    return modelIcon(Cursor, "dark:text-primary text-primary-950");
   }
   if (name.includes("codex")) {
     return modelIcon(Gpt, "size-3.25 text-primary-950 dark:text-primary");

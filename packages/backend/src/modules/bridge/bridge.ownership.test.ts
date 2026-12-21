@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb } from "../../../test/setup-db";
-import { createAppSettings, createProject, createWorkspace, createRun, createProvider, createRunContext, createRunArtifact, createReview, createReviewFinding } from "../../../test/factories";
+import { createAppSettings, createProject, createWorkspace, createRun, createProvider, createRunContext, createRunArtifact } from "../../../test/factories";
 import type { DatabaseInstance } from "../../db/types";
 import { automations, pulses } from "../../db/schema";
 import { assertOwnedRecord } from "./bridge.ownership";
@@ -72,9 +72,6 @@ describe("Bridge ownership boundary", () => {
   it("inherits ownership for child mutations and creation targets", async () => {
     const context = createRunContext(db, { runId: "run-b" });
     await expect(runsService.removeContext(context.id)).rejects.toThrow(/read-only/);
-    createReview(db, { id: "remote-review", workspaceId: "workspace-b", runId: "run-b" });
-    createReviewFinding(db, { id: "remote-finding", reviewId: "remote-review" });
-    await expect(workspaceService.updateFinding("remote-finding", { validated: true })).rejects.toThrow(/read-only/);
     await expect(workspaceService.create({ accountId: "default", name: "No", projectId: "project-b", rootPath: "/tmp/no" })).rejects.toThrow(/read-only/);
     await expect(runsService.createRun({ id: "no", accountId: "default", workspaceId: "workspace-b", providerId: "codex" })).rejects.toThrow(/read-only/);
     expect(() => assertOwnedRecord("runs", "run-a")).not.toThrow();

@@ -2,11 +2,11 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { HtmlAppEditorId } from "@mains/contracts/html-apps";
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import type { InstalledHtmlApp } from "../../../../shared/html-apps";
-import { Alert, Button, DropdownMenu, DropdownMenuItem, DropdownMenuSub, Tooltip, toast } from "@/components/ui";
+import { ActionDropdown, Alert, Button, DropdownMenuItem, DropdownMenuSub, Tooltip, toast } from "@/components/ui";
 import { AppWindow, Codex, Option, Settings, Trash } from "@/components/ui/icons";
 import { Claude } from "@/components/ui/icons/space";
-import { useSuppressBrowserView } from "@/hooks/use-suppress-browser-view";
 import { cn } from "@/lib/cn";
+import { nativeAppIconPng } from "@/lib/native-control-image";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { setInstalledAppsHintSeen } from "@/lib/redux/slices/appSettingsSlice";
 import { InstalledAppAppearance } from "./installed-app-appearance";
@@ -26,7 +26,6 @@ export function InstalledAppsMenu({ buttonClass }: { buttonClass: (active: boole
   const [isUninstalling, setIsUninstalling] = useState(false);
   const isOpen = position !== null && apps.length > 0;
   const highlight = apps.length > 0 && !highlightSeen;
-  useSuppressBrowserView(isOpen);
 
   useEffect(() => {
     if (!api) return;
@@ -113,6 +112,16 @@ export function InstalledAppsMenu({ buttonClass }: { buttonClass: (active: boole
     }
   }
 
+  const rows = isOpen ? apps.map(app => ({
+    app, open: () => void openApp(app.id),
+    options: [
+      { label: "Edit in Codex", symbol: "pencil", Icon: Codex, onSelect: () => void editApp(app.id, PROVIDER_IDS.codex) },
+      { label: "Edit in Claude", symbol: "pencil", Icon: Claude, onSelect: () => void editApp(app.id, PROVIDER_IDS.claude) },
+      { label: "App settings", symbol: "gearshape", Icon: Settings, onSelect: () => setCustomizing(app) },
+      { label: "Uninstall app", symbol: "trash", Icon: Trash, danger: true, onSelect: () => setUninstallTarget(app) },
+    ],
+  })) : [];
+
   return (
     <>
       <Tooltip position="right" content="Installed apps" hideOnClick className="motion-reduce:transition-none">
@@ -129,21 +138,41 @@ export function InstalledAppsMenu({ buttonClass }: { buttonClass: (active: boole
             if (highlight) dispatch(setInstalledAppsHintSeen(true));
             setPosition({ x: rect.right + 8, y: rect.top, anchorTop: rect.top });
           }}>
-          <AppWindow className="size-5" aria-hidden />
+          <AppWindow className="size-5.25" aria-hidden />
         </Button>
       </Tooltip>
-      <DropdownMenu isOpen={isOpen} aria-labelledby={triggerId} surface="solid"
-        position={position ?? { x: 0, y: 0 }} onClose={() => setPosition(null)} minWidth={255}>
+      {isOpen && <ActionDropdown label="Installed apps" surface="solid" aboveBrowser triggerRef={triggerRef}
+        position={position} onClose={() => setPosition(null)} minWidth={255}
+        items={rows.map(({ app, open, options }) => ({
+          label: app.name, symbol: "app", nativeIcon: () => nativeAppIconPng(app.icon ?? app.defaultIcon),
+          submenu: [
+            { label: "Open", symbol: "arrow.up.right.square", onSelect: open },
+            { separator: true },
+            ...options,
+          ],
+        }))}
+        className="ring-1 ring-primary-300/50 dark:ring-primary-800">
         <div className="max-h-[min(60vh,24rem)] overflow-y-auto overscroll-contain">
-          {apps.map((installed) => (
-            <InstalledAppRow key={installed.id} app={installed}
-              onOpen={() => void openApp(installed.id)}
-              onEdit={(provider) => void editApp(installed.id, provider)}
-              onCustomize={() => { setPosition(null); setCustomizing(installed); }}
-              onUninstall={() => { setPosition(null); setUninstallTarget(installed); }} />
+          {rows.map(({ app, open, options }) => (
+            <div key={app.id} className="flex items-center gap-1">
+              <DropdownMenuItem className="min-w-0 flex-1" onClick={open}>
+                <img src={app.icon ?? app.defaultIcon} alt="" className="size-5 shrink-0 rounded object-contain" />
+                <span className="min-w-0 flex-1 truncate text-left">{app.name}</span>
+              </DropdownMenuItem>
+              <DropdownMenuSub showChevron={false} className="size-7 shrink-0 justify-center p-0"
+                label={<><Option className="size-4" aria-hidden /><span className="sr-only">Options for {app.name}</span></>}>
+                {options.map(({ label, Icon, danger, onSelect }) => (
+                  <DropdownMenuItem key={label} variant={danger ? "danger" : "default"}
+                    onClick={() => { setPosition(null); onSelect(); }}>
+                    <Icon className="size-3.5" aria-hidden />
+                    <span>{label}</span>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuSub>
+            </div>
           ))}
         </div>
-      </DropdownMenu>
+      </ActionDropdown>}
       {customizing && <InstalledAppAppearance app={customizing} onClose={() => setCustomizing(null)} />}
       {uninstallTarget && <Alert isOpen title={`Uninstall ${uninstallTarget.name}?`}
         description="This uninstalls the app and clears its local data on this device. The installed app files move to the Trash."
@@ -151,44 +180,5 @@ export function InstalledAppsMenu({ buttonClass }: { buttonClass: (active: boole
         isPrimaryLoading={isUninstalling} returnFocusRef={triggerRef}
         onPrimary={() => void uninstallApp()} onSecondary={() => setUninstallTarget(null)} />}
     </>
-  );
-}
-
-function InstalledAppRow({ app: { name, icon, defaultIcon }, onOpen, onEdit, onCustomize, onUninstall }: {
-  app: InstalledHtmlApp;
-  onOpen: () => void;
-  onEdit: (provider: HtmlAppEditorId) => void;
-  onCustomize: () => void;
-  onUninstall: () => void;
-}) {
-  return (
-    <div className="flex items-center gap-1">
-      <DropdownMenuItem className="min-w-0 flex-1" onClick={onOpen}>
-        <img src={icon ?? defaultIcon} alt="" className="size-5 shrink-0 rounded object-contain" />
-        <span className="min-w-0 flex-1 truncate text-left">{name}</span>
-      </DropdownMenuItem>
-      <DropdownMenuSub
-        showChevron={false}
-        className="size-7 shrink-0 justify-center p-0"
-        label={<><Option className="size-4" aria-hidden /><span className="sr-only">Options for {name}</span></>}
-      >
-        <DropdownMenuItem onClick={() => onEdit(PROVIDER_IDS.codex)}>
-          <Codex className="size-3.5" aria-hidden />
-          <span>Edit in Codex</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => onEdit(PROVIDER_IDS.claude)}>
-          <Claude className="size-3.5" aria-hidden />
-          <span>Edit in Claude</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={onCustomize}>
-          <Settings className="size-3.5" aria-hidden />
-          <span>App settings</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={onUninstall} variant="danger">
-          <Trash className="size-3.5" aria-hidden />
-          <span>Uninstall app</span>
-        </DropdownMenuItem>
-      </DropdownMenuSub>
-    </div>
   );
 }

@@ -1,5 +1,6 @@
+import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
 import { useEffect, useState } from "react";
-import { Clock, Close, Edit, Minus, Play, Trash } from "@/components/ui/icons";
+import { Clock, Close, Edit, Minus, Play, Trash, Webhook } from "@/components/ui/icons";
 import {
   useDeletePulseMutation,
   useRunPulseNowMutation,
@@ -182,14 +183,11 @@ function PulseRow({
 }) {
   const [togglePulse, { isLoading: isToggling }] = useTogglePulseMutation();
   const [runPulseNow, { isLoading: isRunning }] = useRunPulseNowMutation();
+  const retired = pulse.providerId === LEGACY_COPILOT_PROVIDER_ID;
   const status = describePulseStatus(pulse, now);
   const statusStyle = PULSE_STATUS[status.state];
-  const schedule = pulse.scheduleEnabled === false ? "Schedule off" : formatSchedule({
-    frequency: pulse.frequency,
-    hour: pulse.hour,
-    minute: pulse.minute,
-    dayOfWeek: pulse.dayOfWeek,
-  });
+  const TriggerIcon = pulse.hasWebhook ? Webhook : Clock;
+  const schedule = pulse.scheduleEnabled === false ? "Schedule off" : formatSchedule(pulse);
 
   const handleToggle = async (isActive: boolean) => {
     try {
@@ -212,8 +210,13 @@ function PulseRow({
     <div className="group flex items-center gap-4 py-3">
       <Button
         onClick={onEdit}
-        className="flex-1 min-w-0 text-left rounded-lg focus-visible:ring-2 focus-visible:ring-accent"
+        className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 rounded-lg text-left focus-visible:ring-2 focus-visible:ring-accent"
       >
+        <TriggerIcon
+          role="img"
+          aria-label={pulse.hasWebhook ? "Webhook" : "Scheduled"}
+          className="row-span-2 size-5 text-primary-500"
+        />
         <Body
           as="div"
           tone={pulse.isActive ? "default" : "subtle"}
@@ -233,9 +236,9 @@ function PulseRow({
               <MetaDot />
             </>
           )}
-          <span className="shrink-0 whitespace-nowrap">{schedule}</span>
+          <span title={schedule} className="min-w-0 truncate">{schedule}</span>
           <StatusBadge tone={statusStyle.tone} icon={statusStyle.icon} title={pulse.lastError ?? undefined}>
-            {status.label ?? "Active"}
+            {retired ? "Choose a new agent" : status.label ?? "Active"}
           </StatusBadge>
         </Caption>
       </Button>
@@ -253,7 +256,7 @@ function PulseRow({
           tooltip="Run now"
           aria-label="Run now"
           onClick={handleRunNow}
-          disabled={isRunning}
+          disabled={isRunning || retired}
           variant="icon"
         >
           {isRunning ? (
@@ -284,7 +287,7 @@ function PulseRow({
         aria-label={pulse.isActive ? "Pause pulse" : "Resume pulse"}
         enabled={pulse.isActive}
         onChange={handleToggle}
-        disabled={isToggling}
+        disabled={isToggling || retired}
         className="shrink-0 py-0"
       />
     </div>

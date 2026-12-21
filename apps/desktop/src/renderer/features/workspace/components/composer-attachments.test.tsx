@@ -13,6 +13,7 @@ vi.mock("@/features/workspace/hooks/use-composer-context", () => ({
 }));
 vi.mock("@/hooks/use-open-link", () => ({ useOpenLink: () => vi.fn() }));
 vi.mock("@/hooks/use-browser-panel", () => ({ useBrowserPanel: () => ({ openHtmlFile: vi.fn() }) }));
+vi.mock("@/hooks/use-mcp-app-panel", () => ({ useMcpAppInstances: () => [] }));
 vi.mock("@/features/workspace/hooks/use-open-file-in-editor", () => ({ useOpenFileInEditor: () => vi.fn() }));
 vi.mock("./review-comments-attachment", () => ({ ComposerReviewComments: () => null }));
 vi.mock("./composer-browser-annotations", () => ({ ComposerBrowserAnnotations: () => null }));
@@ -77,8 +78,8 @@ describe("composer document previews", () => {
 
     const open = screen.getByRole("button", { name: `Open ${file.name}` });
     fireEvent.click(open);
-    expect(await screen.findByText("Özgeçmiş içeriği")).toBeTruthy();
-    const panel = screen.getByRole("toolbar", { name: "Document tools" }).closest("[data-document-viewer-panel]");
+    const content = await screen.findByText("Özgeçmiş içeriği");
+    const panel = content.closest("[data-document-viewer-panel]");
     expect(panel?.hasAttribute("hidden")).toBe(false);
     expect(mocks.readFileText).not.toHaveBeenCalled();
 

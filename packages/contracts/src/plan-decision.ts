@@ -7,7 +7,6 @@ export const PLAN_TOOL_NAMES = ["plan", "exitplanmode", "createplan"];
 export interface PlanExitConfig { key: keyof RunSettingConfig; planValue: string | boolean; nextValue: string | boolean }
 export const PLAN_EXIT_SETTINGS: Record<ProviderId, PlanExitConfig> = {
   [PROVIDER_IDS.claude]: { key: "permissionMode", planValue: "plan", nextValue: "acceptEdits" },
-  [PROVIDER_IDS.copilot]: { key: "permissionMode", planValue: "plan", nextValue: "acceptEdits" },
   [PROVIDER_IDS.codex]: { key: "planMode", planValue: true, nextValue: false },
   [PROVIDER_IDS.cursor]: { key: "mode", planValue: "plan", nextValue: "agent" },
   [PROVIDER_IDS.antigravity]: { key: "mode", planValue: "plan", nextValue: "default" },

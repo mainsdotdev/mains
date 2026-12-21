@@ -9,6 +9,29 @@ function deferred<T>() {
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
 afterEach(() => vi.useRealTimers());
 
+it("shares only active reads and never evicts a replacement when an invalidated read settles", async () => {
+  const old = deferred<number>(), current = deferred<number>();
+  const load = vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise)
+    .mockRejectedValueOnce(new Error("offline")).mockResolvedValue(3);
+  const cache = createAsyncResourceLifecycle<number>({ inFlightOnly: true, load });
+  const first = cache.read("key").catch((error: Error) => error.name);
+  await flush();
+  cache.invalidate();
+  expect(await first).toBe("AbortError");
+  const replacement = cache.read("key");
+  old.resolve(1);
+  await flush();
+  expect(cache.isReading("key")).toBe(true);
+  const joined = cache.read("key");
+  current.resolve(2);
+  expect(await joined).toBe(await replacement);
+  expect(cache.isReading("key")).toBe(false);
+  expect(cache.peek("key")).toBeUndefined();
+  await expect(cache.read("key")).rejects.toThrow("offline");
+  expect((await cache.read("key")).value).toBe(3);
+  expect(load).toHaveBeenCalledTimes(4);
+});
+
 it("claims a key before a reentrant load and keeps other keys independent", async () => {
   let repeated: Promise<unknown> | undefined;
   const load = vi.fn(async (key: string) => { if (key === "first") repeated = cache.read(key); return key; });

@@ -26,13 +26,11 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 @custom-variant glass-effects (&:not(:where(.glass-effects-off, .glass-effects-off *)));
-@custom-variant rectangular-tabs (&:where([data-tab-style="rectangular"] *));
 
 /* Suppress all animations/transitions until the app signals readiness, so
    opens/closes during the launch churn are instant instead of stuttery.
-   `.app-ready` is added to <html> by main.tsx once fonts are loaded and the
-   main thread has gone idle after the startup mount/query storm (time-bounded
-   to ~2.5s) — see markAppReady() in lib/app-ready.ts. */
+   After the renderer mounts, lib/app-ready.ts waits for idle time and fonts
+   before adding `.app-ready` to <html> (up to 2.5 seconds). */
 html:not(.app-ready) *,
 html:not(.app-ready) *::before,
 html:not(.app-ready) *::after {
@@ -45,6 +43,16 @@ html:not(.app-ready) *::after {
 :root {
   --background: #ffffff;
   --foreground: #100f0f;
+  --font-ui-default: "Inter";
+  /* The rail's own width. `--nav-rail-width` is the room the layout reserves
+     for it, which auto-hide sets to 0px (see `lib/layout.ts`). */
+  --nav-rail-size: 3rem;
+  --nav-rail-inset: 0.3125rem;
+  --sidebar-bottom-row-height: 2.75rem;
+}
+
+:root.mains-macos {
+  --font-ui-default: system-ui;
 }
 
 @theme inline {
@@ -101,12 +109,6 @@ html:not(.app-ready) *::after {
   --color-danger-button: color-mix(in srgb, var(--color-danger) 83%, black);
   --color-danger-button-hover: color-mix(in srgb, var(--color-danger-hover) 92%, black);
   --color-danger-button-pressed: color-mix(in srgb, var(--color-danger-hover) 85%, black);
-  --color-claude: #D97757;
-  --color-copilot: #8534F3;
-  --color-codex: #0169CC;
-  --color-cursor: #727272;
-  --color-opencode: #5B6CFF;
-  --color-gemini: #4285F4;
 
   /* Z-index layers */
   --z-base: 10;
@@ -114,6 +116,7 @@ html:not(.app-ready) *::after {
   --z-panel: 40;
   --z-overlay: 50;
   --z-panel-toggle: 60;
+  --z-sidebar-controls: 70;
   --z-dropdown: 100;
   --z-dropdown-sub: 101;
   --z-modal: 9999;
@@ -124,11 +127,12 @@ html:not(.app-ready) *::after {
   /* Layout */
   --nav-rail-width: 3rem;
   --sidebar-width: 18rem;
-  --shell-header-height: 2.5rem;
-  --shell-header-top: calc(var(--spacing) * 1.25);
+  --shell-tab-height: 2.625rem;
+  --shell-header-height: calc(var(--shell-tab-height) + var(--spacing));
+  --shell-edge-inset: calc(var(--spacing) * 1.25);
+  --shell-header-top: var(--shell-edge-inset);
   --shell-tab-width: 11rem;
   --shell-tab-min-width: 8rem;
-  --panel-width: 22rem;
   --browser-panel-width: 38rem;
   --mcp-app-panel-width: 38rem;
   --session-panel-width: 21rem;
@@ -150,40 +154,7 @@ html:not(.app-ready) *::after {
 }
 
 .app-root {
-  --shell-header-bottom: 0px;
-  --shell-content-top: calc(var(--shell-header-top) + var(--shell-header-height) + var(--shell-header-bottom));
-}
-
-@media (width >= 48rem) {
-  .app-root[data-tab-style="rectangular"] {
-    /* Split one frame inset around the header, including when its tabs are absent. */
-    --shell-header-top: calc(var(--spacing) * 0.625);
-    --shell-header-bottom: var(--shell-header-top);
-  }
-}
-
-@media (width < 48rem) {
-  .app-root[data-tab-style="rectangular"]:has(main > [data-shell-header] :is([data-tab-strip], [data-assistant-header-track])) {
-    --shell-header-bottom: var(--shell-header-top);
-  }
-}
-
-[data-main-content-surface] {
-  margin-block-start: var(--shell-header-bottom, 0px);
-}
-
-/* Preview headers repeat their top inset below the row. */
-[data-tab-style="rectangular"] [data-shell-header] + :is(#preview-content, [data-browser-content]) {
-  margin-block-start: var(--shell-header-top);
-}
-
-/* A first active browser tab at the panel edge joins the content surface.
-   Portaled Work/Chat tabs also square the underlying clipping layers in the
-   same frame, before the browser panel finishes expanding over them. */
-.app-root:not([data-tab-style="rectangular"]) [data-browser-flush-tab-active="true"] + [data-browser-content],
-.app-root:not([data-tab-style="rectangular"]):has([data-browser-tabs-host] [data-browser-flush-tab-active="true"])
-  :is([data-browser-content], [data-main-content-surface], [data-workspace-route]) {
-  border-top-left-radius: 0;
+  --shell-content-top: calc(var(--shell-header-top) + var(--shell-header-height));
 }
 
 /* The themeable colours. App themes (lib/app-themes.ts) re-derive the neutral
@@ -217,6 +188,14 @@ html:not(.app-ready) *::after {
   /* Text on an accent fill. A theme with a light accent switches it to dark. */
   --color-accent-foreground: #ffffff;
 
+  /* Fixed provider colors, also read when rendering native menu artwork. */
+  --color-claude: #D97757;
+  --color-copilot: #8534F3;
+  --color-codex: #0169CC;
+  --color-cursor: #727272;
+  --color-opencode: #5B6CFF;
+  --color-gemini: #4285F4;
+
   /* Fixed Atlas artwork colors. */
   --color-atlas-ocean: #2196f3;
   --color-atlas-land: #cddc39;
@@ -229,7 +208,7 @@ html:not(.app-ready) *::after {
   /* The UI and code fonts from Settings › Appearance (lib/appearance-fonts.ts)
      go in front of the stock stacks, so a font that isn't installed falls
      back to them rather than to the browser default. */
-  --font-sans: var(--font-ui-family, "Inter"), -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif, Apple Color Emoji, Segoe UI Emoji, Segoe UI Symbol;
+  --font-sans: var(--font-ui-family, var(--font-ui-default)), -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif, Apple Color Emoji, Segoe UI Emoji, Segoe UI Symbol;
   --font-mono: var(--font-code-family, ui-monospace), SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
 }
 
@@ -1156,6 +1135,37 @@ html.mains-web.dark #root {
   }
 }
 
+/* Fallback for platforms that cannot present the floating rail in AppKit. */
+.nav-rail-glass {
+  --nav-rail-tint: var(--color-primary-100);
+  --nav-rail-rim: color-mix(in srgb, var(--color-primary-950) 12%, transparent);
+  --nav-rail-highlight: color-mix(in srgb, var(--color-primary) 60%, transparent);
+  background-color: var(--nav-rail-tint);
+  box-shadow:
+    inset 0 1px 0 var(--nav-rail-highlight),
+    inset 0 0 0 1px var(--nav-rail-rim),
+    0 4px 12px color-mix(in srgb, var(--color-primary-950) 22%, transparent);
+
+  .dark & {
+    --nav-rail-tint: color-mix(in srgb, var(--color-primary-800) 82%, var(--color-primary-700));
+    --nav-rail-rim: color-mix(in srgb, var(--color-primary-100) 10%, transparent);
+    --nav-rail-highlight: color-mix(in srgb, var(--color-primary-100) 15%, transparent);
+  }
+
+  @supports (backdrop-filter: blur(1px)) {
+    @media (prefers-reduced-transparency: no-preference) {
+      background-color: color-mix(in srgb, var(--nav-rail-tint) 72%, transparent);
+      backdrop-filter: blur(16px) saturate(140%);
+    }
+  }
+
+  &[data-native-glass] {
+    opacity: 0;
+
+    & button { transition: none; }
+  }
+}
+
 @utility button-outline {
   @apply border-[0.5px] border-primary-200/70 dark:border-primary-700/60;
 }
@@ -1179,6 +1189,10 @@ html.mains-web.dark #root {
   }
 }
 
+@utility bg-shell-selection {
+  @apply bg-primary-200/50 dark:bg-primary/5;
+}
+
 @media (forced-colors: active) {
   .button-control:focus-visible {
     outline: 2px solid Highlight !important;
@@ -1199,19 +1213,6 @@ html.mains-web.dark #root {
   -webkit-text-fill-color: currentColor;
 }
 
-/*
- * Keeps clear of the session box, which floats over the top-right of the
- * content. The app shell sets `--content-inset-right` on the content wrapper
- * while the box shares the layout; regions the box can't reach (the bottom
- * terminal) simply don't carry this class and stay full width.
- *
- * Duration mirrors LAYOUT_PANEL_ANIM_MS in lib/layout.ts — CSS can't read it.
- *
- * Never put this on the same element as `px-*` or `pr-*`: it declares
- * `padding-right` too and wins the cascade, so the sibling utility's right
- * padding silently collapses to the inset (0px with nothing docked) while its
- * left padding stays. Wrap instead — `content-inset` outside, padding inside.
- */
 /* Keep sticky diff headers between the content and frame surface tones. */
 @utility diff-file-surface {
   background-color: color-mix(in srgb, var(--color-primary) 50%, var(--color-primary-50));
@@ -1221,9 +1222,19 @@ html.mains-web.dark #root {
   }
 }
 
+/*
+ * In a standalone chat the session and subagent panels share one right inset.
+ * In split view the panel overlays the chat.
+ * Duration mirrors LAYOUT_PANEL_ANIM_MS in lib/layout.ts.
+ *
+ * Keep `px-*` and `pr-*` on a child element so this utility's padding-right
+ * doesn't override the normal content gutter.
+ */
 @utility content-inset {
   padding-right: var(--content-inset-right, 0px);
-  transition: padding-right 150ms ease-out;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: padding-right 150ms ease-out;
+  }
 }
 
 @utility bg-provider-user-bubble {
@@ -1725,6 +1736,7 @@ html.mains-web.dark #root {
    grows or shrinks. Cropping and overlapping their fades preserves visible
    content throughout the move without stretching the text. */
 ::view-transition-group(pr-editor),
+::view-transition-group(playbook-step),
 ::view-transition-group(mate-skills) {
   background: var(--glass-fill-surface);
   border-radius: 0.75rem;
@@ -1735,6 +1747,8 @@ html.mains-web.dark #root {
 
 ::view-transition-old(pr-editor),
 ::view-transition-new(pr-editor),
+::view-transition-old(playbook-step),
+::view-transition-new(playbook-step),
 ::view-transition-old(mate-skills),
 ::view-transition-new(mate-skills) {
   width: 100%;
@@ -1745,11 +1759,13 @@ html.mains-web.dark #root {
 }
 
 ::view-transition-old(pr-editor),
+::view-transition-old(playbook-step),
 ::view-transition-old(mate-skills) {
   animation: panel-editor-content-out 200ms ease-in both;
 }
 
 ::view-transition-new(pr-editor),
+::view-transition-new(playbook-step),
 ::view-transition-new(mate-skills) {
   animation: panel-editor-content-in 280ms ease-out 40ms both;
 }

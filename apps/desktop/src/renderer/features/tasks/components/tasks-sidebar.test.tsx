@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { configureStore } from "@reduxjs/toolkit";
+import type { ReactNode } from "react";
 import { Provider } from "react-redux";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,10 +24,10 @@ vi.mock("@/lib/redux/api", () => ({
   useGetIssuesInboxQuery: (_arg: unknown, { skip }: { skip: boolean }) => ({
     currentData: skip ? undefined : mocks.issues,
   }),
-  useGetSelectedResourcesQuery: (provider: string) => ({
-    data: { items: mocks.resources[provider] ?? [], connectionId: "c" },
-    isSuccess: true,
-  }),
+  useGetSelectedResourcesQuery: (provider: string, { skip = false } = {}) => {
+    const data = skip ? undefined : { items: mocks.resources[provider] ?? [], connectionId: "c" };
+    return { data, currentData: data, isSuccess: !skip };
+  },
   useRunEntitySyncMutation: () => [mocks.runSync, { isLoading: false }],
 }));
 vi.mock("@/features/settings/components/connections/connection-modals", () => ({
@@ -35,9 +36,12 @@ vi.mock("@/features/settings/components/connections/connection-modals", () => ({
     return activeModal ? <div data-testid="modal">{activeModal}</div> : null;
   },
 }));
+vi.mock("./issues-panel", () => ({ IssuesPanel: () => null }));
+vi.mock("./pull-requests-panel", () => ({ PullRequestsPanel: () => null }));
 
 import { TasksSidebar } from "./tasks-sidebar";
 import appSettingsReducer from "@/lib/redux/slices/appSettingsSlice";
+import TasksPage from "@/routes/Tasks";
 
 function connection(id: string, displayName: string, isConnected: boolean, category = "issues") {
   return { id, displayName, isConnected, category, sortOrder: 0, iconPath: "", connectionId: null };
@@ -51,13 +55,14 @@ function Probe() {
   return <div data-testid="search">{search}</div>;
 }
 
-function renderSidebar(initial = "/tasks") {
+function renderSidebar(initial = "/tasks", content?: ReactNode) {
   const store = configureStore({ reducer: { appSettings: appSettingsReducer } });
   return render(
     <Provider store={store}>
       <MemoryRouter initialEntries={[initial]}>
         <TasksSidebar />
         <Probe />
+        {content}
       </MemoryRouter>
     </Provider>,
   );
@@ -89,7 +94,10 @@ beforeEach(() => {
   ];
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("TasksSidebar", () => {
   it("lists connected issue trackers with their resources, skipping other categories", () => {
@@ -148,6 +156,22 @@ describe("TasksSidebar", () => {
     const linear = screen.getByLabelText("Linear scope");
     fireEvent.click(linear.querySelector("button") as HTMLButtonElement);
     expect(search()).toBe("?provider=linear");
+  });
+
+  it("shows the active sidebar label as the page heading", () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    renderSidebar("/tasks", <TasksPage />);
+    const heading = () => screen.getByRole("heading", { level: 1 }).textContent;
+
+    expect(heading()).toBe("All issues");
+    fireEvent.click(screen.getByRole("button", { name: /acme\/web/ }));
+    expect(heading()).toBe("acme/web");
+    fireEvent.click(screen.getByRole("button", { name: /^All\s*3$/ }));
+    expect(heading()).toBe("All");
+    fireEvent.click(screen.getByRole("tab", { name: "Pull requests" }));
+    expect(heading()).toBe("All");
+    fireEvent.click(screen.getByRole("button", { name: "All pull requests" }));
+    expect(heading()).toBe("All pull requests");
   });
 
   it("lists only providers with pull request support on the pull request tab", () => {

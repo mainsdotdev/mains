@@ -86,7 +86,7 @@ struct ConversationTranscript: View {
     let scroll: TranscriptScrollState
     let openFile: (RunTurn, TurnFileChange) -> Void
     let openSubagents: () -> Void
-    let fork: () -> Void
+    let fork: (TranscriptForkAnchor) -> Void
     var searchCursor: HistoryCursor? = nil
     var mate: Mate? = nil
     var hidesEmptyPrompt = false
@@ -113,16 +113,17 @@ struct ConversationTranscript: View {
         return session.transcript.rowID(for: artifact)
     }
     private var page: HistoryPage? { session.viewingRunID == runID ? session.transcript.page : nil }
-    private var rows: [TranscriptRow] {
-        guard session.viewingRunID == runID else { return [] }
-        return session.transcript.rows(pending: pending, runID: runID, forMate: isMate, providerID: providerID)
+    private var display: Transcript.Display {
+        guard session.viewingRunID == runID else { return .empty }
+        return session.transcript.display(pending: pending, runID: runID, forMate: isMate, providerID: providerID,
+                                          previousProviderIDs: run?.previousProviderIds, runActive: run?.status == "running")
     }
     private var pending: PendingMessage? { session.pendingMessage?.runID == runID ? session.pendingMessage : nil }
     private var run: Conversation? { session.conversations.first { $0.id == runID } }
     private var isMate: Bool { run?.assistantId != nil }
     private var activityArtwork: AgentActivityView.Artwork { isMate ? .mate(mate) : .provider(providerID) }
     private var mentionArtworkRequest: MentionArtworkRequest {
-        let hasMentions = page?.artifacts.contains { $0.metadata?["assistantMentions"].array.isEmpty == false } == true
+        let hasMentions = session.viewingRunID == runID && session.transcript.hasMateMentions
         return MentionArtworkRequest(owner: session.ownership, revision: session.matesRevision,
                                      canLoad: paneVisible && hasMentions && session.isConnected && session.supportsMates)
     }
@@ -142,7 +143,8 @@ struct ConversationTranscript: View {
     }
 
     private func transcript(minimumHeight: CGFloat) -> some View {
-        let rows = self.rows
+        let display = self.display
+        let rows = display.rows
         let page = self.page
         let run = self.run
         let pending = self.pending
@@ -155,11 +157,12 @@ struct ConversationTranscript: View {
         let showsEmptyPrompt = empty && !needsConnection && !waitsForHistory && historyError == nil && !hidesEmptyPrompt
         let showsEmptyState = needsConnection || showsEmptyPrompt
         let centersEmptyState = showsEmptyState && page?.hasOlder != true && page?.hasNewer != true && page?.activity == nil
-        let sections = TranscriptSection.build(rows, foldsResponses: !isMate)
+        let sections = display.sections
         let liveSectionID = run?.isActive == true && !session.transcript.isHistorical ? sections.last?.id : nil
-        let forkRowID = isMate || run?.isReplica == true ? nil : TranscriptForkAnchor.rowID(
-            in: rows, atLatest: page?.hasNewer != true, active: run?.isActive == true,
-            hasLocalContinuation: pending != nil && pending?.isSteering != true)
+        let forkTargets = isMate || run?.isReadOnly == true || run?.forkUnavailable == true || !session.supportsIdleFork ? [:] : TranscriptForkAnchor.targets(
+            in: rows, page: page, providerID: providerID, active: run?.isActive == true,
+            hasLocalContinuation: pending != nil && pending?.isSteering != true,
+            supportsClaudeMessageFork: session.supportsClaudeMessageFork)
         let footers = isMate || run?.mode == "chat" ? [:] : TurnChangeFooters.build(sections: sections, turns: page?.turns ?? [], atLatest: page?.hasNewer != true)
         return ScrollView {
             // The backend already caps this page at 400 rows / 2 MB. Eager
@@ -198,7 +201,7 @@ struct ConversationTranscript: View {
                         ChatTurnView(session: session, section: section, providerID: providerID, isMate: isMate,
                                      live: section.id == liveSectionID,
                                      readContent: readContent, openSubagents: openSubagents,
-                                     forkRowID: forkRowID, forkRunID: runID, fork: fork, searchRowID: searchRowID)
+                                     forkTargets: forkTargets, forkRunID: runID, fork: fork, searchRowID: searchRowID)
                         ForEach(footers[section.id] ?? [], id: \.id) { turn in
                             TurnChangesCard(turn: turn) { openFile(turn, $0) }
                         }
@@ -339,9 +342,10 @@ struct ConversationTranscript: View {
             if !session.isConnected {
                 ChatActivity(title: "Reply continues on your computer", symbol: "sparkle")
             } else if !session.transcript.isHistorical, run?.status == "queued" {
-                AgentActivityView(activity: AgentActivity(thinking: "Queued"), artwork: activityArtwork)
-            } else if !session.transcript.isHistorical, session.viewingRunID == runID, let activity = session.transcript.activity,
-                      !toolIsVisible(activity.toolID) {
+                AgentActivityView(activity: AgentActivity(thinking: "Queued"), artwork: activityArtwork, queued: true)
+            } else if !session.transcript.isHistorical, session.viewingRunID == runID,
+                      isMate || !session.transcript.hasPendingCompaction,
+                      let activity = session.transcript.activity, !toolIsVisible(activity.toolID) {
                 AgentActivityView(activity: activity, artwork: activityArtwork)
             }
         } else if run?.status == "canceled" {
@@ -381,7 +385,7 @@ struct ConversationTranscript: View {
                 withAnimation(reduceMotion ? nil : .snappy(duration: 0.25, extraBounce: 0)) { scrollPosition.scrollTo(edge: .bottom) }
                 return
             }
-            let sections = TranscriptSection.build(rows, foldsResponses: !isMate)
+            let sections = display.sections
             if let anchor = anchors.first(where: { candidate in sections.contains { $0.id == candidate.id } }) {
                 landing = TranscriptLanding(id: id, anchor: anchor)
             } else {
@@ -442,7 +446,8 @@ private struct ConversationActivitySheet: View {
         return result.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }
     }
     var body: some View {
-        NavigationStack {
+        let rows = self.rows
+        return NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     ForEach(TranscriptGroup.build(rows)) { group in
@@ -520,9 +525,9 @@ private struct ChatTurnView: View {
     let live: Bool
     let readContent: (Int) -> Void
     let openSubagents: () -> Void
-    let forkRowID: String?
+    let forkTargets: [String: TranscriptForkAnchor]
     let forkRunID: String
-    let fork: () -> Void
+    let fork: (TranscriptForkAnchor) -> Void
     let searchRowID: String?
     @State private var disclosure = TranscriptDisclosure()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -559,7 +564,8 @@ private struct ChatTurnView: View {
                 else if group.rows.first?.kind == .media { ChatMediaGallery(session: session, media: group.rows.flatMap(\.media)) }
                 else if let row = group.rows.first {
                     ChatMessage(session: session, row: row, providerID: providerID, readContent: readContent, isMate: isMate, openSubagents: openSubagents,
-                                forkRunID: row.id == forkRowID ? forkRunID : nil, fork: fork)
+                                forkRunID: forkTargets[row.id] != nil ? forkRunID : nil,
+                                fork: { if let target = forkTargets[row.id] { fork(target) } })
                         .background(row.id == searchRowID ? Color.accentColor.opacity(0.08) : .clear, in: .rect(cornerRadius: 8))
                 }
             }

@@ -3,13 +3,11 @@
 //
 // Each mains tool is declared once here as { name, description, schema,
 // handler, providers }. The per-SDK *renderers* (toClaudeTools,
-// toCopilotTools, toMcpToolDefs, toCodexDynamicTools) are the adapters at
+// toMcpToolDefs, toCodexDynamicTools) are the adapters at
 // the seam: they are the only place naming, return shape, and availability
-// differences between the four drivers live.
+// differences between drivers live.
 //
 //   • Claude  → in-process MCP server, wants a Zod raw shape per tool
-//   • Copilot → custom tools, JSON Schema, `mcp__mains__` name prefix,
-//               result unwrapped to a string
 //   • Cursor  → stdio MCP script, JSON Schema embedded as `inputSchema`
 //   • Codex   → dynamic tools, JSON Schema as `inputSchema`
 //
@@ -19,16 +17,12 @@
 import { z } from "zod";
 import { MATE_SKILL_CREATOR_ID } from "../../assistants/assistant-skill-creator";
 import { handleAtlasReadPage, handleAtlasCreatePage, handleAtlasUpdatePage, handleAtlasListCovers } from "./atlas-tools";
-import type { Tool as CopilotTool } from "@github/copilot-sdk";
 import { PROVIDER_IDS, type ProviderId } from "@mains/contracts/provider-ids";
 import type { JsonValue } from "./codex/codex-app-server-protocol/generated/serde_json/JsonValue";
 import type { DynamicToolSpec } from "./codex/codex-app-server-protocol/generated/v2/DynamicToolSpec";
 import { DEFAULT_MODE_ID, providerSupportsMode, type ModeId } from "@mains/contracts/modes";
 import {
   TOOL_DESCRIPTIONS,
-  handleSaveReview,
-  handleSaveFinding,
-  handleSaveFindings,
   handleRegisterDeliverable,
   handleRegisterApp,
   handleStartVoiceTask, handleListVoiceTasks, handleReadVoiceTask, handleWaitVoiceTask,
@@ -39,9 +33,6 @@ import {
   AskAssistantQuestionSchema,
   AtlasReadPageSchema, AtlasCreatePageSchema, AtlasUpdatePageSchema, AtlasListCoversSchema,
   ListAssistantRoutinesSchema, ReadAssistantRoutineSchema, CreateAssistantRoutineSchema, UpdateAssistantRoutineSchema, DeleteAssistantRoutineSchema,
-  SaveReviewSchema,
-  SaveFindingSchema,
-  SaveFindingsSchema,
   RegisterDeliverableSchema,
   RegisterAppSchema,
   StartVoiceTaskSchema, ListVoiceTasksSchema, ReadVoiceTaskSchema, WaitVoiceTaskSchema,
@@ -77,7 +68,7 @@ export interface MainsToolDef {
 
 /**
  * Declare a tool. Only Claude's SDK validates args against the tool's shape;
- * Codex, Cursor and Copilot hand the model's raw args to the handler. Parsing
+ * Codex and Cursor hand the model's raw args to the handler. Parsing
  * here gives every driver the same validation, and types the handler's args
  * from the schema.
  */
@@ -109,22 +100,8 @@ const voiceTool = <S extends z.ZodObject<any>>(
   providers: [PROVIDER_IDS.codex], scope: "voice",
 });
 
-// Availability groups, named so the asymmetry is self-documenting.
-// The review-flow tools are not exposed to Codex (it is a code-writing flow).
-const REVIEW_FLOW: ProviderId[] = [
-  PROVIDER_IDS.claude,
-  PROVIDER_IDS.copilot,
-  PROVIDER_IDS.cursor,
-  PROVIDER_IDS.opencode,
-  PROVIDER_IDS.antigravity,
-];
-
-// Review tools belong to Developer. File delivery also belongs to Work.
-// Availability is declared per tool and checked against provider modes.
-const DEVELOPER_ONLY: ModeId[] = ["developer"];
-
 // Atlas serves Work and Chat, which only Claude and Codex offer (PROVIDER_MODES
-// in contracts/modes); Copilot and Cursor stay Developer-only.
+// in contracts/modes).
 const ATLAS: ProviderId[] = [PROVIDER_IDS.codex, PROVIDER_IDS.claude];
 
 const assistantTool = <S extends z.ZodObject<any>>(name: string, description: string, schema: S) => defineTool({
@@ -165,7 +142,7 @@ export const MAINS_TOOLS: MainsToolDef[] = [
   defineTool({
     name: "RegisterDeliverable", description: TOOL_DESCRIPTIONS.RegisterDeliverable,
     schema: RegisterDeliverableSchema, handler: handleRegisterDeliverable,
-    providers: [PROVIDER_IDS.codex, PROVIDER_IDS.claude, PROVIDER_IDS.copilot, PROVIDER_IDS.cursor, PROVIDER_IDS.opencode, PROVIDER_IDS.antigravity],
+    providers: [PROVIDER_IDS.codex, PROVIDER_IDS.claude, PROVIDER_IDS.cursor, PROVIDER_IDS.opencode, PROVIDER_IDS.antigravity],
     modes: ["developer", "work"],
   }),
   defineTool({
@@ -201,30 +178,6 @@ export const MAINS_TOOLS: MainsToolDef[] = [
   voiceTool("SendVoiceTaskMessage", SendVoiceTaskMessageSchema, handleSendVoiceTaskMessage),
   voiceTool("StopVoiceTask", StopVoiceTaskSchema, handleStopVoiceTask),
   voiceTool("EndVoiceChat", EndVoiceChatSchema, handleEndVoiceChat),
-  defineTool({
-    name: "SaveReview",
-    description: TOOL_DESCRIPTIONS.SaveReview,
-    schema: SaveReviewSchema,
-    handler: handleSaveReview,
-    providers: REVIEW_FLOW,
-    modes: DEVELOPER_ONLY,
-  }),
-  defineTool({
-    name: "SaveFinding",
-    description: TOOL_DESCRIPTIONS.SaveFinding,
-    schema: SaveFindingSchema,
-    handler: handleSaveFinding,
-    providers: REVIEW_FLOW,
-    modes: DEVELOPER_ONLY,
-  }),
-  defineTool({
-    name: "SaveFindings",
-    description: TOOL_DESCRIPTIONS.SaveFindings,
-    schema: SaveFindingsSchema,
-    handler: handleSaveFindings,
-    providers: REVIEW_FLOW,
-    modes: DEVELOPER_ONLY,
-  }),
 ];
 
 const BY_NAME = new Map(MAINS_TOOLS.map((t) => [t.name, t]));
@@ -303,27 +256,6 @@ export function toClaudeTools(
   }));
 }
 
-/**
- * Copilot custom tool: prefixed name, JSON Schema params. A plain result is
- * returned as a string; an `isError` one as a `failure` result object, since a
- * bare string reads as success to Copilot.
- */
-export function toCopilotTools(
-  ctx: MainsToolContext,
-  mode: ModeId = DEFAULT_MODE_ID,
-): CopilotTool[] {
-  return forProvider(PROVIDER_IDS.copilot, mode).map((t) => ({
-    name: `mcp__mains__${t.name}`,
-    description: t.description,
-    parameters: toJsonSchema(t.schema),
-    handler: async (args) => {
-      const result = await t.handler(args, ctx);
-      const text = result.content.map((item) => item.text).join("\n");
-      return result.isError ? { resultType: "failure" as const, textResultForLlm: text, error: text } : text;
-    },
-  }));
-}
-
 /** JSON-Schema tool definition for a session-local stdio MCP script. */
 export interface McpToolDef {
   name: string;
@@ -355,7 +287,7 @@ export function toCodexDynamicTools(
     type: "function" as const,
     name: t.name,
     description: t.description,
-    // `toJsonSchema` is typed loosely for the three renderers that share it;
+    // `toJsonSchema` is typed loosely for the renderers that share it;
     // its output is a sanitized JSON Schema, so it is JSON by construction.
     inputSchema: toJsonSchema(t.schema) as JsonValue,
   }));

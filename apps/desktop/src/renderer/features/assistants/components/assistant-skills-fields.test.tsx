@@ -18,7 +18,7 @@ afterEach(() => {
   delete (document as Partial<Document>).startViewTransition;
 });
 
-it("pairs the Skills card and dialog after the native browser is ready", async () => {
+it("pairs the Skills summary and dialog after the native browser is ready", async () => {
   let browserReady!: () => void;
   const suppression = new Promise<void>((resolve) => { browserReady = resolve; });
   const setSuppressed = vi.fn((_lease: string, suppressed: boolean) =>
@@ -38,7 +38,7 @@ it("pairs the Skills card and dialog after the native browser is ready", async (
   render(<AssistantSkillsFields assistant={assistant} canManage />);
 
   const card = screen.getByRole("region", { name: "Skills" });
-  await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Expand Skills" })); });
+  await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Setup skills" })); });
   expect(setSuppressed).toHaveBeenCalledExactlyOnceWith(expect.any(String), true);
   expect(startViewTransition).not.toHaveBeenCalled();
   expect(card.style.viewTransitionName).toBe("mate-skills");

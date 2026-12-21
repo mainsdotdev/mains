@@ -52,6 +52,16 @@ export type McpAppLaunchIssue =
 
 /** Handle confirmed host restrictions and missing accounts before loading a UI. */
 export function mcpAppLaunchIssue(app: McpAppEntrypoint | undefined): McpAppLaunchIssue | undefined {
+  if (app?.tool.startsWith("figma.")) return {
+    kind: "unsupported",
+    message: "Figma's design viewer is unavailable in Mains. You can still use the plugin in chat.",
+    webUrl: "https://www.figma.com/",
+  };
+  if (app?.tool.startsWith("tldraw.")) return {
+    kind: "unsupported",
+    message: "The tldraw canvas is unavailable in Mains. You can still use the plugin in chat.",
+    webUrl: "https://www.tldraw.com/",
+  };
   if (app?.server !== "codex_apps") return undefined;
   if (app.tool.startsWith("notion.")) return {
     kind: "unsupported",
@@ -64,23 +74,4 @@ export function mcpAppLaunchIssue(app: McpAppEntrypoint | undefined): McpAppLaun
     message: "Your Canva account isn't connected. Reconnect it in Plugins, then reopen the app.",
   };
   return undefined;
-}
-
-const UNSUPPORTED_APP_INTERFACE_NOTICE = "This app's interface is currently not supported in Mains. You can continue using the plugin in chat.";
-
-/** Known UI limitations do not disable plugin tools or app discovery. */
-export function mcpAppCompatibility(entry: McpAppEntrypoint | undefined): {
-  unsupportedTools?: Readonly<Record<string, string>>;
-  notice?: string;
-  webUrl?: string;
-} {
-  if (entry?.tool.startsWith("figma.")) return { notice: UNSUPPORTED_APP_INTERFACE_NOTICE };
-  if (!entry?.tool.startsWith("tldraw.")) return {};
-  return {
-    unsupportedTools: {
-      _dotcom_zero: "tldraw live sync does not support the Mains app origin. Use MCP file listing instead.",
-    },
-    notice: UNSUPPORTED_APP_INTERFACE_NOTICE,
-    webUrl: "https://www.tldraw.com/",
-  };
 }

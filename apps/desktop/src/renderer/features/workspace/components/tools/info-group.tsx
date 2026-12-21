@@ -415,11 +415,14 @@ function InfoGroupImpl({
               <DocumentAnnotationsAttachment annotations={documentAnnotations} />
             )}
             {message && (
-              <div
-                className={`min-w-0 max-w-full ${isAsyncQuestionReply ? "px-3 py-1.5" : "px-3.5 py-2"} ${promptBubbleStyle}`}
+              <Text
+                as="div"
+                size="inherit"
+                tone={bubble ? "inherit" : "default"}
+                className={`min-w-13 max-w-full ${isAsyncQuestionReply ? "px-3 py-1.5" : "px-3.5 py-2"} ${promptBubbleStyle}`}
               >
                 <div
-                  className={`prose prose-sm dark:prose-invert max-w-none text-left ${
+                  className={`prose prose-sm dark:prose-invert mx-auto w-fit max-w-full text-left [&>.document-list:last-child]:mb-0 ${
                     isAsyncQuestionReply
                       ? "[&_.document-paragraph]:text-sm [&_.document-paragraph]:leading-5 [&_.document-paragraph]:my-0.5 [&_.document-divider]:my-2 [&>p:is(:first-child,hr+p)]:text-s [&>p:is(:first-child,hr+p)]:text-primary-700 dark:[&>p:is(:first-child,hr+p)]:text-primary-200"
                       : ""
@@ -434,7 +437,7 @@ function InfoGroupImpl({
                     {message}
                   </PromptMarkdown>
                 </div>
-              </div>
+              </Text>
             )}
             {typeof event.metadata?.sendError === "string" && (
               <Text size="xs" tone="secondary">

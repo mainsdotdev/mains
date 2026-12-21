@@ -3,12 +3,12 @@ import { useLocation, useNavigate } from "react-router-dom";
 import type { AtlasListItem } from "@mains/contracts/atlas";
 import {
   Button,
-  DropdownMenu,
   Input,
   Muted,
   Text,
   toast,
 } from "@/components/ui";
+import { ArchiveDropdown, type ArchivePosition } from "@/components/layout/sidebar/archive-dropdown";
 import DeleteConfirmationModal from "@/components/layout/sidebar/delete-confirmation-modal";
 import { Search, Trash, Undo } from "@/components/ui/icons";
 import { useDocumentViewer } from "@/hooks/use-document-viewer";
@@ -32,11 +32,9 @@ import { AtlasPageIcon } from "./atlas-page-icon";
 export function AtlasTrashMenu({
   accountId,
   collections,
-  className,
 }: {
   accountId: string;
   collections: { id: string; name: string }[];
-  className: string;
 }) {
   const id = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -50,11 +48,8 @@ export function AtlasTrashMenu({
     pathnameRef.current = pathname;
   }, [pathname]);
   const { open } = useDocumentViewer();
-  const [position, setPosition] = useState<{
-    x: number;
-    y: number;
-    anchorTop: number;
-  } | null>(null);
+  const [position, setPosition] = useState<ArchivePosition>(null);
+  const searching = position === "search";
   const [query, setQuery] = useState("");
   const [deleting, setDeleting] = useState<AtlasListItem | null>(null);
   const [preview, setPreview] = useState<AtlasListItem | null>(null);
@@ -78,6 +73,8 @@ export function AtlasTrashMenu({
   const matches = trashed.filter((item) =>
     item.title.toLocaleLowerCase().includes(search),
   );
+  const projectLabel = (item: AtlasListItem) => collections.find(project => project.id === item.collectionId)?.name ??
+    (item.kind === "page" ? "Pages" : item.kind === "image" ? "Images" : item.kind === "bookmark" ? "Bookmarks" : "Docs");
   const close = () => setPosition(null);
   const show = (item: AtlasListItem) => {
     close();
@@ -129,9 +126,13 @@ export function AtlasTrashMenu({
       <Button
         id={id}
         ref={triggerRef}
+        variant="icon"
+        iconSize="lg"
+        aria-label="Trash"
+        tooltip="Trash"
         aria-haspopup="menu"
         aria-expanded={!!position}
-        className={`${className} aria-expanded:bg-primary/50 dark:aria-expanded:bg-primary/5`}
+        className="ml-auto aria-expanded:bg-shell-selection"
         onClick={(event) => {
           if (position) {
             close();
@@ -140,26 +141,22 @@ export function AtlasTrashMenu({
           const rect = event.currentTarget.getBoundingClientRect();
           setQuery("");
           setPosition({
-            x: rect.right + 8,
-            y: rect.bottom,
-            anchorTop: rect.bottom,
+            x: rect.left,
+            y: rect.top - 4,
           });
         }}
       >
-        <Trash className="size-4 shrink-0" />
-        Trash
+        <Trash aria-hidden />
       </Button>
-      <DropdownMenu
-        isOpen={!!position}
-        position={position ?? { x: 0, y: 0 }}
-        onClose={close}
-        aria-labelledby={id}
-        initialFocusRef={searchRef}
-        openUpward
-        origin="bottom-left"
-        minWidth={0}
-        className="flex w-[min(320px,calc(100vw-16px))] max-h-[min(560px,calc(100vh-16px))] flex-col p-2"
-      >
+      <ArchiveDropdown label="Trash" searchLabel="Search Trash" position={position}
+        setPosition={setPosition} triggerRef={triggerRef} searchRef={searchRef}
+        loading={!!items.isLoading} pending={!!pendingId} message={items.error ? atlasError(items.error) : "Trash is empty"}
+        entries={!position || searching || items.error ? [] : trashed.slice(0, 30).map(item => ({
+          label: item.title.trim() || "Untitled", sublabel: projectLabel(item),
+          symbol: item.kind === "image" ? "photo" : item.kind === "bookmark" ? "bookmark" : "doc",
+          onOpen: item.sourceOnly ? undefined : () => show(item), onRestore: () => void restore(item),
+          onDelete: () => setDeleting(item), removeOnly: item.sourceOnly,
+        }))}>
         <div className="relative m-1 mb-3 shrink-0">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-primary-500" />
           <Input
@@ -184,17 +181,14 @@ export function AtlasTrashMenu({
             </Muted>
           ) : (
             matches.map((item) => {
-              const project = collections.find(
-                (collection) => collection.id === item.collectionId,
-              );
               return (
                 <div
                   key={item.id}
                   className="flex items-center gap-1 rounded-xl px-1 hover:bg-primary-200/40 focus-within:bg-primary-200/40 dark:hover:bg-primary/5 dark:focus-within:bg-primary/5"
                 >
                   <Button
-                    role={item.sourceOnly ? undefined : "menuitem"}
-                    tabIndex={-1}
+                    role={searching || item.sourceOnly ? undefined : "menuitem"}
+                    tabIndex={searching ? 0 : -1}
                     aria-label={item.sourceOnly ? undefined : `Open ${item.title}`}
                     disabled={item.sourceOnly}
                     onClick={() => show(item)}
@@ -218,18 +212,13 @@ export function AtlasTrashMenu({
                         {item.title}
                       </span>
                       <span className="mt-0.5 block truncate text-xs text-primary-500">
-                        {project?.name ??
-                          (item.kind === "page"
-                            ? "Pages"
-                            : item.kind === "image"
-                              ? "Images"
-                              : item.kind === "bookmark" ? "Bookmarks" : "Docs")}
+                        {projectLabel(item)}
                       </span>
                     </span>
                   </Button>
                   <Button
-                    role="menuitem"
-                    tabIndex={-1}
+                    role={searching ? undefined : "menuitem"}
+                    tabIndex={searching ? 0 : -1}
                     aria-label={`Restore ${item.title}`}
                     title="Restore"
                     disabled={!!pendingId}
@@ -240,8 +229,8 @@ export function AtlasTrashMenu({
                     <Undo className="size-4" />
                   </Button>
                   <Button
-                    role="menuitem"
-                    tabIndex={-1}
+                    role={searching ? undefined : "menuitem"}
+                    tabIndex={searching ? 0 : -1}
                     aria-label={item.sourceOnly ? `Remove ${item.title} from Trash` : `Delete ${item.title} permanently`}
                     title={item.sourceOnly ? "Remove from Trash" : "Delete permanently"}
                     disabled={!!pendingId}
@@ -258,7 +247,7 @@ export function AtlasTrashMenu({
             })
           )}
         </div>
-      </DropdownMenu>
+      </ArchiveDropdown>
       {preview && (
         <AtlasImagePreview
           title={preview.title}

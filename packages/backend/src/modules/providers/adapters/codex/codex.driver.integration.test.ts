@@ -201,6 +201,9 @@ describe("codex.driver / app-server protocol", () => {
     } });
     expect(other).toMatchObject({ config: { "features.apps": false } });
     expect(revoked).toMatchObject({ config: { "features.apps": false } });
+    const inventories = calls.filter(call => call.method === "mcpServerStatus/list");
+    // Only the initial listMateIntegrations overview requires global discovery.
+    expect(inventories.filter(call => !(call.params as { threadId?: string }).threadId)).toHaveLength(1);
     expect(calls.some(({ method }) => method === "config/value/write")).toBe(false);
   });
 
@@ -239,6 +242,74 @@ describe("codex.driver / app-server protocol", () => {
       "fixture-app": { enabled: true, tools: { update_record: { approval_mode: "prompt" } } },
     });
     for (const unassigned of [other, resumed]) expect(unassigned.params).toMatchObject({ config: { "features.apps": false, mcp_servers: {} } });
+    const inventory = readProtocolLog(logPath).filter(call => call.method === "mcpServerStatus/list")
+      .map(call => call.params as { serverName?: string; threadId?: string });
+    expect(inventory.filter(params => !params.threadId).map(params => params.serverName)).toEqual([undefined, "fixture-mcp"]);
+    expect(inventory.filter(params => params.threadId).every(params => !params.serverName)).toBe(true);
+  });
+
+  it.each([
+    ["0.177.1", "0.153.0", "legacy"],
+    ["0.167.0", "0.167.0-alpha.1", "legacy"],
+    ["0.167.0", "0.167.0", "server"],
+    ["0.177.1", "0.174.0-alpha.1", "server"],
+    ["0.153.0", "0.174.0", "connector"],
+    ["0.177.1", "0.177.1", "connector"],
+  ] as const)("scopes plugin and app discovery to the live server (CLI %s, server %s)", async (cli, version, mode) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-mcp-scope-"));
+    tempDirs.push(dir);
+    const log = path.join(dir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", log);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", cli);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_USER_AGENT", `codex/${version}`);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_MCP_REQUIRE_ACTIVE_THREAD", "1");
+    const registration = mode === "connector" ? { environmentId: "local" } : {};
+    const meta = { connector_id: "fixture-app", link_id: "account-1" };
+    vi.stubEnv("MAINS_CODEX_FIXTURE_MCP_INVENTORY", JSON.stringify([
+      { name: "fixture-mcp", runtimeStatus: "connected", tools: { native: { name: "native" } } },
+      ...(mode === "connector" ? [{ name: "codex_apps", environmentId: "remote",
+        tools: { leak: { name: "fixture.remote", _meta: meta } } }] : []),
+      { name: "codex_apps", ...registration, tools: {
+        home: { name: "fixture.home", _meta: { ...meta, ui: { resourceUri: "ui://fixture/home" },
+          "openai/ui": { entrypoints: [{ type: "global" }] } } },
+        list: { name: "fixture.list", _meta: { connectorId: "fixture-app", link_id: "account-1" } },
+        private: { name: "fixture.private", _meta: { ...meta, link_id: "account-2" } },
+        other: { name: "fixture.other", _meta: { ...meta, connector_id: "other" } },
+        model: { name: "fixture.model", _meta: { ...meta, ui: { visibility: ["model"] } } },
+      } },
+    ]));
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+    await driver.listPlugins!();
+    const detail = await driver.readPlugin!("fixture-plugin@fixture-remote", "");
+    expect(detail.mcpServerStatuses).toMatchObject([{ name: "fixture-mcp", toolCount: 1 }]);
+    const [entry] = await driver.listMcpAppEntrypoints!();
+    expect(entry).toMatchObject({ server: "codex_apps", connectorId: "fixture-app", ...registration });
+    const session = await driver.openMcpAppSession!(entry.id);
+    await driver.callMcpAppSessionTool!(session.id, "list");
+    for (const name of ["private", "other", "model", "remote"]) {
+      await expect(driver.callMcpAppSessionTool!(session.id, name)).rejects.toThrow("not available");
+    }
+    await driver.closeMcpAppSession!(session.id);
+    const calls = readProtocolLog(log);
+    const base = { cursor: null, limit: 100, detail: "toolsAndAuthOnly" };
+    const selected = { threadId: "thread-1", serverName: "codex_apps" };
+    expect(calls.filter(({ method }) => method === "mcpServerStatus/list").map(call => call.params)).toEqual([
+      mode === "legacy" ? base : { ...base, serverName: "fixture-mcp" },
+      base,
+      mode === "legacy" ? base : { ...base, ...selected,
+        ...(mode === "connector" ? { connectorId: "fixture-app", ...registration } : {}) },
+    ]);
+    const binding = { server: "codex_apps", threadId: "thread-1", ...registration };
+    expect(calls.filter(call => call.method === "mcpServer/resource/read").map(c => c.params)).toMatchObject([{
+      ...binding, target: { connectorId: "fixture-app", linkId: "account-1" },
+    }]);
+    expect(calls.filter(call => call.method === "mcpServer/tool/call").map(c => c.params)).toMatchObject([
+      { ...binding, tool: "fixture.home" }, { ...binding, tool: "fixture.list" },
+    ]);
+    expect(calls.filter(call => call.method === "thread/start")).toHaveLength(1);
+    expect(calls.filter(call => call.method === "thread/unsubscribe")).toHaveLength(1);
+    expect(calls.some(call => call.method === "turn/start")).toBe(false);
   });
 
   it("loads only the Mate’s assigned MCP servers on start, resume, and fork", async () => {
@@ -246,9 +317,9 @@ describe("codex.driver / app-server protocol", () => {
     tempDirs.push(tempDir);
     const logPath = path.join(tempDir, "protocol.jsonl");
     vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
-    const github = { command: "github-fixture" };
+    const github = { command: "github-fixture", startup_timeout_sec: 5 };
     vi.stubEnv("MAINS_CODEX_FIXTURE_MCP_SERVERS", JSON.stringify({
-      github, analytics: { command: "analytics-fixture" }, disabled: { ...github, enabled: false },
+      github: { ...github, tool_timeout_sec: null }, analytics: { command: "analytics-fixture" }, disabled: { ...github, enabled: false },
     }));
     const allowed = request("github-mate");
     vi.stubEnv("MAINS_CODEX_FIXTURE_PROJECT_MCP", JSON.stringify({ cwd: allowed.execution.cwd, servers: { workspace: { command: "workspace-fixture" } } }));
@@ -462,6 +533,45 @@ describe("codex.driver / app-server protocol", () => {
     expect(readProtocolLog(logPath)).toContainEqual(expect.objectContaining({ id: 904, result: { decision: "accept" } }));
   });
 
+  it("defers inherited goal continuation without creating or starting a turn", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-idle-")); tempDirs.push(dir);
+    const logPath = path.join(dir, "protocol.jsonl"); vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_FORK_GOAL", "1");
+    const driver = createCodexDriver({ binary: fixtureBinary, timeout: 2000, goalMode: true }); drivers.push(driver);
+    await driver.createSession(request("source"));
+    const start = readProtocolLog(logPath).length;
+    const fork = await driver.forkIdleSession!({ ...request("branch"), sourceRunId: "source", lastTurnId: "earlier" });
+    expect(fork.sessionId).toBe("thread-1-fork");
+    const calls = readProtocolLog(logPath).slice(start);
+    expect(calls.find((call) => call.method === "thread/fork")?.params).toMatchObject({
+      threadId: "thread-1", lastTurnId: "earlier", deferGoalContinuation: true, excludeTurns: true,
+    });
+    expect(calls.find((call) => call.method === "thread/unsubscribe")?.params).toEqual({ threadId: fork.sessionId });
+    expect(calls.some((call) => ["turn/start", "thread/start", "thread/goal/set"].includes(String(call.method)))).toBe(false);
+  });
+
+  it("never retries a rejected boundary as a whole-thread fork", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-unavailable-")); tempDirs.push(dir);
+    const logPath = path.join(dir, "protocol.jsonl"); vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_RPC_ERROR", JSON.stringify({ method: "thread/fork", code: -32602, message: "Invalid lastTurnId" }));
+    const driver = createCodexDriver({ binary: fixtureBinary, timeout: 2000 }); drivers.push(driver);
+    await driver.createSession(request("source"));
+    await expect(driver.forkIdleSession!({ ...request("branch"), sourceRunId: "source", lastTurnId: "missing" }))
+      .rejects.toThrow(/lastTurnId/);
+    expect(readProtocolLog(logPath).filter((call) => call.method === "thread/fork")).toHaveLength(1);
+  });
+
+  it("does not replace unavailable fork context with a blank thread on the first send", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-expired-")); tempDirs.push(dir);
+    const logPath = path.join(dir, "protocol.jsonl"); vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_RPC_ERROR", JSON.stringify({ method: "thread/resume", code: -32600, message: "thread not found" }));
+    const driver = createCodexDriver({ binary: fixtureBinary, timeout: 2000 }); drivers.push(driver);
+    vi.spyOn(runsRepo, "findRunById").mockResolvedValue({ sessionId: "forked-thread" } as never);
+    await expect(driver.resumeSession!({ ...request("branch"), message: "Use my history", hasForkHistory: true }))
+      .rejects.toThrow(/thread not found/);
+    expect(readProtocolLog(logPath).some((call) => call.method === "thread/start" || call.method === "turn/start")).toBe(false);
+  });
+
   it.each(["active", "paused", "blocked", "usageLimited", "budgetLimited"])("preserves a native %s goal on continuation and an inheriting fork", async (status) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-goal-inherit-")); tempDirs.push(dir);
     const logPath = path.join(dir, "protocol.jsonl"); vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
@@ -592,7 +702,40 @@ describe("codex.driver / app-server protocol", () => {
       return { driver, logPath };
     }
 
-    it.each(["0.153.0", "0.166.0"])("finds accepted input by identity on a later page with CLI %s", async (version) => {
+    function historyRequests(logPath: string) {
+      return readProtocolLog(logPath).filter(({ method }) =>
+        method === "thread/turns/list" || method === "thread/metadata/list" || method === "thread/items/list");
+    }
+
+    function historyViews(logPath: string) {
+      return historyRequests(logPath).map(({ method, params }) =>
+        method === "thread/turns/list" ? (params as { itemsView: string }).itemsView : method);
+    }
+
+    function summary(id: string, clientId: string, data: unknown[] = [], nextCursor: string | null = null) {
+      return { ...turn(id, clientId), itemsView: "summary", metadata: { data, nextCursor } };
+    }
+
+    function deferredMessage(turnId: string, clientId: string) {
+      const item = turn(turnId, clientId).items[0];
+      return {
+        turnId,
+        item: {
+          ...item,
+          content: [...item.content, {
+            type: "image", detail: null,
+            imageRef: { turnId, itemId: item.id, index: 1, width: 100, height: 100, sourceKey: null },
+          }],
+        },
+      };
+    }
+
+    function steer(turnId: string, type = "steer", contentIndex = 0) {
+      return { turnId, sourceItemId: "item-1", firstSeenOrdinal: 1,
+        record: { type, contentIndex, clientId: "input-1", input: { type: "text", text: "Another message", text_elements: [] } } };
+    }
+
+    it.each(["0.153.0", "0.166.0", "0.176.1", "0.177.0-alpha.1", "unknown"])("finds accepted input by identity on a later page with CLI %s", async (version) => {
       vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", version);
       const { driver, logPath } = setup([
         { cursor: null, result: { data: [turn("decoy", "another-input")], nextCursor: "empty-page" } },
@@ -601,13 +744,220 @@ describe("codex.driver / app-server protocol", () => {
       ]);
       await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread"))
         .resolves.toEqual({ accepted: true, turnId: "accepted-turn" });
-      const messages = readProtocolLog(logPath);
-      expect(messages.filter((message) => message.method === "thread/turns/list").map((message) => message.params))
+      expect(historyRequests(logPath).map((message) => message.params))
         .toEqual([undefined, "empty-page", "older-page"].map((cursor) => ({
           threadId: "stored-thread", limit: 50, sortDirection: "desc", itemsView: "full",
           ...(cursor ? { cursor } : {}),
         })));
-      expect(messages.some((message) => message.method === "thread/read")).toBe(false);
+      expect(readProtocolLog(logPath).some((message) => message.method === "thread/read")).toBe(false);
+    });
+
+    it.each([
+      { version: "0.177.0", deferImages: false },
+      { version: "0.177.1", deferImages: false },
+      { version: "0.178.0-alpha.1", deferImages: false },
+      { version: "0.178.0", deferImages: true },
+      { version: NEWER_THAN_TESTED, deferImages: true },
+    ])("confirms a queued message from summaries alone with CLI $version", async ({ version, deferImages }) => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", version);
+      const accepted = summary("accepted-turn", "input-1");
+      const { driver, logPath } = setup([
+        { itemsView: "summary", cursor: null, result: { data: [summary("decoy", "another-input")], nextCursor: "empty" } },
+        { itemsView: "summary", cursor: "empty", result: { data: [], nextCursor: "older" } },
+        { itemsView: "summary", cursor: "older", result: {
+          data: [deferImages ? { ...accepted, items: [deferredMessage("accepted-turn", "input-1").item] } : accepted],
+          nextCursor: "unused",
+        } },
+      ]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread"))
+        .resolves.toEqual({ accepted: true, turnId: "accepted-turn" });
+      expect(historyRequests(logPath).map(({ params }) => params)).toEqual([undefined, "empty", "older"].map((cursor) => ({
+        threadId: "stored-thread", limit: 50, sortDirection: "desc", itemsView: "summary",
+        ...(deferImages ? { deferImages: true } : {}), ...(cursor ? { cursor } : {}),
+      })));
+    });
+
+    it.each(["steer", "steerInlineImage"])("confirms a %s from the matching turn's embedded metadata", async (type) => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", CODEX_APP_SERVER_PROTOCOL_VERSION);
+      const { driver, logPath } = setup([{ itemsView: "summary", cursor: null, result: {
+        data: [
+          summary("unrelated", "input-2", [steer("other-turn", type)], "unused-metadata"),
+          summary("accepted-turn", "input-3", [steer("accepted-turn", type)]),
+        ],
+        nextCursor: "unused-turns",
+      } }]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread"))
+        .resolves.toEqual({ accepted: true, turnId: "accepted-turn" });
+      expect(historyRequests(logPath)).toHaveLength(1);
+    });
+
+    it("follows empty metadata pages in the same turn scope and keeps cursor sets separate", async () => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", CODEX_APP_SERVER_PROTOCOL_VERSION);
+      const turnId = "accepted-turn";
+      const method = "thread/metadata/list";
+      const { driver, logPath } = setup([
+        { itemsView: "summary", cursor: null, result: { data: [], nextCursor: "cursor-1" } },
+        { itemsView: "summary", cursor: "cursor-1", result: { data: [summary(turnId, "other", [], "cursor-1")], nextCursor: "unused" } },
+        { method, turnId, cursor: "cursor-1", result: { data: [], nextCursor: "cursor-2", unavailableTurnIds: [] } },
+        { method, turnId, cursor: "cursor-2", result: { data: [steer(turnId)], nextCursor: "unused", unavailableTurnIds: [] } },
+      ]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).resolves.toEqual({ accepted: true, turnId });
+      const requests = historyRequests(logPath);
+      expect(requests).toHaveLength(4);
+      expect(requests.slice(2)).toMatchObject(["cursor-1", "cursor-2"].map((cursor) => ({
+        method, params: { threadId: "stored-thread", turnId, cursor },
+      })));
+    });
+
+    it.each([
+      { probe: "0.177.1", running: "0.176.1", view: "full", deferImages: false },
+      { probe: "0.178.0", running: "0.177.1", view: "summary", deferImages: false },
+      { probe: "0.177.1", running: "0.178.0", view: "summary", deferImages: true },
+    ])("uses the running server's version $running if it differs from $probe", async ({ probe, running, view, deferImages }) => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", probe);
+      vi.stubEnv("MAINS_CODEX_FIXTURE_USER_AGENT", `mains/${running} (macOS)`);
+      const { driver, logPath } = setup([{
+        cursor: null, itemsView: view, result: { data: [view === "full" ? turn("t", "input-1") : summary("t", "input-1")], nextCursor: null },
+      }]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).resolves.toEqual({ accepted: true, turnId: "t" });
+      expect(historyRequests(logPath).map(({ params }) => params)).toEqual([{
+        threadId: "stored-thread", limit: 50, sortDirection: "desc", itemsView: view,
+        ...(deferImages ? { deferImages: true } : {}),
+      }]);
+    });
+
+    it.each([
+      { reason: "no matching entry", data: [summary("t", "other")] },
+      { reason: "unavailable metadata", data: [{ ...summary("t", "other"), metadata: null }] },
+      { reason: "a live turn", data: [{ ...summary("t", "other", [steer("t")]), status: "inProgress" }] },
+      { reason: "an interrupted turn", data: [{ ...summary("t", "other", [steer("t")]), status: "interrupted" }] },
+      { reason: "an empty summary", data: [] },
+    ])("recovers a steer from full user messages after $reason", async ({ data }) => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.177.1");
+      const full = turn("t", "other");
+      full.items.push({ ...full.items[0], id: "second-message", clientId: "input-1" });
+      const { driver, logPath } = setup([
+        { itemsView: "summary", cursor: null, result: { data, nextCursor: null } },
+        { itemsView: "full", cursor: null, result: { data: [full], nextCursor: "unneeded" } },
+      ]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).resolves.toEqual({ accepted: true, turnId: "t" });
+      expect(historyRequests(logPath).map(({ params }) => params)).toEqual(["summary", "full"].map(itemsView => ({
+        threadId: "stored-thread", limit: 50, sortDirection: "desc", itemsView,
+      })));
+    });
+
+    it("checks paginated items with deferred images when a live steer is absent from its summary", async () => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.178.0");
+      const method = "thread/items/list";
+      const { driver, logPath } = setup([
+        { itemsView: "summary", cursor: null, result: {
+          data: [{ ...summary("live-turn", "original-input"), status: "inProgress" }], nextCursor: null,
+        } },
+        { method, cursor: null, result: { data: [deferredMessage("live-turn", "original-input")], nextCursor: "older" } },
+        { method, cursor: "older", result: { data: [deferredMessage("live-turn", "input-1")], nextCursor: "unused" } },
+      ]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).resolves.toEqual({
+        accepted: true, turnId: "live-turn",
+      });
+      expect(historyRequests(logPath)).toEqual([
+        expect.objectContaining({ method: "thread/turns/list", params: {
+          threadId: "stored-thread", limit: 50, sortDirection: "desc", itemsView: "summary", deferImages: true,
+        } }),
+        ...[undefined, "older"].map(cursor => expect.objectContaining({ method, params: {
+          threadId: "stored-thread", limit: 100, sortDirection: "desc", deferImages: true, ...(cursor ? { cursor } : {}),
+        } })),
+      ]);
+    });
+
+    it("retains full turn history on a current CLI when the store does not support item pagination", async () => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.178.0");
+      const { driver, logPath } = setup([
+        { itemsView: "summary", cursor: null, result: { data: [], nextCursor: null } },
+        { method: "thread/items/list", cursor: null, error: { code: -32601, message: "thread/items/list is not supported yet" } },
+        { itemsView: "full", cursor: null, result: { data: [turn("legacy-turn", "input-1")], nextCursor: null } },
+      ]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).resolves.toEqual({
+        accepted: true, turnId: "legacy-turn",
+      });
+      expect(historyViews(logPath)).toEqual(["summary", "thread/items/list", "full"]);
+      expect(historyRequests(logPath).at(-1)?.params).toEqual({
+        threadId: "stored-thread", limit: 50, sortDirection: "desc", itemsView: "full",
+      });
+    });
+
+    it.each([
+      { reply: { error: { code: -32603, message: "Item history unavailable" } }, message: "Item history unavailable" },
+      { reply: { result: { data: [{ turnId: "t", item: { type: "userMessage" } }], nextCursor: null } }, message: "incomplete item history" },
+      { reply: { result: { data: [], nextCursor: "next" } }, message: "repeated pagination cursor" },
+    ])("keeps delivery unknown on item history failure: $message", async ({ reply, message }) => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.178.0");
+      const method = "thread/items/list";
+      const { driver, logPath } = setup([
+        { itemsView: "summary", cursor: null, result: { data: [], nextCursor: null } },
+        { method, cursor: null, result: { data: [], nextCursor: "next" } },
+        { method, cursor: "next", ...reply },
+      ]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).rejects.toThrow(message);
+      expect(historyViews(logPath)).toEqual(["summary", method, method]);
+    });
+
+    it.each([
+      { reason: "unsupported", reply: { error: { code: -32601, message: "Method not found" } } },
+      { reason: "a repeated cursor", reply: { result: { data: [], nextCursor: "next", unavailableTurnIds: [] } } },
+      { reason: "an unavailable turn", reply: { result: { data: [steer("t")], nextCursor: null, unavailableTurnIds: ["t"] } } },
+      { reason: "a foreign turn", reply: { result: { data: [steer("foreign")], nextCursor: null, unavailableTurnIds: [] } } },
+    ])("restarts item history when metadata reports $reason", async ({ reply }) => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", CODEX_APP_SERVER_PROTOCOL_VERSION);
+      const { driver, logPath } = setup([
+        { itemsView: "summary", cursor: null, result: { data: [summary("t", "other", [], "next")], nextCursor: null } },
+        { method: "thread/metadata/list", turnId: "t", cursor: "next", ...reply },
+        { method: "thread/items/list", cursor: null, result: { data: [], nextCursor: "next" } },
+        { method: "thread/items/list", cursor: "next", result: { data: [deferredMessage("real", "input-1")], nextCursor: null } },
+      ]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).resolves.toEqual({ accepted: true, turnId: "real" });
+      expect(historyViews(logPath)).toEqual(["summary", "thread/metadata/list", "thread/items/list", "thread/items/list"]);
+    });
+
+    it("rejects lookalike IDs and checks all original pages before reporting absence", async () => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", CODEX_APP_SERVER_PROTOCOL_VERSION);
+      const decoy = { ...summary("t", "other", [
+        steer("foreign"), steer("t", "attachment"), steer("t", "webSearch"), steer("t", "steer", 1),
+      ]), clientTurnId: "input-1" };
+      const { driver, logPath } = setup([
+        { itemsView: "summary", cursor: null, result: { data: [decoy], nextCursor: null } },
+        { method: "thread/items/list", cursor: null, result: { data: [deferredMessage("t", "other")], nextCursor: "last" } },
+        { method: "thread/items/list", cursor: "last", result: { data: [], nextCursor: null } },
+      ]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).resolves.toEqual({ accepted: false });
+      expect(historyViews(logPath)).toEqual(["summary", "thread/items/list", "thread/items/list"]);
+      expect(readProtocolLog(logPath).map(({ method }) => method)).toEqual([
+        "initialize", "initialized", "thread/turns/list", "thread/items/list", "thread/items/list",
+      ]);
+    });
+
+    it("keeps delivery unknown if full history fails after a summary cursor loop", async () => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.177.1");
+      const { driver, logPath } = setup([
+        { itemsView: "summary", cursor: null, result: { data: [], nextCursor: "loop" } },
+        { itemsView: "summary", cursor: "loop", result: { data: [], nextCursor: "loop" } },
+        { itemsView: "full", cursor: null, error: { code: -32603, message: "Full history unavailable" } },
+      ]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).rejects.toThrow("Full history unavailable");
+      expect(historyViews(logPath)).toEqual(["summary", "summary", "full"]);
+    });
+
+    it.each([
+      { data: [summary("partial", "other")], nextCursor: null },
+      { data: [], nextCursor: "" },
+      { data: [] },
+    ])("never treats partial full history as proof of absence (%#)", async (result) => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.177.1");
+      const { driver, logPath } = setup([
+        { itemsView: "summary", cursor: null, error: { code: -32602, message: "Unsupported view" } },
+        { itemsView: "full", cursor: null, result },
+      ]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).rejects.toThrow(/incomplete|invalid pagination/);
+      expect(historyViews(logPath)).toEqual(["summary", "full"]);
     });
 
     it("reports unaccepted input only after the last history page", async () => {
@@ -617,6 +967,23 @@ describe("codex.driver / app-server protocol", () => {
       ]);
       await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread")).resolves.toEqual({ accepted: false });
       expect(readProtocolLog(logPath).filter((message) => message.method === "thread/turns/list")).toHaveLength(2);
+    });
+
+    it("uses the user message ID even when a different turn has that clientTurnId", async () => {
+      vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", CODEX_APP_SERVER_PROTOCOL_VERSION);
+      const { driver } = setup([{
+        cursor: null,
+        result: {
+          data: [
+            { ...summary("decoy", "other-input"), clientTurnId: "input-1" },
+            { ...summary("accepted-turn", "input-1"), clientTurnId: null },
+          ],
+          nextCursor: null,
+          backwardsCursor: null,
+        },
+      }]);
+      await expect(driver.getInputStatus!("run-1", "input-1", "stored-thread"))
+        .resolves.toEqual({ accepted: true, turnId: "accepted-turn" });
     });
 
     it("stops reading as soon as acceptance is confirmed", async () => {
@@ -866,12 +1233,13 @@ describe("codex.driver / app-server protocol", () => {
     expect(fs.existsSync(bridgeScript)).toBe(false);
     expect(events).toContainEqual(expect.objectContaining({ type: "closed", reason: "ended" }));
   });
-  it("reads and writes the Codex 0.174 account voice without passing the old override to the call", async () => {
+
+  it.each(["0.174.0", "0.175.0", "0.176.0-alpha.1", "0.176.0", CODEX_APP_SERVER_PROTOCOL_VERSION])("uses the Codex %s account voice without a per-call override", async (version) => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-account-voice-"));
     tempDirs.push(tempDir);
     const logPath = path.join(tempDir, "protocol.jsonl");
     vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
-    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.174.0");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", version);
     vi.stubEnv("MAINS_CODEX_FIXTURE_ACCOUNT_VOICE", "rio");
 
     const driver = createCodexDriver({ binary: fixtureBinary, realtimeVoice: "cove" });
@@ -888,6 +1256,11 @@ describe("codex.driver / app-server protocol", () => {
       "account/voiceSettings/write", "account/voiceSettings/read",
     ]);
     expect(preferenceRequests[2].params).toEqual({ voice: "maple" });
+    const supportsPreviews = version === "0.176.0" || version === CODEX_APP_SERVER_PROTOCOL_VERSION;
+    for (const read of preferenceRequests.filter(({ method }) => method === "account/voiceSettings/read")) {
+      if (supportsPreviews) expect(read.params).toEqual({ spokenLanguage: "en" });
+      else expect(read).not.toHaveProperty("params");
+    }
 
     const base = request("account-voice-run");
     const acquired = await driver.createSession(base);
@@ -900,6 +1273,60 @@ describe("codex.driver / app-server protocol", () => {
     expect(started?.params).toMatchObject({ version: "v3", transport: { type: "webrtc" } });
     expect(started?.params).not.toHaveProperty("voice");
     await driver.stopRealtime!(base.runId, "account-voice-attempt");
+  });
+
+  it("reads English preview metadata for every advertised account voice in a single read", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-voice-previews-"));
+    tempDirs.push(dir);
+    const log = path.join(dir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", log);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.175.0");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_USER_AGENT", "codex/0.177.1");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_ACCOUNT_VOICE", "fathom");
+    const ids = ["fathom", "vale", "maple", "cove", "glimmer", "bubbie", "orbit", "ember", "juniper", "breeze",
+      "aube", "rivage", "sonna", "miko", "neer", "leher", "himari", "rindo", "haetsal", "hanul", "viola",
+      "rio", "tonada", "faro", "arrullo", "tinta"];
+    const voices = ids.map((voice) => ({
+      voice, name: voice === "fathom" ? "Arbor" : voice,
+      accent: voice === "aube" ? "French" : null, description: voice === "fathom" ? "Easygoing" : null,
+      previewUrl: `https://persistent.oaistatic.com/voice/previews/${voice}.en.12345678.m4a`,
+    }));
+    vi.stubEnv("MAINS_CODEX_FIXTURE_ACCOUNT_VOICES", JSON.stringify(voices));
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+    const catalog = await driver.listRealtimeVoices!();
+    expect(catalog.voices).toEqual(ids);
+    expect(catalog.accountPreference?.voiceNames.fathom).toBe("Arbor");
+    const details = catalog.accountPreference?.voiceDetails;
+    expect(details?.fathom.description).toBe("Easygoing");
+    expect(details?.aube.accent).toBe("French");
+    expect(ids.map((id) => details?.[id].previewUrl)).toEqual(voices.map((v) => v.previewUrl));
+    const reads = readProtocolLog(log).filter(({ method }) => String(method).startsWith("account/voiceSettings/"));
+    expect(reads).toEqual([expect.objectContaining({ method: "account/voiceSettings/read", params: { spokenLanguage: "en" } })]);
+  });
+
+  it("remembers a legacy voice read after a language rejection and drops unsafe or non-English previews", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-voice-legacy-"));
+    tempDirs.push(dir);
+    const log = path.join(dir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", log);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.177.1");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_REJECT_VOICE_LANGUAGE", "1");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_ACCOUNT_VOICE", "cove");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_ACCOUNT_VOICES", JSON.stringify([
+      { voice: "cove", name: "Cove", previewUrl: "https://persistent.oaistatic.com/voice/previews/cove.tr.test.m4a" },
+      { voice: "new", name: "Future", previewUrl: "https://example.org/voice/previews/new.en.test.m4a" },
+      { voice: "unknown", name: "Unknown", previewUrl: null },
+    ]));
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const catalog = await driver.listRealtimeVoices!();
+      expect(catalog.voices).toEqual(["cove", "new", "unknown"]);
+      expect(catalog.accountPreference?.voiceDetails).toBeUndefined();
+    }
+    const reads = readProtocolLog(log).filter(({ method }) => method === "account/voiceSettings/read");
+    expect(reads.map(({ params }) => params)).toEqual([{ spokenLanguage: "en" }, undefined, undefined]);
   });
 
   it.each([
@@ -1229,6 +1656,31 @@ describe("codex.driver / app-server protocol", () => {
     );
   });
 
+  it.each(["0.153.0", "0.177.1"])("keeps a saved MCP App bound to its registration with Codex %s", async version => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-mcp-registration-"));
+    tempDirs.push(dir);
+    const log = path.join(dir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", log);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", version);
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+    const scope = { runId: "run-mcp-env", server: "canvas", environmentId: "remote" };
+    await driver.createSession(request(scope.runId));
+    const read = () => driver.readMcpAppResource!({ ...scope, uri: "ui://canvas/board" });
+    const call = () => driver.callMcpAppTool!({ ...scope, tool: "list" });
+    if (version === "0.153.0") {
+      await expect(read()).rejects.toThrow("MCP environments");
+      await expect(call()).rejects.toThrow("MCP environments");
+      expect(readProtocolLog(log).some(({ method }) => String(method).startsWith("mcpServer/"))).toBe(false);
+    } else {
+      await read();
+      await call();
+      const registration = { threadId: "thread-1", server: "canvas", environmentId: "remote" };
+      expect(readProtocolLog(log).filter(({ method }) => String(method).startsWith("mcpServer/")).map(c => c.params))
+        .toEqual([{ ...registration, uri: "ui://canvas/board" }, { ...registration, tool: "list" }]);
+    }
+  });
+
   it("targets the selected MCP App account on the tested Codex protocol", async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-driver-"));
     tempDirs.push(tempDir);
@@ -1426,8 +1878,85 @@ describe("codex.driver / app-server protocol", () => {
     });
   });
 
-  it("reports the generated app-server version as supported", async () => {
-    process.env.MAINS_CODEX_FIXTURE_VERSION = CODEX_APP_SERVER_PROTOCOL_VERSION;
+  it("tests the initialized App Server, account and catalog without starting a conversation", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-connection-"));
+    tempDirs.push(dir);
+    const logPath = path.join(dir, "rpc.log");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_ACCOUNT", "no-openai-auth");
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+
+    const report = await driver.testCodexConnection!();
+    expect(report.steps.map(({ step, status }) => [step, status])).toEqual([
+      ["cli", "passed"], ["appServer", "passed"], ["account", "passed"], ["models", "passed"],
+    ]);
+    expect(report.steps[2].detail).toContain("does not require OpenAI sign-in");
+    const requests = readProtocolLog(logPath);
+    expect(requests.map(({ method }) => method)).toEqual(["initialize", "initialized", "account/read", "model/list"]);
+    expect(requests[2].params).toEqual({ refreshToken: false });
+    expect(requests[3].params).toEqual({ limit: 1 });
+  });
+
+  it("stops at the CLI when Codex is missing or too old", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-connection-"));
+    tempDirs.push(dir);
+    const absent = createCodexDriver({ binary: path.join(dir, "missing") });
+    drivers.push(absent);
+    expect((await absent.testCodexConnection!()).steps).toEqual([
+      { step: "cli", status: "failed", detail: expect.stringContaining("executable was not found") },
+    ]);
+
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.152.9");
+    const old = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(old);
+    expect((await old.testCodexConnection!()).steps).toEqual([
+      { step: "cli", status: "failed", detail: expect.stringContaining("0.153.0 or newer") },
+    ]);
+  });
+
+  it.each([
+    { method: "initialize", step: "appServer", preceding: ["cli"] },
+    { method: "account/read", step: "account", preceding: ["cli", "appServer"] },
+    { method: "model/list", step: "models", preceding: ["cli", "appServer", "account"] },
+  ])("reports a $method failure against its step and redacts credentials", async ({ method, step, preceding }) => {
+    const apiKey = "fixture-configured-key";
+    vi.stubEnv("MAINS_CODEX_FIXTURE_RPC_ERROR", JSON.stringify({
+      method, code: -32603, message: `Fixture failure for ${apiKey}`, data: "unrelated details",
+    }));
+    const driver = createCodexDriver({ binary: fixtureBinary, apiKey });
+    drivers.push(driver);
+
+    const { steps } = await driver.testCodexConnection!();
+    expect(steps.slice(0, -1).map(({ step, status }) => [step, status])).toEqual(preceding.map((id) => [id, "passed"]));
+    expect(steps.at(-1)).toEqual({
+      step, status: "failed", detail: expect.stringContaining("Fixture failure for [redacted]"),
+    });
+    expect(JSON.stringify(steps)).not.toContain(apiKey);
+  });
+
+  it("asks for sign-in before reading the models when the configured account requires it", async () => {
+    vi.stubEnv("MAINS_CODEX_FIXTURE_ACCOUNT", "signed-out");
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+    expect((await driver.testCodexConnection!()).steps).toEqual([
+      { step: "cli", status: "passed", detail: expect.any(String) },
+      { step: "appServer", status: "passed", detail: expect.any(String) },
+      { step: "account", status: "failed", detail: "Sign in to Codex, then test the connection again." },
+    ]);
+  });
+
+  it("reports a catalog with no selectable models as a model step failure", async () => {
+    vi.stubEnv("MAINS_CODEX_FIXTURE_EMPTY_MODELS", "1");
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+    expect((await driver.testCodexConnection!()).steps.at(-1)).toEqual({
+      step: "models", status: "failed", detail: "Codex returned no selectable models.",
+    });
+  });
+
+  it.each(["0.153.0", "0.173.0", "0.176.0", CODEX_APP_SERVER_PROTOCOL_VERSION])("reports Codex %s as supported", async (version) => {
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", version);
 
     const driver = createCodexDriver({
       binary: fixtureBinary,
@@ -1438,7 +1967,7 @@ describe("codex.driver / app-server protocol", () => {
     const accountInfo = await driver.getAccountInfo?.();
 
     expect(accountInfo?.cli).toMatchObject({
-      version: CODEX_APP_SERVER_PROTOCOL_VERSION,
+      version,
       outdated: false,
       compatibility: "supported",
       minimumVersion: "0.153.0",
@@ -1495,6 +2024,65 @@ describe("codex.driver / app-server protocol", () => {
       ),
     );
     warn.mockRestore();
+  });
+
+  it.each([
+    ["0.153.0", "0.153.0", false],
+    ["0.177.1", "0.166.0", false],
+    ["0.167.0", "0.167.0-alpha.1", false],
+    ["0.167.0", "0.167.0", true],
+    ["0.153.0", "0.177.1", true],
+  ] as const)("uses the running server for rate limits with CLI %s and server %s", async (cli, server, summaries) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-rate-limits-"));
+    tempDirs.push(dir);
+    const log = path.join(dir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", log);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", cli);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_USER_AGENT", `codex/${server}`);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_RESET_CREDIT", "1");
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+    // A usage poll alone must not spawn the CLI.
+    await expect(driver.getRateLimits!("summary")).resolves.toBeNull();
+    expect(readProtocolLog(log)).toEqual([]);
+    await driver.listModels!();
+    const summary = await driver.getRateLimits!("summary");
+    expect(summary?.rateLimitResetCredits).toMatchObject({ availableCount: 1 });
+    if (summaries) expect(summary?.rateLimitResetCredits).toEqual({ availableCount: 1, detailsSkipped: true });
+    else expect(summary?.rateLimitResetCredits?.credits?.[0]?.id).toBe("credit-1");
+    expect(summary?.ordinaryUsageAllowed).toBe(true);
+    expect(summary?.rateLimitsByLimitId?.base_model_inference.normalModelSlug).toBe("gpt-5.6-luna");
+    await driver.createSession(request("run-usage-check"));
+    const full = await driver.getRateLimits!();
+    expect(full?.rateLimitResetCredits?.credits?.[0]).toMatchObject({ id: "credit-1", title: "Weekly reset", expiresAt: 200 });
+    expect(full?.rateLimitResetCredits).not.toHaveProperty("detailsSkipped");
+    const calls = readProtocolLog(log);
+    const reads = calls.filter(({ method }) => method === "account/rateLimits/read");
+    expect(reads.length).toBeGreaterThanOrEqual(4);
+    for (const read of reads.slice(0, -1)) {
+      if (summaries) expect(read.params).toEqual({ excludeResetCreditDetails: true });
+      else expect(read).not.toHaveProperty("params");
+    }
+    expect(reads.at(-1)).not.toHaveProperty("params");
+    expect(calls.some(({ method }) => method === "account/rateLimitResetCredit/consume")).toBe(false);
+  });
+
+  it("retries a rejected rate-limit summary once and remembers the parameterless form", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-rate-retry-"));
+    tempDirs.push(dir);
+    const log = path.join(dir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", log);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", "0.177.1");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_REJECT_RATE_SUMMARY", "1");
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+    await driver.getAccountInfo!();
+    for (let i = 0; i < 2; i++) {
+      const result = await driver.getRateLimits!("summary");
+      expect(result?.rateLimitResetCredits).toEqual({ availableCount: 1 });
+    }
+    const reads = readProtocolLog(log).filter(({ method }) => method === "account/rateLimits/read");
+    expect(reads.map(({ params }) => params)).toEqual([{ excludeResetCreditDetails: true }, undefined, undefined]);
   });
 
   it("maps current account variants and complete rate-limit responses", async () => {
@@ -2696,6 +3284,23 @@ describe("codex.driver / app-server protocol", () => {
       threadId: "thread-1",
       turnId: "turn-thread-1",
     });
+  });
+
+  it("keeps the app-server open for the last interrupt acknowledgement during shutdown", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const driver = createCodexDriver({ binary: fixtureBinary, timeout: 2000 });
+    drivers.push(driver);
+    const acquired = await driver.createSession({ ...request("shutdown-abort"), goal: "timeout turn" });
+    const controller = new AbortController();
+    const events: Array<Record<string, unknown>> = [];
+    const execution = driver.executePrompt(acquired.session, acquired.prompt, async (event) => {
+      events.push(event as unknown as Record<string, unknown>);
+    }, controller.signal);
+    await waitForDriverEvent(events, (event) => event.type === "context_usage", "live turn");
+    controller.abort();
+    await driver.shutdown!();
+    await expect(execution).resolves.toMatchObject({ status: "canceled" });
+    expect(warn).not.toHaveBeenCalledWith("[CodexDriver]", expect.stringContaining("Failed to interrupt turn"), expect.anything());
   });
 
   it("finalizes an aborted active turn without waiting for timeout", async () => {

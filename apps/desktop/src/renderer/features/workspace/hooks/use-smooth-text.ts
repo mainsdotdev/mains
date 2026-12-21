@@ -6,6 +6,7 @@ const INITIAL_BUFFER_MS = 120;
 const CATCH_UP_SECONDS = 1.2;
 const RATE_BLEND_MS = 240;
 const INITIAL_REVEAL_CHARS = 180;
+const FINAL_REVEAL_MS = 700;
 
 /**
  * Reveal a character budget without splitting a surrogate pair. A zero budget
@@ -24,8 +25,9 @@ export function advanceReveal(target: string, displayed: string, characters = 1)
 /**
  * Buffer live text briefly and reveal it on a wall-clock character budget.
  * Blend speed changes instead of accelerating on every packet. Once the server
- * finishes, drain the remaining buffer at its current speed. Settled history
- * shows immediately; remounting a long live report only animates its tail.
+ * finishes, keep the current pace for short tails and ease larger bursts
+ * to completion within FINAL_REVEAL_MS of the first post-stream frame.
+ * Settled history shows immediately; a remounted live report animates its tail.
  */
 export function useSmoothText(target: string, enabled: boolean): string {
   const reducedMotion = usePrefersReducedMotion();
@@ -39,33 +41,32 @@ export function useSmoothText(target: string, enabled: boolean): string {
   const targetRef = useRef(target);
   const rafRef = useRef<number | null>(null);
   const activeRef = useRef(enabled && !reducedMotion);
-  const streamingRef = useRef(enabled);
+  const finishRef = useRef<{ start: number | null; from: number } | null>(null);
   const startedRef = useRef(false);
 
   useEffect(() => {
     targetRef.current = target;
-    if (enabled && !streamingRef.current) startedRef.current = false;
-    streamingRef.current = enabled;
-    if (enabled && !activeRef.current) {
+    if (enabled && !reducedMotion && (!activeRef.current || finishRef.current)) {
+      startedRef.current = false;
+      finishRef.current = null;
       activeRef.current = true;
       setActive(true);
     }
-    if (reducedMotion || !activeRef.current || !target.startsWith(displayedRef.current)) {
+    if (
+      reducedMotion || !activeRef.current ||
+      target === displayedRef.current || !target.startsWith(displayedRef.current)
+    ) {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
+      finishRef.current = null;
       displayedRef.current = target;
       activeRef.current = enabled && !reducedMotion;
       setActive(activeRef.current);
       setDisplayed(target);
       return;
     }
-    if (displayedRef.current === target) {
-      if (!enabled) {
-        activeRef.current = false;
-        setActive(false);
-      }
-      return;
-    }
+    // A later persisted snapshot may extend the target. Keep the original clock.
+    if (!enabled) finishRef.current ??= { start: null, from: displayedRef.current.length };
     if (rafRef.current !== null) return;
 
     let lastFrame: number | null = null;
@@ -81,12 +82,22 @@ export function useSmoothText(target: string, enabled: boolean): string {
       // character per frame. Keep the same clock across incoming SDK chunks.
       const elapsed = Math.min(Math.max(0, now - Math.max(lastFrame, revealAfter)), 64);
       lastFrame = now;
-      const backlog = targetRef.current.length - displayedRef.current.length;
-      if (streamingRef.current) {
+      const finish = finishRef.current;
+      if (!finish) {
+        const backlog = targetRef.current.length - displayedRef.current.length;
         const desiredRate = Math.max(BASE_CHARS_PER_SECOND, backlog / CATCH_UP_SECONDS);
         rate += (desiredRate - rate) * (1 - Math.exp(-elapsed / RATE_BLEND_MS));
       }
       budget += rate * elapsed / 1000;
+      if (finish) {
+        // Smoothstep starts at zero so the first frame retains its live pace.
+        // Use wall time even if frames stall and the live delta above is capped.
+        finish.start ??= now;
+        const t = Math.min(1, (now - finish.start) / FINAL_REVEAL_MS);
+        const progress = t * t * (3 - 2 * t);
+        const minimum = finish.from + Math.floor((targetRef.current.length - finish.from) * progress);
+        budget = Math.max(budget, minimum - displayedRef.current.length);
+      }
       const next = advanceReveal(targetRef.current, displayedRef.current, budget);
       budget = Math.max(0, budget - (next.length - displayedRef.current.length));
       if (next !== displayedRef.current) {
@@ -95,7 +106,8 @@ export function useSmoothText(target: string, enabled: boolean): string {
         setDisplayed(next);
       }
       rafRef.current = next === targetRef.current ? null : requestAnimationFrame(tick);
-      if (rafRef.current === null && !streamingRef.current) {
+      if (rafRef.current === null && finish) {
+        finishRef.current = null;
         activeRef.current = false;
         setActive(false);
       }

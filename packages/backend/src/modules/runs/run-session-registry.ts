@@ -2,8 +2,24 @@ import type { RunSession, RunSessionResult } from "./run-session";
 
 const activeSessions = new Map<string, RunSession>();
 const idleWaiters = new Map<string, Array<() => void>>();
+// Title generation can outlive the turn, including after a Mate has reported.
+const titles = new Map<AbortController, Promise<void>>();
+let closing = false;
 
 export const runSessionRegistry = {
+  open(): void {
+    closing = false;
+  },
+
+  async trackTitle(work: (signal: AbortSignal) => Promise<void>): Promise<void> {
+    if (closing) return;
+    const controller = new AbortController();
+    const task = work(controller.signal);
+    titles.set(controller, task);
+    try { await task; }
+    finally { titles.delete(controller); }
+  },
+
   register(runId: string, session: RunSession): void {
     activeSessions.set(runId, session);
   },
@@ -33,19 +49,14 @@ export const runSessionRegistry = {
     return activeSessions.values();
   },
 
-  /**
-   * Force-finalize every active session with `status: "failed"`.
-   * Called on app shutdown so running runs don't sit as `status: "running"`
-   * across an app restart.
-   *
-   * Fire-and-forget by design — each session's finalize is idempotent and
-   * handles its own errors; the caller (before-quit hook) cannot await
-   * arbitrarily long DB writes.
-   */
-  shutdownAll(reason: string = "App quit during run"): void {
+  /** Cancel unfinished generation, but finish accepted writes before SQLite closes. */
+  async shutdownAll(reason: string = "App quit during run"): Promise<void> {
+    closing = true;
+    for (const controller of titles.keys()) controller.abort();
     const result: RunSessionResult = { status: "failed", summary: reason };
-    for (const session of activeSessions.values()) {
-      void session.finalize(result);
-    }
+    await Promise.allSettled([
+      ...titles.values(),
+      ...Array.from(activeSessions.values(), (session) => session.finalize(result)),
+    ]);
   },
 };

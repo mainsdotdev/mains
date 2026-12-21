@@ -3,6 +3,7 @@ import Foundation
 /// Places the sidebar inline in wide windows and over the retained pane in narrow ones.
 public struct SidebarPanePlan: Equatable, Sendable {
     public let sidebarWidth: CGFloat
+    public let dragDistance: CGFloat
     public let contentOffset: CGFloat
     public let contentWidth: CGFloat
     public let overlayProgress: CGFloat
@@ -13,12 +14,14 @@ public struct SidebarPanePlan: Equatable, Sendable {
 
     public static func make(width: CGFloat, regular: Bool, pinned: Bool, open: Bool, drag: CGFloat = 0) -> Self {
         let width = max(1, width)
-        let sidebarWidth = min(regular ? 320 : 360, width * 0.82)
-        let reveal = pinned ? sidebarWidth : min(sidebarWidth, max(0, (open ? sidebarWidth : 0) + drag))
         let inline = pinned || supportsInline(width: width, regular: regular)
+        let sidebarWidth = inline ? min(320, width) : width
+        // A full-width overlay should still open and close within thumb reach.
+        let dragDistance = inline ? sidebarWidth : min(regular ? 320 : 360, width * 0.82)
+        let reveal = pinned ? dragDistance : min(dragDistance, max(0, (open ? dragDistance : 0) + drag))
         let offset = inline ? reveal : 0
-        return Self(sidebarWidth: sidebarWidth, contentOffset: offset, contentWidth: width - offset,
-                    overlayProgress: inline ? 0 : reveal / sidebarWidth, blocksContent: open && !inline,
+        return Self(sidebarWidth: sidebarWidth, dragDistance: dragDistance, contentOffset: offset, contentWidth: width - offset,
+                    overlayProgress: inline ? 0 : reveal / dragDistance, blocksContent: open && !inline,
                     isInline: offset > 0)
     }
 }

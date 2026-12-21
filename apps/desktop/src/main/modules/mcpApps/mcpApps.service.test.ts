@@ -69,6 +69,17 @@ describe("mcpAppsService", () => {
     expect(harness.readResource).not.toHaveBeenCalled();
   });
 
+  it("preserves the selected environment for a conversation's resource and tool", async () => {
+    const scope = { runId: "run-1", server: "canvas", environmentId: "remote" };
+    const uri = "ui://canvas/board";
+    harness.readResource.mockResolvedValue({ contents: [{ uri, mimeType: "text/html", text: "<main>Board</main>" }] });
+    harness.callTool.mockResolvedValue({ content: [] });
+    await mcpAppsService.readResource({ ...scope, resourceUri: uri });
+    await mcpAppsService.callTool({ ...scope, tool: "list" });
+    expect(harness.readResource).toHaveBeenCalledWith(expect.objectContaining({ ...scope, uri }));
+    expect(harness.callTool).toHaveBeenCalledWith(expect.objectContaining({ ...scope, tool: "list" }));
+  });
+
   it("reads app HTML and normalizes standard plus compatibility resource metadata", async () => {
     harness.readResource.mockResolvedValue({
       contents: [{
@@ -213,6 +224,13 @@ describe("mcpAppsService", () => {
     await expect(mcpAppsService.readResource({
       sessionId: "app-session", server: app.server, resourceUri: "ui://other/app.html",
     })).rejects.toThrow("does not belong");
+    await expect(mcpAppsService.readResource({
+      sessionId: "app-session", server: app.server, resourceUri: app.resourceUri, environmentId: "foreign",
+    })).rejects.toThrow("does not belong");
+    await expect(mcpAppsService.callTool({
+      sessionId: "app-session", server: app.server, tool: "_dotcom_boards", environmentId: "foreign",
+    })).rejects.toThrow("does not belong");
+    expect(harness.callSessionTool).not.toHaveBeenCalled();
     await mcpAppsService.callTool({ sessionId: "app-session", server: app.server, tool: "_dotcom_boards" });
     expect(harness.callSessionTool).toHaveBeenCalledWith("app-session", "_dotcom_boards", undefined, undefined);
     expect(harness.findRunById).not.toHaveBeenCalled();

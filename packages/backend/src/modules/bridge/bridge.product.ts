@@ -1,4 +1,4 @@
-import { SEEDED_SPACE_IDS } from "@mains/contracts/spaces";
+import { FIXED_SPACE_IDS } from "@mains/contracts/spaces";
 import type { BridgeProjectScope } from "@mains/contracts/bridge";
 import type { SQLiteInstance } from "../../db/types";
 import { installBridgeCapture, portablePkSql, scopeSql } from "./bridge.capture";
@@ -112,7 +112,7 @@ export function removeBridgeReplicas(sqlite: SQLiteInstance, backendId: string, 
         INSERT OR IGNORE INTO bridge_cleanup SELECT 'atlas_page_revisions',v.id FROM atlas_page_revisions v WHERE NOT EXISTS(SELECT 1 FROM bridge_keep k WHERE k.table_name='atlas_items' AND k.pk=v.item_id);
         INSERT OR IGNORE INTO bridge_cleanup SELECT 'collection_sources',s.id FROM collection_sources s WHERE NOT EXISTS(SELECT 1 FROM bridge_keep k WHERE k.table_name='collections' AND k.pk=s.collection_id);`);
       for (const table of ["atlas_items", "atlas_tags", "collections", "spaces"]) {
-        const seeds = table === "spaces" ? `AND id NOT IN (${SEEDED_SPACE_IDS.map((id) => `'${id}'`).join(",")})` : "";
+        const seeds = table === "spaces" ? `AND id NOT IN (${FIXED_SPACE_IDS.map((id) => `'${id}'`).join(",")})` : "";
         sqlite.exec(`INSERT OR IGNORE INTO bridge_cleanup SELECT '${table}',id FROM ${table} WHERE NOT EXISTS(SELECT 1 FROM bridge_keep k WHERE k.table_name='${table}' AND k.pk=${table}.id) ${seeds};
           ${table === "atlas_items" ? "DELETE FROM atlas_items WHERE kind='page' AND id IN(SELECT pk FROM bridge_cleanup WHERE table_name='atlas_items');" : ""}
           DELETE FROM ${table} WHERE id IN(SELECT pk FROM bridge_cleanup WHERE table_name='${table}');`);

@@ -15,9 +15,14 @@ export function registerAccountIpc() {
     CHANNELS.account.update,
     handle((payload: unknown) => accountService.updateAccount(payload)),
   );
+  ipcMain.handle(
+    CHANNELS.account.importGitHubProfile,
+    handle((payload: unknown) => accountService.importGitHubProfile(payload)),
+  );
 }
 
 export function unregisterAccountIpc() {
   ipcMain.removeHandler(CHANNELS.account.get);
   ipcMain.removeHandler(CHANNELS.account.update);
+  ipcMain.removeHandler(CHANNELS.account.importGitHubProfile);
 }

@@ -1,20 +1,14 @@
 import { desc, eq, and, like, or, inArray, sql } from "drizzle-orm";
 import { getDb } from "../../db/client";
-import { entities, tasks, issues, issueStatuses, signals } from "../../db/schema";
+import { entities, issues, issueStatuses } from "../../db/schema";
 import { serializeLabels, serializeMetadata } from "./entities.utils";
 import type {
   CreateEntityPayload,
   UpdateEntityPayload,
-  CreateTaskPayload,
-  UpdateTaskPayload,
   CreateIssuePayload,
   UpdateIssuePayload,
-  CreateSignalPayload,
-  UpdateSignalPayload,
   EntityQueryOptions,
-  TaskQueryOptions,
   IssueQueryOptions,
-  SignalQueryOptions,
   SearchOptions,
 } from "./entities.dto";
 
@@ -135,96 +129,6 @@ export const entitiesRepo = {
   },
 
   // ─────────────────────────────────────────────────────────────
-  // Task Operations
-  // ─────────────────────────────────────────────────────────────
-  async findAllTasks(options: TaskQueryOptions = {}) {
-    const db = getDb();
-    const { status, limit = 50 } = options;
-
-    const conditions = [eq(entities.isDeleted, false)];
-    if (status) {
-      conditions.push(eq(tasks.status, status));
-    }
-
-    return db
-      .select({
-        task: tasks,
-        entity: entities,
-      })
-      .from(tasks)
-      .innerJoin(entities, eq(tasks.entityId, entities.id))
-      .where(and(...conditions))
-      .orderBy(desc(tasks.priority), tasks.dueAt)
-      .limit(limit);
-  },
-
-  async findTaskById(entityId: string) {
-    const db = getDb();
-    const items = await db
-      .select({
-        task: tasks,
-        entity: entities,
-      })
-      .from(tasks)
-      .innerJoin(entities, eq(tasks.entityId, entities.id))
-      .where(eq(tasks.entityId, entityId))
-      .limit(1);
-    return items[0] || null;
-  },
-
-  async insertTask(entityId: string, payload: CreateTaskPayload) {
-    const db = getDb();
-
-    // Create entity first
-    await db.insert(entities).values({
-      id: entityId,
-      accountId: payload.entity.accountId,
-      kind: "task",
-      connectionId: payload.entity.connectionId,
-      resourceId: payload.entity.resourceId,
-      externalId: payload.entity.externalId,
-      url: payload.entity.url,
-      title: payload.entity.title,
-      body: payload.entity.body,
-      summary: payload.entity.summary,
-      metadata: serializeMetadata(payload.entity.metadata),
-      occurredAt: payload.entity.occurredAt,
-    });
-
-    // Create task record
-    await db.insert(tasks).values({
-      entityId,
-      status: payload.status || "todo",
-      dueAt: payload.dueAt,
-      priority: payload.priority || 0,
-      labels: serializeLabels(payload.labels),
-    });
-
-    return this.findTaskById(entityId);
-  },
-
-  async updateTask(entityId: string, payload: UpdateTaskPayload) {
-    const db = getDb();
-    const updateData: Record<string, unknown> = {};
-
-    if (payload.status !== undefined) updateData.status = payload.status;
-    if (payload.dueAt !== undefined) updateData.dueAt = payload.dueAt;
-    if (payload.priority !== undefined) updateData.priority = payload.priority;
-    if (payload.labels !== undefined)
-      updateData.labels = serializeLabels(payload.labels);
-
-    if (Object.keys(updateData).length > 0) {
-      await db.update(tasks).set(updateData).where(eq(tasks.entityId, entityId));
-      await db
-        .update(entities)
-        .set({ updatedAt: sql`(unixepoch())` })
-        .where(eq(entities.id, entityId));
-    }
-
-    return this.findTaskById(entityId);
-  },
-
-  // ─────────────────────────────────────────────────────────────
   // Issue Operations
   // ─────────────────────────────────────────────────────────────
   async findAllIssues(options: IssueQueryOptions = {}) {
@@ -282,25 +186,6 @@ export const entitiesRepo = {
     return items[0] || null;
   },
 
-  async findIssuesByResourceIds(resourceIds: string[]) {
-    if (resourceIds.length === 0) return [];
-    const db = getDb();
-    return db
-      .select({
-        issue: issues,
-        entity: entities,
-      })
-      .from(issues)
-      .innerJoin(entities, eq(issues.entityId, entities.id))
-      .where(
-        and(
-          eq(entities.isDeleted, false),
-          inArray(entities.resourceId, resourceIds),
-        ),
-      )
-      .orderBy(issues.number);
-  },
-
   async insertIssue(entityId: string, payload: CreateIssuePayload) {
     const db = getDb();
 
@@ -356,129 +241,4 @@ export const entitiesRepo = {
 
     return this.findIssueById(entityId);
   },
-
-  // ─────────────────────────────────────────────────────────────
-  // Signal Operations
-  // ─────────────────────────────────────────────────────────────
-  async findAllSignals(options: SignalQueryOptions = {}) {
-    const db = getDb();
-    const { source, level, category, state, projectId, limit = 50 } = options;
-
-    const conditions = [eq(entities.isDeleted, false)];
-    if (source) conditions.push(eq(signals.source, source));
-    if (level) conditions.push(eq(signals.level, level as any));
-    if (category) conditions.push(eq(signals.category, category as any));
-    if (state) conditions.push(eq(signals.state, state as any));
-    if (projectId) conditions.push(eq(signals.projectId, projectId));
-
-    return db
-      .select({
-        signal: signals,
-        entity: entities,
-      })
-      .from(signals)
-      .innerJoin(entities, eq(signals.entityId, entities.id))
-      .where(and(...conditions))
-      .orderBy(
-        sql`CASE ${signals.level}
-          WHEN 'fatal' THEN 0
-          WHEN 'critical' THEN 1
-          WHEN 'error' THEN 2
-          WHEN 'warning' THEN 3
-          WHEN 'info' THEN 4
-          ELSE 5 END`,
-        desc(signals.lastSeenAt),
-      )
-      .limit(limit);
-  },
-
-  async findSignalById(entityId: string) {
-    const db = getDb();
-    const items = await db
-      .select({
-        signal: signals,
-        entity: entities,
-      })
-      .from(signals)
-      .innerJoin(entities, eq(signals.entityId, entities.id))
-      .where(eq(signals.entityId, entityId))
-      .limit(1);
-    return items[0] || null;
-  },
-
-  async insertSignal(entityId: string, payload: CreateSignalPayload) {
-    const db = getDb();
-
-    // Create entity first
-    await db.insert(entities).values({
-      id: entityId,
-      accountId: payload.entity.accountId,
-      kind: "signal",
-      connectionId: payload.entity.connectionId,
-      resourceId: payload.entity.resourceId,
-      externalId: payload.entity.externalId,
-      url: payload.entity.url,
-      title: payload.entity.title,
-      body: payload.entity.body,
-      summary: payload.entity.summary,
-      metadata: serializeMetadata(payload.entity.metadata),
-      occurredAt: payload.entity.occurredAt,
-    });
-
-    // Create signal record
-    await db.insert(signals).values({
-      entityId,
-      source: payload.source,
-      level: payload.level || "error",
-      category: payload.category || "bug",
-      state: payload.state || "open",
-      eventCount: payload.eventCount || 1,
-      affectedUsers: payload.affectedUsers,
-      firstSeenAt: payload.firstSeenAt || new Date(),
-      lastSeenAt: payload.lastSeenAt || new Date(),
-      stackTrace: payload.stackTrace,
-      file: payload.file,
-      function: payload.function,
-      line: payload.line,
-      assignee: payload.assignee,
-      labels: serializeLabels(payload.labels),
-      priority: payload.priority || 0,
-      projectId: payload.projectId,
-    });
-
-    return this.findSignalById(entityId);
-  },
-
-  async updateSignal(entityId: string, payload: UpdateSignalPayload) {
-    const db = getDb();
-    const updateData: Record<string, unknown> = {};
-
-    if (payload.level !== undefined) updateData.level = payload.level;
-    if (payload.category !== undefined) updateData.category = payload.category;
-    if (payload.state !== undefined) updateData.state = payload.state;
-    if (payload.eventCount !== undefined) updateData.eventCount = payload.eventCount;
-    if (payload.affectedUsers !== undefined) updateData.affectedUsers = payload.affectedUsers;
-    if (payload.lastSeenAt !== undefined) updateData.lastSeenAt = payload.lastSeenAt;
-    if (payload.stackTrace !== undefined) updateData.stackTrace = payload.stackTrace;
-    if (payload.file !== undefined) updateData.file = payload.file;
-    if (payload.function !== undefined) updateData.function = payload.function;
-    if (payload.line !== undefined) updateData.line = payload.line;
-    if (payload.assignee !== undefined) updateData.assignee = payload.assignee;
-    if (payload.priority !== undefined) updateData.priority = payload.priority;
-    if (payload.projectId !== undefined) updateData.projectId = payload.projectId;
-    if (payload.resolvedAt !== undefined) updateData.resolvedAt = payload.resolvedAt;
-    if (payload.labels !== undefined)
-      updateData.labels = serializeLabels(payload.labels);
-
-    if (Object.keys(updateData).length > 0) {
-      await db.update(signals).set(updateData).where(eq(signals.entityId, entityId));
-      await db
-        .update(entities)
-        .set({ updatedAt: sql`(unixepoch())` })
-        .where(eq(entities.id, entityId));
-    }
-
-    return this.findSignalById(entityId);
-  },
-
 };

@@ -8,12 +8,12 @@ export function providerSettingsKey(backendId: string | null, providerId: string
   return JSON.stringify([backendId ?? "local", providerId]);
 }
 
-/** Code preview tabs and their expansion are shared by chats in one workspace. */
+/** Legacy Code browser owner, retained for migration and workspace cleanup. */
 export function workspaceBrowserExpansionKey(backendId: string | null, workspaceId: string): string {
   return JSON.stringify([backendId ?? "local", "browser-workspace", workspaceId]);
 }
 
-/** Code preview tabs share the existing backend/workspace browser owner. */
+/** Recognize legacy browser owners during reconciliation. */
 export function workspaceIdFromPreviewOwnerKey(key: string, backendId: string): string | null {
   const parts = keyParts(key);
   return parts?.length === 3 && parts[0] === backendId && parts[1] === "browser-workspace" && typeof parts[2] === "string"
@@ -47,13 +47,16 @@ export function runIdFromOwnerKey(key: string, backendId: string): string | null
 }
 
 export function isWorkspaceDraftOwnerKey(key: string, backendId: string, workspaceId: string): boolean {
-  const parts = keyParts(key);
-  return parts?.length === 7 && parts[0] === backendId && parts[1] === "draft" && parts[5] === workspaceId;
+  return workspaceIdFromDraftOwnerKey(key, backendId) === workspaceId;
+}
+
+export function isWorkspaceChatDraftOwnerKey(key: string, backendId: string, workspaceId: string, draftId: string): boolean {
+  return isWorkspaceDraftOwnerKey(key, backendId, workspaceId) && keyParts(key)?.[7] === draftId;
 }
 
 export function workspaceIdFromDraftOwnerKey(key: string, backendId: string): string | null {
   const parts = keyParts(key);
-  return parts?.length === 7 && parts[0] === backendId && parts[1] === "draft" && typeof parts[5] === "string"
+  return parts && (parts.length === 7 || parts.length === 8) && parts[0] === backendId && parts[1] === "draft" && typeof parts[5] === "string"
     ? parts[5]
     : null;
 }

@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Alert,
   Body,
@@ -15,6 +16,7 @@ import {
 } from "@/components/ui";
 import {
   Archive,
+  Bot,
   Close,
   Search,
   Trash,
@@ -23,7 +25,12 @@ import {
 import { extractErrorMessage } from "@/lib/extract-error-message";
 import { formatAbsoluteDate } from "@/lib/format-date";
 import { ProjectIcon } from "@/components/layout/sidebar/project-icon";
+import DeleteConfirmationModal from "@/components/layout/sidebar/delete-confirmation-modal";
 import { getProviderVariantById } from "@/lib/provider-variants";
+import { getTransport } from "@/lib/transport";
+import { AssistantAvatar } from "@/features/assistants/components/assistant-avatar";
+import { assistantHref } from "@/features/assistants/lib/assistant-navigation";
+import { RunProviderIcons } from "@/features/workspace/components/run-provider-icons";
 import {
   useDeleteRunMutation,
   useDeleteWorkspaceMutation,
@@ -233,20 +240,15 @@ function ArchivedWorkspacesPanel({
   );
 }
 
-/**
- * Archived runs come from two experiences that share one table: developer runs
- * belong to a workspace, work/chat runs belong to a project (or nothing at
- * all). Grouping them by workspace alone piles every chat into "No workspace",
- * so the list splits by that origin first and groups inside it.
- */
-type RunSectionKey = "code" | "chats";
+type RunSectionKey = "code" | "chats" | "mates";
 
 interface RunGroup {
   key: string;
-  /** Workspace name for code runs, project name for chats. */
+  /** Mate, workspace, or project name. */
   title: string;
   /** The group's own icon, or null to fall back to a plain folder. */
   icon: string | null;
+  assistant?: ArchivedRun["assistant"];
   workspaceArchived: boolean;
   runs: ArchivedRun[];
 }
@@ -259,39 +261,43 @@ const RUN_SECTIONS: readonly {
 }[] = [
   { key: "code", label: "Code", noun: "run" },
   { key: "chats", label: "Chats", noun: "chat" },
+  { key: "mates", label: "Mate chats", noun: "chat" },
 ];
 
 /**
  * Filters archived runs by `search` and lays them out as sections of groups.
- * Pure — the panel only supplies the collection names it has loaded.
+ * A Mate owns its chat even when that chat ran in a workspace.
  */
 export function groupArchivedRuns(runs: ArchivedRun[], search: string) {
   const normalizedSearch = search.trim().toLowerCase();
   const buckets: Record<RunSectionKey, Map<string, RunGroup>> = {
     code: new Map(),
     chats: new Map(),
+    mates: new Map(),
   };
 
   for (const run of runs) {
-    const provider = getProviderVariantById(run.providerId);
-    const chat = run.mode !== "developer";
-    // A chat has no workspace to name it, so its project stands in — the same
-    // label and glyph the sidebar files it under. A project the user has since
-    // deleted arrives null, leaving the chat unfiled like one that never had
-    // a project.
-    const owner = chat ? run.collection : run.workspace;
-    const matches = [run.title, run.goal, run.model, owner?.name, provider?.label]
-      .filter(Boolean)
-      .some((value) => value!.toLowerCase().includes(normalizedSearch));
-    if (normalizedSearch && !matches) continue;
+    const section = run.assistantId ? "mates" : run.mode === "developer" ? "code" : "chats";
+    const owner = section === "mates" ? run.assistant
+      : section === "code" ? run.workspace
+      : run.collection;
+    if (normalizedSearch) {
+      const providerNames = [run.providerId, ...(run.previousProviderIds ?? [])]
+        .map(id => getProviderVariantById(id)?.label ?? id);
+      const matches = [run.title, run.goal, run.model, owner?.name, ...providerNames]
+        .some(value => value?.toLowerCase().includes(normalizedSearch));
+      if (!matches) continue;
+    }
 
-    const bucket = buckets[chat ? "chats" : "code"];
-    const key = owner?.id ?? (chat ? "unfiled" : "unassigned");
+    const bucket = buckets[section];
+    const key = run.assistantId ?? owner?.id ?? (section === "code" ? "unassigned" : "unfiled");
     const group = bucket.get(key) ?? {
       key,
-      title: owner?.name ?? (chat ? "No project" : "No workspace"),
-      icon: owner?.icon ?? null,
-      workspaceArchived: chat ? false : (run.workspace?.isArchived ?? false),
+      title: owner?.name ?? (section === "mates" ? "Unknown Mate"
+        : section === "code" ? "No workspace" : "No project"),
+      icon: owner && "icon" in owner ? owner.icon : null,
+      assistant: run.assistant,
+      workspaceArchived: section === "code" && !!run.workspace?.isArchived,
       runs: [],
     };
     group.runs.push(run);
@@ -345,10 +351,18 @@ function ArchiveSearch({
 }
 
 function ArchivedRunsPanel({ runs }: { runs: ArchivedRun[] }) {
+  const navigate = useNavigate();
   const [search, setSearch] = useState("");
   const [pendingDelete, setPendingDelete] = useState<ArchivedRun | null>(null);
-  const [unarchiveRun] = useUnarchiveRunMutation();
+  const [pendingGroupDelete, setPendingGroupDelete] = useState<{ group: RunGroup; noun: string } | null>(null);
+  const [isDeletingGroup, setIsDeletingGroup] = useState(false);
+  const [unarchiveRun, { isLoading: isRestoring, originalArgs: restoringRunId }] = useUnarchiveRunMutation();
   const [deleteRun, { isLoading: isDeleting }] = useDeleteRunMutation();
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   const sections = useMemo(
     () => groupArchivedRuns(runs, search),
@@ -358,11 +372,17 @@ function ArchivedRunsPanel({ runs }: { runs: ArchivedRun[] }) {
   const hasMatches = sections.length > 0;
 
   const handleUnarchive = async (run: ArchivedRun) => {
+    const transport = getTransport();
     try {
-      await unarchiveRun(run.id).unwrap();
+      const restored = await unarchiveRun(run.id).unwrap();
+      if (!mounted.current || getTransport() !== transport) return;
       toast.success(`${runDisplayTitle(run)} restored`);
-    } catch (err: any) {
-      toast.error(extractErrorMessage(err, "Failed to unarchive run"));
+      const mateId = restored.assistantId ?? run.assistantId;
+      if (mateId) navigate(assistantHref(mateId, restored.id, "chats"));
+    } catch (err) {
+      if (mounted.current && getTransport() === transport) {
+        toast.error(extractErrorMessage(err, "Failed to unarchive run"));
+      }
     }
   };
 
@@ -377,11 +397,43 @@ function ArchivedRunsPanel({ runs }: { runs: ArchivedRun[] }) {
     }
   };
 
+  // One run at a time through the same delete path as a single row, so each
+  // run's provider-side cleanup (Codex threads) runs exactly as it would alone.
+  const handleDeleteGroup = async () => {
+    if (!pendingGroupDelete) return;
+    const { group, noun } = pendingGroupDelete;
+    const total = group.runs.length;
+    const transport = getTransport();
+    const isCurrent = () => mounted.current && getTransport() === transport;
+    let deleted = 0;
+    setIsDeletingGroup(true);
+    try {
+      for (const run of group.runs) {
+        if (!isCurrent()) return;
+        await deleteRun(run.id).unwrap();
+        deleted += 1;
+      }
+      if (isCurrent()) toast.success(`${total} ${noun}s deleted from ${group.title}`);
+    } catch (err) {
+      if (isCurrent()) {
+        const message = extractErrorMessage(err, `Failed to delete ${noun}`);
+        toast.error(deleted > 0 ? `Deleted ${deleted} of ${total} ${noun}s. ${message}` : message);
+      }
+    } finally {
+      // Close even after a failure: the group the dialog captured is stale once
+      // any of its runs is gone, and the refreshed list offers a fresh retry.
+      if (mounted.current) {
+        setIsDeletingGroup(false);
+        setPendingGroupDelete(null);
+      }
+    }
+  };
+
   if (runs.length === 0) {
     return (
       <ArchiveEmptyState
         title="No archived runs"
-        description="Runs you archive from a workspace tab, and chats you archive from the sidebar, will appear here."
+        description="Archived workspace runs, chats, and Mate chats appear here."
       />
     );
   }
@@ -414,14 +466,38 @@ function ArchivedRunsPanel({ runs }: { runs: ArchivedRun[] }) {
             {section.groups.map((group) => (
               <section key={group.key} className="mb-8 last:mb-0">
                 <div className="mb-3 flex items-center gap-2 px-1">
-                  <span className="flex size-4 shrink-0 items-center justify-center">
-                    <ProjectIcon icon={group.icon} projectName={group.title} />
-                  </span>
+                  {group.assistant ? (
+                    <AssistantAvatar
+                      avatar={group.assistant.avatar}
+                      seed={group.assistant.id}
+                      animated={false}
+                      className="size-6 shrink-0"
+                    />
+                  ) : section.key === "mates" ? (
+                    <Bot aria-hidden="true" className="size-5 shrink-0" />
+                  ) : (
+                    <span className="flex size-4 shrink-0 items-center justify-center">
+                      <ProjectIcon icon={group.icon} projectName={group.title} />
+                    </span>
+                  )}
                   <Body className="truncate">{group.title}</Body>
-                  <Caption className="ml-auto shrink-0 opacity-70">
-                    {group.runs.length} {section.noun}
-                    {group.runs.length === 1 ? "" : "s"}
-                  </Caption>
+                  <div className="ml-auto flex shrink-0 items-center gap-3">
+                    {group.runs.length > 1 && (
+                      <Button
+                        variant="ghost"
+                        onClick={() => setPendingGroupDelete({ group, noun: section.noun })}
+                        aria-label={`Delete all ${section.noun}s in ${group.title}`}
+                        className="min-h-6 gap-1.5 rounded-lg px-2 text-xs font-normal text-primary-700 dark:text-primary-300"
+                      >
+                        <Trash className="size-3.5" />
+                        Delete all
+                      </Button>
+                    )}
+                    <Caption className="opacity-70">
+                      {group.runs.length} {section.noun}
+                      {group.runs.length === 1 ? "" : "s"}
+                    </Caption>
+                  </div>
                   {group.workspaceArchived && (
                     <StatusBadge tone="neutral" icon={Archive}>Workspace archived</StatusBadge>
                   )}
@@ -439,6 +515,8 @@ function ArchivedRunsPanel({ runs }: { runs: ArchivedRun[] }) {
                     >
                       <ArchivedRunRow
                         run={run}
+                        restorePending={!!isRestoring}
+                        restoring={!!isRestoring && restoringRunId === run.id}
                         onUnarchive={() => handleUnarchive(run)}
                         onDelete={() => setPendingDelete(run)}
                       />
@@ -461,6 +539,17 @@ function ArchivedRunsPanel({ runs }: { runs: ArchivedRun[] }) {
         isPrimaryLoading={isDeleting}
         onPrimary={handleDelete}
         onSecondary={() => setPendingDelete(null)}
+      />
+
+      <DeleteConfirmationModal
+        isOpen={!!pendingGroupDelete}
+        isDeleting={isDeletingGroup}
+        title={`Delete all ${pendingGroupDelete?.noun ?? "run"}s?`}
+        description={pendingGroupDelete
+          ? `${pendingGroupDelete.group.runs.length} archived ${pendingGroupDelete.noun}s in ${pendingGroupDelete.group.title} will be permanently deleted along with their stored history. For Codex runs, the Codex threads and their spawned descendant threads are deleted too. This cannot be undone.`
+          : undefined}
+        onConfirm={handleDeleteGroup}
+        onCancel={() => { if (!isDeletingGroup) setPendingGroupDelete(null); }}
       />
     </>
   );
@@ -517,19 +606,24 @@ function ArchivedRunRow({
   run,
   onUnarchive,
   onDelete,
+  restorePending,
+  restoring,
 }: {
   run: ArchivedRun;
   onUnarchive: () => void;
   onDelete: () => void;
+  restorePending: boolean;
+  restoring: boolean;
 }) {
   const provider = getProviderVariantById(run.providerId);
-  const ProviderIcon = provider?.icon;
   const title = runDisplayTitle(run);
-  const unarchiveUnavailableReason = !run.workspace && run.mode === "developer"
-    ? "This Code run has no workspace and cannot be restored"
-    : run.workspace?.isArchived
-      ? "Unarchive the workspace before restoring this run"
-      : undefined;
+  const unarchiveUnavailableReason = run.assistantId && run.assistant === null
+    ? "This chat’s Mate is unavailable"
+    : !run.workspace && run.mode === "developer"
+      ? "This Code run has no workspace and cannot be restored"
+      : run.workspace?.isArchived
+        ? "Unarchive the workspace before restoring this run"
+        : undefined;
 
   return (
     <div className="flex flex-col gap-3 py-3 md:flex-row md:items-center md:justify-between md:gap-8">
@@ -537,16 +631,7 @@ function ArchivedRunRow({
         <Body className="block truncate">{title}</Body>
 
         <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="flex items-center gap-1">
-            {ProviderIcon && (
-              <ProviderIcon
-                className={`size-3.5 text-primary-600 dark:text-primary-400`}
-              />
-            )}
-            <Caption className="opacity-80">
-              {provider?.label ?? run.providerId}
-            </Caption>
-          </span>
+          <RunProviderIcons provider={provider} previousProviderIds={run.previousProviderIds} small />
           <Caption className="opacity-70">
             {formatAbsoluteDate(run.updatedAt)}
           </Caption>
@@ -556,7 +641,9 @@ function ArchivedRunRow({
       <ArchiveRowActions
         onDelete={onDelete}
         onUnarchive={onUnarchive}
-        unarchiveDisabled={Boolean(unarchiveUnavailableReason)}
+        unarchiveDisabled={Boolean(unarchiveUnavailableReason) || restorePending}
+        unarchiving={restoring}
+        unarchiveLabel={run.assistantId ? "Restore" : undefined}
         unarchiveTooltip={unarchiveUnavailableReason}
       />
     </div>
@@ -567,11 +654,15 @@ function ArchiveRowActions({
   onDelete,
   onUnarchive,
   unarchiveDisabled = false,
+  unarchiving = false,
+  unarchiveLabel = "Unarchive",
   unarchiveTooltip,
 }: {
   onDelete: () => void;
   onUnarchive: () => void;
   unarchiveDisabled?: boolean;
+  unarchiving?: boolean;
+  unarchiveLabel?: string;
   unarchiveTooltip?: string;
 }) {
   return (
@@ -588,9 +679,10 @@ function ArchiveRowActions({
         variant="secondary"
         onClick={onUnarchive}
         disabled={unarchiveDisabled}
+        isLoading={unarchiving}
         tooltip={unarchiveTooltip}
       >
-        Unarchive
+        {unarchiveLabel}
       </Button>
     </div>
   );

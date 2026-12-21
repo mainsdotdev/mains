@@ -96,6 +96,23 @@ function showCatalog(plugins = catalog(55), featuredPluginIds: string[] = []) {
 }
 
 describe("plugin catalog rendering budget", () => {
+  it("distinguishes a failed catalog from an empty search and keeps stale cards available", () => {
+    const retry = vi.fn();
+    const remoteSyncError = "Catalog unavailable";
+    mocks.getPlugins.mockReturnValue({ data: { marketplaces: [], remoteSyncError }, retry });
+    const view = render(<MemoryRouter><ProviderPlugins providerId="codex" /></MemoryRouter>);
+    expect(screen.getByRole("alert").textContent).toContain(remoteSyncError);
+    expect(screen.queryByText("No plugins found")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledOnce();
+    mocks.getPlugins.mockReturnValue({ data: { ...pluginData, remoteSyncError }, retry });
+    view.rerender(<MemoryRouter><ProviderPlugins providerId="codex" /></MemoryRouter>);
+    expect(screen.getByRole("alert").textContent).toContain(remoteSyncError);
+    expect(screen.getAllByText("Gmail").length).toBeGreaterThan(0);
+    fireEvent.change(screen.getByRole("textbox", { name: "Search plugins" }), { target: { value: "video" } });
+    expect(screen.getByText("No plugins found")).toBeTruthy();
+  });
+
   it("mounts one page of cards and replaces them when paging", () => {
     const { container } = showCatalog();
     expect(container.querySelectorAll('[role="button"]').length).toBe(24);
@@ -134,6 +151,22 @@ describe("plugin catalog rendering budget", () => {
     expect(screen.getByText("Plugin 1")).toBeTruthy();
     expect(screen.queryByText("Plugin 25")).toBeNull();
     expect((screen.getByRole("button", { name: "Previous" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("brings an installed match from a later category onto the first search page", () => {
+    const plugins = catalog(55).map((entry) => ({ ...entry,
+      interface: { ...entry.interface, shortDescription: "Video tools" },
+    }));
+    plugins[54].installed = true;
+    plugins[54].interface.displayName = "Video Understanding";
+    showCatalog(plugins);
+    const search = screen.getByRole("textbox", { name: "Search plugins" });
+    expect(screen.queryByText("Video Understanding")).toBeNull();
+    fireEvent.change(search, { target: { value: "video" } });
+    expect(screen.getByText("Video Understanding")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("1–24 of 55");
+    fireEvent.change(search, { target: { value: "" } });
+    expect(screen.queryByText("Video Understanding")).toBeNull();
   });
 
   it("filters categories across the catalog instead of only the visible page", () => {

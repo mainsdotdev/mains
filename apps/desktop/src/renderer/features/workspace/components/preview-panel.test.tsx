@@ -18,20 +18,19 @@ vi.mock("@/features/pull-requests/components/pull-request-view", () => ({
 import settings, { setSidebarCollapsed } from "@/lib/redux/slices/appSettingsSlice";
 import workspace, { activateWorkspaceView, setComposerContextKey } from "@/lib/redux/slices/workspaceSlice";
 import preview, { openPreviewTab, setPreviewOpen, setPreviewExpanded, type PreviewTab } from "@/lib/redux/slices/previewSlice";
-import { workspaceBrowserExpansionKey } from "../../../../shared/ui-state-keys";
 import { PreviewPanel } from "./preview-panel";
 import { browserPreviewTab } from "../lib/preview-tabs";
 import { PreviewTabLifecycleProvider, usePreviewTabLifecycle } from "@/hooks/use-preview-tab-lifecycle";
-const key = workspaceBrowserExpansionKey(null, "ws");
+const key = JSON.stringify(["local", "run", "chat"]);
 const file: PreviewTab = { kind: "document", id: "pdf", doc: { path: "/tmp/a.pdf", fileName: "Report.pdf", docType: "pdf" } };
 function harness(tabs: PreviewTab[] = [file], skipCloseAnimation = false) {
   const state = configureStore({ reducer: { appSettings: settings, workspace, preview, backends: () => ({ activeBackendId: null }) } });
   state.dispatch(activateWorkspaceView({ key: "ws", workspaceId: "ws", providerId: "codex" }));
-  state.dispatch(setComposerContextKey("chat"));
+  state.dispatch(setComposerContextKey(key));
   tabs.forEach((tab) => state.dispatch(openPreviewTab({ ownerKey: key, tab })));
   let lifecycle!: ReturnType<typeof usePreviewTabLifecycle>;
   function Consumer() { lifecycle = usePreviewTabLifecycle(); return null; }
-  render(<Provider store={state}><MemoryRouter><PreviewTabLifecycleProvider><Consumer /><PreviewPanel skipCloseAnimation={skipCloseAnimation} /></PreviewTabLifecycleProvider></MemoryRouter></Provider>);
+  render(<Provider store={state}><MemoryRouter><PreviewTabLifecycleProvider><Consumer /><PreviewPanel reserveLayoutControls skipCloseAnimation={skipCloseAnimation} /></PreviewTabLifecycleProvider></MemoryRouter></Provider>);
   return { state, prepare: (id: string, callback: () => Promise<void>) => lifecycle.register(id, callback) };
 }
 beforeEach(() => { vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} }); });
@@ -88,7 +87,13 @@ describe("shared preview shell", () => {
     const h = harness([{ kind: "app", id: "app", title: "Canvas" }, file]);
     const tabs = screen.getByRole("tablist", { name: "Preview tabs" });
     expect(within(tabs).getAllByRole("tab")).toHaveLength(2);
+    const download = screen.getByRole("button", { name: "Save a copy of this document" });
+    const actions = within(download.closest<HTMLElement>("[data-shell-header-actions]")!);
+    expect(actions.getAllByRole("button")).toEqual([
+      download, screen.getByRole("button", { name: "Expand preview" }), screen.getByRole("button", { name: "Close preview" }),
+    ]);
     fireEvent.click(screen.getByRole("tab", { name: "Canvas" }));
+    expect(screen.queryByRole("button", { name: "Save a copy of this document" })).toBeNull();
     expect(h.state.getState().preview.byOwner[key].activeTabId).toBe("app");
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Close Report.pdf" })));
     expect(h.state.getState().preview.byOwner[key].tabs.map((tab) => tab.id)).toEqual(["app"]);

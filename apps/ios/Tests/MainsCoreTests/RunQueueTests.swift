@@ -8,6 +8,7 @@ import Testing
     var loseNextACK = false
     var busyOnce = false
     var holdRead = false
+    var refreshedRun: JSONValue?
     var readRelease: CheckedContinuation<Void, Never>?
     var queueSnapshot: JSONValue?
     var holdQueueRead = false
@@ -43,6 +44,7 @@ import Testing
             probe.busyOnce = false; throw MainsError.server("This conversation already has an active response.")
         }
         let value = try await base.perform(channel, args: args, commandId: commandId, timeout: timeout)
+        if channel == "runs:getById", let refreshed = probe.refreshedRun { return refreshed }
         if channel == "runs:getById", probe.holdRead {
             probe.holdRead = false
             await withCheckedContinuation { probe.readRelease = $0 }
@@ -96,6 +98,49 @@ import Testing
         return (session, backend, probe, id)
     }
 
+    @Test(arguments: ["codex", "claude_code"])
+    @MainActor func targetChangesRequireReviewForQueueAndSteer(provider: String) async throws {
+        let (session, backend, probe, id) = try await setup(slow: true)
+        defer { session.exitDemo(); backend.shutdown() }
+        session.grantConsent(providerID: provider, backendID: DemoBackend.backendID)
+        let run = try #require(session.conversations.first { $0.id == id })
+        var updated = try JSONValue.encode(run).objectValue
+        updated["providerId"] = .string(provider)
+        updated["spaceId"] = .string("another-space")
+        updated["status"] = .string("succeeded")
+        let settings = ComposerSettings.defaults(provider: provider, model: "new-model", config: [:])
+        updated["configSnapshot"] = .object(["conversationSettings": try .encode(settings)])
+        probe.refreshedRun = .object(updated)
+        let queue = session.messageQueue(for: id), draft = session.draft(for: id)
+        draft.text = "Keep this text"
+        draft.attachments = [PromptAttachment(name: "draft.pdf", type: "document", mimeType: "application/pdf", bytes: DemoFile.pdf.bytes)]
+        try session.submitQueuedDraft(id)
+        try await eventually { queue.pauseReason != nil }
+        let message = try #require(queue.messages.first)
+        #expect(probe.sent.isEmpty && message.target == run.target)
+        await session.resumeMessageQueue(id)
+        try await eventually { queue.pauseReason != nil }
+        await session.steerQueuedMessage(id, id: message.id)
+        #expect(probe.sent.isEmpty)
+        draft.text = "A different draft"
+        session.editQueuedMessage(id, id: message.id)
+        #expect(queue.editingSettings == settings && draft.text == "Keep this text" && draft.attachments.count == 1)
+        try session.submitQueuedDraft(id)
+        #expect(draft.text == "A different draft" && queue.pauseReason != nil && probe.sent.isEmpty)
+        #expect(queue.messages.first?.target.spaceId == "another-space" && queue.messages.first?.settings == settings)
+    }
+
+    @Test @MainActor func aMissingRunPausesAndRetainsTheUnsentInput() async throws {
+        let (session, backend, probe, id) = try await setup(slow: true)
+        defer { session.exitDemo(); backend.shutdown() }
+        probe.refreshedRun = .null
+        let queue = session.messageQueue(for: id)
+        session.draft(for: id).text = "Keep my message"
+        try session.submitQueuedDraft(id)
+        try await eventually { queue.pauseReason != nil }
+        #expect(!queue.retired && queue.messages.first?.input.text == "Keep my message" && probe.sent.isEmpty)
+    }
+
     @Test @MainActor func queueIsDefaultAndDeliversFIFOAcrossConversationNavigationWithFrozenSettingsAndFiles() async throws {
         let (session, backend, probe, id) = try await setup()
         defer { session.exitDemo(); backend.shutdown() }
@@ -117,6 +162,7 @@ import Testing
         try await eventually { queue.messages.isEmpty }
         #expect(probe.sent.map { $0.args[0]["clientUserMessageId"].string } == [firstID, secondID])
         #expect(probe.sent.allSatisfy { $0.channel == "runs:continue" && $0.args[0]["runId"].string == id })
+        #expect(probe.sent[0].args[0]["expectedTarget"]["providerId"].string == "codex")
         #expect(probe.sent[0].args[0]["conversationSettings"] == (try .encode(frozen)))
         #expect(probe.sent[0].args[0]["message"].string == "$review")
         #expect(probe.sent[1].args[0]["message"].string == "")

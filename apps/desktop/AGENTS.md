@@ -76,7 +76,7 @@ Tests require `better-sqlite3` to be rebuilt against the local Node ABI — the 
 
 ## Architecture Overview
 
-Mains is an Electron 45 desktop app (React 19 renderer, SQLite + Drizzle ORM). CommonJS package with ESM Vite configs (`.mjs`). **macOS** (Apple Silicon and Intel), with a **Windows x64 beta target** verified by native Windows CI and installed-app smoke in Parallels; interactive beta acceptance remains pending. Lens, Dock icon customization and file-handler discovery remain macOS-only. Workspace Open With supports macOS apps and Windows File Explorer, PowerShell and detected editors. Windows 11 22H2+ translucent sidebars use native Acrylic with Window Controls Overlay. Windows uses PowerShell and manual installer upgrades; see `docs/design/windows-x64-beta.md` for build and acceptance checks. Linux desktop is not supported.
+Mains is an Electron 45 desktop app (React 19 renderer, SQLite + Drizzle ORM). CommonJS package with ESM Vite configs (`.mjs`). Tagged releases ship on **macOS** (Apple Silicon and Intel). **Windows x64** is a beta target with a manual build workflow and a package smoke test. Lens, Dock icon customization and file-handler discovery remain macOS-only. Workspace Open With supports macOS apps and Windows File Explorer, PowerShell and detected editors. Windows 11 22H2+ translucent sidebars use native Acrylic with Window Controls Overlay. Windows uses PowerShell and manual installer upgrades. [Windows beta build and acceptance](docs/design/windows-x64-beta.md)
 
 ### Process Boundaries
 
@@ -89,8 +89,8 @@ Mains is an Electron 45 desktop app (React 19 renderer, SQLite + Drizzle ORM). C
 
 **Preload** (`src/preload/index.ts`)
 - Exposes `window.api` object with typed IPC methods
-- Namespaced by domain: `api.account`, `api.app`, `api.appSettings`, `api.automations`, `api.bridge`, `api.browser`, `api.connections`, `api.documents`, `api.entities`, `api.fileExplorer`, `api.gitFlow`, `api.imageProxy`, `api.issues`, `api.localBackend`, `api.platform`, `api.projects`, `api.providers`, `api.pullRequests`, `api.pulse`, `api.remoteBackends`, `api.runs`, `api.runArtifacts`, `api.runContext`, `api.runTurns`, `api.shell`, `api.signals`, `api.space`, `api.ssh`, `api.stats`, `api.sync`, `api.tasks`, `api.terminal`, `api.toolCalls`, `api.updates`, `api.workspace`
-- The `workspace` namespace is an aggregate — it covers workspace lifecycle plus reviews, review findings, diffs, and activity. Connection credentials/states are folded into `api.connections`; project resources and linked issues into `api.projects`.
+- Namespaced by domain: `api.account`, `api.app`, `api.appSettings`, `api.automations`, `api.bridge`, `api.browser`, `api.connections`, `api.documents`, `api.entities`, `api.fileExplorer`, `api.gitFlow`, `api.imageProxy`, `api.issues`, `api.localBackend`, `api.platform`, `api.projects`, `api.providers`, `api.pullRequests`, `api.pulse`, `api.remoteBackends`, `api.runs`, `api.runArtifacts`, `api.runContext`, `api.runTurns`, `api.shell`, `api.space`, `api.ssh`, `api.stats`, `api.sync`, `api.terminal`, `api.toolCalls`, `api.updates`, `api.workspace`
+- The `workspace` namespace is an aggregate — it covers workspace lifecycle and diffs. Connection credentials/states are folded into `api.connections`.
 - **There is no `api.git`.** The `git` module is main-process-internal (see **Git Module**); renderer git effects go through `api.workspace.*`, `api.gitFlow.*`, and `projects:listBranches`.
 - After modifying preload, restart dev server to pick up changes
 - Loaded backend/provider adapters also require a main-process restart (`rs` in the running Forge terminal); a renderer refresh does not replace them.
@@ -98,8 +98,8 @@ Mains is an Electron 45 desktop app (React 19 renderer, SQLite + Drizzle ORM). C
 **Renderer** (`src/renderer/`)
 - React app with Redux Toolkit, React Router (HashRouter), `@/` alias → `src/renderer/`
 - Routes: `/` (default route), `/code[/:workspaceId]` (unified agent workspace — all providers), `/settings` (including Mains Connect remote control), `/plugins`, `/pulse`, `/bridge` (account sync), `/tasks` (issue + pull-request inbox). Legacy `/relay` redirects to Settings › Mains Connect.
-- `/code` hosts every agent provider; which provider it drives comes from the active space's `providerId` column (`claude_code`, `copilot_cli`, `codex`, `cursor`) — switching space via the space picker switches the provider. There are no per-provider routes.
-- The space's `mode` column (`developer`, `work`, `chat` — see `@mains/contracts/modes`) selects the UI shape via `src/renderer/lib/mode-config.ts` (`MODE_CONFIGS`, read through `useModeConfig`). This includes the `/` redirect and capability flags such as `showGitActions`, `showSources`, `showDeliverables`, and `showTerminal`. Developer shows workspace tools and run sources. Work shows sources and deliverables. Chat keeps a read-only conversation surface. The Running servers list is available across the app and opens the owning terminal in Code. The agent-side half of a mode is the **mode harness** (`src/shared/mode-harness.ts`, see Provider Adapters).
+- `/code` hosts every agent provider. The composer lists compatible Space profiles beside their models. Sidebar chats and workspace tabs span providers within the selected mode. [Provider IDs](../../packages/contracts/src/provider-ids.ts)
+- The effective workspace mode (`developer`, `work`, `chat` — see `@mains/contracts/modes`) selects the UI shape via `src/renderer/lib/mode-config.ts` (`MODE_CONFIGS`, read through `useModeConfig`). This includes the `/` redirect and capability flags such as `showGitActions`, `showSessionPanel`, and `showTerminal`. Code shows workspace tools and run sources in the Session panel. The Running servers list is available across the app in Code mode and opens the owning terminal. Work shows deliverables in the conversation. Chat keeps a read-only conversation surface. The agent-side half of a mode is the **mode harness** (`src/shared/mode-harness.ts`, see Provider Adapters).
 - Route table lives in `src/renderer/components/layout/main/main-routes.tsx`; page components in `src/renderer/routes/`
 
 ### IPC Transport (`../../packages/backend/src/ipc-kit/`, `@mains/contracts`)
@@ -114,7 +114,7 @@ The IPC layer is transport-agnostic so the same handlers can serve a local rende
 - `event-bus.ts` — the single outbound path for main → client events (`emit`), Electron-free. Sinks: `browser-window-sink.ts` (local renderer) and `websocket-sink.ts` (remote clients).
 - `ws-server.ts` / `ws-server-host.ts` / `ws-auth.ts` — WebSocket router + in-process host + token auth; wire format in `@mains/contracts/ws-protocol`.
 
-See `docs/design/remote-backend.md` for the full design.
+See the [remote access lifecycle](docs/design/remote-access-lifecycle.md) for host exposure and browser login. The [pairing and authentication lifecycle](docs/design/pairing-auth-lifecycle.md) covers device credentials.
 
 ### Module Architecture (`../../packages/backend/src/modules/`)
 
@@ -133,18 +133,17 @@ Each domain module follows a layered pattern (see `../../packages/backend/src/mo
 
 **Throw-style, not envelopes.** Services do *not* return `ServiceResponse`. They return plain values and throw; the `ok()`/`fail()` envelope is constructed once at the IPC seam by `handle()`. The **absence rule**: single-item *reads* return `T | null` (absence is a legitimate state); *mutations* whose target is missing throw (`"Workspace not found"`). Error messages travel to the renderer as-is — write messages users can read.
 
-**No controller layer.** Earlier versions had a `{name}.controller.ts` between `ipc.ts` and `service.ts`. It was a pure pass-through and has been removed. Argument unpacking (e.g. `{ projectId, resourceId }` → two args) lives at the `ipc.ts` call site.
+**No controller layer.** Earlier versions had a `{name}.controller.ts` between `ipc.ts` and `service.ts`. It was a pure pass-through and has been removed. Argument unpacking (e.g. `{ id, payload }` → two args) lives at the `ipc.ts` call site.
 
-**Cross-module access** goes through service methods or named barrel functions (`logWorkspaceActivity`, `recordWorkspaceDiff`, `getConnectionWithSecrets`, `getIssuesByResourceIds`) — never another module's repo.
+**Cross-module access** goes through service methods or named barrel functions (`recordWorkspaceDiff`, `getConnectionWithSecrets`) — never another module's repo.
 
 Shared backend domains: `account`, `appSettings`, `automations`, `backend`, `bridge`, `collections`, `connections`, `entities`, `fileExplorer`, `git`, `gitFlow`, `imageProxy`, `projects`, `providers`, `pullRequests`, `pulse`, `runs`, `search`, `space`, `stats`, `sync`, `tailscale`, `terminal`, `tools`, `workspace`. Desktop-only adapters and integrations remain under `src/main/modules/`: `appshots`, `browser`, `keyboardShortcuts`, `localBackend`, `mcpApps`, `remoteBackends`, `ssh`, and `updates`, plus the native halves of split domains.
 
 Not every domain has all six files. Domains that own no tables skip `repo`/`dto`, and `git` / `tailscale` have no `ipc.ts` at all. When adding a domain, match a sibling with similar responsibilities rather than blindly copying `account/`; keep native host adapters out of the backend package.
 
 **Aggregate modules** — one folder owns several tables (details in CONTEXT.md):
-- `workspace` → `workspaces`, `workspace_activity`, `workspace_diffs`, `reviews`, `review_findings`
+- `workspace` → `workspaces`, `workspace_diffs`
 - `connections` → `connections`, `connection_tokens`, `connection_states`
-- `projects` → `projects`, `project_resources`
 
 ### IPC Convention
 
@@ -156,7 +155,7 @@ Sites that reference the registry:
 2. `../../packages/backend/src/modules/{name}/{name}.ipc.ts` — `ipcMain.handle(CHANNELS.entities.getAll, ...)`
 3. `src/renderer/lib/redux/api/{name}Api.ts` — `{ handler: CHANNELS.entities.getAll }`
 
-Channel namespaces: `account`, `app`, `appSettings`, `automations`, `backend`, `bridge`, `browser`, `connections`, `documents`, `entities`, `fileExplorer`, `gitFlow`, `imageProxy`, `issues`, `localBackend`, `projects`, `providers`, `pullRequests`, `pulse`, `remoteBackends`, `runArtifacts`, `runContext`, `runToolCalls`, `runTurns`, `runs`, `search`, `shell`, `signals`, `space`, `ssh`, `stats`, `sync`, `tasks`, `terminal`, `toolCalls`, `updates`, `workspace`.
+Channel namespaces: `account`, `app`, `appSettings`, `automations`, `backend`, `bridge`, `browser`, `connections`, `documents`, `entities`, `fileExplorer`, `gitFlow`, `imageProxy`, `issues`, `localBackend`, `projects`, `providers`, `pullRequests`, `pulse`, `remoteBackends`, `runArtifacts`, `runContext`, `runToolCalls`, `runTurns`, `runs`, `search`, `shell`, `space`, `ssh`, `stats`, `sync`, `terminal`, `toolCalls`, `updates`, `workspace`.
 
 All IPC responses use the `ServiceResponse<T>` envelope: `{ success: true, data }` or `{ success: false, error }`, built by `ok()` / `fail()` from `@mains/contracts/service-response`. The renderer unwraps it exactly once, in `ipcBaseQuery` — never in `transformResponse`.
 
@@ -180,25 +179,21 @@ Conventions:
 Core tables:
 - `accounts` — User profiles (display name, email, bio, avatar)
 - `appSettings` — App-level config (activeSpaceId, enableWorktrees, seedVersion)
-- `providers` — Agent runtimes; ids come from `@mains/contracts/provider-ids` (`copilot_cli`, `claude_code`, `codex`, `cursor`)
+- `providers` — Agent runtimes keyed by the canonical IDs from `@mains/contracts/provider-ids`
 - `projects` — Groups workspaces by shared remote origin (rootPath, workspacesPath, defaultBranch, scripts)
-- `projectResources` — Pivot linking projects to `connectionResources` (owned by the `projects` aggregate)
 - `workspaces` — Local repos with status tracking (backlog → todo → in_progress → in_review → done → canceled → duplicate)
-- `entities` — Unified canonical content (tasks, issues, etc.)
-- `tasks` / `issues` — Domain-specific views on entities
+- `entities` — Unified canonical content,
+- `issues` — Domain-specific view on entities
 - `issueStatuses` — Mains' own issue statuses, each `open` or `closed`; `issues.state` keeps the provider's raw state name, `issues.statusId` the mapped status the inbox filters on (see CONTEXT.md "issue status")
 - `issueStatusMappings` / `syncCursors` — owned by `sync`: the user's provider-state → status overrides, and each incremental fetcher's last sync per resource
-- `signals` — Lightweight notification/event records surfaced in the UI
 - `connections` / `connectionTokens` / `connectionResources` / `connectionStates` — External service connections, encrypted token blobs, linked resources, integration state
-- `spaces` — User-defined UI/prompt configurations; `providerId` (agent engine) and `mode` (developer/work/chat) drive `/code`. Which modes a provider offers lives in `PROVIDER_MODES` (`@mains/contracts/modes`) — claude and codex drive all three, copilot and cursor are developer-only for now
+- `spaces` — User-defined UI/prompt configurations. `providerId` and `mode` drive `/code`. Claude Code and Codex support all three modes. Cursor, OpenCode and Antigravity support Code (`developer`). [Provider mode contract](../../packages/contracts/src/modes.ts)
 - `runs` / `runTurns` / `runContext` / `runArtifacts` — Agent run flow with session resumption via `sessionId` and turn tracking
 - `runTurnChanges` — What each turn did to the working tree: the turn's patch (binary hunks included), per-file stats, and `undoneAt`
 - `toolCalls` — Tool invocation tracking with nested calls (`parentToolCallId`). There is no `tools` table — the registry is in-code.
 - `automations` / `automationRuns` — Scheduled/triggered automation definitions and their execution records
 - `pulses` — Scheduled automation definitions backing the `/pulse` route; each carries a `mode` (fixed at creation) and targets a workspace (developer) or an optional collection (work/chat)
-- `workspaceActivity` — Workspace activity log (types: diff, review, finding, commit, pr)
 - `workspaceDiffs` — Git diffs captured per workspace/run (base ref, diff text, files, stats)
-- `reviews` / `reviewFindings` — Workspace-level review notes (open → in_review → approved/rejected) and their findings
 
 ### Key Subsystems
 
@@ -209,11 +204,11 @@ Core tables:
 - Issue fetchers are **incremental**: `sync_cursors` holds each resource's last sync, the next run asks only for changes (closed issues included) and pages up to 1000 items; they throw rather than return `[]` on failure (see CONTEXT.md "sync cursor"). Manual sync lives in the Tasks sidebar
 
 **Workspace System** (`../../packages/backend/src/modules/workspace/`)
-- Aggregate module: workspaces + activity + diffs + reviews + findings under one 6-file layout and one `workspace:*` channel namespace
+- Aggregate module: workspaces and diffs under one 6-file layout and one `workspace:*` channel namespace
 - **Workspace intake**: `workspace:createFromSource` turns a repo into a project + workspace pair. Four acquisitions (`folder`, `clone`, `init`, `worktree`) feed one shared intake tail (git import → `findOrCreateProject` → derive `workspacesPath` → assemble metadata → `createWorkspace`). Never re-inline this at call sites.
 - **Workspace git operations**: `workspace:createBranch`, `workspace:renameBranch`, `workspace:switchBranch`, `workspace:discardPaths`, `workspace:listGitStates` (+ the `workspace:gitStateChanged` watcher event). The current branch is read live from git; its only persisted form is `metadata.lastBranch`, a last-known hint that Bridge replicas show for other devices' checkouts and that this device never reads back.
 - **Branch model**: `projects.defaultBranch` = repository integration branch; `workspaces.baseBranch` = that workspace's PR target (repointed at the parent branch by `workspace:createBranch`); the checked-out branch lives only in git.
-- Cross-module writers use the named barrel functions `logWorkspaceActivity`, `recordWorkspaceDiff`, `clearWorkspaceDiff`.
+- Cross-module writers use the named barrel functions `recordWorkspaceDiff` and `clearWorkspaceDiff`.
 
 **Runs System** (`../../packages/backend/src/modules/runs/`)
 - Runs track agent sessions with turns, context, artifacts, and tool calls
@@ -242,26 +237,26 @@ Core tables:
 - A crashed main-window renderer reloads on its own (Cmd+R is disabled, so there is no other way back); 3 crashes within a minute stop that and ask Reload / Quit. A hung renderer (`unresponsive`) gets a Wait / Reload prompt that closes itself on `responsive`; Reload kills the renderer (`forcefullyCrashRenderer`) so the reload gets a fresh process. Quitting and clean exits are ignored. Other helper processes (GPU, utilities) are logged via `child-process-gone`
 
 **Projects System** (`../../packages/backend/src/modules/projects/`)
-- Groups workspaces by shared git remote origin; owns `project_resources`
+- Groups workspaces by shared git remote origin
 - Tracks rootPath, workspacesPath (worktree dir), branches, scripts (setup, run, archive)
-- `findByRemoteOrigin`, `findOrCreate`, archive, `listBranchNames`, and the cross-aggregate `projects:listIssues` (project → resources → entities, orchestrated at the service layer)
+- `findByRemoteOrigin`, `findOrCreate`, archive, and `listBranchNames`
 
 **Provider Adapters** (`../../packages/backend/src/modules/providers/adapters/`)
-- Unified `WorkRunAdapter` interface fronting four agent SDKs; typed events (log, tool_call, command, artifact, status, plan_update); optional `archiveSession` / `unarchiveSession` for providers with persisted server-side sessions (only the Codex driver implements them)
+- `WorkRunAdapter` gives provider SDKs and CLI drivers a common execution interface and typed events (`log`, `tool_call`, `command`, `artifact`, `status`, `plan_update`). Providers can implement `archiveSession` and `unarchiveSession` for persisted native sessions.
 - `adapter.factory.ts` — creates the correct driver by provider id
 - `claude.driver.ts` — Claude Code via `@anthropic-ai/claude-agent-sdk`
-- `copilot.driver.ts` — GitHub Copilot CLI via `@github/copilot-sdk`
 - `codex.driver.ts` — OpenAI Codex CLI, decomposed into `codex-app-server.client.ts` (process/transport), `codex-session-acquisition.ts` (create/resume/fork/review), `codex-turn-input.ts` (shared native turn input), `codex-run-coordinator.ts` (live run state, steering, routing, finalization), `codex-capabilities.ts` (models/accounts/skills/plugins), `codex-event-mapper.ts` (notification → event projection), `codex-request-broker.ts` (server-request policy), plus the generated `codex-app-server-protocol/`
 - Codex runtime statuses (verification, response buffering, automatic safety review and hooks) project through `codex-runtime-status.ts` into stable transcript rows. They never finish a run by themselves. Live patch revisions replace pending approval evidence and rotate its decision token; stale clients cannot approve an older diff. `skills/changed` refreshes provider-scoped skill lists over local and remote transports.
-- Codex bindings target 0.173.0, with a 0.153.0 minimum. `humanCommand` requests require a fresh one-call human decision via the shared approval broker; `availableDecisions` constrains native responses. The existing `suppressAlwaysAllowRule` restriction covers desktop, web and mobile, including backend validation of session grants.
+- Codex bindings target 0.178.0, with a 0.153.0 minimum. `humanCommand` requests require a fresh one-call human decision via the shared approval broker; `availableDecisions` constrains native responses. The existing `suppressAlwaysAllowRule` restriction covers desktop, web and mobile, including backend validation of session grants.
 - `codex-realtime.ts` — experimental native voice through `thread/realtime/start|stop`, v3 WebRTC and app-server authentication. Voice can open a new conversation: the dedicated `runs:createRealtimeConversation` seam validates and stores an idle run without a prompt, then voice preparation starts and persists an empty native thread, or resumes an existing one. The coordinator keeps voice ownership across server-created work turns; each delegation gets a fresh `RunSession` with existing approval/tool routing. Voice preparation never starts a text turn or changes a tracked goal. The first completed user speech supplies the empty conversation's goal.
 - `voice-task-coordinator.ts` (runs module) — live voice delegates substantial work to separate visible chats through session-scoped `mains_voice` MCP tools (start/list/read/wait/send/stop/end). Existing run services execute workers with inherited workspace, settings and permissions. Task links and prompt attribution use existing artifact/context metadata; no migration. Same-task follow-ups steer running work or continue idle work. Status notifications use the native v3 `session.context.append` format (UTF-8 chunks of at most 500 bytes) for quiet context or spoken verified results; closing voice removes its listener/timers/bridge and leaves workers running. `voice-task-card.tsx` opens the actual worker chat; scoped `runs:updated` notifications add background-created workspace tabs without stealing selection. Only the session-local coordination bridge is pre-approved; workers and other MCP tools retain their own permission policies.
 - `cursor.driver.ts` — Cursor agent via `@cursor/sdk`
+- `opencode/opencode.driver.ts` and `antigravity/antigravity.driver.ts` — OpenCode and Antigravity CLI drivers
 - `fake.driver.ts` — in-memory driver used by tests
 - `work-run-core.ts` — shared run loop / event plumbing used by every driver
 - `adapter.shared.ts` — common helpers used by every driver
-- `mains-mcp-server.ts`, `mains-tools.core.ts`, `mains-tools.schemas.ts`, `mains-tools.registry.ts` — in-process MCP server and the **mains tools** (`RegisterDeliverable`, `SaveReview`, `SaveFinding`, `SaveFindings`). Handler logic lives once in core, the Zod schema once in schemas, assembly once in the registry with `providers` and `modes` allowlists (review tools are developer-only; `RegisterDeliverable` is available in Code and Work; a separate voice scope exposes Codex coordination tools in all modes). Git is not among them: commits and PRs are the user's job through the git-actions panel, or the agent's through the shell. Never hand-write a tool definition inside a driver.
-- **Mode harness** (`src/shared/mode-harness.ts`) — per-mode prompt delta, tool policy, and per-provider config defaults/overrides, resolved once per run in `runs.service` (never inside a driver, never via the cached `AdapterConfig`). Drivers receive the resolved values on the per-run request (`extraInstructions`, `toolPolicy`, `configSnapshot`) and apply them natively: claude appends to the `claude_code` system-prompt preset + allow/disallow lists, copilot layers the session `systemMessage` + PreToolUse deny, codex sends `developerInstructions` + sandbox override (chat = `read-only`) + `personality` (work/chat = `friendly`) + `planMode`/`goalMode` pinned off (plan in work/chat, goal in chat — on create, resume, and fork), cursor prefixes the prompt + agent mode (chat = `ask`). Continue/fork re-derive the harness from the run row's `mode` snapshot.
+- `mains-mcp-server.ts`, `mains-tools.core.ts`, `mains-tools.schemas.ts`, `mains-tools.registry.ts` — in-process MCP server and the **mains tools** (including `RegisterDeliverable` and `RegisterApp`). Handler logic lives once in core, the Zod schema once in schemas, assembly once in the registry with `providers` and `modes` allowlists (`RegisterDeliverable` is available in Code and Work, and a separate voice scope exposes Codex coordination tools in all modes). Git is not among them: commits and PRs are the user's job through the git-actions panel, or the agent's through the shell. Never hand-write a tool definition inside a driver.
+- **Mode harness** (`src/shared/mode-harness.ts`) — per-mode prompt delta, tool policy, and per-provider config defaults/overrides, resolved once per run in `runs.service` (never inside a driver, never via the cached `AdapterConfig`). Drivers receive the resolved values on the per-run request (`extraInstructions`, `toolPolicy`, `configSnapshot`) and apply them natively: claude appends to the `claude_code` system-prompt preset + allow/disallow lists, codex sends `developerInstructions` + sandbox override (chat = `read-only`) + `personality` (work/chat = `friendly`) + `planMode`/`goalMode` pinned off (plan in work/chat, goal in chat — on create, resume, and fork), cursor prefixes the prompt + agent mode (chat = `ask`). Continue/fork re-derive the harness from the run row's `mode` snapshot.
 - Hook system for pre/post tool execution and subagent coordination; pre-approved tool list (Bash, Read, Glob, Grep, …) with interactive approval for others
 
 **Git Module** (`../../packages/backend/src/modules/git/`)
@@ -276,14 +271,14 @@ Core tables:
 - Deterministic commit / push / pull / PR orchestration for the UI git-actions panel: `getStatus`, `generateCommitMessage`, `generatePrBody`, `commit`, `push`, `pull`, `createPr`, `publish`, `getPublishPreflight`
 - The only home for that git work — there is no agent-facing commit/PR tool
 - Stages with `simple-git`, generates messages via a one-shot headless `adapter.generateText` call, creates PRs with `gh`
-- Renderer side: `features/workspace/components/session-panel/git-actions/` — one component per row (changes / branch / commit / pull / pr / publish), each owning its own form state (pull owns none — it is the one row that takes no input). `useGitActionsPanel` holds only what several rows share: the status query + `refreshStatus`, the accordion, and the single `pending` action. Publish replaces PR when the repo has no remote. See CONTEXT.md for the rules.
+- Renderer side: `features/workspace/components/session-panel/git-actions/` — one component per row (Files / Changes / branch / commit / pull / PR / publish). Files opens the shared workspace explorer. Git rows own their form state, with no form for Pull. `useGitActionsPanel` holds only what several rows share: the status query + `refreshStatus`, the accordion, and the single `pending` action. Publish replaces PR when the repo has no remote. See CONTEXT.md for the rules.
 
 **Remote Backend** (`src/main/modules/localBackend/`, `ssh/`, `remoteBackends/`; shared `../../packages/backend/src/modules/tailscale/` and `backend/`)
 - `localBackend` — turns the running desktop app into a backend other clients can drive (phone browser, LAN device, another mains over SSH), via an in-process WS host on a fixed port over the same handler registry + DB. Two access paths: network bind (token-gated) and Tailscale HTTPS.
 - `tailscale` — wraps the `tailscale` CLI (`tailscale serve`) to expose an HTTPS MagicDNS URL; no DB tables
 - `ssh` — local `ssh` client forwards a loopback port to a remote `mains serve`, so the renderer connects to `ws://127.0.0.1:<port>` with all traffic tunneled
 - `remoteBackends` — pairing tokens encrypted at rest via Electron `safeStorage`, stored under userData (never in renderer localStorage)
-- Renderer state lives in `backendsSlice`; design notes in `docs/design/remote-backend.md`
+- Renderer state lives in `backendsSlice`. [Backend switching lifecycle](docs/design/backend-switch-lifecycle.md)
 
 **Terminal Module** (`../../packages/backend/src/modules/terminal/`)
 - Pseudoterminal emulation via `node-pty`
@@ -298,7 +293,7 @@ Core tables:
 **Assistants** (`../../packages/backend/src/modules/assistants/`; `/assistants`)
 - The desktop creation form collects name and avatar, with team, provider, model and effort visible in the form. Its reserved welcome conversation guides the user through profile setup. Accepted answers, at most one follow-up and a reviewable profile draft persist in the welcome record. Draft generation uses the pinned model and effort in isolation. Saving commits description and instructions together, then unlocks the same conversation for real tasks. Legacy creation callers and stored welcomes retain the first-task flow.
 - Local-backend assistants pin Space/provider/model/effort at creation; runs carry `assistantId`. Team memory and durable assignment delivery are independent of the active rail Space. See `docs/design/assistants-v1.md` and CONTEXT.md.
-- `/assistants` uses the shared sidebar for assistant identities in collapsible team groups. The desktop labels this feature Mates. Like Atlas, the sidebar has a title above the primary action. New mate sits on the left and a search icon on the right expands leftward to filter assistant names and responsibilities. The main header centers the selected assistant’s avatar and name over the chat column as the right panel opens, closes or resizes; hover/focus slides the identity left and reveals a right-pointing chevron. Clicking toggles a nonmodal right information panel. Its rounded surface is separated from the chat by the preview gutter. Opening Preview dismisses Assistant Details, and explicitly opening Details hides Preview while retaining its tabs. The profile uses the main content surface color, rounded top corners and the shared inverted bottom corners, joining the content without a gap. The header has no conversation tabs. The information panel’s Chats tab lists the 100 most recently active conversations with one compact row per chat and its title and relative last activity; selecting one keeps the panel open, and New task opens a fresh draft. Loading, retry and empty states reuse desktop primitives. New task above an existing composer opens a fresh draft without deleting the current conversation. The existing top-right browser action remains independent. The main pane reuses `WorkspaceEvents`, `WorkspaceInput`, `useRunHistory` and stream reconciliation. Its assistant appearance wraps reply prose in slightly lighter bubbles, reveals the response footer on hover/keyboard focus (always available on touch), and uses a compact growing composer with uploads above and no model/focus-hint labels. Single-line drafts keep upload/send beside the text; multiline drafts place those controls below. Workspace edit/review cards stay hidden on this surface. The welcome/sidebar monograms open the same right information panel with Details/Chats/Memory/Assignments/Routines tabs; chat has no secondary metadata/action toolbar. The panel uses the shared panel animation lifecycle, respects reduced motion, and owns its light/dark text colors. Its left-edge shared resize handle previews width through a local CSS variable, persists the independent width in appSettings on release, supports keyboard steps and double-click reset, and keeps a responsive full-width mobile overlay; do not build a separate chat renderer or a card-directory primary view. The selected conversation and legacy conversation IDs persist in the `assistants` Redux slice by backend/account/assistant; removing the tab presentation never archives or deletes chats.
+- `/assistants` uses the shared sidebar for assistant identities in collapsible team groups. The desktop labels this feature Mates. Like Atlas, the sidebar has a title above the primary action. New mate sits on the left and a search icon on the right expands leftward to filter assistant names and responsibilities. The Mates header uses the same pane controls as Atlas and Playbooks. New offers only Mates and Browser. The first Mate fills the main pane, and additional chats and browser tabs can be reordered, minimized, restored or closed. In split view, the last open Mate chat can be minimized. Closing the primary Mate is available when another Mate chat is open, and promotes that chat. Each chat centers the avatar above the name in its header. Hover or keyboard focus reveals a right chevron. The header identity and the sidebar avatar open Mate details in the chat area. Details slide down and scroll without a visible scrollbar. The centered welcome avatar is decorative. Closing details or pressing Escape returns focus to the header and keeps the mounted conversation and draft. The Chats tab lists the 100 most recently active conversations with titles and relative activity. Selecting a chat or choosing New chat returns to the conversation. The main pane reuses `WorkspaceEvents`, `WorkspaceInput`, `useRunHistory` and stream reconciliation. Its assistant appearance wraps reply prose in slightly lighter bubbles, reveals the response footer on hover/keyboard focus (always available on touch), and uses a compact growing composer with uploads above and no model/focus-hint labels. Single-line drafts keep upload/send beside the text; multiline drafts place those controls below. Workspace edit/review cards stay hidden on this surface. Each pane can display Overview, Tools, Chats, Memory, Assignments or Routines. Details leave adjacent previews open. Reuse the chat renderer and keep the conversation as the primary view. The selected conversation and legacy conversation IDs persist in the `assistants` Redux slice by backend/account/assistant; removing the tab presentation never archives or deletes chats.
 - Runs with `assistantId` appear only under their assistant, including repository-backed Developer runs. Workspace lists exclude them before pagination, while retaining workspace ownership for execution and lifecycle operations. The renderer also filters stale lists/pushes and removes legacy saved workspace tabs without archiving their chats. Old local Code run links redirect to the owning assistant conversation. Ordinary source chats that delegated work remain in their project/workspace.
 - Mode and workspace belong to a conversation/assignment, not its assistant identity. New standalone assistant chats, welcome answers and manually assigned tasks always start in Work with a managed per-run directory. There is no repository picker on the assistant surface; legacy persisted repo draft preferences are ignored and no longer saved. Code callers inherit their persisted workspace, or supply an explicit validated task execution through the backend API. Existing conversations and already accepted welcomes retain their execution snapshots on resume, fork and delivery checks; removing the picker never retargets accepted work. Legacy `assistants.mode/workspace_id` remain for migration compatibility only.
 - Creation occupies the main content pane with the sidebar available. Its centered header tab shares the profile tab surface and previews the draft name and avatar. The close action appears on hover or keyboard focus and stays visible on touch. Closing returns to the selected conversation. It uses desktop Label/Input/Textarea/Select/ModelSelectDropdown/Button controls. The avatar picker groups silhouettes into Mosaic, Badge and Felt, with a scrollable shape row for each family and eight shared palette colors. Mosaic tiles scale across avatar sizes and use the shared SquareCell pulse for activity. Badge and Felt use a light pulse across the surface. All families share eye blinks and pointer tracking. Working assistants retain their character, with activity projected in the overview. Offscreen and hidden avatars pause, and reduced motion stays static. Legacy circle, square and cross values normalize to sphere, cube and arch on read. Team selection reads the account-scoped overview; New team opens an inline library form using the existing createTeam API, selects the returned team before the overview refresh, and passes its id when creating the assistant. Creation defaults to No team. The user can choose or create a team during setup or in Details. No workspace is required. The model control hides Ultracode orchestration because the assistant pins an ordinary supported effort.
@@ -310,9 +305,9 @@ Core tables:
 - `assistant-work.ts` owns dispatch/recovery/shutdown; native execution and approvals stay in runs/providers. Space/provider/model/effort profiles are immutable in V1; team membership is editable. Delivery checks preserve the original dispatch error and explicit terminal task reports; receipt uncertainty never replays work or erases a reported completion. Native Codex writer conflicts explain that another Codex application holds the session; do not steal that lock or fork a replacement conversation.
 
 **Space System** (`../../packages/backend/src/modules/space/`)
-- User-defined profiles with systemPrompt, model, icon, themeConfig, `providerId`, `mode`, sortOrder, archive flag; `mode` is the backend default. `SpaceModePicker` remembers the Home mode locally per backend and Space. A conversation route displays the run’s mode for that visit. `systemPrompt` reaches every run through the mode-harness composition
+- User-defined profiles with systemPrompt, model, icon, themeConfig, `providerId`, `mode`, sortOrder, archive flag; `mode` is the backend default. `SpaceModePicker` remembers the Home mode locally per backend, independently of the selected Space. A conversation route displays the run’s mode for that visit. `systemPrompt` reaches every run through the mode-harness composition
 - Space-level overrides for connections, resources, apps, and tool permissions
-- Active space set via `appSettings.activeSpaceId`
+- `appSettings.activeSpaceId` follows the selected draft profile, active local chat and successful handoff. New Run prefers the Space, provider, model and effort of the last accepted workspace message on this backend. If unavailable for this mode, it uses the active compatible Space or the first compatible profile. Each existing chat retains its own Space, provider and mode.
 
 **Tools System** (`../../packages/backend/src/modules/tools/`)
 - Registry for local and provider-builtin tools; tool call tracking with nested calls (`parentToolCallId`)
@@ -330,7 +325,7 @@ Core tables:
 
 **Preview tabs** (`src/renderer/features/workspace/components/preview-panel.tsx`)
 - Browser pages, pull requests, MCP App instances and actual document files share one right-edge tab strip, resize handle and expansion state. The `+` create action follows the preview tabs and opens a new default browser page. The fixed toggle immediately left of RightPanel shows the selected browser tab or creates a blank page when there are no browser tabs. While previews are visible, the same button becomes `×` and hides them. MCP apps use their existing launchers, and documents open from selected files.
-- `TerminalPanelTrigger` shares `MainContent.headerActions` with `SessionPanelTrigger` so both follow the main content edge. Only preview and RightPanel toggles remain in the fixed window controls.
+- In Code, New → Terminal opens a separate split pane and PTY in the current workspace. The terminal shortcut toggles the last selected shell. Minimizing or navigating away detaches the view and keeps the process running. Closing the pane stops that terminal instance. Provider sign-in terminals remain temporary and separate.
 - `previewSlice` owns session-only descriptors/order/selection by backend+workspace in Code and conversation owner in Work/Chat. Draft tabs move to their created run. Atlas has its own docked preview group. The existing browser width preference is shared across preview types.
 - Native browser views/history remain in `browserService`; documents retain per-file renderers; MCP instances retain their own connection and original conversation. Tab selection/hiding does not close another resource. Explicit app close waits for widget-state saving; native browser close honors `beforeunload`.
 
@@ -358,7 +353,7 @@ Core tables:
 **Atlas bookmarks** (`../../packages/backend/src/modules/atlas/`; `features/atlas/`)
 - Bookmarks are `atlas_items` rows, alongside Pages, documents and images; tags have stable ids in `atlas_tags`, with user/AI provenance and exclusions in `atlas_item_tags`.
 - Bookmark URL/description/note columns are shared-contract fields; OG details use `metadata.bookmark`. `bookmark_job` is durable device-local enrichment work and never syncs. The Atlas IPC lifecycle owns its worker.
-- Atlas library, bookmarks and image creation are available from every provider's Space. `supportsAtlas` gates Page editing/chat. New non-file kinds require explicit handling wherever callers previously assumed a non-Page was a file.
+- Atlas library, Page editing, bookmarks and image creation are available from every Space. `supportsAtlas` limits the Page chat composer to enabled Claude and Codex profiles. Each Page owns its chat selection. New non-file kinds require explicit handling wherever callers previously assumed a non-Page was a file.
 - Automatic tagging is configured in Settings › Atlas (`/settings?section=atlas`), is opt-in and uses an independently chosen provider/model. See CONTEXT.md for queue, metadata, tag and Bridge semantics.
 
 **Stats Module** (`../../packages/backend/src/modules/stats/`) — Dashboard statistics and analytics (joins `workspace_diffs` via its own repo)
@@ -372,23 +367,23 @@ Core tables:
 
 - `drizzle.config.ts` — Drizzle Kit config (dev database: `.data/mains.db`)
 - `drizzle.config.runtime.ts` — Runtime database config (`~/Library/Application Support/mains/mains.db`)
-- Migration `.sql` files are copied into the build via Vite plugin and bundled as `extraResource`
+- Vite copies migrations to `.vite/build/db/migrations`. Forge keeps the SQL and `meta/_journal.json` in `app.asar` and removes schema snapshots from the staging copy after native rebuilds.
 - `forge.config.js`, `vite.{main,preload,renderer}.config.mjs`, `entitlements.plist`
 
 ### Frontend Conventions
 
 - **Redux**: RTK Query with custom `ipcBaseQuery`, `baseApi.injectEndpoints()` per domain
-- **Redux API files** (`src/renderer/lib/redux/api/`): `accountApi`, `appSettingsApi`, `automationsApi`, `connectionsApi`, `entitiesApi`, `gitFlowApi`, `projectsApi`, `providersApi`, `pullRequestsApi`, `pulseApi`, `runsApi`, `shellApi`, `signalsApi`, `spaceApi`, `statsApi`, `syncApi`, `toolsApi`, `updatesApi`, `workspaceApi` — all built on `baseApi.ts`. The barrel is `export * from "./xApi"` per file — adding an endpoint is one edit, in the file that owns it; only `baseApi` itself is re-exported explicitly, since its IPC base query is not public. Aggregate APIs use split RTK Query tag types (e.g. `workspaceApi`: `Workspace`, `WorkspaceActivity`, `WorkspaceDiff`, `WorkspaceReview`, `WorkspaceFinding`) so UI sections refresh independently.
+- **Redux API files** (`src/renderer/lib/redux/api/`): `accountApi`, `appSettingsApi`, `automationsApi`, `connectionsApi`, `entitiesApi`, `gitFlowApi`, `projectsApi`, `providersApi`, `pullRequestsApi`, `pulseApi`, `runsApi`, `shellApi`, `spaceApi`, `statsApi`, `syncApi`, `toolsApi`, `updatesApi`, `workspaceApi` — all built on `baseApi.ts`. The barrel is `export * from "./xApi"` per file — adding an endpoint is one edit, in the file that owns it; only `baseApi` itself is re-exported explicitly, since its IPC base query is not public. Aggregate APIs use split RTK Query tag types (e.g. `workspaceApi`: `Workspaces`, `WorkspaceDiffs`) so UI sections refresh independently.
 - **Redux slices** (`src/renderer/lib/redux/slices/`): `appSettingsSlice`, `backendsSlice`, `workspaceSlice`, `assistantsSlice`
 - **Hooks**: `use-kebab-case.ts` filenames, `useCamelCase` export names
 - **Components**: `kebab-case.tsx` filenames in feature dirs under `src/renderer/features/{name}/components/`
 - **Feature dirs**: `onboarding`, `pulse`, `relay`, `settings`, `stats`, `tasks`, `workspace`
 - **Feature internals**: a feature dir holds `components/`, `hooks/`, `lib/`, and `types/`. Non-component logic goes in `lib/` — there is no separate `utils/` (`features/workspace` had both, with no rule telling them apart, and they imported each other). Tests sit next to the file under test.
-- **Layering**: `components/ui/` holds feature-agnostic primitives and may NOT import from `@/features/` (ESLint-enforced). `components/layout/` is the app shell — `main/`, `sidebar/`, `right-panel/`, `page-shell`, `resize-handle` — and composing features there is correct. Feature panels do not belong in `layout/`: the session panel (environment, sources, deliverables) and subagent panel live under `features/workspace/components/` and are rendered from `App.tsx`.
+- **Layering**: `components/ui/` holds feature-agnostic primitives and may NOT import from `@/features/` (ESLint-enforced). `components/layout/` is the app shell — `main/`, `sidebar/`, `split/`, `page-shell`, `resize-handle` — and composing features there is correct. Feature panels do not belong in `layout/`: the session panel (environment, sources, deliverables) and subagent panel live under `features/workspace/components/` and are rendered from `App.tsx`.
 - **Shared input UI**: `src/renderer/components/ui/input/` (`input-form`, `rich-input-form`, `permission-mode-dropdown`, `model-select-dropdown`, `fast-mode-button`, `goal-button`, `dictation-button`, `file-upload-dropdown`, `compact-composer-controls`, `send-button`)
 - **Select**: `components/ui/select.tsx` supports single selection and `multiple` selection with search, removable selections, an optional `onCreateOption` callback and `maxSelected`. Multiple values are typed arrays; existing single-select callers keep the same API.
 - **Routing**: HashRouter — page components in `src/renderer/routes/`
-- **Settings Routing**: `/settings?section={id}` — section ids live in `src/renderer/features/settings/settings-sections.tsx`: `general`, `appearance`, `atlas`, `git`, `connections`, `backends`, `bridge`, `dashboard`, `archive`, `claude`, `codex`, `codex-plugins`, `copilot`, `cursor`, `notifications`, `personalization`, `schedules`, `security`, `projects`
+- **Settings Routing**: `/settings?section={id}` — section ids live in `src/renderer/features/settings/settings-sections.tsx`: `general`, `appearance`, `atlas`, `git`, `connections`, `backends`, `bridge`, `dashboard`, `archive`, `claude`, `codex`, `codex-plugins`, `cursor`, `notifications`, `schedules`, `security`, `projects`
 - **Styling**: Tailwind CSS v4 (PostCSS-based)
 - **Colors come from theme tokens, never literals.** App themes (`src/renderer/lib/app-themes.ts`, Settings › Appearance, per provider) re-derive the tokens at runtime, so anything painted outside them ignores the theme:
   - Surfaces, borders, hovers, and text use the neutral scale `primary` / `primary-50` … `primary-950`; links, focus, and selection use `accent`, with `accent-foreground` for text on an accent fill; submit buttons use the fixed `action` color. No hex (`bg-[#…]`, inline `style` colors), no Tailwind palette classes (`blue-500`, `gray-*`), no `bg-white` / `text-white`.
@@ -399,7 +394,7 @@ Core tables:
 
 ### Provider Variants (renderer)
 
-The four agent UIs share the single `/code` route and are distinguished by a **provider variant** — `claude | copilot | codex | cursor` (distinct from the DB `ProviderId`: `claude_code`, `copilot_cli`, `codex`, `cursor`). The active variant comes from the active space's `providerId` via `useSpaceProviderVariant`, not from the pathname.
+The `/code` route uses a renderer **provider variant**. `useSpaceProviderVariant` maps the current conversation or draft Space to its renderer variant. Resolve each chat row and tab from its own `providerId`. [Provider variants](src/renderer/lib/provider-variants.ts)
 
 `src/renderer/lib/provider-variants.ts` is the single **variant descriptor** table: each variant's `providerId`, icon/accent classes, and capability facts (`permissionKey`, `permissionDefault`, `effortKey`, `thinkingCoupledToEffort`, `fastMode`, `authLoginCommand`, `supportsUltracode` / `supportsPlanMode` / `supportsGoalMode` / `supportsSkills`, plus `/code` wiring like `planExit`, `enableForkRun`, `enableSuggestions`). Read fields from `getProviderVariant(variant)` — never branch with an inline `variant === "..."` ternary or re-declare the union.
 
@@ -435,7 +430,7 @@ iconutil -c icns icon.iconset -o icon.icns
 
 ### Input Toolbar (`src/renderer/features/workspace/components/input-toolbar.tsx`)
 
-- Shared toolbar across all four variants (`claude | copilot | codex | cursor`), feature-gated through the variant descriptor rather than inline branching
+- The toolbar reads provider capabilities from the shared variant descriptor
 - **Permission modes**: `default`, `acceptEdits`, `plan`, `bypassPermissions`, `dontAsk`, `auto` — each has a distinct icon and color (`bypassPermissions` uses yellow); rendered by `permission-mode-dropdown.tsx`
 - **Effort levels**: per-model identifiers come from `modelEffortLevelsByDisplayName`; display `xhigh` as "Extra High". Codex accepts the app-server's `model/list` values (including `ultra` and future identifiers) unchanged through conversation settings, paired-device settings and Pulse; validate their type, not a static allowlist. `EFFORT_LEVELS` only ranks known defaults and validates other providers.
 - **Speed**: boolean Fast toggle for most providers. Codex exposes Standard plus the selected model's advertised `serviceTiers` (including Fast/Ultrafast) in desktop, floating and compact composers. Standard explicitly sends `default`; legacy `priority` maps to `fast` when advertised. Unsupported tiers are corrected only after a settled catalog fetch, with automatic provenance so new-chat defaults are preserved.
@@ -454,7 +449,7 @@ iconutil -c icns icon.iconset -o icon.icns
 
 ### Composer Context (renderer)
 
-Everything the composer attaches to the next message — files, issues, signals, skills, browser selections, Lens captures, code selections — is one tagged union, not parallel lists. See CONTEXT.md for the vocabulary.
+Everything the composer attaches to the next message — files, issues, skills, browser selections, Lens captures, code selections — is one tagged union, not parallel lists. See CONTEXT.md for the vocabulary.
 
 - `features/workspace/lib/composer-context.ts` — the `ContextItem` union plus its identity rules (`contextItemKey` for removal, `isSameContextItem` for dedupe) and `groupContextItems` for the per-kind views. The only home for these types.
 - `features/workspace/hooks/use-composer-context.ts` — the read path (`items`, the grouped views, `add` / `remove` / `update` / `clear` / route reset). Updates use the existing keyed context replacement. Route reset preserves global Lens captures and drops workspace-scoped context. Components read it directly; never pass context lists or `onRemoveContextX` down as props. A component that only attaches dispatches `addContextItem` instead of subscribing.

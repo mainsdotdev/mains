@@ -108,10 +108,10 @@ export function useRunSync({
         }
         const message = isAuthError ? "Authentication expired — sign in from the session view" : lastError;
         if (accepted()) toast.error(message, { duration: isAuthError ? 8000 : 5000 });
-      } else if (run.status === "canceled" && accepted()) toast.error("Run canceled");
+      }
       if (!accepted()) return;
       dispatch(runsApi.util.invalidateTags(["Runs", "WorkspaceDiffs"]));
-      dispatch(workspaceApi.util.invalidateTags(["Workspaces", "Reviews", "ReviewFindings"]));
+      dispatch(workspaceApi.util.invalidateTags(["Workspaces"]));
     } finally {
       effectOwner?.release();
       owner?.release();

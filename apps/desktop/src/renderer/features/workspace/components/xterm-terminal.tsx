@@ -106,6 +106,7 @@ interface XtermTerminalProps {
   id: string;
   /** Workspace PTYs outlive their views; login PTYs remain temporary. */
   persistent?: boolean;
+  focused?: boolean;
   /** Undefined asks the backend to start the PTY in its own home directory. */
   rootPath?: string;
   panelBackground?: boolean;
@@ -117,6 +118,7 @@ interface XtermTerminalProps {
 export function XtermTerminal({
   id,
   persistent = false,
+  focused = false,
   rootPath,
   panelBackground = false,
   pendingCommand,
@@ -299,6 +301,10 @@ export function XtermTerminal({
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, rootPath, persistent, transport, retry]);
+
+  useEffect(() => {
+    if (focused && connection?.attachment.ready) termRef.current?.focus();
+  }, [focused, connection]);
 
   // Write any queued one-shot command once the PTY exists. The shell buffers
   // input arriving before its prompt, so a write right after create is safe.

@@ -1,5 +1,8 @@
+import type { Playbook, PlaybookFile, PlaybookUpload, PlaybookListOptions, PlaybookSummary, PlaybookRun, PlaybookRunSummary, PlaybookDraft, PlaybookIdentity,
+  PlaybookDecision, PlaybookWebhook, SavePlaybook, StartPlaybook } from "@mains/contracts/playbooks";
 import type { PlanDecisionPayload, PlanDecisionResult } from "@mains/contracts/plan-decision";
 import type { SetCodexHookEnabledInput } from "@mains/contracts/codex-hooks";
+import type { RateLimitReadMode } from "@mains/contracts/provider-usage";
 import type { WriteFileTextOptions } from "@mains/contracts/file-text";
 import type { BridgeSignInInput, BridgeApprovalRequest } from "@mains/contracts/bridge-auth";
 import type { AtlasAutoTagging, AtlasSaveBookmark, AtlasCreatePage, AtlasGeneratedOptions, AtlasIdentity, AtlasLibraryOptions, AtlasListOptions, AtlasSaveFile, AtlasSavePage, AtlasSetCoverPreset, AtlasUpdateItem, AtlasUploadFile, AtlasRestorePage, AtlasResolveConflict } from "@mains/contracts/atlas";
@@ -10,8 +13,12 @@ import type { ProviderConnectorsUpdatedEvent } from "@mains/contracts/provider-c
 import type { DashboardQuery, ProviderFilter } from "@mains/contracts/stats";
 import type { LocalImagePreviewSize } from "@mains/contracts/image-preview";
 import type { WindowAppearance } from "@mains/contracts/window-appearance";
+import type { NewMenuRequest } from "../shared/new-menu";
+import type { NativeCommandMenuEvent, NativeCommandMenuRequest } from "../shared/native-command-menu";
+import type { NavigationRailGlassFrame } from "../shared/navigation-rail-glass";
+import type { NativeDropdownRequest } from "../shared/native-dropdown";
 import { contextBridge, ipcRenderer } from "electron";
-import type { RunExperienceOptions, RunSteerPayload, RunInputStatusPayload, WorkspaceRunListOptions } from "@mains/contracts/runs";
+import type { RunCompactContextPayload, RunExperienceOptions, RunSteerPayload, RunInputStatusPayload, WorkspaceRunListOptions } from "@mains/contracts/runs";
 import type { AnswerAsyncQuestionsPayload, AnswerAsyncQuestionsResponse, DismissAsyncQuestionsPayload } from "@mains/contracts/async-questions";
 import type { CreateRealtimeConversationPayload, CreateRealtimeConversationResponse, RunRealtimeStartPayload, RunRealtimeStopPayload, RunRealtimeEvent } from "@mains/contracts/realtime";
 import type { RunPullRequestCreatedEvent } from "@mains/contracts/runs";
@@ -162,17 +169,6 @@ const api = {
       limitPerKind?: number;
     }) => ipcRenderer.invoke(CHANNELS.search.query, input),
   },
-  // Task operations (actionable domain)
-  tasks: {
-    getAll: (options?: { status?: string; limit?: number }) =>
-      ipcRenderer.invoke(CHANNELS.tasks.getAll, options),
-    getById: (entityId: string) =>
-      ipcRenderer.invoke(CHANNELS.tasks.getById, entityId),
-    create: (payload: unknown) => ipcRenderer.invoke(CHANNELS.tasks.create, payload),
-    update: (entityId: string, payload: unknown) =>
-      ipcRenderer.invoke(CHANNELS.tasks.update, entityId, payload),
-    delete: (entityId: string) => ipcRenderer.invoke(CHANNELS.tasks.delete, entityId),
-  },
   // Issue operations (actionable domain)
   issues: {
     getAll: (options?: { provider?: string; category?: "open" | "closed"; repo?: string; limit?: number }) =>
@@ -186,17 +182,6 @@ const api = {
     update: (entityId: string, payload: unknown) =>
       ipcRenderer.invoke(CHANNELS.issues.update, entityId, payload),
     delete: (entityId: string) => ipcRenderer.invoke(CHANNELS.issues.delete, entityId),
-  },
-  // Signal operations (error reports, crashes, alerts, feedback)
-  signals: {
-    getAll: (options?: { source?: string; level?: string; category?: string; state?: string; projectId?: string; limit?: number }) =>
-      ipcRenderer.invoke(CHANNELS.signals.getAll, options),
-    getById: (entityId: string) =>
-      ipcRenderer.invoke(CHANNELS.signals.getById, entityId),
-    create: (payload: unknown) => ipcRenderer.invoke(CHANNELS.signals.create, payload),
-    update: (entityId: string, payload: unknown) =>
-      ipcRenderer.invoke(CHANNELS.signals.update, entityId, payload),
-    delete: (entityId: string) => ipcRenderer.invoke(CHANNELS.signals.delete, entityId),
   },
   // Account operations
   account: {
@@ -248,8 +233,6 @@ const api = {
       ipcRenderer.invoke(CHANNELS.connections.getGitlabProjects, connectionId),
     getTrelloBoards: (connectionId: string) =>
       ipcRenderer.invoke(CHANNELS.connections.getTrelloBoards, connectionId),
-    getSentryProjects: (connectionId: string) =>
-      ipcRenderer.invoke(CHANNELS.connections.getSentryProjects, connectionId),
     saveResources: (payload: {
       provider: string;
       connectionId: string;
@@ -348,7 +331,7 @@ const api = {
         );
     },
   },
-  // Projects operations (incl. project_resources + linked-issue queries)
+  // Projects operations
   projects: {
     // ── lifecycle ──
     list: () => ipcRenderer.invoke(CHANNELS.projects.list),
@@ -370,18 +353,6 @@ const api = {
     archive: (id: string) => ipcRenderer.invoke(CHANNELS.projects.archive, id),
     listBranches: (id: string) =>
       ipcRenderer.invoke(CHANNELS.projects.listBranches, id),
-    // ── resources ──
-    listResources: (projectId: string) =>
-      ipcRenderer.invoke(CHANNELS.projects.listResources, projectId),
-    listAvailableResources: (projectId: string) =>
-      ipcRenderer.invoke(CHANNELS.projects.listAvailableResources, projectId),
-    addResource: (payload: { projectId: string; resourceId: string }) =>
-      ipcRenderer.invoke(CHANNELS.projects.addResource, payload),
-    removeResource: (payload: { projectId: string; resourceId: string }) =>
-      ipcRenderer.invoke(CHANNELS.projects.removeResource, payload),
-    // ── issues (via linked resources) ──
-    listIssues: (projectId: string) =>
-      ipcRenderer.invoke(CHANNELS.projects.listIssues, projectId),
   },
   // Non-developer Projects: organizational Collections for Work/Chat runs.
   atlas: {
@@ -552,7 +523,8 @@ const api = {
       ipcRenderer.on(CHANNELS.providers.skillsUpdated, listener);
       return () => ipcRenderer.removeListener(CHANNELS.providers.skillsUpdated, listener);
     },
-    getRateLimits: (id: string) => ipcRenderer.invoke(CHANNELS.providers.getRateLimits, id),
+    getRateLimits: (id: string, mode?: RateLimitReadMode) =>
+      ipcRenderer.invoke(CHANNELS.providers.getRateLimits, id, ...(mode ? [mode] : [])),
     getRealtimeVoices: (id: string) => ipcRenderer.invoke(CHANNELS.providers.getRealtimeVoices, id),
     getCodexPermissions: (id: string, cwd?: string) => ipcRenderer.invoke(CHANNELS.providers.getCodexPermissions, id, cwd),
     listCodexHooks: (workspaceId?: string) => ipcRenderer.invoke(CHANNELS.providers.listCodexHooks, workspaceId),
@@ -620,7 +592,7 @@ const api = {
     fail: (id: number, error: string) =>
       ipcRenderer.invoke(CHANNELS.toolCalls.fail, id, error),
   },
-  // Workspace aggregate (workspaces + activity + diffs + reviews + findings)
+  // Workspace aggregate (workspaces and diffs)
   // See ADR-0001. Old per-table namespaces below are retained through Phase 3
   // of the consolidation and will be removed once renderer migration completes.
   workspace: {
@@ -680,17 +652,6 @@ const api = {
       return () =>
         ipcRenderer.removeListener(CHANNELS.workspace.scriptComplete, listener);
     },
-    onFindingsChanged: (
-      callback: (data: { workspaceId: string }) => void,
-    ) => {
-      const listener = (_: any, data: any) => callback(data);
-      ipcRenderer.on(CHANNELS.workspace.findingsChanged, listener);
-      return () =>
-        ipcRenderer.removeListener(
-          CHANNELS.workspace.findingsChanged,
-          listener,
-        );
-    },
     onGitStateChanged: (
       callback: (data: {
         workspaceId: string;
@@ -706,15 +667,6 @@ const api = {
           listener,
         );
     },
-    // ── activity ──
-    listActivity: (workspaceId: string, limit?: number) =>
-      ipcRenderer.invoke(CHANNELS.workspace.listActivity, workspaceId, limit),
-    createActivity: (payload: unknown) =>
-      ipcRenderer.invoke(CHANNELS.workspace.createActivity, payload),
-    createManyActivity: (payloads: unknown) =>
-      ipcRenderer.invoke(CHANNELS.workspace.createManyActivity, payloads),
-    deleteActivity: (id: string) =>
-      ipcRenderer.invoke(CHANNELS.workspace.deleteActivity, id),
     // ── diffs ──
     listDiffs: (workspaceId: string, limit?: number) =>
       ipcRenderer.invoke(CHANNELS.workspace.listDiffs, workspaceId, limit),
@@ -728,35 +680,6 @@ const api = {
       ipcRenderer.invoke(CHANNELS.workspace.deleteLatestDiff, workspaceId),
     resyncDiff: (workspaceId: string) =>
       ipcRenderer.invoke(CHANNELS.workspace.resyncDiff, workspaceId),
-    // ── reviews ──
-    listReviews: (workspaceId: string, limit?: number) =>
-      ipcRenderer.invoke(CHANNELS.workspace.listReviews, workspaceId, limit),
-    getReview: (id: string) =>
-      ipcRenderer.invoke(CHANNELS.workspace.getReview, id),
-    createReview: (payload: unknown) =>
-      ipcRenderer.invoke(CHANNELS.workspace.createReview, payload),
-    updateReview: (id: string, payload: unknown) =>
-      ipcRenderer.invoke(CHANNELS.workspace.updateReview, id, payload),
-    deleteReview: (id: string) =>
-      ipcRenderer.invoke(CHANNELS.workspace.deleteReview, id),
-    // ── findings ──
-    listFindings: (reviewId: string, limit?: number) =>
-      ipcRenderer.invoke(CHANNELS.workspace.listFindings, reviewId, limit),
-    listFindingsByWorkspace: (workspaceId: string) =>
-      ipcRenderer.invoke(
-        CHANNELS.workspace.listFindingsByWorkspace,
-        workspaceId,
-      ),
-    getFinding: (id: string) =>
-      ipcRenderer.invoke(CHANNELS.workspace.getFinding, id),
-    createFinding: (payload: unknown) =>
-      ipcRenderer.invoke(CHANNELS.workspace.createFinding, payload),
-    createManyFindings: (payloads: unknown) =>
-      ipcRenderer.invoke(CHANNELS.workspace.createManyFindings, payloads),
-    updateFinding: (id: string, payload: unknown) =>
-      ipcRenderer.invoke(CHANNELS.workspace.updateFinding, id, payload),
-    deleteFinding: (id: string) =>
-      ipcRenderer.invoke(CHANNELS.workspace.deleteFinding, id),
   },
   // Runs operations
   runs: {
@@ -811,6 +734,8 @@ const api = {
       ipcRenderer.invoke(CHANNELS.runs.getHistory, payload),
     previewHandoff: (runId: string): Promise<ServiceResponse<import("@mains/contracts/run-handoff").RunHandoffPreview>> =>
       ipcRenderer.invoke(CHANNELS.runs.previewHandoff, runId),
+    handoffInPlace: (payload: import("@mains/contracts/run-handoff").HandoffInPlacePayload) =>
+      ipcRenderer.invoke(CHANNELS.runs.handoffInPlace, payload),
     startHandoff: (payload: import("@mains/contracts/run-handoff").StartRunHandoffPayload): Promise<ServiceResponse<import("@mains/contracts/run-handoff").StartRunHandoffResponse>> =>
       ipcRenderer.invoke(CHANNELS.runs.startHandoff, payload),
     execute: (payload: {
@@ -869,6 +794,7 @@ const api = {
       contextSkills?: Array<{ name: string; path?: string; mentionPath?: string; displayName?: string; description?: string; shortDescription?: string; iconSmall?: string; iconLarge?: string; brandColor?: string; scope?: string }>;
     }) => ipcRenderer.invoke(CHANNELS.runs.continue, payload),
     steer: (payload: RunSteerPayload) => ipcRenderer.invoke(CHANNELS.runs.steer, payload),
+    compactContext: (payload: RunCompactContextPayload): Promise<ServiceResponse<void>> => ipcRenderer.invoke(CHANNELS.runs.compactContext, payload),
     inputStatus: (payload: RunInputStatusPayload) => ipcRenderer.invoke(CHANNELS.runs.inputStatus, payload),
     decidePlan: (payload: PlanDecisionPayload): Promise<ServiceResponse<PlanDecisionResult>> => ipcRenderer.invoke(CHANNELS.runs.decidePlan, payload),
     answerAsyncQuestions: (payload: AnswerAsyncQuestionsPayload): Promise<ServiceResponse<AnswerAsyncQuestionsResponse>> => ipcRenderer.invoke(CHANNELS.runs.answerAsyncQuestions, payload),
@@ -882,10 +808,7 @@ const api = {
       return () => ipcRenderer.removeListener(CHANNELS.runs.realtimeEvent, listener);
     },
     canResume: (runId: string) => ipcRenderer.invoke(CHANNELS.runs.canResume, runId),
-    fork: (payload: {
-      sourceRunId: string;
-      accountId: string;
-      message: string;
+    fork: (payload: import("@mains/contracts/runs").ForkRunPayload & {
       additionalContext?: Array<{
         kind: "file" | "diff" | "selection" | "note";
         ref?: string;
@@ -1074,6 +997,9 @@ const api = {
         sourcePath,
         suggestedName,
       ),
+    /** Show the linked archive's source and let the user choose a destination. */
+    saveExternalArchiveAs: (sourcePath: string): Promise<ServiceResponse<string | null>> =>
+      ipcRenderer.invoke(CHANNELS.fileExplorer.saveExternalArchiveAs, sourcePath),
     /**
      * List directory contents for lazy loading.
      * Returns immediate children with hasChildren flag for directories.
@@ -1245,6 +1171,25 @@ const api = {
       ipcRenderer.invoke(CHANNELS.app.setThemeSource, theme),
     setWindowAppearance: (appearance: WindowAppearance): Promise<ServiceResponse<null>> =>
       ipcRenderer.invoke(CHANNELS.app.setWindowAppearance, appearance),
+    showNewMenu: (request: NewMenuRequest | null): Promise<ServiceResponse<number | null>> =>
+      ipcRenderer.invoke(CHANNELS.app.showNewMenu, request),
+    commandMenu: process.platform === "darwin" ? {
+      present: (request: NativeCommandMenuRequest): Promise<ServiceResponse<boolean>> =>
+        ipcRenderer.invoke(CHANNELS.app.commandMenu, request),
+      onEvent: (callback: (event: NativeCommandMenuEvent) => void) => {
+        const listener = (_: unknown, event: NativeCommandMenuEvent) => callback(event);
+        ipcRenderer.on(CHANNELS.app.commandMenuEvent, listener);
+        return () => ipcRenderer.removeListener(CHANNELS.app.commandMenuEvent, listener);
+      },
+    } : undefined,
+    setNavigationRailGlass: process.platform === "darwin" && parseInt(process.getSystemVersion(), 10) >= 26
+      ? (frame: NavigationRailGlassFrame | null): Promise<ServiceResponse<boolean>> =>
+        ipcRenderer.invoke(CHANNELS.app.setNavigationRailGlass, frame)
+      : undefined,
+    showDropdown: (request: NativeDropdownRequest): Promise<ServiceResponse<number | null>> =>
+      ipcRenderer.invoke(CHANNELS.app.showDropdown, request),
+    capturePane: (rect: Electron.Rectangle): Promise<ServiceResponse<string | null>> =>
+      ipcRenderer.invoke(CHANNELS.app.capturePane, rect),
     setOnboardingWindow: (onboarding: boolean, contentReady = true): Promise<ServiceResponse<null>> =>
       ipcRenderer.invoke(CHANNELS.app.setOnboardingWindow, onboarding, contentReady),
     onFlushAndQuit: (callback: () => void) => {
@@ -1355,6 +1300,8 @@ const api = {
     destroy: () => ipcRenderer.invoke(CHANNELS.browser.destroy),
     setBounds: (bounds: { x: number; y: number; width: number; height: number }) =>
       ipcRenderer.invoke(CHANNELS.browser.setBounds, bounds),
+    setSideBounds: (ownerKey: string, tabId: string, bounds: { x: number; y: number; width: number; height: number } | null) =>
+      ipcRenderer.invoke(CHANNELS.browser.setSideBounds, ownerKey, tabId, bounds),
     setVisible: (visible: boolean) =>
       ipcRenderer.invoke(CHANNELS.browser.setVisible, visible),
     setSuppressed: (lease: string, suppressed: boolean) =>
@@ -1547,6 +1494,32 @@ const api = {
       ipcRenderer.invoke(CHANNELS.pullRequests.replyToThread, input),
     resolveThread: (input: unknown) =>
       ipcRenderer.invoke(CHANNELS.pullRequests.resolveThread, input),
+  },
+  playbooks: {
+    uploadFile: (file: PlaybookUpload): Promise<ServiceResponse<PlaybookFile>> => ipcRenderer.invoke(CHANNELS.playbooks.uploadFile, file),
+    readFile: (fileId: string, thumbnail?: boolean): Promise<ServiceResponse<{ mimeType: string; data: string }>> =>
+      ipcRenderer.invoke(CHANNELS.playbooks.readFile, fileId, thumbnail),
+    webhookSettings: (target: PlaybookWebhook): Promise<ServiceResponse<import("@mains/contracts/pulse-webhooks").PulseWebhookSettings>> =>
+      ipcRenderer.invoke(CHANNELS.playbooks.webhookSettings, target),
+    configureWebhook: (target: PlaybookWebhook, enabled: boolean): Promise<ServiceResponse<import("@mains/contracts/pulse-webhooks").PulseWebhookSettings>> =>
+      ipcRenderer.invoke(CHANNELS.playbooks.configureWebhook, target, enabled),
+    sendWebhookTest: (target: PlaybookWebhook): Promise<ServiceResponse<import("@mains/contracts/pulse-webhooks").PulseWebhookTestResult>> =>
+      ipcRenderer.invoke(CHANNELS.playbooks.sendWebhookTest, target),
+    getAll: (options?: PlaybookListOptions): Promise<ServiceResponse<PlaybookSummary[]>> => ipcRenderer.invoke(CHANNELS.playbooks.getAll, options),
+    getById: (id: string): Promise<ServiceResponse<Playbook | null>> => ipcRenderer.invoke(CHANNELS.playbooks.getById, id),
+    create: (input: PlaybookDraft): Promise<ServiceResponse<Playbook>> => ipcRenderer.invoke(CHANNELS.playbooks.create, input),
+    update: (input: SavePlaybook, undoFileIds?: string[]): Promise<ServiceResponse<Playbook>> =>
+      ipcRenderer.invoke(CHANNELS.playbooks.update, input, undoFileIds),
+    releaseUndoFiles: (input: PlaybookIdentity): Promise<ServiceResponse<void>> =>
+      ipcRenderer.invoke(CHANNELS.playbooks.releaseUndoFiles, input),
+    delete: (input: PlaybookIdentity): Promise<ServiceResponse<void>> => ipcRenderer.invoke(CHANNELS.playbooks.delete, input),
+    setSchedule: (input: PlaybookIdentity & { enabled: boolean }): Promise<ServiceResponse<Playbook>> =>
+      ipcRenderer.invoke(CHANNELS.playbooks.setSchedule, input),
+    runNow: (input: StartPlaybook): Promise<ServiceResponse<PlaybookRunSummary>> => ipcRenderer.invoke(CHANNELS.playbooks.runNow, input),
+    getRun: (id: string): Promise<ServiceResponse<PlaybookRun | null>> => ipcRenderer.invoke(CHANNELS.playbooks.getRun, id),
+    decide: (input: PlaybookDecision & { approved: boolean }): Promise<ServiceResponse<void>> => ipcRenderer.invoke(CHANNELS.playbooks.decide, input),
+    retry: (input: PlaybookDecision): Promise<ServiceResponse<void>> => ipcRenderer.invoke(CHANNELS.playbooks.retry, input),
+    cancel: (id: string): Promise<ServiceResponse<void>> => ipcRenderer.invoke(CHANNELS.playbooks.cancel, id),
   },
   // Pulse operations (scheduled work runs)
   pulse: {

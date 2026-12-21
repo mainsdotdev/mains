@@ -42,10 +42,10 @@ export function useWorkspaceRuns(
   /** Workspaces the user can switch to next; their run lists are fetched ahead. */
   prefetchWorkspaceIds: readonly string[] = NO_WORKSPACE_IDS,
   /** Embedded app conversations own their selection without changing workspace tabs. */
-  options: { selection?: "workspace" | "local"; retainedRunIds?: readonly string[]; operationIsCurrent?: (accountId?: string) => boolean; atlasImage?: true } = {},
+  options: { selection?: "workspace" | "local"; retainedRunIds?: readonly string[]; operationIsCurrent?: (accountId?: string) => boolean; atlasImage?: true; routedWorkspaceId?: string } = {},
 ) {
   const publishSelection = options.selection !== "local";
-  const operationIsCurrent = options.operationIsCurrent;
+  const { operationIsCurrent, routedWorkspaceId } = options;
   const [runs, setRuns] = useState<Run[]>([]);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [cache] = useState(createRunCache);
@@ -268,6 +268,7 @@ export function useWorkspaceRuns(
           run.accountId !== accountId ||
           run.assistantId ||
           run.isArchived ||
+          (routedWorkspaceId !== undefined && (run.isReplica || run.workspaceId !== routedWorkspaceId)) ||
           (providerId && run.providerId !== providerId) ||
           (mode && run.mode !== mode)
         ) {
@@ -287,7 +288,7 @@ export function useWorkspaceRuns(
         if (isCurrent()) setLoadedKey(`run:${runId}`);
       }
     },
-    [providerId, mode, dispatch, loadRunDetails, publishSelection, deletedRunIds],
+    [providerId, mode, dispatch, loadRunDetails, publishSelection, deletedRunIds, routedWorkspaceId],
   );
 
   // The render-time swap above already put the remembered list on screen;
@@ -320,7 +321,7 @@ export function useWorkspaceRuns(
         const result = await appApi.runs.getById(runId);
         if (!current || revisions.get(runId) !== revision || deletedRunIds.has(runId) || !result.success || !result.data) return;
         const run = result.data;
-        if (run.assistantId || run.isReplica || run.isArchived || (routeRunId ? run.accountId !== routedAccountId : run.workspaceId !== workspaceId) ||
+        if (run.assistantId || run.isReplica || run.isArchived || (routeRunId ? run.accountId !== routedAccountId || (routedWorkspaceId !== undefined && run.workspaceId !== routedWorkspaceId) : run.workspaceId !== workspaceId) ||
             (providerId && run.providerId !== providerId) || (mode && run.mode !== mode)) return;
         setRuns((previous) => previous.some((item) => item.id === run.id)
           ? previous.map((item) => item.id === run.id ? run : item)
@@ -331,7 +332,7 @@ export function useWorkspaceRuns(
       current = false;
       offUpdated?.();
     };
-  }, [workspaceId, routeRunId, providerId, mode, loadRoutedRun, loadWorkspaceRuns, clearState, deletedRunIds]);
+  }, [workspaceId, routeRunId, providerId, mode, loadRoutedRun, loadWorkspaceRuns, clearState, deletedRunIds, routedWorkspaceId]);
 
   // Keep the remembered list current as runs are started, renamed, or closed.
   useEffect(() => {
@@ -366,8 +367,7 @@ export function useWorkspaceRuns(
     if (!target) return;
     dispatch(clearPendingRunId());
     dispatch(setActiveTab(target.id));
-    // Same microtask hop as the pendingGoal sync — the consume must not set
-    // state synchronously inside the effect body.
+    // Update local state after the effect consumes the navigation request.
     queueMicrotask(() => {
       if (deletedRunIds.has(target.id)) return;
       setActiveRunId(target.id);

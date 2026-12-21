@@ -4,17 +4,12 @@ import {
   useGetAccountQuery,
   useListWorkspacesQuery,
   useListWorkspaceGitStatesQuery,
-  gitFlowApi,
   workspaceApi,
 } from "@/lib/redux/api";
 import { useAppDispatch } from "@/lib/redux/hooks";
 import { appEvents } from "@/lib/transport";
 
-interface UseSidebarDataOptions {
-  searchQuery: string;
-}
-
-export function useSidebarData({ searchQuery }: UseSidebarDataOptions) {
+export function useSidebarData() {
   const dispatch = useAppDispatch();
   // Data queries
   const { data: account } = useGetAccountQuery();
@@ -44,19 +39,6 @@ export function useSidebarData({ searchQuery }: UseSidebarDataOptions) {
             },
           ),
         );
-        dispatch(
-          gitFlowApi.util.updateQueryData(
-            "getGitFlowStatus",
-            state.workspaceId,
-            (draft) => {
-              if (!draft) return;
-              draft.branch = state.branch ?? "";
-              draft.isDefaultBranch = draft.baseBranch
-                ? draft.baseBranch === state.branch
-                : state.branch === "main" || state.branch === "master";
-            },
-          ),
-        );
       }),
     [dispatch],
   );
@@ -73,29 +55,13 @@ export function useSidebarData({ searchQuery }: UseSidebarDataOptions) {
     return connections.filter((connection) => connection.isConnected).map((connection) => connection.id);
   }, [connections]);
 
-  // Filtered workspaces
-  const filteredWorkspaces = useMemo(() => {
-    if (!workspaces || !searchQuery.trim()) return workspaces || [];
-    const lowerQuery = searchQuery.toLowerCase().trim();
-    return workspaces.filter((ws) => {
-      return (
-        ws.name.toLowerCase().includes(lowerQuery) ||
-        ws.rootPath.toLowerCase().includes(lowerQuery) ||
-        gitStateByWorkspaceId
-          .get(ws.id)
-          ?.branch?.toLowerCase()
-          .includes(lowerQuery)
-      );
-    });
-  }, [workspaces, searchQuery, gitStateByWorkspaceId]);
-
   const handleRefreshConnections = async () => {
     await refetchConnections();
   };
 
   return {
     account,
-    workspaces: filteredWorkspaces,
+    workspaces,
     gitStateByWorkspaceId,
     connections,
     connectedConnections,

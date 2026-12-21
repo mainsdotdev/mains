@@ -30,6 +30,14 @@ function method<F extends AsyncFn>(channel: string): F {
 }
 
 export const appApi = {
+  playbooks: {
+    uploadFile: method<typeof window.api.playbooks.uploadFile>(CHANNELS.playbooks.uploadFile),
+    readFile: method<typeof window.api.playbooks.readFile>(CHANNELS.playbooks.readFile),
+    releaseUndoFiles: method<typeof window.api.playbooks.releaseUndoFiles>(CHANNELS.playbooks.releaseUndoFiles),
+    webhookSettings: method<typeof window.api.playbooks.webhookSettings>(CHANNELS.playbooks.webhookSettings),
+    configureWebhook: method<typeof window.api.playbooks.configureWebhook>(CHANNELS.playbooks.configureWebhook),
+    sendWebhookTest: method<typeof window.api.playbooks.sendWebhookTest>(CHANNELS.playbooks.sendWebhookTest),
+  },
   pulse: {
     webhookSettings: method<typeof window.api.pulse.webhookSettings>(CHANNELS.pulse.webhookSettings),
     configureWebhook: method<typeof window.api.pulse.configureWebhook>(CHANNELS.pulse.configureWebhook),
@@ -64,6 +72,7 @@ export const appApi = {
   runs: {
     getHistory: method<typeof window.api.runs.getHistory>(CHANNELS.runs.getHistory),
     previewHandoff: method<typeof window.api.runs.previewHandoff>(CHANNELS.runs.previewHandoff),
+    handoffInPlace: method<typeof window.api.runs.handoffInPlace>(CHANNELS.runs.handoffInPlace),
     startHandoff: method<typeof window.api.runs.startHandoff>(CHANNELS.runs.startHandoff),
     getById: method<typeof window.api.runs.getById>(CHANNELS.runs.getById),
     getByWorkspace: method<typeof window.api.runs.getByWorkspace>(
@@ -80,6 +89,7 @@ export const appApi = {
     execute: method<typeof window.api.runs.execute>(CHANNELS.runs.execute),
     continue: method<typeof window.api.runs.continue>(CHANNELS.runs.continue),
     steer: method<typeof window.api.runs.steer>(CHANNELS.runs.steer),
+    compactContext: method<typeof window.api.runs.compactContext>(CHANNELS.runs.compactContext),
     inputStatus: method<typeof window.api.runs.inputStatus>(CHANNELS.runs.inputStatus),
     answerAsyncQuestions: method<typeof window.api.runs.answerAsyncQuestions>(CHANNELS.runs.answerAsyncQuestions),
     dismissAsyncQuestions: method<typeof window.api.runs.dismissAsyncQuestions>(CHANNELS.runs.dismissAsyncQuestions),

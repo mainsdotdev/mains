@@ -28,7 +28,7 @@
 
 ---
 
-Mains is a macOS app for working with AI agents — **Claude Code**, **OpenAI Codex**, **GitHub Copilot**, and **Cursor** — side by side. Each space picks an agent and a mode: **Code** for repositories, **Work** for documents and files, **Chat** for conversations that only read. Runs keep going in the background, you can answer them from a notification, the menu bar, or your iPhone, and the same backend can run on a Mac or a Linux machine without the desktop app.
+Mains is a macOS app for working with AI agents side by side. Choose **Claude Code**, **OpenAI Codex**, **Cursor**, **OpenCode**, or **Antigravity** in a space. All five support **Code** for repositories. Claude Code and Codex also support **Work** for documents and files and **Chat** for read-only conversations. Runs keep going in the background, and you can answer them from a notification, the menu bar, or your iPhone. The same backend can run on a Mac or a Linux machine without the desktop app.
 
 📖 What's new: [mains.dev/changelog](https://mains.dev/changelog)
 
@@ -36,21 +36,22 @@ Mains is a macOS app for working with AI agents — **Claude Code**, **OpenAI Co
 
 Download the latest DMG for Apple Silicon (`arm64`) or Intel (`x64`) from [Releases](https://github.com/mainsdotdev/mains/releases/latest) and move Mains to **Applications** — it updates itself from there.
 
-**Platform:** macOS (Apple Silicon and Intel). Windows x64 beta preparation and its validation checklist are documented in [Windows beta notes](apps/desktop/docs/design/windows-x64-beta.md); a tested Windows release is pending. The [standalone server](#standalone-server) also runs on Linux.
+**Platforms.** Tagged desktop releases ship macOS installers for Apple Silicon and Intel. A separate manual workflow builds Windows x64 beta installers for validation. The standalone server also runs on Linux. [Windows beta build and acceptance](apps/desktop/docs/design/windows-x64-beta.md) · [Standalone server](#standalone-server)
 
 ### Agents
 
 Onboarding shows where each agent stands and signs you in.
 
-- **Claude Code** and **GitHub Copilot** come with Mains — nothing to install, just sign in.
+- **Claude Code** comes with Mains. Sign in to start using it.
 - **OpenAI Codex** needs the [Codex CLI](https://developers.openai.com/codex/cli): `npm install -g @openai/codex`.
 - **Cursor** needs the [Cursor Agent CLI](https://docs.cursor.com/en/cli/overview): `curl https://cursor.com/install -fsS | bash`.
+- **OpenCode** and **Antigravity** use their own CLIs. Their provider pages in Mains Settings show installation and sign-in instructions.
 
 ## Features
 
 ### Agents
 
-- **Four agents, one app** — Claude Code, Codex, Copilot, and Cursor, each in its own space; switch spaces to switch agents
+- **Agent spaces** — switch spaces to choose an agent and its defaults
 - **Code, Work, and Chat modes** — the app and the agent's tools change with the mode; Chat is read-only for the agent, not just in the interface
 - **Sessions** — resume, continue, and fork runs; every chat remembers its own model, effort, and permission settings
 - **Approvals** — allow or deny tool calls in the chat, from a notification, or from the menu bar
@@ -103,27 +104,29 @@ Onboarding shows where each agent stands and signs you in.
 
 Mains Server runs the backend and browser UI without Electron. Release builds
 are portable npm packages; platform-specific dependencies are installed for the
-host machine. Node.js 22.12+ is required.
+host machine. Use Node.js 24 LTS, 22.x from 22.14, or 26 and later.
 
 ```bash
 npm install --global https://github.com/mainsdotdev/mains/releases/latest/download/mains-server.tgz
 mains serve
 ```
 
-The first run creates a persistent full-access owner token. To connect a phone
-on the same trusted network, expose private interfaces and scan the printed,
-five-minute pairing QR:
+The first run creates a persistent full-access owner token. On a trusted network,
+`--lan` binds to all IPv4 interfaces (`0.0.0.0`) and advertises private LAN
+addresses. The iPhone Debug build can pair over this connection.
 
 ```bash
 mains serve --lan
 ```
 
-The phone exchanges that one-time code for its own revocable device token. Use
-`mains pair` for another link, `mains web` for a one-use browser login, and
-`mains auth list|revoke` to manage access without restarting the backend.
+The iPhone Release build requires HTTPS/WSS. Start the server with
+`mains serve --tailscale-serve` or use a TLS proxy with `--public-url`. Scan the
+five-minute pairing QR code in Mains for iPhone to obtain a revocable device
+token. Use `mains pair` for another link, `mains web` for a one-use browser login,
+and `mains auth list|revoke` to manage access without restarting the backend.
 
-For remote access, use `mains serve --tailscale-serve`, or keep the default
-loopback bind and use **Settings → Mains Connect → SSH** from the desktop app.
+For remote access from the desktop app, you can keep the default loopback bind
+and use **Settings → Mains Connect → SSH**.
 The standalone server can stay available without Electron or an open terminal:
 
 ```bash
@@ -152,7 +155,6 @@ agents use their normal host authentication.
 | `apps/desktop` | The Electron desktop app (React 19 renderer, SQLite + Drizzle ORM) |
 | `apps/server` | The standalone server: Node entrypoint, `mains` CLI, npm packaging |
 | `apps/ios` | The native iPhone app (SwiftUI, iOS 26+) |
-| `apps/mobile` | The Expo / React Native client for iOS and Android |
 | `apps/bridge` | The Bridge hub for encrypted sync (Cloudflare Worker and SQLite Durable Objects) |
 | `packages/backend` | The Electron-free backend shared by desktop and server: database, domains, agent runtimes, transport |
 | `packages/contracts` | The wire contract shared by every app: IPC channels, WebSocket protocol, provider ids, modes |
@@ -164,7 +166,7 @@ so editing them needs no build step.
 
 ## Development
 
-**Prerequisites:** [Node.js](https://nodejs.org/) 22.12+, Git
+**Prerequisites:** Git and [Node.js](https://nodejs.org/) 24 LTS, 22.x from 22.17, or 26 and later.
 
 ```bash
 git clone https://github.com/mainsdotdev/mains.git
@@ -211,10 +213,7 @@ npm run lint
 npm test
 ```
 
-For iPhone setup and pairing, see the [native iOS README](./apps/ios/README.md).
-
-The Expo app in `apps/mobile` will be removed soon. When you switch to the
-native app, pair your iPhone with your computer again.
+For iPhone setup and pairing, see the [Mains for iPhone guide](./apps/ios/README.md).
 
 ### Database
 

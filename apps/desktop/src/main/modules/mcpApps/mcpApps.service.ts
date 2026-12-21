@@ -252,7 +252,8 @@ export const mcpAppsService = {
   async readResource(raw: ReadMcpAppResourcePayload): Promise<ReadMcpAppResourceResponse> {
     if (raw?.sessionId !== undefined) {
       const session = extensionSession(raw.sessionId);
-      if (raw.server !== session.app.server || raw.resourceUri !== session.app.resourceUri) {
+      if (raw.server !== session.app.server || raw.resourceUri !== session.app.resourceUri ||
+          (raw.environmentId !== undefined && raw.environmentId !== session.app.environmentId)) {
         throw new Error("This resource does not belong to this app");
       }
       return session.resource;
@@ -272,6 +273,7 @@ export const mcpAppsService = {
     const result = await adapter.readMcpAppResource({
       runId,
       server,
+      ...(raw.environmentId !== undefined && { environmentId: requiredString(raw.environmentId, "environmentId") }),
       uri: resourceUri,
       ...(mateMcpServers && { mateMcpServers }),
       originCallId: optionalString(raw.originCallId, "originCallId"),
@@ -286,7 +288,9 @@ export const mcpAppsService = {
   async callTool(raw: CallMcpAppToolPayload) {
     if (raw?.sessionId !== undefined) {
       const session = extensionSession(raw.sessionId);
-      if (raw.server !== session.app.server) throw new Error("This server does not belong to this app");
+      if (raw.server !== session.app.server || (raw.environmentId !== undefined && raw.environmentId !== session.app.environmentId)) {
+        throw new Error("This server does not belong to this app");
+      }
       await enabledProvider(session.providerId);
       if (!session.current()) throw new Error("App session expired; reopen the app");
       const adapter = session.adapter;
@@ -307,6 +311,7 @@ export const mcpAppsService = {
     return adapter.callMcpAppTool({
       runId,
       server,
+      ...(raw.environmentId !== undefined && { environmentId: requiredString(raw.environmentId, "environmentId") }),
       tool,
       ...(mateMcpServers && { mateMcpServers }),
       arguments: boundedJsonObject(raw.arguments, "arguments"),

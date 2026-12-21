@@ -211,10 +211,10 @@ export const assistantsRepo = {
         const { pullRequestReview: _review, ...context } = JSON.parse(row.context) as AssignmentContext;
         return context;
     },
-    releasePullRequestReviewInputs(id: string) {
+    releaseAssignmentAttachments(id: string) {
         // The worker now retains the originals as ordinary run attachments.
         getDb().update(assistantAssignments).set({ context: sql`json_remove(${assistantAssignments.context}, '$.attachments')` })
-            .where(and(eq(assistantAssignments.id, id), sql`json_type(${assistantAssignments.context}, '$.pullRequestReview') = 'object'`)).run();
+            .where(and(eq(assistantAssignments.id, id), sql`json_type(${assistantAssignments.context}, '$.attachments') = 'array'`)).run();
     },
     byWorker(runId: string) { const row = getDb().select(assignmentProjection).from(assistantAssignments).where(eq(assistantAssignments.workerRunId, runId)).get(); return row ? assignment(row) : null; },
     enqueue(row: typeof assistantAssignments.$inferInsert, message: typeof assistantMessages.$inferInsert) { getDb().transaction(() => { getDb().insert(assistantAssignments).values(row).run(); getDb().insert(assistantMessages).values(message).run(); }); },

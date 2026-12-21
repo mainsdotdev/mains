@@ -1,5 +1,5 @@
 import type { DashboardRange, UsageTotals } from "@mains/contracts/stats";
-import { PROVIDER_VARIANTS } from "@/lib/provider-variants";
+import { getProviderVariantById } from "@/lib/provider-variants";
 
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 });
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -31,14 +31,14 @@ export function usageCoverage(usage: UsageTotals, kind: "tokens" | "cost" = "tok
 }
 
 export function providerDescriptor(providerId: string) {
-  return Object.values(PROVIDER_VARIANTS).find((provider) => provider.providerId === providerId);
+  return getProviderVariantById(providerId);
 }
 
 export function providerColor(providerId: string): string {
   const provider = providerDescriptor(providerId);
   // Monochrome brand colors do not make readable chart series in both themes.
   const colors = { claude: "var(--color-claude)", codex: "var(--viz-cat-1)",
-    copilot: "var(--viz-cat-5)", cursor: "var(--viz-cat-3)", opencode: "var(--viz-cat-2)", antigravity: "var(--viz-cat-4)" };
+    history: "var(--viz-cat-5)", cursor: "var(--viz-cat-3)", opencode: "var(--viz-cat-2)", antigravity: "var(--viz-cat-4)" };
   return provider ? colors[provider.variant] : "var(--color-primary-500)";
 }
 

@@ -4,6 +4,7 @@ import { isAllowedBrowserUrl } from "../../../shared/browser-url";
 type BrowserContextMenuParams = Pick<
   ContextMenuParams,
   | "linkURL"
+  | "pageURL"
   | "srcURL"
   | "mediaType"
   | "hasImageContents"
@@ -136,11 +137,18 @@ export function buildBrowserContextMenu(
   }
 
   if (items.length === 0) {
-    appendGroup([
+    const pageItems: MenuItemConstructorOptions[] = [
       { label: "Back", enabled: state.canGoBack, click: actions.back },
       { label: "Forward", enabled: state.canGoForward, click: actions.forward },
       { label: "Reload", click: actions.reload },
-    ]);
+    ];
+    if (isWebUrl(params.pageURL)) {
+      pageItems.push({
+        label: "Open Page in External Browser",
+        click: () => actions.openExternal(params.pageURL),
+      });
+    }
+    appendGroup(pageItems);
   }
 
   if (state.canInspect) {

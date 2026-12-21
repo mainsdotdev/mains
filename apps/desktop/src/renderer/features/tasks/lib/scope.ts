@@ -16,6 +16,10 @@ export interface TasksScope {
 
 export const ALL_SCOPE: TasksScope = { provider: null, resourceId: null };
 
+export function allTasksLabel(tab: TasksTab): string {
+  return tab === "issues" ? "All issues" : "All pull requests";
+}
+
 /** Providers the PR inbox can search. GitLab/Bitbucket join with their PrSource. */
 const PR_PROVIDERS: readonly string[] = ["github"];
 

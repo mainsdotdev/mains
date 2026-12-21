@@ -6,8 +6,9 @@ import type { BackendOwnership } from "../bridge";
 import type { ModeId } from "@mains/contracts/modes";
 import type { ConversationSettings } from "@mains/contracts/run-settings";
 import type { ProviderTurnLineage } from "@mains/contracts/realtime";
-import type { FileAttachment } from "@mains/contracts/runs";
+import type { FileAttachment, RunTarget, ForkRunPayload as ForkRequest } from "@mains/contracts/runs";
 import type { AsyncQuestionReply } from "@mains/contracts/async-questions";
+import type { Assistant } from "@mains/contracts/assistants";
 import type { TreeDiffFile } from "../git";
 
 export type RunStatus = "queued" | "running" | "succeeded" | "failed" | "canceled";
@@ -55,6 +56,8 @@ export interface UpdateRunPayload {
 export type { RunExperienceOptions, WorkspaceRunListOptions } from "@mains/contracts/runs";
 
 export interface RunResponse extends BackendOwnership {
+  forkUnavailable?: boolean;
+  handoffUnavailable?: boolean;
   assistantId?: string | null;
   id: string;
   accountId: string;
@@ -63,6 +66,7 @@ export interface RunResponse extends BackendOwnership {
   chatSectionId?: string | null;
   spaceId: string | null;
   providerId: string;
+  previousProviderIds?: string[];
   mode: ModeId;
   model: string | null;
   title: string | null;
@@ -106,13 +110,12 @@ export interface ArchivedRunCollectionResponse {
 }
 
 /**
- * An archived run enriched for Settings › Archive grouping. Developer runs are
- * grouped by workspace and chats by collection, so both labels travel with the
- * run — the renderer has no link from a run to either.
+ * An archived run enriched with the labels and icons used by Settings › Archive.
  */
 export interface ArchivedRunResponse extends RunResponse {
   workspace: ArchivedRunWorkspaceResponse | null;
   collection: ArchivedRunCollectionResponse | null;
+  assistant: Pick<Assistant, "id" | "name" | "avatar"> | null;
 }
 
 /**
@@ -375,7 +378,7 @@ export interface StartRunPayload {
   spaceId?: string;
   /** Run-local experience; omitting it uses the Space's saved mode. */
   mode?: ModeId;
-  providerId: string; // e.g., "copilot_cli"
+  providerId: string; // e.g., "claude_code"
   goal: string;
   /** Page being worked on; its instructions stay outside the user prompt. */
   atlasPageId?: string;
@@ -418,6 +421,7 @@ export interface StartRunResponse {
 
 /** Payload for continuing an existing run (resume session) */
 export interface ContinueRunPayload {
+  expectedTarget?: RunTarget;
   asyncQuestionReply?: AsyncQuestionReply;
   providerTurnLineage?: ProviderTurnLineage;
   clientPromptId?: string;
@@ -478,12 +482,7 @@ export interface SetRunPinnedPayload {
 }
 
 /** Payload for forking an existing run's session into a new run */
-export interface ForkRunPayload {
-  /** The source run whose session will be forked */
-  sourceRunId: string;
-  accountId: string;
-  /** The message/goal for the forked session */
-  message: string;
+export interface ForkRunPayload extends ForkRequest {
   /** Additional context to add */
   additionalContext?: StartRunContextItem[];
   /** File attachments (images/documents) serialized as base64 for IPC */

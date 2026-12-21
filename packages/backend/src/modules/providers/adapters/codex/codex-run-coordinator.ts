@@ -6,6 +6,7 @@ import type {
   WorkRunSteerRequest,
   RealtimeWorkHandlers,
 } from "../../../../../shared/adapter.types";
+import { mapProviderGoal } from "../../../../../shared/provider-goal-lifecycle";
 import {
   cancelPendingRequest,
   cancelPendingRequests,
@@ -29,6 +30,8 @@ import { createCodexRequestBroker } from "./codex-request-broker";
 import { buildCodexTurnInput } from "./codex-turn-input";
 import { createInputReceipt } from "../input-receipt-lifecycle";
 
+const GOAL_CONTINUATION_TIMEOUT_MS = 30_000;
+
 type TrackedInput = ReturnType<typeof createInputReceipt<string>> & {
   expectedTurnId?: string;
   finish: () => void;
@@ -37,10 +40,13 @@ type TrackedInput = ReturnType<typeof createInputReceipt<string>> & {
 
 export interface CodexRunSession {
   runId: string;
+  kind?: "compaction";
   startTurn: () => Promise<void>;
   model: string | undefined;
   timeout: number;
   preExecuteEvent?: WorkRunEvent;
+  /** Initial native state. Undefined excludes reviews, Plan and structured output. */
+  goalStatus?: string | null;
 }
 
 export type CodexActiveRunState = CodexEventRunState & {
@@ -49,17 +55,13 @@ export type CodexActiveRunState = CodexEventRunState & {
   subscribedThreadIds: Set<string>;
   aborted: boolean;
   timeoutError?: string;
+  goalStatusBeforeExecution?: string | null;
   approvedElicitationServers?: Set<string>;
 };
 
 interface CodexRunCoordinatorOptions {
   /** Getter, not a value — the driver's config object is refreshed in place. */
   getDefaultModel?: () => string | undefined;
-  onReviewCompleted?: (
-    runId: string,
-    itemId: string,
-    reviewText: string,
-  ) => void;
   logger?: AdapterLogger;
 }
 
@@ -78,9 +80,20 @@ interface TurnCompletion {
   providerTurnId?: string;
 }
 
+interface GoalContinuation {
+  status: string | null;
+  rootTurnId?: string;
+  completedTurnId?: string;
+  earlyUpdate?: { turnId: string; status: string };
+}
+
 interface CodexRunSink {
-  /** Native parent turn owned by this execution, retained through finalization. */
+  /** Latest owned parent turn, including after its terminal notification. */
   turnId?: string;
+  /** Owned parent turn still open for steering or interruption. */
+  activeTurnId?: string;
+  isCompaction: boolean;
+  goal?: GoalContinuation;
   onEvent: WorkRunEventHandler;
   inputs: Map<string, TrackedInput>;
   handleNotification: (
@@ -115,6 +128,7 @@ export function createCodexRunCoordinator(
   const turnOwners = new Map<string, string>();
   const serversWithAnswerModeration = new WeakSet<CodexAppServer>();
   const closingStatusWrites = new Set<Promise<void>>();
+  const interrupts = new Set<Promise<unknown>>();
   const realtimeOwners = new Map<string, {
     model: string | undefined;
     work: RealtimeWorkHandlers;
@@ -148,13 +162,16 @@ export function createCodexRunCoordinator(
   ): Promise<{ turnId: string }> {
     const state = activeRuns.get(request.runId);
     const sink = runSinks.get(request.runId);
+    if (sink?.isCompaction) {
+      throw new Error("Wait for context compaction to finish. The message stays queued.");
+    }
     // Capture parent ownership before preparing files; never retarget a late
     // request onto a subsequent turn or a subagent.
-    if (!server?.isRunning || !state?.threadId || !state.turnId || state.aborted || !sink) {
+    if (!server?.isRunning || !state?.threadId || !sink?.activeTurnId || state.aborted || state.timeoutError) {
       throw new Error("There is no active Codex turn to steer. The message stays queued.");
     }
     const threadId = state.threadId;
-    const turnId = state.turnId;
+    const turnId = sink.activeTurnId;
     if (sink.inputs.has(request.clientUserMessageId)) {
       throw new Error("This message is already being sent.");
     }
@@ -203,7 +220,6 @@ export function createCodexRunCoordinator(
 
   const eventMapper = createCodexEventMapper({
     getRunState: (runId) => activeRuns.get(runId),
-    onReviewCompleted: options.onReviewCompleted,
     onParentThreadStarted: (runId, threadId) => {
       sessionIdMap.set(runId, threadId);
     },
@@ -264,6 +280,7 @@ export function createCodexRunCoordinator(
     const sink = runSinks.get(runId);
     if (turnId && sink && !sink.turnId) {
       sink.turnId = turnId;
+      sink.activeTurnId = turnId;
       state.turnId = turnId;
       turnOwners.set(turnId, runId);
     }
@@ -424,7 +441,10 @@ export function createCodexRunCoordinator(
         }
       }
 
-      const runId = runIdForLiveThread(method, params);
+      const threadId = requestThreadId(params);
+      const isGoalUpdate = method === "thread/goal/updated" || method === "thread/goal/cleared";
+      const runId = runIdForLiveThread(method, params) ??
+        (isGoalUpdate && threadId ? [...activeRuns].find(([, state]) => state.threadId === threadId)?.[0] : undefined);
       if (!runId) return;
       const state = activeRuns.get(runId);
       const realtime = realtimeOwners.get(runId);
@@ -525,22 +545,63 @@ export function createCodexRunCoordinator(
 
       const sink = runSinks.get(runId);
       const turnId = requestTurnId(params);
-      const threadId = requestThreadId(params);
       const parentEvent = !threadId || !state?.threadId || threadId === state.threadId;
+      const goal = sink?.goal;
+      if (method === "item/started" && parentEvent &&
+        (requestParams?.item as { type?: string } | undefined)?.type === "sleep" &&
+        (!turnId || sink?.activeTurnId !== turnId)) return;
+      if (isGoalUpdate) {
+        if (!threadId || threadId !== state?.threadId) return;
+        const status = method === "thread/goal/cleared" ? null
+          : mapProviderGoal((params as { goal?: unknown }).goal, threadId)?.status;
+        if (status === undefined) return;
+        // Goal controls can complete after acquisition and before the sink is installed.
+        if (!sink) {
+          if (!turnId && state) state.goalStatusBeforeExecution = status;
+          return;
+        }
+        if (!goal) return;
+        if (turnId && turnId !== sink.turnId) {
+          // Codex can publish a turn-scoped goal update ahead of turn/started.
+          if (status !== null && !turnOwners.has(turnId)) goal.earlyUpdate = { turnId, status };
+          return;
+        }
+        goal.status = status;
+        if (!turnId) goal.earlyUpdate = undefined;
+      }
       if (method === "turn/started" && turnId) {
-        if (parentEvent && sink?.turnId && sink.turnId !== turnId) return;
+        const turn = (params as { turn?: { rootTurnId?: string | null; clientTurnId?: string | null } }).turn;
+        const previousTurnId = sink?.turnId;
+        const continuing = parentEvent && previousTurnId !== undefined && previousTurnId !== turnId;
+        if (continuing) {
+          // Client-established goals can produce self-rooted turns. This private
+          // app-server can continue the same idle thread while its Goal is active.
+          if (!goal || goal.status !== "active" || goal.completedTurnId !== previousTurnId ||
+            !threadId || threadId !== state?.threadId || turnOwners.has(turnId) || turn?.clientTurnId ||
+            (turn?.rootTurnId && turn.rootTurnId !== turnId && turn.rootTurnId !== goal.rootTurnId)) return;
+        } else if (parentEvent && previousTurnId === turnId && !sink?.activeTurnId) return;
         // Several current notifications (notably turn/plan/updated) carry a
         // turnId but no threadId. Capture ownership synchronously, before the
         // per-run async notification queue processes turn/started.
         turnOwners.set(turnId, runId);
         if (state) {
           if (parentEvent) {
-            if (sink) sink.turnId = turnId;
-            state.turnId = turnId;
-            state.runtimeStatusesClosed = false;
+            if (sink) {
+              sink.turnId = turnId;
+              sink.activeTurnId = turnId;
+            }
+            if (goal) {
+              goal.rootTurnId ??= turn?.rootTurnId || turnId;
+              goal.completedTurnId = undefined;
+              if (goal.earlyUpdate?.turnId === turnId) goal.status = goal.earlyUpdate.status;
+              goal.earlyUpdate = undefined;
+            }
             // Initial turn/start input has no native id at admission. Bind it
             // before asynchronous handlers or a later completion change state.
             for (const input of sink?.inputs.values() ?? []) input.expectedTurnId ??= turnId;
+            if (continuing && (state.aborted || state.timeoutError)) {
+              void interruptRunTurns(server, runId, "Failed to interrupt goal continuation");
+            }
           } else if (threadId) {
             ensureSubAgent(state, threadId).activeTurnId = turnId;
           }
@@ -549,14 +610,21 @@ export function createCodexRunCoordinator(
         // Reject stale parent terminals before they can flush the next turn's
         // output or release its approvals. Thread identity survives Continue.
         if (parentEvent && sink?.turnId !== turnId) return;
-        if (method === "turn/completed" && parentEvent && state?.turnId === turnId) {
-          state.turnId = null;
+        if (method === "turn/completed" && parentEvent && sink) {
+          if (!sink.activeTurnId) return;
+          sink.activeTurnId = undefined;
+          const status = (params as { turn?: { status?: string }; status?: string });
+          if (goal && (status.turn?.status ?? status.status) === "completed") goal.completedTurnId = turnId;
         } else if (method === "turn/completed" && threadId) {
           const meta = state?.subAgents.get(threadId);
           if (meta?.activeTurnId === turnId) {
             meta.activeTurnId = undefined;
           }
         }
+      } else if (goal && threadId && threadId === state?.threadId && turnId &&
+        sink.turnId && sink.turnId !== turnId &&
+        (method !== "thread/tokenUsage/updated" || !turnOwners.has(turnId))) {
+        return;
       }
       if (!sink) return;
 
@@ -588,6 +656,13 @@ export function createCodexRunCoordinator(
         requestBroker.rejectInactive(server, id, method, params);
         return;
       }
+      const threadId = requestThreadId(params);
+      const turnId = requestTurnId(params);
+      if (sink.goal && threadId && threadId === activeRuns.get(runId)?.threadId &&
+        turnId && sink.turnId && turnId !== sink.activeTurnId) {
+        requestBroker.rejectInactive(server, id, method, params);
+        return;
+      }
 
       serverRequestOwners.set(String(id), runId);
       void sink
@@ -615,8 +690,14 @@ export function createCodexRunCoordinator(
     if (!server.isRunning || !state) return;
 
     const targets: Array<{ threadId: string; turnId: string }> = [];
-    if (state.threadId && state.turnId) {
-      targets.push({ threadId: state.threadId, turnId: state.turnId });
+    const sink = runSinks.get(runId);
+    if (state.threadId && sink?.activeTurnId) {
+      targets.push({ threadId: state.threadId, turnId: sink.activeTurnId });
+    } else if (state.threadId && sink?.isCompaction && !sink.turnId) {
+      targets.push({ threadId: state.threadId, turnId: "" });
+    } else if (state.threadId && sink?.goal?.completedTurnId && sink.goal.status === "active") {
+      // Between goal turns Codex supports a startup interrupt without a turn id.
+      targets.push({ threadId: state.threadId, turnId: "" });
     }
     for (const meta of state.subAgents.values()) {
       if (meta.activeTurnId) {
@@ -627,7 +708,7 @@ export function createCodexRunCoordinator(
       }
     }
 
-    await Promise.all(
+    const pending = Promise.all(
       targets.map((target) =>
         server
           .sendRequest("turn/interrupt", target, 250)
@@ -639,6 +720,9 @@ export function createCodexRunCoordinator(
           ),
       ),
     );
+    interrupts.add(pending);
+    try { await pending; }
+    finally { interrupts.delete(pending); }
   }
 
   function waitForTurnCompletion(
@@ -647,15 +731,24 @@ export function createCodexRunCoordinator(
     model: string | undefined,
     onEvent: WorkRunEventHandler,
     timeout: number,
+    goalStatus?: string | null,
+    isCompaction = false,
   ): Promise<TurnCompletion> {
     const state = activeRuns.get(runId);
     if (state) state.requireCompletedAgentMessages = serversWithAnswerModeration.has(server);
     return new Promise((resolve) => {
       let resolved = false;
+      let waitingForGoal: { result: TurnCompletion; timer: ReturnType<typeof setTimeout> } | undefined;
+
+      const clearGoalWait = () => {
+        if (waitingForGoal) clearTimeout(waitingForGoal.timer);
+        waitingForGoal = undefined;
+      };
 
       const finalize = (result: TurnCompletion) => {
         if (resolved) return;
         resolved = true;
+        clearGoalWait();
         for (const input of sink.inputs.values()) input.retire();
         clearTimeout(timeoutTimer);
         if (runSinks.get(runId) === sink) {
@@ -706,12 +799,26 @@ export function createCodexRunCoordinator(
       ) => {
         if (resolved || runSinks.get(runId) !== sink) return;
         const state = activeRuns.get(runId);
+        const threadId = requestThreadId(params);
+        const parentEvent = !threadId || !state?.threadId || threadId === state.threadId;
+
+        if (parentEvent && method === "turn/started") {
+          clearGoalWait();
+          if (state) state.runtimeStatusesClosed = false;
+        }
+        if (parentEvent && waitingForGoal && sink.goal?.status !== "active" &&
+          (method === "thread/goal/updated" || method === "thread/goal/cleared")) {
+          if (sink.turnId === waitingForGoal.result.providerTurnId && !state?.aborted && !state?.timeoutError) {
+            finalize(waitingForGoal.result);
+          }
+          return;
+        }
 
         if (method === "item/started" || method === "item/completed") {
           const payload = params as { threadId?: string; turnId?: string; item?: { type?: string; clientId?: string } };
           if (payload.threadId === state?.threadId && payload.item?.type === "userMessage" && payload.item.clientId && payload.turnId) {
             const input = sink.inputs.get(payload.item.clientId);
-            if (input && (input.expectedTurnId ?? state?.turnId) === payload.turnId) await input.accept(payload.turnId);
+            if (input && (input.expectedTurnId ?? sink.activeTurnId) === payload.turnId) await input.accept(payload.turnId);
           }
         }
 
@@ -769,13 +876,17 @@ export function createCodexRunCoordinator(
             return;
           }
 
-          // A steer accepted immediately before completion must be persisted
-          // before the enclosing RunSession closes its turn and Git snapshot.
-          await Promise.all([...sink.inputs.values()].map((input) => input.settled));
-
           const turn = completionParams?.turn as
             | Record<string, unknown>
             | undefined;
+          const completedTurnId = requestTurnId(params) ?? sink.turnId;
+          // Later goal turns may already be receiving input. Join only the
+          // receipts for this boundary before projecting the next turn.
+          await Promise.all([...sink.inputs.values()]
+            .filter((input) => !input.expectedTurnId || input.expectedTurnId === completedTurnId)
+            .map((input) => input.settled));
+          if (resolved) return;
+
           const status = (
             turn?.status ?? completionParams?.status
           ) as string | undefined;
@@ -786,17 +897,35 @@ export function createCodexRunCoordinator(
             | "canceled" =
             timeoutError || status === "failed"
               ? "failed"
-              : status === "interrupted"
+              : status === "interrupted" || currentState?.aborted
                 ? "canceled"
                 : "succeeded";
-          finalize({
+          const result: TurnCompletion = {
             status: resolvedStatus,
             error:
               resolvedStatus === "failed"
                 ? timeoutError ?? formatCodexError(turn?.error, "Turn failed")
                 : undefined,
-            providerTurnId: status === "completed" && resolvedStatus === "succeeded" ? sink.turnId : undefined,
-          });
+            providerTurnId: status === "completed" && resolvedStatus === "succeeded" ? completedTurnId : undefined,
+          };
+          if (sink.goal && result.providerTurnId) {
+            if (sink.turnId !== completedTurnId) return; // A continuation already owns the thread.
+            if (sink.goal.status === "active") {
+              waitingForGoal = {
+                result,
+                timer: setTimeout(() => {
+                  if (sink.turnId === completedTurnId && sink.goal?.status === "active") {
+                    finalize({
+                      status: "failed",
+                      error: "Codex did not start the next turn for the active goal. Continue the conversation to resume it.",
+                    });
+                  }
+                }, GOAL_CONTINUATION_TIMEOUT_MS),
+              };
+              return;
+            }
+          }
+          finalize(result);
         } else if (method === "error") {
           const errorThreadId = requestThreadId(params);
           if (errorThreadId && state?.threadId && errorThreadId !== state.threadId) return;
@@ -821,23 +950,28 @@ export function createCodexRunCoordinator(
         const threadId = requestThreadId(params);
         const turnId = requestTurnId(params);
         const recordUserInput = method === "item/tool/requestUserInput" && state?.assistantId &&
-          (!threadId || threadId === state.threadId) && (!turnId || !state.turnId || turnId === state.turnId);
+          (!threadId || threadId === state.threadId) && (!turnId || !sink.activeTurnId || turnId === sink.activeTurnId);
         return requestBroker.handleRequest({
           server,
           id,
           method,
           params,
           runId,
-          runIsDead: resolved || state?.aborted === true,
+          runIsDead: resolved || state?.aborted === true || !!state?.timeoutError,
           onUserInputEvent: recordUserInput ? (event) => {
             const liveState = activeRuns.get(runId);
-            if (resolved || liveState !== state || liveState?.aborted || (turnId && liveState?.turnId && liveState.turnId !== turnId)) return;
+            if (resolved || liveState !== state || liveState?.aborted || (turnId && sink.turnId && sink.turnId !== turnId)) return;
             return onEvent(event);
           } : undefined,
         });
       };
 
+      const initialGoalStatus = state?.goalStatusBeforeExecution;
       const sink: CodexRunSink = {
+        isCompaction,
+        goal: goalStatus === undefined ? undefined : {
+          status: initialGoalStatus !== undefined ? initialGoalStatus : goalStatus,
+        },
         onEvent,
         inputs: new Map(),
         handleNotification,
@@ -869,18 +1003,25 @@ export function createCodexRunCoordinator(
     }
 
     let ownedSink: CodexRunSink | undefined;
+    let startingTurn: Promise<void> | undefined;
+    const isCompaction = session.kind === "compaction";
     const onAbort = () => {
       const sink = ownedSink;
       if (!sink || runSinks.get(session.runId) !== sink) return;
       const state = activeRuns.get(session.runId);
       if (state) state.aborted = true;
-      const interruption = server
+      const interrupt = () => server && runSinks.get(session.runId) === sink
         ? interruptRunTurns(
             server,
             session.runId,
             "Failed to interrupt turn",
           )
         : Promise.resolve();
+      // The empty-id interrupt targets startup. Submit it after Codex has
+      // accepted the compact request so it cannot race ahead of the operation.
+      const interruption = isCompaction && startingTurn && !sink.activeTurnId
+        ? startingTurn.then(interrupt, () => {})
+        : interrupt();
       void interruption.finally(async () => {
         await sink.notificationQueue;
         if (runSinks.get(session.runId) === sink) sink.finalize({ status: "canceled" });
@@ -904,16 +1045,19 @@ export function createCodexRunCoordinator(
         session.model,
         onEvent,
         session.timeout,
+        session.goalStatus,
+        isCompaction,
       );
       ownedSink = runSinks.get(session.runId);
       try {
-        await session.startTurn();
+        startingTurn = session.startTurn();
+        await startingTurn;
       } catch (error) {
         const state = activeRuns.get(session.runId);
         try {
           if (!signal.aborted && ownedSink && runSinks.get(session.runId) === ownedSink) {
             for (const event of eventMapper.mapNotification("error", {
-              threadId: state?.threadId, turnId: state?.turnId, error, willRetry: false,
+              threadId: state?.threadId, turnId: ownedSink.activeTurnId, error, willRetry: false,
             }, session.runId, session.model)) await onEvent(event);
           }
         } finally {
@@ -1007,7 +1151,7 @@ export function createCodexRunCoordinator(
     runSinks.clear();
     serverRequestOwners.clear();
     turnOwners.clear();
-    return Promise.all([...closingStatusWrites]).then(() => undefined);
+    return Promise.all([...interrupts, ...closingStatusWrites]).then(() => undefined);
   }
 
   return {

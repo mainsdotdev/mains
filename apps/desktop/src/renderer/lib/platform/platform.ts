@@ -1,3 +1,5 @@
+import { getRuntimeOS } from "../../../shared/runtime-platform";
+
 /**
  * Single source of truth for the runtime platform. Use these instead of ad-hoc
  * `window.mainTransport` checks scattered around the codebase.
@@ -19,3 +21,4 @@ function detectElectron(): boolean {
 
 export const isElectron = detectElectron();
 export const isWeb = !isElectron;
+export const isMacDesktop = isElectron && getRuntimeOS() === "darwin";

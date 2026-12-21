@@ -12,7 +12,6 @@ import {
   CODE_FONT_FAMILY_VAR,
   CODE_FONT_OPTIONS,
   UI_FONT_FAMILY_VAR,
-  UI_FONT_OPTIONS,
   applyAppearanceFontFamilies,
   applyAppearanceFontSizes,
   clampCodeFontSize,
@@ -22,6 +21,7 @@ import {
   isFontFamily,
   isFontSize,
   quoteFontFamily,
+  uiFontOptions,
 } from "./appearance-fonts";
 
 describe("clampInterfaceFontSize", () => {
@@ -150,18 +150,24 @@ describe("font families", () => {
   });
 
   it("names a stored family by its curated label, else unquoted", () => {
-    expect(fontFamilyLabel("", UI_FONT_OPTIONS)).toBe("Inter");
+    const macOptions = uiFontOptions(true);
+    expect(fontFamilyLabel("", macOptions)).toBe("Default (SF Pro)");
+    expect(fontFamilyLabel("", uiFontOptions(false))).toBe("Inter");
+    expect(macOptions).toContainEqual({ value: "Inter", label: "Inter" });
+    expect(fontFamilyLabel("-apple-system", macOptions)).toBe("SF Pro");
     expect(fontFamilyLabel('"Berkeley Mono"', CODE_FONT_OPTIONS)).toBe(
       "Berkeley Mono",
     );
   });
 
-  it("puts the chosen family in front of the stock stacks in index.css", () => {
+  it("uses the platform UI default and allows custom fonts in index.css", () => {
     const css = readFileSync(
       fileURLToPath(new URL("../index.css", import.meta.url)),
       "utf8",
     );
-    expect(css).toMatch(/--font-sans: var\(--font-ui-family, "Inter"\), /);
+    expect(css).toMatch(/:root\s*\{[^}]*--font-ui-default: "Inter";/);
+    expect(css).toMatch(/:root\.mains-macos\s*\{\s*--font-ui-default: system-ui;/);
+    expect(css).toMatch(/--font-sans: var\(--font-ui-family, var\(--font-ui-default\)\), /);
     expect(css).toMatch(/--font-mono: var\(--font-code-family, ui-monospace\), /);
   });
 });

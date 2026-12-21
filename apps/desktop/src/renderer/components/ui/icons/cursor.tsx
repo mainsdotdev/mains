@@ -15,7 +15,8 @@ const svgProps: SVGProps<SVGSVGElement> = {
   height: "1em",
   fill: "currentColor",
   fillRule: "evenodd",
-  viewBox: "0 0 24 24",
+  // Give the solid mark a 15px height in a 16px provider slot.
+  viewBox: "-0.8 -0.8 25.6 25.6",
 }
 
 const SvgComponent = ({ animate, className, ...props }: SVGProps<SVGSVGElement> & { animate?: boolean }) => {

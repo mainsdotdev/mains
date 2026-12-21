@@ -18,8 +18,6 @@ vi.mock("@/lib/redux/hooks", () => ({
 
 vi.mock("@/lib/redux/api", () => ({
   useGetWorkspaceQuery: () => ({ currentData: { rootPath: "/workspace" } }),
-  useListReviewFindingsByWorkspaceQuery: () => ({}),
-  useUpdateReviewFindingMutation: () => [vi.fn()],
 }));
 
 vi.mock("@/lib/diff-highlighter", () => ({

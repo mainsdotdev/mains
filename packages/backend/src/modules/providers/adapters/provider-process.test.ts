@@ -23,15 +23,34 @@ describe("provider processes", () => {
     expect(JSON.parse(output)).toEqual(args);
   });
 
-  it.runIf(process.platform === "win32")("launches a Windows .cmd shim in a directory with spaces", async () => {
+  it("reports a missing executable once before closing", async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "mains-missing-"));
+    directories.push(directory);
+    const child = spawnProvider(path.join(directory, "missing.exe"), [], { stdio: "ignore", timeout: 5000 });
+    const errors: NodeJS.ErrnoException[] = [];
+    child.on("error", error => errors.push(error));
+    await new Promise<void>(resolve => child.once("close", () => resolve()));
+    expect(errors.map(error => error.code)).toEqual(["ENOENT"]);
+  });
+
+  it("preserves exit code 1 from a program that launched successfully", async () => {
+    const child = spawnProvider(process.execPath, ["-e", "process.exit(1)"], { stdio: "ignore", timeout: 5000 });
+    const [code] = await once(child, "close");
+    expect(code).toBe(1);
+  });
+
+  it.runIf(process.platform === "win32").each(["absolute path", "PATH"])("launches a Windows .cmd shim via %s", async resolution => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "Mains Türkçe Test User "));
     directories.push(directory);
     const script = path.join(directory, "cli.cjs");
-    const shim = path.join(directory, "agent.cmd");
+    const shim = path.join(directory, "mains-test-agent.cmd");
     fs.writeFileSync(script, "console.log(JSON.stringify(process.argv.slice(2)));\n");
     fs.writeFileSync(shim, `@echo off\r\n"${process.execPath}" "%~dp0cli.cjs" %*\r\n`);
     const args = ["app-server", "Test User", "Türkçe", "a&b"];
-    const child = spawnProvider(shim, args, { stdio: ["ignore", "pipe", "pipe"], timeout: 5000 });
+    const child = spawnProvider(resolution === "PATH" ? "mains-test-agent" : shim, args, {
+      env: { ...process.env, PATH: directory },
+      stdio: ["ignore", "pipe", "pipe"], timeout: 5000,
+    });
     let output = "";
     child.stdout!.on("data", chunk => { output += chunk.toString(); });
     const [code] = await once(child, "close");

@@ -46,8 +46,8 @@ import { createRunWriteback } from "../writeback/runWriteback";
 // ── Helpers ──────────────────────────────────────────────────
 
 const VALID_PROVIDER = {
-  id: "copilot_cli",
-  displayName: "Copilot CLI",
+  id: "claude_code",
+  displayName: "Claude",
   isEnabled: true,
   kind: "agent_runtime",
 };
@@ -60,7 +60,7 @@ const VALID_WORKSPACE = {
 const BASE_REQUEST = {
   accountId: "acc-1",
   workspaceId: "ws-1",
-  providerId: "copilot_cli",
+  providerId: "claude_code",
   goal: "fix bugs",
 };
 
@@ -94,7 +94,7 @@ describe("runDispatcher", () => {
       vi.mocked(providersService.getById).mockResolvedValue(null);
 
       await expect(dispatchRun(BASE_REQUEST)).rejects.toThrow(
-        'Provider "copilot_cli" not found',
+        'Provider "claude_code" not found',
       );
     });
 
@@ -169,7 +169,7 @@ describe("runDispatcher", () => {
       expect(runsService.createRun).toHaveBeenCalledWith(
         expect.objectContaining({
           workspaceId: "ws-1",
-          providerId: "copilot_cli",
+          providerId: "claude_code",
           goal: "fix bugs",
           status: "running",
         }),
@@ -225,7 +225,7 @@ describe("runDispatcher", () => {
     });
     it("does not report completion before admitted writeback work drains", async () => {
       setupHappyPath();
-      const writer = createRunWriteback({ accountId: "acc-1", providerId: "copilot_cli", runId: "fixture" });
+      const writer = createRunWriteback({ accountId: "acc-1", providerId: "claude_code", runId: "fixture" });
       let release!: () => void;
       const gate = new Promise<void>((resolve) => { release = resolve; });
       vi.mocked(writer.finish).mockReturnValueOnce(gate);

@@ -27,6 +27,7 @@ import { findCodexBinaryPath } from "../../providers.utils";
 import { CHANNELS } from "@mains/contracts/channels";
 import { emit } from "../../../../ipc-kit";
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import type { CodexConnectionResult, CodexConnectionStep } from "@mains/contracts/codex-connection";
 import type { ProviderConnectorsUpdatedEvent } from "@mains/contracts/provider-connectors";
 import type { McpServerOauthLoginCompletedNotification } from "./codex-app-server-protocol/generated/v2/McpServerOauthLoginCompletedNotification";
 import { getBackendRuntime } from "../../../../runtime/backend-runtime";
@@ -48,14 +49,10 @@ import {
   getCodexReserveModelSlugs,
 } from "../../../../../shared/codex-model-availability";
 import { runsRepo } from "../../../runs/runs.repo";
-import { logWorkspaceActivity } from "../../../workspace";
-// Direct repo import — a known driver egress-seam leak (see CONTEXT.md
-// "Repos are module-internal"); goes away when review persistence routes
-// through the SaveReview/SaveFinding tools.
-import { workspaceRepo } from "../../../workspace/workspace.repo";
 import { adoptConfig, createLogger, resolveCatalogDefaultId } from "../adapter.shared";
-import type { CodexAppServerParams, CodexAppServerResult } from "./codex-app-server-protocol/rpc";
+import type { CodexAppServerParams } from "./codex-app-server-protocol/rpc";
 import { CodexAppServer } from "./codex-app-server.client";
+import { getCodexInputStatus, type CodexInputHistoryCapabilities } from "./codex-input-history";
 import { codexMcpResourceTarget, createCodexMcpApps } from "./codex-mcp-apps";
 import { assertCodexMateMcpScope, codexMateMcpConfig, readCodexMateMcpServers } from "./codex-mate-mcp";
 import { readCodexMatePlugins, readCodexMatePluginSkills } from "./codex-mate-plugins";
@@ -91,12 +88,33 @@ export {
 
 /** App-server schema version this driver is developed and tested against. */
 /** TODO: Move from here */
-export const CODEX_APP_SERVER_PROTOCOL_VERSION = "0.173.0";
+export const CODEX_APP_SERVER_PROTOCOL_VERSION = "0.179.0";
 /** Oldest CLI whose app-server contract Mains accepts. */
 export const CODEX_MIN_CLI_VERSION = "0.153.0";
+const CODEX_RATE_LIMIT_SUMMARY_VERSION = "0.167.0";
+const CODEX_MCP_SERVER_FILTER_VERSION = "0.167.0";
+const CODEX_MCP_CONNECTOR_FILTER_VERSION = "0.174.0";
 const CODEX_ANSWER_MODERATION_VERSION = "0.169.0";
 const CODEX_REALTIME_HISTORY_VERSION = "0.171.0";
 const CODEX_ACCOUNT_VOICE_SETTINGS_VERSION = "0.174.0";
+const CODEX_VOICE_PREVIEW_LANGUAGE_VERSION = "0.176.0";
+const CODEX_STEER_METADATA_VERSION = "0.177.0";
+const CODEX_HISTORY_IMAGE_DEFERRAL_VERSION = "0.178.0";
+const CONNECTION_CHECK_RPC_TIMEOUT_MS = 10_000;
+
+function parseCodexCliVersion(output: string): string | null {
+  return output.match(/\b\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?/)?.[0] ?? null;
+}
+
+function describeConnectionError(error: unknown, apiKey?: string): string {
+  let message = error instanceof Error ? error.message : "Codex returned an unexpected error.";
+  for (const secret of [apiKey, process.env.OPENAI_API_KEY, process.env.CODEX_API_KEY]) {
+    if (secret) message = message.split(secret).join("[redacted]");
+  }
+  return message.replace(/\b(?:Bearer\s+[^\s"',;]+|sk-[\w-]+)\b/gi, "[redacted]")
+    .replace(/([?&](?:access_token|refresh_token|api_key|client_secret|code)=)[^\s&"']+/gi, "$1[redacted]")
+    .replace(/\s+/g, " ").trim().slice(0, 500) || "Codex returned an unexpected error.";
+}
 
 function compareCodexVersions(left: string, right: string): number | null {
   const parse = (value: string): [number, number, number] | null => {
@@ -116,154 +134,8 @@ function compareCodexVersions(left: string, right: string): number | null {
   return 0;
 }
 
-// ─────────────────────────────────────────────────────────────
-// Thread item types (mirroring SDK types for event mapping)
-// ─────────────────────────────────────────────────────────────
-
-// ─────────────────────────────────────────────────────────────
-// Codex review text parser
-// ─────────────────────────────────────────────────────────────
-
-interface ParsedReviewFinding {
-  severity: "critical" | "warning" | "info";
-  title: string;
-  file: string;
-  lineStart?: number;
-  lineEnd?: number;
-  message: string;
-  reason: string;
-}
-
-const PRIORITY_MAP: Record<string, "critical" | "warning" | "info"> = {
-  P1: "critical",
-  P2: "warning",
-  P3: "info",
-};
-
-/**
- * Parse Codex review/start output into structured findings.
- *
- * Format:
- *   - [P1] Title — /path/to/file.ts:50-51
- *     Description text spanning one or more lines...
- */
-export function parseCodexReviewFindings(reviewText: string): ParsedReviewFinding[] {
-  try {
-    if (!reviewText || typeof reviewText !== "string") return [];
-
-    const findings: ParsedReviewFinding[] = [];
-
-    // Split on finding headers: "- [P1]", "- [P2]", "- [P3]"
-    const blocks = reviewText.split(/\n(?=- \[P[123]\] )/);
-
-    for (const block of blocks) {
-      try {
-        // Match: - [P1] Title — file/path:lineStart-lineEnd
-        const headerMatch = block.match(
-          /^- \[(P[123])]\s+(.+?)\s+[—-]+\s+(.+?)(?::(\d+)(?:-(\d+))?)?\s*\n([\s\S]*)/,
-        );
-        if (!headerMatch) continue;
-
-        const [, priority, title, filePath, lineStartStr, lineEndStr, body] = headerMatch;
-        if (!title || !filePath) continue;
-
-        const severity = PRIORITY_MAP[priority] ?? "info";
-        const description = (body ?? "").replace(/^ {2}/gm, "").trim();
-
-        findings.push({
-          severity,
-          title: title.trim(),
-          file: filePath.trim(),
-          lineStart: lineStartStr ? parseInt(lineStartStr, 10) : undefined,
-          lineEnd: lineEndStr ? parseInt(lineEndStr, 10) : undefined,
-          message: title.trim(),
-          reason: description || title.trim(),
-        });
-      } catch {
-        // Skip malformed finding block
-      }
-    }
-
-    return findings;
-  } catch {
-    // If parsing fails entirely, return empty — review text still shows as report artifact
-    return [];
-  }
-}
-
-// Track saved review item IDs to prevent duplicate persistence
-const savedReviewItems = new Set<string>();
-
 const codexLogger = createLogger("[CodexDriver]");
 const { info: logInfo, error: logError, warn: logWarn } = codexLogger;
-
-function persistCodexReviewFindings(
-  runId: string,
-  itemId: string,
-  reviewText: string,
-): void {
-  if (savedReviewItems.has(itemId)) return;
-  savedReviewItems.add(itemId);
-  const findings = parseCodexReviewFindings(reviewText);
-  if (findings.length === 0) return;
-
-  void (async () => {
-    try {
-      const run = await runsRepo.findRunById(runId);
-      if (!run?.workspaceId) return;
-
-      const reviewId = await workspaceRepo.insertReview({
-        workspaceId: run.workspaceId,
-        title: "Code Review",
-        summary: reviewText,
-        runId,
-      });
-      await workspaceRepo.insertManyFindings(
-        findings.map((finding) => ({
-          reviewId,
-          severity: finding.severity as any,
-          file: finding.file,
-          lineStart: finding.lineStart,
-          lineEnd: finding.lineEnd,
-          message: finding.message,
-          reason: finding.reason,
-        })),
-      );
-
-      logWorkspaceActivity({
-        workspaceId: run.workspaceId,
-        type: "review",
-        title: "Code Review",
-        summary: reviewText,
-        refId: reviewId,
-      });
-      logWorkspaceActivity({
-        workspaceId: run.workspaceId,
-        type: "finding",
-        title: `${findings.length} finding(s) saved`,
-        refId: reviewId,
-        metadata: {
-          count: findings.length,
-          critical: findings.filter(
-            (finding) => finding.severity === "critical",
-          ).length,
-          warning: findings.filter(
-            (finding) => finding.severity === "warning",
-          ).length,
-          info: findings.filter(
-            (finding) => finding.severity === "info",
-          ).length,
-        },
-      });
-
-      logInfo(
-        `Saved review ${reviewId} with ${findings.length} finding(s) for run ${runId}`,
-      );
-    } catch (error) {
-      logError("Failed to persist review findings:", error);
-    }
-  })();
-}
 
 // ─────────────────────────────────────────────────────────────
 // Rate-limit live push
@@ -347,13 +219,14 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
   let codexCompatibilityPromise: Promise<void> | null = null;
   const mcpThreadResumePromises = new Map<string, Promise<void>>();
   const serversWithRealtimeHistory = new WeakSet<CodexAppServer>();
+  const serversWithMcpEnvironments = new WeakSet<CodexAppServer>();
+  const inputHistoryCapabilities = new WeakMap<CodexAppServer, CodexInputHistoryCapabilities>();
   const suggestFollowUp = createCodexFollowUpSuggestions();
   // One-shot generation model (titles, commit messages, PR bodies): Codex's
   // "fast and affordable agentic coding model" tier, at medium effort.
   const titleGenerationModel = "gpt-6-luna";
   const runCoordinator = createCodexRunCoordinator({
     getDefaultModel: () => config.defaultModel,
-    onReviewCompleted: persistCodexReviewFindings,
     logger: codexLogger,
   });
   const goals = createCodexGoalLifecycle({
@@ -401,8 +274,8 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
   });
   const mcpApps = createCodexMcpApps({
     ensureServer: () => ensureServer(),
-    readInventory: capabilities.readMcpInventory,
-    listEntrypoints: capabilities.listMcpAppEntrypoints,
+    getLaunchTarget: capabilities.getMcpAppLaunchTarget,
+    readCatalog: capabilities.readMcpAppCatalog,
   });
 
   /**
@@ -421,7 +294,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
   ): Promise<string | undefined> {
     const preferredModel = requestedModel || config.defaultModel || undefined;
     await ensureServer();
-    const rateLimits = await capabilities.getRateLimits();
+    const rateLimits = await capabilities.getRateLimits("summary");
     if (rateLimits?.ordinaryUsageAllowed === false) {
       if (getCodexReserveModelSlugs(rateLimits).length > 0) {
         throw new Error(
@@ -535,8 +408,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     const pending = (codexVersionPromise ??= (async () => {
       try {
         const { stdout } = await runCodexCli(["--version"], 8000);
-        const match = stdout.trim().match(/(\d+\.\d+\.\d+[^\s]*)/);
-        return match ? match[1] : stdout.trim() || null;
+        return (parseCodexCliVersion(stdout) ?? stdout.trim()) || null;
       } catch {
         return null;
       }
@@ -617,8 +489,8 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
   // Ensure app-server is running
   // ─────────────────────────────────────────────────────────────
 
-  async function startServer(scope: ResourceScope, cwd?: string): Promise<CodexAppServer> {
-    await ensureCompatibleCodexVersion();
+  async function startServer(scope: ResourceScope, cwd?: string, verifiedVersion?: string): Promise<CodexAppServer> {
+    if (!verifiedVersion) await ensureCompatibleCodexVersion();
     scope.assertActive();
     const binaryPath = findCodexBinary();
     const spawnCwd = cwd ?? os.homedir();
@@ -655,7 +527,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     appServer = server;
 
     // Handshake: initialize → initialized (required before any other RPC)
-    const cliVersion = await getCodexVersion();
+    const cliVersion = verifiedVersion ?? await getCodexVersion();
     scope.assertActive();
     const initializeResponse = await server.sendRequest("initialize", {
       clientInfo: {
@@ -689,13 +561,29 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     const serverVersion = initializeResponse.userAgent.match(/^[^/\s]+\/(\d+\.\d+\.\d+(?:-[\w.-]+)?)/)?.[1] ?? cliVersion;
     const moderationComparison = serverVersion ? compareCodexVersions(serverVersion, CODEX_ANSWER_MODERATION_VERSION) : null;
     runCoordinator.installDispatcher(server, (moderationComparison ?? 0) >= 0);
+    const supportsStable = (minimum: string) => !!serverVersion &&
+      (compareCodexVersions(serverVersion, minimum) ?? -1) >= 0 && !serverVersion.startsWith(`${minimum}-`);
+    if (supportsStable(CODEX_MCP_SERVER_FILTER_VERSION)) {
+      const connectors = supportsStable(CODEX_MCP_CONNECTOR_FILTER_VERSION);
+      if (connectors) serversWithMcpEnvironments.add(server);
+      capabilities.enableMcpFilters(server, connectors ? "connector" : "server");
+    }
+    if (supportsStable(CODEX_RATE_LIMIT_SUMMARY_VERSION)) {
+      capabilities.enableRateLimitSummary(server);
+    }
     if (serverVersion && (compareCodexVersions(serverVersion, CODEX_REALTIME_HISTORY_VERSION) ?? -1) >= 0) {
       serversWithRealtimeHistory.add(server);
     }
+    inputHistoryCapabilities.set(server, {
+      steerMetadata: supportsStable(CODEX_STEER_METADATA_VERSION),
+      deferImages: supportsStable(CODEX_HISTORY_IMAGE_DEFERRAL_VERSION),
+    });
     const voiceVersion = serverVersion ? compareCodexVersions(serverVersion, CODEX_ACCOUNT_VOICE_SETTINGS_VERSION) : null;
-    if (voiceVersion !== null && voiceVersion >= 0) {
-      const maySupportLegacyVoice = serverVersion?.startsWith(`${CODEX_ACCOUNT_VOICE_SETTINGS_VERSION}-`) ?? false;
-      capabilities.enableAccountVoicePreferences(server, maySupportLegacyVoice);
+    if (serverVersion && voiceVersion !== null && voiceVersion >= 0) {
+      capabilities.enableAccountVoicePreferences(server, {
+        maySupportLegacyVoice: serverVersion.startsWith(`${CODEX_ACCOUNT_VOICE_SETTINGS_VERSION}-`),
+        supportsPreviewLanguage: supportsStable(CODEX_VOICE_PREVIEW_LANGUAGE_VERSION),
+      });
     }
     server.sendNotification("initialized");
 
@@ -714,7 +602,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
           const runId =
             runCoordinator.findRunIdForThread(threadId);
           if (runId) {
-            runsRepo.updateRun(runId, { title: threadName }).catch((err) =>
+            runsRepo.updateRun(runId, { title: threadName }, { generatedTitle: true }).catch((err) =>
               logError("Failed to update run title:", err),
             );
           }
@@ -771,8 +659,58 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     return serverLifecycle.ready && appServer?.isRunning ? appServer : null;
   }
 
-  function ensureServer(cwd?: string): Promise<CodexAppServer> {
-    return serverLifecycle.start((scope) => startServer(scope, cwd));
+  function ensureServer(cwd?: string, verifiedVersion?: string): Promise<CodexAppServer> {
+    return serverLifecycle.start((scope) => startServer(scope, cwd, verifiedVersion));
+  }
+
+  async function testCodexConnection(): Promise<CodexConnectionResult> {
+    const steps: CodexConnectionResult["steps"] = [];
+    const apiKey = config.apiKey;
+    let step: CodexConnectionStep = "cli";
+    try {
+      const { stdout, stderr, code } = await runCodexCli(["--version"], 8_000);
+      if (code === null && /\bENOENT\b/.test(stderr)) {
+        throw new Error("The configured Codex executable was not found. Check its path or install the Codex CLI.");
+      }
+      if (code === null && /\b(?:EACCES|EPERM)\b/.test(stderr)) {
+        throw new Error("The configured Codex executable could not be launched. Check its file permissions.");
+      }
+      const version = code === 0 ? parseCodexCliVersion(stdout) : null;
+      if (!version) throw new Error("Could not read the Codex CLI version. Check that the configured executable runs.");
+      if ((compareCodexVersions(version, CODEX_MIN_CLI_VERSION) ?? -1) < 0) {
+        throw new Error("Codex CLI " + version + " is unsupported. Update to " + CODEX_MIN_CLI_VERSION + " or newer.");
+      }
+      steps.push({ step, status: "passed", detail: version });
+
+      step = "appServer";
+      const server = await ensureServer(undefined, version);
+      if (!server.isRunning) throw new Error("The Codex App Server closed before it was ready.");
+      steps.push({ step, status: "passed", detail: "App Server initialized." });
+
+      step = "account";
+      const account = await server.sendRequest("account/read", { refreshToken: false }, CONNECTION_CHECK_RPC_TIMEOUT_MS);
+      if (typeof account?.requiresOpenaiAuth !== "boolean" ||
+          (account.account !== null && typeof account.account?.type !== "string")) {
+        throw new Error("The Codex App Server returned an invalid account response.");
+      }
+      if (!account.account && account.requiresOpenaiAuth) {
+        throw new Error("Sign in to Codex, then test the connection again.");
+      }
+      steps.push({ step, status: "passed", detail: account.account
+        ? "Account detected."
+        : "The configured provider does not require OpenAI sign-in." });
+
+      step = "models";
+      const models = await server.sendRequest("model/list", { limit: 1 }, CONNECTION_CHECK_RPC_TIMEOUT_MS);
+      if (!Array.isArray(models?.data)) throw new Error("The Codex App Server returned an invalid model catalog.");
+      if (!models.data.some((model) => typeof model?.id === "string" && model.id.trim() && !model.hidden)) {
+        throw new Error("Codex returned no selectable models.");
+      }
+      steps.push({ step, status: "passed", detail: "Model catalog available." });
+    } catch (error) {
+      steps.push({ step, status: "failed", detail: describeConnectionError(error, apiKey) });
+    }
+    return { steps };
   }
 
   async function findThreadIdForRun(runId: string): Promise<string | null> {
@@ -816,15 +754,21 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     operation: (server: CodexAppServer) => Promise<Result>,
     readWithoutThread?: (server: CodexAppServer) => Promise<Result>,
     mateMcpServers?: readonly string[],
+    environmentId?: string,
   ): Promise<Result> {
     const server = await ensureServer();
+    // A card saved by a newer CLI must not silently call a same-named
+    // registration in another environment after a downgrade.
+    if (environmentId && !serversWithMcpEnvironments.has(server)) {
+      throw new Error("This app needs a Codex version that supports MCP environments.");
+    }
     try {
       return await operation(server);
     } catch (error) {
       if (!isCodexMissingThreadError(error)) throw error;
       // A hosted app's resource can be read through its explicit account target.
       // This lets old cards reload when another Codex client owns the thread writer.
-      if (readWithoutThread) return readWithoutThread(server);
+      if (readWithoutThread && !environmentId) return readWithoutThread(server);
       await resumeMcpThread(server, threadId, mateMcpServers);
       return operation(server);
     }
@@ -837,7 +781,9 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
   return {
     createSession: sessionAcquisition.createSession,
     resumeSession: sessionAcquisition.resumeSession,
+    compactSession: sessionAcquisition.compactSession,
     forkSession: sessionAcquisition.forkSession,
+    forkIdleSession: sessionAcquisition.forkIdleSession,
     reviewSession: sessionAcquisition.reviewSession,
     startRealtime: realtime.start,
     stopRealtime: realtime.stop,
@@ -848,25 +794,9 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
 
     async getInputStatus(runId, clientUserMessageId, sessionId) {
       const threadId = runCoordinator.getSessionThread(runId) ?? sessionId;
-      if (!threadId) return { accepted: false };
+      if (!threadId || !clientUserMessageId) return { accepted: false };
       const server = await ensureServer();
-      const cursors = new Set<string>();
-      let cursor: string | null = null;
-      do {
-        const page: CodexAppServerResult<"thread/turns/list"> = await server.sendRequest("thread/turns/list", {
-          threadId, limit: 50, sortDirection: "desc", itemsView: "full",
-          ...(cursor ? { cursor } : {}),
-        });
-        const turn = page.data.find((turn) => turn.items.some((item) =>
-          item.type === "userMessage" && item.clientId === clientUserMessageId));
-        if (turn) return { accepted: true, turnId: turn.id };
-        cursor = page.nextCursor;
-        if (cursor) {
-          if (cursors.has(cursor)) throw new Error("Codex history returned a repeated pagination cursor");
-          cursors.add(cursor);
-        }
-      } while (cursor);
-      return { accepted: false };
+      return getCodexInputStatus(server, threadId, clientUserMessageId, inputHistoryCapabilities.get(server));
     },
 
     async executePrompt(
@@ -921,6 +851,8 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
       runCoordinator.attachThread(runId, threadId);
     },
 
+    detachSession: runCoordinator.deleteRun,
+
     async deleteSession(runId: string): Promise<void> {
       await realtime.stopRun(runId);
       const threadId = await findThreadIdForRun(runId);
@@ -961,6 +893,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
       const params: CodexAppServerParams<"mcpServer/resource/read"> = {
         threadId,
         server: request.server,
+        ...(request.environmentId ? { environmentId: request.environmentId } : {}),
         uri: request.uri,
         ...(request.originCallId
           ? { originCallId: request.originCallId }
@@ -981,7 +914,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
               target,
             })
           : undefined,
-        selection,
+        selection, request.environmentId,
       );
     },
 
@@ -993,6 +926,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
       const params: CodexAppServerParams<"mcpServer/tool/call"> = {
         threadId,
         server: request.server,
+        ...(request.environmentId ? { environmentId: request.environmentId } : {}),
         tool: request.tool,
         ...(request.arguments !== undefined
           ? {
@@ -1007,7 +941,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
       };
       return withLoadedMcpThread(threadId, (server) =>
         server.sendRequest("mcpServer/tool/call", params, 60_000),
-        undefined, request.mateMcpServers,
+        undefined, request.mateMcpServers, request.environmentId,
       );
     },
 
@@ -1030,12 +964,15 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
 
     async shutdown(): Promise<void> {
       realtime.serverClosed();
-      const closingStatuses = runCoordinator.shutdown();
+      const closingTurns = runCoordinator.shutdown();
       capabilities.shutdown();
       goals.shutdown();
       mcpApps.clear();
 
-      await Promise.all([serverLifecycle.close(), closingStatuses]);
+      // The adapter aborts live turns before calling shutdown. Keep the transport
+      // available for their bounded interrupt acknowledgements.
+      try { await closingTurns; }
+      finally { await serverLifecycle.close(); }
 
       logInfo("Shutdown complete");
     },
@@ -1045,6 +982,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     selectRealtimeVoice: capabilities.selectRealtimeVoice,
 
     getAccountInfo: capabilities.getAccountInfo,
+    testCodexConnection,
 
     async updateCli(): Promise<CliUpdateResult> {
       const { stdout, stderr, code } = await runCodexCli(["update"], 120000);
@@ -1072,7 +1010,8 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
 
     listSkills: capabilities.listSkills,
 
-    async generateTitle(goal: string, context?: WorkRunContextItem[]): Promise<string> {
+    async generateTitle(goal: string, context?: WorkRunContextItem[], signal?: AbortSignal): Promise<string> {
+      signal?.throwIfAborted();
       try {
         const binaryPath = findCodexBinary();
 
@@ -1150,8 +1089,10 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
             stdio: ["pipe", "pipe", "pipe"],
           });
 
+          const stop = () => { killProviderProcess(child); };
+          signal?.addEventListener("abort", stop, { once: true });
           const timer = setTimeout(() => {
-            try { killProviderProcess(child); } catch { /* already exited */ }
+            try { stop(); } catch { /* already exited */ }
             finish(() => {
               cleanup();
               reject(new Error("Codex title generation timed out"));
@@ -1162,6 +1103,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
             if (settled) return;
             settled = true;
             clearTimeout(timer);
+            signal?.removeEventListener("abort", stop);
             fn();
           }
 
@@ -1207,6 +1149,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
 
         return title.slice(0, 50);
       } catch (err) {
+        signal?.throwIfAborted();
         logWarn("Title generation failed, using fallback:", err);
         return goal.slice(0, 50);
       }

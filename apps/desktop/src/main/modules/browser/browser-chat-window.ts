@@ -55,6 +55,8 @@ function validContext(value: unknown): value is BrowserChatContext {
     !!space && typeof space === "object" &&
     typeof space.id === "string" && space.id.length > 0 &&
     space.providerId === context.providerId &&
+    (context.providerSpaceIds === undefined || (Array.isArray(context.providerSpaceIds) &&
+      context.providerSpaceIds.every((id) => typeof id === "string" && id.length > 0))) &&
     isModeId(space.mode)
   );
 }
@@ -77,14 +79,24 @@ function validAction(value: unknown): value is BrowserChatAction {
       ["steer", "edit", "remove", "cancelEdit", "resume", "queueMode", "steerMode", "stop"].includes(String(action.action)) &&
       (action.id === undefined || typeof action.id === "string");
     case "mode": return action.mode === "details" || action.mode === "input" || action.mode === "icon";
-    case "pagePointerDown": return true;
+    case "pagePointerDown": return typeof action.tabId === "string" && action.tabId.length > 0;
     case "composerHeight": return typeof action.height === "number" && Number.isFinite(action.height) && action.height >= 48 && action.height <= 1024;
     case "draft": return typeof action.ownerKey === "string" && typeof action.draft === "string";
+    case "openProviderSettings": return typeof action.ownerKey === "string" && action.ownerKey.length > 0;
+    case "composerSpace": return typeof action.providerId === "string" && action.providerId.length > 0 &&
+      typeof action.ownerKey === "string" && action.ownerKey.length > 0 &&
+      typeof action.spaceId === "string" && action.spaceId.length > 0;
     case "model": return typeof action.providerId === "string" && typeof action.model === "string" && validSource;
     case "conversationSettings": return typeof action.ownerKey === "string" && validSource &&
       conversationSettingsFrom({ conversationSettings: action.settings }) !== null;
     case "directories": return typeof action.ownerKey === "string" && Array.isArray(action.directories) && action.directories.every((dir) => typeof dir === "string");
-    case "selectRun": return typeof action.ownerKey === "string" && typeof action.runId === "string" && action.runId.length > 0;
+    case "selectRun": {
+      const submitted = action.submitted as Record<string, unknown> | undefined;
+      return typeof action.ownerKey === "string" && typeof action.runId === "string" && action.runId.length > 0 &&
+        (submitted === undefined || (!!submitted && Number.isFinite(submitted.order) &&
+          (submitted.targetSpaceId === undefined || (typeof submitted.targetSpaceId === "string" && submitted.targetSpaceId.length > 0)) &&
+          conversationSettingsFrom({ conversationSettings: submitted.settings }) !== null));
+    }
     case "openAtlasPage": return typeof action.ownerKey === "string" &&
       typeof action.pageId === "string" && /^[\w-]{1,100}$/.test(action.pageId);
     case "openHtmlApp": {

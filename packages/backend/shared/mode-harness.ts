@@ -8,8 +8,8 @@
  * drivers receive the resolved values on the per-run request
  * (`extraInstructions`, `toolPolicy`, `configSnapshot`) and apply them through
  * their provider's native mechanism (codex: `developerInstructions` +
- * sandbox; claude: system-prompt preset append + tool lists; copilot:
- * systemMessage + tool hook; cursor: prompt prefix + agent mode). Drivers
+ * sandbox; claude: system-prompt preset append + tool lists;
+ * cursor: prompt prefix + agent mode). Drivers
  * never branch on the mode itself, and the harness never rides
  * `AdapterConfig` — adapters are cached per provider and shared across
  * concurrent spaces, so per-mode state there would race.
@@ -27,7 +27,7 @@ import { PROVIDER_IDS, type ProviderId } from "@mains/contracts/provider-ids";
 // ─────────────────────────────────────────────────────────────
 
 /**
- * Tool policy for drivers with an allowlist mechanism (claude, copilot).
+ * Tool policy for drivers with an allowlist mechanism (claude).
  * The effective set a driver applies is `(allowedTools ?? provider default)
  * minus disallowedTools` — computed driver-side, since the default list is an
  * adapter concern. Codex and cursor have no allowlist; their harness rides
@@ -39,7 +39,7 @@ import { PROVIDER_IDS, type ProviderId } from "@mains/contracts/provider-ids";
 export type ModeToolPolicy = {
   /** Replaces the provider's default allowlist. null = provider default. */
   allowedTools: readonly string[] | null;
-  /** Hard-denied tools: claude `disallowedTools`, copilot pre-hook deny. */
+  /** Hard-denied tools: claude `disallowedTools`. */
   disallowedTools: readonly string[];
 };
 
@@ -88,7 +88,7 @@ You are assisting with knowledge work rather than software development. The user
 
 /**
  * Chat mode: plain conversation. Read-only by contract —
- * and mechanically where the provider allows (claude/copilot tool policy,
+ * and mechanically where the provider allows (claude tool policy,
  * codex read-only sandbox, cursor "ask" mode).
  */
 const CHAT_INSTRUCTIONS = `# Conversation, not modification
@@ -131,7 +131,6 @@ export const MODE_HARNESSES: Record<ModeId, ModeHarnessDescriptor> = {
     },
     configDefaults: {
       [PROVIDER_IDS.claude]: { permissionMode: "acceptEdits" },
-      [PROVIDER_IDS.copilot]: { permissionMode: "acceptEdits" },
       [PROVIDER_IDS.codex]: { sandboxMode: "workspace-write" },
       [PROVIDER_IDS.cursor]: { mode: "agent" },
     },
@@ -163,7 +162,6 @@ export const MODE_HARNESSES: Record<ModeId, ModeHarnessDescriptor> = {
     configDefaults: {},
     configOverrides: {
       [PROVIDER_IDS.claude]: { permissionMode: "default" },
-      [PROVIDER_IDS.copilot]: { permissionMode: "default" },
       [PROVIDER_IDS.codex]: {
         sandboxMode: "read-only",
         permissionProfile: "",

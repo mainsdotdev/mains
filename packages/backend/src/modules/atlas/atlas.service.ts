@@ -452,6 +452,9 @@ export const atlasService = {
         ...((item.kind === "file" || item.kind === "image") && item.contentHash ? { contentHash: item.contentHash } : {}),
         ...(includePreview && item.kind === "page" ? { preview: preview ?? "" } : {}) }));
   },
+  searchLibrary(input: { accountId: string; query: string; limit: number }) {
+    return atlasRepo.searchLibrary(input);
+  },
   async library(input: AtlasLibraryOptions): Promise<AtlasLibraryPage> {
     const accountId = required(input?.accountId, "Account");
     const requestedPage = input.page ?? 1;
@@ -547,7 +550,8 @@ export const atlasService = {
     if (!row) throw new Error("Page revision not found");
     return revision(row);
   },
-  async createPage(input: AtlasCreatePage & PagePresentation, actor: "user" | "agent" = "user", sourceRunId: string | null = null) {
+  async createPage(input: AtlasCreatePage & PagePresentation, actor: "user" | "agent" = "user", sourceRunId: string | null = null,
+    onCommit?: (pageId: string) => void) {
     const accountId = required(input?.accountId, "Account");
     const name = title(input?.title);
     const collectionId = await collection(input.collectionId, accountId);
@@ -557,7 +561,7 @@ export const atlasService = {
     const id = randomUUID();
     const item = { id, accountId, kind: "page" as const, title: name, collectionId, version: 1, sourceRunId };
     atlasRepo.commitPage(item, { id: randomUUID(), itemId: id, title: name, version: 1,
-      blocksJson: JSON.stringify(content.blocks), markdown: content.markdown, actor, sourceRunId }, 0, fileIds, true, metadata);
+      blocksJson: JSON.stringify(content.blocks), markdown: content.markdown, actor, sourceRunId }, 0, fileIds, true, metadata, false, onCommit);
     emit(CHANNELS.atlas.changed, {});
     return pageFor(owned({ id, accountId }));
   },

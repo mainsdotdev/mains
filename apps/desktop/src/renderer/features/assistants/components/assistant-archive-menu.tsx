@@ -1,7 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { Assistant } from "@mains/contracts/assistants";
+import { ArchiveDropdown, type ArchivePosition } from "@/components/layout/sidebar/archive-dropdown";
 import DeleteConfirmationModal from "@/components/layout/sidebar/delete-confirmation-modal";
-import { Button, DropdownMenu, Input, Muted, toast } from "@/components/ui";
+import { Button, Input, Muted, toast } from "@/components/ui";
 import { Archive, Search, Trash, Undo } from "@/components/ui/icons";
 import { useArchiveAssistantMutation, useRemoveAssistantMutation } from "@/lib/redux/api/assistantsApi";
 import { getTransport } from "@/lib/transport";
@@ -25,7 +26,8 @@ export function AssistantArchiveMenu({ accountId, assistants, error, onOpen, onR
     removedCallback.current = onRemoved;
     return () => { removedCallback.current = null; };
   }, [onRemoved]);
-  const [position, setPosition] = useState<{ x: number; y: number; anchorTop: number } | null>(null);
+  const [position, setPosition] = useState<ArchivePosition>(null);
+  const searching = position === "search";
   const [query, setQuery] = useState("");
   const [deleting, setDeleting] = useState<Assistant | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
@@ -33,7 +35,7 @@ export function AssistantArchiveMenu({ accountId, assistants, error, onOpen, onR
   const [archive] = useArchiveAssistantMutation();
   const [remove] = useRemoveAssistantMutation();
   const search = query.trim().toLocaleLowerCase();
-  const matches = (assistants ?? []).filter(mate => mate.isArchived &&
+  const matches = (assistants ?? []).filter(mate => mate.accountId === accountId && mate.isArchived &&
     (!search || `${mate.name} ${mate.description}`.toLocaleLowerCase().includes(search)))
     .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
 
@@ -63,21 +65,23 @@ export function AssistantArchiveMenu({ accountId, assistants, error, onOpen, onR
   }
 
   return <>
-    <Button id={id} ref={triggerRef} aria-haspopup="menu" aria-expanded={!!position}
-      className="flex w-full items-center gap-2 rounded-[10px] px-2 py-1.5 text-left text-s text-primary-950 hover:bg-primary/50 aria-expanded:bg-primary/50 dark:text-primary dark:hover:bg-primary/5 dark:aria-expanded:bg-primary/5"
-      onMouseDown={event => { if (position) event.stopPropagation(); }}
+    <Button id={id} ref={triggerRef} variant="icon" iconSize="lg" aria-label="Archived" tooltip="Archived"
+      aria-haspopup="menu" aria-expanded={!!position} className="ml-auto aria-expanded:bg-shell-selection"
       onClick={(event) => {
         if (position) { setPosition(null); return; }
         const rect = event.currentTarget.getBoundingClientRect();
         setQuery("");
-        setPosition({ x: rect.right + 8, y: rect.bottom, anchorTop: rect.bottom });
+        setPosition({ x: rect.left, y: rect.top - 4 });
       }}>
-      <Archive className="size-4 shrink-0" aria-hidden />
-      Archived
+      <Archive aria-hidden />
     </Button>
-    <DropdownMenu isOpen={!!position} position={position ?? { x: 0, y: 0 }} onClose={() => setPosition(null)}
-      aria-labelledby={id} initialFocusRef={searchRef} openUpward origin="bottom-left" minWidth={0}
-      className="flex max-h-[min(560px,calc(100vh-16px))] w-[min(320px,calc(100vw-16px))] flex-col p-2">
+    <ArchiveDropdown label="Archived" searchLabel="Search archived mates" position={position}
+      setPosition={setPosition} triggerRef={triggerRef} searchRef={searchRef}
+      loading={!assistants && !error} pending={!!pendingId} message={error ? errorText(error) : "No archived mates"}
+      entries={!position || searching || error ? [] : matches.slice(0, 30).map(mate => ({
+        label: mate.name, symbol: "person.crop.circle", sublabel: mate.description || undefined,
+        onOpen: () => onOpen(mate.id), onRestore: () => void update(mate, "restore"), onDelete: () => setDeleting(mate),
+      }))}>
       <div className="relative m-1 mb-3 shrink-0">
         <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-primary-500" aria-hidden />
         <Input ref={searchRef} aria-label="Search archived mates" placeholder="Search archived mates"
@@ -89,7 +93,7 @@ export function AssistantArchiveMenu({ accountId, assistants, error, onOpen, onR
           : !matches.length ? <Muted className="px-3 py-8 text-center">{search ? "No matching mates" : "No archived mates"}</Muted>
           : matches.map(mate => (
             <div key={mate.id} className="flex items-center gap-1 rounded-xl px-1 hover:bg-primary-200/40 focus-within:bg-primary-200/40 dark:hover:bg-primary/5 dark:focus-within:bg-primary/5">
-              <Button role="menuitem" tabIndex={-1} aria-label={`Open ${mate.name}`}
+              <Button role={searching ? undefined : "menuitem"} tabIndex={searching ? 0 : -1} aria-label={`Open ${mate.name}`}
                 onClick={() => { setPosition(null); onOpen(mate.id); }}
                 className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-left focus-visible:ring-2 focus-visible:ring-accent/40">
                 <AssistantAvatar avatar={mate.avatar} animated={false} className="size-6" />
@@ -98,13 +102,13 @@ export function AssistantArchiveMenu({ accountId, assistants, error, onOpen, onR
                   {mate.description && <span className="block truncate text-xs text-primary-500">{mate.description}</span>}
                 </span>
               </Button>
-              <Button role="menuitem" tabIndex={-1} aria-label={`Restore ${mate.name}`} title="Restore"
+              <Button role={searching ? undefined : "menuitem"} tabIndex={searching ? 0 : -1} aria-label={`Restore ${mate.name}`} title="Restore"
                 disabled={!!pendingId} aria-busy={pendingId === mate.id}
                 onClick={() => void update(mate, "restore")}
                 className={`${actionClass} hover:bg-primary-200/40 hover:text-primary-900 focus-visible:ring-accent/40 dark:hover:bg-primary/5 dark:hover:text-primary-100`}>
                 <Undo className="size-4" aria-hidden />
               </Button>
-              <Button role="menuitem" tabIndex={-1} aria-label={`Delete ${mate.name} permanently`} title="Delete permanently"
+              <Button role={searching ? undefined : "menuitem"} tabIndex={searching ? 0 : -1} aria-label={`Delete ${mate.name} permanently`} title="Delete permanently"
                 disabled={!!pendingId} onClick={() => { setPosition(null); setDeleting(mate); }}
                 className={`${actionClass} hover:bg-danger/10 hover:text-danger focus-visible:ring-danger/40`}>
                 <Trash className="size-4" aria-hidden />
@@ -112,7 +116,7 @@ export function AssistantArchiveMenu({ accountId, assistants, error, onOpen, onR
             </div>
           ))}
       </div>
-    </DropdownMenu>
+    </ArchiveDropdown>
     <DeleteConfirmationModal isOpen={!!deleting} isDeleting={!!deleting && pendingId === deleting.id}
       onConfirm={() => { if (deleting) void update(deleting, "delete"); }}
       onCancel={() => { if (!pending.current) setDeleting(null); }}

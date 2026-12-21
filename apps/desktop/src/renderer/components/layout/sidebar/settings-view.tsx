@@ -153,7 +153,7 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
         "flex w-full gap-2 rounded-xl px-2.5 py-1.5 text-left text-sm",
         query ? "items-start" : "items-center",
         link.isActive
-          ? "glass-outline bg-primary-200/50 text-primary-900 dark:bg-primary/5 dark:text-primary-100"
+          ? "glass-outline bg-shell-selection text-primary-900 dark:text-primary-100"
           : "bg-transparent text-primary-800 hover:bg-primary/50 dark:text-primary-200 dark:hover:bg-primary/5",
         link.isActive && link.sectionId !== "projects" && "glass-outline-soft",
       )}

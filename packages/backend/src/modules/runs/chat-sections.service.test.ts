@@ -12,7 +12,7 @@ vi.mock("../../db/client", () => ({ getDb: () => db }));
 import { chatSectionsService } from "./chat-sections.service";
 
 const accountId = "default";
-const providerId = "copilot_cli";
+const providerId = "claude_code";
 
 beforeEach(() => {
   ({ db, cleanup } = createTestDb());
@@ -21,6 +21,30 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("Code chat sections", () => {
+  it("pages an iPhone project across checkouts, respecting sections, pins, archives and provider visibility", () => {
+    const first = createWorkspace(db), second = createWorkspace(db), archived = createWorkspace(db, { isArchived: true });
+    const query = { accountId, workspaceIds: [first.id, second.id, archived.id] };
+    const updatedAt = new Date("2026-11-20T12:00:00Z");
+    const base = { mode: "developer" as const, workspaceId: first.id, updatedAt };
+    for (let i = 0; i < 11; i++) createRun(db, { ...base, id: "member-" + i, workspaceId: i % 2 ? second.id : first.id });
+    const member = createRun(db, base);
+    const section = chatSectionsService.create({ accountId, runId: member.id, name: "Release" });
+    createRun(db, { ...base, pinnedAt: updatedAt });
+    createRun(db, { ...base, workspaceId: archived.id });
+    createRun(db, { ...base, providerId: "codex" });
+    createRun(db, { ...base, isArchived: true });
+    const page = chatSectionsService.listMobileChats(query, "codex");
+    expect(page.chats).toHaveLength(10);
+    const more = chatSectionsService.listMobileChats({ ...query, cursor: page.nextCursor }, "codex");
+    expect(more.nextCursor).toBeNull();
+    const ids = [...page.chats, ...more.chats].map(row => row.id);
+    expect(ids.sort()).toEqual(Array.from({ length: 11 }, (_, i) => "member-" + i).sort());
+    expect(chatSectionsService.listMobileChats({ accountId, sectionId: section.id }).chats.map(row => row.id)).toEqual([member.id]);
+    expect(() => chatSectionsService.listMobileChats({ ...query, accountId: "other" })).toThrow("Invalid account");
+    expect(() => chatSectionsService.listMobileChats({ ...query, workspaceIds: [] })).toThrow("Invalid sidebar");
+    expect(() => chatSectionsService.listMobileChats({ ...query, cursor: { id: "", updatedAt: 0 } })).toThrow("Invalid section");
+  });
+
   it("groups chats across workspaces, keeps their runs, and returns them to their projects on deletion", () => {
     const first = createWorkspace(db);
     const second = createWorkspace(db);
@@ -58,6 +82,16 @@ describe("Code chat sections", () => {
     expect(() => chatSectionsService.delete({ accountId: "other", sectionId: section.id })).toThrow("Section not found");
     expect(chatSectionsService.listChats({ accountId: "other", sectionId: section.id, providerId }).chats).toEqual([]);
     expect(chatSectionsService.list(accountId)).toEqual([section]);
+  });
+
+  it("includes every provider by default and honors transport visibility", () => {
+    const workspace = createWorkspace(db);
+    const first = createRun(db, { mode: "developer", workspaceId: workspace.id });
+    const section = chatSectionsService.create({ accountId, runId: first.id, name: "Mixed" });
+    const identity = { accountId, sectionId: section.id };
+    createRun(db, { mode: "developer", workspaceId: workspace.id, providerId: "codex", chatSectionId: section.id });
+    expect(chatSectionsService.listChats(identity).chats).toHaveLength(2);
+    expect(chatSectionsService.listChats(identity, "codex").chats.map(run => run.id)).toEqual([first.id]);
   });
 
   it("pages older section members independently, searches across pages and yields to Pinned", () => {

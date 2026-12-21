@@ -5,7 +5,7 @@ Mains data and exposes the same backend contract as the desktop app.
 
 ## Requirements
 
-- Node.js 22.12 or newer
+- Node.js 24 LTS (recommended), 22.x from 22.14, or 26 and later
 - macOS or Linux
 - Git and any provider CLIs you use (`claude`, `codex`, `cursor-agent`, or `gh`)
 
@@ -43,11 +43,12 @@ By default the server listens only on `127.0.0.1`. For another machine, prefer
 an SSH tunnel or Tailscale Serve. Binding to `0.0.0.0` exposes an unencrypted
 WebSocket and should only be used on a trusted network or behind a TLS proxy.
 
-`--lan` is the convenient `0.0.0.0` form. It prints a terminal QR code using
-the detected private LAN addresses. `mains pair` creates a fresh link
-without restarting the server. `mains web` creates a fresh browser login without
-changing phone pairing; use `mains web --url https://mains.example` for an
-explicit reverse-proxy or Tailscale origin.
+`--lan` binds to `0.0.0.0` and prints a terminal QR code using the detected
+private LAN addresses. The iPhone Debug build can pair over LAN. The iPhone
+Release build requires HTTPS/WSS, such as Tailscale Serve. `mains pair` creates
+a fresh link while the server runs. `mains web` creates a separate browser login.
+Use `mains web --url https://mains.example` to specify a reverse-proxy or
+Tailscale origin.
 
 ## Existing desktop data
 

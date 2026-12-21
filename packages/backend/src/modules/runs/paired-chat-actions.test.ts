@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHANNELS } from "@mains/contracts/channels";
+import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { invokeHandler } from "../../ipc-kit/handler-registry";
 import { registerRunsIpc, unregisterRunsIpc } from "./runs.ipc";
+import { chatSectionsService } from "./chat-sections.service";
 
 const service = vi.hoisted(() => ({ archiveRun: vi.fn(), deleteRun: vi.fn(), moveRunToCollection: vi.fn(),
   getAllRuns: vi.fn(), getRunById: vi.fn(), listActiveRuns: vi.fn(), listPinnedChats: vi.fn(), setRunPinned: vi.fn(),
@@ -40,8 +42,22 @@ describe("paired chat metadata and actions at the real IPC seam", () => {
     },
   );
 
+  it("keeps Code sidebar page cursors and membership without sending prompt or policy fields", async () => {
+    const query = { accountId: "default", sectionId: "release" };
+    const nextCursor = { updatedAt: 10, id: "chat" };
+    const read = vi.spyOn(chatSectionsService, "listMobileChats").mockReturnValue({
+      chats: [{ ...run, mode: "developer", chatSectionId: "release" } as unknown as import("./runs.dto").RunResponse], nextCursor,
+    });
+    try {
+      const phone = await invokeHandler(CHANNELS.runs.listMobileCodeChats, [query], { deviceId: "phone", hiddenProviderId: "antigravity" });
+      expect(read).toHaveBeenCalledWith(query, "antigravity");
+      expect(phone).toMatchObject({ success: true, data: { chats: [{ chatSectionId: "release", goal: null }], nextCursor } });
+      expect(JSON.stringify(phone)).not.toContain("private");
+    } finally { read.mockRestore(); }
+  });
+
   it("renames and pins through receipt-enabled channels with a bounded phone projection", async () => {
-    const device = { deviceId: "phone" };
+    const device = { deviceId: "phone", hiddenProviderId: PROVIDER_IDS.antigravity };
     const title = { runId: "chat", title: "New name" };
     const pin = { runId: "chat", accountId: "account", pinned: true };
     const pinnedAt = new Date();
@@ -50,7 +66,7 @@ describe("paired chat metadata and actions at the real IPC seam", () => {
     const renamed = await invokeHandler(CHANNELS.runs.rename, [title], device);
     const pinned = await invokeHandler(CHANNELS.runs.setPinned, [pin], device);
     expect(service.renameMobileConversation).toHaveBeenCalledWith(title);
-    expect(service.setRunPinned).toHaveBeenCalledWith(pin, true);
+    expect(service.setRunPinned).toHaveBeenCalledWith(pin, true, device.hiddenProviderId);
     expect(renamed).toMatchObject({ success: true, data: { title: "New name", goal: null } });
     expect(pinned).toMatchObject({ success: true, data: { pinnedAt, goal: null } });
   });

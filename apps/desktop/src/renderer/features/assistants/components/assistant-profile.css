@@ -1,0 +1,58 @@
+/* Let the avatar cross the divider while keeping the name clear of the scroller. */
+[data-shell-header]:has([data-assistant-profile]:not([hidden])) {
+  --mate-profile-offset: calc(2.5 * var(--spacing));
+  margin-bottom: calc(9 * var(--spacing) + var(--mate-profile-offset));
+
+  &::after {
+    mask-image: radial-gradient(circle, transparent 1.75rem, black 4.5rem);
+  }
+}
+
+/* Keep the status badge clear of the name below the avatar. */
+[data-assistant-profile] .assistant-robot-status {
+  margin-block-end: var(--spacing);
+}
+
+:active-view-transition-type(mate-profile) [data-mate-profile-avatar] > [data-avatar-family] {
+  view-transition-name: mate-profile-avatar;
+}
+
+:active-view-transition-type(mate-profile) [data-mate-profile-name] {
+  view-transition-name: mate-profile-name;
+}
+
+:active-view-transition-type(mate-profile)::view-transition {
+  pointer-events: none;
+}
+
+/* Switch the chat and divider immediately while the identity moves across them. */
+:active-view-transition-type(mate-profile)::view-transition-old(root) {
+  display: none;
+}
+
+:active-view-transition-type(mate-profile)::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+:active-view-transition-type(mate-profile)::view-transition-group(mate-profile-avatar),
+:active-view-transition-type(mate-profile)::view-transition-group(mate-profile-name) {
+  animation-duration: 300ms;
+  animation-timing-function: cubic-bezier(.22, .8, .24, 1);
+}
+
+/* A scrolled-away identity enters from below the header on close. */
+:active-view-transition-type(mate-profile-return)::view-transition-group(mate-profile-avatar),
+:active-view-transition-type(mate-profile-return)::view-transition-group(mate-profile-name) {
+  animation-name: mate-profile-return;
+}
+
+:active-view-transition-type(mate-profile-return)::view-transition-old(mate-profile-avatar),
+:active-view-transition-type(mate-profile-return)::view-transition-old(mate-profile-name) {
+  display: none;
+}
+
+@keyframes mate-profile-return {
+  from { translate: 0 2rem; }
+  to { translate: 0 0; }
+}

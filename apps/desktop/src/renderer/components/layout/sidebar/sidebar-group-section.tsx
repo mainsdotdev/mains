@@ -1,4 +1,4 @@
-import { useId, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useState, type MouseEvent, type ReactNode } from "react";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { setWorkspaceGroupExpanded } from "@/lib/redux/slices/appSettingsSlice";
 import { Button, Text, type SortableHandle } from "@/components/ui";
@@ -9,6 +9,9 @@ import { cn } from "@/lib/cn";
 export const SIDEBAR_ACTION_ICON =
   "size-3.5 text-primary-800 dark:text-primary-200 hover:text-primary-900 dark:hover:text-primary-100";
 
+const SECTION_HIGHLIGHT =
+  "group-hover/section:text-primary-950 group-focus-visible/section:text-primary-950 dark:group-hover/section:text-primary dark:group-focus-visible/section:text-primary";
+
 /**
  * A collapsible sidebar section: header row (label, count, hover "+" action)
  * over an animated children well. Extracted from the workspace list so the
@@ -17,6 +20,7 @@ export const SIDEBAR_ACTION_ICON =
  */
 export function SidebarGroupSection({
   groupKey,
+  revealKey,
   label,
   labelTint,
   labelWeight = "normal",
@@ -28,6 +32,8 @@ export function SidebarGroupSection({
   children,
 }: {
   groupKey?: string;
+  /** Opens this saved group when a new draft becomes current inside it. */
+  revealKey?: string;
   label: string;
   /**
    * Optional text colour class for a quieter section heading.
@@ -77,6 +83,9 @@ export function SidebarGroupSection({
     (state) => groupKey === undefined ? undefined : state.appSettings.workspaceGroupExpanded[groupKey],
   );
   const expanded = groupKey === undefined ? localExpanded : savedExpanded ?? true;
+  useEffect(() => {
+    if (groupKey && revealKey) dispatch(setWorkspaceGroupExpanded({ groupKey, expanded: true }));
+  }, [dispatch, groupKey, revealKey]);
   const toggleExpanded = () => {
     if (groupKey === undefined) setLocalExpanded(current => !current);
     else dispatch(setWorkspaceGroupExpanded({ groupKey, expanded: !expanded }));
@@ -111,27 +120,36 @@ export function SidebarGroupSection({
             toggleExpanded();
           }
         }}
-        className={`group/section w-full flex items-center gap-1.5 px-2 py-1.5 mb-0.5 rounded-xl hover:bg-primary/50 dark:hover:bg-primary/5 transition-colors ${
+        className={`group/section w-full flex items-center gap-1.5 px-2 py-1.5 mb-0.5 rounded-xl ${
           isSortable
             ? "cursor-grab active:cursor-grabbing"
             : "cursor-pointer"
         }`}
       >
         {icon && (
-          <span className="shrink-0 text-xs">
+          <span className="grid size-3.5 shrink-0 place-items-center text-xs leading-none">
             {typeof icon === "function" ? icon(expanded) : icon}
           </span>
         )}
         <Text
           as="span"
           size="s"
-          tone={labelTint ? "inherit" : "contrast"}
-          className={`truncate ${labelTint ?? ""}`}
+          tone={labelTint ? "inherit" : "secondary"}
+          className={cn("min-w-0 truncate transition-colors duration-200 motion-reduce:transition-none", labelTint, SECTION_HIGHLIGHT)}
           weight={labelWeight}
         >
           {label}
         </Text>
-        <div className="ml-auto flex items-center gap-1.5">
+        {/* Rotation adds left padding to the visible stroke when the chevron points right. */}
+        <ArrowUp
+          aria-hidden="true"
+          className={cn(
+            "size-3 shrink-0 translate-y-px text-primary-600 transition-[color,rotate,translate] duration-200 dark:text-primary-400 motion-reduce:transition-none",
+            SECTION_HIGHLIGHT,
+            expanded ? "rotate-180" : "-translate-x-[1.5px] rotate-90",
+          )}
+        />
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
           {/* <Text
             as="span"
             size="xxs"
@@ -179,12 +197,6 @@ export function SidebarGroupSection({
               {action.icon ?? <New className={SIDEBAR_ACTION_ICON} />}
             </Button>
           )}
-          <ArrowUp
-            aria-hidden="true"
-            className={`-mr-1 size-3 text-primary-800 opacity-0 transition-[opacity,rotate] duration-200 group-hover/section:opacity-100 group-focus-visible/section:opacity-100 dark:text-primary-200 motion-reduce:transition-none [@media(hover:none)]:opacity-100 ${
-              expanded ? "rotate-180" : "rotate-90"
-            }`}
-          />
         </div>
       </div>
       <div

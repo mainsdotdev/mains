@@ -103,12 +103,12 @@ describe("RunSession", () => {
     cleanup = setup.cleanup;
 
     createAccount(db, { id: "default" });
-    createProvider(db, { id: "copilot_cli" });
+    createProvider(db, { id: "claude_code" });
     createWorkspace(db, { id: "w1", rootPath: "/tmp/w1" });
     createRun(db, {
       id: "r1",
       accountId: "default",
-      providerId: "copilot_cli",
+      providerId: "claude_code",
       workspaceId: "w1",
       status: "running",
     });
@@ -144,7 +144,7 @@ describe("RunSession", () => {
     return createRunSession({
       runId: "r1",
       accountId: "default",
-      providerId: "copilot_cli",
+      providerId: "claude_code",
       execution: { workspaceId: "w1", cwd: "/tmp/w1" },
       initialPromptContent: "do the thing",
       ...overrides,
@@ -172,7 +172,7 @@ describe("RunSession", () => {
   });
 
   it("keeps the creating run's original Work ownership without a workspace", async () => {
-    createRun(db, { id: "work-run", workspaceId: null, mode: "work", accountId: "default", providerId: "copilot_cli", status: "running" });
+    createRun(db, { id: "work-run", workspaceId: null, mode: "work", accountId: "default", providerId: "claude_code", status: "running" });
     const created: any[] = [];
     const off = registerEventSink({ kind: "test-pr", send(channel, payload) { if (channel === CHANNELS.runs.pullRequestCreated) created.push(payload); } });
     try {
@@ -245,7 +245,7 @@ describe("RunSession", () => {
       createRun(db, {
         id: "r2",
         accountId: "default",
-        providerId: "copilot_cli",
+        providerId: "claude_code",
         workspaceId: "w1",
       });
       for (const [content, providerMessageId, isFromSubagent] of [
@@ -676,7 +676,7 @@ describe("RunSession", () => {
         createRun(db, {
           id: "r2",
           accountId: "default",
-          providerId: "copilot_cli",
+          providerId: "claude_code",
           workspaceId: "w1",
           status: "running",
         });
@@ -1396,6 +1396,23 @@ describe("RunSession", () => {
       expect(vi.mocked(gitService.captureDiffSnapshot)).toHaveBeenCalled();
     });
 
+    it("keeps a skipped Write canceled in mobile history without scheduling a live diff", async () => {
+      vi.mocked(couldModifyFiles).mockReturnValue(true);
+      vi.mocked(gitService.getHeadSha).mockResolvedValue("sha1");
+      const session = makeSession();
+      await flushBackground();
+      vi.mocked(gitService.captureDiffSnapshot).mockClear();
+      const base = { type: "tool_call" as const, toolName: "Write", input: { file_path: "a.txt", content: "hello" } };
+      await session.project({ ...base, metadata: { phase: "start", toolCallId: "skip" } });
+      await session.project({ ...base, terminalStatus: "canceled", metadata: {
+        phase: "complete", toolCallId: "skip", skippedAfterQuestion: true, detail: "x".repeat(17000),
+      } });
+      const page = runsRepo.findHistoryPage({ runId: "r1", profile: "mobile" });
+      expect(page.toolCalls).toMatchObject([{ status: "canceled", metadata: { skippedAfterQuestion: true } }]);
+      await new Promise((r) => setTimeout(r, 400));
+      expect(vi.mocked(gitService.captureDiffSnapshot)).not.toHaveBeenCalled();
+    });
+
     it("does not schedule a live diff when end has an error", async () => {
       vi.mocked(couldModifyFiles).mockReturnValue(true);
       vi.mocked(gitService.getHeadSha).mockResolvedValue("sha1");
@@ -1653,7 +1670,7 @@ describe("RunSession", () => {
       const id = await runsRepo.insertToolCall({
         accountId: "default",
         runId: "r1",
-        providerId: "copilot_cli",
+        providerId: "claude_code",
         toolId: "spawn",
         toolName: "Agent",
         status: "done",
@@ -2304,7 +2321,6 @@ describe("RunSession", () => {
         };
         const mapper = createCodexEventMapper({
           getRunState: () => state,
-          onReviewCompleted: vi.fn(),
           onParentThreadStarted: vi.fn(),
           getDefaultModel: () => "gpt-fixture",
         });

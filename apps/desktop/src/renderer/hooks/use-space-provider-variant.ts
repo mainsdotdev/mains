@@ -8,8 +8,7 @@ import {
 
 /**
  * Provider-variant descriptor for the active space (`space.providerId`).
- * The space picker is the only way to change providers — the `/code` route is
- * provider-agnostic. Spaces without a (valid) providerId fall back to claude.
+ * The workspace projects the selected conversation or draft Space here.
  */
 export function useSpaceProviderVariant(): ProviderVariantDescriptor {
   const { activeSpace } = useActiveSpace();

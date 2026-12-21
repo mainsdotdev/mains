@@ -3,18 +3,20 @@
 import { configureStore } from "@reduxjs/toolkit";
 import { Provider } from "react-redux";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CHANNELS } from "@mains/contracts/channels";
+import type { BridgeAuthStatus } from "@mains/contracts/bridge-auth";
 import type { ChatSection } from "@mains/contracts/chat-sections";
+import * as platform from "@/lib/platform";
 import { setTransport, resetTransport } from "@/lib/transport";
 import type { Project, RecentRun, Workspace } from "@/lib/redux/api";
 import { baseApi } from "@/lib/redux/api/baseApi";
-import workspaceReducer from "@/lib/redux/slices/workspaceSlice";
-import appSettingsReducer from "@/lib/redux/slices/appSettingsSlice";
+import workspaceReducer, { setActiveTab } from "@/lib/redux/slices/workspaceSlice";
+import appSettingsReducer, { setWorkspaceListSourceVisible } from "@/lib/redux/slices/appSettingsSlice";
 
 const state = vi.hoisted(() => ({
   projects: [] as Project[], chats: [] as RecentRun[], sections: [] as ChatSection[], sectionChats: [] as RecentRun[],
+  bridgeAuth: undefined as Pick<BridgeAuthStatus, "state" | "logoutPending"> | undefined,
   jump: vi.fn(), refetch: vi.fn(), createWorkspace: vi.fn(), toggleChatPin: vi.fn(),
   createSection: vi.fn(), renameSection: vi.fn(), deleteSection: vi.fn(), setChatSection: vi.fn(), fetchNextPage: vi.fn(),
 }));
@@ -32,13 +34,14 @@ vi.mock("@/lib/redux/api", () => ({
   useSetChatSectionMutation: () => [state.setChatSection],
 }));
 vi.mock("./use-recent-chats", () => ({ useRecentChats: () => ({ data: state.chats, isLoading: false, isFetching: false, refetch: state.refetch }) }));
-vi.mock("@/hooks/use-active-space", () => ({ useActiveSpace: () => ({ activeSpaceId: "codex-space", activeSpace: { id: "codex-space", providerId: "codex" } }) }));
+vi.mock("@/hooks/use-active-space", () => ({ useActiveSpace: () => ({ activeSpace: { id: "codex-space", providerId: "codex", mode: "developer" } }) }));
 vi.mock("@/features/workspace/hooks/use-jump-to-run", () => ({ useJumpToRun: () => state.jump }));
 vi.mock("@/features/workspace/hooks/use-chat-actions", () => ({ useChatActions: () => ({
   renameChat: vi.fn(), toggleChatPin: state.toggleChatPin, archiveChat: vi.fn(), deleteChat: vi.fn(),
 }) }));
 vi.mock("@/features/bridge/hooks/use-bridge", () => ({ useBridgeStatus: () => ({}) }));
-import { DeveloperChatList } from "./developer-chat-list";
+vi.mock("@/lib/redux/api/bridgeApi", () => ({ useGetBridgeAuthStatusQuery: () => ({ currentData: state.bridgeAuth }) }));
+import { SidebarContent } from "./sidebar-content";
 
 const local = { id: "local", projectId: "mains", name: "Local", rootPath: "/repo", metadata: null } as Workspace;
 const worktree = { id: "tree", projectId: "mains", name: "Login", rootPath: "/trees/login", metadata: { worktree: { enabled: true } } } as Workspace;
@@ -55,6 +58,7 @@ beforeEach(() => {
   state.chats = [makeChat("review", "Review changes", "local"), makeChat("fix", "Fix login", "tree")];
   state.sections = [];
   state.sectionChats = [];
+  state.bridgeAuth = { state: "signed-out" };
   state.fetchNextPage.mockReset();
   for (const mutation of [state.createSection, state.renameSection, state.deleteSection, state.setChatSection]) {
     mutation.mockReset().mockReturnValue({ unwrap: async () => undefined });
@@ -70,6 +74,7 @@ afterEach(() => {
   cleanup();
   resetTransport();
   Element.prototype.scrollIntoView = scrollIntoView;
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -83,7 +88,8 @@ function setup(searchQuery = "") {
   }
   const onAddProject = vi.fn();
   const view = (workspaces: Workspace[]) => <Provider store={store}><MemoryRouter initialEntries={["/code/local"]}>
-    <DeveloperChatList workspaces={workspaces} gitStateByWorkspaceId={gitStates} searchQuery={searchQuery}
+    <SidebarContent isLoadingWorkspaces={false} onNewChatInCollection={vi.fn()} onCreateCollection={vi.fn()}
+      workspaces={workspaces} gitStateByWorkspaceId={gitStates} searchQuery={searchQuery}
       onAddProject={onAddProject} pendingClones={[]} onCancelClone={vi.fn()} onRetryClone={vi.fn()} onDismissClone={vi.fn()} />
     <Location />
   </MemoryRouter></Provider>;
@@ -92,11 +98,41 @@ function setup(searchQuery = "") {
 }
 
 describe("developer project chat sidebar", () => {
-  it("offers Add project before the sidebar view control", () => {
+  it("uses macOS menus for project actions, sections and checked sources", async () => {
+    vi.spyOn(platform, "useCapabilities").mockReturnValue({ ...platform.capabilities, macWindowChrome: true });
+    const showDropdown = vi.fn()
+      .mockResolvedValueOnce({ success: true, data: null })
+      .mockResolvedValueOnce({ success: true, data: 1 })
+      .mockResolvedValueOnce({ success: true, data: 0 });
+    vi.stubGlobal("api", { app: { showDropdown } });
+    state.sections = [{ id: "features", name: "Features" }];
+    state.bridgeAuth = { state: "ready" };
+    const { store } = setup();
+
+    const click = async (name: string) => {
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name })); });
+      expect(screen.queryByRole("menu")).toBeNull();
+      return showDropdown.mock.calls.at(-1)![0].items;
+    };
+    expect(await click("Options for Features")).toMatchObject([
+      { label: "Rename section", symbol: "pencil" }, { label: "Delete section", symbol: "trash" },
+    ]);
+    expect(await click("Filter chats")).toMatchObject([{ label: "Sources", submenu: [
+      { label: "Local", selected: true }, { label: "Bridge", selected: true },
+    ] }]);
+    expect(store.getState().appSettings.workspaceListSources).toEqual({ local: true, bridge: false });
+    expect(await click("Project options")).toMatchObject([
+      { label: "Project settings", symbol: "gearshape" }, { label: "New worktree", symbol: "plus" },
+    ]);
+    expect(screen.getByRole("status", { name: "Location" }).textContent).toBe("/settings?section=projects&kind=code&id=mains");
+  });
+
+  it("offers Add project before the chat filter", () => {
+    state.bridgeAuth = { state: "ready" };
     const { onAddProject } = setup();
     const addProject = screen.getByRole("button", { name: "Add project" });
-    const sidebarView = screen.getByRole("button", { name: "Sidebar view" });
-    expect(addProject.compareDocumentPosition(sidebarView) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const filterButton = screen.getByRole("button", { name: "Filter chats" });
+    expect(addProject.compareDocumentPosition(filterButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     fireEvent.click(addProject);
     expect(onAddProject).toHaveBeenCalledOnce();
@@ -215,63 +251,36 @@ describe("developer project chat sidebar", () => {
     expect(screen.getByRole("button", { name: /^Fix login/ })).toBeTruthy();
   });
 
-  it("starts a new conversation in the project's existing checkout", () => {
-    const { store } = setup();
+  it("shows the draft first in its checkout's project and removes it when the chat starts", () => {
+    const { store, updateWorkspaces } = setup();
+    const project = screen.getByRole("button", { name: "mains" });
+    const contents = within(document.getElementById(project.getAttribute("aria-controls")!)!);
+    expect(contents.queryByRole("button", { name: "New chat draft" })).toBeNull();
+    fireEvent.click(project);
+    expect(project.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(screen.getByRole("button", { name: "New chat in mains" }));
     expect(store.getState().workspace.activeWorkspaceId).toBe("local");
     expect(store.getState().workspace.activeTab).toBe("new-run");
     expect(screen.getByRole("status", { name: "Location" }).textContent).toBe("/code/local");
+    expect(project.getAttribute("aria-expanded")).toBe("true");
+    const draft = contents.getByRole("button", { name: "New chat draft" });
+    expect(draft.getAttribute("aria-current")).toBe("page");
+    expect(contents.getAllByRole("button")[0]).toBe(draft);
+
+    state.chats = [makeChat("submitted", "First message", "local"), ...state.chats];
+    act(() => store.dispatch(setActiveTab("submitted")));
+    updateWorkspaces([local, worktree]);
+    expect(contents.queryByRole("button", { name: "New chat draft" })).toBeNull();
+    expect(contents.getByRole("button", { name: /^First message/ })).toBeTruthy();
   });
 
-  it("selects the target model and effort and recovers the new chat in the same worktree", async () => {
-    let starts = 0;
-    const invoke = vi.fn().mockImplementation(async (channel: string) => {
-      if (channel === CHANNELS.runs.previewHandoff) return { success: true, data: {
-        sourceTitle: "Fix login", workspaceName: "Login", branch: "codex/login",
-        revision: "revision",
-        targets: [{ providerId: "opencode", spaceId: "opencode-space", model: null }],
-      } };
-      if (channel === CHANNELS.providers.getModels) return { success: true, data: [
-        { id: "opencode/first", displayName: "First" },
-        { id: "opencode/second", displayName: "Second", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
-      ] };
-      if (++starts === 1) throw new Error("The socket closed before replying");
-      return { success: true, data: { runId: "new-chat", workspaceId: "tree", providerId: "opencode", spaceId: "opencode-space" } };
-    });
-    setTransport({ kind: "test", invoke, status: () => "connected", onStatusChange: () => () => {}, subscribe: () => () => {} });
+  it("leaves provider handoff to the composer when opening chat options", () => {
     setup();
     const row = screen.getByRole("button", { name: /^Fix login/ });
     fireEvent.click(within(row).getByRole("button", { name: "Chat options" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Handoff" }));
-    const target = await screen.findByRole("button", { name: "Target agent" });
-    expect(screen.queryByRole("textbox", { name: "Context to send" })).toBeNull();
-    expect(invoke).toHaveBeenCalledExactlyOnceWith(CHANNELS.runs.previewHandoff, ["fix"]);
-    expect(target.textContent).toContain("Choose an agent");
-    fireEvent.click(target);
-    fireEvent.click(screen.getByRole("option", { name: "OpenCode" }));
-    const model = screen.getByRole("button", { name: "Model" });
-    await waitFor(() => expect((model as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(model);
-    fireEvent.click(screen.getByRole("option", { name: /Second/i }));
-    fireEvent.click(screen.getByRole("button", { name: "Effort" }));
-    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["Low", "Medium", "High", "Extra High", "Max"]);
-    fireEvent.click(screen.getByRole("option", { name: "High" }));
-    expect(screen.getByRole("textbox", { name: "Next instruction (optional)" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Continue in new chat" }));
-    const check = await screen.findByRole("button", { name: "Check handoff" });
-    expect(state.jump).not.toHaveBeenCalled();
-    const firstStart = invoke.mock.calls.at(-1);
-    fireEvent.click(check);
-    await waitFor(() => expect(state.jump).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      id: "new-chat", workspaceId: "tree", providerId: "opencode", mode: "developer",
-    })));
-    expect(invoke).toHaveBeenLastCalledWith(CHANNELS.runs.startHandoff, [expect.objectContaining({
-      sourceRunId: "fix", targetSpaceId: "opencode-space", revision: "revision",
-      model: "opencode/second", effort: "high",
-    })]);
-    expect(invoke.mock.calls.at(-1)?.[1][0]).not.toHaveProperty("context");
-    expect(invoke.mock.calls.at(-1)?.[1][0]).not.toHaveProperty("message");
-    expect(invoke.mock.calls.at(-1)).toEqual(firstStart);
+    const menu = within(screen.getByRole("menu", { name: "Chat actions" }));
+    expect(menu.queryByRole("menuitem", { name: "Handoff" })).toBeNull();
+    expect(menu.getByRole("menuitem", { name: "Section" })).toBeTruthy();
   });
 
   it("places project options before New chat and opens the project's settings without collapsing it", () => {
@@ -301,6 +310,7 @@ describe("developer project chat sidebar", () => {
   });
 
   it("keeps local project options available when there is no local checkout for a new chat", () => {
+    state.bridgeAuth = { state: "ready" };
     const { updateWorkspaces } = setup();
     updateWorkspaces([{ ...local, isReplica: true }]);
     expect(screen.queryByRole("button", { name: "New chat in mains" })).toBeNull();
@@ -308,14 +318,37 @@ describe("developer project chat sidebar", () => {
     expect(screen.getByRole("menuitem", { name: "Project settings" })).toBeTruthy();
   });
 
-  it("keeps the original workspace view accessible from the sidebar menu", () => {
+  it("always groups Code chats by project and offers only source filtering", () => {
+    state.bridgeAuth = { state: "ready" };
     const { store } = setup();
-    fireEvent.click(screen.getByRole("button", { name: "Sidebar view" }));
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Chats by project" }));
-    expect(store.getState().appSettings.developerSidebarView).toBe("chats");
-    fireEvent.click(screen.getByRole("button", { name: "Sidebar view" }));
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Workspaces" }));
-    expect(store.getState().appSettings.developerSidebarView).toBe("workspaces");
+    expect(screen.getByText("Projects")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Fix login/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Filter chats" }));
+    const menu = screen.getByRole("menu", { name: "Chat filters" });
+    expect(menu.textContent).toBe("Sources");
+    expect(within(menu).queryByRole("separator")).toBeNull();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Sources" }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Bridge" }));
+    expect(store.getState().appSettings.workspaceListSources).toEqual({ local: true, bridge: false });
+    expect(screen.getByRole("menuitemcheckbox", { name: "Local" }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("shows local Code chats when Bridge is unavailable and restores the saved filters when ready", () => {
+    const { store, updateWorkspaces } = setup();
+    const workspaces = [local, worktree];
+    act(() => store.dispatch(setWorkspaceListSourceVisible({ source: "local", visible: false })));
+    for (const auth of [undefined, { state: "signed-out" }, { state: "needs-approval" }, { state: "ready", logoutPending: true }] as const) {
+      state.bridgeAuth = auth;
+      updateWorkspaces(workspaces);
+      expect(screen.queryByRole("button", { name: "Filter chats" })).toBeNull();
+      expect(screen.getByRole("button", { name: /^Review changes/ })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Add project" })).toBeTruthy();
+    }
+    state.bridgeAuth = { state: "ready" };
+    updateWorkspaces(workspaces);
+    expect(screen.getByRole("button", { name: "Filter chats" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Review changes/ })).toBeNull();
+    expect(store.getState().appSettings.workspaceListSources).toEqual({ local: false, bridge: true });
   });
 
   it("filters by chat title while preserving the correct project heading", () => {

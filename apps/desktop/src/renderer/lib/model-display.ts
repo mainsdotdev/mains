@@ -100,8 +100,8 @@ export function groupModelsByOpenCodeProvider(
   return order.map((provider) => ({ provider, models: groups.get(provider) ?? [] }));
 }
 
-function removeGptNameSeparators(model: string): string {
-  if (!/^gpt-/i.test(model)) return model;
+function formatKnownModelId(model: string): string {
+  if (!/^(?:gpt-|gemini-\d)/i.test(model)) return model;
   return model.replace(/^gpt-/i, "GPT ").replace(/-/g, " ")
     .replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
 }
@@ -124,7 +124,7 @@ export function formatModelDisplayName(model: string, variant?: ProviderVariant)
   }
   const formatted =
     variant === "cursor" ? formatCursorModelName(model) : model;
-  return removeGptNameSeparators(formatted);
+  return formatKnownModelId(formatted);
 }
 
 /** Compact composer text only; picker keys and full labels retain the provider. */
@@ -233,11 +233,7 @@ export function resolveModelDisplayName(
  * Only Cursor's `default` placeholder is hidden — it names no actual model, it
  * just means "whatever Cursor picks", which the real entries already cover.
  *
- * `auto` deliberately stays: on Copilot and Cursor it is a genuine choice (the
- * provider routes each turn to a model for you). It used to be filtered out
- * alongside `default`, which hid it on Cursor and — on Copilot plans where the
- * CLI offers nothing else — emptied the list entirely, so the picker read
- * "No models found" when a perfectly usable model was available.
+ * Cursor also offers `auto`, which selects a model for each turn.
  */
 export function selectableModelNames(
   models: string[],

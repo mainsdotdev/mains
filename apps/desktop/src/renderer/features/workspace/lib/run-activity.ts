@@ -1,7 +1,7 @@
 import { isTerminalRunStatus } from "@mains/contracts/runs";
 import type { TranscriptStream } from "@mains/contracts/transcript-stream";
 
-type ActivityKind = "thinking" | "tool_progress";
+type ActivityKind = "thinking" | "tool_progress" | "sleep";
 export interface RunActivityStream extends TranscriptStream {
   id: string;
   type: "artifact";
@@ -13,7 +13,7 @@ const EMPTY: readonly RunActivityStream[] = [];
 /** Provider aliases are normalized before either surface reads live activity. */
 export function runActivityKind(event: { kind: string; streamId?: string; metadata?: Record<string, unknown> }): ActivityKind | undefined {
   if (event.metadata?.voice || event.metadata?.isFromSubagent || event.metadata?.parentToolCallId) return undefined;
-  if (event.kind === "thinking" || event.kind === "tool_progress") return event.kind;
+  if (event.kind === "thinking" || event.kind === "tool_progress" || event.kind === "sleep") return event.kind;
   if (event.metadata?.source === "agent_thinking_streaming" || /^(codex|claude|cursor)-think-/.test(event.streamId ?? "")) return "thinking";
   if (event.streamId?.startsWith("codex-cmd-")) return "tool_progress";
   return undefined;
@@ -31,7 +31,7 @@ export function plainActivityText(text: string): string {
     .trim();
 }
 
-/** Only the current thought/progress per live run, never message bodies or history. */
+/** Holds the current activity of each live run. */
 export function createRunActivityStore() {
   let snapshot: ReadonlyMap<string, readonly RunActivityStream[]> = new Map();
   const listeners = new Set<() => void>();

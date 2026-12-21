@@ -123,12 +123,12 @@ final class DemoBackend {
 #endif
 
     private let mutationChannels: Set<String> = ["assistants:create", "assistants:setupProfile", "assistants:send", "assistants:mobileManage",
-        "runs:execute", "runs:continue", "runs:fork", "runs:archive", "runs:delete", "runs:moveToCollection", "runs:rename", "runs:setPinned", "workspace:mobileManage", "runs:steer", "runs:inputStatus", "runs:abort", "runs:updateConversationSettings", "providers:changeMobileGoal",
+        "runs:execute", "runs:continue", "runs:fork", "runs:handoffInPlace", "runs:archive", "runs:delete", "runs:moveToCollection", "runs:rename", "runs:setPinned", "workspace:mobileManage", "runs:steer", "runs:inputStatus", "runs:abort", "runs:updateConversationSettings", "providers:changeMobileGoal",
         "runs:toolApprovalResponse", "runs:decidePlan", "runs:answerAsyncQuestions", "runs:dismissAsyncQuestions", "providers:updateRunSettings", "atlas:saveMobileFile", "atlas:saveMobileBookmark", "atlas:updateMobileItem", "atlas:editMobileBookmark", "atlas:setMobileTrash", "atlas:deleteMobileTrash", "atlas:setMobileTags"]
 
     var pairing: PairedBackend {
         PairedBackend(descriptor: BackendDescriptor(backendId: Self.backendID, name: "Demo Mac",
-                      appVersion: "Demo", protocolVersion: Wire.protocolVersion, capabilities: ["runs","workspace","providers","space","projects","collections","mobileGoalSummary","mobileGoalControls","workspaceFileSearch","mobilePlanDecision","assistants","mobileChatOrganization","mobileWorkspaceManagement"],
+                      appVersion: "Demo", protocolVersion: Wire.protocolVersion, capabilities: ["runs","workspace","providers","space","projects","collections","mobileGoalSummary","mobileGoalControls","workspaceFileSearch","mobilePlanDecision","assistants","mobileChatOrganization","mobileCodePins","mobileCodeSidebar","mobileRunTargets","mobileHandoffInPlace","mobileWorkspaceManagement","idleConversationFork","claudeMessageFork"],
                       serverTime: Date().ISO8601Format()),
                       endpoints: [Self.endpoint], deviceId: "native-demo-device", deviceToken: "on-device-demo", pairedAt: Date())
     }
@@ -178,6 +178,11 @@ final class DemoBackend {
         turns = data["turns"].objectValue.mapValues { $0.array.map(\.objectValue) }
         self.stepDelay = stepDelay; self.streamDelay = streamDelay; self.decisionLifetime = decisionLifetime
         for (id, image) in data["images"].objectValue { if let id = Int(id) { images[id] = image } }
+        for index in runs.indices where runs[index]["mode"]?.string == "developer" {
+            let title = runs[index]["title"]?.string ?? ""
+            if title.localizedCaseInsensitiveContains("release") { runs[index]["chatSectionId"] = .string("demo-release") }
+            if title.localizedCaseInsensitiveContains("documentation") { runs[index]["chatSectionId"] = .string("demo-docs") }
+        }
         addTour()
         try addLaunchBrief()
         addSampleMate()
@@ -245,6 +250,11 @@ final class DemoBackend {
     private func answer(_ channel: String, args: [JSONValue]) throws -> JSONValue {
         let first = args.first ?? .null
         let runID = first["runId"].string ?? first.string ?? ""
+        if channel.hasPrefix("runs:"), mutationChannels.contains(channel), channel != "runs:inputStatus",
+           let provider = runs.first(where: { $0["id"]?.string == (first["sourceRunId"].string ?? runID) })?["providerId"]?.string,
+           Provider.isRetired(provider) {
+            throw MainsError.server("This conversation is read-only.")
+        }
         switch channel {
         case "runs:rename", "runs:setPinned":
             guard let index = runs.firstIndex(where: { $0["id"]?.string == runID }),
@@ -255,7 +265,8 @@ final class DemoBackend {
                 guard let title = first["title"].string, !title.isEmpty, title.utf16.count <= 240 else { throw MainsError.invalidReply }
                 runs[index]["title"] = .string(title)
             } else {
-                guard ["work", "chat"].contains(runs[index]["mode"]?.string ?? ""),
+                let mode = runs[index]["mode"]?.string
+                guard mode == "work" || mode == "chat" || (mode == "developer" && runs[index]["workspaceId"]?.string != nil),
                       runs[index]["assistantId"]?.string == nil, first["accountId"] == seed["account"]["id"],
                       case .bool(let pinned) = first["pinned"] else { throw MainsError.invalidReply }
                 runs[index]["pinnedAt"] = pinned ? .number(Date().timeIntervalSince1970 * 1000) : .null
@@ -399,6 +410,10 @@ final class DemoBackend {
         case "runs:getAll":
             return .array(runs.filter { $0["isArchived"] != .bool(true) }
                 .sorted { time($0, "updatedAt") > time($1, "updatedAt") }.prefix(100).map(JSONValue.object))
+        case "runs:listChatSections":
+            return .array([.object(["id": .string("demo-release"), "name": .string("Release")]),
+                           .object(["id": .string("demo-docs"), "name": .string("Documentation")])])
+        case "runs:listMobileCodeChats": return demoCodeChats(first)
         case "runs:listPinned":
             return .array(runs.filter { $0["pinnedAt"]?.number != nil && $0["isArchived"] != .bool(true) }
                 .sorted { time($0, "pinnedAt") > time($1, "pinnedAt") }.prefix(100).map(JSONValue.object))
@@ -441,12 +456,57 @@ final class DemoBackend {
             push("runs:updated", ["runId": .string(runID)])
             return try .encode(settings)
         case "runs:execute": return try execute(first)
+        case "runs:mobileHandoffTargets", "runs:handoffInPlace":
+            guard let index = runs.firstIndex(where: { $0["id"]?.string == runID }),
+                  let source = try? JSONValue.object(runs[index]).decode(Conversation.self),
+                  !source.isActive, !source.isReadOnly, !source.isArchived, source.assistantId == nil else {
+                throw MainsError.server("This demo chat cannot change providers.")
+            }
+            let candidates = spaces.compactMap { space -> JSONValue? in
+                guard let provider = space["providerId"]?.string, provider != source.providerId,
+                      Experience.modes(for: provider).contains(source.mode), let id = space["id"]?.string,
+                      !seed["models"][provider].array.isEmpty else { return nil }
+                return .object(["providerId": .string(provider), "spaceId": .string(id)])
+            }
+            if channel == "runs:mobileHandoffTargets" {
+                return .object(["runId": .string(runID), "sourceProviderId": .string(source.providerId),
+                                "sourceSpaceId": source.spaceId.map(JSONValue.string) ?? .null, "targets": .array(candidates)])
+            }
+            guard first["sourceProviderId"].string == source.providerId, first["sourceSpaceId"].string == source.spaceId,
+                  let provider = first["targetProviderId"].string,
+                  candidates.contains(where: { $0["providerId"].string == provider && $0["spaceId"] == first["targetSpaceId"] }) else {
+                throw MainsError.server("The demo conversation changed.")
+            }
+            let models = seed["models"][provider].array
+            guard let model = (models.first { $0["isDefault"].bool } ?? models.first)?["id"].string else { throw MainsError.invalidReply }
+            let settings = ComposerSettings.defaults(provider: provider, model: model, config: [:])
+            var previous = (source.previousProviderIds ?? []).filter { $0 != provider && $0 != source.providerId }
+            if turns[runID]?.contains(where: { $0["metadata"]?["handoffProviderId"].string == nil }) == true {
+                previous.append(source.providerId)
+            }
+            runs[index]["previousProviderIds"] = .array(previous.map(JSONValue.string))
+            runs[index]["providerId"] = .string(provider)
+            runs[index]["spaceId"] = first["targetSpaceId"]
+            runs[index]["model"] = .string(model)
+            runs[index]["forkUnavailable"] = .bool(true)
+            runs[index]["configSnapshot"] = .object(["conversationSettings": try .encode(settings)])
+            turns[runID] = turns[runID]?.map { turn in
+                var row = turn, metadata = turn["metadata"]?.objectValue ?? [:]
+                metadata["priorSession"] = .bool(true)
+                if metadata["handoffProviderId"] == nil { metadata["handoffProviderId"] = .string(source.providerId) }
+                row["metadata"] = .object(metadata)
+                return row
+            }
+            push("runs:updated", ["runId": .string(runID)])
+            push("runs:eventPersisted", ["runId": .string(runID)])
+            return .object(runs[index])
         case "runs:fork": return try fork(first)
         case "runs:continue":
             try requireRun(runID)
             guard !isRunning(runID) else { throw MainsError.server("Wait for the demo reply, or stop it first.") }
             try start(runID, prompt: first["message"].string ?? "", files: first["attachments"].array,
                       promptMetadata: ["skills": first["contextSkills"], "files": first["contextFiles"], "clientUserMessageId": first["clientUserMessageId"], "delivery": .string("queue")])
+            if let index = runs.firstIndex(where: { $0["id"]?.string == runID }) { runs[index]["forkUnavailable"] = nil }
             return .object(["runId": .string(runID), "resumed": .bool(true)])
         case "runs:inputStatus":
             try requireRun(runID)
@@ -495,6 +555,28 @@ final class DemoBackend {
             return image
         default: throw MainsError.server("This action is not available in Demo Mode.")
         }
+    }
+
+    private func demoCodeChats(_ payload: JSONValue) -> JSONValue {
+        let active = Set(seed["workspaces"].array.filter { !$0["isArchived"].bool }.compactMap { $0["id"].string })
+        let ids = Set(payload["workspaceIds"].array.compactMap(\.string))
+        let section = payload["sectionId"].string
+        let rows = runs.filter { run in
+            guard run["accountId"] == payload["accountId"], run["mode"]?.string == "developer",
+                  let id = run["workspaceId"]?.string, active.contains(id),
+                  run["assistantId"]?.string == nil, run["isArchived"] != .bool(true), run["pinnedAt"]?.number == nil,
+                  run["chatSectionId"]?.string == section, section != nil || ids.contains(id) else { return false }
+            if let at = payload["cursor"]["updatedAt"].number, let key = payload["cursor"]["id"].string {
+                return (time(run, "updatedAt"), run["id"]?.string ?? "") < (at, key)
+            }
+            return true
+        }.sorted { (time($0, "updatedAt"), $0["id"]?.string ?? "") > (time($1, "updatedAt"), $1["id"]?.string ?? "") }
+        let page = rows.prefix(10)
+        var cursor: JSONValue = .null
+        if rows.count > page.count, let last = page.last {
+            cursor = .object(["updatedAt": .number(time(last, "updatedAt")), "id": last["id"] ?? .null])
+        }
+        return .object(["chats": .array(page.map(JSONValue.object)), "nextCursor": cursor])
     }
 
     private func searchConversations(_ payload: JSONValue) -> JSONValue {
@@ -699,14 +781,42 @@ final class DemoBackend {
               source["isReplica"] != .bool(true), source["isArchived"] != .bool(true), !isRunning(sourceID) else {
             throw MainsError.server("Fork a finished, local demo conversation.")
         }
-        guard runs.filter({ $0["status"]?.string == "running" }).count < 8 else { throw MainsError.server("Finish a demo reply before starting another.") }
         let id = "demo-run-" + UUID().uuidString.lowercased()
+        let boundary = payload["lastTurnId"].string
+        let message = payload["lastMessageArtifactId"].number
+        if message != nil && (boundary != nil || source["providerId"]?.string != "claude_code") {
+            throw MainsError.server("Select a Claude reply.")
+        }
+        var history: [[String: JSONValue]] = []
+        var found = false
+        for item in artifacts[sourceID] ?? [] {
+            let meta = item["metadata"] ?? .null
+            guard item["kind"] == .string("user-prompt") || (item["kind"] == .string("report") &&
+                  ["assistant.message", "agent_message"].contains(meta["source"].string ?? "")) else { continue }
+            let turn = turns[sourceID]?.first { $0["id"] == meta["turnId"] }
+            let native = meta["forkTurnId"].string ?? turn?["metadata"]?["providerTurnId"].string
+            if found && native != boundary { break }
+            if boundary != nil && native == boundary && item["kind"] == .string("report") { found = true }
+            var snapshot = item
+            snapshot["id"] = .number(Double(takeID())); snapshot["runId"] = .string(id)
+            snapshot["metadata"] = .object(["source": meta["source"], "forkHistory": .bool(true),
+                "forkTurnId": native.map(JSONValue.string) ?? .null, "attachments": meta["attachments"],
+                "providerMessageId": meta["providerMessageId"], "messagePhase": meta["messagePhase"]])
+            history.append(snapshot)
+            if let message, item["id"]?.number == message, item["kind"] == .string("report"),
+               meta["providerMessageId"].string != nil { found = true; break }
+        }
+        guard (boundary == nil && message == nil) || found else { throw MainsError.server("This reply is unavailable.") }
+        for item in history {
+            for attachment in item["metadata"]?["attachments"].array ?? [] {
+                if let key = attachment["attachmentId"].string { attachments[id + ":" + key] = attachments[sourceID + ":" + key] }
+            }
+        }
         source["id"] = .string(id); source["status"] = .string("succeeded")
         source["title"] = .string("Fork of " + (source["title"]?.string ?? "conversation"))
         source["createdAt"] = Self.now; source["updatedAt"] = Self.now; source["endedAt"] = .null; source["lastError"] = .null
-        runs.append(source); artifacts[id] = []; tools[id] = []; turns[id] = []
-        do { try start(id, prompt: payload["message"].string ?? "", files: []) }
-        catch { runs.removeAll { $0["id"]?.string == id }; artifacts[id] = nil; tools[id] = nil; turns[id] = nil; throw error }
+        source["startedAt"] = .null; source["goal"] = .null; source["pinnedAt"] = .null; source["chatSectionId"] = nil
+        runs.append(source); artifacts[id] = history; tools[id] = []; turns[id] = []
         trimRuns()
         return .object(["runId": .string(id), "sourceRunId": .string(sourceID)])
     }
@@ -738,7 +848,8 @@ final class DemoBackend {
     }
 
     private func start(_ runID: String, prompt: String, files: [JSONValue], promptMetadata: [String: JSONValue] = [:]) throws {
-        try recordPrompt(runID, prompt: prompt, files: files, promptMetadata: promptMetadata)
+        let turnID = takeID()
+        try recordPrompt(runID, prompt: prompt, files: files, promptMetadata: promptMetadata.merging(["turnId": .number(Double(turnID))]) { _, new in new })
         if let index = runs.firstIndex(where: { $0["id"]?.string == runID }) {
             runs[index]["status"] = .string("running"); runs[index]["updatedAt"] = Self.now; runs[index]["endedAt"] = .null
             let run = JSONValue.object(runs[index])
@@ -749,7 +860,7 @@ final class DemoBackend {
                 setGoal(runID, objective: objective, status: "active")
             }
             let count = turns[runID]?.count ?? 0
-            turns[runID, default: []].append(["id": .number(Double(takeID())), "turnIndex": .number(Double(count)),
+            turns[runID, default: []].append(["id": .number(Double(turnID)), "turnIndex": .number(Double(count)),
                 "status": .string("active"), "model": runs[index]["model"] ?? .null, "startedAt": Self.now, "createdAt": Self.now])
         }
         let contextNames = promptMetadata["skills"]?.array.compactMap { $0["displayName"].string ?? $0["name"].string } ?? []
@@ -889,7 +1000,7 @@ final class DemoBackend {
             push("runs:ephemeralEvent", ["runId": .string(runID), "event": .object([
                 "type": .string("artifact"), "kind": .string(provider == "claude_code" ? "report" : "thinking"),
                 "streamId": .string("demo-thinking-" + replay.streamID), "content": .string(replay.count == 0 ? text : ""),
-                "metadata": .object(["source": .string(provider == "copilot_cli" ? "assistant.reasoning_delta" : "agent_thinking_streaming")]),
+                "metadata": .object(["source": .string("agent_thinking_streaming")]),
             ])])
             if replay.count == 0 { replay.count = 1 }
             else { replay.count = 0; replay.index += 1; replay.streamID = UUID().uuidString }
@@ -966,6 +1077,11 @@ final class DemoBackend {
         if let last = turns[runID]?.indices.last {
             turns[runID]![last]["status"] = .string(status == "succeeded" ? "completed" : "canceled")
             turns[runID]![last]["endedAt"] = Self.now
+            if status == "succeeded", let number = turns[runID]?[last]["id"]?.number {
+                var metadata = turns[runID]?[last]["metadata"]?.objectValue ?? [:]
+                metadata["providerTurnId"] = .string("demo-turn-\(Int(number))")
+                turns[runID]![last]["metadata"] = .object(metadata)
+            }
         }
         if status == "succeeded", let goal = goals[runID], goal.status == "active" {
             setGoal(runID, objective: goal.objective, status: "complete", truncated: goal.objectiveTruncated == true)
@@ -1107,6 +1223,12 @@ final class DemoBackend {
     }
 
     private func append(_ runID: String, kind: String, text: String, metadata: [String: JSONValue]) {
+        var metadata = metadata
+        if kind == "report", metadata["turnId"] == nil { metadata["turnId"] = turns[runID]?.last?["id"] }
+        if kind == "report", metadata["source"] == .string("assistant.message"),
+           runs.first(where: { $0["id"] == .string(runID) })?["providerId"] == .string("claude_code") {
+            metadata["providerMessageId"] = .string(UUID().uuidString)
+        }
         artifacts[runID, default: []].append(["id": .number(Double(takeID())), "runId": .string(runID), "kind": .string(kind),
                                             "content": .string(text), "metadata": .object(metadata), "createdAt": Self.now, "path": .null])
         if let index = runs.firstIndex(where: { $0["id"]?.string == runID }) { runs[index]["updatedAt"] = Self.now }

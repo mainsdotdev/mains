@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { ComposerOwnerContext } from "@/hooks/pane-context";
+import { useContext, useCallback, useEffect, useMemo, useRef } from "react";
 import { createSelector } from "@reduxjs/toolkit";
 import { shallowEqual } from "react-redux";
 import type { ReviewComment } from "@mains/contracts/review-comments";
@@ -6,6 +7,7 @@ import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { store, type RootState } from "@/lib/redux";
 import {
   addContextItem,
+  addContextItemForKey,
   clearContextItems,
   removeContextItem,
   setContextItemsForKey,
@@ -60,42 +62,48 @@ function syncBrowserChatContext() {
   });
 }
 
+const emptyItems: ContextItem[] = [];
+
 /** The normal composer mutations, without subscribing to attached context. */
-export function useComposerContextActions() {
+export function useComposerContextActions(ownerKey?: string) {
+  const inheritedOwner = useContext(ComposerOwnerContext);
+  const owner = ownerKey ?? inheritedOwner;
   const dispatch = useAppDispatch();
 
   const add = useCallback(
     (item: ContextItem) => {
+      if (owner) { dispatch(addContextItemForKey({ key: owner, item })); return; }
       dispatch(addContextItem(item));
       syncBrowserChatContext();
     },
-    [dispatch],
+    [dispatch, owner],
   );
 
   const remove = useCallback(
     (item: ContextItem) => {
-      dispatch(removeContextItem({ kind: item.kind, key: contextItemKey(item) }));
+      dispatch(removeContextItem({ kind: item.kind, key: contextItemKey(item), owner }));
       syncBrowserChatContext();
       releaseOwnedCapture(item);
     },
-    [dispatch],
+    [dispatch, owner],
   );
 
   const update = useCallback((item: ContextItem) => {
     const state = store.getState().workspace;
     const key = contextItemKey(item);
     dispatch(setContextItemsForKey({
-      key: state.composerContextKey,
-      items: state.contextItems.map((current) =>
+      key: owner ?? state.composerContextKey,
+      items: (owner ? state.contextItemsByKey[owner] ?? emptyItems : state.contextItems).map((current) =>
         current.kind === item.kind && contextItemKey(current) === key ? item : current),
     }));
     syncBrowserChatContext();
-  }, [dispatch]);
+  }, [dispatch, owner]);
 
   const clear = useCallback(() => {
+    if (owner) { dispatch(setContextItemsForKey({ key: owner, items: [] })); return; }
     dispatch(clearContextItems());
     syncBrowserChatContext();
-  }, [dispatch]);
+  }, [dispatch, owner]);
 
   return useMemo(() => ({ add, remove, update, clear }), [add, remove, update, clear]);
 }
@@ -132,11 +140,13 @@ export function useComposerReviewComments(workspaceId: string, filePath?: string
 }
 
 /** The full context read path, grouped views, mutations and route-scoped reset. */
-export function useComposerContext() {
+export function useComposerContext(ownerKey?: string) {
   const dispatch = useAppDispatch();
-  const items = useAppSelector((state) => state.workspace.contextItems);
+  const inheritedOwner = useContext(ComposerOwnerContext);
+  const owner = ownerKey ?? inheritedOwner;
+  const items = useAppSelector(({ workspace }) => owner ? workspace.contextItemsByKey[owner] ?? emptyItems : workspace.contextItems);
   const grouped = useMemo(() => groupContextItems(items), [items]);
-  const actions = useComposerContextActions();
+  const actions = useComposerContextActions(owner);
   const itemsRef = useRef(items);
 
   useEffect(() => {
@@ -151,10 +161,11 @@ export function useComposerContext() {
     itemsRef.current
       .filter((item) => item.kind !== "appshot")
       .forEach(releaseOwnedCapture);
+    if (owner) { dispatch(setContextItemsForKey({ key: owner, items: retained })); return; }
     dispatch(clearContextItems());
     retained.forEach((item) => dispatch(addContextItem(item)));
     syncBrowserChatContext();
-  }, [dispatch]);
+  }, [dispatch, owner]);
 
   return { items, ...grouped, ...actions, resetForRoute };
 }
