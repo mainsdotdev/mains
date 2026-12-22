@@ -28,6 +28,7 @@ export default defineConfig(({ mode }) => ({
     outDir: path.resolve(import.meta.dirname, '.vite/renderer'),
     emptyOutDir: true,
     rollupOptions: {
+      output: { minify: { codegen: { asciiOnly: true } } },
       input: {
         index: path.resolve(import.meta.dirname, 'src/renderer/index.html'),
         intro: path.resolve(import.meta.dirname, 'src/renderer/onboarding-intro.html'),
