@@ -130,7 +130,7 @@ function ProfileForm({ initialValues, onSave }: {
           <div className="flex min-w-0 items-center gap-1">
             <AvatarUploadButton variant="bare" disabled={busy} onReadingChange={setReadingFile} onSelect={setUpload} />
             <span className="relative shrink-0">
-              <AccountAvatar avatarUrl={picture} displayName={displayName} className="size-9" />
+              <AccountAvatar avatarUrl={picture} displayName={displayName} className="size-8" />
               {picture && (
                 <Button
                   variant="bare"
@@ -138,9 +138,9 @@ function ProfileForm({ initialValues, onSave }: {
                   aria-haspopup="dialog"
                   disabled={busy}
                   onClick={() => setRemoval("picture")}
-                  className="absolute right-0 top-0 grid size-9 place-items-center rounded-full bg-primary-950/70 text-primary opacity-0 enabled:hover:opacity-100 focus-visible:opacity-100 disabled:opacity-0 pointer-coarse:-right-1 pointer-coarse:-top-1 pointer-coarse:size-5 pointer-coarse:opacity-100"
+                  className="absolute right-0 top-0 grid size-8 place-items-center rounded-full bg-primary-950/70 text-primary opacity-0 enabled:hover:opacity-100 focus-visible:opacity-100 disabled:opacity-0 pointer-coarse:-right-1 pointer-coarse:-top-1 pointer-coarse:size-5 pointer-coarse:opacity-100"
                 >
-                  <Close className="size-5 pointer-coarse:size-4" aria-hidden />
+                  <Close className="size-4" aria-hidden />
                 </Button>
               )}
             </span>

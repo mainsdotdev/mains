@@ -96,6 +96,8 @@ export interface AppSettingsState {
    * list open on someone who parked it as a pill.
    */
   subagentPanelCollapsed: boolean;
+  /** Session panel Sources section. Persisted, and shared by every workspace and run. */
+  sessionSourcesCollapsed: boolean;
   onboardingCompleted: boolean;
   githubProfilePromptCompleted: boolean;
   sidebarWidth: number;
@@ -153,6 +155,7 @@ const initialState: AppSettingsState = {
   documentViewerDocByContext: {},
   sessionPanelOpen: false,
   subagentPanelCollapsed: false,
+  sessionSourcesCollapsed: false,
   onboardingCompleted: false,
   githubProfilePromptCompleted: false,
   sidebarWidth: SIDEBAR_WIDTH_DEFAULT,
@@ -278,6 +281,9 @@ const appSettingsSlice = createSlice({
     },
     setSubagentPanelCollapsed: (state, action: PayloadAction<boolean>) => {
       state.subagentPanelCollapsed = action.payload;
+    },
+    setSessionSourcesCollapsed: (state, action: PayloadAction<boolean>) => {
+      state.sessionSourcesCollapsed = action.payload;
     },
     setOnboardingCompleted: (state, action: PayloadAction<boolean>) => {
       state.onboardingCompleted = action.payload;
@@ -445,6 +451,7 @@ export const {
   setBrowserPanelExpanded,
   setSessionPanelOpen,
   setSubagentPanelCollapsed,
+  setSessionSourcesCollapsed,
   setOnboardingCompleted,
   completeGitHubProfilePrompt,
   setSidebarWidth,

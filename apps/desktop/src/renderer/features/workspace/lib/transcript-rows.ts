@@ -225,7 +225,7 @@ export function matchTurnsToGroups(
 
     // Codex compacts only mid-turn, so its footer always follows a reply. A
     // turn that ends in a compaction (Claude's /compact) shows none either.
-    if (groups[bestIdx]?.type === "context_compaction") {
+    if (endsInCompaction(groups, lastGroupIdx, bestIdx)) {
       lastGroupIdx = bestIdx + 1;
       continue;
     }
@@ -307,7 +307,7 @@ function computeSessionTimesFromEvents(
         prevGroup.type === "info" &&
         (prevGroup.events[0]?.metadata?.kind === "user-prompt" ||
           prevGroup.events[0]?.type === "status");
-      if (!prevIsPromptOrStatus && prevGroup.type !== "context_compaction") {
+      if (!prevIsPromptOrStatus && !endsInCompaction(groups, turnStartIdx, i - 1)) {
         const elapsed =
           new Date(prevGroup.endTime).getTime() - turnStartMs;
         if (elapsed > 0) {
@@ -333,7 +333,7 @@ function computeSessionTimesFromEvents(
       lastGroup.type === "info" &&
       (lastGroup.events[0]?.metadata?.kind === "user-prompt" ||
         lastGroup.events[0]?.type === "status");
-    if (!lastIsPromptOrStatus && lastGroup.type !== "context_compaction") {
+    if (!lastIsPromptOrStatus && !endsInCompaction(groups, turnStartIdx, lastIdx)) {
       const elapsed = new Date(lastGroup.endTime).getTime() - turnStartMs;
       if (elapsed > 0) {
         result.set(lastIdx, {
@@ -346,6 +346,21 @@ function computeSessionTimesFromEvents(
   }
 
   return result;
+}
+
+/** The transcript never renders SDK user messages, such as the
+ * `<local-command-stdout>Compacted …` echo Claude sends after /compact. */
+function isHiddenSdkUserGroup(g: EventGroup): boolean {
+  const event = g.events[0];
+  return g.type === "info" && event?.type === "log" && event.metadata?.level === "sdk-user";
+}
+
+/** Whether the last group the reader sees in [from, to] is a compaction boundary. */
+function endsInCompaction(groups: EventGroup[], from: number, to: number): boolean {
+  for (let index = Math.min(to, groups.length - 1); index >= from; index--) {
+    if (!isHiddenSdkUserGroup(groups[index])) return groups[index].type === "context_compaction";
+  }
+  return false;
 }
 
 function isTurnStartingPromptGroup(g: EventGroup): boolean {

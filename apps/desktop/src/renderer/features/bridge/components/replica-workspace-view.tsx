@@ -150,7 +150,8 @@ export function ReplicaWorkspaceView({
   useRunEventRefetch(activeRunId, refresh, 250);
   const runVariantName = run ? runVariant(run, variant) : variant;
   const header = useMemo(() => mode === "developer" && run
-    ? <ProjectChatHeader title={run.title || run.goal || "Untitled chat"} variant={runVariantName} isActive />
+    ? <ProjectChatHeader title={run.title || run.goal || "Untitled chat"} variant={runVariantName}
+      previousProviderIds={run.previousProviderIds} isActive />
     : null, [mode, run, runVariantName]);
   useSetMainHeader(header);
   const visibleRun = run

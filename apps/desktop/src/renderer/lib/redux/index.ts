@@ -92,6 +92,7 @@ const appSettingsPersistConfig = {
     // its own with the run's agents, but HOW it shows is the user's choice
     // and survives tab switches and restarts.
     "subagentPanelCollapsed",
+    "sessionSourcesCollapsed",
     "activeModeByBackend",
     "workspaceListSources",
     "chatListSources",

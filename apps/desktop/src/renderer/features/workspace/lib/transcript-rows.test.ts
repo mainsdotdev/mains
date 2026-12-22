@@ -651,6 +651,27 @@ describe("matchTurnsToGroups", () => {
     expect([...sessions.keys()].map((index) => groups[index].events[0].id)).toEqual(["a2"]);
   });
 
+  it.each([true, false])("ignores Claude's hidden /compact output echo after the boundary (backend turn: %s)", (withTurn) => {
+    const groups = groupEvents([
+      ev({ id: "p1", timestamp: new Date(1000), content: "/compact", metadata: { kind: "user-prompt", turnId: 1 } }),
+      ev({ id: "c1-start", type: "log", timestamp: new Date(2000), content: "Compacting context…",
+        metadata: { source: "context_compaction", itemId: "compaction-1", phase: "start" } }),
+      ev({ id: "c1-done", type: "log", timestamp: new Date(9000), content: "Context compacted",
+        metadata: { source: "context_compaction", itemId: "compaction-1", phase: "complete" } }),
+      ev({ id: "echo", type: "log", timestamp: new Date(9000), content: "<local-command-stdout>Compacted </local-command-stdout>",
+        metadata: { level: "sdk-user" } }),
+      ev({ id: "p2", timestamp: new Date(10000), content: "go on", metadata: { kind: "user-prompt", turnId: 2 } }),
+      ev({ id: "a2", timestamp: new Date(13000), content: "done", metadata: { kind: "report", source: "agent_message", turnId: 2 } }),
+    ]);
+    expect(groups.map((group) => group.events[0].id)).toEqual(["p1", "c1-done", "echo", "p2", "a2"]);
+    const turns = withTurn ? [
+      { ...turn(0, "claude"), endedAt: 9, elapsedMs: 72000 },
+      { ...turn(1, "claude"), endedAt: 13, elapsedMs: 3000 },
+    ] : [];
+    const sessions = matchTurnsToGroups(groups, turns, new Date(1000), true);
+    expect([...sessions.keys()].map((index) => groups[index].events[0].id)).toEqual(["a2"]);
+  });
+
   it.each([true, false])("puts the footer after the visible final answer when a later image breaks out (backend turn: %s)", (withTurn) => {
     const groups = groupEvents([
       ev({ id: "prompt", timestamp: new Date(1000), metadata: { kind: "user-prompt" } }),

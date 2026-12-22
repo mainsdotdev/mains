@@ -54,14 +54,14 @@ export function AvatarUploadButton({ variant = "secondary", disabled, onReadingC
       <Button
         variant={variant}
         className={variant === "bare"
-          ? "grid size-9 shrink-0 place-items-center rounded-xl text-primary-800 dark:text-primary-200"
+          ? "grid size-8 shrink-0 place-items-center rounded-xl text-primary-600 dark:text-primary-400 enabled:hover:text-primary-800 dark:enabled:hover:text-primary-200 transition-colors"
           : "size-9 shrink-0 p-0"}
         aria-label="Upload profile picture"
         tooltip="Upload profile picture"
         disabled={disabled}
         onClick={() => fileRef.current?.click()}
       >
-        <Upload className={variant === "bare" ? "size-6" : "size-5"} aria-hidden />
+        <Upload className="size-5" aria-hidden />
       </Button>
     </>
   );

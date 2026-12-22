@@ -117,17 +117,18 @@ export function SegmentedTabs<T extends string>({
     if (nextValue !== value) onChange(nextValue);
   };
 
+  // Layout offsets, not client rects: a pane can mount mid-entrance under a
+  // scale transform, and ResizeObserver never reports the transform ending.
+  // The container is the tabs' offset parent, so these are already in the
+  // indicator's coordinate space.
   const updateIndicator = useCallback(() => {
-    const container = containerRef.current;
     const activeTab = tabRefs.current.get(value);
-    if (!container || !activeTab) return;
-    const containerRect = container.getBoundingClientRect();
-    const tabRect = activeTab.getBoundingClientRect();
+    if (!containerRef.current || !activeTab) return;
     setIndicator({
-      left: tabRect.left - containerRect.left,
-      top: tabRect.top - containerRect.top,
-      width: tabRect.width,
-      height: tabRect.height,
+      left: activeTab.offsetLeft,
+      top: activeTab.offsetTop,
+      width: activeTab.offsetWidth,
+      height: activeTab.offsetHeight,
     });
   }, [value]);
 

@@ -56,6 +56,7 @@ export function WorkspaceTabs({
     title={conversation ? getTabTitle(conversation) : "New chat"}
     run={conversation}
     variant={(conversation && getProviderVariantById(conversation.providerId ?? "")?.variant) ?? variant ?? "codex"}
+    previousProviderIds={conversation?.previousProviderIds}
     isActive={conversation ? activeTab === conversation.id : activeTab === "new-run"}
     onSelect={() => conversation ? onSelectRunTab(conversation.id) : onSelectNewRunTab?.()}
     onArchive={conversation && onArchiveRun ? () => onArchiveRun(conversation.id) : undefined}

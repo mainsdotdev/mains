@@ -138,7 +138,7 @@ export function Toaster() {
 
   return (
     <div
-      className="fixed top-0 flex flex-col items-center pt-10 gap-2.5 pointer-events-none"
+      className="fixed top-0 flex flex-col items-center pt-8 gap-2.5 pointer-events-none"
       style={{
         zIndex: 99999,
         // Center over the content column, not the window: the edges published

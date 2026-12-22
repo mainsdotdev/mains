@@ -9,7 +9,7 @@ import { baseApi } from "./api/baseApi";
 import { appSettingsApi, type AppSettings } from "./api/appSettingsApi";
 import { persistor, store } from "./index";
 import { readPersistedAppSetting } from "./persist-boot";
-import { completeGitHubProfilePrompt, setInstalledAppsHintSeen } from "./slices/appSettingsSlice";
+import { completeGitHubProfilePrompt, setInstalledAppsHintSeen, setSessionSourcesCollapsed } from "./slices/appSettingsSlice";
 import { assistantAccountOwner, rememberAssistantScreen } from "./slices/assistantsSlice";
 
 let settings: AppSettings;
@@ -53,6 +53,17 @@ it("remembers the GitHub profile prompt choice in persisted app settings", async
   store.dispatch(completeGitHubProfilePrompt());
   await persistor.flush();
   expect(await getStoredState({ key: "appSettings", storage })).toMatchObject({ githubProfilePromptCompleted: true });
+});
+
+it("remembers the session panel's Sources section state for every workspace", async () => {
+  await vi.waitFor(() => expect(persistor.getState().bootstrapped).toBe(true));
+  expect(store.getState().appSettings.sessionSourcesCollapsed).toBe(false);
+  store.dispatch(setSessionSourcesCollapsed(true));
+  await persistor.flush();
+  expect(await getStoredState({ key: "appSettings", storage })).toMatchObject({ sessionSourcesCollapsed: true });
+  store.dispatch(setSessionSourcesCollapsed(false));
+  await persistor.flush();
+  expect(await getStoredState({ key: "appSettings", storage })).toMatchObject({ sessionSourcesCollapsed: false });
 });
 
 it("persists the last active Mate and each saved panel view by backend and account", async () => {

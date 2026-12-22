@@ -41,14 +41,14 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.353
+@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.354
 License: SEE LICENSE IN LICENSE.md
 ========================================================================
 
 © Anthropic PBC. All rights reserved. Use is subject to the Legal Agreements outlined here: https://code.claude.com/docs/en/legal-and-compliance.
 
 ========================================================================
-@anthropic-ai/claude-agent-sdk@0.3.353
+@anthropic-ai/claude-agent-sdk@0.3.354
 License: SEE LICENSE IN README.md
 Repository: https://github.com/anthropics/claude-agent-sdk-typescript.git
 ========================================================================
