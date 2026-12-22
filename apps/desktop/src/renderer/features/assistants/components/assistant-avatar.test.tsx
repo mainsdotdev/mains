@@ -127,7 +127,10 @@ describe("robot assistant avatars", () => {
     fireEvent.click(styles.getByRole("radio", { name: "Themed Bots" }));
     const specialists = within(screen.getByRole("radiogroup", { name: "Robot variant" }));
     expect(specialists.getAllByRole("radio")).toHaveLength(16);
-    expect(specialists.getByRole("radio", { name: "Travel Planner", checked: true })).toBeTruthy();
+    expect(specialists.getByRole("radio", { name: "Suitcase", checked: true })).toBeTruthy();
+    for (const label of ["Law book", "Camera", "Clipboard"]) {
+      expect(specialists.getByRole("radio", { name: label })).toBeTruthy();
+    }
     fireEvent.click(specialists.getByRole("radio", { name: "Beach Palm" }));
     expect(screen.getByRole("status").textContent).toBe("specialist-beach-palm lime");
     fireEvent.click(styles.getByRole("radio", { name: "One-Eye Metal" }));

@@ -7,7 +7,7 @@ import { useAssistantOverviewQuery, useAssistantConversationsQuery, useArchiveAs
 import { OpenSplitContext, PaneChromeContext } from "@/components/layout/split/context";
 import { Button } from "@/components/ui";
 import { Bot, Plus } from "@/components/ui/icons";
-import { AssistantProfileHeader } from "@/features/assistants/components/assistant-profile-header";
+import { ASSISTANT_PROFILE_TRIGGER_ID, AssistantProfileButton, AssistantProfileHeader } from "@/features/assistants/components/assistant-profile-header";
 import { assistantAccountOwner, assistantConversationOwner, closeAssistantConversation, rememberAssistantScreen, reportAssistantAvatar, visitAssistantConversation, replaceAssistantConversationDraft } from "@/lib/redux/slices/assistantsSlice";
 import { AssistantProfileForm } from "@/features/assistants/components/assistant-profile-form";
 import { AssistantInfoPanel } from "@/features/assistants/components/assistant-info-panel";
@@ -82,6 +82,7 @@ function AssistantConversations({ accountId, backendId }: { accountId: string; b
   const requestedRun = params.get("run");
   const runParam = setupWelcome?.runId ?? requestedRun;
   const runId = runParam && runParam !== "new" ? runParam : null;
+  const newChat = runParam === "new" && !!selected && !selected.isArchived;
   const requestedTab = params.get("tab");
   const tab = requestedTab ? ASSISTANT_INFO_TABS.find(option => option.value === requestedTab)?.value ?? "profile" : undefined;
   const lastPanelTab = tab ?? savedPanel?.tab ?? "profile";
@@ -197,7 +198,8 @@ function AssistantConversations({ accountId, backendId }: { accountId: string; b
     }
   };
   return <div data-assistant-chat-column="" className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden text-primary-900 dark:text-primary-100">
-    <AssistantProfileHeader assistant={selected} working={working} avatarState={avatarState} isPanelOpen={panelOpen} onOpenDetails={openInfoPanel} pending={isLoading} />
+    <AssistantProfileHeader assistant={selected} working={working} avatarState={avatarState} isPanelOpen={panelOpen}
+      hideProfile={newChat} onOpenDetails={openInfoPanel} pending={isLoading} />
     {/* Keep the live chat mounted while its details occupy the same pane. */}
     <div className={panelOpen ? "hidden" : "contents"} inert={panelOpen}>
       {archivingSelected ? <div role="status" className="flex flex-1 items-center justify-center text-sm text-primary-500">
@@ -214,6 +216,8 @@ function AssistantConversations({ accountId, backendId }: { accountId: string; b
           </div>
         ) : runParam ? <>
           <AssistantChat key={avatarScope} assistant={selected} welcome={overview?.welcomes?.find(w => w.assistantId === selected.id && w.runId === runId)}
+            welcomeName={newChat ? <AssistantProfileButton assistant={selected} triggerId={ASSISTANT_PROFILE_TRIGGER_ID} panelId="assistant-info-panel"
+              isPanelOpen={panelOpen} onOpenDetails={openInfoPanel} appearance="welcome" /> : undefined}
             animateWelcome={animateWelcome} selectedRunId={runId} onAvatarState={connected ? reportAvatarState : undefined} onOpenDetails={() => changeTab(lastPanelTab)}
             onOpenChats={() => changeTab("chats")} onSelectRun={id => {
               if (selected.isArchived) return;

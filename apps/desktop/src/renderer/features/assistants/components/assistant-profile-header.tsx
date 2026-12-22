@@ -73,17 +73,28 @@ interface ProfileProps {
   onOpenDetails(): void;
 }
 
-export function AssistantProfileButton({ assistant, isPanelOpen, working, avatarState, onOpenDetails, panelId, triggerId }: ProfileProps & {
+export function AssistantProfileButton({ assistant, isPanelOpen, working, avatarState, onOpenDetails, panelId, triggerId, appearance = "header" }: ProfileProps & {
   panelId: string;
   triggerId: string;
+  appearance?: "header" | "welcome";
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const button = trigger.current;
     if (button && !isPanelOpen && restoreProfileFocus.delete(button)) button.focus({ preventScroll: true });
   }, [isPanelOpen]);
-  return <Button ref={trigger} id={triggerId} data-assistant-profile="" hidden={isPanelOpen} variant="bare" aria-label={`${assistant.name} profile`} aria-expanded={isPanelOpen}
-    aria-controls={panelId} onClick={() => transitionAssistantDetails(triggerId, onOpenDetails)}
+  const triggerProps = {
+    id: triggerId,
+    hidden: isPanelOpen,
+    "aria-label": `${assistant.name} profile`,
+    "aria-expanded": isPanelOpen,
+    "aria-controls": panelId,
+    onClick: () => transitionAssistantDetails(triggerId, onOpenDetails),
+  };
+  if (appearance === "welcome") return <Button ref={trigger} {...triggerProps} variant="bare"
+    className="rounded-md px-2 hover:underline focus-visible:underline underline-offset-4">{assistant.name}</Button>;
+
+  return <Button ref={trigger} {...triggerProps} data-assistant-profile="" variant="bare"
     aria-description={assistant.isArchived ? "Archived Mate" : avatarState && avatarDescription[avatarState]}
     className="group/profile absolute top-(--mate-profile-offset) left-1/2 z-10 flex max-w-[min(60%,18rem)] -translate-x-1/2 flex-col items-center rounded-xl px-2 text-primary-900 dark:text-primary-100"
     style={{ WebkitAppRegion: "no-drag" } as CSSProperties}>
@@ -117,14 +128,14 @@ function CloseMate({ title }: { title: string }) {
   return closeMate ? <ClosePaneButton title={title} onClose={closeMate} /> : null;
 }
 
-export function AssistantProfileHeader({ assistant, isPanelOpen, working, avatarState, pending, onOpenDetails }:
-  Omit<ProfileProps, "assistant"> & { assistant?: Assistant; pending?: boolean }) {
+export function AssistantProfileHeader({ assistant, isPanelOpen, working, avatarState, pending, hideProfile, onOpenDetails }:
+  Omit<ProfileProps, "assistant"> & { assistant?: Assistant; pending?: boolean; hideProfile?: boolean }) {
   const split = !!useContext(PaneChromeContext);
-  const header = useMemo(() => assistant ? (
+  const header = useMemo(() => hideProfile ? null : assistant ? (
     <AssistantProfileButton key={assistant.id} assistant={assistant} triggerId={ASSISTANT_PROFILE_TRIGGER_ID} panelId="assistant-info-panel"
       isPanelOpen={isPanelOpen} working={working} avatarState={avatarState} onOpenDetails={onOpenDetails} />
   ) : split && <span className="ml-2 self-center text-s font-medium text-primary-900 dark:text-primary-100">Mates</span>,
-  [assistant, isPanelOpen, working, avatarState, onOpenDetails, split]);
+  [hideProfile, assistant, isPanelOpen, working, avatarState, onOpenDetails, split]);
   const close = useMemo(() => assistant && <CloseMate title={assistant.name} />, [assistant]);
   useSetMainHeader(header, pending, close);
   return null;

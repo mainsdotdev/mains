@@ -4,8 +4,9 @@ import type { HandoffModelSelection } from "@mains/contracts/run-handoff";
 import { conversationSettingsFrom } from "@mains/contracts/run-settings";
 import type { Space } from "@/lib/redux/api/spaceApi";
 import type { AppDispatch, RootState } from "@/lib/redux";
+import { getProviderVariantById } from "@/lib/provider-variants";
 import { runsApi } from "@/lib/redux/api/runsApi";
-import { setConversationSettings, setRunHandoffPending } from "@/lib/redux/slices/workspaceSlice";
+import { clearRunDirectoryDraft, setConversationSettings, setRunHandoffPending } from "@/lib/redux/slices/workspaceSlice";
 import { appApi, getTransport } from "@/lib/transport";
 import { toast } from "@/components/ui";
 import { extractErrorMessage } from "@/lib/extract-error-message";
@@ -66,6 +67,9 @@ export function handoffRun(run: HandoffRun, targetSpaceId: string, selection?: H
       if (getTransport() !== transport) return null;
       if (!result.success) throw new Error(result.error);
       const updated: Run = result.data;
+      if (!getProviderVariantById(updated.providerId)?.supportsAdditionalDirectories) {
+        dispatch(clearRunDirectoryDraft(key));
+      }
       const settings = conversationSettingsFrom(updated.configSnapshot);
       if (settings) dispatch(setConversationSettings({ key, settings }));
       return updated;

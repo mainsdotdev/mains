@@ -94,14 +94,14 @@ function ChatStage() {
   return isExpanded && <div data-testid="chat-stage" ref={setChatHost} />;
 }
 
-function setup(options: { companion?: boolean; selectedRunId?: string; welcome?: AssistantWelcome; seedWorkspaceId?: string; archived?: boolean; onAvatarState?: (state: AssistantAvatarState | undefined) => void; browser?: boolean; browserWindow?: AssistantBrowserChatContext } = {}) {
+function setup(options: { companion?: boolean; selectedRunId?: string; welcome?: AssistantWelcome; welcomeName?: ReactNode; seedWorkspaceId?: string; archived?: boolean; onAvatarState?: (state: AssistantAvatarState | undefined) => void; browser?: boolean; browserWindow?: AssistantBrowserChatContext } = {}) {
   const legacyState = { ...assistantsReducer(undefined, { type: "init" }), draftExecutionByOwner: options.seedWorkspaceId ? { [ownerKey]: { mode: "developer", workspaceId: options.seedWorkspaceId } } : {} };
   const store = configureStore({ reducer: { assistants: assistantsReducer, workspace: workspaceReducer, appSettings: appSettingsReducer, preview: previewReducer, backends: () => ({ activeBackendId: "local" }) }, preloadedState: { assistants: legacyState } });
   if (options.companion) store.dispatch(setComposerContextKey("primary"));
   const selected = vi.fn();
   const openChats = vi.fn();
   const tree = () => {
-    const chat = <AssistantChat assistant={{ ...assistant, isArchived: options.archived === true }} selectedRunId={options.selectedRunId ?? null} welcome={options.welcome} onSelectRun={selected} onOpenDetails={vi.fn()} onOpenChats={openChats} onAvatarState={options.onAvatarState} browserWindow={options.browserWindow} />;
+    const chat = <AssistantChat assistant={{ ...assistant, isArchived: options.archived === true }} selectedRunId={options.selectedRunId ?? null} welcome={options.welcome} welcomeName={options.welcomeName} onSelectRun={selected} onOpenDetails={vi.fn()} onOpenChats={openChats} onAvatarState={options.onAvatarState} browserWindow={options.browserWindow} />;
     return <Provider store={store}><MemoryRouter initialEntries={["/assistants?assistant=assistant"]}>
       {options.companion ? <ComposerOwnerContext.Provider value="split">{chat}</ComposerOwnerContext.Provider> : options.browserWindow ? <BrowserChatWindowProvider context={options.browserWindow}><ChatStage />{chat}</BrowserChatWindowProvider>
         : options.browser ? <BrowserPanelProvider><ChatStage />{chat}</BrowserPanelProvider> : chat}
@@ -120,9 +120,10 @@ function expandBrowser(view: ReturnType<typeof setup>) {
   return ownerKey;
 }
 
-it("keeps the centered Mate avatar decorative in a new conversation", () => {
-  setup();
-  expect(screen.getByRole("heading", { name: "Release" })).toBeTruthy();
+it("keeps the centered Mate avatar decorative and shows the profile action in the welcome heading", () => {
+  setup({ welcomeName: <button aria-label="Release profile">Release</button> });
+  const heading = screen.getByRole("heading", { name: "Release" });
+  expect(within(heading).getByRole("button", { name: "Release profile" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "About Release" })).toBeNull();
 });
 

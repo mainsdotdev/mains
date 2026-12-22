@@ -1,4 +1,4 @@
-import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { normalizeAssistantAvatar, type Assistant, type AssistantWelcome, type AssistantMessageContext, type AssistantExecution, type SendAssistantMessage } from "@mains/contracts/assistants";
 import { CHANNELS } from "@mains/contracts/channels";
@@ -52,10 +52,11 @@ import { AssistantBrowserChatHost } from "./assistant-browser-chat-host";
 const keepProfile = () => {};
 const EMPTY_EVENTS: RunEvent[] = [];
 
-export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunId, onSelectRun, onOpenDetails, onOpenChats, onAvatarState, browserWindow }: {
+export function AssistantChat({ assistant, welcome, animateWelcome, welcomeName, selectedRunId, onSelectRun, onOpenDetails, onOpenChats, onAvatarState, browserWindow }: {
   assistant: Assistant;
   welcome?: AssistantWelcome;
   animateWelcome?: boolean;
+  welcomeName?: ReactNode;
   selectedRunId: string | null;
   onSelectRun(id: string | null): void;
   onOpenDetails(): void;
@@ -346,7 +347,7 @@ export function AssistantChat({ assistant, welcome, animateWelcome, selectedRunI
         </div> : !chatRunId ? <div className={`flex min-h-0 flex-1 flex-col items-center justify-center gap-5 overflow-y-auto py-10 ${CONTENT_COLUMN_GUTTER}`}>
           <div className="text-center">
             <AssistantMonogram name={assistant.name} providerId={assistant.providerId} avatar={assistant.avatar} working={working} size="lg" welcome />
-            <h1 className="text-2xl font-medium">{assistant.name}</h1>
+            <h1 className="text-2xl font-medium" aria-label={welcomeName ? assistant.name : undefined}>{welcomeName ?? assistant.name}</h1>
             <Text as="p" tone="subtle" className="mx-auto mt-2 max-w-md">{assistant.description || "How can I help?"}</Text>
           </div>
           <div className="relative w-full">

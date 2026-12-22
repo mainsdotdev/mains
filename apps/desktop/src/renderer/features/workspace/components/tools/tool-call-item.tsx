@@ -205,7 +205,8 @@ const DISPATCH: Renderer[] = [
   (ctx) => {
     if (!["write", "writeifempty", "create_file", "create"].includes(ctx.toolNameLower)) return null;
     const params = pickParams<WriteParams>(ctx, { file_path: ctx.summary });
-    return <WriteDisplay params={params} output={ctx.event.metadata?.output} />;
+    return <WriteDisplay params={params} output={ctx.event.metadata?.output}
+      canOverwrite={ctx.event.metadata?.providerId === PROVIDER_IDS.antigravity && ctx.metadataInput?.Overwrite === true} />;
   },
 
   withOutput<BashParams>(["bash", "shell"], BashDisplay, summaryAs("command")),
@@ -476,9 +477,15 @@ function ToolCallBody({ event, isCompact = true, presentation = "tool", browserA
     browserActivityTitle,
   };
 
-  for (const renderer of DISPATCH) {
-    const node = renderer(ctx);
-    if (node !== null) return wrap(node);
+  // The file-change displays only show diffs. Keep Antigravity's diagnostic
+  // output expandable when an edit or write doesn't complete.
+  const incompleteAntigravityChange = event.metadata?.providerId === PROVIDER_IDS.antigravity &&
+    (status === "error" || status === "canceled") && ["edit", "write"].includes(ctx.toolNameLower);
+  if (!incompleteAntigravityChange) {
+    for (const renderer of DISPATCH) {
+      const node = renderer(ctx);
+      if (node !== null) return wrap(node);
+    }
   }
 
   // No dedicated renderer matched — a tool we haven't registered, a newly

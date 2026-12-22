@@ -1,5 +1,6 @@
 import type { RunTurnResponse } from "./runs.dto";
 import type { ClaudeForkReply } from "../../../shared/adapter.types";
+import { isProviderId, PROVIDER_IDS, type ProviderId } from "@mains/contracts/provider-ids";
 import { isClaudeForkReply } from "@mains/contracts/runs";
 
 type Message = {
@@ -17,6 +18,28 @@ export interface ForkHistory {
   claudeReply?: ClaudeForkReply;
 }
 
+export function forkMessageProviderId(metadata: Message["metadata"]): ProviderId | undefined {
+  if (metadata?.forkHistory !== true) return undefined;
+  if (isProviderId(metadata.forkProviderId)) return metadata.forkProviderId;
+  return metadata.source === "assistant.message" ? PROVIDER_IDS.claude : undefined;
+}
+
+/** Legacy prompts have no provider stamp. Recover it from their own saved reply. */
+export function restoreLegacyForkProviders(messages: Pick<Message, "kind" | "metadata">[]): void {
+  let replyProvider: ProviderId | undefined;
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const { kind, metadata } = messages[index];
+    if (metadata?.forkHistory !== true) {
+      replyProvider = undefined;
+      continue;
+    }
+    const providerId = forkMessageProviderId(metadata) ?? (kind === "user-prompt" ? replyProvider : undefined);
+    if (providerId) metadata.forkProviderId = providerId;
+    if (kind === "report") replyProvider = providerId;
+    if (kind === "user-prompt" && metadata.delivery !== "steer") replyProvider = undefined;
+  }
+}
+
 /**
  * The provider owns the context. Keep an independent display snapshot of
  * just the conversation, with no execution, tool, usage or delivery records.
@@ -24,7 +47,8 @@ export interface ForkHistory {
  * adjacent turns completed in the same second.
  */
 export function forkHistory(
-  rows: (Message & { id?: number })[], turns: RunTurnResponse[], lastTurnId?: string, lastMessageArtifactId?: number,
+  rows: (Message & { id?: number })[], turns: RunTurnResponse[], sourceProviderId: string,
+  lastTurnId?: string, lastMessageArtifactId?: number,
 ): ForkHistory {
   const byId = new Map(turns.map((turn) => [turn.id, turn]));
   const byNativeId = new Map<string, RunTurnResponse>();
@@ -49,6 +73,7 @@ export function forkHistory(
     };
     rows = rows.slice(0, index + 1);
   }
+  restoreLegacyForkProviders(rows);
   const messages: Message[] = [];
   const attachmentIds = new Set<string>();
   let matched = false;
@@ -71,6 +96,8 @@ export function forkHistory(
       if (!prompt && nativeId === lastTurnId && meta.messagePhase !== "commentary") matched = true;
     }
     const metadata: Record<string, unknown> = { forkHistory: true, source: prompt ? "user" : meta.source };
+    const providerId = inherited ? forkMessageProviderId(meta) : turn?.metadata?.handoffProviderId ?? sourceProviderId;
+    if (isProviderId(providerId)) metadata.forkProviderId = providerId;
     if (typeof nativeId === "string" && nativeId) metadata.forkTurnId = nativeId;
     if (prompt) {
       if (meta.delivery === "steer") metadata.delivery = "steer";

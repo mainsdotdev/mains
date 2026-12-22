@@ -1967,12 +1967,66 @@ if (command === "plugin") {
       { id: "haiku" },
     ]);
     expect(await driver.listModels!()).toMatchObject([
-      { id: "fable", contextWindow: 1_000_000, supportsFastMode: true },
       { id: "claude-fable-5-2", contextWindow: 1_000_000 },
+      { id: "fable", contextWindow: 1_000_000, supportsFastMode: true },
       { id: "custom-model", contextWindow: 1_000_000 },
       { id: "sonnet", contextWindow: 200_000 },
     ]);
     expect(sdk.close).toHaveBeenCalledTimes(2);
+  });
+
+  it("orders the nine concrete Claude options without changing saved alias IDs", async () => {
+    const live = [
+      { value: "default", resolvedModel: "claude-sonnet-5-6", displayName: "Default (recommended)", description: "Sonnet 5.6 · Most efficient" },
+      { value: "opus", resolvedModel: "claude-opus-5-6", displayName: "Opus" },
+      { value: "fable", resolvedModel: "claude-fable-5-2", displayName: "Fable" },
+      { value: "sonnet", resolvedModel: "claude-sonnet-5-6", displayName: "Sonnet" },
+      { value: "haiku", resolvedModel: "claude-haiku-5-5", displayName: "Haiku" },
+      { value: "claude-opus-5-5", displayName: "Opus 5.5" },
+      { value: "claude-sonnet-5-5", displayName: "Sonnet 5.5" },
+      { value: "claude-fable-5-1", displayName: "Fable 5.1" },
+      { value: "claude-haiku-4-5-20251001", displayName: "Haiku 4.5" },
+      { value: "claude-sonnet-5", displayName: "Sonnet 5" },
+    ];
+    sdk.supportedModels.mockResolvedValue(live);
+    const driver = createClaudeDriver({ defaultModel: "default", settingSources: [] });
+    const models = await driver.listModels!();
+    expect(models.map(({ id }) => id)).toEqual([
+      "opus", "claude-opus-5-5", "sonnet", "claude-sonnet-5-5", "fable", "haiku",
+      "claude-fable-5-1", "claude-haiku-4-5-20251001", "claude-sonnet-5",
+    ]);
+    expect(models.find(({ isDefault }) => isDefault)?.id).toBe("sonnet");
+    expect(sdk.query.mock.calls[0][0].options.settings.modelPicker.options.map(({ model }: { model: string }) => model)).toEqual([
+      "claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-fable-5-2",
+      "claude-haiku-5-5", "claude-fable-5-1", "claude-haiku-4-5-20251001", "claude-sonnet-5",
+    ]);
+    const prepared = await driver.createSession({ runId: "selected-default", accountId: "account-1", goal: "Check",
+      model: "default", mode: "developer", execution: { workspaceId: "workspace-1", cwd: fixture } });
+    expect((prepared.session as { options: { model?: string } }).options.model).toBe("default");
+    await driver.shutdown?.();
+  });
+
+  it("offers Default when Claude returns no concrete model", async () => {
+    sdk.supportedModels.mockResolvedValue([{ value: "default", displayName: "Default (recommended)" }]);
+    const driver = createClaudeDriver({ settingSources: [] });
+    expect(await driver.listModels!()).toMatchObject([{ id: "default", isDefault: true }]);
+    await driver.shutdown?.();
+  });
+
+  it("leaves an explicit user Claude model lineup in SDK order", async () => {
+    vi.stubEnv("CLAUDE_CONFIG_DIR", fixture);
+    fs.writeFileSync(path.join(fixture, "settings.json"), JSON.stringify({
+      modelPicker: { replaceBuiltInOptions: true, options: [{ model: "sonnet" }, { model: "opus" }] },
+    }));
+    sdk.supportedModels.mockResolvedValue([
+      { value: "default", displayName: "Default (recommended)" },
+      { value: "sonnet", resolvedModel: "claude-sonnet-5-6", displayName: "Sonnet" },
+      { value: "opus", resolvedModel: "claude-opus-5-6", displayName: "Opus" },
+    ]);
+    const driver = createClaudeDriver({});
+    expect((await driver.listModels!()).map(({ id }) => id)).toEqual(["sonnet", "opus"]);
+    expect(sdk.query.mock.calls[0][0].options).not.toHaveProperty("settings");
+    await driver.shutdown?.();
   });
 
   it("prevents self-updating the SDK-matched bundle", async () => {

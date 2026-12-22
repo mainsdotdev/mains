@@ -34,6 +34,36 @@ beforeEach(() => {
   ];
 });
 
+it("keeps the Claude model order and moves a saved Default selection to the concrete default", () => {
+  const rows = [
+    ["opus", "Opus 5.6"], ["claude-opus-5-5", "Opus 5.5"],
+    ["sonnet", "Sonnet 5.6"], ["claude-sonnet-5-5", "Sonnet 5.5"], ["fable", "Fable 5.2"],
+    ["haiku", "Haiku 5.5"], ["claude-fable-5-1", "Fable 5.1"], ["claude-haiku-4-5-20251001", "Haiku 4.5"],
+    ["claude-sonnet-5", "Sonnet 5"],
+  ];
+  catalog.models = rows.map(([id, displayName]) => ({ id, displayName, isDefault: id === "opus" }));
+  const change = vi.fn();
+
+  function Picker({ selectedModel }: { selectedModel: string }) {
+    const ref = useRef<HTMLDivElement>(null);
+    const models = useProviderModels("claude_code", "claude", selectedModel, change);
+    return <ModelSelectDropdown model={models.selectedModelDisplayName} models={models.modelDisplayNames}
+      modelEffortLevelsByModel={models.modelEffortLevelsByDisplayName} onModelChange={models.handleModelChange}
+      thinkingMode={false} effortLevel="" onEffortLevelChange={vi.fn()} onThinkingModeToggle={vi.fn()}
+      isOpen onToggle={vi.fn()} dropdownRef={ref} variant="claude" />;
+  }
+
+  const view = render(<Picker selectedModel="opus" />, { wrapper: Wrapper });
+  const options = screen.getAllByRole("menuitemradio");
+  expect(options).toEqual(rows.map(([, label]) => screen.getByRole("menuitemradio", { name: label })));
+  expect(options[0].getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(options[1]);
+  expect(change).toHaveBeenCalledExactlyOnceWith("claude-opus-5-5", "user");
+  change.mockClear();
+  view.rerender(<Picker selectedModel="default" />);
+  expect(change).toHaveBeenCalledExactlyOnceWith("opus", "automatic");
+});
+
 it("keeps the selected label and effort when the provider is turned off, even for opaque ids", () => {
   const change = vi.fn();
   function Picker({ inactive, id }: { inactive: boolean; id: string }) {

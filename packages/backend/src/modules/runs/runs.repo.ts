@@ -12,7 +12,7 @@ import { historyEntryTurn } from "@mains/contracts/run-progress";
 import { readAsyncQuestions, type AsyncQuestionAnswer } from "@mains/contracts/async-questions";
 import { PLAN_TOOL_NAMES } from "@mains/contracts/plan-decision";
 import { historyWindow, compareHistoryCursors as compareCursor, mobileHistoryLimits } from "./run-history";
-import { forkHistory, type ForkHistory } from "./run-fork";
+import { forkHistory, forkMessageProviderId, restoreLegacyForkProviders, type ForkHistory } from "./run-fork";
 import type { SQLWrapper, SQL } from "drizzle-orm";
 import {
   artifactHistoryTime,
@@ -182,7 +182,7 @@ export const runsRepo = {
       const artifacts = range.start ? db.select().from(runArtifacts).where(and(eq(runArtifacts.runId, request.runId),
         historyCut(artifactHistoryTime, "artifact", runArtifacts.id, range.start, false),
         range.end ? historyCut(artifactHistoryTime, "artifact", runArtifacts.id, range.end, true) : undefined))
-        .all().sort((a, b) => a.id - b.id) : [];
+        .all().sort((a, b) => a.id - b.id).map(mapArtifactRowToResponse) : [];
       const calls = range.start ? db.select({ ...getTableColumns(toolCalls),
         ...(request.deferToolOutput ? { output: sql<string | null>`CASE
           WHEN lower(${toolCalls.toolName}) IN ('read', 'bash', 'shell')
@@ -195,10 +195,22 @@ export const runsRepo = {
         historyCut(toolHistoryTime, "tool", toolCalls.id, range.start, false),
         range.end ? historyCut(toolHistoryTime, "tool", toolCalls.id, range.end, true) : undefined))
         .all().sort((a, b) => a.id - b.id) : [];
+      restoreLegacyForkProviders(artifacts);
+      const turns = range.start ? selectRunTurns(request.runId, range.start, range.end) : [];
+      const firstTurn = turns[0];
+      if (firstTurn?.turnIndex === 0 && this.hasForkHistory(request.runId)) {
+        // The first local turn can be paged independently of the inherited messages.
+        const predecessor = db.select({ metadata: runArtifacts.metadata }).from(runArtifacts)
+          .where(and(eq(runArtifacts.runId, request.runId), sql`json_extract(${runArtifacts.metadata}, '$.forkHistory') = 1`,
+            or(eq(runArtifacts.kind, "report"), sql`json_type(${runArtifacts.metadata}, '$.forkProviderId') = 'text'`)))
+          .orderBy(desc(runArtifacts.id)).get();
+        const providerId = forkMessageProviderId(safeJsonParse<Record<string, unknown>>(predecessor?.metadata));
+        if (providerId) firstTurn.metadata = { ...firstTurn.metadata, forkPredecessorProviderId: providerId };
+      }
       return {
-        artifacts: artifacts.map(mapArtifactRowToResponse),
+        artifacts,
         toolCalls: calls.map(mapToolCallRowToResponse),
-        turns: range.start ? selectRunTurns(request.runId, range.start, range.end) : [],
+        turns,
         ...range,
         last: last ?? null,
         hasOlder: !!(first && range.start && compareCursor(first, range.start) < 0),
@@ -286,16 +298,16 @@ export const runsRepo = {
     });
   },
 
-  readForkHistory(sourceRunId: string, turns: RunTurnResponse[], lastTurnId?: string, lastMessageArtifactId?: number) {
+  readForkHistory(source: Pick<RunResponse, "id" | "providerId">, turns: RunTurnResponse[], lastTurnId?: string, lastMessageArtifactId?: number) {
     const rows = getDb().select({
       id: runArtifacts.id,
       kind: runArtifacts.kind, content: runArtifacts.content, contentHash: runArtifacts.contentHash,
       createdAt: runArtifacts.createdAt, metadata: runArtifacts.metadata,
-    }).from(runArtifacts).where(and(eq(runArtifacts.runId, sourceRunId),
+    }).from(runArtifacts).where(and(eq(runArtifacts.runId, source.id),
       lastMessageArtifactId === undefined ? undefined : lte(runArtifacts.id, lastMessageArtifactId),
       sql`${runArtifacts.kind} IN ('user-prompt', 'report')`)).orderBy(asc(runArtifacts.id)).all();
     return forkHistory(rows.map((row) => ({ ...row, metadata: safeJsonParse<Record<string, unknown>>(row.metadata) })),
-      turns, lastTurnId, lastMessageArtifactId);
+      turns, source.providerId, lastTurnId, lastMessageArtifactId);
   },
 
   hasForkHistory(runId: string): boolean {

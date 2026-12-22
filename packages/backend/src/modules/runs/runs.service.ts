@@ -3469,7 +3469,7 @@ export const runsService = {
 
       const sourceTurns = await runsRepo.findTurnsByRun(sourceRunId);
       const history = message === undefined
-        ? runsRepo.readForkHistory(sourceRunId, sourceTurns, lastTurnId, lastMessageArtifactId) : undefined;
+        ? runsRepo.readForkHistory(sourceRun, sourceTurns, lastTurnId, lastMessageArtifactId) : undefined;
       const assistant = sourceRun.assistantId ? assistantsService.require(sourceRun.assistantId, accountId) : null;
       const conversationSettings = resolveConversationSettings(
         sourceRun.providerId,

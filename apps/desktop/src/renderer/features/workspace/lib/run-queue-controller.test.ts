@@ -18,14 +18,15 @@ function deferred<T>() {
 }
 
 function harness() {
-  const state = { status: "running", backendId: null as string | null, accepted: false, connection: "connected" as ReturnType<Transport["status"]> };
+  const state = { status: "running", providerId: "codex", backendId: null as string | null,
+    accepted: false, connection: "connected" as ReturnType<Transport["status"]> };
   const store = configureStore({ reducer: {
     runQueue: runQueueReducer,
     workspace: workspaceReducer,
     backends: (_value = { activeBackendId: null as string | null }) => ({ activeBackendId: state.backendId }),
   } });
   const invoke = vi.fn(async (channel: string, _args?: unknown[]) => {
-    if (channel === CHANNELS.runs.getById) return { success: true as const, data: { status: state.status } };
+    if (channel === CHANNELS.runs.getById) return { success: true as const, data: { status: state.status, providerId: state.providerId } };
     if (channel === CHANNELS.account.get) return { success: true as const, data: { id: "account" } };
     if (channel === CHANNELS.runs.inputStatus) return { success: true as const, data: { accepted: state.accepted } };
     state.status = "running";
@@ -87,9 +88,24 @@ describe("local run queue delivery", () => {
     expect(h.messages().map((entry) => entry.id)).toEqual(["second", "third", "first"]);
     h.state.status = "succeeded";
     await h.controller.pump();
-    expect(h.sends()[0][1]).toEqual([expect.objectContaining({ message: "second", clientUserMessageId: "second" })]);
+    expect(h.sends()[0][1]).toEqual([expect.objectContaining({
+      message: "second", clientUserMessageId: "second", additionalDirectories: ["/folder"],
+    })]);
     expect(h.serializeUploads).toHaveBeenCalledWith(second.uploadOwnerKey);
     expect(h.messages().map((entry) => entry.id)).toEqual(["third", "first"]);
+  });
+
+  it("delivers a queued message with stale folders to a provider without folder support", async () => {
+    const h = harness();
+    h.add("Continue after handoff");
+    h.state.status = "succeeded";
+    h.state.providerId = "antigravity";
+
+    await h.controller.pump();
+
+    expect(h.sends()).toEqual([[CHANNELS.runs.continue, [expect.objectContaining({ message: "Continue after handoff" })]]]);
+    expect(h.sends()[0][1]?.[0]).not.toHaveProperty("additionalDirectories");
+    expect(h.messages()).toEqual([]);
   });
 
   it("uses the new FIFO head when reordered during a pending status read", async () => {

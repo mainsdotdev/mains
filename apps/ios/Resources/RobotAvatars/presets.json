@@ -89,77 +89,77 @@
       "presets": [
         {
           "id": "specialist-travel",
-          "label": "Travel Planner",
+          "label": "Suitcase",
           "color": "mint"
         },
         {
           "id": "specialist-kitchen",
-          "label": "Kitchen Mate",
+          "label": "Cooking pot",
           "color": "coral"
         },
         {
           "id": "specialist-cloud",
-          "label": "Cloud Specialist",
+          "label": "Cloud",
           "color": "cyan"
         },
         {
           "id": "specialist-law",
-          "label": "Lawyer",
+          "label": "Law book",
           "color": "violet"
         },
         {
           "id": "specialist-sports",
-          "label": "Sports Mate",
+          "label": "Stopwatch",
           "color": "lime"
         },
         {
           "id": "specialist-writer",
-          "label": "Writer",
+          "label": "Fountain pen",
           "color": "blue"
         },
         {
           "id": "specialist-research",
-          "label": "Researcher",
+          "label": "Microscope",
           "color": "lime"
         },
         {
           "id": "specialist-finance",
-          "label": "Finance Mate",
+          "label": "Abacus",
           "color": "amber"
         },
         {
           "id": "specialist-design",
-          "label": "Designer",
+          "label": "Color swatches",
           "color": "violet"
         },
         {
           "id": "specialist-developer",
-          "label": "Developer",
+          "label": "Macro pad",
           "color": "mint"
         },
         {
           "id": "specialist-photo",
-          "label": "Photographer",
+          "label": "Camera",
           "color": "amber"
         },
         {
           "id": "specialist-garden",
-          "label": "Gardener",
+          "label": "Watering can",
           "color": "mint"
         },
         {
           "id": "specialist-music",
-          "label": "Music Mate",
+          "label": "Metronome",
           "color": "coral"
         },
         {
           "id": "specialist-language",
-          "label": "Language Mate",
+          "label": "Speech bubbles",
           "color": "blue"
         },
         {
           "id": "specialist-projects",
-          "label": "Project Manager",
+          "label": "Clipboard",
           "color": "amber"
         },
         {

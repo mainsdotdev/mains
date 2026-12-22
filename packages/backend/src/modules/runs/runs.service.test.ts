@@ -4633,7 +4633,7 @@ describe("runsService", () => {
         const page = runsRepo.findHistoryPage({ runId, profile });
         expect(page.artifacts.map((row) => row.content)).toEqual(["Question 1", "Reply 1"]);
         expect(page.artifacts[0].metadata).not.toHaveProperty("clientUserMessageId");
-        expect(page.artifacts[1].metadata).toEqual({ forkHistory: true, source: "agent_message", forkTurnId: "turn-1" });
+        expect(page.artifacts[1].metadata).toEqual({ forkHistory: true, forkProviderId: "codex", source: "agent_message", forkTurnId: "turn-1" });
       }
       expect(runsRepo.listAttachments(runId).map((item) => item.id)).toEqual(["attachment-1"]);
       expect(runsRepo.findHistoryPage({ runId: "source", profile: "mobile" }).turns[0].metadata).toMatchObject({ providerTurnId: "turn-1" });
@@ -4693,7 +4693,7 @@ describe("runsService", () => {
       const { runId } = await runsService.forkRun(request);
       const page = runsRepo.findHistoryPage({ runId });
       expect(page.artifacts.slice(4).map((row) => row.content)).toEqual(["Recovered question", "Progress", "Final answer"]);
-      expect(page.artifacts[4].metadata).toEqual({ source: "user", forkHistory: true, forkTurnId: "turn-3" });
+      expect(page.artifacts[4].metadata).toEqual({ source: "user", forkHistory: true, forkProviderId: "codex", forkTurnId: "turn-3" });
     });
 
     it("never acknowledges or recovers a parent's delivery into a fork", async () => {

@@ -112,6 +112,18 @@ import type { MainsToolContext } from "../mains-tools.core";
 import { toClaudeTools } from "../mains-tools.registry";
 
 const CLAUDE_FABLE_CONTEXT_WINDOW = 1_000_000;
+const CLAUDE_PICKER_OPTIONS = [
+  { model: "claude-opus-5-6", label: "Opus 5.6" },
+  { model: "claude-opus-5-5", label: "Opus 5.5" },
+  { model: "claude-sonnet-5-6", label: "Sonnet 5.6" },
+  { model: "claude-sonnet-5-5", label: "Sonnet 5.5" },
+  { model: "claude-fable-5-2", label: "Fable 5.2" },
+  { model: "claude-haiku-5-5", label: "Haiku 5.5" },
+  { model: "claude-fable-5-1", label: "Fable 5.1" },
+  { model: "claude-haiku-4-5-20251001", label: "Haiku 4.5" },
+  { model: "claude-sonnet-5", label: "Sonnet 5" },
+];
+const CLAUDE_PICKER_ORDER = new Map(CLAUDE_PICKER_OPTIONS.map(({ model }, index) => [model, index]));
 
 // ─────────────────────────────────────────────────────────────
 // SDK type sketches (the SDK is loaded via dynamic import to keep the
@@ -893,6 +905,14 @@ interface SDKModelInfo {
   supportedEffortLevels?: ("low" | "medium" | "high" | "xhigh" | "max")[];
   supportsAutoMode?: boolean;
   supportsAdaptiveThinking?: boolean;
+}
+
+function claudePickerRank(model: SDKModelInfo): number {
+  // Keep the SDK's rolling IDs for saved selections. Use their resolved
+  // version for ordering, without grouping custom IDs or [1m] variants.
+  const id = /^(opus|sonnet|fable|haiku)$/.test(model.value)
+    ? model.resolvedModel ?? model.value : model.value;
+  return CLAUDE_PICKER_ORDER.get(id) ?? CLAUDE_PICKER_ORDER.size;
 }
 
 interface SDKSlashCommand {
@@ -3240,40 +3260,40 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
   });
 
   async function loadModels(context: ResourceReadContext): Promise<ModelInfo[]> {
-    const sdkModels = await withControlQuery((query) => query.supportedModels(), undefined, context.signal);
+    const readsUserSettings = config.settingSources?.includes("user") ?? true;
+    const userPicker = readsUserSettings ? readJsonFileSafe(path.join(pluginsDir(), "..", "settings.json"))?.modelPicker : undefined;
+    const hasUserPicker = Array.isArray(userPicker?.options);
+    const sdkModels = await withControlQuery((query) => query.supportedModels(), undefined, context.signal, false,
+      hasUserPicker ? undefined : { settings: { modelPicker: { options: CLAUDE_PICKER_OPTIONS } } });
     context.assertCurrent();
     if (!sdkModels || sdkModels.length === 0) throw new Error("SDK returned no models");
 
-    // Drop the SDK's synthetic "default" entry ("Use the default model
-    // (currently …)"). It's redundant with the concrete model it resolves
-    // to (Opus 4.8) and just duplicates a row in the picker. Guard against
-    // an account whose only offering is "default" so the list never empties.
-    const selectableSdkModels =
-      sdkModels.length > 1
-        ? sdkModels.filter((m) => m.value !== "default")
-        : sdkModels;
+    const concreteModels = sdkModels.filter(({ value }) => value !== "default");
+    const availableModels = concreteModels.length ? concreteModels : sdkModels;
+    const pickerModels = hasUserPicker ? availableModels : [...availableModels].sort((a, b) => claudePickerRank(a) - claudePickerRank(b));
 
     const defaultModelId = resolveClaudeDefaultModelId(
       sdkModels,
       config.defaultModel,
     );
 
-    const models: ModelInfo[] = selectableSdkModels.map((sdkModel) => {
+    const models: ModelInfo[] = pickerModels.map((sdkModel) => {
       const id = sdkModel.value;
-      const isFable = id === "fable" || (sdkModel.resolvedModel ?? id).startsWith("claude-fable-");
-      const defaultContextWindow = id.includes("haiku") ? 128_000 : 200_000;
+      const resolvedModel = sdkModel.resolvedModel ?? id;
+      const isFable = id === "fable" || resolvedModel.startsWith("claude-fable-");
+      const defaultContextWindow = resolvedModel.includes("haiku") ? 128_000 : 200_000;
       // Older CLIs may omit supportsFastMode from the model catalogue.
       const fallbackFastMode = id === "opus[1m]";
       return {
         id,
-        displayName: sdkModel.displayName,
+        displayName: sdkModel.displayName || (id === "default" ? "Default (recommended)" : id),
         description: sdkModel.description,
         isDefault: sdkModel.value === defaultModelId,
         capabilities: {
           streaming: true,
           vision: true,
           functionCalling: true,
-          reasoning: sdkModel.value.includes("opus"),
+          reasoning: resolvedModel.includes("opus"),
         },
         contextWindow: isFable ? CLAUDE_FABLE_CONTEXT_WINDOW : defaultContextWindow,
         supportsFastMode: sdkModel.supportsFastMode ?? fallbackFastMode,
@@ -5957,13 +5977,13 @@ function getDefaultModels(defaultModel?: string): ModelInfo[] {
  * is an API id and never matched an SDK alias at all) must not leave the
  * catalogue with no default. Otherwise fall back to the SDK's synthetic
  * "default" entry, which names the concrete model the CLI resolves to
- * ("Use the default model (currently …)"); we drop that entry from the picker,
- * but its text is the only signal for the CLI's own choice. Longest display
- * name wins so "Claude Opus [1M]" beats "Claude Opus" on the same hint.
+ * ("Use the default model (currently …)"). Prefer the concrete row so
+ * existing conversations still use the same default selection. Longest
+ * display name wins so "Claude Opus [1M]" beats "Claude Opus" on the same hint.
  * Failing both, the SDK lists models in preference order — take the first.
  */
 export function resolveClaudeDefaultModelId(
-  sdkModels: Array<{ value: string; displayName?: string; description?: string }>,
+  sdkModels: Array<{ value: string; resolvedModel?: string; displayName?: string; description?: string }>,
   configuredDefault?: string,
 ): string | undefined {
   const selectable = sdkModels.filter((m) => m.value !== "default");
@@ -5973,6 +5993,11 @@ export function resolveClaudeDefaultModelId(
   }
 
   const synthetic = sdkModels.find((m) => m.value === "default");
+  if (synthetic?.resolvedModel) {
+    const resolved = pool.find((m) => m.value === synthetic.resolvedModel) ??
+      pool.find((m) => m.resolvedModel === synthetic.resolvedModel);
+    if (resolved) return resolved.value;
+  }
   const hint = `${synthetic?.displayName ?? ""} ${synthetic?.description ?? ""}`
     .trim()
     .toLowerCase();
@@ -5981,7 +6006,9 @@ export function resolveClaudeDefaultModelId(
     let namedLength = 0;
     for (const model of pool) {
       const name = model.displayName?.trim().toLowerCase();
-      if (!name || !hint.includes(name)) continue;
+      if (!name) continue;
+      const start = hint.indexOf(name);
+      if (start < 0 || /^\.\d/.test(hint.slice(start + name.length))) continue;
       if (name.length > namedLength) {
         namedId = model.value;
         namedLength = name.length;

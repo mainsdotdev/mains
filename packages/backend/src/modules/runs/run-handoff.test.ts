@@ -27,7 +27,7 @@ import { runQueueProjections } from "./run-queue-projection";
 import { insertRunInputArtifact } from "./run-input-artifact";
 import { runSessionRegistry } from "./run-session-registry";
 
-const adapter = vi.hoisted(() => ({ startRun: vi.fn(), continueRun: vi.fn(), canResumeSession: vi.fn(), detachSession: vi.fn() }));
+const adapter = vi.hoisted(() => ({ startRun: vi.fn(), continueRun: vi.fn(), canResumeSession: vi.fn(), detachSession: vi.fn(), forkIdleSession: vi.fn() }));
 vi.mock("../../db/client", () => ({ getDb: () => db }));
 vi.mock("../providers/adapters", async (load) => ({
   ...await load<typeof import("../providers/adapters")>(),
@@ -75,6 +75,7 @@ beforeEach(() => {
   adapter.detachSession.mockReset();
   adapter.continueRun.mockReset().mockResolvedValue({ status: "succeeded" });
   adapter.canResumeSession.mockReset().mockResolvedValue(false);
+  adapter.forkIdleSession.mockReset();
   adapter.startRun.mockReset().mockResolvedValue({ status: "succeeded" });
 });
 
@@ -238,6 +239,48 @@ describe("Code provider handoff", () => {
 
 describe("in-place handoff", () => {
   const change = { runId: sourceRunId, sourceProviderId: "claude_code", targetSpaceId: "space-codex" };
+
+  it("keeps the forked Claude prompts and first Codex turn attributed after a handoff", async () => {
+    await runsRepo.updateRun(sourceRunId, { sessionId: "claude-original" });
+    const turn = createRunTurn(db, { runId: sourceRunId, turnIndex: 0, status: "completed" });
+    await insertRunInputArtifact(sourceRunId, { type: "artifact", kind: "user-prompt", content: "Review the export",
+      metadata: { turnId: turn.id } });
+    const reply = createRunArtifact(db, { runId: sourceRunId, kind: "report", content: "The export is ready",
+      metadata: JSON.stringify({ turnId: turn.id, source: "assistant.message", providerMessageId: "claude-reply" }) });
+    adapter.canResumeSession.mockResolvedValue(true);
+    adapter.forkIdleSession.mockResolvedValue({ sessionId: "claude-fork" });
+    const { runId } = await runsService.forkRun({ sourceRunId, accountId: "default", lastMessageArtifactId: reply.id });
+
+    await runsService.handoffInPlace({ ...change, runId });
+    const inherited = await runsService.getHistoryPage({ runId });
+    expect(inherited.turns).toEqual([]);
+    expect(inherited.artifacts.map(row => row.metadata?.forkProviderId)).toEqual(["claude_code", "claude_code"]);
+
+    await runsService.continueRun({ runId, accountId: "default", message: "Check the tests" });
+    await runSessionRegistry.whenIdle(runId);
+    const page = await runsService.getHistoryPage({ runId });
+    expect(page.turns.map(row => row.metadata?.forkPredecessorProviderId)).toEqual(["claude_code"]);
+    expect((await runsRepo.findRunById(sourceRunId))?.providerId).toBe("claude_code");
+  });
+
+  it("recovers the Claude source of a legacy fork even when the first Codex prompt is paged separately", async () => {
+    const { id: runId } = createRun(db, { providerId: "codex", spaceId: "space-codex", status: "succeeded", sessionId: "codex-fork" });
+    const old = { runId, createdAt: new Date(1000) };
+    createRunArtifact(db, { ...old, kind: "user-prompt" as "report", content: "Old prompt",
+      metadata: JSON.stringify({ forkHistory: true }) });
+    createRunArtifact(db, { ...old, kind: "report", content: "Old reply",
+      metadata: JSON.stringify({ forkHistory: true, source: "assistant.message" }) });
+    const turn = createRunTurn(db, { runId, turnIndex: 0, status: "completed", startedAt: new Date(2000) });
+    const current = createRunArtifact(db, { runId, kind: "user-prompt" as "report", content: "First Codex prompt",
+      createdAt: new Date(2000), metadata: JSON.stringify({ turnId: turn.id }) });
+
+    const full = runsRepo.findHistoryPage({ runId });
+    expect(full.artifacts.map(row => row.metadata?.forkProviderId)).toEqual(["claude_code", "claude_code", undefined]);
+    const page = runsRepo.findHistoryPage({ runId, direction: "refresh",
+      cursor: { timestamp: 2000, source: "artifact", id: current.id } });
+    expect(page.artifacts.map(row => row.content)).toEqual(["First Codex prompt"]);
+    expect(page.turns[0]?.metadata).toMatchObject({ forkPredecessorProviderId: "claude_code" });
+  });
 
   it("offers only ready, mode-compatible phone targets without exposing worktree details", async () => {
     const options = await mobileHandoffTargets(sourceRunId, "antigravity");

@@ -338,6 +338,9 @@ const workspaceSlice = createSlice({
     setRunDirectoryDraft: (state, { payload }: PayloadAction<{ key: string; directories: string[] }>) => {
       state.runDirectoryDrafts[payload.key] = payload.directories;
     },
+    clearRunDirectoryDraft: (state, { payload }: PayloadAction<string>) => {
+      delete state.runDirectoryDrafts[payload];
+    },
     setMcpAppRunId: (state, action: PayloadAction<{ key: string; runId: string | null }>) => {
       if (action.payload.runId) state.mcpAppRunIdByKey[action.payload.key] = action.payload.runId;
       else delete state.mcpAppRunIdByKey[action.payload.key];
@@ -740,6 +743,7 @@ export const {
   setDraftText,
   setPrimaryChatDraft,
   setRunDirectoryDraft,
+  clearRunDirectoryDraft,
   setMcpAppRunId,
   replaceMcpAppContext,
   forgetRunUiState,

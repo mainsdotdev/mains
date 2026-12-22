@@ -412,7 +412,11 @@ export function matchPromptTurns(
   let turnIndex = -1;
   groups.forEach((group, groupIndex) => {
     const metadata = group.events[0]?.metadata;
-    if (!isUserPromptGroup(group) || metadata?.forkHistory) return;
+    if (!isUserPromptGroup(group)) return;
+    if (metadata?.forkHistory === true) {
+      if (isProviderId(metadata.forkProviderId)) promptProviders.set(groupIndex, metadata.forkProviderId);
+      return;
+    }
     const startsTurn = isTurnStartingPromptGroup(group);
     // A page may start mid-turn. Only legacy prompts need positional matching.
     if (typeof metadata?.turnId === "number") {
@@ -428,11 +432,12 @@ export function matchPromptTurns(
     if (isProviderId(toProviderId)) promptProviders.set(groupIndex, toProviderId);
 
     // A steer shares its turn's bubble color without starting another handoff.
+    if (!startsTurn) return;
     const from = orderedTurns[turnIndex - 1];
-    if (!startsTurn || !from || from.turnIndex + 1 !== to.turnIndex) return;
-    const fromModel = from.model?.trim() ?? "";
+    if (to.turnIndex !== 0 && (!from || from.turnIndex + 1 !== to.turnIndex)) return;
+    const fromModel = from?.model?.trim() ?? "";
     const toModel = to.model?.trim() ?? "";
-    const fromProviderId = from.metadata?.handoffProviderId;
+    const fromProviderId = to.turnIndex === 0 ? to.metadata?.forkPredecessorProviderId : from?.metadata?.handoffProviderId;
     if (isProviderId(fromProviderId) && isProviderId(toProviderId) && fromProviderId !== toProviderId) {
       modelChanges.set(groupIndex, { fromModel, toModel, handoff: { fromProviderId, toProviderId } });
     } else if (fromModel && toModel && fromModel.toLowerCase() !== toModel.toLowerCase()) {

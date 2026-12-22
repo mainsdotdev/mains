@@ -1227,7 +1227,7 @@ export function WorkspaceInput({
           <Button onClick={runQueue.onCancelEdit} className="rounded-lg px-2 py-1 text-primary-800 hover:bg-primary-200/50 dark:text-primary-200 dark:hover:bg-primary/5">Cancel edit</Button>
         </div>}
         <ContextChips />
-        {additionalDirectories.length > 0 && (
+        {activeDescriptor.supportsAdditionalDirectories && additionalDirectories.length > 0 && (
           <div className="flex flex-wrap gap-1.5 px-4 pt-3">
             {additionalDirectories.map((folderPath) => (
               <Tooltip

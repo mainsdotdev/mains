@@ -54,13 +54,15 @@ export function AssistantCompanion({ accountId, assistantId, runId, ownerKey, on
   // Reuse the draft when a neighbouring Mate becomes the primary chat.
   const composer = isAssistantsRoute(pathname) ? mateChatKey(backendId, assistantId, selected) : ownerKey;
   return <>
-    {host && createPortal(<AssistantProfileButton assistant={assistant} avatarState={state} triggerId={triggerId} panelId={panelId}
+    {host && selected && createPortal(<AssistantProfileButton assistant={assistant} avatarState={state} triggerId={triggerId} panelId={panelId}
       isPanelOpen={open} onOpenDetails={() => show(tab)} />, host)}
     <div className={open ? "hidden" : "contents"} inert={open}>
       {selected && !welcome && (!run || run.isArchived || run.assistantId !== assistantId)
         ? <Muted>{loadingRun ? "Opening chat…" : "Chat unavailable"}</Muted>
         : <ComposerOwnerContext.Provider value={composer}>
           <AssistantChat key={composer} assistant={assistant} welcome={welcome} animateWelcome={!!welcome} selectedRunId={selected}
+            welcomeName={!selected ? <AssistantProfileButton assistant={assistant} triggerId={triggerId} panelId={panelId}
+              isPanelOpen={open} onOpenDetails={() => show(tab)} appearance="welcome" /> : undefined}
             onSelectRun={onSelectRun} onOpenDetails={() => show(tab)} onOpenChats={() => show("chats")} />
         </ComposerOwnerContext.Provider>}
     </div>

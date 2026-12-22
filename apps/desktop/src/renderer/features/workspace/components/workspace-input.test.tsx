@@ -150,6 +150,27 @@ describe("New chat focus", () => {
   });
 });
 
+it("removes additional folder chips when the composer switches to an unsupported provider", () => {
+  const store = configureStore({ reducer: { workspace: workspaceReducer } });
+  const composer = (providerId: string) => (
+    <Provider store={store}>
+      <KeyboardShortcutsProvider>
+        <WorkspaceInput mode="developer" providerId={providerId} goal="Keep this draft"
+          onGoalChange={vi.fn()} onSubmit={vi.fn()} activeRun={undefined} isLoading={false}
+          additionalDirectories={["/projects/extra"]} />
+      </KeyboardShortcutsProvider>
+    </Provider>
+  );
+  const view = render(composer("claude_code"));
+  const folder = { name: "Remove access to /projects/extra" };
+  expect(screen.getByRole("button", folder)).toBeTruthy();
+  view.rerender(composer("codex"));
+  expect(screen.getByRole("button", folder)).toBeTruthy();
+  view.rerender(composer("antigravity"));
+  expect(screen.queryByRole("button", folder)).toBeNull();
+  expect(screen.getByRole("textbox").textContent).toBe("Keep this draft");
+});
+
 describe("Codex follow-up suggestion", () => {
   const suggestion = "Run the focused tests.";
   const completedRun = {

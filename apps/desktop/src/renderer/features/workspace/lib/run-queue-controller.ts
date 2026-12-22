@@ -1,4 +1,5 @@
-import type { RunStatus } from "@/lib/redux/api/runsApi";
+import { getProviderVariantById } from "@/lib/provider-variants";
+import type { Run, RunStatus } from "@/lib/redux/api/runsApi";
 import type { Transport } from "@/lib/transport/types";
 import { CHANNELS } from "@mains/contracts/channels";
 import { isRunInputDeliveryUncertain, isRunResponseBusy } from "@mains/contracts/run-input";
@@ -63,8 +64,9 @@ export function createRunQueueController(deps: QueueControllerDeps) {
     let invoked = false;
     let accepted = false;
     try {
+      let supportsAdditionalDirectories = false;
       if (delivery === "queue") {
-        const run = await invoke<{ status: RunStatus; isArchived?: boolean } | null>(transport, CHANNELS.runs.getById, [queue.runId]);
+        const run = await invoke<Pick<Run, "status" | "isArchived" | "providerId"> | null>(transport, CHANNELS.runs.getById, [queue.runId]);
         if (!run) { clear(ownerKey); return false; }
         if (!isCurrent(queue.backendId, transport)) return false;
         dispatch(observeQueuedRunStatus({ ownerKey, status: run.status }));
@@ -74,6 +76,7 @@ export function createRunQueueController(deps: QueueControllerDeps) {
         }
         if (!canContinueRunQueue(run.status, queue.resumeRequested)) return false;
         if (queue.resumeRequested && (run.status === "failed" || run.status === "canceled")) dispatch(resumeRunQueue(ownerKey));
+        supportsAdditionalDirectories = getProviderVariantById(run.providerId)?.supportsAdditionalDirectories ?? false;
       }
       // Editing/removal may have happened while the status read was pending.
       const current = queueFor(ownerKey);
@@ -100,7 +103,8 @@ export function createRunQueueController(deps: QueueControllerDeps) {
       await invoke(transport, delivery === "steer" ? CHANNELS.runs.steer : CHANNELS.runs.continue, [{
         runId: queue.runId, accountId: account.id, message: message.text,
         clientUserMessageId: message.id, additionalContext: initialContext, ...context,
-        ...(delivery === "queue" ? { model: message.model, conversationSettings: message.conversationSettings, additionalDirectories: message.additionalDirectories } : {}),
+        ...(delivery === "queue" ? { model: message.model, conversationSettings: message.conversationSettings } : {}),
+        ...(supportsAdditionalDirectories && { additionalDirectories: message.additionalDirectories }),
       }]);
       remove(ownerKey, message, true);
       accepted = true;

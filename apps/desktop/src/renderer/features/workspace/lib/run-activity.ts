@@ -1,3 +1,5 @@
+/// <reference lib="es2022.intl" />
+
 import { isTerminalRunStatus } from "@mains/contracts/runs";
 import type { TranscriptStream } from "@mains/contracts/transcript-stream";
 
@@ -9,12 +11,15 @@ export interface RunActivityStream extends TranscriptStream {
 }
 
 const EMPTY: readonly RunActivityStream[] = [];
+const thoughtSentences = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "sentence" }) : undefined;
 
 /** Provider aliases are normalized before either surface reads live activity. */
 export function runActivityKind(event: { kind: string; streamId?: string; metadata?: Record<string, unknown> }): ActivityKind | undefined {
   if (event.metadata?.voice || event.metadata?.isFromSubagent || event.metadata?.parentToolCallId) return undefined;
   if (event.kind === "thinking" || event.kind === "tool_progress" || event.kind === "sleep") return event.kind;
-  if (event.metadata?.source === "agent_thinking_streaming" || /^(codex|claude|cursor)-think-/.test(event.streamId ?? "")) return "thinking";
+  const source = event.metadata?.source;
+  if (source === "agent_thinking_streaming" || source === "agent_thought_streaming" ||
+      /^(codex|claude|cursor)-think-/.test(event.streamId ?? "")) return "thinking";
   if (event.streamId?.startsWith("codex-cmd-")) return "tool_progress";
   return undefined;
 }
@@ -29,6 +34,13 @@ export function plainActivityText(text: string): string {
     .replace(/`(.+?)`/g, "$1")
     .replace(/^#+\s*/gm, "")
     .trim();
+}
+
+function latestAntigravityThought(content: string): string {
+  const lineStart = Math.max(content.lastIndexOf("\n"), content.lastIndexOf("\r")) + 1;
+  const line = plainActivityText(content.slice(lineStart));
+  return thoughtSentences?.segment(line).containing(line.length - 1)?.segment.trim() ??
+    line.split(/[.!?]+\s+(?=\S)|[。！？]+\s*(?=\S)/u).pop() ?? line;
 }
 
 /** Holds the current activity of each live run. */
@@ -54,11 +66,15 @@ export function createRunActivityStore() {
       if (!kind || !event.streamId || finished.has(runId)) return;
       const previous = snapshot.get(runId) ?? EMPTY;
       const existing = previous.find((stream) => stream.kind === kind);
+      const content = event.content ?? "";
+      const trimmed = content.trim();
       // An old stream's retirement must not erase its replacement.
-      if (!event.content?.trim() && existing?.streamId !== event.streamId) return;
+      if (!trimmed && existing?.streamId !== event.streamId) return;
       const streams = previous.filter((stream) => stream.kind !== kind);
-      if (event.content?.trim()) streams.push({
-        id: `stream-${event.streamId}`, type: "artifact", kind, content: event.content,
+      if (trimmed) streams.push({
+        id: `stream-${event.streamId}`, type: "artifact", kind,
+        // Antigravity sends cumulative snapshots of a thought.
+        content: kind === "thinking" && event.streamId.startsWith("antigravity-") ? latestAntigravityThought(trimmed) : content,
         metadata: event.metadata, streamId: event.streamId,
         timestamp: existing?.streamId === event.streamId ? existing.timestamp : ts,
       });

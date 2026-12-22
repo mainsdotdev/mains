@@ -234,6 +234,36 @@ it("shows the provider icons and direction only for a recorded in-place handoff"
   expect(view.getByRole("note", { name: /Model changed from/ })).toBeTruthy();
 });
 
+it("keeps Claude fork bubbles and puts one handoff notice before the first Codex prompt", () => {
+  const inherited = [
+    { ...prompt, id: "fork-prompt", content: "Inherited Claude prompt",
+      metadata: { kind: "user-prompt", forkHistory: true, forkProviderId: "claude_code" } },
+    { ...prompt, id: "fork-reply", content: "Inherited Claude reply",
+      metadata: { kind: "report", forkHistory: true, forkProviderId: "claude_code" } },
+  ];
+  const codexPrompts = [1, 2].map(id => ({ ...prompt, id: `prompt-${id}`, content: `Codex prompt ${id}`,
+    timestamp: new Date((id + 1) * 1000), metadata: { kind: "user-prompt", turnId: id } }));
+  const turns = [1, 2].map(id => ({ id, runId: run.id, turnIndex: id - 1, promptContent: `Q${id}`, responseContent: "A",
+    startedAt: (id + 1) * 1000, endedAt: (id + 1) * 1000, elapsedMs: 0, status: "completed" as const, createdAt: (id + 1) * 1000,
+    inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null, costMicros: null, modelUsage: null,
+    model: "gpt-6.1-terra", metadata: id === 1 ? { forkPredecessorProviderId: "claude_code" } : null }));
+
+  const view = render(<WorkspaceEvents {...props} currentEvents={inherited} turns={[]} />);
+  expect(view.getByText("Inherited Claude prompt").dataset.provider).toBe("claude_code");
+  expect(view.queryByText("Context handoff")).toBeNull();
+
+  view.rerender(<WorkspaceEvents {...props} currentEvents={[...inherited, ...codexPrompts]} turns={turns} />);
+  const notice = view.getByRole("note", { name: /Context handoff from Claude to Codex/ });
+  const first = view.getByText("Codex prompt 1");
+  expect(view.getByText("Inherited Claude prompt").dataset.provider).toBe("claude_code");
+  expect(first.dataset.provider).toBe("codex");
+  expect(notice.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(view.getAllByText("Context handoff")).toHaveLength(1);
+
+  view.rerender(<WorkspaceEvents {...props} currentEvents={codexPrompts} turns={turns} />);
+  expect(view.getByRole("note", { name: /Context handoff from Claude to Codex/ })).toBeTruthy();
+});
+
 it("labels the handoff with the source provider and opens that chat", async () => {
   const source: Run = { ...run, id: "source-run", providerId: "claude_code", status: "succeeded" };
   const destination = { ...run, configSnapshot: { providerHandoff: { sourceRunId: source.id } } };
@@ -457,6 +487,61 @@ it.each(["default", "assistant"] as const)("restores the %s Thinking line after 
       expect(await view.findByText("Running npm test")).toBeTruthy();
       expect(view.queryByText("Sleeping")).toBeNull();
     }
+  } finally {
+    view.unmount();
+    resetTransport();
+  }
+});
+
+it("shows Antigravity's latest thought only in the single-line activity footer", async () => {
+  const listeners = new Set<(data: unknown) => void>();
+  setTransport({
+    kind: "test", invoke: async () => ok(undefined), status: () => "connected", onStatusChange: () => () => {},
+    subscribe(channel, listener) {
+      if (channel === CHANNELS.runs.ephemeralEvent) listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  });
+  const agy = { ...run, providerId: "antigravity" };
+  const persisted = new Set<string>();
+  function Transcript() {
+    useRunActivityLifecycle();
+    const { streamingEvents } = useStreamingEvents(agy.id, persisted);
+    return <WorkspaceEvents {...props} runs={[agy]} variant="antigravity"
+      currentEvents={mergeTranscriptStreams([prompt], streamingEvents, false)} />;
+  }
+  const send = (source: string, streamId: string, content: string) => act(() => {
+    for (const listener of listeners) listener({ runId: agy.id, ts: 4000, event: {
+      type: "artifact", kind: "report", streamId, content, metadata: { source },
+    } });
+  });
+  const view = render(<Transcript />);
+  try {
+    const sendThought = (content: string) => send("agent_thought_streaming", "antigravity-run-turn-thought", content);
+    const first = "**Checking animation.**";
+    sendThought(first);
+    const line = await view.findByText("Checking animation.");
+    expect(line.closest("[data-transcript-list]")).toBeNull();
+    expect(line.classList.contains("truncate")).toBe(true);
+
+    const next = `${first}\n\nMeasuring the exit duration.`;
+    sendThought(next);
+    expect(await view.findByText("Measuring the exit duration.")).toBe(line);
+    expect(view.queryByText(/Checking animation/)).toBeNull();
+
+    sendThought(`${next} Checking the next fr`);
+    expect(await view.findByText("Checking the next fr")).toBe(line);
+    expect(view.queryByText(/Measuring the exit duration/)).toBeNull();
+    sendThought(`${next} Checking the next frame.`);
+    expect(await view.findByText("Checking the next frame.")).toBe(line);
+    sendThought(`${next} Checking the next frame.\n\n`);
+    expect(await view.findByText("Checking the next frame.")).toBe(line);
+
+    sendThought("");
+    expect(await view.findByText("Thinking")).toBeTruthy();
+    expect(view.queryByText(/Checking the next frame/)).toBeNull();
+    send("agent_message_streaming", "antigravity-run-turn-0", "The animation is ready.");
+    expect((await view.findByText("The animation is ready.")).closest("[data-transcript-list]")).toBeTruthy();
   } finally {
     view.unmount();
     resetTransport();

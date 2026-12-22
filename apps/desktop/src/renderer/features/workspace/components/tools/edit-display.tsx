@@ -20,6 +20,7 @@ export interface EditParams {
   // OpenCode params
   oldString?: string;
   newString?: string;
+  replacements?: readonly { before: string; after: string }[];
 }
 
 export function EditDisplay({
@@ -148,6 +149,19 @@ function parsePatch(
   const unifiedLines = extractUnifiedDiff(output);
   if (unifiedLines.length > 0) {
     return parsePatchLines(unifiedLines);
+  }
+
+  if (params.replacements) {
+    const lines: DiffLine[] = [];
+    let added = 0;
+    let removed = 0;
+    for (const { before, after } of params.replacements) {
+      const diff = editTextDiff(before, after);
+      for (const line of diff.lines) lines.push(line);
+      added += diff.added;
+      removed += diff.removed;
+    }
+    return { lines, added, removed };
   }
 
   // Fallback: build diff from old_string/new_string (Claude), old_str/new_str

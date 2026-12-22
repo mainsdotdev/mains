@@ -124,8 +124,8 @@ vi.mock("@/features/workspace/hooks/use-tool-approval", () => ({
 }));
 vi.mock("@/hooks/use-mode-config", () => ({ useModeConfig: () => ({ mode: "developer" }) }));
 vi.mock("@/features/assistants/components/assistant-chat", () => ({
-  AssistantChat: ({ assistant, selectedRunId, animateWelcome, onSelectRun }: {
-    assistant: Assistant; selectedRunId: string | null; animateWelcome?: boolean; onSelectRun(id: string): void;
+  AssistantChat: ({ assistant, selectedRunId, animateWelcome, welcomeName, onSelectRun }: {
+    assistant: Assistant; selectedRunId: string | null; animateWelcome?: boolean; welcomeName?: ReactNode; onSelectRun(id: string): void;
   }) => {
     const [animateIntro] = useState(animateWelcome);
     const dispatch = useAppDispatch();
@@ -133,6 +133,7 @@ vi.mock("@/features/assistants/components/assistant-chat", () => ({
       providerId: assistant.providerId, mode: assistant.spaceSnapshot.mode }, selectedRunId);
     useLayoutEffect(() => { dispatch(setComposerContextKey(owner)); }, [dispatch, owner]);
     return <div>
+      {welcomeName}
       <output data-testid="conversation" data-animate-welcome={animateIntro}>{selectedRunId ?? "draft"}</output>
       <button onClick={() => {
         mocks.chats = [{ id: "third", title: "Third release", goal: "Third", status: "succeeded", mode: "work", workspaceId: null,
@@ -948,12 +949,15 @@ describe("assistant profile and conversation", () => {
 
   it("starts a new chat from Chats and keeps previous conversations accessible after sending", async () => {
     setup("/assistants?assistant=release&run=second&tab=chats");
+    const header = within(screen.getByRole("banner", { name: "Assistant header" }));
     fireEvent.click(screen.getByRole("button", { name: "New chat" }));
     expect(screen.getByTestId("conversation").textContent).toBe("draft");
     expect(screen.queryByRole("tabpanel")).toBeNull();
+    expect(header.queryByRole("button", { name: "Release profile" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Release profile" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Send draft" }));
     await waitFor(() => expect(screen.getByTestId("conversation").textContent).toBe("third"));
-    fireEvent.click(screen.getByRole("button", { name: "Release profile" }));
+    fireEvent.click(header.getByRole("button", { name: "Release profile" }));
     const panel = screen.getByRole("tabpanel", { name: "Chats" });
     expect(within(panel).getByRole("button", { name: /^Third release/ }).getAttribute("aria-current")).toBe("page");
     fireEvent.click(within(panel).getByRole("button", { name: /^Second release/ }));
@@ -1434,7 +1438,8 @@ describe("assistant profile and conversation", () => {
       </EditorToolbarHost.Provider>
       <Location />
     </MemoryRouter></Provider>);
-    const trigger = within(toolbar).getByRole("button", { name: "Release profile" });
+    expect(within(toolbar).queryByRole("button", { name: "Release profile" })).toBeNull();
+    const trigger = screen.getByRole("button", { name: "Release profile" });
     const draft = screen.getByTestId("conversation");
     fireEvent.click(trigger);
     expect(trigger.getAttribute("aria-controls")).toBe(screen.getByRole("complementary").id);
@@ -1451,7 +1456,9 @@ describe("assistant profile and conversation", () => {
     const { container } = setup("/assistants?assistant=release&run=new");
     const column = container.querySelector("[data-assistant-chat-column]")!;
     const draft = screen.getByTestId("conversation");
-    fireEvent.click(screen.getByRole("button", { name: "Release profile" }));
+    const trigger = screen.getByRole("button", { name: "Release profile" });
+    expect(column.contains(trigger)).toBe(true);
+    fireEvent.click(trigger);
     const details = await screen.findByRole("complementary", { name: "About Release" });
     expect(column.contains(details)).toBe(true);
     expect(draft.closest("[inert]")).toBeTruthy();
@@ -1462,6 +1469,7 @@ describe("assistant profile and conversation", () => {
     fireEvent.click(within(details).getByRole("button", { name: "Close mate panel" }));
     expect(screen.getByTestId("conversation")).toBe(draft);
     expect(draft.closest("[inert]")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 
   it("opens assistant information from the header profile and keeps the selected chat", async () => {
@@ -1760,8 +1768,8 @@ describe("assistant profile and conversation", () => {
     expect(frost.getAttribute("aria-checked")).toBe("true");
     expect(within(form).getByRole("group", { name: "Frost robot preview" })).toBeTruthy();
     fireEvent.click(within(form).getByRole("radio", { name: "Themed Bots" }));
-    fireEvent.click(within(form).getByRole("radio", { name: "Designer" }));
-    expect(within(form).getByRole("group", { name: "Designer robot preview" })).toBeTruthy();
+    fireEvent.click(within(form).getByRole("radio", { name: "Color swatches" }));
+    expect(within(form).getByRole("group", { name: "Color swatches robot preview" })).toBeTruthy();
 
     fireEvent.keyDown(dialog, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "New mate" })).toBeNull();
@@ -1782,12 +1790,11 @@ describe("assistant profile and conversation", () => {
   it("keeps existing chats when a draft becomes a real conversation", async () => {
     const { store } = setup("/assistants?assistant=release&run=new");
     expect(screen.getByTestId("conversation").textContent).toBe("draft");
-    const profile = screen.getByRole("button", { name: "Release profile" });
     fireEvent.click(screen.getByRole("button", { name: "Send draft" }));
     await waitFor(() => expect(screen.getByTestId("conversation").textContent).toBe("third"));
     expect(mocks.chats.map(chat => chat.id)).toEqual(["third", "first", "second"]);
     expect(Object.values(store.getState().assistants.views)[0].activeRunId).toBe("third");
-    expect(screen.getByRole("button", { name: "Release profile" })).toBe(profile);
+    expect(within(screen.getByRole("banner", { name: "Assistant header" })).getByRole("button", { name: "Release profile" })).toBeTruthy();
     expect(screen.queryByRole("tablist")).toBeNull();
   });
 });

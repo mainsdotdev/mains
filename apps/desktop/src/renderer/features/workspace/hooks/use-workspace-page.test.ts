@@ -536,7 +536,10 @@ describe("project chat sidebar", () => {
     await waitFor(() => expect(page.result.current.composerRun?.id).toBe(run.id));
     expect(page.result.current.providerSpaces.map((space) => space.providerId)).toEqual(["claude_code", "codex"]);
     const key = page.result.current.ownerKey;
-    act(() => page.result.current.setGoal("Continue here"));
+    act(() => {
+      page.result.current.setGoal("Continue here");
+      page.result.current.setAdditionalDirectories(["/extra"]);
+    });
     const updated = { ...source, spaceId: "codex-space", providerId: "codex",
       configSnapshot: { handoffPending: true, conversationSettings: { model: "gpt", config: {} } } };
     mocks.handoffInPlace.mockResolvedValue({ success: true, data: updated });
@@ -550,10 +553,42 @@ describe("project chat sidebar", () => {
     expect(page.result.current.selectedModel).toBe("gpt");
     expect(page.store.getState().activeSpaceId).toBe("codex-space");
     expect(page.result.current.goal).toBe("Continue here");
+    expect(page.result.current.additionalDirectories).toEqual(["/extra"]);
     expect(mocks.continueRun).not.toHaveBeenCalled();
     await act(async () => { await page.result.current.handleExecute(); });
     expect(mocks.continueRun.mock.calls[0].slice(0, 3)).toEqual([run.id, "Continue here", "gpt"]);
     expect(mocks.executeRun).not.toHaveBeenCalled();
+    page.unmount();
+  });
+
+  it("clears a draft folder after handing off to a provider without folder support", async () => {
+    mocks.mode = "developer";
+    mocks.workspaceId = "ws-1";
+    const source = { ...run, mode: "developer", workspaceId: "ws-1" };
+    mocks.getByWorkspace.mockResolvedValue({ success: true, data: [source] });
+    mocks.getById.mockResolvedValue({ success: true, data: source });
+    const page = workspacePage();
+    await waitFor(() => expect(page.result.current.composerRun?.id).toBe(run.id));
+    const key = page.result.current.ownerKey;
+    act(() => {
+      page.result.current.setGoal("Keep this message");
+      page.result.current.setAdditionalDirectories(["/extra"]);
+    });
+
+    mocks.handoffInPlace.mockResolvedValueOnce({ success: false, error: "Provider unavailable" });
+    await act(async () => page.result.current.handleHandoff("cursor-space"));
+    expect(page.result.current.additionalDirectories).toEqual(["/extra"]);
+
+    const updated = { ...source, providerId: "cursor", spaceId: "cursor-space",
+      configSnapshot: { handoffPending: true, conversationSettings: { model: "composer", config: {} } } };
+    mocks.getById.mockResolvedValue({ success: true, data: updated });
+    mocks.handoffInPlace.mockResolvedValueOnce({ success: true, data: updated });
+    await act(async () => page.result.current.handleHandoff("cursor-space"));
+
+    expect(page.result.current.contextParts.providerId).toBe("cursor");
+    expect(page.result.current.additionalDirectories).toEqual([]);
+    expect(page.store.getState().workspace.runDirectoryDrafts[key]).toBeUndefined();
+    expect(page.result.current.goal).toBe("Keep this message");
     page.unmount();
   });
 
