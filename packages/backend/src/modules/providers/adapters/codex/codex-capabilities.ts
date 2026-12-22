@@ -305,12 +305,17 @@ function loadAppDirectory(): Map<string, AppDirectoryEntry> {
   }
 }
 
+function hasPluginAssetScheme(candidate: string): boolean {
+  // V8 can retain the last regex input. Match only the scheme prefix of a data URL.
+  return /^(https?:|data:)/i.test(candidate.slice(0, 6));
+}
+
 function pluginAssetUrl(
   ...candidates: Array<string | undefined | null>
 ): string | undefined {
   for (const candidate of candidates) {
     if (!candidate) continue;
-    if (/^(https?:|data:)/i.test(candidate)) return candidate;
+    if (hasPluginAssetScheme(candidate)) return candidate;
     const dataUrl = fileToDataUrl(candidate);
     if (dataUrl) return dataUrl;
   }
@@ -324,7 +329,7 @@ async function mapPluginCatalog(result: Record<string, unknown>, signal?: AbortS
     for (const candidate of candidates) {
       signal?.throwIfAborted();
       if (!candidate) continue;
-      if (/^(https?:|data:)/i.test(candidate)) return candidate;
+      if (hasPluginAssetScheme(candidate)) return candidate;
       let read = assets.get(candidate);
       if (!read) {
         read = fs.promises.readFile(candidate, { signal }).then((data) => {
@@ -729,6 +734,7 @@ export function createCodexCapabilities(
   });
   const installedPlugins = createAsyncResourceLifecycle<PluginListResponse>({
     ttlMs: INSTALLED_PLUGINS_TTL_MS,
+    evictOnExpiry: true,
     load: (workspacePath, context) => fetchPluginList("plugin/installed", workspacePath || undefined, context),
   });
   const mcpAppPluginSources = createAsyncResourceLifecycle<Pick<McpAppPluginSource, "connectorIds" | "mcpServers"> & { skills: PluginDetail["skills"] }>({

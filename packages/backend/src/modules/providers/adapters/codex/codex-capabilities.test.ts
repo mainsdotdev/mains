@@ -224,6 +224,36 @@ describe("Codex capabilities", () => {
     });
     await capabilities.listInstalledPlugins(); await repeated;
     expect(vi.mocked(server.sendRequest).mock.calls.filter(([method]) => method === "plugin/installed")).toHaveLength(1);
+    capabilities.shutdown();
+  });
+
+  it("uses a fresh workspace's installed plugins as fallback and lets them expire after five minutes", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    let offline = false;
+    const server = { sendRequest: vi.fn(async (method: string, params?: { cwds?: string[] }) => {
+      if (method === "experimentalFeature/list") return { data: [{ name: "plugins", enabled: true }], nextCursor: null };
+      if (offline) throw new Error("offline");
+      return { marketplaces: [{ name: "local", path: params?.cwds?.[0], plugins: [] }] };
+    }) } as unknown as CodexAppServer;
+    const capabilities = createCodexCapabilities({ ensureServer: async () => server, getRunningServer: () => server,
+      getCliHealth: vi.fn(), logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } });
+    try {
+      await capabilities.listInstalledPlugins(false, "/older");
+      vi.advanceTimersByTime(1);
+      await capabilities.listInstalledPlugins(false, "/younger");
+      vi.advanceTimersByTime(5 * 60_000 - 2);
+      offline = true;
+      await expect(capabilities.listInstalledPlugins(true, "/older")).resolves.toMatchObject({
+        marketplaces: [{ path: "/older" }], remoteSyncError: "offline",
+      });
+      vi.advanceTimersByTime(1);
+      await expect(capabilities.listInstalledPlugins(false, "/older")).resolves.toMatchObject({
+        marketplaces: [], remoteSyncError: "offline",
+      });
+      await expect(capabilities.listInstalledPlugins(false, "/younger")).resolves.toMatchObject({
+        marketplaces: [{ path: "/younger" }], remoteSyncError: null,
+      });
+    } finally { capabilities.shutdown(); vi.useRealTimers(); }
   });
 
   it("abandons an unused catalog before reading its assets and reuses its pending native request on return", async () => {

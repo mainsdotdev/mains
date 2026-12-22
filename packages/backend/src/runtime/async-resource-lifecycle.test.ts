@@ -50,6 +50,49 @@ it("reuses a fresh value, expires it at its boundary, and shares forced refreshe
   vi.setSystemTime(now + 1000); expect((await cache.read()).value).toBe(3); expect(load).toHaveBeenCalledTimes(3);
 });
 
+it("evicts an untouched key at expiry while keeping a younger key warm", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  const prepare = vi.fn().mockResolvedValue(undefined);
+  const load = vi.fn(async (key: string) => key);
+  const cache = createAsyncResourceLifecycle({ ttlMs: 1000, evictOnExpiry: true, prepare, load });
+  await cache.read("older");
+  vi.advanceTimersByTime(500);
+  const younger = await cache.read("younger");
+  vi.advanceTimersByTime(500);
+
+  expect(await cache.read("younger")).toBe(younger);
+  // Re-running preparation proves the timer removed the idle entry itself.
+  await cache.read("older");
+  expect(prepare.mock.calls.map(([key]) => key)).toEqual(["older", "younger", "older"]);
+  cache.invalidate("older");
+  expect(vi.getTimerCount()).toBe(1);
+  cache.dispose();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("expires the previous value without canceling an active refresh", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  const next = deferred<number>();
+  const load = vi.fn().mockResolvedValueOnce(1).mockReturnValueOnce(next.promise);
+  const cache = createAsyncResourceLifecycle<number>({ ttlMs: 1000, evictOnExpiry: true, load });
+  await cache.read();
+  vi.advanceTimersByTime(500);
+  const refreshing = cache.read("", { force: true });
+  await flush();
+  vi.advanceTimersByTime(500);
+
+  expect(cache.peek()).toBeUndefined();
+  expect(cache.isReading()).toBe(true);
+  const joined = cache.read();
+  next.resolve(2);
+  expect(await refreshing).toBe(await joined);
+  vi.advanceTimersByTime(999);
+  expect(cache.peek()?.value).toBe(2);
+  vi.advanceTimersByTime(1);
+  expect(cache.peek()).toBeUndefined();
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
 it("retains a stale value and measures retry cooldown from failed completion", async () => {
   vi.useFakeTimers({ toFake: ["Date"] }); const now = Date.now(); const failure = deferred<number>();
   const load = vi.fn().mockResolvedValueOnce(1).mockReturnValueOnce(failure.promise).mockResolvedValue(2);
