@@ -86,6 +86,31 @@ afterEach(async () => {
 });
 
 describe("Codex capabilities", () => {
+  it("pins connector login until its matching completion, including an early notification", async () => {
+    let respond!: (value: { authorizationUrl: string; loginId: string }) => void;
+    const sendRequest = vi.fn(() => new Promise((resolve) => { respond = resolve; }));
+    const server = { sendRequest } as unknown as CodexAppServer;
+    const capabilities = createCodexCapabilities({ ensureServer: async () => server, getRunningServer: () => server, getCliHealth: vi.fn() });
+    try {
+      const login = capabilities.startConnectorOAuth("fixture");
+      await Promise.resolve();
+      expect(capabilities.hasPendingOAuth).toBe(true);
+      capabilities.connectorOAuthCompleted(server, { name: "fixture", threadId: null, loginId: "old", success: true });
+      respond({ authorizationUrl: "https://example.com/oauth", loginId: "current" });
+      await login;
+      expect(capabilities.hasPendingOAuth).toBe(true);
+      capabilities.connectorOAuthCompleted(server, { name: "fixture", threadId: null, loginId: "current", success: true });
+      expect(capabilities.hasPendingOAuth).toBe(false);
+
+      const retry = capabilities.startConnectorOAuth("fixture");
+      await Promise.resolve();
+      capabilities.connectorOAuthCompleted(server, { name: "fixture", threadId: null, loginId: "retry", success: true });
+      respond({ authorizationUrl: "https://example.com/oauth", loginId: "retry" });
+      await retry;
+      expect(capabilities.hasPendingOAuth).toBe(false);
+    } finally { capabilities.shutdown(); }
+  });
+
   it.each(["cancel", "server-close", "shutdown"] as const)("does not restart an invalidated catalog after %s", async (action) => {
     let finish!: (value: unknown) => void;
     const sendRequest = vi.fn((method: string) => method === "experimentalFeature/list"

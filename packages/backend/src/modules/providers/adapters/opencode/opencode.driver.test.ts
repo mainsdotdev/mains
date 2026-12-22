@@ -12,6 +12,7 @@ import { createWorkRunAdapter } from "../work-run-core";
 import { ResourceCleanupError } from "../../../../runtime/resource-lifecycle";
 import { installTestBackendRuntime } from "../../../../../test/backend-runtime";
 import { createOpenCodeDriver } from "./opencode.driver";
+import { PROVIDER_IDLE_MS } from "../provider-idle";
 
 const mocks = vi.hoisted(() => ({
   spawn: vi.fn(),
@@ -212,6 +213,34 @@ describe("OpenCode driver", () => {
   function execute(acquired: AcquiredSession, events: WorkRunEvent[]) {
     return driver.executePrompt(acquired.session, acquired.prompt, (event) => { events.push(event); }, new AbortController().signal);
   }
+
+  it("retires only the idle discovery process and keeps the native chat resumable", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const discoveryDirectory = path.join(directory, "discovery");
+    fs.mkdirSync(discoveryDirectory);
+    await driver.listCommands!(discoveryDirectory);
+    const discovery = processes[0];
+    const initial = request("idle-resume");
+    const first = await driver.createSession(initial);
+    const firstOwner = owner(first);
+    await vi.advanceTimersByTimeAsync(PROVIDER_IDLE_MS);
+    expect(discovery.exitCode).toBe(0);
+    expect(firstOwner.exitCode).toBeNull();
+    firstOwner.onPrompt = () => firstOwner.finish(first.sessionId!);
+    await expect(execute(first, [])).resolves.toMatchObject({ status: "succeeded" });
+    await driver.cleanup!(first.session);
+
+    const resumed = await driver.resumeSession!({ ...initial, message: "Continue the same chat" });
+    expect(resumed.sessionId).toBe(first.sessionId);
+    const resumedOwner = owner(resumed);
+    expect(resumedOwner.calls).toContainEqual(expect.objectContaining({ method: "session/resume",
+      params: expect.objectContaining({ sessionId: first.sessionId }) }));
+    resumedOwner.onPrompt = () => resumedOwner.finish(resumed.sessionId!);
+    await expect(execute(resumed, [])).resolves.toMatchObject({ status: "succeeded" });
+    await driver.cleanup!(resumed.session);
+    await driver.listCommands!(discoveryDirectory);
+    expect(processes).toHaveLength(4);
+  });
 
   it("retains failed bridge cleanup through shutdown and retries only the unfinished release", async () => {
     await driver.createSession(request("run-a"));

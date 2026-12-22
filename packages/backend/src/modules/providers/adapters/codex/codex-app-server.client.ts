@@ -303,6 +303,10 @@ export class CodexAppServer {
     return this.process !== null && this.isCurrent(this.process);
   }
 
+  get hasPendingRequests(): boolean {
+    return Boolean(this.process?.pending.size);
+  }
+
   stop(): Promise<void> {
     return this.process
       ? this.stopSession(this.process, new Error("App-server stopping"))

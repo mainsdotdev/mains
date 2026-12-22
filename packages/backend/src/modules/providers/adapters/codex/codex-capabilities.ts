@@ -33,6 +33,7 @@ import {
 } from "../adapter.shared";
 import type { CodexAppServer } from "./codex-app-server.client";
 import type { CodexAppServerResult } from "./codex-app-server-protocol/rpc";
+import type { McpServerOauthLoginCompletedNotification } from "./codex-app-server-protocol/generated/v2/McpServerOauthLoginCompletedNotification";
 import { awaitResourceResult, createAsyncResourceLifecycle, type ResourceReadContext } from "../../../../runtime/async-resource-lifecycle";
 import type { McpServerStatus } from "./codex-app-server-protocol/generated/v2/McpServerStatus";
 import { discoverMcpAppEntrypoints, installedMcpAppEntrypoints, type McpAppPluginSource, type McpAppLaunchTarget } from "./codex-mcp-apps";
@@ -64,6 +65,13 @@ interface AppDirectoryEntry {
 interface RemotePluginReference {
   remotePluginId: string;
   marketplaceName: string;
+}
+
+interface ConnectorOAuthAttempt {
+  server: CodexAppServer;
+  name: string;
+  response?: CodexAppServerResult<"mcpServer/oauth/login">;
+  early: Set<string | undefined>;
 }
 
 const PLUGIN_CATALOG_TTL_MS = 15 * 60 * 1000;
@@ -665,6 +673,7 @@ export function createCodexCapabilities(
     options.logger ?? createLogger("[CodexCapabilities]");
   const voicePreferences = createCodexVoicePreferences(options.ensureServer);
   const summaryReaders = new WeakSet<CodexAppServer>();
+  const oauthAttempts = new Set<ConnectorOAuthAttempt>();
   let catalogRevision = 0;
   let discoveryScope = new AbortController();
 
@@ -1029,9 +1038,9 @@ export function createCodexCapabilities(
     }
   }
 
-  async function getRateLimits(mode: RateLimitReadMode = "details"): Promise<RateLimitInfo | null> {
+  async function getRateLimits(mode: RateLimitReadMode = "details", wakeFromIdle = false): Promise<RateLimitInfo | null> {
     try {
-      const server = options.getRunningServer();
+      const server = options.getRunningServer() ?? (wakeFromIdle ? await options.ensureServer() : null);
       if (!server) return null;
       if (mode === "summary" && summaryReaders.has(server)) {
         try {
@@ -1623,9 +1632,26 @@ export function createCodexCapabilities(
 
   async function startConnectorOAuth(serverName: string) {
     const server = await options.ensureServer();
-    return server.sendRequest("mcpServer/oauth/login", {
-      name: serverName,
-    });
+    const attempt: ConnectorOAuthAttempt = { server, name: serverName, early: new Set() };
+    oauthAttempts.add(attempt);
+    try {
+      const response = await server.sendRequest("mcpServer/oauth/login", { name: serverName });
+      attempt.response = response;
+      if (response.loginId ? attempt.early.has(response.loginId) : attempt.early.size > 0) oauthAttempts.delete(attempt);
+      attempt.early.clear();
+      return response;
+    } catch (error) {
+      oauthAttempts.delete(attempt);
+      throw error;
+    }
+  }
+
+  function connectorOAuthCompleted(server: CodexAppServer, event: McpServerOauthLoginCompletedNotification) {
+    for (const attempt of oauthAttempts) {
+      if (attempt.server !== server || attempt.name !== event.name) continue;
+      if (!attempt.response) attempt.early.add(event.loginId ?? undefined);
+      else if (!attempt.response.loginId || attempt.response.loginId === event.loginId) oauthAttempts.delete(attempt);
+    }
   }
 
   async function loadMcpInventory(filter?: McpInventoryFilter, owner?: CodexAppServer) {
@@ -1766,6 +1792,8 @@ export function createCodexCapabilities(
     setPluginEnabled,
     listConnectors,
     startConnectorOAuth,
+    connectorOAuthCompleted,
+    get hasPendingOAuth() { return oauthAttempts.size > 0; },
     enableMcpFilters: mcpInventory.enable,
     getMcpAppLaunchTarget(server: CodexAppServer, entrypointId: string) {
       return mcpInventory.supportsNamedReads(server) ? appLaunchTargets.get(entrypointId) : undefined;
@@ -1776,12 +1804,14 @@ export function createCodexCapabilities(
     listMcpAppEntrypoints,
     readHomeCardTargets,
     onServerClosed(): void {
+      oauthAttempts.clear();
       discoveryScope.abort(new DOMException("The Codex discovery server was retired.", "AbortError"));
       discoveryScope = new AbortController();
       pluginFeature.invalidate();
       invalidatePluginCaches();
     },
     shutdown(): void {
+      oauthAttempts.clear();
       discoveryScope.abort(new DOMException("Codex discovery was shut down.", "AbortError"));
       pluginFeature.dispose(); pluginCatalog.dispose(); rawCatalog.dispose(); installedPlugins.dispose();
       mcpAppPluginSources.dispose(); mcpInventory.dispose(); appLaunchTargets.clear();

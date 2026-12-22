@@ -41,6 +41,7 @@ import {
   CODEX_APP_SERVER_PROTOCOL_VERSION,
   createCodexDriver,
 } from "./codex.driver";
+import { PROVIDER_IDLE_MS } from "../provider-idle";
 
 const fixtureBinary = path.resolve(
   __dirname,
@@ -148,6 +149,80 @@ afterEach(async () => {
 });
 
 describe("codex.driver / app-server protocol", () => {
+  it("retires an idle app-server and resumes the same thread on a fresh process", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-idle-")); tempDirs.push(dir);
+    const logPath = path.join(dir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    const driver = createCodexDriver({ binary: fixtureBinary, timeout: 2000 }); drivers.push(driver);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const initial = request("idle-resume");
+      const first = await driver.createSession(initial);
+      await vi.advanceTimersByTimeAsync(PROVIDER_IDLE_MS);
+      // Preparation owns the native thread even before the prompt RPC starts.
+      await expect(driver.executePrompt(first.session, first.prompt, () => {}, new AbortController().signal))
+        .resolves.toMatchObject({ status: "succeeded" });
+      await driver.cleanup!(first.session);
+
+      await vi.advanceTimersByTimeAsync(PROVIDER_IDLE_MS);
+      const resumed = await driver.resumeSession!({ ...initial, message: "Continue the same chat" });
+      expect(resumed.sessionId).toBe(first.sessionId);
+      await expect(driver.executePrompt(resumed.session, resumed.prompt, () => {}, new AbortController().signal))
+        .resolves.toMatchObject({ status: "succeeded" });
+      await driver.cleanup!(resumed.session);
+      const calls = readProtocolLog(logPath);
+      expect(calls.filter(({ method }) => method === "initialize")).toHaveLength(2);
+      expect(calls.filter(({ method }) => method === "thread/start")).toHaveLength(1);
+      expect(calls.filter(({ method }) => method === "thread/resume"))
+        .toEqual([expect.objectContaining({ params: expect.objectContaining({ threadId: first.sessionId }) })]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("wakes an idle app-server for usage without starting an unused server", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-idle-usage-"));
+    tempDirs.push(dir);
+    const logPath = path.join(dir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    const driver = createCodexDriver({ binary: fixtureBinary, timeout: 2000 });
+    drivers.push(driver);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await expect(driver.getRateLimits!("summary")).resolves.toBeNull();
+      expect(readProtocolLog(logPath)).toEqual([]);
+
+      await driver.listModels!();
+      await vi.advanceTimersByTimeAsync(PROVIDER_IDLE_MS);
+      await expect(driver.getRateLimits!("summary")).resolves.toMatchObject({
+        primary: { usedPercent: 10 },
+      });
+      expect(readProtocolLog(logPath).filter(({ method }) => method === "initialize")).toHaveLength(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("reads a saved thread's goal after idle shutdown without taking its writer lock", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-idle-goal-"));
+    tempDirs.push(dir);
+    const logPath = path.join(dir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    const driver = createCodexDriver({ binary: fixtureBinary, timeout: 2000 });
+    drivers.push(driver);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const initial = request("idle-goal");
+      const first = await driver.createSession(initial);
+      await driver.cleanup!(first.session);
+      vi.spyOn(runsRepo, "findRunById").mockResolvedValue({ sessionId: first.sessionId } as Awaited<ReturnType<typeof runsRepo.findRunById>>);
+
+      await vi.advanceTimersByTimeAsync(PROVIDER_IDLE_MS);
+      await expect(driver.getGoal!(initial.runId)).resolves.toBeNull();
+      const calls = readProtocolLog(logPath);
+      expect(calls.filter(({ method }) => method === "initialize")).toHaveLength(2);
+      expect(calls.filter(({ method }) => method === "thread/goal/get"))
+        .toEqual([expect.objectContaining({ params: { threadId: first.sessionId } })]);
+      expect(calls.filter(({ method }) => method === "thread/resume")).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+
   it.each(["0.173.0", "0.153.0"])("requests at most one follow-up per completed turn with Codex %s", async (version) => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-follow-up-"));
     tempDirs.push(tempDir);

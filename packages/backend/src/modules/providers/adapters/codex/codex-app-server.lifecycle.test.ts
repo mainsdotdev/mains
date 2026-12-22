@@ -35,9 +35,9 @@ async function start(server: CodexAppServer) {
   await opening;
   return child;
 }
-function initializedServer() {
+function initializedServer(idle?: Parameters<typeof createCodexServerLifecycle>[1]) {
   let current: CodexAppServer | undefined;
-  const lifecycle = createCodexServerLifecycle(() => current?.isRunning ?? false);
+  const lifecycle = createCodexServerLifecycle(() => current?.isRunning ?? false, idle);
   const open = async (scope: ResourceScope) => {
     const server = createServer();
     current = server;
@@ -63,6 +63,28 @@ afterEach(async () => {
 });
 
 describe("Codex process / JSON-RPC lifecycle", () => {
+  it("admits new discovery only after an idle retirement finishes closing", async () => {
+    const { lifecycle, open } = initializedServer({ timeoutMs: 50, busy: () => false, onCloseError: vi.fn() });
+    const original = await lifecycle.start(open);
+    let release!: () => void;
+    const tracked = lifecycle.track(() => new Promise<void>((resolve) => { release = resolve; }))();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(original.isRunning).toBe(true);
+    release(); await tracked;
+    await vi.advanceTimersByTimeAsync(50);
+    expect(original.isRunning).toBe(false);
+
+    const work = vi.fn(() => lifecycle.start(open));
+    const replacement = lifecycle.track(work)();
+    expect(work).not.toHaveBeenCalled();
+    children[0].emit("close", 0);
+    expect(await replacement).not.toBe(original);
+    expect(work).toHaveBeenCalledOnce();
+    const closing = lifecycle.close();
+    children[1].emit("close", 0);
+    await closing;
+  });
+
   it("shares crash recovery while exit is still waiting for child close", async () => {
     const { lifecycle, open } = initializedServer();
     const original = await lifecycle.start(open);

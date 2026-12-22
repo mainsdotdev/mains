@@ -170,6 +170,7 @@ export function createCodexMcpApps({ ensureServer, getLaunchTarget, readCatalog 
   }
 
   return {
+    get hasOpenSessions() { return sessions.size > 0; },
     async open(entrypointId: string): Promise<McpAppExtensionSession> {
       if (sessions.size >= 16) throw new Error("Close an app before opening another one");
       const server = await ensureServer();

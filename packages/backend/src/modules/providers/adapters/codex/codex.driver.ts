@@ -20,6 +20,7 @@ import { providerProcessPath, providerLoginCommand } from "../../providers.utils
 // ─────────────────────────────────────────────────────────────
 
 import { spawnProvider as spawn, killProviderProcess } from "../provider-process";
+import { PROVIDER_IDLE_MS } from "../provider-idle";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -214,7 +215,13 @@ export function mapPersistedCodexSubAgents(
  */
 export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
   let appServer: CodexAppServer | null = null;
-  const serverLifecycle = createCodexServerLifecycle(() => appServer?.isRunning ?? false);
+  const serverLifecycle = createCodexServerLifecycle(() => appServer?.isRunning ?? false, {
+    timeoutMs: PROVIDER_IDLE_MS,
+    busy: () => !!appServer?.hasPendingRequests || runCoordinator.hasServerWork() ||
+      realtime.hasSession || mcpApps.hasOpenSessions || capabilities.hasPendingOAuth,
+    onCloseError: (error) => logError("Idle app-server close failed:", error),
+  });
+  const usingServer = serverLifecycle.track;
   let codexVersionPromise: Promise<string | null> | null = null;
   let codexCompatibilityPromise: Promise<void> | null = null;
   const mcpThreadResumePromises = new Map<string, Promise<void>>();
@@ -501,7 +508,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
 
     // Register ownership before the first await. Abort settles an in-flight
     // handshake; rollback still waits for the actual child close.
-    const cancel = () => { void server.stop(); };
+    const cancel = () => { void server.stop().catch(() => {}); };
     scope.signal.addEventListener("abort", cancel, { once: true });
     scope.defer(async () => {
       scope.signal.removeEventListener("abort", cancel);
@@ -635,6 +642,8 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
         };
         if (method === "mcpServer/oauthLogin/completed") {
           const completed = params as McpServerOauthLoginCompletedNotification;
+          capabilities.connectorOAuthCompleted(server, completed);
+          serverLifecycle.armIdle();
           update.oauthLogin = {
             serverName: completed.name,
             ...(completed.loginId ? { loginId: completed.loginId } : {}),
@@ -779,47 +788,47 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
   // ─────────────────────────────────────────────────────────────
 
   return {
-    createSession: sessionAcquisition.createSession,
-    resumeSession: sessionAcquisition.resumeSession,
-    compactSession: sessionAcquisition.compactSession,
-    forkSession: sessionAcquisition.forkSession,
-    forkIdleSession: sessionAcquisition.forkIdleSession,
-    reviewSession: sessionAcquisition.reviewSession,
-    startRealtime: realtime.start,
-    stopRealtime: realtime.stop,
-    abortNativeRun: (runId) => runCoordinator.abortNativeRun(getRunningServer(), runId),
+    createSession: usingServer(sessionAcquisition.createSession),
+    resumeSession: usingServer(sessionAcquisition.resumeSession),
+    compactSession: usingServer(sessionAcquisition.compactSession),
+    forkSession: usingServer(sessionAcquisition.forkSession),
+    forkIdleSession: usingServer(sessionAcquisition.forkIdleSession),
+    reviewSession: usingServer(sessionAcquisition.reviewSession),
+    startRealtime: usingServer(realtime.start),
+    stopRealtime: usingServer(realtime.stop),
+    abortNativeRun: usingServer((runId) => runCoordinator.abortNativeRun(getRunningServer(), runId)),
 
-    steerRun: (request) => runCoordinator.steerRun(getRunningServer(), request),
-    suggestFollowUp: (threadId, turnId) => suggestFollowUp(getRunningServer(), threadId, turnId),
+    steerRun: usingServer((request) => runCoordinator.steerRun(getRunningServer(), request)),
+    suggestFollowUp: usingServer((threadId, turnId) => suggestFollowUp(getRunningServer(), threadId, turnId)),
 
-    async getInputStatus(runId, clientUserMessageId, sessionId) {
+    getInputStatus: usingServer(async (runId, clientUserMessageId, sessionId) => {
       const threadId = runCoordinator.getSessionThread(runId) ?? sessionId;
       if (!threadId || !clientUserMessageId) return { accepted: false };
       const server = await ensureServer();
       return getCodexInputStatus(server, threadId, clientUserMessageId, inputHistoryCapabilities.get(server));
-    },
+    }),
 
-    async executePrompt(
+    executePrompt: usingServer(async (
       sessionParam,
       _prompt,
       onEvent,
       signal,
-    ): Promise<DriverOutcome> {
+    ): Promise<DriverOutcome> => {
       return runCoordinator.executeTurn(
         getRunningServer(),
         sessionParam as CodexRunSession,
         onEvent,
         signal,
       );
-    },
+    }),
 
-    async cleanup(sessionParam): Promise<void> {
+    cleanup: usingServer(async (sessionParam): Promise<void> => {
       const session = sessionParam as CodexRunSession;
       await runCoordinator.cleanupRun(
         getRunningServer(),
         session.runId,
       );
-    },
+    }),
 
     async canResumeSession(runId: string): Promise<boolean> {
       if (runCoordinator.getSessionThread(runId)) return true;
@@ -832,7 +841,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
       return false;
     },
 
-    async archiveSession(runId: string): Promise<void> {
+    archiveSession: usingServer(async (runId: string): Promise<void> => {
       await realtime.stopRun(runId);
       const threadId = await findThreadIdForRun(runId);
       if (!threadId) return;
@@ -840,20 +849,20 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
       const server = await ensureServer();
       await server.sendRequest("thread/archive", { threadId });
       runCoordinator.deleteRun(runId);
-    },
+    }),
 
-    async unarchiveSession(runId: string): Promise<void> {
+    unarchiveSession: usingServer(async (runId: string): Promise<void> => {
       const threadId = await findThreadIdForRun(runId);
       if (!threadId) return;
 
       const server = await ensureServer();
       await server.sendRequest("thread/unarchive", { threadId });
       runCoordinator.attachThread(runId, threadId);
-    },
+    }),
 
     detachSession: runCoordinator.deleteRun,
 
-    async deleteSession(runId: string): Promise<void> {
+    deleteSession: usingServer(async (runId: string): Promise<void> => {
       await realtime.stopRun(runId);
       const threadId = await findThreadIdForRun(runId);
       if (threadId) {
@@ -861,23 +870,23 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
         await server.sendRequest("thread/delete", { threadId });
       }
       runCoordinator.deleteRun(runId);
-    },
+    }),
 
-    listMcpAppEntrypoints: capabilities.listMcpAppEntrypoints,
-    openMcpAppSession: mcpApps.open,
-    callMcpAppSessionTool: mcpApps.callTool,
-    closeMcpAppSession: mcpApps.close,
-    readMobileHomeCards: (current, sources, mode) => readCodexHomeCards(ensureServer, capabilities.readHomeCardTargets, current, sources, mode),
-    async listHomeCardSources() {
+    listMcpAppEntrypoints: usingServer(capabilities.listMcpAppEntrypoints),
+    openMcpAppSession: usingServer(mcpApps.open),
+    callMcpAppSessionTool: usingServer(mcpApps.callTool),
+    closeMcpAppSession: usingServer(mcpApps.close),
+    readMobileHomeCards: usingServer((current, sources, mode) => readCodexHomeCards(ensureServer, capabilities.readHomeCardTargets, current, sources, mode)),
+    listHomeCardSources: usingServer(async () => {
       const sources = await capabilities.readHomeCardTargets();
       return [...sources.values()].map(({ id, name }) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
-    },
+    }),
     generateHomeCardImage(subject, model, signal) {
       const binary = findCodexBinary();
       return generateCodexHomeCardImage(binary, { ...process.env, ...buildCodexEnv(binary) }, model, subject, signal);
     },
 
-    async readMcpAppResource(request) {
+    readMcpAppResource: usingServer(async (request) => {
       const selection = request.mateMcpServers;
       const threadId = await findThreadIdForRun(request.runId);
       if (!threadId) {
@@ -916,9 +925,9 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
           : undefined,
         selection, request.environmentId,
       );
-    },
+    }),
 
-    async callMcpAppTool(request) {
+    callMcpAppTool: usingServer(async (request) => {
       const threadId = await findThreadIdForRun(request.runId);
       if (!threadId) {
         throw new Error(`No Codex thread found for run ${request.runId}`);
@@ -943,7 +952,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
         server.sendRequest("mcpServer/tool/call", params, 60_000),
         undefined, request.mateMcpServers, request.environmentId,
       );
-    },
+    }),
 
     // Settings writes land here instead of rebuilding the driver: a second
     // instance would spawn a second `codex app-server`, and the first still
@@ -963,6 +972,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     },
 
     async shutdown(): Promise<void> {
+      serverLifecycle.suspendIdle();
       realtime.serverClosed();
       const closingTurns = runCoordinator.shutdown();
       capabilities.shutdown();
@@ -977,12 +987,12 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
       logInfo("Shutdown complete");
     },
 
-    listModels: capabilities.listModels,
-    listRealtimeVoices: capabilities.listRealtimeVoices,
-    selectRealtimeVoice: capabilities.selectRealtimeVoice,
+    listModels: usingServer(capabilities.listModels),
+    listRealtimeVoices: usingServer(capabilities.listRealtimeVoices),
+    selectRealtimeVoice: usingServer(capabilities.selectRealtimeVoice),
 
-    getAccountInfo: capabilities.getAccountInfo,
-    testCodexConnection,
+    getAccountInfo: usingServer(capabilities.getAccountInfo),
+    testCodexConnection: usingServer(testCodexConnection),
 
     async updateCli(): Promise<CliUpdateResult> {
       const { stdout, stderr, code } = await runCodexCli(["update"], 120000);
@@ -993,22 +1003,21 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
       return { success: code === 0, output: `${stdout}${stderr}`.trim() };
     },
 
-    getRateLimits: capabilities.getRateLimits,
-    getCodexPermissions: capabilities.getCodexPermissions,
-    listCodexHooks: capabilities.listCodexHooks,
-    setCodexHookEnabled: capabilities.setCodexHookEnabled,
-    getCodexMemorySettings: capabilities.getCodexMemorySettings,
-    setCodexMemorySetting: capabilities.setCodexMemorySetting,
-    resetCodexMemories: capabilities.resetCodexMemories,
+    getRateLimits: usingServer((mode) => capabilities.getRateLimits(mode, serverLifecycle.canWakeFromIdle)),
+    getCodexPermissions: usingServer(capabilities.getCodexPermissions),
+    listCodexHooks: usingServer(capabilities.listCodexHooks),
+    setCodexHookEnabled: usingServer(capabilities.setCodexHookEnabled),
+    getCodexMemorySettings: usingServer(capabilities.getCodexMemorySettings),
+    setCodexMemorySetting: usingServer(capabilities.setCodexMemorySetting),
+    resetCodexMemories: usingServer(capabilities.resetCodexMemories),
 
-    consumeRateLimitResetCredit:
-      capabilities.consumeRateLimitResetCredit,
+    consumeRateLimitResetCredit: usingServer(capabilities.consumeRateLimitResetCredit),
 
-    setGoal: goals.set,
-    getGoal: goals.get,
-    clearGoal: goals.clear,
+    setGoal: usingServer(goals.set),
+    getGoal: usingServer((runId) => goals.get(runId, serverLifecycle.canWakeFromIdle)),
+    clearGoal: usingServer(goals.clear),
 
-    listSkills: capabilities.listSkills,
+    listSkills: usingServer(capabilities.listSkills),
 
     async generateTitle(goal: string, context?: WorkRunContextItem[], signal?: AbortSignal): Promise<string> {
       signal?.throwIfAborted();
@@ -1268,16 +1277,16 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
       });
     },
 
-    listPlugins: capabilities.listPlugins,
-    listInstalledPlugins: (workspacePath) => capabilities.listInstalledPlugins(false, workspacePath),
-    readPlugin: capabilities.readPlugin,
-    installPlugin: capabilities.installPlugin,
-    uninstallPlugin: capabilities.uninstallPlugin,
-    setPluginEnabled: capabilities.setPluginEnabled,
-    listConnectors: capabilities.listConnectors,
-    listMateMcpServers: async () => Object.keys(await readCodexMateMcpServers(await ensureServer())),
-    listMateIntegrations: async () => (await readCodexMatePlugins(await ensureServer(), capabilities)).plugins.map(plugin => plugin.option),
-    listMatePluginSkills: ids => readCodexMatePluginSkills(capabilities, ids),
-    startConnectorOAuth: capabilities.startConnectorOAuth,
+    listPlugins: usingServer(capabilities.listPlugins),
+    listInstalledPlugins: usingServer((workspacePath) => capabilities.listInstalledPlugins(false, workspacePath)),
+    readPlugin: usingServer(capabilities.readPlugin),
+    installPlugin: usingServer(capabilities.installPlugin),
+    uninstallPlugin: usingServer(capabilities.uninstallPlugin),
+    setPluginEnabled: usingServer(capabilities.setPluginEnabled),
+    listConnectors: usingServer(capabilities.listConnectors),
+    listMateMcpServers: usingServer(async () => Object.keys(await readCodexMateMcpServers(await ensureServer()))),
+    listMateIntegrations: usingServer(async () => (await readCodexMatePlugins(await ensureServer(), capabilities)).plugins.map(plugin => plugin.option)),
+    listMatePluginSkills: usingServer(ids => readCodexMatePluginSkills(capabilities, ids)),
+    startConnectorOAuth: usingServer(capabilities.startConnectorOAuth),
   };
 }

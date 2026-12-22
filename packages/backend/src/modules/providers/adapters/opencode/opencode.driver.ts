@@ -32,6 +32,7 @@ import {
 } from "../adapter.shared";
 import { findOpenCodeBinaryPath, providerProcessPath } from "../../providers.utils";
 import { spawnProvider as spawn, killProviderProcess } from "../provider-process";
+import { PROVIDER_IDLE_MS } from "../provider-idle";
 import { buildAcpPrompt } from "../acp/acp-prompt";
 import { OpenCodeAcpServer } from "./opencode-acp";
 import { ACP_FORM_CLIENT_CAPABILITIES, respondToAcpForm } from "../acp/acp-elicitation";
@@ -119,6 +120,8 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
     label: "OpenCode",
     create: () => new OpenCodeAcpServer(), initialize: initializeServer,
     retired: () => { models = null; commandsByCwd.clear(); catalogGeneration++; },
+    discoveryIdleMs: PROVIDER_IDLE_MS,
+    onIdleCloseError: (error) => log.warn("Idle discovery close failed:", error),
   });
   let versionText = "";
   const sessions = new Map<string, string>();

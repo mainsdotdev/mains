@@ -1155,6 +1155,7 @@ export function createCodexRunCoordinator(
   }
 
   return {
+    hasServerWork: () => activeRuns.size > 0 || runSinks.size > 0 || interrupts.size > 0 || closingStatusWrites.size > 0,
     hasLiveTurn: (runId: string) => runSinks.has(runId),
     watchRealtimeRun(runId: string, model: string | undefined, work: RealtimeWorkHandlers, getPrompt?: () => string, timeout = 3_600_000) {
       if (realtimeOwners.has(runId)) throw new Error("Voice chat is already active for this conversation.");

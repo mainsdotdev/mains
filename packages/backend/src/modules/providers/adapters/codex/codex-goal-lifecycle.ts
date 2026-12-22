@@ -125,10 +125,10 @@ export function createCodexGoalLifecycle(effects: {
         } catch (error) { effects.error("setGoal failed:", error); return null; }
       });
     },
-    get(runId: string): Promise<GoalInfo | null> {
+    get(runId: string, wakeFromIdle = false): Promise<GoalInfo | null> {
       return ordered("run:" + runId, null, async (version) => {
         try {
-          const owner = await resolve(runId, version, false); if (!owner) return null;
+          const owner = await resolve(runId, version, wakeFromIdle); if (!owner) return null;
           return await inThread(owner.threadId, null, async (_version, slot) => {
             if (!await owner.current()) return null;
             const result = await owner.server.sendRequest("thread/goal/get", { threadId: owner.threadId });
