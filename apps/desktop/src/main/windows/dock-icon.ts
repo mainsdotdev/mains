@@ -81,6 +81,7 @@ function loadDockImage(id: AppIconId): NativeImage {
   const padded = nativeImage.createFromBitmap(bitmap, {
     width: ICON_CANVAS_SIZE,
     height: ICON_CANVAS_SIZE,
+    scaleFactor: 4,
   });
   if (padded.isEmpty()) throw new Error("That app icon could not be loaded");
   return padded;
