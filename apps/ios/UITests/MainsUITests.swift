@@ -4523,12 +4523,22 @@ final class MainsUITests: XCTestCase {
         XCTAssertTrue(add.waitForNonExistence(timeout: 10))
         XCTAssertEqual(input.value as? String, "Draft with photos")
 
-        let previews = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "attachment-photo-"))
+        let previews = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "attachment-photo-"))
         XCTAssertEqual(previews.count, 4)
         for preview in previews.allElementsBoundByIndex {
             XCTAssertEqual(preview.frame.width, 104, accuracy: 1)
             XCTAssertEqual(preview.frame.height, 104, accuracy: 1)
         }
+
+        previews.firstMatch.tap()
+        let openedPreview = app.descendants(matching: .any)["draftAttachmentImagePreview"]
+        XCTAssertTrue(openedPreview.waitForExistence(timeout: 5))
+        XCTAssertEqual(openedPreview.label, "Photo-1.jpg")
+        app.buttons["Close preview"].tap()
+        XCTAssertTrue(openedPreview.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(input.value as? String, "Draft with photos")
+        XCTAssertEqual(previews.count, 4)
+
         app.scrollViews["attachmentPhotos"].swipeLeft()
         app.buttons["Remove Photo-4.jpg"].tap()
         XCTAssertEqual(previews.count, 3)

@@ -181,6 +181,7 @@ struct MessageComposer: View {
     private var trigger: ContextTriggerMatch? { focused && !attachmentsOpen && !dictating ? ContextMentions.detect(draft.text) : nil }
     @State private var attachmentsOpen = false
     @State private var attachmentPresentationID = UUID()
+    @State private var previewAttachmentID: UUID?
     @State private var panelOwner = 0
     @State private var fileOwner = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -280,12 +281,20 @@ struct MessageComposer: View {
         }
         .attachmentOverlay(isPresented: attachmentsOpen, id: attachmentPresentationID, accent: Provider.accent(context.providerId),
                            maxCount: 5 - draft.attachments.count, maxBytes: remainingBytes, add: addFromPanel, close: closeAttachments)
+        .fullScreenCover(item: Binding(get: { draft.attachments.first { $0.id == previewAttachmentID } },
+                                       set: { previewAttachmentID = $0?.id })) { attachment in
+            ComposerAttachmentPreview(attachment: attachment)
+        }
         .onChange(of: session.ownership) { _, _ in
             cancelDictation()
+            previewAttachmentID = nil
             attachmentsOpen = false; file = false; pluginsOpen = false; expansion?.wrappedValue = false
         }
         .onChange(of: paneVisible) { _, visible in
-            if !visible { cancelDictation(); focused = false; attachmentsOpen = false; pluginsOpen = false; expansion?.wrappedValue = false }
+            if !visible {
+                cancelDictation(); focused = false; attachmentsOpen = false; pluginsOpen = false; expansion?.wrappedValue = false
+                previewAttachmentID = nil
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             // The permission prompt can temporarily make the scene inactive.
@@ -294,8 +303,8 @@ struct MessageComposer: View {
         .onChange(of: voiceUsesMicrophone) { _, usesMicrophone in
             if usesMicrophone { cancelDictation() }
         }
-        .onChange(of: queueEditID) { _, _ in cancelDictation() }
-        .onChange(of: ObjectIdentifier(draft)) { _, _ in cancelDictation() }
+        .onChange(of: queueEditID) { _, _ in cancelDictation(); previewAttachmentID = nil }
+        .onChange(of: ObjectIdentifier(draft)) { _, _ in cancelDictation(); previewAttachmentID = nil }
         .onDisappear {
             cancelDictation()
             expansion?.wrappedValue = false
@@ -361,7 +370,7 @@ struct MessageComposer: View {
                     .accessibilityIdentifier("draftStorageError")
             }
             if !draft.attachments.isEmpty {
-                ComposerAttachmentStrip(attachments: draft.attachments) { id in
+                ComposerAttachmentStrip(attachments: draft.attachments, preview: { previewAttachmentID = $0.id }) { id in
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { draft.attachments.removeAll { $0.id == id } }
                 }.padding(.horizontal, 8).padding(.top, 6).padding(.trailing, expandButtonSpace)
             }

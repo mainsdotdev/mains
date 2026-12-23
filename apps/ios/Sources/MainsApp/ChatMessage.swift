@@ -378,16 +378,17 @@ struct PromptBubble: View {
     let fill: Color
     var isHandoffDestination = false
     @Environment(\.mateChatTint) private var mateTint
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.self) private var environment
     static let horizontalPadding: CGFloat = 16
     static let verticalPadding: CGFloat = 12
     static let cornerRadius: CGFloat = 22
 
     var body: some View {
-        let dark = colorScheme == .dark
-        let ink = mateTint?.mix(with: dark ? .white : .black, by: dark ? 0.12 : 0.60, in: .device) ?? .primary
-        let surface = mateTint?.mix(with: dark ? .black : .white, by: dark ? 0.78 : 0.84, in: .device)
-            ?? fill.mix(with: dark ? Color(white: 20.0 / 255) : .white, by: dark ? 0.54 : 0.86, in: .device)
+        let surface = mateTint ?? fill
+        let color = surface.resolve(in: environment)
+        let luminance = 0.2126 * color.linearRed + 0.7152 * color.linearGreen + 0.0722 * color.linearBlue
+        // Above this luminance, black text has more contrast than white.
+        let ink: Color = luminance > 0.179 ? .black : .white
         Self.label(text: text, skills: skills, ink: ink).textSelection(.enabled)
             .background(surface, in: .rect(cornerRadius: Self.cornerRadius))
             .opacity(isHandoffDestination ? 0 : 1)
