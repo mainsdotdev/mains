@@ -11,6 +11,7 @@ import {
   render,
   renderHook,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CHANNELS } from "../../../../shared/ipc-kit/channels";
@@ -767,7 +768,7 @@ describe("onboarding flow", () => {
     fireEvent.click(await availableProviderCheckbox(view, "Claude"));
     fireEvent.click(view.getByRole("button", { name: "Continue" }));
 
-    await view.findByRole("button", { name: "Install GitHub CLI" });
+    await view.findByRole("button", { name: "Install CLI" });
     expect(view.getByRole("progressbar").firstElementChild).toBe(wave);
     expect(progress.getAttribute("aria-valuetext")).toBe("Step 3 of 6");
     expect(progress.style.getPropertyValue("--step-progress")).toBe("50%");
@@ -776,13 +777,18 @@ describe("onboarding flow", () => {
 
     harness.setGitHubCli({ status: "signed-out" });
     fireEvent.click(view.getByRole("button", { name: "Recheck" }));
-    await view.findByRole("heading", { name: "Sign in to GitHub CLI" });
-    expect(view.queryByRole("button", { name: "Install GitHub CLI" })).toBeNull();
+    await view.findByRole("heading", { name: "Sign in to GitHub" });
+    expect(view.queryByRole("button", { name: "Install CLI" })).toBeNull();
     expect(view.getByText("gh auth login")).toBeTruthy();
 
     harness.setGitHubCli({ status: "ready", login: "octocat" });
     fireEvent.click(view.getByRole("button", { name: "Recheck" }));
-    await view.findByText("Signed in as @octocat.");
+    const connection = within(view.getByRole("region", { name: "GitHub connection" }));
+    await connection.findByRole("heading", { name: "Connected" });
+    expect(connection.getByText("Signed in as @octocat.")).toBeTruthy();
+    expect(connection.getByRole("button", { name: "Recheck" })).toBeTruthy();
+    expect(connection.queryByText("gh auth login")).toBeNull();
+    expect(view.getAllByText(/GitHub CLI/)).toHaveLength(1);
     fireEvent.click(view.getByRole("button", { name: "Continue" }));
     await view.findByRole("radio", { name: "Light" });
   });
@@ -806,7 +812,7 @@ describe("onboarding flow", () => {
     );
     fireEvent.click(claude);
     fireEvent.click(view.getByRole("button", { name: "Continue" }));
-    await view.findByRole("heading", { name: "Couldn’t verify GitHub CLI" });
+    await view.findByRole("heading", { name: "Couldn’t verify the connection" });
     fireEvent.click(view.getByRole("button", { name: "Set up later" }));
     await waitFor(() =>
       expect(view.getByRole("radio", { name: /^Light$/ })).toBeTruthy(),
@@ -824,12 +830,19 @@ describe("onboarding flow", () => {
     harness.store.dispatch(setTheme(appearance));
     const view = render(createElement(OnboardingScreen), { wrapper: harness.wrapper });
     expect(view.getByRole("main").dataset.appearance).toBe(appearance);
-    expect(view.container.querySelector(".onboarding-welcome-mark")).toBeTruthy();
+    const begin = view.getByRole("button", { name: "Let’s begin" });
+    expect(begin.textContent).toBe("");
+    expect(begin.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
     expect(view.queryByRole("progressbar")).toBeNull();
     fireEvent.keyDown(window, { key: "Enter" });
+    // The outgoing page stays mounted for the slide but can't take input.
+    expect(begin.closest("[inert]")).toBeTruthy();
+    expect(view.queryByRole("button", { name: "Let’s begin" })).toBeNull();
+    expect(document.activeElement).toBe(view.getByRole("heading"));
     expect(view.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("2");
     fireEvent.keyDown(window, { key: "ArrowLeft" });
-    expect(document.activeElement).toBe(view.getByRole("heading", { name: "Welcome to Mains." }));
+    expect(document.activeElement).toBe(view.getByRole("heading", { name: "A home for agents." }));
+    expect(view.getByRole("button", { name: "Let’s begin" }).closest("[inert]")).toBeNull();
     expect(view.queryByRole("progressbar")).toBeNull();
   });
 

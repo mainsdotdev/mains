@@ -10,11 +10,12 @@ interface WelcomeIntroStepProps {
 export function WelcomeIntroStep({ headingRef, onBegin, disabled }: WelcomeIntroStepProps) {
   return (
     <section className="onboarding-welcome" aria-labelledby="welcome-title">
-      <div className="onboarding-welcome-mark" aria-hidden="true" />
-      <h1 className="font-sf-expanded" id="welcome-title" ref={headingRef} tabIndex={-1}>Welcome to Mains.</h1>
-      <p>All your agents. A space of your own.</p>
-      <Button variant="primary" className="onboarding-next" onClick={onBegin} disabled={disabled}>
-        Let’s begin
+      <h1 className="onboarding-slogan" id="welcome-title" ref={headingRef} tabIndex={-1}>A home for agents.</h1>
+      <Button className="onboarding-begin" aria-label="Let’s begin" onClick={onBegin} disabled={disabled}>
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none"
+          stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4 12h15m-6.5-6.5L19 12l-6.5 6.5" />
+        </svg>
       </Button>
     </section>
   );

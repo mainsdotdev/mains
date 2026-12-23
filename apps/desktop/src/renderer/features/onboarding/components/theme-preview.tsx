@@ -1,18 +1,27 @@
 import {
-  ChevronDown,
-  CircleDot,
+  ArrowUp,
+  AssistantSteps,
+  Bridge,
+  ChevronUp,
+  Clock,
   Home,
+  Lock,
   Mains,
   New,
+  Option,
+  Playbooks,
   Plugin,
   Plus,
   ProjectFolder,
   Search,
-  Settings,
-  SidebarClose,
   Task,
 } from "@/components/ui/icons";
+import { Globe, User } from "@/components/ui/icons/space";
+import { DEFAULT_MODE_ID, MODE_IDS, providerModes } from "@mains/contracts/modes";
+import { WorkspaceEmptyState } from "@/features/workspace/components/workspace-empty-state";
 import type { ThemeAppearance } from "@/lib/app-themes";
+import { MODE_CONFIGS } from "@/lib/mode-config";
+import { MODE_ICONS } from "@/lib/mode-icons";
 import { getProviderVariant, type ProviderVariant } from "@/lib/provider-variants";
 
 interface ThemePreviewProps {
@@ -20,38 +29,53 @@ interface ThemePreviewProps {
   variant: ProviderVariant | null;
 }
 
-/** A static app shell: previewing a theme never mounts live workspace hooks. */
+const RAIL_ICONS = [AssistantSteps, Playbooks, Globe, Plugin, Task, Clock, Bridge, Option];
+const { sidebar, composerPlaceholder } = MODE_CONFIGS[DEFAULT_MODE_ID];
+const newChatLabel = `${sidebar.actionPrefix} ${sidebar.title}`;
+
+/** The Code home shell, with sample content and no live workspace data. */
 export function ThemePreview({ appearance, variant }: ThemePreviewProps) {
   const provider = variant ? getProviderVariant(variant) : null;
   const ProviderIcon = provider?.accentIcon ?? provider?.icon ?? Mains;
+  const modes = provider ? providerModes(provider.providerId) : MODE_IDS;
 
   return (
     <div
-      className="onboarding-app-preview "
+      className="onboarding-app-preview glass-outline glass-outline-soft"
       role="img"
-      aria-label={`${appearance} theme preview`}
+      aria-label={`Mains Code home in the ${appearance} theme`}
     >
       <div className="onboarding-preview-shell" aria-hidden="true">
-        <div className="onboarding-preview-rail">
-          <span className="onboarding-preview-rail-item" data-active>
-            <Home />
-          </span>
-          <span className="onboarding-preview-rail-item"><Search /></span>
-          <span className="onboarding-preview-rail-item"><Plugin /></span>
-          <span className="onboarding-preview-rail-item"><Task /></span>
-          <span className="onboarding-preview-rail-spacer" />
-          <span className="onboarding-preview-rail-item">
-            <ProviderIcon className={provider?.accentClassName} />
-          </span>
-          <span className="onboarding-preview-rail-item"><Settings /></span>
+        <div className="onboarding-preview-navigation">
+          <Mains />
+          <div className="onboarding-preview-rail glass-outline">
+            <span className="onboarding-preview-rail-item" data-active><Home filled /></span>
+            {RAIL_ICONS.map((Icon, index) => (
+              <span className="onboarding-preview-rail-item" key={index}><Icon /></span>
+            ))}
+          </div>
+          <span className="onboarding-preview-profile"><User /></span>
         </div>
 
         <div className="onboarding-preview-sidebar">
-          <div className="onboarding-preview-space">
-            <span>Mains</span><span>Code</span>
+          <div className="onboarding-preview-sidebar-header">
+            <strong>Mains</strong>
+            <div className="onboarding-preview-modes">
+              {modes.map((mode) => {
+                const Icon = MODE_ICONS[mode];
+                const active = mode === DEFAULT_MODE_ID;
+                return (
+                  <span key={mode} className="onboarding-preview-mode" data-active={active || undefined}>
+                    <Icon />
+                    {active && <span>{MODE_CONFIGS[mode].label}</span>}
+                  </span>
+                );
+              })}
+            </div>
+            <Search />
           </div>
           <div className="onboarding-preview-new">
-            <New /><span>New chat</span><kbd>⌘ N</kbd>
+            <New /><span>{newChatLabel}</span>
           </div>
           <div className="onboarding-preview-section">
             <span>Projects</span><Plus />
@@ -59,33 +83,36 @@ export function ThemePreview({ appearance, variant }: ThemePreviewProps) {
           <div className="onboarding-preview-project">
             <ProjectFolder /><span>My project</span>
           </div>
-          <div className="onboarding-preview-chat glass-outline" data-active>
-            <CircleDot /><span>A new idea</span>
-          </div>
-          <div className="onboarding-preview-chat">
-            <CircleDot /><span>Explore an idea</span>
-          </div>
-          <div className="onboarding-preview-sidebar-footer">
-            <span className="onboarding-preview-status" />Local
+          <div className="onboarding-preview-section">Recents</div>
+          <div className="onboarding-preview-chat glass-outline glass-outline-soft">
+            <ProviderIcon className={provider?.accentClassName} /><span>{newChatLabel}</span>
           </div>
         </div>
 
         <div className="onboarding-preview-content">
           <div className="onboarding-preview-header">
-            <SidebarClose /><span>A new idea</span>
+            <ProviderIcon className={provider?.accentClassName} />
+            <span>{newChatLabel}</span>
+            <Plus className="onboarding-preview-header-action" />
           </div>
-          <div className="onboarding-preview-empty">
-            <Mains /><span>What will you build today?</span>
-          </div>
-          <div className="onboarding-preview-composer glass-outline">
-            <span className="onboarding-preview-placeholder">Describe a task or ask anything…</span>
-            <div className="onboarding-preview-toolbar">
-              <Plus />
-              <span className="onboarding-preview-model">
-                <ProviderIcon className={provider?.accentClassName} />
-                <span>{provider?.label ?? "Choose a model"}</span>
-              </span>
-              <span className="onboarding-preview-send glass-outline -rotate-180"><ChevronDown /></span>
+          <div className="onboarding-preview-home">
+            <WorkspaceEmptyState />
+            <div className="onboarding-preview-prompt">
+              <div className="onboarding-preview-context glass-outline glass-outline-soft">
+                <ProjectFolder /><span>No workspace</span><ArrowUp className="rotate-180" />
+              </div>
+              <div className="onboarding-preview-composer glass-outline">
+                <span className="onboarding-preview-placeholder">{composerPlaceholder.initial}</span>
+                <div className="onboarding-preview-toolbar">
+                  <Plus />
+                  <span className="onboarding-preview-model">
+                    <ProviderIcon className={provider?.accentClassName} />
+                    <span>{provider?.label ?? "Choose a model"}</span>
+                  </span>
+                  <Lock className="onboarding-preview-permissions" />
+                  <span className="onboarding-preview-send"><ChevronUp /></span>
+                </div>
+              </div>
             </div>
           </div>
         </div>

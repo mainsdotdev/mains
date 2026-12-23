@@ -74,7 +74,9 @@ it("opens Files above Changes on a clean worktree and shares the workspace explo
     );
     const files = () => screen.getByRole("button", { name: "Files" });
     await waitFor(() => expect(files().hasAttribute("disabled")).toBe(false));
+    const branch = await screen.findByRole("button", { name: "feature", expanded: false });
     const changes = screen.getByRole("button", { name: "Changes" });
+    expect(branch.compareDocumentPosition(files()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(files().compareDocumentPosition(changes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(changes.hasAttribute("disabled")).toBe(true);
     expect(listings).toEqual([]);

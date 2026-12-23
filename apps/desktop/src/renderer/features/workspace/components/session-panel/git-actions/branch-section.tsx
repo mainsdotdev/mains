@@ -171,6 +171,7 @@ export function BranchSection({ panel }: { panel: GitActionsPanel }) {
       <PanelItem
         icon={<Branch className="size-4" />}
         label={status?.branch || "—"}
+        className="bg-primary-950/4 hover:bg-primary-950/7 dark:bg-primary/5 dark:hover:bg-primary/8"
         expandable
         expanded={isOpen}
         // Each opening starts from the full list. Cleared here rather than on

@@ -1,25 +1,27 @@
 import { app, BrowserWindow, screen, type Input } from "electron";
 import path from "node:path";
-import type { OnboardingIntroTarget } from "../../shared/onboarding-intro";
+import { ONBOARDING_INTRO_DURATION_MS, type OnboardingIntroTarget } from "../../shared/onboarding-intro";
 
 // Measure the mounted welcome, including renderer zoom and native titlebar
 // insets. A recovery page or a different setup step must never play the intro.
 const measureWelcome = `(() => {
   const root = document.querySelector(".onboarding-intro");
-  const rect = root?.querySelector(".onboarding-welcome-mark")?.getBoundingClientRect();
-  if (!rect?.width || matchMedia("(prefers-reduced-motion: reduce)").matches) return null;
-  const style = getComputedStyle(root);
+  const title = root?.querySelector("#welcome-title");
+  const line = title?.getBoundingClientRect();
+  if (!line?.width || matchMedia("(prefers-reduced-motion: reduce)").matches) return null;
   return {
-    surface: style.getPropertyValue("--onboarding-surface").trim(),
-    ink: style.getPropertyValue("--onboarding-ink").trim(),
+    ink: getComputedStyle(title).color,
     dark: root.dataset.appearance === "dark",
-    x: (rect.x + rect.width / 2) / innerWidth,
-    y: (rect.y + rect.height / 2) / innerHeight,
-    width: rect.width / innerWidth
+    title: {
+      x: (line.x + line.width / 2) / innerWidth,
+      y: (line.y + line.height / 2) / innerHeight,
+      width: line.width / innerWidth,
+      text: title.textContent
+    }
   };
 })()`;
 
-type Welcome = OnboardingIntroTarget["mark"] & Pick<OnboardingIntroTarget, "dark" | "surface" | "ink">;
+type Welcome = Omit<OnboardingIntroTarget, "frame" | "display">;
 type Play = () => void;
 
 /** Prepare a non-key child, keeping the real onboarding window as keyboard
@@ -27,16 +29,24 @@ type Play = () => void;
 export async function prepareOnboardingIntro(owner: BrowserWindow, devServerUrl: string): Promise<Play | undefined> {
   let overlay: BrowserWindow | undefined;
   let disposed = false;
+  let interactive = false;
+  let opacity: number | undefined;
   let playbackTimer: ReturnType<typeof setTimeout> | undefined;
+  function revealOwner() {
+    if (opacity === undefined || owner.isDestroyed()) return;
+    owner.setOpacity(opacity);
+    opacity = undefined;
+  }
   const skip = (event: Electron.Event, input: Input) => {
     if (input.type !== "keyDown" || !["Escape", "Enter", " ", "ArrowRight", "Tab"].includes(input.key)) return;
-    if (input.key !== "Tab") event.preventDefault();
+    if (!interactive && input.key !== "Tab") event.preventDefault();
     dispose();
   };
   function dispose() {
     if (disposed) return;
     disposed = true;
     clearTimeout(playbackTimer);
+    revealOwner();
     owner.removeListener("closed", dispose);
     owner.removeListener("hide", dispose);
     owner.removeListener("blur", dispose);
@@ -74,18 +84,23 @@ export async function prepareOnboardingIntro(owner: BrowserWindow, devServerUrl:
     const display = intro.getContentBounds();
     const target: OnboardingIntroTarget = {
       dark: welcome.dark,
-      surface: welcome.surface,
       ink: welcome.ink,
       display: { width: display.width, height: display.height },
       frame: { ...bounds, x: bounds.x - display.x, y: bounds.y - display.y },
-      mark: {
-        x: content.x - display.x + content.width * welcome.x,
-        y: content.y - display.y + content.height * welcome.y,
-        width: content.width * welcome.width,
+      title: {
+        x: content.x - display.x + content.width * welcome.title.x,
+        y: content.y - display.y + content.height * welcome.title.y,
+        width: content.width * welcome.title.width,
+        text: welcome.title.text,
       },
     };
     const painted = await intro.webContents.executeJavaScript(`window.prepareIntro(${JSON.stringify(target)})`);
     if (!painted || disposed || owner.isVisible()) return;
+    // Keep the desktop visible through the first glow. Restore the real
+    // window only once the child covers it, or immediately on any skip.
+    opacity = owner.getOpacity();
+    owner.setOpacity(0);
+    playbackTimer = setTimeout(dispose, ONBOARDING_INTRO_DURATION_MS + 600);
     return () => {
       if (disposed) return;
       try {
@@ -94,9 +109,15 @@ export async function prepareOnboardingIntro(owner: BrowserWindow, devServerUrl:
         owner.once("resize", dispose);
         owner.once("move", dispose);
         owner.webContents.on("before-input-event", skip);
-        playbackTimer = setTimeout(dispose, 4200);
         intro.showInactive();
         void intro.webContents.executeJavaScript("window.playIntro()").then(dispose, dispose);
+        void intro.webContents.executeJavaScript("window.introCovered").then(revealOwner, dispose);
+        // The first click on the fading-in arrow must reach the real button.
+        void intro.webContents.executeJavaScript("window.introRevealing").then(() => {
+          if (disposed) return;
+          interactive = true;
+          intro.setIgnoreMouseEvents(true);
+        }, dispose);
       } catch {
         dispose();
       }

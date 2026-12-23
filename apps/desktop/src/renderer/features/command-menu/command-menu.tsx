@@ -106,7 +106,7 @@ const nativeSymbols = new Map<IconComponent, string>([
   [Plus, "plus"], [ClosedProjectFolder, "folder"], [ProjectFolder, "folder"], [Clone, "tray.and.arrow.down"],
   [Quit, "power"], [Sparkles, "sparkles"], [Sun, "sun.max"], [Bash, "terminal"],
   [MODE_ICONS.developer, "chevron.left.forwardslash.chevron.right"],
-  [MODE_ICONS.work, "briefcase"], [MODE_ICONS.chat, "bubble.left.and.bubble.right"],
+  [MODE_ICONS.work, "briefcase"],
   [AssistantSteps, "person.crop.circle"], [Page, "doc.richtext"], [Picture, "photo"],
   [Playbooks, "point.3.connected.trianglepath.dotted"],
   [Globe, "globe"], [SidebarClose, "sidebar.left"],
@@ -175,6 +175,7 @@ function getCommandMenuLogo() {
 }
 
 interface NativeMenuImages {
+  chatIcon: string | undefined;
   providerBadges: ReadonlyMap<string, string | undefined>;
   icons: ReadonlyMap<string, string | undefined>;
 }
@@ -211,10 +212,12 @@ function getNativeMenuImages() {
     ...SETTINGS_MENU_ITEMS.map(({ id, icon }) => [id, icon] as const),
     ...Object.entries(COMMAND_MENU_ICONS),
   ];
+  const chatIcon = renderCommandMenuIcon(<Chat width={64} height={64} />);
   const glyphs = Promise.all(menuIcons.map(async ([id, Icon]) => (
-    [id, await renderCommandMenuIcon(<Icon width={64} height={64} />)] as const
+    [id, await (Icon === Chat ? chatIcon : renderCommandMenuIcon(<Icon width={64} height={64} />))] as const
   )));
-  nativeMenuImages = Promise.all([badges, glyphs]).then(([providerBadges, icons]) => ({
+  nativeMenuImages = Promise.all([badges, glyphs, chatIcon]).then(([providerBadges, icons, chatIcon]) => ({
+    chatIcon,
     providerBadges: new Map(providerBadges),
     icons: new Map(icons),
   }));
@@ -1057,7 +1060,7 @@ export function CommandMenu({ onToggleSidebar }: { onToggleSidebar?: () => void 
           const choices = actionsFor(item);
           rows.push({
             id, title, subtitle, detail, meta, shortcut, symbol: nativeSymbols.get(icon) ?? "gearshape", tone: iconTone,
-            iconPng: nativeImages?.icons.get(id),
+            iconPng: icon === Chat ? nativeImages?.chatIcon : nativeImages?.icons.get(id),
             badgePng: projectIcon ? projectBadges?.get(projectIcon) : provider && nativeImages?.providerBadges.get(provider.providerId),
             iconLabel: provider?.label,
             actions: choices.map(({ id, title, symbol, dismiss }) => ({

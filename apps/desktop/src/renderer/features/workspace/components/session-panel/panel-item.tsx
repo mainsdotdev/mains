@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { ArrowUp, Refresh } from "@/components/ui/icons";
 import { Button, Text } from "@/components/ui";
+import { cn } from "@/lib/cn";
 
 /**
  * One row of the session panel. Every line in the panel — the change summary,
@@ -13,6 +14,7 @@ import { Button, Text } from "@/components/ui";
 export interface PanelItemProps {
   icon: ReactNode;
   label: ReactNode;
+  className?: string;
   /** Muted right-hand content: diff stats, a file count, a run state. */
   trailing?: ReactNode;
   onClick?: () => void;
@@ -69,6 +71,7 @@ const ROW_HOVER =
 export function PanelItem({
   icon,
   label,
+  className,
   trailing,
   onClick,
   disabled,
@@ -138,7 +141,7 @@ export function PanelItem({
       // different clicks. Vertical padding lives on the buttons — putting it
       // here too would make this row taller than every other one.
       <div
-        className={`group flex w-full items-center gap-2 ${PANEL_ROW_X} ${ROW_TEXT} ${ROW_HOVER}`}
+        className={cn("group flex w-full items-center gap-2", PANEL_ROW_X, ROW_TEXT, ROW_HOVER, className)}
       >
         {onIconClick ? (
           <Button
@@ -205,7 +208,7 @@ export function PanelItem({
 
   if (!onClick) {
     return (
-      <div className={ROW_BASE} title={title}>
+      <div className={cn(ROW_BASE, className)} title={title}>
         {iconSlot}
         {rest}
       </div>
@@ -218,7 +221,7 @@ export function PanelItem({
       disabled={disabled || !!disabledReason}
       title={disabledReason?.title ?? title}
       aria-expanded={expandable ? expanded : undefined}
-      className={`${ROW_BASE} ${ROW_HOVER} ${disabledReason ? "disabled:opacity-100" : ""}`}
+      className={cn(ROW_BASE, ROW_HOVER, disabledReason && "disabled:opacity-100", className)}
     >
       {iconSlot}
       {rest}

@@ -339,6 +339,7 @@ it("publishes the new result types and delivers the selected Atlas action to the
       expect.objectContaining({ id: "result:playbook:book-1", meta: "Playbook" }),
       expect.objectContaining({
         id: "result:run:run-1",
+        iconPng: renderToStaticMarkup(<Chat width={64} height={64} />),
         actions: [expect.objectContaining({ id: "open" }), expect.objectContaining({ id: "copy-title" })],
       }),
     ]) }),
