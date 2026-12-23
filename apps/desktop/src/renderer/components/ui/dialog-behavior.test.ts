@@ -223,6 +223,16 @@ describe("Alert keyboard contract", () => {
     expect(onPrimary).toHaveBeenCalledOnce();
   });
 
+  it("dismisses without running a second action when that action is not a cancel", () => {
+    const onDismiss = vi.fn();
+    const { onPrimary, onSecondary, dialog } = renderAlert({ secondaryButtonText: "Open Settings", onDismiss });
+    expect(screen.queryByText("ESC")).toBeNull();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    fireEvent.click(dialog.parentElement!);
+    expect(onDismiss).toHaveBeenCalledTimes(2);
+    expect(onPrimary).not.toHaveBeenCalled(); expect(onSecondary).not.toHaveBeenCalled();
+  });
+
   it("cancels on Escape", () => {
     const { onPrimary, onSecondary, dialog } = renderAlert({
       primaryButtonVariant: "danger",

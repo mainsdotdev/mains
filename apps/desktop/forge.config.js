@@ -184,14 +184,14 @@ module.exports = {
     // TCC: Apple Events (kTCCServiceAppleEvents), screen capture (kTCCServiceScreenCapture).
     extendInfo: {
       NSMicrophoneUsageDescription:
-        'Mains uses your microphone when you start a voice conversation.',
+        'Mains uses your microphone when you start a voice conversation or dictation.',
       NSAppleEventsUsageDescription:
         'Mains needs permission to send Apple events to control other apps for desktop automation.',
       NSScreenCaptureUsageDescription:
         'Mains may capture the screen when you use features or connected tools that need a visual of your desktop.',
     },
     asar: {
-      unpack: '{**/*.node,**/*.exe,**/*.dll,**/claude,**/spawn-helper,**/rg,**/*.wasm}',
+      unpack: '{**/*.node,**/*.exe,**/*.dll,**/claude,**/spawn-helper,**/dictation-helper,**/rg,**/*.wasm}',
       unpackDir: '.vite/build/node_modules/{node-pty,@anthropic-ai/claude-agent-sdk-{darwin-arm64,darwin-x64,win32-x64},@vscode/ripgrep-{darwin-arm64,darwin-x64,win32-x64}}',
     },
     // Native appearances on macOS 26+, with ICNS for older macOS and the DMG.

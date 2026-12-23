@@ -1,13 +1,17 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiType } from "./index";
 import { CHANNELS } from "@mains/contracts/channels";
 
-const native = vi.hoisted(() => ({
-  api: undefined as ApiType | undefined,
-  fullscreen: false,
-  invoke: vi.fn(),
-  listeners: new Set<(_event: unknown, fullscreen: boolean) => void>(),
-}));
+const native = vi.hoisted(() => {
+  // Electron adds this to `process`; plain Node has no such function.
+  process.getSystemVersion = () => "26.0";
+  return {
+    api: undefined as ApiType | undefined,
+    fullscreen: false,
+    invoke: vi.fn(),
+    listeners: new Set<(_event: unknown, fullscreen: boolean) => void>(),
+  };
+});
 vi.mock("electron", () => ({
   contextBridge: { exposeInMainWorld: (name: string, value: ApiType) => { if (name === "api") native.api = value; } },
   ipcRenderer: {
@@ -101,5 +105,27 @@ describe("preload fullscreen subscription", () => {
     changeFullscreen(true);
     expect(callback).toHaveBeenCalledExactlyOnceWith(true);
     unsubscribe();
+  });
+});
+
+describe("preload dictation", () => {
+  const platform = process.platform;
+  const systemVersion = process.getSystemVersion;
+  afterEach(() => {
+    Object.defineProperty(process, "platform", { value: platform });
+    process.getSystemVersion = systemVersion;
+  });
+
+  it.each([
+    ["darwin", "26.0", true],
+    ["darwin", "15.7.1", false],
+    ["win32", "10.0.26200", false],
+    ["linux", "6.8.0", false],
+  ])("on %s %s is offered: %s", async (name, version, offered) => {
+    Object.defineProperty(process, "platform", { value: name });
+    process.getSystemVersion = () => version;
+    vi.resetModules();
+    await import("./index");
+    expect(native.api!.dictation !== undefined).toBe(offered);
   });
 });

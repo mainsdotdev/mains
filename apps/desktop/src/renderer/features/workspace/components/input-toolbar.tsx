@@ -6,6 +6,7 @@ import { useIsMobile } from "@/lib/platform";
 import { useModeConfig } from "@/hooks/use-mode-config";
 import {
   CompactComposerControls,
+  DictationButton,
   SendButton,
   ModelSelectDropdown,
   FileUploadDropdown,
@@ -24,6 +25,7 @@ import type { ModeId } from "@mains/contracts/modes";
 import { Microphone, Plus } from "@/components/ui/icons";
 import { VoiceMuteButton } from "./voice-mute-button";
 import type { ComposerPrimaryAction } from "../lib/composer-controls";
+import type { ComposerDictation } from "../hooks/use-composer-dictation";
 import type { ModelServiceTier } from "@mains/contracts/run-settings";
 import type { ProviderVariant } from "@/lib/provider-variants";
 
@@ -32,6 +34,8 @@ interface InputToolbarProps {
   assistantMultiline?: boolean;
   primaryAction: ComposerPrimaryAction & { onClick: () => void };
   voiceMute?: { muted: boolean; disabled: boolean; onToggle: () => void };
+  /** Absent where dictation is unavailable. */
+  dictation?: Pick<ComposerDictation, "phase" | "progress" | "onLevel" | "toggle"> & { disabled: boolean };
   variant: ProviderVariant;
   mode?: ModeId;
   providerInactive?: boolean;
@@ -88,6 +92,7 @@ export function InputToolbar({
   assistantMultiline = false,
   primaryAction,
   voiceMute,
+  dictation,
   variant,
   mode,
   providerInactive,
@@ -211,11 +216,14 @@ export function InputToolbar({
     aria-label={attachmentMode === "images" ? "Upload images" : "Upload files"}
     accept={attachmentMode === "images" ? FILE_TYPES.IMAGE : undefined} multiple onChange={handleFileChange} />;
 
+  const mateColor = assistantComposer
+    ? "text-[color:color-mix(in_srgb,var(--mate-color)_60%,var(--color-primary-950))] dark:text-[color:var(--mate-color)]"
+    : undefined;
   const actionButtons = (
     <>
-      {voiceMute && <VoiceMuteButton {...voiceMute} className={assistantComposer
-        ? "text-[color:color-mix(in_srgb,var(--mate-color)_60%,var(--color-primary-950))] dark:text-[color:var(--mate-color)]"
-        : undefined} />}
+      {dictation && <DictationButton phase={dictation.phase} progress={dictation.progress} disabled={dictation.disabled}
+        onToggle={dictation.toggle} onLevel={dictation.onLevel} className={mateColor} />}
+      {voiceMute && <VoiceMuteButton {...voiceMute} className={mateColor} />}
       <SendButton
         loading={primaryAction.kind === "send" && isLoading}
         showStop={primaryAction.kind === "stop"}

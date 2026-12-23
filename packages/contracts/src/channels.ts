@@ -65,6 +65,13 @@ export const CHANNELS = {
     openSystemSettings: "appshots:openSystemSettings",
     requestAccessibility: "appshots:requestAccessibility",
   },
+  dictation: {
+    cancel: "dictation:cancel",
+    event: "dictation:event",
+    getLanguages: "dictation:getLanguages",
+    start: "dictation:start",
+    stop: "dictation:stop",
+  },
   keyboardShortcuts: {
     get: "keyboardShortcuts:get",
     update: "keyboardShortcuts:update",

@@ -1,11 +1,12 @@
 // Vite Main Process configuration
 import { defineConfig } from 'vite';
 import path from 'path';
-import { copyFileSync, mkdirSync, readdirSync, existsSync, cpSync } from 'fs';
+import { copyFileSync, mkdirSync, readdirSync, existsSync, cpSync, rmSync, statSync } from 'fs';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { homedir } from 'node:os';
 
 const bootstrapPath = fileURLToPath(new URL('./src/main/bootstrap.cjs', import.meta.url));
@@ -31,6 +32,30 @@ function nativeNewMenu() {
       execFileSync('xcrun', ['clang', '-arch', 'arm64', '-arch', 'x86_64', '-fobjc-arc',
         '-mmacosx-version-min=13.0', '-bundle', '-undefined', 'dynamic_lookup', '-I', include,
         '-framework', 'AppKit', '-framework', 'QuartzCore', ...menuSources, '-o', path.join(dir, 'new-menu.node')], { stdio: 'inherit' });
+    },
+  };
+}
+
+const dictationSource = fileURLToPath(new URL('./src/main/modules/dictation/native/dictation-helper.swift', import.meta.url));
+
+// Universal for the same reason as the menu addon. Swift takes seconds to
+// compile, so watched rebuilds keep the binary until its source changes.
+function nativeDictationHelper() {
+  return {
+    name: 'native-dictation-helper',
+    buildStart() { this.addWatchFile(dictationSource); },
+    async writeBundle({ dir }) {
+      if (process.platform !== 'darwin') return;
+      const output = path.join(dir, 'dictation-helper');
+      if (existsSync(output) && statSync(output).mtimeMs > statSync(dictationSource).mtimeMs) return;
+      const slices = await Promise.all(['arm64', 'x86_64'].map(async arch => {
+        const slice = `${output}-${arch}`;
+        await promisify(execFile)('xcrun', ['--sdk', 'macosx', 'swiftc', '-parse-as-library', '-O', '-swift-version', '5',
+          '-target', `${arch}-apple-macos26.0`, dictationSource, '-o', slice]);
+        return slice;
+      }));
+      execFileSync('xcrun', ['lipo', '-create', ...slices, '-output', output], { stdio: 'inherit' });
+      for (const slice of slices) rmSync(slice);
     },
   };
 }
@@ -146,6 +171,7 @@ export default defineConfig(({ command }) => {
   // must be ready in writeBundle, before that hook can launch Electron.
   plugins: [
     nativeNewMenu(),
+    nativeDictationHelper(),
     {
       name: 'main-bootstrap',
       buildStart() {

@@ -17,6 +17,7 @@ import type { NewMenuRequest } from "../shared/new-menu";
 import type { NativeCommandMenuEvent, NativeCommandMenuRequest } from "../shared/native-command-menu";
 import type { NavigationRailGlassFrame } from "../shared/navigation-rail-glass";
 import type { NativeDropdownRequest } from "../shared/native-dropdown";
+import { isDictationSupported, type DictationEvent, type DictationStart } from "../shared/dictation";
 import { contextBridge, ipcRenderer } from "electron";
 import type { RunCompactContextPayload, RunExperienceOptions, RunSteerPayload, RunInputStatusPayload, WorkspaceRunListOptions } from "@mains/contracts/runs";
 import type { AnswerAsyncQuestionsPayload, AnswerAsyncQuestionsResponse, DismissAsyncQuestionsPayload } from "@mains/contracts/async-questions";
@@ -467,6 +468,19 @@ const api = {
       return () => ipcRenderer.removeListener(CHANNELS.appshots.error, listener);
     },
   },
+  // On-device dictation. Absent where Apple's speech models are, which hides its controls.
+  dictation: isDictationSupported(process.platform, process.getSystemVersion()) ? {
+    start: (request: DictationStart): Promise<ServiceResponse<void>> =>
+      ipcRenderer.invoke(CHANNELS.dictation.start, request),
+    stop: (id: string): Promise<ServiceResponse<void>> => ipcRenderer.invoke(CHANNELS.dictation.stop, id),
+    cancel: (id: string): Promise<ServiceResponse<void>> => ipcRenderer.invoke(CHANNELS.dictation.cancel, id),
+    getLanguages: (): Promise<ServiceResponse<string[]>> => ipcRenderer.invoke(CHANNELS.dictation.getLanguages),
+    onEvent: (callback: (event: DictationEvent) => void) => {
+      const listener = (_: unknown, event: DictationEvent) => callback(event);
+      ipcRenderer.on(CHANNELS.dictation.event, listener);
+      return () => ipcRenderer.removeListener(CHANNELS.dictation.event, listener);
+    },
+  } : undefined,
   // In-app keyboard shortcuts (local desktop only; Lens remains separate).
   keyboardShortcuts: {
     get: () => ipcRenderer.invoke(CHANNELS.keyboardShortcuts.get),

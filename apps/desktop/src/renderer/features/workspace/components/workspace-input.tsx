@@ -53,6 +53,8 @@ import { useModeConfig } from "@/hooks/use-mode-config";
 import { isElectron, useIsMobile } from "@/lib/platform";
 import { appApi } from "@/lib/transport";
 import { useRealtimeVoice } from "../hooks/use-realtime-voice";
+import { useComposerDictation } from "../hooks/use-composer-dictation";
+import { DictationLanguageHint } from "./dictation-language-hint";
 import {
   UnifiedContextDropdown,
   type UnifiedContextTrigger,
@@ -869,6 +871,19 @@ export function WorkspaceInput({
     voice.state.runId, voice.state.phase, activeRun?.id, unifiedMenu.visible, goal, addAdditionalDirectory,
     pickAdditionalDirectory, onGoalChange, onSubmit]);
 
+  const dictation = useComposerDictation({
+    goal, onGoalChange, onSubmit: handleSubmit, editor: inputRef,
+    draftKey: `${splitOwner ?? composerOwner}:${isNewRunTabActive ? "new" : activeRun?.id ?? "new"}`,
+    enabled: !disabled && !suspended && layout !== "floating",
+  });
+  const dictating = dictation.phase !== "idle";
+  const submitDraft = dictating ? dictation.submit : handleSubmit;
+  const { release: releaseDictation } = dictation;
+  const handleEditorChange = useCallback((value: string) => {
+    releaseDictation();
+    handleGoalChange(value);
+  }, [releaseDictation, handleGoalChange]);
+
   const [isFileDragOver, setIsFileDragOver] = useState(false);
 
   const previousFloatingChatMode = useRef(floatingChatMode);
@@ -1003,6 +1018,7 @@ export function WorkspaceInput({
   const startVoice = async () => {
     if (voiceStartingRef.current) return;
     if (voiceBusy) return;
+    dictation.closeMicrophone();
     voiceStartingRef.current = true;
     setVoiceStarting(true);
     try {
@@ -1083,13 +1099,17 @@ export function WorkspaceInput({
         stopRun: isRunning ? onStop : undefined }).catch(reportActionError); }
     : controls.primary.kind === "voice"
       ? () => { void startVoice().catch(reportActionError); }
-      : handleSubmit;
+      : submitDraft;
   const toolbar = (
     <InputToolbar
       assistantComposer={assistantComposer}
       assistantMultiline={assistantMultiline}
       primaryAction={{ ...controls.primary, onClick: handlePrimaryAction }}
       voiceMute={controls.mute && { ...controls.mute, onToggle: voice.toggleMute }}
+      dictation={dictation.available && layout !== "floating" ? {
+        phase: dictation.phase, progress: dictation.progress, onLevel: dictation.onLevel, toggle: dictation.toggle,
+        disabled: disabled || suspended || dictation.busy || voiceBusy || voiceStarting,
+      } : undefined}
       floatingChatMode={floatingChatMode}
       mode={effectiveMode}
       variant={providerVariant}
@@ -1266,8 +1286,8 @@ export function WorkspaceInput({
             <RichInputForm
               ref={inputRef}
               query={goal}
-              onQueryChange={handleGoalChange}
-              onSubmit={handleSubmit}
+              onQueryChange={handleEditorChange}
+              onSubmit={submitDraft}
               submitDisabled={sendDisabled}
               disabled={disabled}
               ariaLabel={inputLabel}
@@ -1319,6 +1339,7 @@ export function WorkspaceInput({
         </div>
         {!compactFloating && !assistantComposer && toolbar}
       </div>
+      {dictation.hint && <DictationLanguageHint {...dictation.hint} />}
     </>
   );
 }

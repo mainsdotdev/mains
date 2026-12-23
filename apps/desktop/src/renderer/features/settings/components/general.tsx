@@ -16,6 +16,7 @@ import { useAutoUpdate } from "@/hooks/use-auto-update";
 import { useCapabilities } from "@/lib/platform";
 import { getRuntimeOS } from "../../../../shared/runtime-platform";
 import { Refresh } from "@/components/ui/icons";
+import { DictationLanguageSelect } from "./dictation-language-select";
 import { ProfileSection } from "./profile-section";
 
 function UpdateButton({
@@ -180,6 +181,17 @@ export default function GeneralSettings() {
           </>
         )}
       </SettingsSection>
+
+      {caps.dictation && (
+        <SettingsSection title="Dictation">
+          <SettingsRow
+            {...search.dictationLanguage}
+            description="Speech stays on this Mac. A new language downloads the first time you use it"
+          >
+            <DictationLanguageSelect />
+          </SettingsRow>
+        </SettingsSection>
+      )}
 
       {caps.windowChrome && (
         <SettingsSection title={getRuntimeOS() === "darwin" ? "Menu Bar" : "System Tray"}>

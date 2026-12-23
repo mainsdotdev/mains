@@ -3,10 +3,12 @@
 import { useCallback, useState, type ComponentProps } from "react";
 import { configureStore } from "@reduxjs/toolkit";
 import { Provider } from "react-redux";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import workspaceReducer, { rememberRunSettings, setComposerContextKey } from "@/lib/redux/slices/workspaceSlice";
+import appSettingsReducer, { setDictationHintSeen, setDictationLanguage } from "@/lib/redux/slices/appSettingsSlice";
 import { KeyboardShortcutsProvider } from "@/providers/keyboard-shortcuts-provider";
 import { PaneFocusContext } from "@/hooks/pane-context";
 import { resolveKeyboardShortcut } from "../../../../shared/keyboard-shortcuts";
@@ -15,6 +17,7 @@ import { getCurrentChatDraft } from "../hooks/use-current-chat-draft";
 import { WorkspaceInput } from "./workspace-input";
 import type { Space } from "@/lib/redux/api/spaceApi";
 import type { FollowUpAnchor } from "./follow-up-suggestion";
+import type { DictationEvent } from "../../../../shared/dictation";
 
 const { space, plugin, page, openLink, atlasQuery, followUpQuery } = vi.hoisted(() => ({
   space: { id: "work-space", mode: "work", providerId: "codex" },
@@ -58,7 +61,10 @@ vi.mock("@/lib/redux/api/runsApi", async (load) => ({
   ...await load<typeof import("@/lib/redux/api/runsApi")>(),
   useGetRunFollowUpSuggestionQuery: followUpQuery,
 }));
-vi.mock("@/lib/platform", async (load) => ({ ...await load<typeof import("@/lib/platform")>(), isElectron: true }));
+vi.mock("@/lib/platform", async (load) => {
+  const platform = await load<typeof import("@/lib/platform")>();
+  return { ...platform, isElectron: true, capabilities: { ...platform.capabilities, get dictation() { return !!window.api?.dictation; } } };
+});
 vi.mock("@/features/atlas/hooks/use-open-atlas-page", () => ({ useOpenAtlasPage: () => openLink }));
 vi.mock("../hooks/use-context-usage", () => ({ useContextUsage: () => null }));
 vi.mock("../hooks/use-open-file-in-editor", () => ({ useOpenFileInEditor: () => vi.fn() }));
@@ -67,12 +73,17 @@ vi.mock("../hooks/use-realtime-voice", () => ({
   useRealtimeVoice: () => ({ state: { phase: "idle", runId: null, muted: false } }),
 }));
 
+function Location() {
+  const { pathname, search } = useLocation();
+  return <output data-testid="location">{pathname + search}</output>;
+}
+
 function renderComposer(
   mode?: "work" | "developer" | "chat",
   props?: Partial<ComponentProps<typeof WorkspaceInput>>,
   suggestions?: FollowUpAnchor["suggestions"],
 ) {
-  const store = configureStore({ reducer: { workspace: workspaceReducer } });
+  const store = configureStore({ reducer: { workspace: workspaceReducer, appSettings: appSettingsReducer } });
   const runId = props?.followUpTurn?.runId ?? (suggestions ? props?.activeRun?.id : undefined);
 
   function Composer() {
@@ -95,7 +106,7 @@ function renderComposer(
     </>;
   }
 
-  render(<Provider store={store}><KeyboardShortcutsProvider><Composer /></KeyboardShortcutsProvider></Provider>);
+  render(<Provider store={store}><MemoryRouter><KeyboardShortcutsProvider><Composer /></KeyboardShortcutsProvider><Location /></MemoryRouter></Provider>);
   return { store, user: userEvent.setup(), editor: screen.getByRole("textbox") };
 }
 
@@ -169,6 +180,117 @@ it("removes additional folder chips when the composer switches to an unsupported
   view.rerender(composer("antigravity"));
   expect(screen.queryByRole("button", folder)).toBeNull();
   expect(screen.getByRole("textbox").textContent).toBe("Keep this draft");
+});
+
+describe("dictation", () => {
+  const listeners = new Set<(event: DictationEvent) => void>();
+  const bridge = { start: vi.fn(), stop: vi.fn(), cancel: vi.fn(),
+    onEvent: (listener: (event: DictationEvent) => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; } };
+  const emit = (event: Record<string, unknown>) => act(() => {
+    for (const listener of [...listeners]) listener({ id: bridge.start.mock.lastCall![0].id, ...event } as DictationEvent);
+  });
+  beforeEach(() => {
+    for (const call of [bridge.start, bridge.stop, bridge.cancel]) call.mockReset().mockResolvedValue({ success: true });
+    vi.stubGlobal("api", { dictation: bridge });
+  });
+  const renderDictation = (props?: Partial<ComponentProps<typeof WorkspaceInput>>) => {
+    const view = renderComposer("work", props);
+    view.store.dispatch(setDictationHintSeen(true));
+    return view;
+  };
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+  it("has no control where the system cannot dictate or in the floating composer", () => {
+    renderComposer("work", { layout: "floating" });
+    expect(screen.queryByRole("button", { name: "Dictate" })).toBeNull();
+    cleanup();
+    vi.stubGlobal("api", {});
+    renderComposer("work");
+    expect(screen.queryByRole("button", { name: "Dictate" })).toBeNull();
+  });
+
+  it("dictates in the middle of the draft and Enter sends the final words", async () => {
+    const onSubmit = vi.fn();
+    const { user, editor } = renderDictation({ onSubmit });
+    await user.type(editor, "Fix now");
+    window.getSelection()!.collapse(editor.firstChild, "Fix".length);
+    await user.click(screen.getByRole("button", { name: "Dictate" }));
+    emit({ type: "listening" });
+    emit({ type: "transcript", text: "the tests" });
+    expect(editor.textContent).toBe("Fix the tests now");
+    fireEvent.keyDown(editor, { key: "Enter" });
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(bridge.stop).toHaveBeenCalledOnce();
+    emit({ type: "done", text: "the test" });
+    expect(editor.textContent).toBe("Fix the test now");
+    expect(onSubmit).toHaveBeenCalledOnce();
+  });
+
+  it("explains the system language once before the first dictation and keeps the caret", async () => {
+    const { user, editor, store } = renderComposer("work");
+    await user.type(editor, "Fix now");
+    window.getSelection()!.collapse(editor.firstChild, "Fix".length);
+    await user.click(screen.getByRole("button", { name: "Dictate" }));
+    expect(screen.getByRole("alertdialog", { name: "Dictation uses your system language" })).toBeTruthy();
+    expect(bridge.start).not.toHaveBeenCalled();
+    window.getSelection()!.removeAllRanges();
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(bridge.start).toHaveBeenCalledExactlyOnceWith({ id: expect.any(String), language: null });
+    expect(store.getState().appSettings.dictationHintSeen).toBe(true);
+    emit({ type: "listening" }); emit({ type: "done", text: "the tests" });
+    expect(editor.textContent).toBe("Fix the tests now");
+    await user.click(screen.getByRole("button", { name: "Dictate" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(bridge.start).toHaveBeenCalledTimes(2);
+  });
+
+  it("opens the language setting from the hint without listening", async () => {
+    const { user } = renderComposer("work");
+    await user.click(screen.getByRole("button", { name: "Dictate" }));
+    await user.click(screen.getByRole("button", { name: "Open Settings" }));
+    expect(screen.getByTestId("location").textContent).toBe("/settings?section=general&setting=dictation-language");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(bridge.start).not.toHaveBeenCalled();
+  });
+
+  it("closes the hint on Escape without listening", async () => {
+    const { user, store } = renderComposer("work");
+    await user.click(screen.getByRole("button", { name: "Dictate" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Continue" })));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(bridge.start).not.toHaveBeenCalled();
+    expect(store.getState().appSettings.dictationHintSeen).toBe(true);
+  });
+
+  it("skips the hint when a language is already chosen", async () => {
+    const { user, store } = renderComposer("work");
+    store.dispatch(setDictationLanguage("tr-TR"));
+    await user.click(screen.getByRole("button", { name: "Dictate" }));
+    expect(bridge.start).toHaveBeenCalledExactlyOnceWith({ id: expect.any(String), language: "tr-TR" });
+  });
+
+  it("stops listening as soon as the user types", async () => {
+    const { user, editor } = renderDictation();
+    await user.click(screen.getByRole("button", { name: "Dictate" }));
+    emit({ type: "listening" }); emit({ type: "transcript", text: "hello" });
+    expect(screen.getByRole("button", { name: "Stop dictation" })).toBeTruthy();
+    await user.type(editor, "!");
+    expect(bridge.cancel).toHaveBeenCalledOnce();
+    expect(editor.textContent).toBe("hello!");
+    expect(screen.getByRole("button", { name: "Dictate" })).toBeTruthy();
+  });
+
+  it("keeps mentions intact around dictated words", async () => {
+    const { user, editor } = renderDictation();
+    await user.type(editor, "@road");
+    await user.click(await screen.findByText("Product Roadmap"));
+    await user.click(screen.getByRole("button", { name: "Dictate" }));
+    emit({ type: "listening" }); emit({ type: "transcript", text: "needs a summary" });
+    expect(editor.querySelector("[data-skill-chip]")?.textContent).toContain("Product Roadmap");
+    expect(editor.textContent).toContain("needs a summary");
+  });
 });
 
 describe("Codex follow-up suggestion", () => {

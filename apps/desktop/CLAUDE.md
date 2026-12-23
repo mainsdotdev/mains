@@ -89,7 +89,7 @@ Mains is an Electron 45 desktop app (React 19 renderer, SQLite + Drizzle ORM). C
 
 **Preload** (`src/preload/index.ts`)
 - Exposes `window.api` object with typed IPC methods
-- Namespaced by domain: `api.account`, `api.app`, `api.appSettings`, `api.automations`, `api.bridge`, `api.browser`, `api.connections`, `api.documents`, `api.entities`, `api.fileExplorer`, `api.gitFlow`, `api.imageProxy`, `api.issues`, `api.localBackend`, `api.platform`, `api.projects`, `api.providers`, `api.pullRequests`, `api.pulse`, `api.remoteBackends`, `api.runs`, `api.runArtifacts`, `api.runContext`, `api.runTurns`, `api.shell`, `api.space`, `api.ssh`, `api.stats`, `api.sync`, `api.terminal`, `api.toolCalls`, `api.updates`, `api.workspace`
+- Namespaced by domain: `api.account`, `api.app`, `api.appSettings`, `api.automations`, `api.bridge`, `api.browser`, `api.connections`, `api.dictation`, `api.documents`, `api.entities`, `api.fileExplorer`, `api.gitFlow`, `api.imageProxy`, `api.issues`, `api.localBackend`, `api.platform`, `api.projects`, `api.providers`, `api.pullRequests`, `api.pulse`, `api.remoteBackends`, `api.runs`, `api.runArtifacts`, `api.runContext`, `api.runTurns`, `api.shell`, `api.space`, `api.ssh`, `api.stats`, `api.sync`, `api.terminal`, `api.toolCalls`, `api.updates`, `api.workspace`
 - The `workspace` namespace is an aggregate — it covers workspace lifecycle and diffs. Connection credentials/states are folded into `api.connections`.
 - **There is no `api.git`.** The `git` module is main-process-internal (see **Git Module**); renderer git effects go through `api.workspace.*`, `api.gitFlow.*`, and `projects:listBranches`.
 - After modifying preload, restart dev server to pick up changes
@@ -137,7 +137,7 @@ Each domain module follows a layered pattern (see `../../packages/backend/src/mo
 
 **Cross-module access** goes through service methods or named barrel functions (`recordWorkspaceDiff`, `getConnectionWithSecrets`) — never another module's repo.
 
-Shared backend domains: `account`, `appSettings`, `automations`, `backend`, `bridge`, `collections`, `connections`, `entities`, `fileExplorer`, `git`, `gitFlow`, `imageProxy`, `projects`, `providers`, `pullRequests`, `pulse`, `runs`, `search`, `space`, `stats`, `sync`, `tailscale`, `terminal`, `tools`, `workspace`. Desktop-only adapters and integrations remain under `src/main/modules/`: `appshots`, `browser`, `keyboardShortcuts`, `localBackend`, `mcpApps`, `remoteBackends`, `ssh`, and `updates`, plus the native halves of split domains.
+Shared backend domains: `account`, `appSettings`, `automations`, `backend`, `bridge`, `collections`, `connections`, `entities`, `fileExplorer`, `git`, `gitFlow`, `imageProxy`, `projects`, `providers`, `pullRequests`, `pulse`, `runs`, `search`, `space`, `stats`, `sync`, `tailscale`, `terminal`, `tools`, `workspace`. Desktop-only adapters and integrations remain under `src/main/modules/`: `appshots`, `browser`, `dictation`, `keyboardShortcuts`, `localBackend`, `mcpApps`, `remoteBackends`, `ssh`, and `updates`, plus the native halves of split domains.
 
 Not every domain has all six files. Domains that own no tables skip `repo`/`dto`, and `git` / `tailscale` have no `ipc.ts` at all. When adding a domain, match a sibling with similar responsibilities rather than blindly copying `account/`; keep native host adapters out of the backend package.
 
@@ -155,7 +155,7 @@ Sites that reference the registry:
 2. `../../packages/backend/src/modules/{name}/{name}.ipc.ts` — `ipcMain.handle(CHANNELS.entities.getAll, ...)`
 3. `src/renderer/lib/redux/api/{name}Api.ts` — `{ handler: CHANNELS.entities.getAll }`
 
-Channel namespaces: `account`, `app`, `appSettings`, `automations`, `backend`, `bridge`, `browser`, `connections`, `documents`, `entities`, `fileExplorer`, `gitFlow`, `imageProxy`, `issues`, `localBackend`, `projects`, `providers`, `pullRequests`, `pulse`, `remoteBackends`, `runArtifacts`, `runContext`, `runToolCalls`, `runTurns`, `runs`, `search`, `shell`, `space`, `ssh`, `stats`, `sync`, `terminal`, `toolCalls`, `updates`, `workspace`.
+Channel namespaces: `account`, `app`, `appSettings`, `automations`, `backend`, `bridge`, `browser`, `connections`, `dictation`, `documents`, `entities`, `fileExplorer`, `gitFlow`, `imageProxy`, `issues`, `localBackend`, `projects`, `providers`, `pullRequests`, `pulse`, `remoteBackends`, `runArtifacts`, `runContext`, `runToolCalls`, `runTurns`, `runs`, `search`, `shell`, `space`, `ssh`, `stats`, `sync`, `terminal`, `toolCalls`, `updates`, `workspace`.
 
 All IPC responses use the `ServiceResponse<T>` envelope: `{ success: true, data }` or `{ success: false, error }`, built by `ok()` / `fail()` from `@mains/contracts/service-response`. The renderer unwraps it exactly once, in `ipcBaseQuery` — never in `transformResponse`.
 
@@ -333,6 +333,15 @@ Core tables:
 - Drives an embedded `WebContentsView` panel inside the Electron window — attach/detach, set bounds, navigate, capture screenshots
 - Panel attachment and requested visibility are separate from overlay suppression. `useSuppressBrowserView` acquires a unique `browser:setSuppressed` lease; releasing it cannot reopen a detached panel or override another overlay. Annotation dropdowns leave the live page visible.
 - `inspector.script.ts` injects a theme-aware shadow-root editor for multi-element annotations. Clicks toggle selections; Add captures one highlighted viewport with a shared comment and leaves annotation mode active. `browser:navState` streams nav state changes to the renderer
+
+**Dictation Module** (`src/main/modules/dictation/`; `features/workspace/hooks/use-composer-dictation.ts`)
+- Apple's on-device `DictationTranscriber`, macOS 26 or later. `isDictationSupported` (`src/shared/dictation.ts`) is the one gate: preload leaves `api.dictation` undefined elsewhere, and `capabilities.dictation` hides the composer button and Settings › General › Dictation. Older macOS, Windows and web show nothing.
+- `native/dictation-helper.swift` runs as one process per attempt and reports JSON lines. `stop` on stdin finalizes; killing it or closing stdin releases the microphone. The main-process build compiles it as a universal binary, so building on macOS needs Xcode with the macOS 26 SDK. Forge unpacks it from `app.asar`.
+- Local Electron IPC only, accepted from the main window. The microphone is on this Mac even when the selected backend is remote; do not add it to the WebSocket handler registry.
+- `dictation-terms.ts` lists developer words that the recognizer should expect. Add a word there when dictation keeps getting it wrong.
+- `lib/dictation-controller.ts` owns the one microphone for all composers. The transcript is written into the draft as it arrives; typing, changing chats or starting a voice call closes the microphone and keeps the text. Send waits for the final words.
+- A language model downloads on first use (about 40 seconds). The helper reports Apple's progress; the composer announces the language in a toast and the button shows a progress ring until listening starts.
+- The first dictation without a chosen language first shows an alert that it follows the system language (`dictation-language-hint.tsx`, remembered as `appSettings.dictationHintSeen`). The microphone stays closed until the user continues.
 
 **Automations Module** (`../../packages/backend/src/modules/automations/`)
 - User-defined scheduled / triggered automations (cron-style routines that fan out into runs) plus their run records

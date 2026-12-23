@@ -182,6 +182,7 @@ import {
   unregisterAppshotsIpc,
   appshotsService,
 } from "./modules/appshots";
+import { registerDictationIpc, unregisterDictationIpc } from "./modules/dictation";
 import {
   registerKeyboardShortcutsIpc,
   unregisterKeyboardShortcutsIpc,
@@ -956,6 +957,7 @@ async function initializeAppResources(scope: ResourceScope) {
     registerHtmlAppsIpc();
     registerBrowserChatWindowIpc();
     registerAppshotsIpc();
+    registerDictationIpc();
     registerKeyboardShortcutsIpc();
     registerSshIpc();
     registerRemoteBackendsIpc();
@@ -1349,6 +1351,7 @@ async function cleanupAppResources() {
     unregisterBrowserIpc();
     unregisterBrowserChatWindowIpc();
     unregisterAppshotsIpc();
+    unregisterDictationIpc();
     unregisterKeyboardShortcutsIpc();
     unregisterSshIpc();
     unregisterRemoteBackendsIpc();

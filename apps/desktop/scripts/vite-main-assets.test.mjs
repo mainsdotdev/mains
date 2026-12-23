@@ -52,7 +52,7 @@ async function verifyRuntimeAssets(command) {
     const requiredAssets = [
       'bootstrap.cjs',
       'main.cjs',
-      ...(process.platform === 'darwin' ? ['new-menu.node'] : []),
+      ...(process.platform === 'darwin' ? ['new-menu.node', 'dictation-helper'] : []),
       'db/migrations/0000_initial.sql',
       'db/migrations/meta/_journal.json',
       'atlas-covers/aurora.png',

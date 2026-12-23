@@ -16,6 +16,7 @@ export const SETTINGS_SEARCH = {
     avatarUrl: setting("avatar-url", "Avatar URL", "profile photo picture upload"),
     runDetail: setting("run-detail", "Run Detail", "output tool calls steps"),
     preventSleep: setting("prevent-sleep", "Prevent Sleep", "keep awake", () => capabilities.preventSleep),
+    dictationLanguage: setting("dictation-language", "Dictation Language", "microphone speech voice transcribe", () => capabilities.dictation),
     menuIcon: setting("menu-icon", getRuntimeOS() === "darwin" ? "Menu Bar Icon" : "Tray Icon", "system status", () => capabilities.windowChrome),
     updates: setting("software-updates", "Software Updates", "version installer download", () => capabilities.windowChrome),
   },

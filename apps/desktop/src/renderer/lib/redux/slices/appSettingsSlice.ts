@@ -142,6 +142,10 @@ export interface AppSettingsState {
   /** Onboarding ran its one-time "disable agents whose CLI is missing" pass. */
   onboardingCliAutoSelectApplied: boolean;
   installedAppsHintSeen: boolean;
+  /** Language tag for dictation on this Mac. Null follows the system language. */
+  dictationLanguage: string | null;
+  /** The first dictation explains that it follows the system language. */
+  dictationHintSeen: boolean;
 }
 
 const initialState: AppSettingsState = {
@@ -180,6 +184,8 @@ const initialState: AppSettingsState = {
   pinnedMcpAppKeysByProvider: {},
   onboardingCliAutoSelectApplied: false,
   installedAppsHintSeen: false,
+  dictationLanguage: null,
+  dictationHintSeen: false,
 };
 
 const appSettingsSlice = createSlice({
@@ -410,6 +416,12 @@ const appSettingsSlice = createSlice({
     setInstalledAppsHintSeen: (state, action: PayloadAction<boolean>) => {
       state.installedAppsHintSeen = action.payload;
     },
+    setDictationLanguage: (state, action: PayloadAction<string | null>) => {
+      state.dictationLanguage = action.payload;
+    },
+    setDictationHintSeen: (state, action: PayloadAction<boolean>) => {
+      state.dictationHintSeen = action.payload;
+    },
   },
   extraReducers: (builder) => {
     builder
@@ -475,5 +487,7 @@ export const {
   reconcileMcpAppPins,
   setOnboardingCliAutoSelectApplied,
   setInstalledAppsHintSeen,
+  setDictationLanguage,
+  setDictationHintSeen,
 } = appSettingsSlice.actions;
 export default appSettingsSlice.reducer;

@@ -100,6 +100,8 @@ const appSettingsPersistConfig = {
     "pinnedMcpAppKeysByProvider",
     "onboardingCliAutoSelectApplied",
     "installedAppsHintSeen",
+    "dictationLanguage",
+    "dictationHintSeen",
   ],
 };
 
