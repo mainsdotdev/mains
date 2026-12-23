@@ -14,9 +14,12 @@ const native = vi.hoisted(() => ({
   backendId: null as string | null,
   transport: "ipc",
   disconnect: vi.fn(),
+  restart: vi.fn(), toastError: vi.fn(),
   jump: vi.fn(), newChat: vi.fn(), openWorkspace: vi.fn(), off: vi.fn(), dispatch: vi.fn(),
 }));
 vi.mock("@/hooks/use-active-space", () => ({ useActiveSpace: () => ({ isLoaded: native.loaded, allSpaces: native.spaces }) }));
+vi.mock("@/components/ui", () => ({ toast: { error: native.toastError } }));
+vi.mock("@/lib/restart-to-update", () => ({ restartToUpdate: native.restart }));
 vi.mock("@/lib/platform", () => ({ useCapabilities: () => ({ windowChrome: native.windowChrome }) }));
 vi.mock("@/features/workspace/hooks/use-jump-to-run", () => ({ useJumpToRun: () => native.jump }));
 vi.mock("@/features/command-menu/use-command-navigation", () => ({ useCommandNavigation: () => ({ newChat: native.newChat, openWorkspace: native.openWorkspace }) }));
@@ -57,6 +60,14 @@ it("does not navigate from a consumed request received after the collector unmou
   await act(async () => { finish(ok({ kind: "newChat" })); });
   expect(native.newChat).not.toHaveBeenCalled();
   expect(native.off).toHaveBeenCalledOnce();
+});
+
+it("restarts into the update for the menu bar and reports a refused restart", async () => {
+  native.restart.mockReset().mockRejectedValueOnce(new Error("Couldn't save your open page"));
+  native.consume.mockResolvedValueOnce(ok({ kind: "installUpdate" }));
+  view();
+  await waitFor(() => expect(native.toastError).toHaveBeenCalledExactlyOnceWith("Couldn't save your open page"));
+  expect(native.restart).toHaveBeenCalledOnce();
 });
 
 it("coalesces notification bursts while a consume is pending and delivers in order", async () => {

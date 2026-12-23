@@ -36,6 +36,7 @@ import { signLocalDocument } from "@/lib/local-document-url";
 import { atlasError } from "../hooks/use-save-to-atlas";
 import { AUTOSAVE_INTERVAL_MS, createPageSaveQueue, type PageDraft } from "../lib/page-save-queue";
 import { downloadText } from "@/lib/download-text";
+import { registerUnsavedDraft } from "@/lib/restart-to-update";
 import { pageFileData } from "../lib/page-upload";
 import { createAtlasPageLifecycle, type AtlasPageOperation } from "../lib/page-lifecycle";
 import type {
@@ -335,6 +336,10 @@ function PageEditor({
     window.addEventListener("beforeunload", beforeUnload);
     return () => window.removeEventListener("beforeunload", beforeUnload);
   }, [saveState.dirty, flush]);
+  useEffect(
+    () => (saveState.dirty ? registerUnsavedDraft(flush) : undefined),
+    [saveState.dirty, flush],
+  );
   const [history, setHistory] = useState(false);
   const revisions = useAtlasRevisionsQuery(
     { accountId, id },

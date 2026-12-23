@@ -1,3 +1,12 @@
+/**
+ * Preview builds are GitHub prereleases, which the update feed never serves:
+ * a stable build is never offered one, and a preview is offered only a stable
+ * release that is newer than itself.
+ */
+export function isPrereleaseVersion(version: string): boolean {
+  return version.includes("-");
+}
+
 export type UpdateStatus =
   | "idle"
   | "checking"

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AtlasPage, AtlasRevisionSummary } from "@mains/contracts/atlas";
 import type { AtlasPendingPageAction } from "../lib/page-actions";
 import { AUTOSAVE_INTERVAL_MS } from "../lib/page-save-queue";
+import { restartToUpdate } from "@/lib/restart-to-update";
 import AtlasPageEditor, { type AtlasPageEditorHandle } from "./atlas-page-editor";
 
 const mocks = vi.hoisted(() => ({
@@ -422,6 +423,25 @@ describe("Atlas Page menu actions", () => {
     await act(async () => { window.dispatchEvent(event); });
     expect(event.defaultPrevented).toBe(true);
     expect(mocks.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: "Closing" }));
+  });
+
+  it("saves a dirty draft before restarting into an update, and stays open when it can't", async () => {
+    const install = vi.fn(async () => ({ success: true, data: null }));
+    vi.stubGlobal("api", { updates: { quitAndInstall: install } });
+    try {
+      setup();
+      const title = screen.getByRole("textbox", { name: "Page title" });
+      mocks.save.mockRejectedValueOnce(new Error("Offline"));
+      fireEvent.change(title, { target: { value: "Restarting" } });
+      await act(async () => { await expect(restartToUpdate()).rejects.toThrow("Couldn't save your open page"); });
+      expect(install).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+      await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2));
+      fireEvent.change(title, { target: { value: "Restarting again" } });
+      await act(async () => { await restartToUpdate(); });
+      expect(mocks.save).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Restarting again" }));
+      expect(install).toHaveBeenCalledOnce();
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it("moves the intended Page and rejects actions after its backend changes", async () => {

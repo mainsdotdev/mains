@@ -1,11 +1,24 @@
-import { app, autoUpdater } from "electron";
+import { app, autoUpdater, BrowserWindow } from "electron";
 import { emit } from "@mains/backend/ipc-kit";
 import { CHANNELS } from "@mains/contracts/channels";
 import { createUpdateLifecycle } from "../../../shared/update-lifecycle";
 import type { UpdateState } from "./updates.dto";
 
 function supportsAutomaticUpdates(): boolean {
-  return app.isPackaged && process.platform === "darwin" && !app.getVersion().includes("-");
+  return app.isPackaged && process.platform === "darwin";
+}
+
+/**
+ * The native install waits for every window to close, so one page vetoing
+ * `beforeunload` would strand it: nothing restarts, and later requests are
+ * ignored as already installing. An ordinary quit never asks pages either.
+ * The renderer saves open drafts before it asks for the restart.
+ */
+function ignoreUnloadVetoes(): () => void {
+  const allow = (event: Electron.Event) => event.preventDefault();
+  const pages = BrowserWindow.getAllWindows().map((window) => window.webContents);
+  for (const page of pages) page.on("will-prevent-unload", allow);
+  return () => { for (const page of pages) page.removeListener("will-prevent-unload", allow); };
 }
 const lifecycle = createUpdateLifecycle((state) => emit(CHANNELS.updates.status, state));
 let initialized = false;
@@ -33,6 +46,8 @@ function start() {
   try {
     // Own the feed and timer together so scheduled and explicit checks use the
     // same admission rule. update-electron-app schedules independent checks.
+    // The feed compares versions and skips prereleases, so previews move to the
+    // next stable release and stable builds never receive a preview.
     autoUpdater.setFeedURL({
       url: `https://update.electronjs.org/mainsdotdev/mains/darwin-${process.arch}/${app.getVersion()}`,
       headers: { "User-Agent": `Mains/${app.getVersion()} (darwin: ${process.arch})` },
@@ -66,7 +81,11 @@ export const updatesService = {
   quitAndInstall(): null {
     if (!app.isPackaged) throw new Error("Cannot install updates in development mode");
     if (!supportsAutomaticUpdates()) throw new Error("Install the latest release to upgrade this build");
-    lifecycle.install(() => autoUpdater.quitAndInstall());
+    lifecycle.install(() => {
+      const restoreVetoes = ignoreUnloadVetoes();
+      try { autoUpdater.quitAndInstall(); }
+      catch (error) { restoreVetoes(); throw error; }
+    });
     return null;
   },
   getStatus(): UpdateState { return lifecycle.snapshot(); },

@@ -4,12 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const native = vi.hoisted(() => ({
   packaged: true, version: "0.22.0", ready: true,
   check: vi.fn(), install: vi.fn(), feed: vi.fn(),
+  windows: [] as { webContents: EventEmitter }[],
 }));
 vi.mock("electron", async () => {
   const { EventEmitter } = await import("node:events");
   return {
     app: Object.defineProperty(Object.assign(new EventEmitter(), { isReady: () => native.ready, getVersion: () => native.version }), "isPackaged", { get: () => native.packaged }),
     autoUpdater: Object.assign(new EventEmitter(), { checkForUpdates: native.check, quitAndInstall: native.install, setFeedURL: native.feed }),
+    BrowserWindow: { getAllWindows: () => native.windows },
   };
 });
 
@@ -19,7 +21,7 @@ const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
 beforeEach(async () => {
   vi.resetModules(); vi.useFakeTimers();
   Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
-  native.packaged = true; native.version = "0.22.0"; native.ready = true;
+  native.packaged = true; native.version = "0.22.0"; native.ready = true; native.windows = [];
   native.check.mockReset(); native.install.mockReset(); native.feed.mockReset();
   const electron = await import("electron"); updater = electron.autoUpdater;
   updater.removeAllListeners(); electron.app.removeAllListeners();
@@ -140,9 +142,17 @@ describe("updatesService ownership", () => {
     expect(await service.downloadUpdate()).toEqual(service.getStatus());
     expect(native.check).toHaveBeenCalledOnce();
   });
+  it("asks the stable feed with a preview's own version and installs what it offers", () => {
+    native.version = "0.23.0-preview.20261015.1"; service.initialize();
+    expect(native.feed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ url: `https://update.electronjs.org/mainsdotdev/mains/darwin-${process.arch}/0.23.0-preview.20261015.1` }));
+    expect(native.check).toHaveBeenCalledOnce();
+    updater.emit("update-available"); updater.emit("update-downloaded", {}, "", "v0.23.0");
+    expect(service.getStatus()).toMatchObject({ status: "downloaded", info: { version: "v0.23.0" } });
+    service.quitAndInstall(); expect(native.install).toHaveBeenCalledOnce();
+  });
   it.each([
     [false, "darwin", "0.22.0"], [true, "win32", "0.22.0"],
-    [true, "linux", "0.22.0"], [true, "darwin", "0.23.0-beta.1"],
+    [true, "linux", "0.22.0"], [false, "darwin", "0.23.0-preview.20261015"],
   ] as const)("keeps manual upgrade policy for packaged=%s platform=%s version=%s", async (packaged, os, version) => {
     native.packaged = packaged; native.version = version;
     Object.defineProperty(process, "platform", { ...platform, value: os });
@@ -190,6 +200,19 @@ describe("updatesService ownership", () => {
     expect(() => service.quitAndInstall()).toThrow("Restart blocked");
     expect(service.getStatus()).toMatchObject({ status: "downloaded", info: { version: "0.23.0" }, error: "Restart blocked" });
     service.quitAndInstall(); expect(native.install).toHaveBeenCalledTimes(2);
+  });
+  it("lets no page veto the restart, and restores vetoes when the restart fails", () => {
+    const page = new EventEmitter(); native.windows = [{ webContents: page }];
+    const close = () => { const event = { preventDefault: vi.fn() }; page.emit("will-prevent-unload", event); return event.preventDefault; };
+    service.initialize(); updater.emit("update-downloaded", {}, "", "0.23.0");
+    expect(close()).not.toHaveBeenCalled();
+    native.install.mockImplementationOnce(() => { throw new Error("Restart blocked"); });
+    expect(() => service.quitAndInstall()).toThrow("Restart blocked");
+    expect(close()).not.toHaveBeenCalled();
+    let allowed: ReturnType<typeof close> | undefined;
+    native.install.mockImplementationOnce(() => { allowed = close(); });
+    service.quitAndInstall();
+    expect(allowed).toHaveBeenCalledOnce();
   });
   it.each(["event", "throw"])("keeps a busy native refusal nonterminal: %s", async (delivery) => {
     if (delivery === "throw") native.check.mockImplementationOnce(() => { throw new Error("command is disabled"); });

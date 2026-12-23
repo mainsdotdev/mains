@@ -305,7 +305,8 @@ module.exports = {
       // Auto-updater (update.electronjs.org) only sees PUBLISHED, non-prerelease
       // releases, so after CI finishes you must manually click "Publish release"
       // on GitHub. Preview builds go out as prereleases, which keeps them out of
-      // the auto-updater's sight — preview users install the DMG by hand.
+      // the auto-updater's sight: stable users never get one, and preview users
+      // install newer previews by hand until the next stable release reaches them.
       // Repo must be public for ElectronPublicUpdateService to read it.
       name: '@electron-forge/publisher-github',
       config: {

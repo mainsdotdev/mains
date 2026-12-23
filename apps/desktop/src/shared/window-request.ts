@@ -28,4 +28,5 @@ export type WindowRequest =
   | { kind: "openRun"; run: RunOpenTarget; localBackend?: true; animateAppEditWelcome?: true }
   | { kind: "openWorkspace"; workspaceId: string }
   | { kind: "newChat" }
-  | { kind: "navigate"; path: string };
+  | { kind: "navigate"; path: string }
+  | { kind: "installUpdate" };
