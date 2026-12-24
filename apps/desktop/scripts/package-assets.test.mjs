@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { createRequire } from 'node:module';
+import asar from '@electron/asar';
 import { prunePackageAssets } from './package-assets.cjs';
 
 const sqlite = 'build/node_modules/better-sqlite3';
@@ -68,6 +70,21 @@ test('a compiled binding can replace a missing prebuild, a foreign binary cannot
   write(`${sqlite}/build/Release/better_sqlite3.node`);
   prunePackageAssets(root, 'darwin', 'arm64');
   assert(fs.existsSync(file(`${sqlite}/build/Release/better_sqlite3.node`)));
+});
+
+test('the dictation helper stays outside app.asar, where macOS can run it', async t => {
+  const { root, write } = stage(t);
+  write('build/dictation-helper');
+  write('build/main.cjs');
+  // The release configuration refuses to load without signing credentials.
+  delete process.env.CI;
+  delete process.env.RELEASE;
+  const { packagerConfig } = createRequire(import.meta.url)('../forge.config.js');
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'mains-asar-'));
+  t.after(() => fs.rmSync(out, { recursive: true, force: true }));
+  await asar.createPackageWithOptions(root, path.join(out, 'app.asar'), packagerConfig.asar);
+  assert.equal(fs.readFileSync(path.join(out, 'app.asar.unpacked/.vite/build/dictation-helper'), 'utf8'), 'payload');
+  assert(!fs.existsSync(path.join(out, 'app.asar.unpacked/.vite/build/main.cjs')));
 });
 
 test('packaging fails when a journal entry has no corresponding migration', t => {

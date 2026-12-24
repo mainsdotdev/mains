@@ -191,7 +191,8 @@ module.exports = {
         'Mains may capture the screen when you use features or connected tools that need a visual of your desktop.',
     },
     asar: {
-      unpack: '{**/*.node,**/*.exe,**/*.dll,**/claude,**/spawn-helper,**/dictation-helper,**/rg,**/*.wasm}',
+      // `**` skips dot folders, so files directly in .vite/build need their folder spelled out.
+      unpack: '{**/*.node,**/*.exe,**/*.dll,**/claude,**/spawn-helper,**/.vite/build/dictation-helper,**/rg,**/*.wasm}',
       unpackDir: '.vite/build/node_modules/{node-pty,@anthropic-ai/claude-agent-sdk-{darwin-arm64,darwin-x64,win32-x64},@vscode/ripgrep-{darwin-arm64,darwin-x64,win32-x64}}',
     },
     // Native appearances on macOS 26+, with ICNS for older macOS and the DMG.
@@ -283,7 +284,7 @@ module.exports = {
       config: {
         title: dmgTitle,
         format: 'UDZO',
-        background: 'src/renderer/public/dmg-background-v6.png',
+        background: 'src/renderer/public/dmg-background-v7.png',
         icon: 'src/renderer/public/icon.icns',
         iconSize: 112,
         contents: (opts) => [
@@ -291,7 +292,7 @@ module.exports = {
           { x: 500, y: 200, type: 'link', path: '/Applications' },
         ],
         additionalDMGOptions: {
-          'background-color': '#294bbc',
+          'background-color': '#080f24',
           // Finder's title, path and status bars take 88 pt. ds-store already adds 22 pt.
           // Keep 400 pt of content visible and extend the artwork for users who hide the bars.
           window: { size: { width: 660, height: 466 } },

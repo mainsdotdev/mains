@@ -47,6 +47,7 @@ import {
   type RichFileChipData,
   type RichCodeChipData,
 } from "@/components/ui";
+import { Close, ProjectFolder } from "@/components/ui/icons";
 import { useSpaceProviderVariant } from "@/hooks/use-space-provider-variant";
 import type { FloatingChatMode } from "../../../../shared/floating-chat";
 import { useModeConfig } from "@/hooks/use-mode-config";
@@ -1262,10 +1263,13 @@ export function WorkspaceInput({
                   onClick={() => onAdditionalDirectoriesChange?.(
                     additionalDirectories.filter((entry) => entry !== folderPath),
                   )}
-                  className="min-w-0 max-w-64 flex items-center gap-1.5 rounded-full button-neutral px-2.5 py-1 text-xs text-primary-700 dark:text-primary-300"
+                  className="group/directory flex min-w-0 max-w-64 items-center gap-1.5 rounded-full button-neutral border-0 inset-ring-[0.5px] inset-ring-primary-950/10 px-2.5 py-1 text-xs text-primary-700 dark:inset-ring-primary/12 dark:text-primary-300"
                 >
+                  <span aria-hidden="true" className="grid size-3.5 shrink-0 place-items-center">
+                    <ProjectFolder className="size-3.5 group-hover/directory:hidden group-focus-visible/directory:hidden" />
+                    <Close className="hidden size-3 group-hover/directory:block group-focus-visible/directory:block" />
+                  </span>
                   <span className="min-w-0 truncate">{directoryName(folderPath)}</span>
-                  <span aria-hidden="true" className="shrink-0 text-primary-500">×</span>
                 </Button>
               </Tooltip>
             ))}

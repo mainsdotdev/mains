@@ -14,6 +14,7 @@ import { SUPPORTED_PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { resolveClaudeRuntime } from "@mains/backend/modules/providers/providers.utils";
 import { gitService } from "@mains/backend/modules/git";
 import { APP_ICON_IDS, appIconAssetPath } from "../shared/app-icons";
+import { isDictationSupported } from "../shared/dictation";
 
 const execFileAsync = promisify(execFile);
 
@@ -92,6 +93,12 @@ export async function runPackageSmoke(window: BrowserWindow): Promise<void> {
   const renderer = await window.webContents.executeJavaScript("({ os: window.api.platform.os, hasTransport: !!window.mainTransport, mounted: !!document.getElementById('root')?.childElementCount })");
   assert.equal(renderer.os, process.platform, "Packaged preload OS is missing");
   assert(renderer.hasTransport && renderer.mounted, "Packaged renderer failed to mount");
+
+  // Runs the native helper without opening the microphone.
+  if (isDictationSupported(process.platform, process.getSystemVersion())) {
+    const languages = await window.webContents.executeJavaScript("window.api.dictation.getLanguages()");
+    assert(languages.success, `Packaged dictation helper failed: ${languages.error}`);
+  }
 
   const providerIds = await window.webContents.executeJavaScript(
     "window.api.providers.getAll().then(result => result.data.map(provider => provider.id))",
