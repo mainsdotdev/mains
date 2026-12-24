@@ -46,10 +46,10 @@ they do not invent jobs or invalidate an otherwise stable SQL capture.
 
 The fence keeps only in-memory observations and writes no snapshot metadata to
 SQL. An already invalid token never becomes valid again within that instance.
-The existing automatic-backup runner retries changed local captures. Native
-PITR bookmark and schema checks still fence the whole production capture; only
-an unchanged durable bookmark permits resuming a read-only restart. These tests
-do not claim to verify Cloudflare's native PITR service.
+The automatic-backup runner no longer pages the live hub: it reads a native export
+at one bookmark with this same exporter, where the fence always holds. The private
+snapshot RPC keeps the fence for direct reads. These tests do not claim to verify
+Cloudflare's native PITR or export service.
 
 ## Verification
 
@@ -58,7 +58,7 @@ eviction. It covers deadline postponement, transaction rollback, native alarm
 continuation, row/job limits, partial expiration followed by new activity,
 closed-run cleanup and stable read-only captures.
 
-`test/automatic-backup.test.ts` also verifies schema/KV refusal and restarts a
-paginated export when compaction changes its source. Existing usage, hub,
+`test/automatic-backup.test.ts` also verifies schema/KV refusal and captures one
+bookmarked state while compaction and new writes change its source. Existing usage, hub,
 blob-GC and replication tests cover bounded legacy discovery, exact accounting,
 whole tombstones, source-offline reads and independent backend databases.

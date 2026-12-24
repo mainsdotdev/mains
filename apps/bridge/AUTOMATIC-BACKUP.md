@@ -75,45 +75,31 @@ be retried after release/expiry; no incomplete capture is listed as successful.
    altering tombstones, usage or stream positions. Rollback builds must retain
    the 20-table export allowlist: an older strict exporter refuses the new
    schema instead of silently omitting recovery state. No D1 migration is needed for
-   this additive DO schema change. Pages are bounded by rows and bytes;
-   they are read synchronously, then spooled to private runner disk. A per-object
-   session nonce plus SQLite `total_changes()` and the current application catalog
-   reject row changes, schema mismatches or object restarts on each page. Empty
-   table/index creation does not advance the row-change counter, so the catalog
-   check is independent. These transitions share the compaction lifecycle in
-   [Maintenance and snapshot consistency](MAINTENANCE-LIFECYCLE.md).
-   Cloudflare's native PITR commit bookmark fences
-   the **whole capture**, from before its first page to after its last page.
-   A read-only hibernation can resume at the unread page with a fresh session
-   token only while the original bookmark and schema remain unchanged. The
-   final bookmark check also rejects a write racing that resumption. Repeated
-   restarts without page progress are bounded; actual storage changes retry the
-   whole capture up to three times. A missing/failed native checkpoint stops the
-   job. Local workerd, which has no PITR log, keeps the stricter session fence.
-   Connected, idle devices do not count as writers: presence timestamps are
-   persisted on connect/disconnect, not on pull messages or keepalives. An
-   initialized quota read reuses its durable account prefix without a no-op
-   UPDATE and leaves an already armed maintenance alarm unchanged. Initial
-   inventory/GC setup, connection transitions and actual maintenance remain
-   writes; a capture crossing them must still retry.
-   SQL usage logging adds no SQL counters or alarm writes. Once compaction work
-   drains, empty maintenance passes are read-only too; a restart retains the
-   completed legacy-discovery marker. First-time index creation and queue
-   backfill are real writes and must finish before expecting a stable bookmark.
-   A continuously busy account fails the run visibly; it never produces a mixed
-   snapshot. Source tables are not copied, locked across network I/O or written
-   just to take a backup. Future unknown tables, KV or column types fail closed.
-   Cloudflare's platform-owned `_cf_METADATA` is excluded; a destination runtime
-   creates its own replication metadata. Tests cover that production/local
-   catalog difference without treating unknown application tables as optional.
-   Release verification on staging must also exercise native PITR: keep two
-   initialized clients idle and connected, pause the account reader for longer
-   than a five-minute safety pull, then finish all pages behind the same native
-   bookmark. Check transport closures directly; periodic status samples can miss
-   a quick reconnect, which correctly invalidates a capture. Verify a completed
-   encrypted backup by downloading it and comparing every restored SQL row in
-   an isolated local recovery environment. Local workerd alone cannot prove
-   native bookmark or edge keepalive behavior.
+   this additive DO schema change. The runner takes the hub's
+   current native bookmark once, through the private operations RPC, then
+   downloads [Cloudflare's export](https://developers.cloudflare.com/durable-objects/observability/export-database/)
+   of the database **at that bookmark**. The export is rebuilt from archived
+   history: it neither wakes nor pauses the hub, and later writes belong to the
+   next backup. A busy account therefore cannot invalidate its capture.
+   Cloudflare answers HTTP 409 until the bookmark is archived, and limits an
+   account to 2 concurrent exports and 10 starts per minute (HTTP 429). The runner
+   exports one hub at a time and waits for both, up to about four minutes per
+   request; a denied request stops at once.
+   The runner accepts only a complete archive: no `INCOMPLETE.txt`, the requested
+   bookmark, valid checksums, every write-ahead log frame applied and a clean
+   SQLite integrity check. `src/hub-backup.ts` then reads the private file into
+   the same bounded pages as earlier captures, so unchanged pages keep reusing
+   their stored objects and older backups restore unchanged. Unknown tables, KV
+   (`_cf_KV`) or column types fail closed. Cloudflare's platform-owned
+   `_cf_METADATA` is excluded; a destination runtime creates its own metadata.
+   **The table allowlist is the runner's checkout, not the deployed Worker.** A
+   Worker with a new table fails its backup until that commit reaches `main`.
+   Cloudflare presents this export as an inspection tool, not a fleet-wide backup
+   product. Revisit the limits before the account count makes the 90-minute job
+   tight. Local tests serve workerd's real SQLite files in the documented archive
+   format; they do not verify Cloudflare's service. After changing this path, run
+   a staging backup, download it and compare every restored SQL row in an isolated
+   local recovery environment. The runner needs the `unzip` command.
 3. List live R2 and the deletion archive. New source key/ETag combinations are
    downloaded, encrypted, uploaded immutably, read back and checksum-verified.
    Unchanged combinations reuse verified backup objects from the paginated R2
@@ -142,8 +128,8 @@ Backup bytes are not charged to users' Bridge storage quotas.
 
 The job logs time spent in each phase and confirms when the completion index is
 published and verified. A later retention failure still fails the job and
-reports the published snapshot. Transient R2 reads retry up to twice, with the
-operation, delay and error category recorded in the log.
+reports the published snapshot. Transient R2 reads and retention deletes retry up
+to twice, with the operation, delay and error category recorded in the log.
 
 ## Encryption and key custody
 
@@ -196,8 +182,9 @@ permission to delete the entire destination account.
 3. Create the GitHub environments in the table. In each, install its **own account's**
    scoped, expiring Cloudflare API token as secret `CLOUDFLARE_API_TOKEN`. The
    runner uses D1 export/Time Travel reads, deployment metadata reads, authenticated
-   private service RPC and R2 reads/writes/deletes in the backup destination.
-   Wrangler remote-binding preview access requires Workers script edit access;
+   private service RPC, Durable Object exports and R2 reads/writes/deletes in the
+   backup destination. Wrangler remote-binding preview access and Durable Object
+   exports require Workers script edit access;
    R2 binding access requires account R2 permissions. Limit tokens to the matching
    account and do not copy personal OAuth tokens into CI. The implementation
    only lists/reads source R2; deletion is called solely on the backup binding.

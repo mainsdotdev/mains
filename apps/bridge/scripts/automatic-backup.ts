@@ -7,6 +7,7 @@ import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { backupFile, createPrivateDirectory, loadOperationsTarget, OperationsError, restoreLocalObjects, sameTarget, sha256, verifyBackupFiles, type OperationsTarget } from "./operations-lib";
 import { runWrangler, withRemoteBindings, wranglerAccessToken } from "./operations";
 import { createBackupReader } from "./backup-reader";
+import { createHubExport } from "./hub-export";
 import { backupErrorDetails, backupKeyPair, backupLease, backupPool, backupPublicKey, backupRoot, captureAccount, checkFreshness, downloadSnapshot, listObjects,
   pruneSnapshots, publishSnapshot, r2Request, readBackupKey, RETENTION_DAYS, snapshotIndexes, storeSealed,
   type AutomaticManifest, type ObjectReceipt, type SealedFile } from "./automatic-backup-lib";
@@ -24,8 +25,10 @@ async function readOnlyBackups(target: OperationsTarget, root: string) {
   return createBackupReader(target.accountId, await destination(target), root, await wranglerAccessToken(target));
 }
 
+async function hubExport(target: OperationsTarget) { return createHubExport(target, await wranglerAccessToken(target)); }
+
 export async function runBackup(target: OperationsTarget, publicKey: string, output: string,
-  dependencies = { runWrangler, withRemoteBindings, destination }) {
+  dependencies = { runWrangler, withRemoteBindings, destination, hubExport }) {
   const startedAt = new Date().toISOString(), started = performance.now();
   const label = `[${target.environment}] backup`;
   const duration = (since: number) => `${((performance.now() - since) / 1_000).toFixed(1)}s`;
@@ -39,7 +42,7 @@ export async function runBackup(target: OperationsTarget, publicKey: string, out
   };
   try {
     const dir = await createPrivateDirectory(output);
-    const bucketName = await dependencies.destination(target), root = backupRoot(target, publicKey);
+    const bucketName = await dependencies.destination(target), root = backupRoot(target, publicKey), exportHub = await dependencies.hubExport(target);
     startPhase("R2 connection and lease");
     await dependencies.withRemoteBindings(target, false, async (env) => backupLease(env.BACKUPS, root, async (guard) => {
       startPhase("backup inventory");
@@ -73,11 +76,9 @@ export async function runBackup(target: OperationsTarget, publicKey: string, out
       }
       const requiredChunks = new Map<string, number>();
       for (const [i, account] of accounts.entries()) {
-        startPhase(`hub SQL capture (${i + 1}/${accounts.length})`);
+        startPhase(`hub export (${i + 1}/${accounts.length})`);
         guard();
-        // Spool pages to private runner disk, not memory or remote R2, while the
-        // optimistic source fence is open. Slow uploads happen AFTER validation.
-        const captured = await captureAccount(env.OPS, account.account_id, async (path, bytes) => { await backupFile(dir, path, bytes); }, `hub/${i}`);
+        const captured = await captureAccount(env.OPS, exportHub, account.account_id, async (path, bytes) => { await backupFile(dir, path, bytes); }, `hub/${i}`, join(dir, "export", String(i)));
         console.log(`Captured hub ${i + 1}/${accounts.length}: ${captured.pages.length} pages.`);
         startPhase(`hub encryption and R2 verification (${i + 1}/${accounts.length})`);
         for (const [fileIndex, path] of [captured.snapshot, ...captured.pages.map((page) => page.path)].entries()) {
