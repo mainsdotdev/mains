@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MainHeaderProvider, useSetMainHeader } from "@/hooks/use-main-header";
 import { MainContent } from "@/components/layout/main/main-content";
 import { toastStore } from "@/components/ui";
+import { installWebApi } from "@/lib/platform/web-api-shim";
 import { ChatHeader } from "./chat-header";
 
 const mocks = vi.hoisted(() => ({
@@ -32,7 +33,19 @@ const mocks = vi.hoisted(() => ({
   chatMode: "input",
   sidebarCollapsed: false,
   ownerKey: undefined as string | undefined,
+  embeddedBrowser: true,
 }));
+
+vi.mock("@/lib/platform", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/platform")>();
+  return {
+    ...original,
+    capabilities: {
+      ...original.capabilities,
+      get embeddedBrowser() { return mocks.embeddedBrowser; },
+    },
+  };
+});
 
 vi.mock("@/hooks/use-browser-panel", () => ({
   useBrowserPanel: () => ({
@@ -173,6 +186,7 @@ describe("BrowserPanel browser menu", () => {
     mocks.chatMode = "input";
     mocks.sidebarCollapsed = false;
     mocks.ownerKey = undefined;
+    mocks.embeddedBrowser = true;
   });
 
   afterEach(() => {
@@ -181,6 +195,19 @@ describe("BrowserPanel browser menu", () => {
     vi.clearAllMocks();
     vi.unstubAllGlobals();
     delete (window as unknown as { api?: unknown }).api;
+  });
+
+  it("stays silent on web, where every native browser call fails", async () => {
+    mocks.embeddedBrowser = false;
+    mocks.ownerKey = "chat-1";
+    installWebApi();
+    const view = render(createElement(BrowserPanel));
+    await act(async () => {});
+    mocks.ownerKey = "chat-2";
+    view.rerender(createElement(BrowserPanel));
+    await act(async () => {});
+
+    expect(toastStore.toasts).toEqual([]);
   });
 
   it.each([

@@ -43,7 +43,7 @@ import { useBrowserPanel } from "@/hooks/use-browser-panel";
 import { useMainHeader } from "@/hooks/use-main-header";
 import { usePanelAnimation } from "@/hooks/use-panel-animation";
 import { cn } from "@/lib/cn";
-import { isElectron } from "@/lib/platform";
+import { capabilities, isElectron } from "@/lib/platform";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { setBrowserPanelWidth } from "@/lib/redux/slices/appSettingsSlice";
 import { setLayoutWidthVar } from "@/hooks/use-layout-width-vars";
@@ -118,7 +118,9 @@ type BrowserOverlayId = "device" | "scale" | "address";
 const EMPTY_BROWSER_STATE: BrowserState = { activeTabId: "", tabs: [] };
 const EMPTY_FIND_STATE: FindState = { activeMatchOrdinal: 0, matches: 0 };
 
+/** Null on web, where `window.api.browser` is a stub that fails every call. */
 function getBrowserApi(): Window["api"]["browser"] | null {
+  if (!capabilities.embeddedBrowser) return null;
   return (window as any).api?.browser ?? null;
 }
 

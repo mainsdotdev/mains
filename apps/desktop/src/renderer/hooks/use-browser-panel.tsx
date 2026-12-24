@@ -7,17 +7,18 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { isElectron } from "@/lib/platform";
+import { capabilities, isElectron } from "@/lib/platform";
 import type { PreviewHtmlAppPayload } from "@mains/contracts/html-apps";
 import type { BrowserChatContext } from "../../shared/browser-chat-window";
 import type { FloatingChatMode } from "../../shared/floating-chat";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
-import { BrowserPanelContext, type BrowserPanelContextValue } from "./browser-panel-context";
+import { BrowserPanelContext, useBrowserPanel, type BrowserPanelContextValue } from "./browser-panel-context";
 import { usePreviewPanel } from "./use-preview-panel";
 import { syncBrowserPreviewTabs } from "@/lib/redux/slices/previewSlice";
 import { browserPreviewTab } from "@/features/workspace/lib/preview-tabs";
 import { isRunOwnerKey, isWorkspaceDraftOwnerKey, workspaceBrowserExpansionKey } from "../../shared/ui-state-keys";
 import { toast } from "@/components/ui";
+import { useKeyboardShortcut } from "@/providers/keyboard-shortcuts-provider";
 
 export { useBrowserPanel } from "./browser-panel-context";
 
@@ -130,6 +131,15 @@ export function BrowserPanelProvider({ children }: { children: ReactNode }) {
       {children}
     </BrowserPanelContext.Provider>
   );
+}
+
+/** On web there is no in-app browser to toggle, so the key stays with the host browser. */
+export function useBrowserToggleShortcut(enabled: boolean): void {
+  const { toggle } = useBrowserPanel();
+  useKeyboardShortcut("app.toggleBrowser", toggle, {
+    enabled: enabled && capabilities.embeddedBrowser,
+    allowInEditable: true,
+  });
 }
 
 /** The floating native window reuses the selected conversation in its own renderer. */

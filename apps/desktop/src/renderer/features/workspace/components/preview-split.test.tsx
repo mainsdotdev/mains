@@ -27,6 +27,10 @@ import workspace, { activateWorkspaceView, setActiveTab, setComposerContextKey }
 import preview, { openPreviewTab, setPreviewExpanded, syncBrowserPreviewTabs } from "@/lib/redux/slices/previewSlice";
 import { PreviewPanel } from "./preview-panel";
 
+vi.mock("@/lib/platform", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/platform")>();
+  return { ...original, capabilities: { ...original.capabilities, embeddedBrowser: true } };
+});
 vi.mock("@/lib/redux/api/accountApi", () => ({ useGetAccountQuery: () => ({ currentData: { id: "me" } }) }));
 vi.mock("@/lib/redux/api/workspaceApi", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/redux/api/workspaceApi")>(),

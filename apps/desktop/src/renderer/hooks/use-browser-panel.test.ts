@@ -3,28 +3,35 @@ import { createElement, type ReactNode, type ComponentProps } from "react";
 import { configureStore } from "@reduxjs/toolkit";
 import { Provider } from "react-redux";
 import { MemoryRouter, useNavigate } from "react-router-dom";
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, fireEvent, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const mock = vi.hoisted(() => ({ mode: "developer", setContext: vi.fn(), reassignTabs: vi.fn(), createTab: vi.fn(), createHtmlPreviewTab: vi.fn() }));
+const platform = vi.hoisted(() => ({ embeddedBrowser: true }));
+vi.mock("@/lib/platform", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/platform")>();
+  return { ...original, capabilities: { ...original.capabilities, get embeddedBrowser() { return platform.embeddedBrowser; } } };
+});
+vi.mock("../../shared/runtime-platform", () => ({ getRuntimeOS: () => "darwin" }));
+const mock = vi.hoisted(() => ({ mode: "developer", setContext: vi.fn(), reassignTabs: vi.fn(), createTab: vi.fn(), createHtmlPreviewTab: vi.fn(), onShortcut: () => () => {} }));
 vi.mock("./use-mode-config", () => ({ useModeConfig: () => ({ mode: mock.mode }) }));
 import settings from "@/lib/redux/slices/appSettingsSlice";
 import workspace, { activateWorkspaceView, setActiveTab, setComposerContextKey } from "@/lib/redux/slices/workspaceSlice";
 import preview, { openPreviewTab, setPreviewExpanded } from "@/lib/redux/slices/previewSlice";
 import { runOwnerKey, workspaceBrowserExpansionKey } from "../../shared/ui-state-keys";
-import { BrowserPanelProvider, useBrowserPanel } from "./use-browser-panel";
-function harness() {
+import { KeyboardShortcutsProvider } from "@/providers/keyboard-shortcuts-provider";
+import { BrowserPanelProvider, useBrowserPanel, useBrowserToggleShortcut } from "./use-browser-panel";
+function harness(shortcutEnabled = false) {
   const state = configureStore({ reducer: { appSettings: settings, workspace, preview, backends: () => ({ activeBackendId: null }) } });
   state.dispatch(activateWorkspaceView({ key: "ws-1", workspaceId: "ws-1", providerId: "codex" }));
   state.dispatch(setComposerContextKey("chat-1"));
   let navigate!: ReturnType<typeof useNavigate>;
-  const hook = renderHook(() => { navigate = useNavigate(); return useBrowserPanel(); }, {
+  const hook = renderHook(() => { navigate = useNavigate(); useBrowserToggleShortcut(shortcutEnabled); return useBrowserPanel(); }, {
     wrapper: ({ children }: { children: ReactNode }) => createElement(Provider, { store: state } as ComponentProps<typeof Provider>,
-      createElement(MemoryRouter, null, createElement(BrowserPanelProvider, null, children))),
+      createElement(MemoryRouter, null, createElement(KeyboardShortcutsProvider, null, createElement(BrowserPanelProvider, null, children)))),
   });
   return { ...hook, state, navigate: (path: string) => navigate(path) };
 }
 beforeEach(() => {
-  vi.clearAllMocks(); mock.mode = "developer";
+  vi.clearAllMocks(); mock.mode = "developer"; platform.embeddedBrowser = true;
   mock.setContext.mockResolvedValue({ success: true, data: { activeTabId: "", tabs: [] } });
   let count = 0;
   const created = () => ({ success: true, data: { activeTabId: `page-${++count}`, tabs: Array.from({ length: count }, (_, i) => ({ tabId: `page-${i + 1}`, title: `Page ${i + 1}`, faviconUrl: null, isLoading: false, isCrashed: false })) } });
@@ -33,6 +40,24 @@ beforeEach(() => {
   Object.defineProperty(window, "api", { configurable: true, value: { browser: mock } });
 });
 afterEach(cleanup);
+const pressToggle = () => fireEvent.keyDown(window, { code: "KeyB", key: "b", metaKey: true, altKey: true });
+describe("browser toggle shortcut", () => {
+  it("opens the in-app browser on desktop", async () => {
+    const h = harness(true);
+    let unhandled = true;
+    await act(async () => { unhandled = pressToggle(); });
+    expect(unhandled).toBe(false);
+    expect(h.result.current.isOpen).toBe(true);
+  });
+  it("leaves the key to the host browser on web", async () => {
+    platform.embeddedBrowser = false;
+    harness(true);
+    let unhandled = false;
+    await act(async () => { unhandled = pressToggle(); });
+    expect(unhandled).toBe(true);
+    expect(mock.setContext).not.toHaveBeenCalled();
+  });
+});
 describe("browser preview integration", () => {
   it("opens multiple native pages alongside an existing document in the Code workspace", async () => {
     const h = harness(); const key = "chat-1";

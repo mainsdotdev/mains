@@ -30,7 +30,7 @@ import {
   isTasksRoute,
   EDGE_GUTTER,
 } from "./lib/layout";
-import { useBrowserPanel, BrowserPanelProvider } from "./hooks/use-browser-panel";
+import { useBrowserPanel, useBrowserToggleShortcut, BrowserPanelProvider } from "./hooks/use-browser-panel";
 import { McpAppPanelProvider, useMcpAppPanel } from "./hooks/use-mcp-app-panel";
 import { PreviewPanel } from "./features/workspace/components/preview-panel";
 import { usePreviewPanel } from "./hooks/use-preview-panel";
@@ -259,10 +259,7 @@ function AppContent() {
     dispatch(setSidebarCollapsed(!sidebarCollapsed));
   }, [dispatch, sidebarCollapsed]);
   useKeyboardShortcut("app.toggleSidebar", toggleSidebar, { enabled: canToggleSidebar, allowInEditable: true });
-  useKeyboardShortcut("app.toggleBrowser", browserPanel.toggle, {
-    enabled: showBrowserToggle && !hidePreviewPanels,
-    allowInEditable: true,
-  });
+  useBrowserToggleShortcut(showBrowserToggle && !hidePreviewPanels);
   useLayoutEffect(() => {
     const root = document.documentElement.style;
     if (!shellVisible) {
