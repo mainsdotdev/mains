@@ -97,7 +97,7 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
       subtitle: group.label,
       keywords: item.id,
       icon: item.icon
-        ? <item.icon className="size-3.5" />
+        ? <item.icon className={cn("size-3.5", item.id === "pi" && "[&_path]:fill-current")} />
         : <span className="size-4 rounded bg-primary-300 dark:bg-primary-700" />,
       href: `/settings?section=${item.id}`,
       isActive: isOnSettingsPage && isSettingsNavItemActive(item, activeSection),
