@@ -274,6 +274,15 @@ static MainsCommandDockButton *DockButton(NSString *title, NSArray<NSString *> *
     [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 1, 2) xRadius:9 yRadius:9] fill];
 }
 
+- (NSBackgroundStyle)interiorBackgroundStyle {
+    // Our neutral selection fill stays light in Aqua, so keep the standard label colors.
+    NSAppearanceName appearance = [self.effectiveAppearance bestMatchFromAppearancesWithNames:@[
+        NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
+    ]];
+    return [appearance isEqualToString:NSAppearanceNameAqua]
+        ? NSBackgroundStyleNormal : [super interiorBackgroundStyle];
+}
+
 - (void)drawSelectionInRect:(NSRect)dirtyRect {
     if (self.selectionHighlightStyle == NSTableViewSelectionHighlightStyleNone) return;
     [NSColor.quaternaryLabelColor setFill];

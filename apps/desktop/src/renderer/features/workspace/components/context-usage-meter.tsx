@@ -203,16 +203,16 @@ export function ContextUsageRing({ usage, compactContext }: ContextUsageRingProp
   const open = hover.isVisible || pinned;
   const close = () => { hover.close(); setPinned(false); };
   useClickOutside(wrapper, close);
-  const maxTokens = usage?.maxTokens ?? 0;
-  if (!maxTokens && !compactContext) return null;
+  if (!(usage && usage.maxTokens > 0)) return null;
+  const { maxTokens, model } = usage;
 
-  const pct = Math.max(0, Math.min(100, usage?.percentage ?? 0));
-  const used = Math.min(usage?.totalTokens ?? 0, maxTokens);
+  const pct = Math.max(0, Math.min(100, usage.percentage));
+  const used = Math.min(usage.totalTokens, maxTokens);
   const remaining = Math.max(0, maxTokens - used);
-  const rows = buildContextBreakdown(maxTokens ? usage?.categories : undefined);
+  const rows = buildContextBreakdown(usage.categories);
 
   const thresholdPct =
-    usage?.isAutoCompactEnabled && usage.autoCompactThreshold && maxTokens
+    usage.isAutoCompactEnabled && usage.autoCompactThreshold
       ? (usage.autoCompactThreshold / maxTokens) * 100
       : undefined;
 
@@ -246,9 +246,8 @@ export function ContextUsageRing({ usage, compactContext }: ContextUsageRingProp
   const dash = (circumference * pct) / 100;
 
   const largest = rows.find((row) => row.color);
-  const label = maxTokens ? `Context window ${pct.toFixed(0)}% used` +
-    (largest ? `, largest: ${largest.label} ${largest.tokens.toLocaleString()} tokens` : "") : "Context window";
-  const model = usage?.model;
+  const label = `Context window ${pct.toFixed(0)}% used` +
+    (largest ? `, largest: ${largest.label} ${largest.tokens.toLocaleString()} tokens` : "");
   const usageNote = thresholdPct != null ? `compacts at ${thresholdPct.toFixed(0)}%` :
     rows.length > 0 ? `${maxTokens.toLocaleString()} total` : undefined;
 
@@ -258,51 +257,46 @@ export function ContextUsageRing({ usage, compactContext }: ContextUsageRingProp
         <Text as="span" size="t" tone="subtle" weight="medium" className="uppercase tracking-wider">
           Context window
         </Text>
-        {maxTokens > 0 && <span className={`text-s font-semibold tabular-nums ${toneText}`}>
+        <span className={`text-s font-semibold tabular-nums ${toneText}`}>
           {pct.toFixed(0)}%
-        </span>}
+        </span>
       </div>
 
-      {maxTokens > 0 && (
-        <>
-          {/* No background of its own: the 2px gaps between segments are meant to
-              read as surface, which is what separates touching fills. */}
-          <div className="relative flex h-1.5 w-full gap-[2px] overflow-hidden rounded-full">
-            {segments.map((segment) => (
-              <div
-                key={segment.key}
-                className={`h-full transition-[flex-grow] duration-300 ${segment.className ?? ""}`}
-                style={{
-                  flexGrow: segment.tokens,
-                  flexBasis: 0,
-                  minWidth: segment.minWidth,
-                  ...(segment.color ? { background: segment.color } : {}),
-                }}
-              />
-            ))}
-            {thresholdPct != null && (
-              <span
-                className="absolute inset-y-0 w-px bg-primary-950/30 dark:bg-primary-100/40"
-                style={{ left: `${Math.min(thresholdPct, 100)}%` }}
-              />
-            )}
-          </div>
+      {/* No background of its own: the 2px gaps between segments are meant to
+          read as surface, which is what separates touching fills. */}
+      <div className="relative flex h-1.5 w-full gap-[2px] overflow-hidden rounded-full">
+        {segments.map((segment) => (
+          <div
+            key={segment.key}
+            className={`h-full transition-[flex-grow] duration-300 ${segment.className ?? ""}`}
+            style={{
+              flexGrow: segment.tokens,
+              flexBasis: 0,
+              minWidth: segment.minWidth,
+              ...(segment.color ? { background: segment.color } : {}),
+            }}
+          />
+        ))}
+        {thresholdPct != null && (
+          <span
+            className="absolute inset-y-0 w-px bg-primary-950/30 dark:bg-primary-100/40"
+            style={{ left: `${Math.min(thresholdPct, 100)}%` }}
+          />
+        )}
+      </div>
 
-          {rows.length > 0 ? (
-            <div className="flex flex-col gap-1">
-              {rows.map((row) => (
-                <LegendRow key={row.key} row={row} />
-              ))}
-            </div>
-          ) : (
-            <div className="flex flex-col gap-1">
-              <MetricRow label="Used" value={used.toLocaleString()} emphasis />
-              <MetricRow label="Remaining" value={remaining.toLocaleString()} />
-              <MetricRow label="Total" value={maxTokens.toLocaleString()} />
-            </div>
-          )}
-
-        </>
+      {rows.length > 0 ? (
+        <div className="flex flex-col gap-1">
+          {rows.map((row) => (
+            <LegendRow key={row.key} row={row} />
+          ))}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-1">
+          <MetricRow label="Used" value={used.toLocaleString()} emphasis />
+          <MetricRow label="Remaining" value={remaining.toLocaleString()} />
+          <MetricRow label="Total" value={maxTokens.toLocaleString()} />
+        </div>
       )}
       {(compactContext || model || usageNote) && (
         <Text as="div" size="xxs" tone="subtle" className="flex min-w-0 items-center gap-2 border-t border-primary-950/10 pt-1.5 dark:border-primary-100/10">
@@ -352,7 +346,7 @@ export function ContextUsageRing({ usage, compactContext }: ContextUsageRingProp
         />
       </svg>
       <Text as="span" size="xxs" tone="subtle" weight="medium" className="absolute tabular-nums">
-        {maxTokens ? pct.toFixed(0) : "–"}
+        {pct.toFixed(0)}
       </Text>
     </>
   );

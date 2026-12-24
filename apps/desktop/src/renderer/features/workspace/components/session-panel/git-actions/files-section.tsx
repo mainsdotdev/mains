@@ -17,6 +17,7 @@ export function FilesSection({ panel }: { panel: GitActionsPanel }) {
       <PanelItem
         icon={<Folder className="size-4" />}
         label="Files"
+        className="mt-1"
         expandable
         expanded={open}
         disabled={!workspace?.rootPath}

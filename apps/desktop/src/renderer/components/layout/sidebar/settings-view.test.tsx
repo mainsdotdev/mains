@@ -34,7 +34,10 @@ vi.mock("@/lib/redux/api", () => ({
     { id: "widget & tools", name: "Widget tools", icon: "emoji:🛠" },
     { id: "replica", name: "Widget mirror", isReplica: true },
   ] }),
-  useListCollectionsQuery: () => ({ data: [] }),
+  useListCollectionsQuery: () => ({ data: [
+    { id: "trip", name: "Trip", icon: null },
+    { id: "old", name: "Old trip", icon: null, isArchived: true },
+  ] }),
   useSetNotifyOnRunCompleteMutation: () => [vi.fn()],
   useSetNotifyOnToolApprovalMutation: () => [vi.fn()],
   useSetPreventSleepDuringRunsMutation: () => [vi.fn()],
@@ -119,13 +122,27 @@ describe("Settings sidebar search", () => {
     mocks.mobile = true;
     const { router, user, search } = renderSettings();
     await user.type(search, "widget");
-    expect(screen.queryByRole("button", { name: "Widget mirror, Projects" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Widget tools, Projects" }));
+    expect(screen.queryByRole("button", { name: "Widget mirror, Code Projects" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Widget tools, Code Projects" }));
 
     const params = new URLSearchParams(router.state.location.search);
     expect(params.get("section")).toBe("projects");
     expect(params.get("kind")).toBe("code");
     expect(params.get("id")).toBe("widget & tools");
     expect(mocks.dispatch).toHaveBeenCalledWith(setSidebarCollapsed(true));
+  });
+
+  it("shows code and work projects in separate groups at the same time", async () => {
+    const { router, user } = renderSettings();
+    const code = screen.getByRole("group", { name: "Code Projects" });
+    const work = screen.getByRole("group", { name: "Work Projects" });
+    expect(within(code).getAllByRole("button").map((button) => button.textContent)).toEqual([
+      expect.stringContaining("Widget tools"),
+    ]);
+    expect(within(work).getAllByRole("button")).toHaveLength(1);
+
+    await user.click(within(work).getByRole("button", { name: "Trip" }));
+    expect(router.state.location.search).toBe("?section=projects&kind=collection&id=trip");
+    expect(within(work).getByRole("button", { name: "Trip" }).getAttribute("aria-current")).toBe("page");
   });
 });

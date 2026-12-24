@@ -20,7 +20,6 @@ import {
   type SettingsRouteId,
 } from "@/features/settings/settings-sections";
 import { getSearchableSettings } from "@/features/settings/lib/settings-search";
-import { useActiveSpace } from "@/hooks/use-active-space";
 import { useKeyboardShortcut } from "@/providers/keyboard-shortcuts-provider";
 
 interface SettingsViewProps {
@@ -60,8 +59,6 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   const location = useLocation();
   const dispatch = useAppDispatch();
   const isMobile = useIsMobile();
-  const { activeSpace } = useActiveSpace();
-  const showCollections = activeSpace?.mode !== "developer";
   useKeyboardShortcut("app.closeSettings", onClose, {
     allowInEditable: true,
   });
@@ -84,19 +81,11 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
   const activeSetting = searchParams.get("setting");
 
   const { data: account } = useGetAccountQuery();
-  const { data: codeProjects = [] } = useListProjectsQuery(undefined, {
-    skip: showCollections,
-  });
+  const { data: codeProjects = [] } = useListProjectsQuery();
   const { data: collections = [] } = useListCollectionsQuery(
     { accountId: account?.id ?? "" },
-    { skip: !showCollections || !account?.id },
+    { skip: !account?.id },
   );
-  // Project settings are device-local: another device's checkout of the same
-  // repository is managed on that device, so only this device's projects show.
-  const projects = showCollections
-    ? collections.filter((collection) => !collection.isArchived)
-    : codeProjects.filter((project) => !project.isReplica);
-  const projectKind = showCollections ? "collection" : "code";
 
   const groups = SETTINGS_NAV_GROUPS.map((group) => ({
     id: group.id,
@@ -114,15 +103,33 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
       isActive: isOnSettingsPage && isSettingsNavItemActive(item, activeSection),
     })),
   }));
-  const projectLinks = projects.map<SettingsNavLink>((project) => ({
-    key: `project:${project.id}`,
-    sectionId: "projects",
-    title: project.name,
-    subtitle: "Projects",
-    keywords: `project ${projectKind} ${project.name}`,
-    icon: <ProjectIcon icon={project.icon} projectName={project.name} />,
-    href: `/settings?section=projects&kind=${projectKind}&id=${encodeURIComponent(project.id)}`,
-    isActive: isOnSettingsPage && activeSection === "projects" && activeId === project.id,
+  // Both kinds show in every mode. Code project settings are device-local: another
+  // device's checkout of the same repository is managed on that device, so only
+  // this device's projects show.
+  const projectGroups = [
+    {
+      kind: "code",
+      label: "Code Projects",
+      projects: codeProjects.filter((project) => !project.isReplica),
+    },
+    {
+      kind: "collection",
+      label: "Work Projects",
+      projects: collections.filter((collection) => !collection.isArchived),
+    },
+  ].map(({ kind, label, projects }) => ({
+    kind,
+    label,
+    links: projects.map<SettingsNavLink>((project) => ({
+      key: `project:${kind}:${project.id}`,
+      sectionId: "projects",
+      title: project.name,
+      subtitle: label,
+      keywords: `${label} ${kind} ${project.name}`,
+      icon: <ProjectIcon icon={project.icon} projectName={project.name} />,
+      href: `/settings?section=projects&kind=${kind}&id=${encodeURIComponent(project.id)}`,
+      isActive: isOnSettingsPage && activeSection === "projects" && activeId === project.id,
+    })),
   }));
 
   const results = query
@@ -139,7 +146,7 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
             isActive: isOnSettingsPage && activeSection === link.sectionId && activeSetting === setting.searchId,
           })),
         ])),
-        ...projectLinks,
+        ...projectGroups.flatMap((group) => group.links),
       ], { keys: ["title", "keywords"], threshold: 0.5 }).map((result) => result.obj)
     : [];
 
@@ -214,11 +221,11 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                 {group.links.map(renderLink)}
               </SettingsNavGroup>
             ))}
-            {projectLinks.length > 0 && (
-              <SettingsNavGroup label="Projects">
-                {projectLinks.map(renderLink)}
+            {projectGroups.map((group) => group.links.length > 0 && (
+              <SettingsNavGroup key={group.kind} label={group.label}>
+                {group.links.map(renderLink)}
               </SettingsNavGroup>
-            )}
+            ))}
           </>
         )}
       </nav>

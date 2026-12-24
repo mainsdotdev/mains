@@ -63,6 +63,19 @@ it("does not claim an interrupted compaction completed or show old progress in t
   expect(view.getByText("Working…")).toBeTruthy();
 });
 
+it("hides the Context window until usage is available even when compaction is supported", () => {
+  const compactContext = { disabled: false, onSelect: vi.fn(async () => {}) };
+  const usage = { totalTokens: 0, maxTokens: 0, percentage: 0, ts: 1000 };
+  const view = render(<ContextUsageRing usage={null} compactContext={compactContext} />);
+  expect(view.container.firstChild).toBeNull();
+
+  view.rerender(<ContextUsageRing usage={usage} compactContext={compactContext} />);
+  expect(view.container.firstChild).toBeNull();
+
+  view.rerender(<ContextUsageRing usage={{ ...usage, maxTokens: 475_000 }} compactContext={compactContext} />);
+  expect(view.getByRole("button", { name: "Context window 0% used" })).toBeTruthy();
+});
+
 it("starts compaction from the Context window and displays its ordinary transcript progress", async () => {
   const usage = { totalTokens: 156_400, maxTokens: 475_000, percentage: 33, model: "gpt-6.2-sol", ts: 1000 };
   const idleRun: Run = { ...run, status: "succeeded" };

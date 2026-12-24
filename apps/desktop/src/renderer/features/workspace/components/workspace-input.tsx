@@ -1233,7 +1233,7 @@ export function WorkspaceInput({
         onDragOver={handleWrapperDragOver}
         onDrop={handleWrapperDrop}
       >
-        {layout !== "floating" && (contextUsage || compactContext) && (
+        {layout !== "floating" && contextUsage && (
           <div className="absolute left-full bottom-2.5 ml-3 z-10">
             <ContextUsageRing key={activeRun?.id} usage={contextUsage} compactContext={compactContext} />
           </div>
