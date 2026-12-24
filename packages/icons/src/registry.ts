@@ -11,6 +11,7 @@ import { ICON_SHAPES } from "./shapes.generated";
 
 export interface IconPath {
   d: string;
+  fill?: string;
   fillRule?: "evenodd" | "nonzero";
   clipRule?: "evenodd" | "nonzero";
   opacity?: number;
@@ -31,7 +32,7 @@ export type ParsedIcon =
  * the desktop never offers them as a pick — a space showing one is the
  * seeded default rather than a user choice.
  */
-export const PROVIDER_ICON_NAMES = new Set(["claude", "copilot", "codex", "cursor", "opencode"]);
+export const PROVIDER_ICON_NAMES = new Set(["claude", "copilot", "codex", "cursor", "opencode", "pi"]);
 
 export function iconShape(name: string): IconShape | undefined {
   return ICON_SHAPES[name];

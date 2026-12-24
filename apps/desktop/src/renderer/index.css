@@ -194,6 +194,7 @@ html:not(.app-ready) *::after {
   --color-copilot: #8534F3;
   --color-codex: #0169CC;
   --color-cursor: #727272;
+  --color-pi: #0D9488;
   --color-opencode: #5B6CFF;
   --color-gemini: #4285F4;
 

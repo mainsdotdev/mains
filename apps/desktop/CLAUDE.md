@@ -187,7 +187,7 @@ Core tables:
 - `issueStatuses` — Mains' own issue statuses, each `open` or `closed`; `issues.state` keeps the provider's raw state name, `issues.statusId` the mapped status the inbox filters on (see CONTEXT.md "issue status")
 - `issueStatusMappings` / `syncCursors` — owned by `sync`: the user's provider-state → status overrides, and each incremental fetcher's last sync per resource
 - `connections` / `connectionTokens` / `connectionResources` / `connectionStates` — External service connections, encrypted token blobs, linked resources, integration state
-- `spaces` — User-defined UI/prompt configurations. `providerId` and `mode` drive `/code`. Claude Code and Codex support all three modes. Cursor, OpenCode and Antigravity support Code (`developer`). [Provider mode contract](../../packages/contracts/src/modes.ts)
+- `spaces` — User-defined UI/prompt configurations. `providerId` and `mode` drive `/code`. Claude Code and Codex support all three modes. Cursor, OpenCode, Antigravity and Pi support Code (`developer`). [Provider mode contract](../../packages/contracts/src/modes.ts)
 - `runs` / `runTurns` / `runContext` / `runArtifacts` — Agent run flow with session resumption via `sessionId` and turn tracking
 - `runTurnChanges` — What each turn did to the working tree: the turn's patch (binary hunks included), per-file stats, and `undoneAt`
 - `toolCalls` — Tool invocation tracking with nested calls (`parentToolCallId`). There is no `tools` table — the registry is in-code.
@@ -252,6 +252,7 @@ Core tables:
 - `voice-task-coordinator.ts` (runs module) — live voice delegates substantial work to separate visible chats through session-scoped `mains_voice` MCP tools (start/list/read/wait/send/stop/end). Existing run services execute workers with inherited workspace, settings and permissions. Task links and prompt attribution use existing artifact/context metadata; no migration. Same-task follow-ups steer running work or continue idle work. Status notifications use the native v3 `session.context.append` format (UTF-8 chunks of at most 500 bytes) for quiet context or spoken verified results; closing voice removes its listener/timers/bridge and leaves workers running. `voice-task-card.tsx` opens the actual worker chat; scoped `runs:updated` notifications add background-created workspace tabs without stealing selection. Only the session-local coordination bridge is pre-approved; workers and other MCP tools retain their own permission policies.
 - `cursor.driver.ts` — Cursor agent via `@cursor/sdk`
 - `opencode/opencode.driver.ts` and `antigravity/antigravity.driver.ts` — OpenCode and Antigravity CLI drivers
+- `pi/pi.driver.ts` — Pi Code sessions over JSONL RPC with a Mains approval extension
 - `fake.driver.ts` — in-memory driver used by tests
 - `work-run-core.ts` — shared run loop / event plumbing used by every driver
 - `adapter.shared.ts` — common helpers used by every driver
@@ -441,7 +442,7 @@ iconutil -c icns icon.iconset -o icon.icns
 
 - The toolbar reads provider capabilities from the shared variant descriptor
 - **Permission modes**: `default`, `acceptEdits`, `plan`, `bypassPermissions`, `dontAsk`, `auto` — each has a distinct icon and color (`bypassPermissions` uses yellow); rendered by `permission-mode-dropdown.tsx`
-- **Effort levels**: per-model identifiers come from `modelEffortLevelsByDisplayName`; display `xhigh` as "Extra High". Codex accepts the app-server's `model/list` values (including `ultra` and future identifiers) unchanged through conversation settings, paired-device settings and Pulse; validate their type, not a static allowlist. `EFFORT_LEVELS` only ranks known defaults and validates other providers.
+- **Effort levels**: per-model identifiers come from `modelEffortLevelsByDisplayName`; display `xhigh` as "Extra High". Codex accepts the app-server's `model/list` values (including `ultra` and future identifiers) unchanged through conversation settings, paired-device settings and Pulse; validate their type, not a static allowlist. Pi reads `get_available_thinking_levels` after selecting each model and preserves native identifiers, including `off`. An empty Pi preference uses the CLI default. `EFFORT_LEVELS` ranks known defaults and validates providers with fixed vocabularies.
 - **Speed**: boolean Fast toggle for most providers. Codex exposes Standard plus the selected model's advertised `serviceTiers` (including Fast/Ultrafast) in desktop, floating and compact composers. Standard explicitly sends `default`; legacy `priority` maps to `fast` when advertised. Unsupported tiers are corrected only after a settled catalog fetch, with automatic provenance so new-chat defaults are preserved.
 - **Ultracode**: Claude only — bottom entry of the effort dropdown
 - **Thinking mode**: orange-themed toggle with Brain icon plus effort dropdown

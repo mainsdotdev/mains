@@ -34,6 +34,7 @@ const CodexSettings = lazy(() => import("./components/codex"));
 const CodexPlugins = lazy(() => import("./components/provider-plugins"));
 const CursorSettings = lazy(() => import("./components/cursor"));
 const AntigravitySettings = lazy(() => import("./components/antigravity"));
+const PiSettings = lazy(() => import("./components/pi"));
 const OpenCodeSettings = lazy(() => import("./components/opencode"));
 const LensSettings = lazy(() => import("./components/lens"));
 const KeyboardShortcutsSettings = lazy(
@@ -74,6 +75,7 @@ export type SettingsRouteId =
   | "cursor"
   | "opencode"
   | "antigravity"
+  | "pi"
   | "backends"
   | "archive"
   | "dashboard";
@@ -132,6 +134,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   { id: "cursor", label: "Cursor", icon: Cursor, showInNav: true, navGroup: "providers", Component: CursorSettings },
   { id: "opencode", label: "OpenCode", icon: OpenCode, showInNav: true, navGroup: "providers", Component: OpenCodeSettings },
   { id: "antigravity", label: antigravity.label, icon: antigravity.icon, showInNav: true, navGroup: "providers", Component: AntigravitySettings },
+  { id: "pi", label: "Pi", icon: getProviderVariant("pi").icon, showInNav: true, navGroup: "providers", Component: PiSettings },
 
   { id: "schedules", label: "Schedules", Component: SchedulesSettings },
   { id: "security", label: "Security", Component: SecuritySettings },

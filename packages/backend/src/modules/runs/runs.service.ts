@@ -94,6 +94,7 @@ import {
   type RunSessionResult,
 } from "./run-session";
 import {
+  managedPiSessionDir,
   managedRunDir,
   managedRunImageDir,
   removeManagedRunDir,
@@ -2010,6 +2011,7 @@ export const runsService = {
       try {
         if (run.mode !== "developer") staged.push(stageRecordStorage(path.dirname(managedRunDir(id, run.mode))));
         staged.push(stageRecordStorage(managedRunImageDir(id)));
+        staged.push(stageRecordStorage(managedPiSessionDir(id)));
         await runsRepo.deleteRun(id);
       } catch (error) {
         if (await runsRepo.findRunById(id)) {

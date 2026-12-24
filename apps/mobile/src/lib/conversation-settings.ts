@@ -23,7 +23,9 @@ export function modelSelectionPatch(providerId: string, settings: ConversationSe
   const patch: ComposerSettingsPatch = { model: model.id };
   const current = runSettingsFromConfig(providerId, settings.config as Record<string, unknown>).effortLevel;
   const levels = parseEffortLevels(model.effortLevels);
-  if (levels.length > 0 && current && current !== "ultracode" && !levels.includes(current)) {
+  if (providerId === "pi") {
+    if (current && !levels.includes(current)) patch.effortLevel = "";
+  } else if (levels.length > 0 && current && current !== "ultracode" && !levels.includes(current)) {
     patch.effortLevel = pickDefaultEffort(levels, current);
   }
   if (providerId === "codex") {

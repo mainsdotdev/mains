@@ -157,6 +157,23 @@ describe("floating composer controls", () => {
     expect(screen.queryByText(":workspace")).toBeNull();
   });
 
+  it("switches Pi between Full Access and Ask", () => {
+    const props = { ...nativeToolbarProps(), variant: "pi" as const, permissionMode: "full-access" };
+    const { rerender } = render(createElement(InputToolbar, props));
+    const permission = screen.getByRole("button", { name: "Permission mode" });
+    expect(permission.textContent).toBe("Full Access");
+    fireEvent.click(permission);
+    expect(screen.getAllByRole("menuitemradio")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Ask permissions/ }));
+    expect(props.onPermissionModeChange).toHaveBeenCalledExactlyOnceWith("default");
+
+    rerender(createElement(InputToolbar, { ...props, permissionMode: "default" }));
+    expect(permission.textContent).toBe("Ask");
+    fireEvent.click(permission);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Full Access/ }));
+    expect(props.onPermissionModeChange).toHaveBeenLastCalledWith("full-access");
+  });
+
   it("keeps native profile selection readable and confirms native Full Access before changing it", () => {
     mocks.requiresNamedProfile = true;
     const props = { ...nativeToolbarProps(), permissionMode: "profile::workspace" };

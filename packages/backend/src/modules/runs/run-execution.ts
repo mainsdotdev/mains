@@ -32,6 +32,12 @@ export function managedRunDir(runId: string, mode: ModeId): string {
   return path.join(userDataRoot(), "runs", runId, mode);
 }
 
+/** Private Pi transcripts stay bound to the run even if its provider changes. */
+export function managedPiSessionDir(runId: string): string {
+  assertSafeRunId(runId);
+  return path.join(userDataRoot(), "pi-sessions", runId);
+}
+
 /** App-owned copies of inline generated images, kept outside the workspace. */
 export function managedRunImageDir(runId: string): string {
   assertSafeRunId(runId);

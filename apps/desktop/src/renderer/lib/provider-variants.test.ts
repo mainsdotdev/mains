@@ -8,7 +8,7 @@ import {
   type ProviderVariant,
 } from "./provider-variants";
 
-const VARIANTS: Exclude<ProviderVariant, "history">[] = ["claude", "codex", "cursor", "opencode"];
+const VARIANTS: Exclude<ProviderVariant, "history">[] = ["claude", "codex", "cursor", "opencode", "antigravity", "pi"];
 
 describe("provider variant descriptor", () => {
   it("maps each variant to its canonical provider id", () => {
@@ -16,6 +16,13 @@ describe("provider variant descriptor", () => {
     expect(getProviderVariant("codex").providerId).toBe(PROVIDER_IDS.codex);
     expect(getProviderVariant("cursor").providerId).toBe(PROVIDER_IDS.cursor);
     expect(getProviderVariant("opencode").providerId).toBe(PROVIDER_IDS.opencode);
+  });
+
+  it("defaults Pi to Full Access without planning, steering or forks", () => {
+    expect(getProviderVariantById(PROVIDER_IDS.pi)).toMatchObject({
+      variant: "pi", permissionKey: "permissionMode", permissionDefault: "full-access",
+      supportsPlanMode: false, supportsTurnSteer: false, enableForkRun: false,
+    });
   });
 
   it("keeps historical Copilot metadata outside the selectable variants", () => {

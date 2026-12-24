@@ -14,14 +14,14 @@
 // ─────────────────────────────────────────────────────────────
 
 import type { IconComponent } from "@/lib/icon-registry";
-import { Antigravity, AntigravityColor, CopilotStatic, Codex, Cursor, OpenCode } from "@/components/ui/icons";
+import { Antigravity, AntigravityColor, CopilotStatic, Codex, Cursor, OpenCode, Pi } from "@/components/ui/icons";
 import { Claude } from "@/components/ui/icons/space";
 import { DEFAULT_CLAUDE_PERMISSION_MODE } from "../../shared/claude-permission-modes";
 import { LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS, type StoredProviderId } from "../../shared/provider-ids";
 import { PLAN_EXIT_SETTINGS, type PlanExitConfig } from "@mains/contracts/plan-decision";
-import { DEFAULT_ANTIGRAVITY_PERMISSION_MODE } from "@mains/contracts/run-settings";
+import { DEFAULT_ANTIGRAVITY_PERMISSION_MODE, DEFAULT_PI_PERMISSION_MODE } from "@mains/contracts/run-settings";
 
-export type ProviderVariant = "claude" | "history" | "codex" | "cursor" | "opencode" | "antigravity";
+export type ProviderVariant = "claude" | "history" | "codex" | "cursor" | "opencode" | "antigravity" | "pi";
 
 /** Variant of the surface the user is on: a provider variant on `/code`, "default" elsewhere. */
 export type WorkspaceVariant = ProviderVariant | "default";
@@ -104,7 +104,7 @@ export interface ProviderVariantDescriptor {
   supportsRealtime: boolean;
 
   // ── /code page wiring (was per-route props before the agent routes unified) ──
-  planExit: PlanExitConfig;
+  planExit?: PlanExitConfig;
   enableForkRun: boolean;
   /**
    * Whether the provider offers follow-ups at the end of a turn. Claude and
@@ -273,6 +273,36 @@ export const PROVIDER_VARIANTS: Record<Exclude<ProviderVariant, "history">, Prov
     supportsTurnSteer: true,
     supportsRealtime: false,
     planExit: PLAN_EXIT_SETTINGS[PROVIDER_IDS.antigravity],
+    enableForkRun: false,
+    enableSuggestions: false,
+  },
+  pi: {
+    variant: "pi",
+    label: "Pi",
+    providerId: PROVIDER_IDS.pi,
+    icon: Pi,
+    accentClassName: "text-pi",
+    brandColorToken: "--color-pi",
+    userBubbleTintClassName: "[--user-bubble-tint:var(--color-pi)]",
+    permissionKey: "permissionMode",
+    permissionDefault: DEFAULT_PI_PERMISSION_MODE,
+    effortKey: "effortLevel",
+    effortDefault: "medium",
+    thinkingCoupledToEffort: true,
+    fastMode: { kind: "boolean", key: "fastMode" },
+    authLoginCommand: "pi",
+    installCommand: "npm install -g --ignore-scripts @earendil-works/pi-coding-agent",
+    setupGuideUrl: "https://docs.earendil.com/pi/latest/quickstart",
+    supportsUltracode: false,
+    supportsPlanMode: false,
+    supportsGoalMode: false,
+    supportsSkills: false,
+    supportsAdditionalDirectories: false,
+    supportsPlugins: false,
+    supportsAtlas: false,
+    supportsMcpAppExtensions: false,
+    supportsTurnSteer: false,
+    supportsRealtime: false,
     enableForkRun: false,
     enableSuggestions: false,
   },

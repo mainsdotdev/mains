@@ -1,7 +1,8 @@
 import { createMigrate, createTransform, type PersistedState } from "redux-persist";
 import storage from "redux-persist/lib/storage";
+import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import type { FileNode } from "@/features/workspace/types/file-explorer";
-import type { ConversationSettings } from "@mains/contracts/run-settings";
+import { DEFAULT_PI_PERMISSION_MODE, type ConversationSettings } from "@mains/contracts/run-settings";
 import type { ReviewFileState, SentMessageModel, WorkspaceState } from "./slices/workspaceSlice";
 import { isNoteTab, isRunTab, isSignalTab } from "@/features/workspace/lib/repo-utils";
 
@@ -211,12 +212,35 @@ const workspaceMigrations = {
     }
     return next;
   },
+  10: (state: PersistedState): PersistedState => {
+    if (!state) return state;
+    const next = { ...state } as NonNullable<PersistedState> & Partial<WorkspaceState>;
+    // Ask was the only Pi setting. Update cached defaults, keeping drafts with text intact.
+    for (const field of ["lastRunSettingsByProvider", "conversationSettingsByKey"] as const) {
+      if (!next[field]) continue;
+      const entries = { ...next[field] };
+      for (const [key, settings] of Object.entries(entries)) {
+        if (settings?.config?.permissionMode !== "default") continue;
+        let parts: unknown;
+        try { parts = JSON.parse(key); } catch { continue; }
+        if (!Array.isArray(parts)) continue;
+        const isPi = field === "lastRunSettingsByProvider"
+          ? parts.length === 2 && parts[1] === PROVIDER_IDS.pi
+          : parts[1] === "draft" && parts[3] === PROVIDER_IDS.pi && !next.draftTextByKey?.[key];
+        if (isPi) {
+          entries[key] = { ...settings, config: { ...settings.config, permissionMode: DEFAULT_PI_PERMISSION_MODE } };
+        }
+      }
+      next[field] = entries;
+    }
+    return next;
+  },
 };
 
 export const workspacePersistConfig = {
   key: "workspace",
   storage,
-  version: 9,
+  version: 10,
   migrate: createMigrate(workspaceMigrations),
   transforms: [selectedFileTransform, conversationSettingsTransform],
   whitelist: [

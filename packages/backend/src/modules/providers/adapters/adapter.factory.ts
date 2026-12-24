@@ -16,6 +16,7 @@ import type {
   CursorAdapterConfig,
   OpenCodeAdapterConfig,
   AntigravityAdapterConfig,
+  PiAdapterConfig,
   ModelInfo,
   CommandInfo,
   SkillInfo,
@@ -32,6 +33,7 @@ import { createClaudeDriver } from "./claude/claude.driver";
 import { createCodexDriver } from "./codex/codex.driver";
 import { createCursorDriver } from "./cursor/cursor.driver";
 import { createAntigravityDriver } from "./antigravity/antigravity.driver";
+import { createPiDriver } from "./pi/pi.driver";
 import { createOpenCodeDriver } from "./opencode/opencode.driver";
 import { createWorkRunAdapter } from "./work-run-core";
 import {
@@ -98,6 +100,12 @@ function buildAdapterConfig(provider: ProviderResponse): AdapterConfig {
         ...(provider.config as AntigravityAdapterConfig | null),
         defaultModel: provider.defaultModel ?? undefined,
       } satisfies AntigravityAdapterConfig;
+
+    case PROVIDER_IDS.pi:
+      return {
+        ...(provider.config as PiAdapterConfig | null),
+        defaultModel: provider.defaultModel ?? undefined,
+      } satisfies PiAdapterConfig;
 
     case PROVIDER_IDS.opencode:
       return {
@@ -217,6 +225,10 @@ export function createWorkAdapter(provider: ProviderResponse): WorkRunAdapter {
       adapter = createWorkRunAdapter(
         createAntigravityDriver(config as AntigravityAdapterConfig),
       );
+      break;
+
+    case PROVIDER_IDS.pi:
+      adapter = createWorkRunAdapter(createPiDriver(config as PiAdapterConfig));
       break;
 
     case PROVIDER_IDS.opencode:

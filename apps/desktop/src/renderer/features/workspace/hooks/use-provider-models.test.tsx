@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { configureStore } from "@reduxjs/toolkit";
 import { Provider } from "react-redux";
 import { useRef, useState, type PropsWithChildren } from "react";
@@ -87,6 +87,78 @@ it("keeps the selected label and effort when the provider is turned off, even fo
   view.rerender(<Picker inactive id="gemini-4-hydrogen" />);
   expect(trigger().classList.contains("opacity-60")).toBe(true);
   expect(change).not.toHaveBeenCalled();
+});
+
+it("retains Pi effort until a completed CLI refresh definitively excludes it", () => {
+  const change = vi.fn();
+  const selected = { id: "fixture/one", displayName: "fixture/One" };
+  catalog.models = [{ ...selected, supportedEffortLevels: ["high", "off"] }];
+  const { rerender } = renderHook(() => useProviderModels("pi", "pi", selected.id, undefined, undefined,
+    { effortLevel: "off" }, change), { wrapper: Wrapper });
+  catalog.fetching = true;
+  catalog.models = [{ ...selected, supportedEffortLevels: [] }];
+  rerender();
+  catalog.fetching = false;
+  catalog.error = new Error("CLI unavailable");
+  rerender();
+  catalog.error = undefined;
+  catalog.models = [selected];
+  rerender();
+  expect(change).not.toHaveBeenCalled();
+  catalog.models = [{ ...selected, supportedEffortLevels: ["high", "low"] }];
+  rerender();
+  expect(change).toHaveBeenCalledExactlyOnceWith({ effortLevel: "", thinkingMode: false }, "automatic");
+});
+
+it("offers each Pi model's CLI levels, including an explicit Off only where advertised", () => {
+  catalog.models = [
+    { id: "fixture/a", displayName: "fixture/First", supportedEffortLevels: ["off", "FutureLevel", "xhigh"] },
+    { id: "fixture/b", displayName: "fixture/Second", supportedEffortLevels: ["low", "max"] },
+    { id: "fixture/c", displayName: "fixture/Plain", supportedEffortLevels: [] },
+  ];
+  const change = vi.fn();
+  function Picker() {
+    const [config, setConfig] = useState<RunSettingConfig>({ effortLevel: "", thinkingMode: true });
+    const [selected, select] = useState("fixture/a");
+    const [open, setOpen] = useState(false);
+    const ref = useRef<HTMLDivElement>(null);
+    const models = useProviderModels("pi", "pi", selected, select, undefined, config, (patch, source) => {
+      change(patch.effortLevel, source);
+      setConfig(current => ({ ...current, ...patch }));
+    });
+    return <ModelSelectDropdown model={models.selectedModelDisplayName} models={models.modelDisplayNames}
+      modelEffortLevelsByModel={models.modelEffortLevelsByDisplayName} onModelChange={models.handleModelChange}
+      thinkingMode={models.thinkingMode} effortLevel={models.effortLevel}
+      onEffortLevelChange={models.handleEffortLevelChange} onThinkingModeToggle={models.handleThinkingModeToggle}
+      isOpen={open} onToggle={() => setOpen(!open)} onClose={() => setOpen(false)} dropdownRef={ref} variant="pi" />;
+  }
+
+  render(<Picker />, { wrapper: Wrapper });
+  expect(change).not.toHaveBeenCalled();
+  const trigger = screen.getByRole("button", { name: /First/ });
+  const openLevels = (model: RegExp) => {
+    fireEvent.click(trigger);
+    fireEvent.mouseEnter(screen.getByRole("menuitemradio", { name: model }));
+    return within(screen.getByRole("menu", { name: /thinking level/ })).getAllByRole("menuitemradio");
+  };
+  const first = openLevels(/First/);
+  expect(first.map(item => item.textContent)).toEqual(["Off", "FutureLevel", "Extra High"]);
+  fireEvent.click(first[0]);
+  expect(change).toHaveBeenLastCalledWith("off", "user");
+  expect(trigger.textContent).toContain("Off");
+  const second = openLevels(/Second/);
+  expect(second.map(item => item.textContent)).toEqual(["Low", "Max"]);
+  fireEvent.click(second[1]);
+  expect(change).toHaveBeenLastCalledWith("max", "user");
+  expect(trigger.textContent).toContain("Second");
+  expect(trigger.textContent).toContain("Max");
+  fireEvent.click(trigger);
+  const plain = screen.getByRole("menuitemradio", { name: /Plain/ });
+  fireEvent.mouseEnter(plain);
+  expect(screen.queryByRole("menu", { name: /thinking level/ })).toBeNull();
+  fireEvent.click(plain);
+  expect(change).toHaveBeenLastCalledWith("", "automatic");
+  expect(trigger.textContent).not.toContain("Max");
 });
 
 it("shows the Gemini effort selected in the model menu using the conversation's effortLevel", () => {

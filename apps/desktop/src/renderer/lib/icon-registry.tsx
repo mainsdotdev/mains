@@ -18,6 +18,7 @@ import {
   Handoff,
   MainsStroke,
   OpenCode,
+  Pi,
   Palm,
   Playbooks,
   Reload,
@@ -127,6 +128,7 @@ export const iconRegistry: Record<string, IconComponent> = {
   cursor: Cursor,
   opencode: OpenCode,
   antigravity: Antigravity,
+  pi: Pi,
   gemini: Antigravity, // Existing spaces store icon:gemini.
 };
 
@@ -143,6 +145,7 @@ const providerIconNames = new Set([
   "cursor",
   "opencode",
   "antigravity",
+  "pi",
   "gemini",
 ]);
 

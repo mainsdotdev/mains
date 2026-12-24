@@ -2,6 +2,48 @@ import Foundation
 import Testing
 @testable import MainsCore
 
+@Test func piOnlyOffersCodeAndDefaultsToFullAccess() {
+    #expect(MobileProvider.selectable.contains(.pi))
+    #expect(Experience.modes(for: "pi") == ["developer"])
+    #expect(PermissionChoice.choices(provider: "pi").map(\.id) == ["default", "full-access"])
+    #expect(ComposerSettings.defaults(provider: "pi", model: "", config: [:]).permission(provider: "pi") == "full-access")
+    let ask = ComposerSettings.defaults(provider: "pi", model: "", config: ["permissionMode": .string("default")])
+    #expect(ask.permission(provider: "pi") == "default")
+    #expect(PermissionChoice.shortTitle(for: "default", provider: "pi") == "Ask")
+}
+
+@Test func piOffersOnlyNativeThinkingLevelsAndClearsIncompatibleChoices() throws {
+    let levels = ["off", "next", "max"]
+    #expect(EffortControlKind.resolve(provider: "pi", levels: levels) == .list(levels))
+    #expect(EffortControlKind.resolve(provider: "pi", levels: ["low", "high"]) == .list(["low", "high"]))
+    #expect(EffortControlKind.resolve(provider: "pi", levels: []) == .hidden)
+    #expect(ComposerSettings.effortLabel("", provider: "pi") == "Default")
+    #expect(ComposerSettings.effortLabel("off", provider: "pi") == "Off")
+    let model = try JSONDecoder().decode(ModelChoice.self, from: Data(
+        #"{"id":"fixture/a","displayName":"A","supportedEffortLevels":["off","next","max"]}"#.utf8))
+    var settings = ComposerSettings()
+    settings.setEffort("next", provider: "pi")
+    settings.select(model, provider: "pi")
+    #expect(settings.effort(provider: "pi") == "next")
+    settings.setEffort("high", provider: "pi")
+    settings.select(model, provider: "pi")
+    #expect(settings.effort(provider: "pi").isEmpty)
+}
+
+@Test func piUpgradesOnlyUnversionedNewChatDefaults() throws {
+    let space = Space(id: "code", name: "Code", providerId: "pi", mode: "developer", model: nil, isArchived: false)
+    let ask = ComposerSettings(model: "test", config: ["permissionMode": .string("default")])
+    var snapshot = CachedSnapshot(backendID: "mac", conversations: [], spaces: [space], workspaces: [],
+                                  composerSettings: ["code": ask, "other": ask])
+    let current = try JSONDecoder().decode(CachedSnapshot.self, from: JSONEncoder().encode(snapshot))
+    #expect(current.restoredComposerSettings["code"] == ask)
+    snapshot.composerSettingsVersion = nil
+    let legacy = try JSONDecoder().decode(CachedSnapshot.self, from: JSONEncoder().encode(snapshot))
+    #expect(legacy.restoredComposerSettings["code"]?.permission(provider: "pi") == "full-access")
+    #expect(legacy.restoredComposerSettings["code"]?.model == "test")
+    #expect(legacy.restoredComposerSettings["other"] == ask)
+}
+
 @Test func conversationShareSendsOnlySelectedFileIdentities() throws {
     let version = String(repeating: "a", count: 64)
     let id = "0900970e-05ea-4ac1-90f0-97ce433815be"

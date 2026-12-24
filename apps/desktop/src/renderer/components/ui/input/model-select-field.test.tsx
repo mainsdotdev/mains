@@ -33,6 +33,25 @@ it("searches and commits a model and its advertised effort in one keyboard selec
   expect(screen.queryByRole("menu")).toBeNull();
 });
 
+it.each([
+  ["pi", "thinking level"],
+  ["opencode", "effort level"],
+] as const)("keeps the %s provider in the group and out of the level menu heading", (variant, label) => {
+  const model = "anthropic/Claude Fable 5";
+  const change = vi.fn();
+  render(<ModelSelectField aria-label="Model" placeholder="Choose a model" variant={variant}
+    model={model} models={[model]} effortLevel=""
+    modelEffortLevelsByModel={{ [model]: ["high"] }} onModelChange={change} />);
+  fireEvent.click(screen.getByRole("button", { name: "Model" }));
+  expect(screen.getByText("Anthropic")).toBeTruthy();
+  fireEvent.mouseEnter(screen.getByRole("menuitemradio", { name: "Claude Fable 5" }));
+  const menu = screen.getByRole("menu", { name: `Claude Fable 5 ${label}` });
+  expect(within(menu).getByText("Claude Fable 5")).toBeTruthy();
+  expect(menu.textContent).not.toContain("Anthropic");
+  fireEvent.click(within(menu).getByRole("menuitemradio", { name: "High" }));
+  expect(change).toHaveBeenCalledExactlyOnceWith(model, "high");
+});
+
 it("omits composer-only thinking controls and dismisses both panels without a selection", () => {
   const { change, trigger } = openField();
   fireEvent.mouseEnter(screen.getByRole("menuitemradio", { name: "Haiku" }));

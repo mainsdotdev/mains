@@ -25,6 +25,7 @@ const VARIANT_COLOR: Record<AsciiSpinnerVariant, string> = {
   cursor: "text-cursor",
   opencode: "text-opencode",
   antigravity: "text-gemini",
+  pi: "text-pi",
   null: "text-primary-900 dark:text-primary-100",
   inherit: "",
 };

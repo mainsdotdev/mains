@@ -378,22 +378,18 @@ struct PromptBubble: View {
     let fill: Color
     var isHandoffDestination = false
     @Environment(\.mateChatTint) private var mateTint
-    @Environment(\.self) private var environment
+    static let ink: Color = .white
     static let horizontalPadding: CGFloat = 16
     static let verticalPadding: CGFloat = 12
     static let cornerRadius: CGFloat = 22
 
     var body: some View {
         let surface = mateTint ?? fill
-        let color = surface.resolve(in: environment)
-        let luminance = 0.2126 * color.linearRed + 0.7152 * color.linearGreen + 0.0722 * color.linearBlue
-        // Above this luminance, black text has more contrast than white.
-        let ink: Color = luminance > 0.179 ? .black : .white
-        Self.label(text: text, skills: skills, ink: ink).textSelection(.enabled)
+        Self.label(text: text, skills: skills, ink: Self.ink).textSelection(.enabled)
             .background(surface, in: .rect(cornerRadius: Self.cornerRadius))
             .opacity(isHandoffDestination ? 0 : 1)
             .anchorPreference(key: PromptHandoffDestinationKey.self, value: .bounds) { bounds in
-                isHandoffDestination ? PromptHandoffDestination(bounds: bounds, text: text, skills: skills, ink: ink, fill: surface) : nil
+                isHandoffDestination ? PromptHandoffDestination(bounds: bounds, text: text, skills: skills, fill: surface) : nil
             }
             .padding(.leading, 56)
     }
@@ -440,7 +436,6 @@ private struct PromptHandoffDestination {
     let bounds: Anchor<CGRect>
     let text: String
     let skills: [ContextSkill]
-    let ink: Color
     let fill: Color
 }
 
@@ -501,7 +496,7 @@ private struct PromptHandoffFlight: View {
                                    width: from.width + (to.width - from.width) * progress,
                                    height: from.height + (to.height - from.height) * progress)
                 PromptBubble.label(text: destination.text, skills: destination.skills,
-                                   ink: Color.primary.mix(with: destination.ink, by: fill, in: .device))
+                                   ink: Color.primary.mix(with: PromptBubble.ink, by: fill, in: .device))
                     .frame(width: frame.width, height: frame.height, alignment: .topLeading)
                     .clipped()
                     .background(destination.fill.opacity(fill), in: .rect(cornerRadius: PromptBubble.cornerRadius))

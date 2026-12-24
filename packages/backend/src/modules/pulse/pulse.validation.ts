@@ -11,7 +11,7 @@ import {
 
 function validEffort(providerId: string, level: unknown): boolean {
   return typeof level === "string" &&
-    (providerId === PROVIDER_IDS.codex || providerId === PROVIDER_IDS.antigravity ||
+    (providerId === PROVIDER_IDS.codex || providerId === PROVIDER_IDS.antigravity || providerId === PROVIDER_IDS.pi ||
       level === "" || isEffortLevel(level));
 }
 

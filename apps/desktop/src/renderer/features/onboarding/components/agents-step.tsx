@@ -42,9 +42,15 @@ export function AgentsStep({
     refetchOnFocus: true,
     refetchOnMountOrArgChange: true,
   });
+  const piAccountQuery = useGetProviderAccountInfoQuery(getProviderVariant("pi").providerId, {
+    skip: !options.some((option) => option.variant === "pi" && option.available),
+    refetchOnFocus: true,
+    refetchOnMountOrArgChange: true,
+  });
   const accountQueries: Partial<Record<ProviderVariant, typeof claudeAccountQuery>> = {
     claude: claudeAccountQuery,
     antigravity: antigravityAccountQuery,
+    pi: piAccountQuery,
   };
   const setupProvider = setup ? getProviderVariant(setup) : null;
   const setupOption = options.find((option) => option.variant === setup);
@@ -145,6 +151,7 @@ export function AgentsStep({
                   : `Sign in to connect your ${provider.label} account. No separate installation is needed.`
                 : `${provider.label} is included with Mains. Reinstall Mains to restore it, then recheck.`}
         </p>
+        {setup === "pi" && !isSignedIn && <p>Run /login inside Pi, or configure a local model in models.json.</p>}
         {installCommand && (
           <div className="onboarding-command glass-outline">
             <code>{installCommand}</code>

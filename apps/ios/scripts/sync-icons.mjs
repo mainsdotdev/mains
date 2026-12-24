@@ -163,7 +163,7 @@ for (const [name, markup] of Object.entries(icons)) {
   } finally {
     dom.window.close();
   }
-  const rendering = name.startsWith('tool-file-') ? 'original' : 'template';
+  const rendering = name === 'pi' || name.startsWith('tool-file-') ? 'original' : 'template';
   await syncImageset(name, [{ filename: 'icon.svg', idiom: 'universal' }],
     { 'preserves-vector-representation': true, 'template-rendering-intent': rendering }, [['icon.svg', svg]]);
 }

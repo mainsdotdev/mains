@@ -112,7 +112,7 @@ public struct Conversation: Codable, Equatable, Identifiable, Sendable {
     }
     public var supportsSteering: Bool { ["codex", "claude_code", "antigravity"].contains(providerId) }
     public var canSteer: Bool { status == "running" && supportsSteering && isReplica != true }
-    public var canFork: Bool { providerId != "antigravity" && forkUnavailable != true && !isActive && !isReadOnly && !isArchived && archivedReplyError == nil }
+    public var canFork: Bool { !["antigravity", "pi"].contains(providerId) && forkUnavailable != true && !isActive && !isReadOnly && !isArchived && archivedReplyError == nil }
     public var archivedReplyError: String? {
         // A provider-archived chat is distinct from Mains' isArchived flag.
         // The backend currently exposes this state through its normalized error.
@@ -330,6 +330,7 @@ public enum Provider {
         case "copilot_cli": "GitHub Copilot"
         case "cursor": "Cursor"
         case "opencode": "OpenCode"
+        case "pi": "Pi"
         case "antigravity": "Antigravity"
         default: id
         }
@@ -340,6 +341,7 @@ public enum Provider {
         case "claude_code": "Anthropic"
         case "copilot_cli": "GitHub and its selected model provider"
         case "cursor": "Anysphere and its selected model provider"
+        case "pi": "the model provider selected in Pi"
         case "antigravity": "Google Antigravity and its selected model provider"
         default: "the model provider configured on your computer"
         }
@@ -350,6 +352,7 @@ public enum Provider {
         case "claude_code": "https://www.anthropic.com/legal/privacy"
         case "copilot_cli": "https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement"
         case "cursor": "https://cursor.com/privacy"
+        case "pi": "https://docs.earendil.com/pi/latest/providers"
         case "antigravity": "https://antigravity.google/terms"
         default: "https://opencode.ai/docs/"
         }

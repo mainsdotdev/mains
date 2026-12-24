@@ -203,6 +203,15 @@ export function useProviderModels(
   // would block the very seeding this effect exists to do.
   useEffect(() => {
     if (!settingsReady || !selectedModelInfo) return;
+    if (caps.variant === "pi") {
+      // An empty preference lets Pi choose. Only clear an incompatible choice
+      // when discovery succeeded, never on a failed or still-pending probe.
+      const levels = selectedModelInfo.supportedEffortLevels;
+      if (!isFetchingModels && !modelsError && levels && effortLevel && !levels.includes(effortLevel)) {
+        handleEffortLevelChange("", "automatic");
+      }
+      return;
+    }
     const resolution = resolveEffortSelection({
       supportedEffortLevels: selectedModelInfo.supportedEffortLevels,
       effortLevel,
@@ -214,6 +223,8 @@ export function useProviderModels(
   }, [
     settingsReady,
     selectedModelInfo,
+    isFetchingModels,
+    modelsError,
     effortLevel,
     ultracode,
     config.thinkingMode,

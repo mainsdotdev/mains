@@ -11,6 +11,7 @@ import {
   CURSOR_MODES as CURSOR_MODE_DEFS,
   OPENCODE_AGENTS as OPENCODE_AGENT_DEFS,
   ANTIGRAVITY_MODES,
+  PI_PERMISSION_MODES,
   CODEX_SANDBOX_MODES as CODEX_SANDBOX_MODE_DEFS,
   CLAUDE_PERMISSION_MODES as CLAUDE_PERMISSION_MODE_DEFS,
   shortLabelMap,
@@ -52,7 +53,7 @@ const BYPASS_TRIGGER = {
 } as const;
 
 function isBypassPermissionMode(mode: string): boolean {
-  return mode === "bypassPermissions" || codexBuiltinSandboxMode(mode) === "danger-full-access";
+  return mode === "full-access" || mode === "bypassPermissions" || codexBuiltinSandboxMode(mode) === "danger-full-access";
 }
 
 const PERMISSION_MODE_LABELS: Record<string, string> = {
@@ -79,6 +80,7 @@ const MODES_BY_VARIANT: Record<
   cursor: CURSOR_MODES,
   opencode: OPENCODE_AGENTS,
   antigravity: [],
+  pi: PI_PERMISSION_MODES,
   codex: CODEX_SANDBOX_MODES,
   claude: CLAUDE_PERMISSION_MODES,
 };
@@ -87,6 +89,7 @@ const LABELS_BY_VARIANT: Record<string, Record<string, string>> = {
   cursor: CURSOR_MODE_LABELS,
   opencode: OPENCODE_AGENT_LABELS,
   antigravity: shortLabelMap(ANTIGRAVITY_MODES),
+  pi: shortLabelMap(PI_PERMISSION_MODES),
   codex: CODEX_SANDBOX_LABELS,
   claude: CLAUDE_PERMISSION_LABELS,
 };
@@ -117,6 +120,7 @@ function PermissionModeIcon({
       return <Lock className={className} />;
     case "workspace-write":
       return <Edit className={className} />;
+    case "full-access":
     case "danger-full-access":
       return <Danger className={className} />;
     default:

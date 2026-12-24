@@ -220,7 +220,7 @@ export const providersService = {
       }
       // App-server effort identifiers are opaque; preserve them on this path
       // just as the conversation settings and model catalog do.
-      const opaqueEffort = id === PROVIDER_IDS.codex || id === PROVIDER_IDS.opencode || id === PROVIDER_IDS.antigravity;
+      const opaqueEffort = id === PROVIDER_IDS.codex || id === PROVIDER_IDS.opencode || id === PROVIDER_IDS.antigravity || id === PROVIDER_IDS.pi;
       const level = opaqueEffort
         ? patch.effortLevel
         : patch.effortLevel.trim().toLowerCase();
@@ -579,12 +579,13 @@ export const providersService = {
   },
 
   async detectInstalled(): Promise<DetectedClisResponse> {
-    const [claude, codex, cursor, opencode, antigravity] = await Promise.all([
+    const [claude, codex, cursor, opencode, antigravity, pi] = await Promise.all([
       providersRepo.findById(PROVIDER_IDS.claude),
       providersRepo.findById(PROVIDER_IDS.codex),
       providersRepo.findById(PROVIDER_IDS.cursor),
       providersRepo.findById(PROVIDER_IDS.opencode),
       providersRepo.findById(PROVIDER_IDS.antigravity),
+      providersRepo.findById(PROVIDER_IDS.pi),
     ]);
     const binary = (provider: typeof claude) =>
       typeof provider?.config?.binary === "string" && provider.config.binary
@@ -596,6 +597,7 @@ export const providersService = {
       cursor: binary(cursor),
       opencode: binary(opencode),
       antigravity: binary(antigravity),
+      pi: binary(pi),
     });
   },
 };

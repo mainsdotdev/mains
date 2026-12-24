@@ -9,7 +9,7 @@ import type { CodexHookCatalog, SetCodexHookEnabledInput } from "@mains/contract
 import type { ClaudePermissionMode } from "@mains/contracts/claude-permission-modes";
 import type { EffortLevel } from "@mains/contracts/effort-levels";
 import type { ModeId } from "@mains/contracts/modes";
-import type { AntigravityPermissionMode, ModelServiceTier } from "@mains/contracts/run-settings";
+import type { AntigravityPermissionMode, ModelServiceTier, PiPermissionMode } from "@mains/contracts/run-settings";
 import type { StoredAttachment } from "@mains/contracts/runs";
 import type { ProviderCliInfo } from "@mains/contracts/provider-cli";
 import type { RateLimitReadMode, SpendControlLimit } from "@mains/contracts/provider-usage";
@@ -1455,11 +1455,21 @@ export interface AntigravityAdapterConfig {
   effortLevel?: string;
 }
 
+/** Pi uses the CLI's own model credentials and settings. */
+export interface PiAdapterConfig {
+  /** Native Pi thinking level. An empty preference leaves Pi in control. */
+  effortLevel?: string;
+  permissionMode?: PiPermissionMode;
+  binary?: string;
+  defaultModel?: string;
+}
+
 /**
  * Any provider's adapter config, as stored in `providers.config`.
  * The factory narrows it per provider id; drivers cast to their own shape.
  */
 export type AdapterConfig =
+  | PiAdapterConfig
   | CodexAdapterConfig
   | ClaudeCodeAdapterConfig
   | CursorAdapterConfig
@@ -2077,7 +2087,7 @@ export interface AccountInfo {
     email: string;
     planType: string;
   } | {
-    type: "opencode";
+    type: "opencode" | "pi";
     /** Integration names with a stored credential, such as "OpenAI". */
     providers: string[];
   } | {

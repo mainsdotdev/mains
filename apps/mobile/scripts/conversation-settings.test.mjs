@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { initialConversationSettings, modelSelectionPatch, patchConversationSettings, projectRunConfig } from "../src/lib/conversation-settings.ts";
 import { createConversationSettingsWriter, createSettingsIntents } from "../src/lib/conversation-settings-writer.ts";
-import { dedupeModelsByPrettyName, parseServiceTiers, runSettingsFromConfig, permissionShortLabel } from "../src/lib/models.ts";
+import { dedupeModelsByPrettyName, parseServiceTiers, runSettingsFromConfig, permissionModesFor, permissionShortLabel } from "../src/lib/models.ts";
 import { codexPermissionChoices } from "../../../packages/contracts/src/codex-permissions.ts";
 
 const a = { model: "chat-a", config: { modelReasoningEffort: "high", sandboxMode: "workspace-write", serviceTier: "ultrafast", goalMode: true, planMode: true } };
@@ -10,6 +10,24 @@ const b = { model: "chat-b", config: { modelReasoningEffort: "low", sandboxMode:
 const run = (settings) => ({ model: "initial-model", configSnapshotJson: JSON.stringify({ conversationSettings: settings }) });
 const options = { providerId: "codex", providerConfig: b.config, remembered: b, defaultModel: "provider-default" };
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
+
+test("Pi preserves a supported thinking level and clears it on incompatible model changes", () => {
+  const settings = patchConversationSettings("pi", { model: "a", config: {} }, { effortLevel: "FutureLevel" });
+  assert.equal(settings.config.effortLevel, "FutureLevel");
+  const model = { id: "b", effortLevels: JSON.stringify(["off", "FutureLevel"]), serviceTiersJson: null, supportsFastMode: false };
+  assert.deepEqual(modelSelectionPatch("pi", settings, model), { model: "b" });
+  assert.deepEqual(modelSelectionPatch("pi", settings, { ...model, effortLevels: null }), { model: "b", effortLevel: "" });
+});
+
+test("Pi starts in Full Access and keeps Ask for a saved conversation", () => {
+  const pi = { providerId: "pi", providerConfig: {}, defaultModel: "test" };
+  const fresh = initialConversationSettings(pi);
+  assert.equal(fresh.config.permissionMode, "full-access");
+  assert.equal(runSettingsFromConfig("pi", {}).permissionMode, "full-access");
+  assert.deepEqual(permissionModesFor("pi").map((mode) => mode.shortLabel), ["Ask", "Full Access"]);
+  const ask = patchConversationSettings("pi", fresh, { permissionMode: "default" });
+  assert.deepEqual(initialConversationSettings({ ...pi, remembered: fresh, run: run(ask) }), ask);
+});
 
 test("opening a chat keeps its model, effort and permissions instead of new-chat defaults", () => {
   assert.deepEqual(initialConversationSettings({ ...options, run: run(a) }), a);

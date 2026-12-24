@@ -84,8 +84,10 @@ describe("pulseService.executePulse — space resolution by the pulse's mode", (
     expect(payload.collectionId).toBeUndefined();
   });
 
-  it.each(["high", "NativeEffort", null])("runs an Antigravity Code pulse with saved effort %j", async (effortLevel) => {
-    const providerId = PROVIDER_IDS.antigravity;
+  it.each([
+    [PROVIDER_IDS.antigravity, "high"], [PROVIDER_IDS.antigravity, "NativeEffort"], [PROVIDER_IDS.antigravity, null],
+    [PROVIDER_IDS.pi, "off"], [PROVIDER_IDS.pi, "NativeEffort"], [PROVIDER_IDS.pi, null],
+  ] as const)("runs a %s Code pulse with saved effort %j", async (providerId, effortLevel) => {
     const input = {
       ...makePulse(), mode: "developer" as const, frequency: "daily" as const,
       providerId, model: "hydrogen", thinkingMode: !!effortLevel, effortLevel,

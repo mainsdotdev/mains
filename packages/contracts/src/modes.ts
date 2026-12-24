@@ -56,6 +56,7 @@ export const PROVIDER_MODES: Record<ProviderId, readonly ModeId[]> = {
   [PROVIDER_IDS.cursor]: ["developer"],
   [PROVIDER_IDS.opencode]: ["developer"],
   [PROVIDER_IDS.antigravity]: ["developer"],
+  [PROVIDER_IDS.pi]: ["developer"],
 };
 
 /** Modes a provider offers. An id outside the union is left unrestricted. */

@@ -30,8 +30,20 @@ public struct CachedSnapshot: Codable, Sendable {
     public var selectedSpaceID: String? = nil
     public var homeTargets: [String: HomeTarget]? = nil
     public var composerSettings: [String: ComposerSettings]? = nil
+    var composerSettingsVersion: Int? = 1
     var recentSentModels: [SentModel]? = nil
     public var lastSyncedAt: Date? = nil
+
+    var restoredComposerSettings: [String: ComposerSettings] {
+        var settings = composerSettings ?? [:]
+        // Unversioned caches predate the Pi permission picker. Only upgrade new-chat defaults.
+        if composerSettingsVersion == nil {
+            for space in spaces where space.providerId == "pi" && settings[space.id]?.permission(provider: "pi") == "default" {
+                settings[space.id]?.setPermission("full-access", provider: "pi")
+            }
+        }
+        return settings
+    }
 }
 
 public enum CachedHistoryChange: Sendable {
@@ -1948,7 +1960,7 @@ public final class BackendSession {
                     codeSections = cached.codeSections ?? []
                     codeSidebarPreferences = cached.codeSidebarPreferences ?? CodeSidebarPreferences()
                     selectedSpaceID = spaceRecords.first { $0.id == cached.selectedSpaceID }?.id ?? spaceRecords.first?.id
-                    homeTargets = cached.homeTargets ?? [:]; composerSettings = cached.composerSettings ?? [:]
+                    homeTargets = cached.homeTargets ?? [:]; composerSettings = cached.restoredComposerSettings
                     recentSentModels = cached.recentSentModels ?? []
                     restoreSentModelOnConnect = !recentSentModels.isEmpty
                     lastSyncedAt = cached.lastSyncedAt

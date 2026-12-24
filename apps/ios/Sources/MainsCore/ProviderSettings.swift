@@ -1,7 +1,7 @@
 import Foundation
 
 public enum MobileProvider: String, CaseIterable, Codable, Identifiable, Sendable {
-    case claude = "claude_code", codex, copilot = "copilot_cli", cursor, opencode, antigravity
+    case claude = "claude_code", codex, copilot = "copilot_cli", cursor, opencode, antigravity, pi
     // Keep old usage replies decodable while limiting selectable providers.
     public static let selectable = allCases.filter { !Provider.isRetired($0.rawValue) }
     public var id: String { rawValue }

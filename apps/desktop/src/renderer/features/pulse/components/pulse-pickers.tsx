@@ -729,7 +729,7 @@ export function PulseEffortPicker({
       >
         <Brain className="size-4" />
         <span className={thinkingMode ? "capitalize tracking-tight" : ""}>
-          {thinkingMode ? formatEffortLevel(effortLevel) || "On" : "Off"}
+          {variant === "pi" && !effortLevel ? "Default" : thinkingMode ? formatEffortLevel(effortLevel) || "On" : "Off"}
         </span>
         <ArrowUp className="size-3.5 rotate-180" />
       </Button>
@@ -739,7 +739,7 @@ export function PulseEffortPicker({
         minWidth="min-w-32"
       >
         <div className="p-1.5">
-        {variant !== "codex" && (
+        {variant !== "codex" && variant !== "pi" && (
           <PickerOption
             selected={!thinkingMode}
             onSelect={() => {

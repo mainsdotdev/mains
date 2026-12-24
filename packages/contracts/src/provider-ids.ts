@@ -16,6 +16,7 @@ export const PROVIDER_IDS = {
   cursor: "cursor",
   opencode: "opencode",
   antigravity: "antigravity",
+  pi: "pi",
 } as const;
 
 export type ProviderId = (typeof PROVIDER_IDS)[keyof typeof PROVIDER_IDS];
@@ -31,6 +32,7 @@ export const SUPPORTED_PROVIDER_IDS = [
   PROVIDER_IDS.cursor,
   PROVIDER_IDS.opencode,
   PROVIDER_IDS.antigravity,
+  PROVIDER_IDS.pi,
 ] as const satisfies readonly ProviderId[];
 
 export type StoredProviderId = ProviderId | typeof LEGACY_COPILOT_PROVIDER_ID;

@@ -53,6 +53,7 @@ function buildConfigSnapshot(
       snapshot.agent = "build";
       if (pulse.effortLevel) snapshot.effortLevel = pulse.effortLevel;
       break;
+    case PROVIDER_IDS.pi:
     case PROVIDER_IDS.antigravity:
       // Keep the provider's permission mode, but pin the Pulse's own effort setting.
       snapshot.thinkingMode = pulse.thinkingMode;

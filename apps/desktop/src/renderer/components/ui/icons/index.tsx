@@ -139,6 +139,7 @@ export { default as Warning } from "./warning";
 export { default as Codex } from "./codex";
 export { default as CodexColor } from "./codex-color";
 export { default as Cursor } from "./cursor";
+export { default as Pi } from "./pi";
 export { default as OpenCode } from "./opencode";
 export { default as Delete } from "./delete";
 export { default as Grok } from "./grok";

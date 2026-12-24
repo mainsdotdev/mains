@@ -346,6 +346,12 @@ describe("providersService", () => {
       expect(updated.config).not.toHaveProperty("effortLevel");
     });
 
+    it.each(["off", "FutureLevel"])("preserves Pi's CLI thinking level %j on paired devices", async (effortLevel) => {
+      createProvider(db, { id: "pi" });
+      const updated = await providersService.updateRunSettings("pi", { effortLevel });
+      expect(updated.config?.effortLevel).toBe(effortLevel);
+    });
+
     it.each(["ultra", "future-effort", "FutureEffort"])(
       "preserves Codex's app-server effort %j in paired-device settings",
       async (effortLevel) => {

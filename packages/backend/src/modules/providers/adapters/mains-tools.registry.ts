@@ -142,7 +142,7 @@ export const MAINS_TOOLS: MainsToolDef[] = [
   defineTool({
     name: "RegisterDeliverable", description: TOOL_DESCRIPTIONS.RegisterDeliverable,
     schema: RegisterDeliverableSchema, handler: handleRegisterDeliverable,
-    providers: [PROVIDER_IDS.codex, PROVIDER_IDS.claude, PROVIDER_IDS.cursor, PROVIDER_IDS.opencode, PROVIDER_IDS.antigravity],
+    providers: [PROVIDER_IDS.codex, PROVIDER_IDS.claude, PROVIDER_IDS.cursor, PROVIDER_IDS.opencode, PROVIDER_IDS.antigravity, PROVIDER_IDS.pi],
     modes: ["developer", "work"],
   }),
   defineTool({

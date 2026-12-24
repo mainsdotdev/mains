@@ -32,6 +32,13 @@ describe("conversation settings validation", () => {
     },
   );
 
+  it.each(["off", "FutureLevel", ""])("preserves Pi's native thinking level %j", (effortLevel) => {
+    const settings = { model: "fixture/test", config: { effortLevel } };
+    expect(validateConversationSettings("pi", settings)).toEqual(settings);
+    expect(resolveConversationSettings("pi", { effortLevel: "high" }, { conversationSettings: settings }, null)
+      .config.effortLevel).toBe(effortLevel);
+  });
+
   it("preserves an OpenCode model variant as its effort", () => {
     const settings = { model: "openai/gpt-5", config: { effortLevel: "high" } };
     expect(validateConversationSettings("opencode", settings)).toEqual(settings);

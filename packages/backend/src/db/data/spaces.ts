@@ -92,4 +92,15 @@ export const seedSpaces: SeedSpace[] = [
     mode: "developer",
     sortOrder: 5,
   },
+  {
+    id: "pi",
+    name: "Pi",
+    slug: "pi",
+    icon: "icon:pi",
+    systemPrompt: "",
+    themeConfig: { lightBackground: "#ffffffb3", darkBackground: "#00000070" },
+    providerId: PROVIDER_IDS.pi,
+    mode: "developer",
+    sortOrder: 6,
+  },
 ];

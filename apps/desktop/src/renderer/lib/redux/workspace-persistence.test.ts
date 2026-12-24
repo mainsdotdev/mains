@@ -53,6 +53,31 @@ async function persistedWorkspace(storage: ReturnType<typeof memoryStorage>) {
   return { store, persistor };
 }
 
+it("upgrades only old Pi defaults and keeps later Ask choices across restarts", async () => {
+  const storage = memoryStorage();
+  const pi = JSON.stringify(["local", "pi"]);
+  const other = JSON.stringify(["local", "claude_code"]);
+  const empty = JSON.stringify(["local", "draft", "pi", "pi", "developer", "ws", null]);
+  const draft = JSON.stringify(["local", "draft", "pi", "pi", "developer", "ws", null, "draft-1"]);
+  const ask = { model: "test", config: { permissionMode: "default", effortLevel: "high" } };
+  const full = { ...ask, config: { ...ask.config, permissionMode: "full-access" } };
+  await storage.setItem("persist:workspace", JSON.stringify({
+    lastRunSettingsByProvider: JSON.stringify({ [pi]: ask, [other]: ask }),
+    conversationSettingsByKey: JSON.stringify({ [empty]: ask, [draft]: ask }),
+    draftTextByKey: JSON.stringify({ [draft]: "old draft" }),
+    _persist: JSON.stringify({ version: 9, rehydrated: true }),
+  }));
+  const { store, persistor } = await persistedWorkspace(storage);
+  expect(store.getState().lastRunSettingsByProvider).toEqual({ [pi]: full, [other]: ask });
+  expect(store.getState().conversationSettingsByKey).toEqual({ [empty]: full, [draft]: ask });
+  store.dispatch(rememberRunSettings({ backendId: null, providerId: "pi", settings: ask }));
+  await persistor.flush();
+  persistor.pause();
+  const restored = await persistedWorkspace(storage);
+  expect(restored.store.getState().lastRunSettingsByProvider[pi].config.permissionMode).toBe("default");
+  restored.persistor.pause();
+});
+
 it("reopens a workspace saved with Changes open and discards its transient diff", async () => {
   const storage = memoryStorage();
   const file = { name: "readme.md", fullPath: "/other/readme.md", type: "file" };

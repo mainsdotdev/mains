@@ -5,7 +5,7 @@ export const MOBILE_PLAN_DECISION_CAPABILITY = "mobilePlanDecision";
 export const PLAN_DECISION_UNCONFIRMED = "Plan delivery has not been confirmed yet.";
 export const PLAN_TOOL_NAMES = ["plan", "exitplanmode", "createplan"];
 export interface PlanExitConfig { key: keyof RunSettingConfig; planValue: string | boolean; nextValue: string | boolean }
-export const PLAN_EXIT_SETTINGS: Record<ProviderId, PlanExitConfig> = {
+export const PLAN_EXIT_SETTINGS: Partial<Record<ProviderId, PlanExitConfig>> = {
   [PROVIDER_IDS.claude]: { key: "permissionMode", planValue: "plan", nextValue: "acceptEdits" },
   [PROVIDER_IDS.codex]: { key: "planMode", planValue: true, nextValue: false },
   [PROVIDER_IDS.cursor]: { key: "mode", planValue: "plan", nextValue: "agent" },

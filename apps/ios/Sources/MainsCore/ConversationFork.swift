@@ -26,7 +26,7 @@ public enum TranscriptForkAnchor: Equatable, Sendable {
     /// chunks (or progress updates) still produce only one action per turn.
     public static func targets(in rows: [TranscriptRow], page: HistoryPage?, providerID: String,
                                active: Bool, hasLocalContinuation: Bool, supportsClaudeMessageFork: Bool = false) -> [String: Self] {
-        guard let page, providerID != "antigravity", !Provider.isRetired(providerID) else { return [:] }
+        guard let page, !["antigravity", "pi"].contains(providerID), !Provider.isRetired(providerID) else { return [:] }
         let priorTurns = Set(page.turns.filter { $0.metadata?["priorSession"].bool == true }.map(\.id))
         let claude = providerID == "claude_code" && supportsClaudeMessageFork
         guard providerID == "codex" || claude else {

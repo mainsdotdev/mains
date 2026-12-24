@@ -25,6 +25,12 @@ const CURSOR_PATHS = [
 
 const CURSOR_VIEWBOX = "0 0 24 24";
 
+const PI_PATHS = [
+  "M560 560H420V280H560V560Z",
+  "M420 0V280H280V140H0V0H420Z",
+  "M140 560H0V140H140V280H280V420H140V560Z",
+];
+
 interface ParticleLogoCanvasProps {
   className?: string;
   variant: WorkspaceVariant;
@@ -50,6 +56,9 @@ export function ParticleLogoCanvas({ className, variant, text }: ParticleLogoCan
     svgPaths = CURSOR_PATHS;
     svgViewBox = CURSOR_VIEWBOX;
     renderMode = "fill";
+  } else if (variant === "pi") {
+    svgPaths = PI_PATHS;
+    svgViewBox = "-40 -40 640 640";
   } else if (variant === "opencode") {
     svgPaths = ["M4 3h11l5 5v13H4z"];
     svgViewBox = "0 0 24 24";

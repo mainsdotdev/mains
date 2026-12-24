@@ -51,7 +51,7 @@ describe("onboarding choices", () => {
     const oldProvider = { ...providers[0], id: legacy.providerId };
     const oldDetection = { ...detected, copilot: true };
     const options = onboardingProviders([...providers, oldProvider], [...spaces, legacy], oldDetection, legacy.id);
-    expect(options.map((option) => option.variant)).toEqual(["claude", "codex", "cursor", "opencode", "antigravity"]);
+    expect(options.map((option) => option.variant)).toEqual(["claude", "codex", "cursor", "opencode", "antigravity", "pi"]);
     expect(options.some((option) => option.space?.id === legacy.id)).toBe(false);
   });
 

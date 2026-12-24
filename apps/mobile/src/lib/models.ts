@@ -1,6 +1,6 @@
 import { codexPermissionValue, codexBuiltinSandboxMode } from "@mains/contracts/codex-permissions";
 import { EFFORT_LEVELS } from "@mains/contracts/runs";
-import { DEFAULT_ANTIGRAVITY_PERMISSION_MODE, type ModelServiceTier } from "@mains/contracts/run-settings";
+import { DEFAULT_ANTIGRAVITY_PERMISSION_MODE, DEFAULT_PI_PERMISSION_MODE, type ModelServiceTier } from "@mains/contracts/run-settings";
 
 /**
  * Model and effort helpers — the phone's half of the desktop's
@@ -13,9 +13,9 @@ export function isEffortCoupled(providerId: string): boolean {
   return providerId === "codex" || providerId === "copilot_cli";
 }
 
-/** Codex's CLI has no "reasoning off"; every other provider does. */
+/** Pi already includes Off when the model supports it. */
 export function effortOffAllowed(providerId: string): boolean {
-  return providerId !== "codex";
+  return providerId !== "codex" && providerId !== "pi";
 }
 
 /**
@@ -83,6 +83,10 @@ const PERMISSION_MODES: Record<string, PermissionModeOption[]> = {
     { value: "auto", label: "Auto", shortLabel: "Auto", description: "Approve edits and safe commands" },
     { value: "plan", label: "Plan", shortLabel: "Plan", description: "Plan before changing files" },
   ],
+  pi: [
+    { value: "default", label: "Ask permissions", shortLabel: "Ask", description: "Ask before commands and file changes" },
+    { value: "full-access", label: "Full Access", shortLabel: "Full Access", description: "Run commands and change files without asking" },
+  ],
   opencode: [
     { value: "build", label: "Build", shortLabel: "Build", description: "OpenCode's default coding agent" },
     { value: "plan", label: "Plan", shortLabel: "Plan", description: "Plan before changing files" },
@@ -95,6 +99,7 @@ const PERMISSION_DEFAULTS: Record<string, string> = {
   copilot_cli: "default",
   codex: "workspace-write",
   cursor: "agent",
+  pi: DEFAULT_PI_PERMISSION_MODE,
   opencode: "build",
   antigravity: DEFAULT_ANTIGRAVITY_PERMISSION_MODE,
 };
@@ -105,6 +110,7 @@ const PERMISSION_KEYS: Record<string, string> = {
   copilot_cli: "permissionMode",
   codex: "sandboxMode",
   cursor: "mode",
+  pi: "permissionMode",
   opencode: "agent",
   antigravity: "mode",
 };
@@ -248,6 +254,8 @@ export function effortControlFor(
   effortLevel: string,
   thinkingMode: boolean,
 ): EffortControl {
+  // Keep Pi's exact order and leave the selection empty for native defaults.
+  if (providerId === "pi") return supported.length ? { kind: "list", options: supported } : { kind: "hidden" };
   const levels = orderEffortLevels(supported);
   if (levels.length === 0) {
     return providerId === "claude_code" ? { kind: "thinking", on: thinkingMode } : { kind: "hidden" };
@@ -290,6 +298,7 @@ export function effortChoiceLabel(control: EffortControl, effortLevel: string): 
     case "toggle":
     case "slider":
     case "list":
+      if (control.kind === "list" && !effortLevel && !control.options.includes("")) return "Default";
       return formatEffortLevel(effortLevel);
     default: {
       const unreachable: never = control;

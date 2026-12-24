@@ -28,7 +28,7 @@
 
 ---
 
-Mains is a macOS app for working with AI agents side by side. Choose **Claude Code**, **OpenAI Codex**, **Cursor**, **OpenCode**, or **Antigravity** in a space. All five support **Code** for repositories. Claude Code and Codex also support **Work** for documents and files and **Chat** for read-only conversations. Runs keep going in the background, and you can answer them from a notification, the menu bar, or your iPhone. The same backend can run on a Mac or a Linux machine without the desktop app.
+Mains is a macOS app for working with AI agents side by side. Choose **Claude Code**, **OpenAI Codex**, **Cursor**, **OpenCode**, **Antigravity**, or **Pi** in a space. All six support **Code** for repositories. Claude Code and Codex also support **Work** for documents and files and **Chat** for read-only conversations. Runs keep going in the background, and you can answer them from a notification, the menu bar, or your iPhone. The same backend can run on a Mac or a Linux machine without the desktop app.
 
 📖 What's new: [mains.dev/changelog](https://mains.dev/changelog)
 
@@ -45,6 +45,7 @@ Onboarding shows where each agent stands and signs you in.
 - **Claude Code** comes with Mains. Sign in to start using it.
 - **OpenAI Codex** needs the [Codex CLI](https://developers.openai.com/codex/cli): `npm install -g @openai/codex`.
 - **Cursor** needs the [Cursor Agent CLI](https://docs.cursor.com/en/cli/overview): `curl https://cursor.com/install -fsS | bash`.
+- **[Pi](https://docs.earendil.com/pi/latest)** uses the `pi` CLI. Run `pi` and use `/login` or configure a local model. Pi defaults to **Full Access** in Code. Select **Ask** to require approval for each shell command, file write, or edit. The model menu lists the **Thinking Level** options Pi reports for that model. Leave the level unset to use Pi’s default.
 - **OpenCode** and **Antigravity** use their own CLIs. Their provider pages in Mains Settings show installation and sign-in instructions.
 
 ## Features

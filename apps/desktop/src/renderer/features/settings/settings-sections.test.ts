@@ -77,6 +77,7 @@ describe("Settings sections", () => {
       "cursor",
       "opencode",
       "antigravity",
+      "pi",
     ]);
     expect(providers?.items.find((item) => item.id === "antigravity")?.label).toBe("Antigravity");
   });

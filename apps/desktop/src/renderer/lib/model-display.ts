@@ -74,7 +74,10 @@ function openCodeProviderLabel(slug: string): string {
   ).join(" ");
 }
 
-/** OpenCode catalogues models as `provider/name`. */
+/** Both CLIs identify a model by its upstream provider and model id. */
+export function hasProviderQualifiedModels(variant: string | undefined): boolean {
+  return variant === "opencode" || variant === "pi";
+}
 export function openCodeModelParts(model: string): { provider: string; name: string } | null {
   const slash = model.indexOf("/");
   if (slash <= 0 || slash === model.length - 1) return null;
@@ -118,7 +121,7 @@ export function formatModelDisplayName(model: string, variant?: ProviderVariant)
       return `${family[0].toUpperCase()}${family.slice(1)} ${canonical[2].replace("-", ".")}${canonical[3] ? " [1M]" : ""}`;
     }
   }
-  if (variant === "opencode") {
+  if (hasProviderQualifiedModels(variant)) {
     const parts = openCodeModelParts(model);
     if (parts) return `${parts.provider} / ${parts.name}`;
   }
@@ -129,7 +132,7 @@ export function formatModelDisplayName(model: string, variant?: ProviderVariant)
 
 /** Compact composer text only; picker keys and full labels retain the provider. */
 export function formatComposerModelName(model: string, variant?: ProviderVariant): string {
-  if (variant === "opencode") {
+  if (hasProviderQualifiedModels(variant)) {
     const parts = openCodeModelParts(model);
     if (parts) return parts.name;
   }

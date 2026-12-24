@@ -633,6 +633,7 @@ extension Provider {
         case "codex": Color(red: 0.004, green: 0.412, blue: 0.80)
         case "copilot_cli": Color(red: 0.52, green: 0.20, blue: 0.95)
         case "cursor": Color(white: 0.45)
+        case "pi": Color(red: 0.05, green: 0.58, blue: 0.53)
         case "opencode": Color(red: 0.36, green: 0.42, blue: 1)
         case "antigravity": Color(red: 0.26, green: 0.52, blue: 0.96)
         default: .blue
@@ -930,7 +931,7 @@ struct RegistryIcon: View {
             if let token, token.hasPrefix("emoji:") {
                 Text(String(token.dropFirst(6))).font(.system(size: size)).fixedSize()
             } else if let name = parts.first, UIImage(named: "registry-" + name.lowercased()) != nil {
-                Image("registry-" + name.lowercased()).renderingMode(.template).resizable().scaledToFit()
+                Image("registry-" + name.lowercased()).renderingMode(name == "pi" ? .original : .template).resizable().scaledToFit()
                     .foregroundStyle(resolvedTint)
             } else if let token, !token.hasPrefix("icon:"), token.unicodeScalars.contains(where: { $0.properties.isEmoji && $0.value > 127 }) {
                 Text(token).font(.system(size: size)).fixedSize()

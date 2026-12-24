@@ -7,7 +7,7 @@ import { ArrowUp, Brain, BoltFill, Check } from "../icons";
 import { Bolt } from "../icons/space";
 import { useClickOutside } from "@/hooks/use-click-outside";
 import { getModelIcon } from "@/lib/model-icons";
-import { formatComposerModelName, formatModelDisplayName, groupModelsByOpenCodeProvider, openCodeModelParts, selectableModelNames } from "@/lib/model-display";
+import { formatComposerModelName, formatModelDisplayName, hasProviderQualifiedModels, groupModelsByOpenCodeProvider, openCodeModelParts, selectableModelNames } from "@/lib/model-display";
 import type { ProviderVariant } from "@/lib/provider-variants";
 import { ULTRACODE_GRADIENT_TEXT } from "./ultracode-styles";
 import type { EffortLevel } from "@mains/contracts/effort-levels";
@@ -139,12 +139,12 @@ export function CompactComposerControls({
           )}
           {modelList.length > 0 && (
             <>
-              {variant !== "opencode" && <Section>Model</Section>}
-              {(variant === "opencode" ? groupModelsByOpenCodeProvider(modelList) : [{ provider: "", models: modelList }]).map((group) => (
+              {!hasProviderQualifiedModels(variant) && <Section>Model</Section>}
+              {(hasProviderQualifiedModels(variant) ? groupModelsByOpenCodeProvider(modelList) : [{ provider: "", models: modelList }]).map((group) => (
                 <div key={group.provider || "models"}>
                   {group.provider && <Section>{group.provider}</Section>}
               {group.models.map((m) => {
-                const parts = variant === "opencode" ? openCodeModelParts(m) : null;
+                const parts = hasProviderQualifiedModels(variant) ? openCodeModelParts(m) : null;
                 const name = parts?.name ?? formatModelDisplayName(m, variant);
                 const active = model === m;
                 return (
@@ -172,8 +172,8 @@ export function CompactComposerControls({
 
           {hasEffortLevels ? (
             <>
-              <Section>Reasoning</Section>
-              {variant !== "codex" && (
+              <Section>{variant === "pi" ? "Thinking Level" : "Reasoning"}</Section>
+              {variant !== "codex" && variant !== "pi" && (
                 <Button
                   type="button"
                   role="menuitemradio"

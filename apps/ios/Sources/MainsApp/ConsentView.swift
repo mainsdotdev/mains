@@ -67,6 +67,7 @@ struct ConsentView: View {
     private var recipient: String {
         switch context.providerID {
         case "cursor": "Cursor"
+        case "pi": "the model provider selected in Pi"
         case "opencode": "the model provider selected in OpenCode"
         case "antigravity": "Google Antigravity"
         default: Provider.recipient(context.providerID)
@@ -78,6 +79,7 @@ struct ConsentView: View {
         case "claude_code": "Anthropic processes the data through Claude Code."
         case "cursor": "Anysphere processes the data through Cursor and may route it to the model provider selected by Cursor."
         case "antigravity": "Antigravity sends prompts to Google and may route them to the selected partner model."
+        case "pi": "Pi runs on your computer and sends prompts to the local or remote model provider you select."
         case "opencode": "OpenCode runs locally and sends prompts to the model provider you signed in with, such as Anthropic, OpenAI, or OpenCode Zen."
         default: "Your computer uses \(Provider.name(context.providerID)) to complete your request."
         }

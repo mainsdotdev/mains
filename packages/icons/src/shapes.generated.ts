@@ -425,4 +425,12 @@ export const ICON_SHAPES: Record<string, IconShape> = {
       { d: "M180 60H60V240H180V60ZM240 300H0V0H240V300Z", transform: "translate(30, 0)" },
     ],
   },
+  pi: {
+    viewBox: "-40 -40 640 640",
+    paths: [
+      { d: "M560 560H420V280H560V560Z", fill: "#f1be58" },
+      { d: "M420 0V280H280V140H0V0H420Z", fill: "#f08f88" },
+      { d: "M140 560H0V140H140V280H280V420H140V560Z", fill: "#4d9abf" },
+    ],
+  },
 };

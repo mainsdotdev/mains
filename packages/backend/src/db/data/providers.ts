@@ -1,7 +1,7 @@
 import type { CreateProviderPayload } from "../../modules/providers/providers.dto";
 import { DEFAULT_CLAUDE_PERMISSION_MODE } from "@mains/contracts/claude-permission-modes";
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
-import { DEFAULT_ANTIGRAVITY_PERMISSION_MODE } from "@mains/contracts/run-settings";
+import { DEFAULT_ANTIGRAVITY_PERMISSION_MODE, DEFAULT_PI_PERMISSION_MODE } from "@mains/contracts/run-settings";
 
 // `defaultModel` is deliberately unset on every provider below. It is a *user*
 // preference (an id the user pinned), not a catalog fact: each agent CLI rotates
@@ -110,6 +110,21 @@ export const seedProviders: CreateProviderPayload[] = [
       workspaceAware: true,
       artifacts: ["patch", "file", "log", "command_result"],
       notes: "Google Antigravity CLI over ACP",
+    },
+  },
+  {
+    id: PROVIDER_IDS.pi,
+    kind: "agent_runtime",
+    displayName: "Pi",
+    isEnabled: true,
+    config: { permissionMode: DEFAULT_PI_PERMISSION_MODE },
+    capabilities: {
+      mode: ["run"],
+      tools: true,
+      streaming: true,
+      workspaceAware: true,
+      artifacts: ["patch", "file", "log", "command_result"],
+      notes: "Pi CLI over stdio RPC",
     },
   },
 ];

@@ -16,7 +16,7 @@ import { MODEL_MENU_GAP, ModelMenu, PROVIDER_MENU_HEIGHT } from "./model-menu";
 import { useClickOutside } from "@/hooks/use-click-outside";
 import { cn } from "@/lib/cn";
 import { getModelIcon } from "@/lib/model-icons";
-import { formatComposerModelName, formatModelDisplayName, groupModelsByOpenCodeProvider, openCodeModelParts, selectableModelNames } from "@/lib/model-display";
+import { formatComposerModelName, formatModelDisplayName, hasProviderQualifiedModels, groupModelsByOpenCodeProvider, selectableModelNames } from "@/lib/model-display";
 import { getProviderVariant, type ProviderVariant } from "@/lib/provider-variants";
 import { formatEffortLevel } from "@/lib/format";
 import { ArrowUp, Brain, Check } from "../icons";
@@ -269,10 +269,12 @@ export function ModelSelectDropdown({
     ? (modelEffortLevelsByModel[hoveredModel] ?? [])
     : [];
   const hoveredModelDisplayName = hoveredModel
-    ? formatModelDisplayName(hoveredModel, variant)
+    ? formatComposerModelName(hoveredModel, variant)
     : "";
   const hoveredModelHasEffortMenu =
     !!hoveredModel && modelHasEffortMenu(hoveredModel);
+  const effortTitle = variant === "pi" ? "Thinking Level" : "Effort";
+  const effortLabel = variant === "pi" ? "thinking level" : "effort level";
   const hoveredModelSupportsUltracode =
     allowUltracode && variant === "claude" &&
     hoveredModelEffortLevels.includes("xhigh");
@@ -637,7 +639,7 @@ export function ModelSelectDropdown({
               {isLoading ? "Loading models…" : query ? "No matching models" : "No models available"}
             </Text>
           )}
-          {(variant === "opencode" ? groupModelsByOpenCodeProvider(modelList) : [{ provider: "", models: modelList }]).map((group, groupIndex) => (
+          {(hasProviderQualifiedModels(variant) ? groupModelsByOpenCodeProvider(modelList) : [{ provider: "", models: modelList }]).map((group, groupIndex) => (
             <div key={group.provider || "models"}>
               {group.provider && (
                 <Text
@@ -650,8 +652,7 @@ export function ModelSelectDropdown({
                 </Text>
               )}
           {group.models.map((m) => {
-            const parts = variant === "opencode" ? openCodeModelParts(m) : null;
-            const displayName = parts?.name ?? formatModelDisplayName(m, variant);
+            const displayName = formatComposerModelName(m, variant);
             const isSelected = model === m;
             const isEffortMenuAnchor =
               hoveredModel === m && hoveredModelHasEffortMenu;
@@ -726,7 +727,7 @@ export function ModelSelectDropdown({
             role="menu"
             aria-label={`${hoveredModelDisplayName} ${
               hoveredModelEffortLevels.length > 0
-                ? "effort level"
+                ? effortLabel
                 : "thinking mode"
             }`}
           >
@@ -745,7 +746,7 @@ export function ModelSelectDropdown({
                 {hoveredModelDisplayName}
               </span>
               <span className="shrink-0">
-                {hoveredModelEffortLevels.length > 0 ? "Effort" : "Thinking"}
+                {hoveredModelEffortLevels.length > 0 ? effortTitle : "Thinking"}
               </span>
             </Text>
 

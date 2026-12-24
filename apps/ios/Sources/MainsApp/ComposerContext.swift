@@ -144,12 +144,13 @@ struct ComposerModelIcon: View {
         case "copilot_cli": "copilot"
         case "cursor": "cursor"
         case "opencode": "opencode"
+        case "pi": "pi"
         case "antigravity": "antigravity"
         default: "model-bot"
         }
     }
     private var token: String {
-        let displayName = providerID == "opencode" ? OpenCodeModelDisplay.parts(name)?.name ?? name : name
+        let displayName = ["opencode", "pi"].contains(providerID) ? OpenCodeModelDisplay.parts(name)?.name ?? name : name
         let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if name.contains("muse") { return "model-muse" }
         if name.contains("deepseek") { return "model-deepseek" }

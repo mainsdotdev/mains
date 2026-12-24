@@ -22,5 +22,6 @@ export interface DetectedClis {
   opencode: boolean;
   /** Missing on hosts that predate the provider. */
   antigravity?: boolean;
+  pi?: boolean;
   claudeSource?: ProviderCliSource;
 }

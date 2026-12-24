@@ -352,7 +352,7 @@ public enum Experience {
     // packages/contracts/src/modes.ts — provider and experience are independent.
     public static func modes(for provider: String) -> [String] {
         guard !Provider.isRetired(provider) else { return [] }
-        return ["cursor", "opencode", "antigravity"].contains(provider) ? ["developer"] : ["developer", "work", "chat"]
+        return ["cursor", "opencode", "antigravity", "pi"].contains(provider) ? ["developer"] : ["developer", "work", "chat"]
     }
 
     // Mirrors the backend's assistant mention modes and Code workspace requirement.
@@ -404,7 +404,9 @@ public struct ComposerSettings: Codable, Equatable, Sendable {
     }
     public static func defaults(provider: String, model: String, config: [String: JSONValue]) -> Self {
         let permission: String = switch provider {
-        case "claude_code", "antigravity": "auto"; case "codex": "workspace-write"; case "cursor": "agent"; case "opencode": "build"; default: "default"
+        case "claude_code", "antigravity": "auto"; case "codex": "workspace-write"; case "cursor": "agent"; case "opencode": "build"
+        case "pi": "full-access"
+        default: "default"
         }
         var result = Self(model: model, config: [
             "effortLevel": .string(""), "modelReasoningEffort": .string(""),
@@ -452,7 +454,9 @@ public struct ComposerSettings: Codable, Equatable, Sendable {
         let levels = model.supportedEffortLevels ?? []
         let current = effort(provider: provider)
         let compatible = effort(provider: provider, model: model)
-        if compatible != current {
+        if provider == "pi" {
+            if !current.isEmpty, !levels.contains(current) { setEffort("", provider: provider) }
+        } else if compatible != current {
             let thinking = config["thinkingMode"]?.bool ?? true
             setEffort(compatible, provider: provider)
             // Claude models with no graded effort still have a Thinking switch.
@@ -471,7 +475,7 @@ public struct ComposerSettings: Codable, Equatable, Sendable {
     }
     public static func effortLabel(_ value: String, provider: String? = nil) -> String {
         switch value {
-        case "": ["codex", "opencode"].contains(provider ?? "") ? "Default" : "Off"
+        case "": ["codex", "opencode", "pi"].contains(provider ?? "") ? "Default" : "Off"
         case "xhigh": "Extra High"
         default: value.capitalized
         }
@@ -524,7 +528,7 @@ public struct ModelChoice: Codable, Equatable, Identifiable, Sendable {
     public func label(for providerID: String) -> String {
         switch providerID {
         case "claude_code": claudeLabel
-        case "opencode": OpenCodeModelDisplay.parts(displayName)?.name ?? name
+        case "opencode", "pi": OpenCodeModelDisplay.parts(displayName)?.name ?? name
         default: name
         }
     }
@@ -626,6 +630,10 @@ public struct PermissionChoice: Identifiable, Equatable, Sendable {
             Self(id: "accept-edits", title: "Accept edits", detail: "Approve file edits in this workspace"),
             Self(id: "auto", title: "Auto", detail: "Approve edits and safe commands"),
             Self(id: "plan", title: "Plan", detail: "Plan before changing files"),
+        ]
+        case "pi": [
+            Self(id: "default", title: "Ask permissions", detail: "Ask before commands and file changes", shortTitle: "Ask"),
+            Self(id: "full-access", title: "Full Access", detail: "Run commands and change files without asking"),
         ]
         case "opencode": [
             Self(id: "build", title: "Build", detail: "Default coding agent"),

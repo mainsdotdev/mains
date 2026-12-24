@@ -665,6 +665,17 @@ export function findAntigravityBinaryPath(): string | null {
   ]);
 }
 
+export function findPiBinaryPath(): string | null {
+  return whichBinary("pi") ?? firstExecutable(isWindowsPlatform ? [
+    path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local"), "pi", "pi.exe"),
+    path.join(process.env.APPDATA ?? path.join(os.homedir(), "AppData", "Roaming"), "npm", "pi.cmd"),
+  ] : [
+    path.join(os.homedir(), ".local", "bin", "pi"),
+    "/usr/local/bin/pi",
+    "/opt/homebrew/bin/pi",
+  ]);
+}
+
 export type { DetectedClis } from "@mains/contracts/provider-cli";
 
 /**
@@ -681,7 +692,7 @@ function configuredBinaryExists(binary: string): boolean {
  * settings pages to tell a missing CLI apart from a signed-out one.
  */
 export function detectInstalledClis(
-  binaries: Partial<Record<"claude" | "codex" | "cursor" | "opencode" | "antigravity", string>> = {},
+  binaries: Partial<Record<"claude" | "codex" | "cursor" | "opencode" | "antigravity" | "pi", string>> = {},
 ): DetectedClis {
   const claude = resolveClaudeRuntime(binaries.claude);
   return {
@@ -690,6 +701,7 @@ export function detectInstalledClis(
     codex: binaries.codex ? configuredBinaryExists(binaries.codex) : findCodexBinaryPath() !== null,
     cursor: binaries.cursor ? configuredBinaryExists(binaries.cursor) : findCursorBinaryPath() !== null,
     opencode: binaries.opencode ? configuredBinaryExists(binaries.opencode) : findOpenCodeBinaryPath() !== null,
+    pi: binaries.pi ? configuredBinaryExists(binaries.pi) : findPiBinaryPath() !== null,
     antigravity: binaries.antigravity
       ? configuredBinaryExists(binaries.antigravity)
       : findAntigravityBinaryPath() !== null,

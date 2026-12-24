@@ -5,6 +5,10 @@ export const ANTIGRAVITY_PERMISSION_MODE_IDS = ["default", "accept-edits", "auto
 export type AntigravityPermissionMode = (typeof ANTIGRAVITY_PERMISSION_MODE_IDS)[number];
 export const DEFAULT_ANTIGRAVITY_PERMISSION_MODE = "auto" satisfies AntigravityPermissionMode;
 
+export const PI_PERMISSION_MODE_IDS = ["default", "full-access"] as const;
+export type PiPermissionMode = (typeof PI_PERMISSION_MODE_IDS)[number];
+export const DEFAULT_PI_PERMISSION_MODE = "full-access" satisfies PiPermissionMode;
+
 /**
  * The permission / sandbox mode each provider accepts, and the config key it
  * lives under. Ids only — labels are a renderer concern
@@ -16,6 +20,7 @@ export const PERMISSION_MODE_IDS: Record<ProviderId, readonly string[]> = {
   [PROVIDER_IDS.cursor]: ["ask", "agent", "plan"],
   [PROVIDER_IDS.opencode]: ["build", "plan"],
   [PROVIDER_IDS.antigravity]: ANTIGRAVITY_PERMISSION_MODE_IDS,
+  [PROVIDER_IDS.pi]: PI_PERMISSION_MODE_IDS,
 };
 
 export const PERMISSION_CONFIG_KEY: Record<ProviderId, string> = {
@@ -24,6 +29,7 @@ export const PERMISSION_CONFIG_KEY: Record<ProviderId, string> = {
   [PROVIDER_IDS.cursor]: "mode",
   [PROVIDER_IDS.opencode]: "agent",
   [PROVIDER_IDS.antigravity]: "mode",
+  [PROVIDER_IDS.pi]: "permissionMode",
 };
 
 export function permissionModeIdsFor(providerId: string): readonly string[] {
@@ -105,6 +111,7 @@ export function snapshotRunSettingConfig(providerId: string, config: Record<stri
     [PROVIDER_IDS.cursor]: "agent",
     [PROVIDER_IDS.opencode]: "build",
     [PROVIDER_IDS.antigravity]: DEFAULT_ANTIGRAVITY_PERMISSION_MODE,
+    [PROVIDER_IDS.pi]: DEFAULT_PI_PERMISSION_MODE,
   };
   const permissionKey = permissionConfigKeyFor(providerId);
   const coupledThinking = providerId === PROVIDER_IDS.codex;

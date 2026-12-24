@@ -26,9 +26,9 @@ export function validateConversationSettings(providerId: string, value: Conversa
   if (value.config.permissionProfile !== undefined && (providerId !== PROVIDER_IDS.codex || value.config.permissionProfile.length > 512 || Array.from(value.config.permissionProfile).some((char) => char.charCodeAt(0) < 32))) {
     throw new Error("Invalid Codex permission profile");
   }
-  // Codex and OpenCode advertise their own effort identifiers. The other
-  // providers stay on the fixed vocabulary.
-  if (providerId !== PROVIDER_IDS.codex && providerId !== PROVIDER_IDS.opencode && providerId !== PROVIDER_IDS.antigravity) {
+  // Preserve opaque effort identifiers from providers with dynamic catalogs.
+  if (providerId !== PROVIDER_IDS.codex && providerId !== PROVIDER_IDS.opencode &&
+      providerId !== PROVIDER_IDS.antigravity && providerId !== PROVIDER_IDS.pi) {
     for (const level of [value.config.effortLevel, value.config.modelReasoningEffort]) {
       if (level && !isEffortLevel(level)) {
         throw new Error(`Unknown effort level "${level}"`);

@@ -24,7 +24,7 @@ export function RegistryIcon({
         <Path
           key={index}
           d={path.d}
-          fill={color}
+          fill={path.fill ?? color}
           fillRule={path.fillRule}
           clipRule={path.clipRule}
           opacity={path.opacity}
