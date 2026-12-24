@@ -158,6 +158,7 @@ public final class BackendSession {
     public private(set) var atlasRevision = 0
     public private(set) var pendingAtlasSave: PendingAtlasSave?
     public private(set) var pendingConversationAction: PendingConversationAction?
+    private var pendingConversationShare: PendingConversationShareChange?
     public private(set) var pendingWorkspaceAction: PendingWorkspaceAction?
     public private(set) var retiredWorkspace: RetiredWorkspace?
     public private(set) var pendingPlanDecision: PendingPlanDecision?
@@ -254,6 +255,7 @@ public final class BackendSession {
     public var supportsCodePins: Bool { connectedDescriptor?.capabilities.contains("mobileCodePins") == true }
     private var supportsRunTargets: Bool { connectedDescriptor?.capabilities.contains("mobileRunTargets") == true }
     public var supportsChatOrganization: Bool { connectedDescriptor?.capabilities.contains("mobileChatOrganization") == true }
+    public var supportsConversationSharing: Bool { !isDemo && connectedDescriptor?.capabilities.contains("conversationSharing") == true }
     public var supportsWorkspaceManagement: Bool { connectedDescriptor?.capabilities.contains("mobileWorkspaceManagement") == true }
     public var supportsPlanDecisions: Bool { connectedDescriptor?.capabilities.contains("mobilePlanDecision") == true }
     public var supportsIdleFork: Bool { connectedDescriptor?.capabilities.contains("idleConversationFork") == true }
@@ -2061,6 +2063,7 @@ public final class BackendSession {
 
     private func resetProjection() {
         pendingConversationAction = nil; retiredConversation = nil; conversationActionRevision = 0
+        pendingConversationShare = nil
         pendingWorkspaceAction = nil; retiredWorkspace = nil; workspaceActionRevision = 0
         pendingPlanDecision = nil; confirmedPlanDecision = nil
         pendingGoalChange = nil
@@ -3101,6 +3104,62 @@ public final class BackendSession {
         let attempt = PendingConversationAction(runID: id, action: requested, status: .sending, commandID: UUID().uuidString,
                                                 accountID: accountID, args: args, owner: pairingOwner)
         try await deliverConversationAction(attempt)
+    }
+
+    public func readConversationShare(_ runID: String, owner: Int) async throws -> ConversationShare {
+        guard owner == pairingOwner else { throw MainsError.changedBackend }
+        guard supportsConversationSharing, isConnected, let transport else { throw MainsError.disconnected }
+        let current = generation
+        let value = try await transport.invoke("runs:getShare", args: [.string(runID), .bool(true), .bool(true)])
+        try Task.checkCancellation()
+        guard owner == pairingOwner, current == generation else { throw MainsError.changedBackend }
+        let share = try value.decode(ConversationShare.self)
+        try share.validate()
+        return share
+    }
+
+    public func hasPendingConversationShare(_ runID: String) -> Bool { pendingConversationShare?.runID == runID }
+
+    public func changeConversationShare(_ runID: String, id: String, revision: String?, owner: Int,
+                                        files: [ConversationShare.FileOption] = [],
+                                        previewTheme: ConversationShare.PreviewTheme? = nil) async throws {
+        guard owner == pairingOwner else { throw MainsError.changedBackend }
+        guard supportsConversationSharing, isConnected else { throw MainsError.disconnected }
+        guard pendingConversationShare == nil else { throw MainsError.server("Check the pending share link first.") }
+        try await deliverConversationShare(PendingConversationShareChange(owner: owner, runID: runID, shareID: id,
+                                                                           revision: revision, files: files,
+                                                                           previewTheme: previewTheme))
+    }
+
+    public func checkConversationShare(_ runID: String, owner: Int) async throws {
+        guard owner == pairingOwner else { throw MainsError.changedBackend }
+        guard let pending = pendingConversationShare, pending.runID == runID, !pending.sending, isConnected else {
+            throw MainsError.disconnected
+        }
+        try await deliverConversationShare(pending)
+    }
+
+    private func deliverConversationShare(_ original: PendingConversationShareChange) async throws {
+        var attempt = original
+        attempt.sending = true
+        pendingConversationShare = attempt
+        do {
+            let value = try await command(attempt.channel, args: [attempt.payload], commandID: attempt.commandID,
+                                          owner: attempt.owner, attemptTimeout: attempt.revision == nil ? 30 : 150)
+            guard attempt.owner == pairingOwner else { throw MainsError.changedBackend }
+            try attempt.validate(value)
+            pendingConversationShare = nil
+        } catch {
+            if attempt.owner == pairingOwner {
+                if let failure = error as? MainsError, case .server = failure, !failure.isUnconfirmedCommand {
+                    pendingConversationShare = nil
+                } else {
+                    attempt.sending = false
+                    pendingConversationShare = attempt
+                }
+            }
+            throw error
+        }
     }
 
     public func checkConversationAction() async throws {

@@ -73,7 +73,10 @@ import {
   unregisterWorkspaceDialogIpc,
 } from "./modules/workspace/workspace.dialog.ipc";
 import { registerAtlasIpc, unregisterAtlasIpc, shutdownAtlasBookmarks } from "@mains/backend/modules/atlas";
-import { registerRunsIpc, unregisterRunsIpc, configureRunNotificationSink, startAttachmentMaintenance, stopAttachmentMaintenance } from "@mains/backend/modules/runs";
+import {
+  registerRunsIpc, unregisterRunsIpc, configureRunNotificationSink, startAttachmentMaintenance, stopAttachmentMaintenance,
+  startConversationShareMaintenance, stopConversationShareMaintenance,
+} from "@mains/backend/modules/runs";
 import { createElectronRunNotificationSink, startPullRequestNotifications } from "./modules/runs/run-notifications";
 import { runSessionRegistry } from "@mains/backend/modules/runs";
 import { registerProjectsIpc, unregisterProjectsIpc } from "@mains/backend/modules/projects";
@@ -937,6 +940,7 @@ async function initializeAppResources(scope: ResourceScope) {
     registerAtlasIpc();
     registerRunsIpc();
     startAttachmentMaintenance();
+    startConversationShareMaintenance();
     registerFileExplorerIpc();
     registerFileExplorerDialogIpc();
     registerGitFlowIpc();
@@ -1332,6 +1336,7 @@ async function cleanupAppResources() {
     unregisterAssistantsIpc();
     unregisterCollectionsIpc();
     await unregisterAtlasIpc();
+    await stopConversationShareMaintenance();
     await stopAttachmentMaintenance();
     unregisterRunsIpc();
     unregisterFileExplorerIpc();

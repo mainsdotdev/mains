@@ -13,6 +13,7 @@ import {
   ArrowUp,
   Clipboard,
   Fork,
+  Link,
   Option,
 } from "@/components/ui/icons";
 import { useAppSelector } from "@/lib/redux/hooks";
@@ -23,6 +24,7 @@ import { useChatActions } from "../hooks/use-chat-actions";
 import { getProviderVariantById } from "@/lib/provider-variants";
 import { extractErrorMessage } from "@/lib/extract-error-message";
 import { ChatSectionNameDialog } from "./chat-section-name-dialog";
+import { ConversationShareDialog } from "./conversation-share-dialog";
 import { chatMenuItems, type ChatSectionActions } from "./chat-menu-items";
 
 /** Same rule the sidebar row prints by: title, else the goal's first line. */
@@ -97,6 +99,7 @@ function ChatActions({ run, aboveBrowser, project, compact = project, onArchive,
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [renameDraft, setRenameDraft] = useState<string | null>(null);
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const {
     renameChat,
@@ -123,6 +126,10 @@ function ChatActions({ run, aboveBrowser, project, compact = project, onArchive,
   };
 
   const extra: DropdownAction[] = [];
+  if (isMenuOpen) {
+    extra.push({ label: "Share chat", symbol: "square.and.arrow.up", icon: <Link className="size-3.5" />,
+      onSelect: () => setSharing(true) });
+  }
   if (!project && isMenuOpen) {
     if (getProviderVariantById(run.providerId)?.enableForkRun && !run.isArchived &&
         run.status !== "running" && run.status !== "queued") {
@@ -185,6 +192,8 @@ function ChatActions({ run, aboveBrowser, project, compact = project, onArchive,
           onDelete: () => setIsConfirmingDelete(true),
         })}
       />}
+
+      {sharing && <ConversationShareDialog runId={run.id} onClose={() => setSharing(false)} returnFocusRef={triggerRef} />}
 
       <Modal
         isOpen={renameDraft !== null}

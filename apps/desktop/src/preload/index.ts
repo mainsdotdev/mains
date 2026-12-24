@@ -746,6 +746,12 @@ const api = {
     getDetails: (runId: string) => ipcRenderer.invoke(CHANNELS.runs.getDetails, runId),
     getHistory: (payload: import("@mains/contracts/runs").ReadRunHistoryPayload): Promise<ServiceResponse<import("@mains/backend/modules/runs").RunHistoryPage>> =>
       ipcRenderer.invoke(CHANNELS.runs.getHistory, payload),
+    getShare: (runId: string, includeFiles?: boolean, includeMedia?: boolean): Promise<ServiceResponse<import("@mains/contracts/conversation-share").ConversationShare>> =>
+      ipcRenderer.invoke(CHANNELS.runs.getShare, runId, includeFiles, includeMedia),
+    createShare: (payload: import("@mains/contracts/conversation-share").CreateConversationSharePayload): Promise<ServiceResponse<{ id: string }>> =>
+      ipcRenderer.invoke(CHANNELS.runs.createShare, payload),
+    revokeShare: (payload: import("@mains/contracts/conversation-share").ConversationShareTarget): Promise<ServiceResponse<null>> =>
+      ipcRenderer.invoke(CHANNELS.runs.revokeShare, payload),
     previewHandoff: (runId: string): Promise<ServiceResponse<import("@mains/contracts/run-handoff").RunHandoffPreview>> =>
       ipcRenderer.invoke(CHANNELS.runs.previewHandoff, runId),
     handoffInPlace: (payload: import("@mains/contracts/run-handoff").HandoffInPlacePayload) =>

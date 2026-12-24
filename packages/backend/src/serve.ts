@@ -53,6 +53,7 @@ import {
 } from "./modules/collections";
 import { registerAtlasIpc, unregisterAtlasIpc, shutdownAtlasBookmarks } from "./modules/atlas";
 import { registerRunsIpc, unregisterRunsIpc, startAttachmentMaintenance, stopAttachmentMaintenance } from "./modules/runs";
+import { startConversationShareMaintenance, stopConversationShareMaintenance } from "./modules/runs/run-share.service";
 import { runSessionRegistry } from "./modules/runs/run-session-registry";
 import {
   registerFileExplorerIpc,
@@ -283,6 +284,8 @@ export function startBackendServer(options: ServeOptions = {}): Promise<BackendS
     scope.assertActive();
     scope.defer(() => stopAttachmentMaintenance());
     startAttachmentMaintenance();
+    scope.defer(() => stopConversationShareMaintenance());
+    startConversationShareMaintenance();
     return {
       sink: wsHost.sink,
       port: wsHost.port,

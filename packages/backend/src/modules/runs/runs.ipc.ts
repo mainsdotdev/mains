@@ -9,6 +9,8 @@ import type { IpcInvokeContext } from "../../ipc-kit/handler-registry";
 import { runsService } from "./runs.service";
 import { mobileHandoffTargets } from "./run-handoff";
 import { createHistorySync } from "./run-history-sync";
+import { runShareService } from "./run-share.service";
+import type { ConversationShareTarget, CreateConversationSharePayload } from "@mains/contracts/conversation-share";
 import { chatSectionsService } from "./chat-sections.service";
 import { ACCOUNT_ID } from "../account/account.constants";
 import type { MobileCodeChatsQuery } from "@mains/contracts/chat-sections";
@@ -78,6 +80,14 @@ export function registerRunsIpc(): void {
   ipcMain.handle(CHANNELS.runs.getHistory, (ctx: IpcInvokeContext, payload: ReadRunHistoryPayload) =>
     getHistory(ctx, ctx?.deviceId ? { ...payload, profile: "mobile" } : payload, ctx ?? {}));
   ipcMain.handle(CHANNELS.runs.readHistoryContent, handle((payload: ReadRunHistoryContentPayload) => runsService.readHistoryContent(payload)));
+  ipcMain.handle(CHANNELS.runs.getShare, (ctx: IpcInvokeContext, runId: string, includeFiles?: boolean, includeMedia?: boolean) =>
+    handle(() => runShareService.read(
+      runId, ctx?.hiddenProviderId, includeFiles === true ? runsService.getOutputArtifacts : undefined, includeMedia === true,
+    ))(ctx));
+  ipcMain.handle(CHANNELS.runs.createShare, (ctx: IpcInvokeContext, payload: CreateConversationSharePayload) =>
+    handle(() => runShareService.create(payload, ctx?.hiddenProviderId, runsService.getOutputArtifacts))(ctx));
+  ipcMain.handle(CHANNELS.runs.revokeShare, (ctx: IpcInvokeContext, payload: ConversationShareTarget) =>
+    handle(() => runShareService.revoke(payload, ctx?.hiddenProviderId))(ctx));
   ipcMain.handle(CHANNELS.runs.listOutputs, handle((payload: ListRunOutputsPayload) => runsService.listOutputs(payload)));
   ipcMain.handle(CHANNELS.runs.readOutputFile, handle((payload: ReadRunOutputPayload) => runsService.readOutputFile(payload)));
   ipcMain.handle(CHANNELS.runs.createRealtimeConversation, handle((payload: CreateRealtimeConversationPayload) => runsService.createRealtimeConversation(payload)));
@@ -441,6 +451,9 @@ export function unregisterRunsIpc(): void {
     CHANNELS.runs.getDetails,
     CHANNELS.runs.getHistory,
     CHANNELS.runs.readHistoryContent,
+    CHANNELS.runs.getShare,
+    CHANNELS.runs.createShare,
+    CHANNELS.runs.revokeShare,
     CHANNELS.runs.execute,
     CHANNELS.runs.abort,
     CHANNELS.runs.continue,

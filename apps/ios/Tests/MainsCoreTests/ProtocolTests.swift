@@ -2,6 +2,56 @@ import Foundation
 import Testing
 @testable import MainsCore
 
+@Test func conversationShareSendsOnlySelectedFileIdentities() throws {
+    let version = String(repeating: "a", count: 64)
+    let id = "0900970e-05ea-4ac1-90f0-97ce433815be"
+    let revision = String(repeating: "b", count: 64)
+    var reply: [String: JSONValue] = [
+        "state": .string("preview"), "id": .string(id), "revision": .string(revision),
+        "conversation": .object(["version": .number(1), "title": .string("Walk"), "messages": .array([
+            .object(["role": .string("user"), "text": .string("Plan a walk")])
+        ])])
+    ]
+    let legacy = try JSONValue.object(reply).decode(ConversationShare.self)
+    try legacy.validate()
+    #expect(legacy.availableFiles == nil)
+
+    reply["availableFiles"] = .array([.object([
+        "artifactId": .number(-7), "version": .string(version), "name": .string("guide.md"),
+        "byteSize": .number(1024), "format": .string("markdown")
+    ]), .object([
+        "artifactId": .number(-8), "version": .string(version), "name": .string("guide.pdf"),
+        "byteSize": .number(512_000), "format": .string("pdf")
+    ])])
+    let share = try JSONValue.object(reply).decode(ConversationShare.self)
+    try share.validate()
+    let files = try #require(share.availableFiles)
+    let change = PendingConversationShareChange(owner: 1, runID: "run", shareID: id, revision: revision, files: files)
+    #expect(change.payload["files"] == .array([
+        .object(["artifactId": .number(-7), "version": .string(version)]),
+        .object(["artifactId": .number(-8), "version": .string(version)])
+    ]))
+    #expect(change.payload.objectValue["previewTheme"] == nil)
+}
+
+@Test func conversationShareKeepsItsKeyInTheFragmentWhenSelectingABackground() throws {
+    let id = "0900970e-05ea-4ac1-90f0-97ce433815be"
+    let fragment = String(repeating: "k", count: 43)
+    let base = "https://share.mains.dev/s/\(id)"
+    let reply: JSONValue = .object([
+        "state": .string("active"), "id": .string(id), "url": .string("\(base)#\(fragment)"),
+        "expiresAt": .number(1_800_000_000_000),
+        "linkPreview": .object(["theme": .string("aura"), "title": .string("Istanbul walk")])
+    ])
+    let share = try reply.decode(ConversationShare.self)
+    try share.validate()
+    #expect(share.linkPreview?.title == "Istanbul walk")
+    #expect(share.shareURL(theme: .daybreak)?.absoluteString == "\(base)?theme=daybreak#\(fragment)")
+    let change = PendingConversationShareChange(owner: 1, runID: "run", shareID: id, revision: String(repeating: "a", count: 64),
+                                                files: [], previewTheme: .midnight)
+    #expect(change.payload["previewTheme"] == .string("midnight"))
+}
+
 @Test func mateCalendarsPreserveMultipleDaysAndDistinguishDisabledAndLegacySchedules() throws {
     var value: [String: JSONValue] = [
         "id": .string("routine"), "title": .string("Check release"), "prompt": .string("Review"),

@@ -8,6 +8,7 @@ import { runGitOperation } from "../../runtime/git-operation-lifecycle";
 import { awaitResourceResult } from "../../runtime/async-resource-lifecycle";
 import { runTurnUndo } from "./run-turn-changes-lifecycle";
 import { assertOwnedRecord, bridgeService } from "../bridge";
+import { maintainConversationShares } from "./run-share.service";
 import { ACCOUNT_ID } from "../account/account.constants";
 import { ANTIGRAVITY_ARTIFACT_DIRECTORY, type ResolveArtifactPathPayload } from "@mains/contracts/runs";
 import { CHANNELS } from "@mains/contracts/channels";
@@ -2017,6 +2018,7 @@ export const runsService = {
         }
       }
       await finishRecordDeletion(recordKey("run", id), async () => {
+        maintainConversationShares();
         for (const storage of staged) storage.commit();
         await pruneUnreferencedAttachments();
       });

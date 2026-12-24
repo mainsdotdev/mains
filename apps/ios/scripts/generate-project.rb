@@ -59,6 +59,9 @@ app.resources_build_phase.add_file_reference(robot_avatars)
 robot_thumbnails = resources.new_file('../../desktop/src/renderer/features/assistants/assets/robots')
 robot_thumbnails.last_known_file_type = 'folder'
 app.resources_build_phase.add_file_reference(robot_thumbnails)
+share_previews = resources.new_file('../../shares/public/share-previews')
+share_previews.last_known_file_type = 'folder'
+app.resources_build_phase.add_file_reference(share_previews)
 voice_sounds = resources.new_file('VoiceSounds')
 voice_sounds.last_known_file_type = 'folder'
 app.resources_build_phase.add_file_reference(voice_sounds)

@@ -428,6 +428,13 @@
       "when": 1797758126377,
       "tag": "0060_remove_legacy_tables",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "6",
+      "when": 1798118113632,
+      "tag": "0061_conversation_shares",
+      "breakpoints": true
     }
   ]
 }

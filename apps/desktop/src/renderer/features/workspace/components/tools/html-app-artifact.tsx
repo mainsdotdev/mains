@@ -1,11 +1,10 @@
 import { useState } from "react";
 import type { PreviewHtmlAppPayload } from "@mains/contracts/html-apps";
-import { Button, toast } from "@/components/ui";
+import { ARTIFACT_ACTION, ArtifactCard, Button, toast } from "@/components/ui";
 import { useBrowserPanel } from "@/hooks/use-browser-panel";
 import { useHtmlAppIcon } from "@/hooks/use-html-app-icon";
 import { isElectron } from "@/lib/platform";
 import { useAppSelector } from "@/lib/redux/hooks";
-import { ARTIFACT_ACTION, ArtifactCard } from "./artifact-card";
 
 export function HtmlAppArtifact({ name, app, replica }: {
   name: string;

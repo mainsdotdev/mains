@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta property="og:title" content="Mains conversation">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Mains">
+  <meta property="og:description" content="Read a conversation shared from Mains.">
+  <meta property="og:url" content="">
+  <meta property="og:image" content="/share-previews/aura.jpg">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Mains share card">
+  <title>Mains conversation</title>
+  <link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/share.css">
+  <script type="module" src="/viewer.js"></script>
+</head>
+<body>
+  <header class="chat-header">
+    <h1 id="title">Mains conversation</h1>
+  </header>
+  <main>
+    <p id="status" role="status">Opening conversation…</p>
+    <noscript>Enable JavaScript to open this shared conversation.</noscript>
+    <div id="conversation" hidden>
+      <div class="transcript" id="messages"></div>
+    </div>
+  </main>
+  <dialog id="file-reader" class="file-reader" aria-labelledby="file-title">
+    <header class="file-reader-header">
+      <h2 id="file-title" dir="auto"></h2>
+      <button id="close-file" type="button" autofocus>Close</button>
+    </header>
+    <div id="file-content" class="file-content message" role="region" aria-label="File contents" tabindex="0"></div>
+  </dialog>
+  <script id="shared-snapshot" type="application/json"></script>
+</body>
+</html>

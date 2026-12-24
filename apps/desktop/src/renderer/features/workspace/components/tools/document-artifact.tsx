@@ -1,6 +1,8 @@
 import { useSaveToAtlas } from "@/features/atlas/hooks/use-save-to-atlas";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import {
+  ARTIFACT_ACTION,
+  ArtifactCard,
   Button,
   DropdownMenu,
   DropdownMenuItem,
@@ -15,7 +17,6 @@ import { useCapabilities } from "@/lib/platform";
 import { DOC_VIEWER_LABELS, type DocType } from "@/lib/document-viewer";
 import { Globe } from "@/components/ui/icons/space";
 import { documentPreviewLimit } from "@mains/contracts/output-files";
-import { ARTIFACT_ACTION, ArtifactCard } from "./artifact-card";
 
 /** Artifact card for a generated document or media file. Mirrors `ImageArtifact` but
  * opens in the in-app document viewer panel instead of an image preview modal. */

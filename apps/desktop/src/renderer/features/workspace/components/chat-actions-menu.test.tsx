@@ -6,8 +6,10 @@ import { ChatActionsMenu } from "./chat-actions-menu";
 
 const state = vi.hoisted(() => ({ replica: false, mode: "chat", activeTab: "run-source" }));
 const actions = vi.hoisted(() => ({ setSection: vi.fn(), deleteChat: vi.fn() }));
+const shares = vi.hoisted(() => ({ getShare: vi.fn(), createShare: vi.fn(), revokeShare: vi.fn() }));
 vi.mock("@/hooks/use-mode-config", () => ({ useModeConfig: () => ({ mode: state.mode }) }));
 vi.mock("@/hooks/use-suppress-browser-view", () => ({ useSuppressBrowserView: () => {} }));
+vi.mock("@/lib/transport/api", () => ({ appApi: { runs: shares } }));
 vi.mock("@/lib/redux/hooks", () => ({
   useAppSelector: (select: (value: unknown) => unknown) => select({ workspace: { activeTab: state.activeTab }, backends: { activeBackendId: "remote-connection-alias" } }),
 }));
@@ -57,7 +59,7 @@ describe("chat actions ownership", () => {
     expect(trigger.querySelector("svg")?.classList.contains("rotate-180")).toBe(true);
     await user.click(trigger);
     const menu = screen.getByRole("menu", { name: "Chat actions" });
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Rename", "Pin", "Section", "Archive", "Delete"]);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Rename", "Pin", "Section", "Share chat", "Archive", "Delete"]);
     await user.click(within(menu).getByRole("menuitem", { name: "Section" }));
     await user.click(await screen.findByText("Focus"));
     expect(actions.setSection).toHaveBeenCalledExactlyOnceWith({ accountId: "account-1", runId: "project-chat", sectionId: "focus" });
@@ -68,5 +70,70 @@ describe("chat actions ownership", () => {
     state.replica = true;
     render(<ChatActionsMenu projectRunId="replica-chat" />);
     expect(screen.queryByRole("button", { name: "Chat options" })).toBeNull();
+  });
+
+  it("previews the link, publishes the selected file, and turns off the link from the same dialog", async () => {
+    const id = "0900970e-05ea-4ac1-90f0-97ce433815be";
+    const url = `https://share.mains.dev/s/${id}#fixture`;
+    const themedURL = `https://share.mains.dev/s/${id}?theme=midnight#fixture`;
+    const file = { artifactId: -3, version: "f".repeat(64), name: "guide.md", format: "markdown", byteSize: 2400 };
+    const preview = { success: true, data: {
+      state: "preview", id, revision: "approved-revision",
+      conversation: { version: 1, title: "Source conversation", messages: [
+        { role: "user", text: "Create a short guide." },
+        { role: "assistant", text: "Here are three places to visit." },
+      ] },
+      availableFiles: [file, { artifactId: -4, version: "a".repeat(64), name: "notes.txt", format: "text", byteSize: 120 }],
+      linkPreview: { theme: "aura", title: "Source conversation" },
+    } };
+    shares.getShare.mockResolvedValueOnce(preview).mockResolvedValueOnce({
+      success: true, data: { state: "active", id, url, expiresAt: Date.now() + 60_000,
+        linkPreview: { theme: "midnight", title: "Source conversation" } },
+    }).mockResolvedValueOnce(preview);
+    shares.createShare.mockResolvedValueOnce({ success: true, data: { id } });
+    shares.revokeShare.mockResolvedValueOnce({ success: true, data: null });
+    const user = userEvent.setup();
+    render(<ChatActionsMenu />);
+    await user.click(screen.getByRole("button", { name: "Chat options" }));
+    await user.click(screen.getByRole("menuitem", { name: "Share chat" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Share conversation" }));
+    const linkPreview = await dialog.findByRole("group", { name: "Link preview" });
+    expect(linkPreview.nextElementSibling).toBe(dialog.getByRole("group", { name: "Include files" }));
+    expect(dialog.queryByText("Create a short guide.")).toBeNull();
+    expect(dialog.queryByText("Here are three places to visit.")).toBeNull();
+    expect(shares.getShare).toHaveBeenCalledWith("run-source", true, true);
+    const includeGuide = screen.getByRole("checkbox", { name: "guide.md" });
+    expect(includeGuide).toHaveProperty("checked", false);
+    expect(screen.getByRole("checkbox", { name: "notes.txt" })).toHaveProperty("checked", false);
+    await user.click(includeGuide);
+    const background = screen.getByRole("status", { name: "Selected background" });
+    expect(background.textContent).toBe("Koruluk");
+    await user.click(screen.getByRole("button", { name: "Previous background" }));
+    expect(background.textContent).toBe("Gün Batımı");
+    await user.keyboard("{ArrowRight}");
+    expect(background.textContent).toBe("Koruluk");
+    await user.click(screen.getByRole("button", { name: "Next background" }));
+    expect(background.textContent).toBe("Deniz");
+    expect(shares.createShare).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Create link" }));
+    expect(shares.createShare).toHaveBeenCalledExactlyOnceWith({
+      runId: "run-source", id, revision: "approved-revision", files: [{ artifactId: file.artifactId, version: file.version }],
+      previewTheme: "midnight",
+    });
+    expect(await screen.findByRole("textbox", { name: "Share link" })).toHaveProperty("value", themedURL);
+    await user.click(screen.getByRole("button", { name: "Copy link" }));
+    expect(await screen.findByRole("button", { name: "Copied" })).toBeTruthy();
+    expect(await navigator.clipboard.readText()).toBe(themedURL);
+    await user.click(screen.getByRole("button", { name: "Turn off link" }));
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(document.activeElement).toBe(cancel);
+    await user.click(cancel);
+    expect(shares.revokeShare).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Turn off link" }));
+    expect(shares.revokeShare).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Turn off link" }));
+    expect(shares.revokeShare).toHaveBeenCalledExactlyOnceWith({ runId: "run-source", id });
+    expect(await screen.findByRole("group", { name: "Link preview" })).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "guide.md" })).toHaveProperty("checked", false);
   });
 });

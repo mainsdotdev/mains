@@ -71,6 +71,9 @@ export const appApi = {
   },
   runs: {
     getHistory: method<typeof window.api.runs.getHistory>(CHANNELS.runs.getHistory),
+    getShare: method<typeof window.api.runs.getShare>(CHANNELS.runs.getShare),
+    createShare: method<typeof window.api.runs.createShare>(CHANNELS.runs.createShare),
+    revokeShare: method<typeof window.api.runs.revokeShare>(CHANNELS.runs.revokeShare),
     previewHandoff: method<typeof window.api.runs.previewHandoff>(CHANNELS.runs.previewHandoff),
     handoffInPlace: method<typeof window.api.runs.handoffInPlace>(CHANNELS.runs.handoffInPlace),
     startHandoff: method<typeof window.api.runs.startHandoff>(CHANNELS.runs.startHandoff),

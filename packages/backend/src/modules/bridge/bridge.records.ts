@@ -231,6 +231,12 @@ export const BRIDGE_TABLES: Readonly<Record<string, BridgeTableDefinition>> = {
     primaryRegister: null, registers: {}, localColumns: [], references: {}, uniqueIndexes: {}, blobColumns: [] },
   "pulse_webhook_receipts": { class: "local", primaryKey: ["id"], idKind: "text", stream: "account", ownerRoot: null,
     primaryRegister: null, registers: {}, localColumns: [], references: {}, uniqueIndexes: {}, blobColumns: [] },
+  "run_share_credentials": { class: "local", primaryKey: ["origin"], idKind: "text", stream: "account", ownerRoot: null,
+    primaryRegister: null, registers: {}, localColumns: [], references: {}, uniqueIndexes: {}, blobColumns: [] },
+  "run_share_media": { class: "local", primaryKey: ["share_id"], idKind: "text", stream: "account", ownerRoot: null,
+    primaryRegister: null, registers: {}, localColumns: [], references: {}, uniqueIndexes: {}, blobColumns: [] },
+  "run_shares": { class: "local", primaryKey: ["id"], idKind: "text", stream: "account", ownerRoot: null,
+    primaryRegister: null, registers: {}, localColumns: [], references: {}, uniqueIndexes: {}, blobColumns: [] },
   "run_artifacts": {
     class: "backend-owned", primaryKey: ["id"], idKind: "run-integer", stream: "run",
     ownerRoot: "runs", primaryRegister: "row",

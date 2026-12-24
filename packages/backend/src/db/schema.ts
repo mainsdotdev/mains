@@ -15,6 +15,7 @@ import { PLAYBOOK_SOURCES, PLAYBOOK_STATUSES, type PlaybookAnnotation, type Play
 import { DEFAULT_MODE_ID, MODE_IDS } from "@mains/contracts/modes";
 import { ISSUE_STATUS_CATEGORIES } from "@mains/contracts/issue-status";
 import { PULSE_FREQUENCIES, type RoutineSchedule } from "@mains/contracts/routine-schedule";
+import type { ConversationShareLinkPreview } from "@mains/contracts/conversation-share";
 
 /* -----------------------------
    ACCOUNTS / SETTINGS
@@ -649,6 +650,31 @@ export const runs = sqliteTable(
     ),
   ],
 );
+
+/** A share belongs to the local installation that published it. */
+export const runShareCredentials = sqliteTable("run_share_credentials", {
+  origin: text("origin").primaryKey().notNull(),
+  token: blob("token", { mode: "buffer" }).notNull(),
+});
+
+export const runShares = sqliteTable("run_shares", {
+  id: text("id").primaryKey().notNull(),
+  runId: text("run_id").references(() => runs.id, { onDelete: "set null" }),
+  origin: text("origin").notNull(),
+  revision: text("revision").notNull(),
+  key: blob("key", { mode: "buffer" }).notNull(),
+  /** Retained only while the first publication needs acknowledgement. */
+  envelope: text("envelope"),
+  linkPreview: text("link_preview", { mode: "json" }).$type<ConversationShareLinkPreview>(),
+  expiresAt: integer("expires_at").notNull(),
+  revoking: integer("revoking", { mode: "boolean" }).notNull().default(false),
+}, (t) => [uniqueIndex("uniq_run_shares_run").on(t.runId)]);
+
+/** The encrypted media upload is retained until publication is acknowledged. */
+export const runShareMedia = sqliteTable("run_share_media", {
+  shareId: text("share_id").primaryKey().notNull().references(() => runShares.id, { onDelete: "cascade" }),
+  ciphertext: blob("ciphertext", { mode: "buffer" }).notNull(),
+});
 
 /** Immutable originals, shared by run references when a conversation forks. */
 export const runAttachments = sqliteTable(

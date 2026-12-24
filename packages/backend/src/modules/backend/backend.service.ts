@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { MOBILE_MATE_INFO_CAPABILITY, MOBILE_MATE_MODEL_EDITING_CAPABILITY, MOBILE_MATE_PINNING_CAPABILITY, MOBILE_MATE_RUNTIME_SETTINGS_CAPABILITY, MOBILE_MATE_TEAM_CREATION_CAPABILITY } from "@mains/contracts/assistants";
 import { CHANNELS } from "@mains/contracts/channels";
+import { CONVERSATION_SHARE_CAPABILITY } from "@mains/contracts/conversation-share";
 import { MOBILE_GOAL_CONTROLS_CAPABILITY, MOBILE_GOAL_SUMMARY_CAPABILITY } from "@mains/contracts/provider-goals";
 import { MATE_REALTIME_CONVERSATION_CAPABILITY, REALTIME_CONVERSATION_MODE_CAPABILITY } from "@mains/contracts/realtime";
 import { WORKSPACE_FILE_SEARCH_CAPABILITY } from "@mains/contracts/search";
@@ -77,6 +78,7 @@ export const PAIRED_DEVICE_CHANNELS: ReadonlySet<string> = new Set([
   CHANNELS.runs.getDetails,
   CHANNELS.runs.getHistory,
   CHANNELS.runs.readHistoryContent,
+  CHANNELS.runs.getShare,
   CHANNELS.runs.getByWorkspace,
   // A single Markdown link contained inside its run's managed directory or
   // provider artifact directory. This does not expose fileExplorer:*.
@@ -173,6 +175,8 @@ export const PAIRED_DEVICE_COMMANDS: ReadonlySet<string> = new Set([
   CHANNELS.runs.moveToCollection,
   CHANNELS.runs.rename,
   CHANNELS.runs.setPinned,
+  CHANNELS.runs.createShare,
+  CHANNELS.runs.revokeShare,
   CHANNELS.workspace.mobileManage,
   // Stopping a run you can already start and continue takes nothing further —
   // it only ends work the device itself asked for.
@@ -380,6 +384,9 @@ export const backendService = {
     }
     if ([CHANNELS.runs.listPinned, CHANNELS.runs.rename, CHANNELS.runs.setPinned].every(channel => reachable.includes(channel))) {
       namespaces.push("mobileChatOrganization", "mobileCodePins");
+    }
+    if ([CHANNELS.runs.getShare, CHANNELS.runs.createShare, CHANNELS.runs.revokeShare].every(channel => reachable.includes(channel))) {
+      namespaces.push(CONVERSATION_SHARE_CAPABILITY);
     }
     if (reachable.includes(CHANNELS.runs.listChatSections) && reachable.includes(CHANNELS.runs.listMobileCodeChats)) {
       namespaces.push("mobileCodeSidebar");

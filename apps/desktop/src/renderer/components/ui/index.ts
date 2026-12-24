@@ -1,4 +1,5 @@
 // Buttons
+export { ARTIFACT_ACTION, ArtifactCard } from "./artifact-card";
 export { Button } from "./button";
 export type { ButtonProps, ButtonVariant } from "./button";
 export { DiffFileHeader } from "./diff-file-header";
