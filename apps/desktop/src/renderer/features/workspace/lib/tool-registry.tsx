@@ -10,6 +10,7 @@ import {
   Edit,
   EnterPlan,
   ExitPlan,
+  Export,
   Glob,
   Grep,
   Infinite,
@@ -102,13 +103,23 @@ export const ATLAS_PAGE_TOOLS: BuiltinTool[] = [
   },
 ];
 
-export const REGISTER_APP_TOOL: BuiltinTool = {
-  displayName: "RegisterApp",
-  groupKey: "registerapp",
-  category: "Apps",
-  icon: <AppWindow className="size-4" />,
-  aliases: ["registerapp"],
-};
+/** App-owned registrations: a standalone app, or a file handed to the user. */
+export const REGISTER_TOOLS: BuiltinTool[] = [
+  {
+    displayName: "RegisterApp",
+    groupKey: "registerapp",
+    category: "Apps",
+    icon: <AppWindow className="size-4" />,
+    aliases: ["registerapp"],
+  },
+  {
+    displayName: "Registered file",
+    groupKey: "registerdeliverable",
+    category: "Deliverables",
+    icon: <Export className="size-4" />,
+    aliases: ["registerdeliverable"],
+  },
+];
 
 /** One clause of a tool group's summary sentence — see `PHRASES_BY_GROUP_KEY`. */
 export interface ToolPhrase {
@@ -604,6 +615,16 @@ export const PHRASES_BY_GROUP_KEY: Record<string, ToolPhrase> = {
   savefinding: { one: "saved a finding", many: "saved findings", rank: 60 },
   savefindings: { one: "saved findings", many: "saved findings", rank: 60 },
   registerapp: { one: "registered an app", many: "registered apps", rank: 60 },
+  registerdeliverable: {
+    one: "registered a file",
+    many: (count) => `registered ${count} files`,
+    rank: 60,
+  },
+  "registerdeliverable:failed": {
+    one: "tried to register a file",
+    many: (count) => `tried to register ${count} files`,
+    rank: 60,
+  },
 };
 
 /**

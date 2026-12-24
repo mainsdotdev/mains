@@ -60,7 +60,7 @@ export function BrowserToolbar({
   const appSetupLabel = tab?.isHtmlAppUpdate ? "Update app" : "Install as app";
   return (
     <div className="relative @container/browser">
-      <PreviewToolbar aria-label="Browser navigation" className={splitPane ? "h-(--shell-header-height) gap-0.5 pl-0" : undefined}>
+      <PreviewToolbar aria-label="Browser navigation" className={cn(splitPane && "h-(--shell-header-height) gap-0.5", splitPane?.grip ? "pl-0" : undefined)}>
         {splitPane?.grip}
         <div className="flex shrink-0 items-center @sm/browser:gap-2">
           <Button

@@ -1,6 +1,6 @@
 import type { SkillInfo } from "@/lib/redux/api/providersApi";
 import type { Space } from "@/lib/redux/api/spaceApi";
-import { hasImageInstruction, isImageGenAvailable, isAtlasImageRun } from "./image-creation";
+import { hasImageInstruction, isImageGenAvailable, isCursorImageRun } from "./image-creation";
 
 const activeStatus = (status: string | undefined) => status === "running" || status === "queued";
 
@@ -56,9 +56,9 @@ export function createImageCreatorLifecycle(isCurrent: () => boolean = () => tru
           if (!owns() || state.phase !== "preparing" || !latestEligibility || skillKey !== currentSkillKey) return false;
           publish({ phase: "submitting" }); return true;
         },
-        accept(newConversation: boolean) {
+        accept() {
           if (!owns() || state.phase !== "submitting") return false;
-          accepted = newConversation; publish({ phase: "accepted" }); return true;
+          accepted = true; publish({ phase: "accepted" }); return true;
         },
         finish() {
           if (pending !== token) return;
@@ -94,11 +94,10 @@ export function availableImageSkill(skill: SkillInfo | undefined, loading: boole
 
 export function allowsImageSubmission(input: {
   skill: SkillInfo | undefined; prompt: string; runsLoaded: boolean; settingsReady: boolean; loading: boolean;
-  runId?: string; activeRun?: { id: string; status: string };
+  activeRun?: { status: string };
 }) {
   return !!input.skill && hasImageInstruction(input.prompt, input.skill) &&
-    input.runsLoaded && input.settingsReady && !input.loading &&
-    !activeStatus(input.activeRun?.status) && (!input.runId || input.activeRun?.id === input.runId);
+    input.runsLoaded && input.settingsReady && !input.loading && !activeStatus(input.activeRun?.status);
 }
 
 function isImageCreatorSpace(space: Space, accountId: string) {
@@ -124,7 +123,7 @@ export function imageCreatorRunError(accountId: string, runId: string | undefine
   if (!runId) return null;
   // Early Codex image runs predate the explicit Atlas marker.
   if (failed || (run !== undefined && (!run || run.accountId !== accountId || run.mode !== "work" ||
-    (run.providerId !== "codex" && !isAtlasImageRun(run))))) return "Could not open this image run.";
+    (run.providerId !== "codex" && !isCursorImageRun(run))))) return "Could not open this image run.";
   if (run && loaded && (!space || space.accountId !== accountId || space.providerId !== run.providerId))
     return "The space for this image run is unavailable.";
   return null;

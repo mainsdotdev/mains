@@ -2,14 +2,14 @@ import type { SkillInfo } from "@/lib/redux/api/providersApi";
 import type { ContextSkillItem } from "@/features/workspace/lib/composer-context";
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 
-// Saved Cursor image conversations still have a transcript in Atlas.
-export function isAtlasImageRun(run: {
+// Cursor no longer creates images. Its saved conversations stay readable in
+// Atlas; Codex image conversations open as ordinary Work chats.
+export function isCursorImageRun(run: {
   mode: string;
   providerId: string;
   configSnapshot?: Record<string, unknown> | null;
 }) {
-  return run.mode === "work" && run.configSnapshot?.atlasImage === true &&
-    (run.providerId === PROVIDER_IDS.codex || run.providerId === PROVIDER_IDS.cursor);
+  return run.providerId === PROVIDER_IDS.cursor && run.mode === "work" && run.configSnapshot?.atlasImage === true;
 }
 
 export const IMAGE_TEMPLATES = [

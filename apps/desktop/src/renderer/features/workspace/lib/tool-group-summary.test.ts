@@ -50,6 +50,17 @@ describe("summarizeToolCalls", () => {
       content: [{ type: "text", text: "Page changed elsewhere" }] }) };
     expect(summarizeToolCalls([failed])).toBe("Tried to update an Atlas page");
   });
+
+  it("counts registered files and keeps rejected ones apart", () => {
+    const rejected = call("z", "RegisterDeliverable: {}");
+    rejected.metadata = { ...rejected.metadata, status: "error" };
+    expect(summarizeToolCalls([
+      call("a", "RegisterDeliverable: {}"),
+      call("b", "mcp__mains__RegisterDeliverable: {}"),
+      rejected,
+    ])).toBe("Registered 2 files, tried to register a file");
+  });
+
   it("counts inspected images in both image-only and mixed groups", () => {
     const first = { ...call("v1", "ImageView: {}"), metadata: { codexItemType: "imageView" } };
     const second = { ...call("v2", "ImageView: {}"), metadata: { codexItemType: "imageView" } };

@@ -8,7 +8,7 @@ import {
   useSyncExternalStore,
   type RefObject,
 } from "react";
-import { useNavigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 import { Button, Heading3, Muted, Text, toast } from "@/components/ui";
 // import { Plus } from "@/components/ui/icons";
 import { PageShell } from "@/components/layout/page-shell";
@@ -27,14 +27,13 @@ import {
   setContextItemsForKey,
   setDraftText,
 } from "@/lib/redux/slices/workspaceSlice";
+import { WORKSPACE_BASE_PATH } from "@/lib/route-utils";
 import { getTransport, onTransportChange } from "@/lib/transport";
 import { WorkspaceInput } from "@/features/workspace/components/workspace-input";
 import { WorkspaceEvents } from "@/features/workspace/components/workspace-events";
-import { AsyncQuestionDialogProvider, ComposerSlot } from "@/features/workspace/components/tools/async-question-dialog";
 import { PluginLogoProvider } from "@/features/workspace/hooks/use-plugin-logos";
 import { useConversationSettings } from "@/features/workspace/hooks/use-conversation-settings";
 import { useWorkspaceRuns } from "@/features/workspace/hooks/use-workspace-runs";
-import { useToolApproval } from "@/features/workspace/hooks/use-tool-approval";
 import {
   getTransientUploadsForOwner,
   setTransientUploadsForOwner,
@@ -48,9 +47,6 @@ import { atlasError } from "../hooks/use-save-to-atlas";
 import { useImageCreatorSetup } from "../hooks/use-image-creator-setup";
 import { allowsImageSubmission, availableImageSkill, createImageCreatorLifecycle } from "../lib/image-creator-lifecycle";
 import {
-  atlasImageCreatorHref,
-} from "../lib/atlas-navigation";
-import {
   findImageGenSkill,
   // IMAGE_TEMPLATES,
   imageGenContext,
@@ -60,6 +56,7 @@ import {
 const EMPTY_CONTEXT: ContextItem[] = [];
 const NO_WORKSPACES: readonly string[] = [];
 const LOCAL_SELECTION = { selection: "local" } as const;
+const imageChatHref = (runId: string) => `${WORKSPACE_BASE_PATH}/runs/${encodeURIComponent(runId)}`;
 
 export default function AtlasImageCreator({
   accountId,
@@ -95,6 +92,8 @@ function ImageCreatorSetup({
   const setup = useImageCreatorSetup(accountId, runId);
   const [transport] = useState(getTransport);
   const [lifecycle] = useState(() => createImageCreatorLifecycle(() => getTransport() === transport, accountId));
+  // Codex image conversations are ordinary Work chats; only Cursor history stays here.
+  if (runId && setup.space?.providerId === "codex") return <Navigate to={imageChatHref(runId)} replace />;
   const body = setup.error ? <>
     <Text role="alert">{setup.error}</Text>
     {setup.canRetry && <Button variant="ghost" onClick={setup.retry}>Retry</Button>}
@@ -163,7 +162,7 @@ function ImageComposer({
     (text: string) => { lifecycle.editDraft(); dispatch(setDraftText({ key: composerKey, text })); },
     [dispatch, composerKey, lifecycle],
   );
-  const historyOnly = !!runId && space.providerId === "cursor";
+  const historyOnly = !!runId;
   const providerId = historyOnly ? "cursor" : "codex";
   const skills = useGetProviderSkillsQuery({ id: "codex" }, {
     skip: historyOnly,
@@ -225,10 +224,6 @@ function ImageComposer({
       ?.model,
     loadingRun: !!runId && !ws.runsLoaded,
   });
-  const { pendingApprovals, respond } = useToolApproval(ws.runs);
-  const approval = pendingApprovals.find(
-    (item) => item.runId === ws.activeRunId,
-  );
   const [abortRun] = useAbortRunMutation();
   const preparing = lifecycleState.phase === "preparing" || lifecycleState.phase === "submitting" || lifecycleState.phase === "accepted";
   const busy = preparing || ws.isLoading;
@@ -236,7 +231,7 @@ function ImageComposer({
     activeRun?.status === "running" || activeRun?.status === "queued";
   useLayoutEffect(() => { lifecycle.observeRun(activeRun); }, [lifecycle, activeRun]);
   const canSubmit = allowsImageSubmission({ skill: readySkill, prompt: draft, runsLoaded: ws.runsLoaded,
-    settingsReady: conversation.ready, loading: ws.isLoading, runId, activeRun });
+    settingsReady: conversation.ready, loading: ws.isLoading, activeRun });
   useLayoutEffect(() => { lifecycle.observeEligibility(canSubmit, readySkill); }, [lifecycle, canSubmit, readySkill]);
   const submit = async () => {
     if (historyOnly || !readySkill || !skillContext) return;
@@ -261,34 +256,23 @@ function ImageComposer({
       const message = draft.includes(`$${readySkill.name}`)
         ? draft
         : imagePrompt(draft, readySkill);
-      const accepted = runId
-        ? await ws.continueRun(
-            runId,
-            message,
-            settings.model,
-            uploads,
-            submittedContext,
-            undefined,
-            settings,
-          )
-        : await ws.executeRun(
-            message,
-            undefined,
-            "codex",
-            settings.model,
-            uploads,
-            submittedContext,
-            collectionId,
-            undefined,
-            settings,
-          );
-      if (!accepted || !ticket.accept(!runId)) return;
+      const accepted = await ws.executeRun(
+        message,
+        undefined,
+        "codex",
+        settings.model,
+        uploads,
+        submittedContext,
+        collectionId,
+        undefined,
+        settings,
+      );
+      if (!accepted || !ticket.accept()) return;
       conversation.rememberSettings(settings, intent);
-      if (!runId && typeof accepted === "string")
-        await conversation.saveDraftSettingsToRun(accepted, settings, ticket.current);
+      await conversation.saveDraftSettingsToRun(accepted, settings, ticket.current);
       if (!ticket.current()) return;
       if (ticket.unchangedDraft() && store.getState().workspace.draftTextByKey[composerKey] === draft)
-        setDraft(runId ? imagePrompt("", readySkill) : "");
+        setDraft("");
       setTransientUploadsForOwner(
         composerKey,
         uploadSubmission.accept(getTransientUploadsForOwner(composerKey)),
@@ -308,14 +292,7 @@ function ImageComposer({
           ),
         }),
       );
-      if (
-        !runId &&
-        typeof accepted === "string" &&
-        ticket.current()
-      )
-        navigate(atlasImageCreatorHref(collectionId ?? "", accepted), {
-          replace: true,
-        });
+      if (ticket.current()) navigate(imageChatHref(accepted), { replace: true });
     } catch (error) {
       if (ticket.current()) toast.error(atlasError(error));
     } finally {
@@ -344,7 +321,6 @@ function ImageComposer({
       onGoalChange={setDraft}
       onSubmit={() => void submit()}
       activeRun={activeRun}
-      canResume={!!runId}
       isLoading={busy}
       disabled={busy || !ws.runsLoaded}
       sendDisabled={!lifecycle.canSubmit(canSubmit)}
@@ -393,16 +369,11 @@ function ImageComposer({
   ) : <>
     {skillNotice}
     {ws.error && <Text role="alert" className="mb-3">{ws.error}</Text>}
-    <ComposerSlot request={approval} onRespond={respond} variant={providerId} maxHeight="30dvh">
-      {composer}
-    </ComposerSlot>
+    {composer}
     {cancelPreparation}
   </>;
   return (
     <PluginLogoProvider providerId={providerId}>
-    <AsyncQuestionDialogProvider ownerKey={runOwnerKey(backendId, ws.activeRunId ?? runId ?? "new")}
-      runId={ws.activeRunId} runStatus={ws.activeRun?.status} turns={ws.currentTurns}
-      events={ws.currentEvents} historical={ws.history?.historical}>
       <div className="flex h-full min-h-0 flex-col">
         {runId ? (
           <>
@@ -461,7 +432,6 @@ function ImageComposer({
           </>
         )}
       </div>
-    </AsyncQuestionDialogProvider>
     </PluginLogoProvider>
   );
 }

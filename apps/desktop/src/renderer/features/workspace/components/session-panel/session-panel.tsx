@@ -118,7 +118,7 @@ export function SessionPanel({
     >
       <div
         onPointerDownCapture={event => { insidePress.current = event.nativeEvent; }}
-        className="pointer-events-auto flex min-w-0 flex-col overflow-hidden rounded-2xl button-outline bg-primary-100 dark:bg-primary-900"
+        className="pointer-events-auto flex min-w-0 flex-col overflow-hidden rounded-2xl border-[0.5px] border-primary-200/35 bg-primary-100 dark:border-primary-700/30 dark:bg-primary-900"
         style={{
           flexGrow: isAnimatedIn ? 1 : 0,
           opacity: prEditorOpen ? 0 : 1,

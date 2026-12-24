@@ -133,6 +133,7 @@ const GERUND_BY_PAST: Record<string, string> = {
   assigned: "assigning",
   recalled: "recalling",
   reported: "reporting",
+  registered: "registering",
   // Built-in display verbs not covered above
   monitored: "monitoring",
   grepped: "grepping",

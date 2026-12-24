@@ -41,6 +41,7 @@ import { AskUserQuestionDisplay, type AskUserQuestionParams } from "./ask-user-q
 import { WebFetchDisplay, type WebFetchParams } from "./web-fetch-display";
 import { CuaReplDisplay, type CuaReplParams } from "./cua-repl-display";
 import { GenericToolDisplay } from "./generic-tool-display";
+import { RegisterDeliverableDisplay, type RegisterDeliverableParams } from "./register-deliverable-display";
 import { AtlasReadPageDisplay, AtlasCreatePageDisplay, AtlasUpdatePageDisplay } from "./atlas-page-tool-display";
 import { TOOL_ROW_TEXT, ToolStatusProvider, eventToolStatus } from "./_shared";
 import {
@@ -147,6 +148,11 @@ const DISPATCH: Renderer[] = [
     return Display ? <Display params={ctx.metadataInput ?? ctx.params}
       output={ctx.event.metadata?.output} isCompact={ctx.isCompact} /> : null;
   },
+  withOutput<RegisterDeliverableParams>(
+    ["registerdeliverable", "mcp__mains__registerdeliverable"],
+    RegisterDeliverableDisplay,
+    () => ({}),
+  ),
   // Plan / ExitPlanMode — PlanDisplay needs the raw event, not params.
   (ctx) =>
     ctx.toolNameLower === "plan" ||

@@ -27,7 +27,15 @@ function setup() {
   });
 }
 describe("opening project chats", () => {
-  it("opens an Atlas image conversation without switching the Cursor Space to Work", async () => {
+  it("opens a Codex image conversation as an ordinary Work chat", async () => {
+    const view = setup();
+    await act(async () => { await view.result.current.jump({
+      ...run, id: "image", workspaceId: null, mode: "work", collectionId: "collection", configSnapshot: { atlasImage: true },
+    }); });
+    expect(view.result.current.path + view.result.current.search).toBe("/code/runs/image");
+    expect(mocks.dispatch).toHaveBeenCalledWith({ type: "workspace/setSelectedCollectionId", payload: "collection" });
+  });
+  it("opens saved Cursor image history in Atlas without switching the Cursor Space to Work", async () => {
     const view = setup();
     await act(async () => { await view.result.current.jump({
       ...run, id: "image", providerId: "cursor", workspaceId: null, mode: "work",

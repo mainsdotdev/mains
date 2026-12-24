@@ -69,9 +69,11 @@ export function summarizeToolCalls(events: RunEvent[]): string {
       return;
     }
 
-    const failedAtlas = resolved.category === "Atlas" &&
+    // Only tools with a registered failure phrase tell a failed call apart.
+    const failedKey = `${resolved.groupKey}:failed`;
+    const failed = failedKey in PHRASES_BY_GROUP_KEY &&
       (event.metadata?.status === "error" || event.metadata?.status === "canceled" || atlasToolHasError(event.metadata?.output));
-    const groupKey = failedAtlas ? `${resolved.groupKey}:failed` : resolved.groupKey;
+    const groupKey = failed ? failedKey : resolved.groupKey;
     const existing = clauses.get(groupKey);
     if (existing) {
       existing.count++;
