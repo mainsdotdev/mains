@@ -5,7 +5,7 @@ import { ShellHeader } from "@/components/layout/shell-header";
 import { ResizeHandle } from "@/components/layout/resize-handle";
 import { PreviewPanelControls } from "@/components/layout/preview-panel-controls";
 import { Button, TabStrip, toast } from "@/components/ui";
-import { Download, Refresh } from "@/components/ui/icons";
+import { Refresh, Save } from "@/components/ui/icons";
 import { usePreviewPanel } from "@/hooks/use-preview-panel";
 import { usePanelAnimation } from "@/hooks/use-panel-animation";
 import { usePreviewTabLifecycle } from "@/hooks/use-preview-tab-lifecycle";
@@ -71,7 +71,7 @@ export function PreviewPanel({ reserveLayoutControls = false, skipCloseAnimation
       || tab.doc.runTextFile || tab.doc.path.startsWith("blob:")) return null;
     return <Button variant="icon" tooltip="Save a copy…" tooltipPosition="bottom-left"
       aria-label="Save a copy of this document" disabled={savingCopies.has(tab.id)} onClick={() => void saveCopy(tab)}>
-      <Download aria-hidden className="size-3.5" />
+      <Save aria-hidden className="size-3.5" />
     </Button>;
   };
 
